@@ -25,11 +25,13 @@ To connect, the key needs `workspace:read` in the workspace, a binding to a scri
 | `get_run` | Always. | Reads a run: status, and output or error once ended. Takes `runId`. |
 | `get_flow_run` | Always. | Reads a flow run. Takes `flowRunId`. A flow can wait a long time for an approval. |
 | `list_approvals` | The key holds `approval:read`. | Lists what is waiting for a person's approval in the workspace. |
+| `get_health` | The key holds `figures:read` in the workspace's tenant. | Reads the tenant's health now: runs due and not taken, the oldest wait, workers connected, and over the last 15 minutes the runs that ended, the share that failed and why runs waited. `status` is `ok`, `waiting` or `failing`, and `reasons` says what to do. Takes nothing. |
+| `get_figures` | The key holds `figures:read` in the workspace's tenant. | Reads the tenant's figures in periods, as `GET /tenants/<id>/figures` does. Takes `names` (a list of figure names), `every` (`5m`, `hour`, `day` or `all`; default `hour`), `hours` (back from now, 1 to 720; default 24) and `by` (`workspace`, for a row for each workspace). Counts and times only, never a row, an input or an output. |
 | `decide_approval` | The key holds `approval:write`. | Approves or rejects a waiting approval. Takes `flowRunId`, `node`, `decision` (`approve` or `reject`) and `comment` (2000 characters at most). A rejection needs a comment. |
 
 ### Names
 
-A tool's name is made from the resource's path: `run_` or `start_`, then the path with `/` written `__` and `-` written `_`, cut to 64 characters. An author can choose another with `mcp: { name }` in `defineScript` or `defineFlow`. The names `get_run`, `get_flow_run`, `list_approvals` and `decide_approval` are reserved.
+A tool's name is made from the resource's path: `run_` or `start_`, then the path with `/` written `__` and `-` written `_`, cut to 64 characters. An author can choose another with `mcp: { name }` in `defineScript` or `defineFlow`. The names `get_run`, `get_flow_run`, `list_approvals`, `decide_approval`, `get_health` and `get_figures` are reserved.
 
 ### Limits
 

@@ -57,7 +57,7 @@ Operators also see two blocks, which they use without opening the tenant and so 
 | Block | What it does |
 | --- | --- |
 | **Workers the instance starts** | Says whether the instance starts workers for the tenant when it has work. The button is **Start no workers for it** or **Start workers for it**. When an operator turned it off, the text says "An operator turned this off: the instance starts no workers for it, and only an operator turns it on again." Turning it off says "The instance starts no workers for {name}. Only an operator can turn it on again." |
-| **History kept** | Says how many days runs, events, refused requests and the audit log are kept ("Runs {n} days, events {n}, refused requests {n}, audit log {n}"). **Change how long** opens a sheet, "History kept for {name}", where a field left empty uses the instance's default. Runs, events and refused requests older than their period are removed within minutes. |
+| **History kept** | Says how many days runs, events, refused requests and the audit log are kept ("Runs {n} days, events {n}, refused requests {n}, audit log {n}"). **Change how long** opens a sheet, "History kept for {name}", where a field left empty uses the instance's default. Runs, events, refused requests and figures older than their period are removed within minutes. |
 
 The inspector's footer holds:
 

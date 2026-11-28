@@ -119,6 +119,18 @@ A dashboard file is `schemaVersion: 3`. Its body is `title`, `description`, `ref
 | `visual` | A table, built from menus | See [Visual queries](../../../console/reference/queries/visual-queries). |
 | `query` | A saved query, by path, with `values` for its parameters by name | The path is recorded with the query's key when the dashboard is deployed, so a rename does not break it. |
 | `sql` | SQL written in the widget, with `values` for `$1`, `$2` | On a dashboard only. A save from the console needs `sql:read` of whoever saves it. A repository deploy is not asked. |
+| `figures` | The tenant's figures: how its runs, requests and refusals went, and why runs waited | A Chart, Stat, Goal or Pivot, on a dashboard only. Read for a member who holds `figures:read` in the tenant; without it the widget says the permission is missing. Not offered in the console's source picker: write it in the file. See below. |
+
+A `figures` source is `{ names, every, by, scope }`:
+
+| Field | Meaning |
+| --- | --- |
+| `names` | One to six figures, such as `runs.started`, `runs.failed` or `requests.count`. Each figure's meaning is in the figures API (`GET /tenants/:t/figures`). |
+| `every` | The length of each period: `5m`, `hour`, `day`, or `all` for one number over the whole span. `hour` when left out. |
+| `scope` | `workspace` for this workspace's figures (the default), or `tenant` for the whole tenant's. |
+| `by` | `workspace`, to give a row for each workspace in each period. Needs `scope: tenant`. |
+
+The span is the page's range of dates when a **date range** filter is bound to the input (`filters: [{ filter: when }]`, or with `column: at`), and the last 24 hours otherwise. A chart is broken down by the period, so it needs `every` other than `all`, or `by`; a Stat or a Goal is one number, so one figure with `every: all`; a Pivot needs the period and `by`. A range is read for at most 400 days and 2000 periods.
 
 The same dashboard in TypeScript is `defineDashboard`, which takes `path`, `title`, `description`, `refresh` and `widgets` as above:
 

@@ -21,8 +21,10 @@ import {
 } from "../kernel/flows/approvers.js";
 import { decideApproval, deciderOf, kickFlow, startFlowRun } from "../kernel/flows/engine.js";
 import { flowKnown } from "../kernel/flows/known.js";
+import { tenantHealth } from "../kernel/health.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { figuresFor, TenantHealthAnswer } from "./figures.js";
 import { Id } from "./shared.js";
 
 /**
@@ -38,6 +40,8 @@ import { Id } from "./shared.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */
 const WAIT_MS = 25_000;
+/** The most hours back `get_figures` reads: 30 days. */
+const FIGURES_MAX_HOURS = 24 * 30;
 /** The most scripts and flows offered as tools. An agent is not helped by more. */
 const MAX_TOOLS = 200;
 
@@ -605,6 +609,89 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
           flow: decided.flow,
           title: decided.title,
         };
+      },
+    });
+  }
+  // The tenant's figures and health: counts and times, never a row, an input or an output.
+  if (await ctx.allowed("figures:read", target)) {
+    tools.push({
+      name: "get_health",
+      description:
+        "Reads the health of this workspace's tenant now: runs due and not taken, the oldest one's wait, the workers connected, and over the last 15 minutes the runs that ended, how many failed and why runs waited. `status` is ok, waiting or failing, and `reasons` says in words what to do about it.",
+      inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      outputSchema: leanSchema(TenantHealthAnswer) as Record<string, unknown>,
+      call: async () => {
+        await ctx.authorize("figures:read", target);
+        return tenantHealth(kernel, workspace.tenantId);
+      },
+    });
+    tools.push({
+      name: "get_figures",
+      description:
+        "Reads the tenant's figures: how runs, requests and refusals went, and why runs waited, in periods, counted every five minutes. Name the figures to read; each is explained in the answer.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          names: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            maxItems: 50,
+            description:
+              "Figures to read, such as runs.ended, runs.failed_share, queue_wait.avg_ms, wait.slots, refused.count. An unknown name is answered with the list.",
+          },
+          every: {
+            enum: ["5m", "hour", "day", "all"],
+            description:
+              "The length of each period, or all for one figure over the whole span. Default: hour.",
+          },
+          hours: {
+            type: "integer",
+            minimum: 1,
+            maximum: FIGURES_MAX_HOURS,
+            description: `How many hours back to read, up to ${FIGURES_MAX_HOURS} (30 days). Default: 24.`,
+          },
+          by: {
+            enum: ["workspace"],
+            description: "Give a row for each workspace in each period.",
+          },
+        },
+        required: ["names"],
+        additionalProperties: false,
+      },
+      outputSchema: {
+        type: "object",
+        properties: {
+          from: { type: "string" },
+          to: { type: "string" },
+          every: { type: "string" },
+          figures: { type: "object", additionalProperties: { type: "string" } },
+          items: { type: "array", items: { type: "object", additionalProperties: true } },
+        },
+        required: ["from", "to", "every", "figures", "items"],
+      },
+      call: async (input) => {
+        await ctx.authorize("figures:read", target);
+        if (!Array.isArray(input.names) || input.names.some((one) => typeof one !== "string")) {
+          throw new HttpError(400, "validation_failed", "names must be a list of figure names.");
+        }
+        const hours = input.hours === undefined ? 24 : Number(input.hours);
+        if (!Number.isInteger(hours) || hours < 1 || hours > FIGURES_MAX_HOURS) {
+          throw new HttpError(
+            400,
+            "validation_failed",
+            `hours must be a whole number from 1 to ${FIGURES_MAX_HOURS}.`,
+          );
+        }
+        const every = input.every as "5m" | "hour" | "day" | "all" | undefined;
+        const to = new Date();
+        return figuresFor(kernel, workspace.tenantId, {
+          names: input.names.join(","),
+          from: new Date(to.getTime() - hours * 3_600_000).toISOString(),
+          to: to.toISOString(),
+          ...(every ? { every } : {}),
+          ...(input.by === "workspace" ? { by: "workspace" as const } : {}),
+        });
       },
     });
   }

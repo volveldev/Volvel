@@ -194,6 +194,18 @@ export type DashboardBody = {
             /** `mine` lists only those the viewer may decide; `all` every one they may read. */
             whose?: "mine" | "all";
           };
+        } | {
+          /** The tenant's figures, counted by the instance every five minutes: runs, requests, refusals and why runs waited. On a dashboard, for a member who holds figures:read. */
+          figures: {
+            /** The figures to read, by name. */
+            names: ("runs.started" | "runs.succeeded" | "runs.failed" | "runs.timed_out" | "runs.lost" | "runs.cancelled" | "runs.ms" | "queue_wait.ms" | "queue_wait.count" | "queue_wait.ms.max" | "memory.mb" | "memory.count" | "memory.mb.max" | "requests.count" | "requests.ms" | "requests.errors" | "rows.returned" | "refused.auth" | "refused.rate" | "refused.webhook" | "queued.max" | "wait.no_worker.max" | "wait.busy.max" | "wait.workspace_limit" | "wait.slots" | "wait.share" | "wait.memory" | "runs.ended" | "runs.failed_share" | "runs.avg_ms" | "queue_wait.avg_ms" | "memory.avg_mb" | "requests.avg_ms" | "refused.count" | "wait.count")[];
+            /** The length of each period, or `all` for one figure over the whole span. Default: hour. */
+            every?: "5m" | "hour" | "day" | "all";
+            /** A row for each workspace in each period. Needs `scope: tenant`. */
+            by?: "workspace";
+            /** Whose figures: this workspace's (the default) or the whole tenant's. */
+            scope?: "workspace" | "tenant";
+          };
         };
         /** The page's filters that narrow it, each by the column it narrows or the parameter it fills. */
         filters?: {
@@ -904,6 +916,18 @@ export type InterfaceBody = {
               flows?: string[];
               /** `mine` lists only those the viewer may decide; `all` every one they may read. */
               whose?: "mine" | "all";
+            };
+          } | {
+            /** The tenant's figures, counted by the instance every five minutes: runs, requests, refusals and why runs waited. On a dashboard, for a member who holds figures:read. */
+            figures: {
+              /** The figures to read, by name. */
+              names: ("runs.started" | "runs.succeeded" | "runs.failed" | "runs.timed_out" | "runs.lost" | "runs.cancelled" | "runs.ms" | "queue_wait.ms" | "queue_wait.count" | "queue_wait.ms.max" | "memory.mb" | "memory.count" | "memory.mb.max" | "requests.count" | "requests.ms" | "requests.errors" | "rows.returned" | "refused.auth" | "refused.rate" | "refused.webhook" | "queued.max" | "wait.no_worker.max" | "wait.busy.max" | "wait.workspace_limit" | "wait.slots" | "wait.share" | "wait.memory" | "runs.ended" | "runs.failed_share" | "runs.avg_ms" | "queue_wait.avg_ms" | "memory.avg_mb" | "requests.avg_ms" | "refused.count" | "wait.count")[];
+              /** The length of each period, or `all` for one figure over the whole span. Default: hour. */
+              every?: "5m" | "hour" | "day" | "all";
+              /** A row for each workspace in each period. Needs `scope: tenant`. */
+              by?: "workspace";
+              /** Whose figures: this workspace's (the default) or the whole tenant's. */
+              scope?: "workspace" | "tenant";
             };
           };
           /** The page's filters that narrow it, each by the column it narrows or the parameter it fills. */
@@ -1705,8 +1729,8 @@ export type WidgetBody = {
       label?: string;
       /** Whether the widget cannot be drawn without it. Default true. */
       required?: boolean;
-      /** Where it may come from: a table, a query, SQL or approvals. */
-      sources?: ("table" | "query" | "sql" | "approvals")[];
+      /** Where it may come from: a table, a query, SQL, approvals or figures. */
+      sources?: ("table" | "query" | "sql" | "approvals" | "figures")[];
       /** For a summary: how many values it may work out. */
       values?: {
         /** The fewest. */

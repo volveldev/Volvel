@@ -14,3 +14,4 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Finished tasks kept 7 days | `apps/control-plane/src/kernel/retention.ts:33` | second agent, code, 2026-11-23 | holds |
 | tenant:write or operator binding | `apps/console/src/screens/Retention.tsx:138` | second agent, code, 2026-11-23 | holds |
 | Periods, defaults, bounds; tenant:read to see and tenant:write or an operator's binding to change; Governance group; topic | `apps/control-plane/src/routes/tenants.ts:551`, `apps/console/src/nav.ts:213` | second agent, run, 2026-11-23 | holds |
+| Figures field, default 90, RETENTION_FIGURES_DAYS | `apps/console/src/screens/Retention.tsx:38`, `apps/control-plane/src/config.ts:323` | Claude, code, 2026-11-28 | holds |

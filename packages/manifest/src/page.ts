@@ -39,6 +39,7 @@ import {
   type RecordRef,
   widgetRulesSchema,
 } from "./action.js";
+import { FIGURE_FACTS, FIGURE_NAMES } from "./figures.js";
 import * as parts from "./parts.js";
 import type { KindDefinition, ManifestIssue } from "./registry.js";
 import type { TableBody } from "./table.js";
@@ -278,6 +279,43 @@ const sourceSchema = {
         },
       },
       required: ["approvals"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      properties: {
+        figures: {
+          type: "object",
+          description:
+            "The tenant's figures, counted by the instance every five minutes: runs, requests, refusals and why runs waited. On a dashboard, for a member who holds figures:read.",
+          properties: {
+            names: {
+              type: "array",
+              minItems: 1,
+              maxItems: 6,
+              uniqueItems: true,
+              items: { enum: [...FIGURE_NAMES] },
+              description: "The figures to read, by name.",
+            },
+            every: {
+              enum: ["5m", "hour", "day", "all"],
+              description:
+                "The length of each period, or `all` for one figure over the whole span. Default: hour.",
+            },
+            by: {
+              const: "workspace",
+              description: "A row for each workspace in each period. Needs `scope: tenant`.",
+            },
+            scope: {
+              enum: ["workspace", "tenant"],
+              description: "Whose figures: this workspace's (the default) or the whole tenant's.",
+            },
+          },
+          required: ["names"],
+          additionalProperties: false,
+        },
+      },
+      required: ["figures"],
       additionalProperties: false,
     },
   ],
@@ -1212,6 +1250,53 @@ export function checkWidgets(
               say(`${where}/source/approvals/flows/${which}`, `there is no flow "${path}"`);
           });
         }
+        continue;
+      }
+      if ("figures" in source) {
+        const figures = source.figures;
+        if (declared.shape !== "summary" || !(declared.sources ?? []).includes("figures")) {
+          say(`${where}/source`, `${definition.title} can't read figures`);
+          continue;
+        }
+        if (context.surface !== "dashboard") {
+          say(`${where}/source`, "figures are read on a dashboard, not on an app's page");
+          continue;
+        }
+        for (const [which, name] of figures.names.entries()) {
+          if (!(name in FIGURE_FACTS))
+            say(`${where}/source/figures/names/${which}`, `there is no figure "${name}"`);
+        }
+        if (figures.by && figures.scope !== "tenant")
+          say(
+            `${where}/source/figures/by`,
+            "breaks the tenant's figures down: set `scope: tenant`",
+          );
+        // As a summary: the period (unless one for the whole span) and `by` are its breakdowns.
+        const values = declared.values ?? { min: 1, max: 1 };
+        const breakdowns = declared.breakdowns ?? { min: 0, max: 1 };
+        const have = (figures.every === "all" ? 0 : 1) + (figures.by ? 1 : 0);
+        if (figures.names.length < values.min || figures.names.length > values.max)
+          say(
+            `${where}/source/figures/names`,
+            values.min === values.max
+              ? `${definition.title} reads ${values.min === 1 ? "one figure" : `${values.min} figures`}`
+              : `${definition.title} reads ${values.min} to ${values.max} figures`,
+          );
+        if (have < breakdowns.min || have > breakdowns.max)
+          say(
+            `${where}/source/figures`,
+            `${definition.title} is broken down ${breakdowns.min === breakdowns.max ? breakdowns.min : `${breakdowns.min} to ${breakdowns.max}`} way${breakdowns.max === 1 ? "" : "s"}, and these figures are ${have} (the period, and \`by\`)`,
+          );
+        // Only a range of dates narrows figures: the span they are read over.
+        (input.filters ?? []).forEach((binding, bound) => {
+          const path = `${where}/filters/${bound}`;
+          const filter = byName.get(binding.filter);
+          if (!filter) say(`${path}/filter`, `the page has no filter "${binding.filter}"`);
+          else if (filter.type !== "date_range")
+            say(path, "figures are narrowed by a range of dates only");
+          else if (binding.column !== undefined && binding.column !== "at")
+            say(`${path}/column`, 'a range of dates narrows figures by the column "at"');
+        });
         continue;
       }
       if (declared.shape === "approvals") {

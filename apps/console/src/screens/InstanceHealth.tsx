@@ -5,6 +5,7 @@ import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { KeyValues, PageHeader, Panel, SectionLabel } from "../kit/layout.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
+import { FiguresSection } from "./Figures.tsx";
 
 interface Check {
   ok: boolean;
@@ -40,7 +41,13 @@ export interface ReplicaSettings {
   sqlStatementTimeoutMs: number;
   scheduleBacklogLimit: number;
   triggersPausedByEnvironment: boolean;
-  retention: { runsDays: number; eventsDays: number; refusalsDays: number; auditDays: number };
+  retention: {
+    runsDays: number;
+    eventsDays: number;
+    refusalsDays: number;
+    auditDays: number;
+    figuresDays: number;
+  };
   mail: { from: string } | { capturedToFiles: true } | null;
   publicUrl: string;
   appsAddress: "separate" | "console";
@@ -299,6 +306,7 @@ function Replica() {
               { label: "Kept: events", value: days(s.retention.eventsDays) },
               { label: "Kept: refusals", value: days(s.retention.refusalsDays) },
               { label: "Kept: audit log", value: days(s.retention.auditDays) },
+              { label: "Kept: figures", value: days(s.retention.figuresDays) },
             ]}
           />
           <KeyValues
@@ -390,6 +398,7 @@ export function InstanceHealth() {
         description="Whether this replica is ready, its keys, and what it is set to."
       />
       <Health />
+      <FiguresSection base="/instance" by="tenant" of="this instance" />
       <MasterKeyStatus />
       <Replica />
       <MetricsInfo />

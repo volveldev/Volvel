@@ -34,7 +34,14 @@ export function derivedToolName(prefix: string, path: string): string {
 }
 
 /** The names of the tools every agent is offered, which no script or flow may take. */
-export const RESERVED_TOOL_NAMES = ["get_run", "get_flow_run", "list_approvals", "decide_approval"];
+export const RESERVED_TOOL_NAMES = [
+  "get_run",
+  "get_flow_run",
+  "list_approvals",
+  "decide_approval",
+  "get_health",
+  "get_figures",
+];
 
 /**
  * The name of the tool an agent sees for a script or a flow: the one its author

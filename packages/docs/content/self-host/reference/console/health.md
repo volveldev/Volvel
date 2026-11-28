@@ -80,6 +80,25 @@ The section is **Metrics**. It says that `/api/v1/metrics` gives every series in
 | **Tenant and workspace labels** | **Yes** or **No**. |
 | **Also sent by OTLP** | **Yes** or **No**. |
 
+## Figures
+
+The section is **Figures**: how the instance, every tenant together has done, drawn with the same chart, stat and table widgets as any dashboard. Figures are counted every five minutes and kept for the retention set for figures (90 days unless changed).
+
+- **Status**, at the top: **Healthy**, **Waiting** or **Failing**, with a sentence for each reason, such as runs due with no worker to take them, runs waiting for a free run slot, or half the runs of the last 15 minutes failing. It is read from `/api/v1/instance/health`.
+- **Period**: **Last 24 hours** (by the hour), **7 days** or **30 days** (by the day). The choice is kept in the address (`?figures=7d`), so a reload or a shared link keeps it.
+- **Refresh** reads the figures again.
+
+| Widget | What it shows |
+| --- | --- |
+| **Runs ended** | Script runs that ended in each period, however they ended. |
+| **Failed share** | The share of ended runs that did not succeed. |
+| **Average wait (s)** and **Longest wait (s)** | How long first attempts waited from when they were due until a worker took them. |
+| **Why runs waited** | Times a worker was turned away while a run was due, by reason (fair share, memory, no run slot, workspace limit), and the most runs due at once with no worker, or waiting for a busy worker. |
+| **Requests and refusals** | API requests about every tenant, and those refused for any reason. |
+| **Each tenant** | Runs ended, failed share, average wait, waits and refusals for each tenant. |
+
+When nothing was counted in the period, the section says "Nothing was counted in this period yet. Figures are counted every five minutes."
+
 ## States
 
 | State | What you see |
@@ -95,6 +114,7 @@ The section is **Metrics**. It says that `/api/v1/metrics` gives every series in
 | Action | Needs |
 | --- | --- |
 | See the **Master key** and **This replica's settings** sections | `instance:read` at the instance. |
+| See **Figures** | `instance:read` at the instance. Every tenant's figures are shown, with no access grant: they are counts and times, never rows, inputs or outputs. |
 | **Check again**, and the readiness lines | Nothing: `/api/v1/readyz` is public. |
 
 ## Related

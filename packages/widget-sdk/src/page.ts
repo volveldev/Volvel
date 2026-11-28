@@ -91,7 +91,20 @@ export type WidgetSource =
    * those of the flows named, or of every flow with an approval step. `whose` is the ones the
    * viewer may decide ("mine", the default) or every one they may read ("all").
    */
-  | { approvals: { flows?: string[]; whose?: "mine" | "all" } };
+  | { approvals: { flows?: string[]; whose?: "mine" | "all" } }
+  /**
+   * The tenant's figures (#30), counted by the instance: names from the figures reference, a
+   * period (`hour` by default), and whose: this workspace's (the default) or the whole
+   * tenant's, which `by: "workspace"` breaks down. Dashboards only.
+   */
+  | {
+      figures: {
+        names: string[];
+        every?: "5m" | "hour" | "day" | "all";
+        by?: "workspace";
+        scope?: "workspace" | "tenant";
+      };
+    };
 
 /**
  * What a condition of a query built from menus may compare with, besides a

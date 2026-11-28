@@ -14,6 +14,7 @@ export interface Pruned {
   flowRuns: number;
   events: number;
   refusals: number;
+  figures: number;
   payloads: number;
   files: number;
   tasks: number;
@@ -52,6 +53,7 @@ function resolve(
         events_days: number | null;
         refusals_days: number | null;
         audit_days: number | null;
+        figures_days: number | null;
       }
     | undefined
     | null,
@@ -61,6 +63,7 @@ function resolve(
     eventsDays: row?.events_days ?? defaults.eventsDays,
     refusalsDays: row?.refusals_days ?? defaults.refusalsDays,
     auditDays: row?.audit_days ?? defaults.auditDays,
+    figuresDays: row?.figures_days ?? defaults.figuresDays,
   };
 }
 
@@ -75,6 +78,7 @@ export async function policies(kernel: Kernel): Promise<Map<string, Policy>> {
       "tenant_retention.events_days",
       "tenant_retention.refusals_days",
       "tenant_retention.audit_days",
+      "tenant_retention.figures_days",
     ])
     .execute();
   return new Map(rows.map((row) => [row.id, resolve(kernel.config.retention, row)]));
@@ -114,6 +118,7 @@ export async function pruneOnce(
         flowRuns: 0,
         events: 0,
         refusals: 0,
+        figures: 0,
         payloads: 0,
         files: 0,
         tasks: 0,
@@ -246,6 +251,32 @@ async function pruneTenant(
       deadline,
     );
   }
+  pruned.figures += await pruneFigures(kernel, tenantId, policy.figuresDays, batch, deadline);
+}
+
+/** Deletes a tenant's figures older than `keepDays`, a batch at a time. */
+async function pruneFigures(
+  kernel: Kernel,
+  tenantId: string,
+  keepDays: number,
+  batch: number,
+  deadline: number,
+): Promise<number> {
+  let total = 0;
+  while (Date.now() <= deadline) {
+    const result = await sql`
+      delete from figure where ctid in (
+        select ctid from figure
+        where tenant_id = ${tenantId}
+          and bucket < now() - make_interval(days => ${keepDays})
+        order by bucket limit ${batch}
+      )
+    `.execute(kernel.db);
+    const count = Number(result.numAffectedRows ?? 0n);
+    total += count;
+    if (count < batch) break;
+  }
+  return total;
 }
 
 /**

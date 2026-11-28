@@ -505,13 +505,25 @@ function serve(role: string, scope: Scope) {
       return body({ default: { notify: "ops/chat" }, overrides: [] });
     }
     if (path === `${base}/retention`) {
-      const days = { runsDays: 30, eventsDays: 30, refusalsDays: 30, auditDays: 365 };
+      const days = {
+        runsDays: 30,
+        eventsDays: 30,
+        refusalsDays: 30,
+        auditDays: 365,
+        figuresDays: 90,
+      };
       const bound = { min: 1, max: 3650 };
       return body({
         ...days,
         effective: days,
         defaults: days,
-        bounds: { runsDays: bound, eventsDays: bound, refusalsDays: bound, auditDays: bound },
+        bounds: {
+          runsDays: bound,
+          eventsDays: bound,
+          refusalsDays: bound,
+          auditDays: bound,
+          figuresDays: bound,
+        },
       });
     }
     if (path === "/permissions") return body({ items: PERMISSION_KINDS });

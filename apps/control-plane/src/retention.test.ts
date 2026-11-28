@@ -184,8 +184,8 @@ describe("the policy", () => {
     const before = (await alice.get(`/tenants/${tenant}/retention`)).body;
     expect(before).toMatchObject({
       runsDays: null,
-      effective: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400 },
-      defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400 },
+      effective: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+      defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
       bounds: { auditDays: { min: 90, max: 3650 } },
     });
     const set = await alice.put(`/tenants/${tenant}/retention`, { runsDays: 1 });
@@ -291,6 +291,37 @@ describe("a retention pass", () => {
       (row) => row.id,
     );
     expect(refusals).toEqual([newRefusal.id]);
+  });
+
+  test("figures older than the tenant's figures days go, and newer ones stay", async () => {
+    expect(
+      (await alice.put(`/tenants/${tenant}/retention`, { figuresDays: 10 })).body,
+    ).toMatchObject({ figuresDays: 10, effective: { figuresDays: 10 } });
+    // A bucket is on a five-minute boundary.
+    const bucket = (days: number) => new Date(Math.floor(ago(days).getTime() / 300_000) * 300_000);
+    const figure = (tenantId: string, days: number) => ({
+      tenant_id: tenantId,
+      workspace_id: tenantId === tenant ? workspace : keeperWorkspace,
+      bucket: bucket(days),
+      name: "runs.started",
+      value: 3,
+    });
+    await t.db
+      .insertInto("figure")
+      .values([figure(tenant, 20), figure(tenant, 5), figure(keeper, 20)])
+      .execute();
+
+    const pruned = await pruneOnce(t.kernel);
+    expect(pruned !== "busy" && pruned.figures).toBe(1);
+    const left = await t.db
+      .selectFrom("figure")
+      .select(["tenant_id", "bucket"])
+      .where("name", "=", "runs.started")
+      .execute();
+    expect(
+      left.filter((row) => row.tenant_id === tenant).map((row) => row.bucket.getTime()),
+    ).toEqual([bucket(5).getTime()]);
+    expect(left.filter((row) => row.tenant_id === keeper)).toHaveLength(1);
   });
 
   test("one replica prunes at a time", async () => {

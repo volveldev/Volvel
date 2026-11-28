@@ -1,7 +1,7 @@
 ---
 title: Retention
 topic: tenant-retention
-description: "Every control, state and permission of the Retention screen: the four periods, their defaults and bounds, and what shortening one removes."
+description: "Every control, state and permission of the Retention screen: the five periods, their defaults and bounds, and what shortening one removes."
 subjects: [retention, audit]
 moved_from:
   - tenant/retention
@@ -19,8 +19,9 @@ Each field is labeled with the kind and "(days)", shows the instance's default a
 | **Events (days)** | Events published by scripts, flows and the API. | 30 | 1 to 3650 |
 | **Refused requests (days)** | Webhook requests and SCIM pushes that were turned away. | 7 | 1 to 3650 |
 | **Audit log (days)** | Who changed what. | 400 | 90 to 3650 |
+| **Figures (days)** | Runs, waits, requests and refusals counted every five minutes, shown on the tenant's dashboard. | 90 | 1 to 3650 |
 
-The defaults are those of an instance that has not changed them. An instance sets its own with the settings `RETENTION_RUNS_DAYS`, `RETENTION_EVENTS_DAYS`, `RETENTION_REFUSALS_DAYS` and `RETENTION_AUDIT_DAYS`, and the placeholder and "Now" show what applies. A number outside the allowed range is refused at the field: "A whole number of days from 90 to 3650."
+The defaults are those of an instance that has not changed them. An instance sets its own with the settings `RETENTION_RUNS_DAYS`, `RETENTION_EVENTS_DAYS`, `RETENTION_REFUSALS_DAYS`, `RETENTION_AUDIT_DAYS` and `RETENTION_FIGURES_DAYS`, and the placeholder and "Now" show what applies. A number outside the allowed range is refused at the field: "A whole number of days from 90 to 3650."
 
 Finished tasks of Volvel itself (reading schemas, sending alerts, trying connections) are kept 7 days, and there is no field for that. No hold exists that keeps one run or entry past its period.
 

@@ -125,6 +125,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "never",
   },
+  // Figures (#30): what this instance counted of the tenant. Counted again where it goes.
+  {
+    table: "figure",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["workspace_id", "bucket", "name"],
+    export: "never",
+  },
   {
     table: "health_check",
     ofTenant: own,

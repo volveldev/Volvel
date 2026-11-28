@@ -69,6 +69,7 @@ export {
   StoredResource,
 } from "./envelope.js";
 export { ERROR_CODES, type ErrorCode, type ErrorCodeEntry, isErrorCode } from "./errors.js";
+export * from "./figures.js";
 export { fileSchemas } from "./file-schema.js";
 export {
   DOC_KIND,

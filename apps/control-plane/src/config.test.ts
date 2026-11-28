@@ -64,7 +64,7 @@ describe("configuration", () => {
         metricsIntervalMs: 60000,
       },
       managedWorkerUser: { uid: 10001, gid: 10001 },
-      retention: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400 },
+      retention: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
       egressAllow: { networks: [], hosts: [] },
       trustedProxies: 1,
       authLimits: true,
@@ -131,7 +131,7 @@ describe("configuration", () => {
   test("history is kept 30, 30, 7 and 400 days unless the operator says otherwise, within bounds", () => {
     expect(
       loadConfig({ ...valid, RETENTION_RUNS_DAYS: "90", RETENTION_AUDIT_DAYS: "730" }).retention,
-    ).toEqual({ runsDays: 90, eventsDays: 30, refusalsDays: 7, auditDays: 730 });
+    ).toEqual({ runsDays: 90, eventsDays: 30, refusalsDays: 7, auditDays: 730, figuresDays: 90 });
     expect(() => loadConfig({ ...valid, RETENTION_AUDIT_DAYS: "30" })).toThrow(
       /RETENTION_AUDIT_DAYS must be a whole number of days from 90 to 3650/,
     );

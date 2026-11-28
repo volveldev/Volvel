@@ -33,3 +33,4 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build (a7 merged), throwaway instance http://localhost:8722 (database a7r34, Fernhill seeded), lane CLI `packages/cli/dist/bin.js`. `pnpm docs:check` passes. The query, data source and dashboard files validate; the TypeScript query and dashboard build.
+| `figures` source: fields, defaults (hour, workspace), 1 to 6 names, `by` needs `scope: tenant`, dashboards only, `figures:read`, span from a date range or the last 24 hours, 400 days and 2000 periods | `packages/manifest/src/page.ts` (sourceSchema, `"figures" in source` check), `apps/control-plane/src/kernel/data/query/inputs.ts` (readWidget, figures branch), `apps/control-plane/src/figures-widget.test.ts` | Claude, code and test, 2026-11-28 | holds |

@@ -72,6 +72,15 @@ export const PERMISSION_KINDS: readonly PermissionKind[] = [
     },
   },
   {
+    kind: "figures",
+    label: "Figures",
+    group: "Tenant",
+    scope: "tenant",
+    verbs: {
+      read: "See how the tenant's runs, requests and refusals have gone, and why runs waited: counts and times, never rows, inputs or outputs.",
+    },
+  },
+  {
     kind: "access_grant",
     label: "Operator access",
     group: "Instance",

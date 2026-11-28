@@ -5,6 +5,7 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | Defaults and bounds. | `config.ts:137-141,320-323` | writer, 2026-11-23 | holds |
+| Figures row: 90 days, `RETENTION_FIGURES_DAYS`, 1 to 3650. | `config.ts:146,323` | Claude, code, 2026-11-28 | holds |
 | Pass every ten minutes on one replica. | `background.ts:27` | writer, 2026-11-23 | holds |
 | Audit months: partitions, export before removal, 50,000 rows a part, key names. | `kernel/retention.ts:29,360,401-427` | writer, 2026-11-23 | holds |
 | `GET /api/v1/audit-export` needs `audit:read`. | openapi | writer, 2026-11-23 | holds |

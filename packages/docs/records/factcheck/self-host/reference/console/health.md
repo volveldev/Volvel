@@ -44,3 +44,12 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The Apps row says "At the console's address, each app sandboxed" or "At their own address, <url>"; `appsAddress` is `console` or `separate`. | `routes/instance.ts:33,67`; `apps/console/src/screens/InstanceHealth.tsx` | writer, read in code, not run, 2026-11-28 | holds |
+
+## Figures (#30), 2026-11-28
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Figures section is on Instance health, by tenant | `apps/console/src/screens/InstanceHealth.tsx:8` | writer, run (walk at 1440/768/390, light and dark) | held |
+| Period choices, kept in the address as `figures` | `apps/console/src/screens/Figures.tsx:31` | writer, run (reload kept 7 days) | held |
+| The empty sentence | `apps/console/src/screens/Figures.tsx:48` | writer, code | held |
+| Operators read every tenant's figures with instance:read and no grant | `apps/control-plane/src/routes/figures.ts` (`/instance/figures`), `apps/control-plane/src/figures.test.ts` | writer, test | held |

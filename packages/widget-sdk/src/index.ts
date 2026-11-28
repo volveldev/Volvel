@@ -52,8 +52,8 @@ export const DATA_SHAPES = ["rows", "summary", "record", "approvals"] as const;
 export type DataShape = (typeof DATA_SHAPES)[number];
 
 /** Where a data input may come from. SQL is never offered on an app's page. */
-export const SOURCE_KINDS = ["table", "query", "sql", "approvals"] as const;
-/** Where a widget's data may come from: a table, a query, SQL or the workspace's approvals. */
+export const SOURCE_KINDS = ["table", "query", "sql", "approvals", "figures"] as const;
+/** Where a widget's data may come from: a table, a query, SQL, the workspace's approvals or the instance's figures. */
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
 /** One thing a widget reads: its shape, what it is called, whether it is needed and where it may come from. */

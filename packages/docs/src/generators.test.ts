@@ -122,7 +122,7 @@ test("a kind's table says defaults, values, limits and patterns (API-05)", () =>
 
 test("there is one page of the API for each tag, and each route is on its tag's page (API-06)", () => {
   const tags = description.tags.map((tag) => tag.name);
-  expect(tags.length).toBe(33);
+  expect(tags.length).toBe(34);
   for (const tag of tags) {
     const name = `api/${tag.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
     expect(api.has(name), name).toBe(true);

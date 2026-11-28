@@ -498,7 +498,7 @@ test("an operator turns workers off for a tenant and reads its retention from th
     return {};
   };
   routes[`GET ${base}/retention`] = () => ({
-    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400 },
+    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
   });
   const { Tenants } = await import("./screens/Tenants.tsx");
   show(<Tenants me={operatorMe} />);
