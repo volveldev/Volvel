@@ -398,7 +398,7 @@ export function scimRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
       });
       // Every refusal here is said the way SCIM says one, so a provider can read it.
-      scim.setErrorHandler((error, request, reply) => {
+      scim.setErrorHandler(async (error, request, reply) => {
         const known = asScimError(error);
         const failure = error as { statusCode?: number; message: string; validation?: unknown };
         const status = known?.status ?? (failure.validation ? 400 : (failure.statusCode ?? 500));
@@ -412,7 +412,8 @@ export function scimRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             : /\/Groups(\/|$)/.test(request.url)
               ? "Groups"
               : "other";
-          void recordScimRefusal(kernel, {
+          // Kept before the answer is sent, so whoever reads the refusals next sees this one.
+          await recordScimRefusal(kernel, {
             providerId: scope.provider.id,
             tenantId: scope.provider.tenantId,
             method: request.method,
@@ -1042,8 +1043,7 @@ async function recordScimRefusal(
     reason: string;
   },
 ) {
-  // The moment is taken when the refusal is made, not when the row is written: it is kept after
-  // the answer is sent, so two refusals in a row could otherwise be written, and listed, swapped.
+  // The moment is taken when the refusal is made, not when the row is written.
   const id = newId();
   const occurredAt = new Date();
   await kernel.db
