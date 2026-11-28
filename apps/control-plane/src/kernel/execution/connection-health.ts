@@ -13,7 +13,7 @@ interface Tried {
  * A connection's Test is kept as its health: what the list shows until the
  * next Test, or until its settings change.
  */
-onTaskEnded("test-connection", async (kernel, task, outcome) => {
+onTaskEnded("test-connection", async (_kernel, task, outcome, db) => {
   if (!task.subject) return;
   let problem: string | null;
   let latencyMs: number | null = null;
@@ -30,7 +30,7 @@ onTaskEnded("test-connection", async (kernel, task, outcome) => {
     problem =
       outcome.error.message.replace(/^(GET|POST) \S+ answered \d+: /, "") || "No worker answered.";
   }
-  await recordHealth(kernel.db, {
+  await recordHealth(db, {
     tenantId: task.tenant_id,
     workspaceId: task.workspace_id,
     kind: "connection",

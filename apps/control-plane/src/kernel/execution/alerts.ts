@@ -11,7 +11,7 @@ import { onTaskEnded, poolOfConnection, queueTask } from "./tasks.js";
  * A notification is posted by one of the tenant's workers, not by the control
  * plane (decision 0001): the alert says `notified` once the worker has.
  */
-onTaskEnded("deliver", async (kernel, task, outcome) => {
+onTaskEnded("deliver", async (kernel, task, outcome, db) => {
   const [table, id] = (task.subject ?? "").split(":") as [string, string | undefined];
   if (!id || (table !== "run" && table !== "flow_run")) return;
   const result =
@@ -22,7 +22,7 @@ onTaskEnded("deliver", async (kernel, task, outcome) => {
   await sql`
     update ${sql.table(table)} set alert = coalesce(alert, '{}'::jsonb) || ${JSON.stringify(result)}::jsonb
     where id = ${id} and tenant_id = ${task.tenant_id}
-  `.execute(kernel.db);
+  `.execute(db);
 });
 
 interface FailedRun {
