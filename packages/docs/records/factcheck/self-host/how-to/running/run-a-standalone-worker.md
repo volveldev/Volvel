@@ -20,3 +20,11 @@ Run: credential with pool `plant`, worker from deploy/worker/compose.yaml (with 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | A worker keeps working with an instance up to three minor versions newer; upgrade the instance first. | issue #27; no refusal of an older worker in `routes/execution.ts` | writer, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A standalone worker starts as root, reads the token file, then becomes `node`; as user 1000 it reads the file as 1000. | `packages/worker/src/bin.ts:72-86` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

@@ -21,3 +21,14 @@ test("the copy of node that may switch users is run by root and the control plan
   expect(dockerfile.slice(capabilities)).not.toMatch(/ch(mod|own)[^\n]*node-cp/);
   expect(dockerfile.match(/setcap /g)).toHaveLength(1);
 });
+
+/**
+ * #29: the image's set-user-ID programs (su, mount, passwd...) are a way up for a worker's script
+ * to try, and nothing in the image needs them. Their bits are cleared after every package is in.
+ */
+test("no program in the image runs as its file's owner", () => {
+  const dockerfile = readFileSync(new URL("../../../Dockerfile", import.meta.url), "utf8");
+  const cleared = dockerfile.indexOf("find / -xdev -type f -perm /6000 -exec chmod a-s {} +");
+  expect(cleared).toBeGreaterThan(-1);
+  expect(cleared).toBeGreaterThan(dockerfile.lastIndexOf("apt-get install"));
+});

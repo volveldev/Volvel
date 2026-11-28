@@ -174,6 +174,63 @@ describe("the worker host", () => {
     expect(ended.sort()).toEqual(["a", "b", "c"]);
   });
 
+  test("a worker's user is emptied before another worker is given it, and one that cannot be is never given again (#29)", async () => {
+    leases = [
+      { id: "a", tenantId: "t-a", token: "vxw_a", idleExitSeconds: 1 },
+      { id: "b", tenantId: "t-b", token: "vxw_b", idleExitSeconds: 1 },
+      { id: "c", tenantId: "t-c", token: "vxw_c", idleExitSeconds: 1 },
+    ];
+    const bin = join(scratch, "quick.mjs");
+    await writeFile(bin, "process.stdin.resume(); setTimeout(() => process.exit(0), 150);");
+    const own = self();
+    const order: string[] = [];
+    const recording = ((command: string, args: string[], options: Record<string, unknown>) => {
+      order.push(`start ${options.uid as number}`);
+      const { uid: _uid, gid: _gid, ...rest } = options;
+      return spawn(command, args, { ...rest, uid: own.uid, gid: own.gid } as never);
+    }) as unknown as typeof Spawn;
+    const logged: { level: string; message: string }[] = [];
+    // The first user's leftovers are removed; the next time, one process will not die.
+    let sweeps = 0;
+    const host = new WorkerHost({
+      url,
+      token: TOKEN,
+      user: { uid: 20000, gid: 30000, count: 2 },
+      scratchRoot: scratch,
+      spawn: recording,
+      workerBin: bin,
+      leaseWaitSeconds: 0,
+      maxWorkers: 1,
+      log: (level, message) => logged.push({ level, message }),
+      sweep: (user) => {
+        order.push(`sweep ${user.uid}`);
+        sweeps += 1;
+        // At start the one slot this host may use is swept, empty; then the workers' users, as
+        // they end: the first left a process and a file, the second a process that will not die.
+        if (sweeps === 1) return { killed: 0, removed: [], left: [] };
+        if (sweeps === 2) return { killed: 1, removed: ["/tmp/left"], left: [] };
+        return { killed: 1, removed: [], left: [4242] };
+      },
+    });
+    const running = host.run();
+    for (let i = 0; i < 100 && ended.length < 3; i++) await sleep(50);
+    await host.stop(1);
+    await running;
+    // Each user is emptied before it is given again; one that could not be is not given.
+    expect(order.slice(0, 6)).toEqual([
+      "sweep 20000",
+      "start 20000",
+      "sweep 20000",
+      "start 20000",
+      "sweep 20000",
+      "start 20001",
+    ]);
+    expect(logged.some((one) => /left processes or files behind/.test(one.message))).toBe(true);
+    expect(
+      logged.some((one) => /could not be emptied/.test(one.message) && one.level === "error"),
+    ).toBe(true);
+  });
+
   test("a control plane whose managed workers are not set to host is said once, and asked again only after a long pause (HOST-19)", async () => {
     routeOff = true;
     const logged: { level: string; message: string }[] = [];

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,20 +7,29 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 /**
  * The worker host's start script writes the firewall rules a worker's user is held to
- * (HOST-06, D20). It is run here with stand-ins for `iptables`, `getent` and `node`
- * that write down what they were asked.
+ * (HOST-06, D20, #29). It is run here with stand-ins for `nft`, `getent` and `node` that write
+ * down what they were given. The rules are one nftables table, loaded at once, matching the
+ * worker's user with `meta skuid`: Fly's kernel refused every per-user iptables rule.
  */
 const script = fileURLToPath(new URL("../../../deploy/image/volvel-worker-host", import.meta.url));
 let dir: string;
+const stub = async (name: string, body: string) => {
+  await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
+  await chmod(join(dir, name), 0o755);
+};
+/** An `nft` that loads a file by keeping it, and lists what it kept; `refuse` makes it fail a load. */
+const nft = (refuse = false) =>
+  stub(
+    "nft",
+    `case "$1 $2" in
+  "list tables") exit 0 ;;
+  "-f "*) ${refuse ? 'echo "Error: Could not process rule" >&2; exit 1' : `cat "$2" >> "${dir}/loaded"`} ;;
+  "list table") cat "${dir}/loaded" 2>/dev/null ;;
+esac`,
+  );
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), "firewall-"));
-  const stub = async (name: string, body: string) => {
-    await writeFile(join(dir, name), `#!/bin/sh\n${body}\n`);
-    await chmod(join(dir, name), 0o755);
-  };
-  for (const tool of ["iptables", "ip6tables"]) {
-    await stub(tool, `[ "$1" = "-n" ] && exit 0\necho "${tool} $*" >> "${dir}/rules"`);
-  }
+  await nft();
   await stub(
     "getent",
     `case "$1 $2" in
@@ -29,57 +38,142 @@ beforeEach(async () => {
   "ahostsv4 api.corp") echo "192.168.9.9 STREAM api.corp" ;;
 esac`,
   );
-  await stub("node", `echo "node $*" >> "${dir}/rules"`);
+  await stub("node", `echo "node $*" >> "${dir}/started"`);
+  await stub("hostname", 'echo "10.9.9.9"');
   await writeFile(join(dir, "resolv.conf"), "nameserver 127.0.0.11\nnameserver fdaa::3\n");
 });
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
-async function run(args: string[], env: Record<string, string>): Promise<string[]> {
+async function run(args: string[], env: Record<string, string>) {
   const result = spawnSync("sh", [script, ...args], {
     env: {
       PATH: `${dir}:/usr/bin:/bin`,
       VOLVEL_RESOLV_CONF: join(dir, "resolv.conf"),
+      VOLVEL_FIREWALL_FILE: join(dir, "rules.nft"),
+      VOLVEL_FIREWALL_REFRESH: "0",
       ...env,
     },
     encoding: "utf8",
   });
-  expect(result.status).toBe(0);
-  return (await readFile(join(dir, "rules"), "utf8")).trim().split("\n");
+  const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "");
+  return {
+    status: result.status,
+    output: `${result.stdout}${result.stderr}`,
+    rules: await read("loaded"),
+    started: (await read("started")).trim(),
+  };
 }
-const accepts = (rules: string[]) => rules.filter((rule) => rule.endsWith("-j ACCEPT"));
+/** The addresses each set of the table lets workers reach, as last filled: `set: address`. */
+const filled = (rules: string) => {
+  const last = rules.slice(rules.lastIndexOf("flush set inet volvel_workers plane4"));
+  return [...last.matchAll(/add element inet volvel_workers (\w+) \{ ([^}]*) \}/g)].flatMap((one) =>
+    (one[2] as string).split(", ").map((address) => `${one[1]}: ${address}`),
+  );
+};
+const accepted = (rules: string) => filled(rules).map((one) => one.split(": ")[1] as string);
 
 describe("the worker host's firewall rules", () => {
   test("a control plane given with --url, with an IPv6-only name, and an IPv6 name server are accepted (HOST-06)", async () => {
-    const rules = await run(["--url", "http://app.internal:8080"], {});
-    const list = accepts(rules).map((rule) => rule.replace(/ -m owner --uid-owner \S+/, ""));
-    expect(list).toContain("ip6tables -A OUTPUT -d fdaa:0:1::5 -j ACCEPT");
-    expect(list).toContain("ip6tables -A OUTPUT -d fdaa::3 -j ACCEPT");
-    expect(list).toContain("iptables -A OUTPUT -d 127.0.0.11 -j ACCEPT");
+    const { status, rules, started } = await run(["--url", "http://app.internal:8080"], {});
+    expect(status).toBe(0);
+    // The control plane on its port alone, a name server on 53 alone (on Fly its address also
+    // serves the machines API), and Docker's loopback name server on any port, as Docker rewrites it.
+    expect(filled(rules).sort()).toEqual([
+      "allow4: 127.0.0.11",
+      "dns6: fdaa::3",
+      "plane6: fdaa:0:1::5",
+    ]);
+    expect(rules).toContain("ip6 daddr @plane6 tcp dport 8080 accept");
+    expect(rules).toContain("ip6 daddr @dns6 meta l4proto { tcp, udp } th dport 53 accept");
+    // Only what a worker's process sends is held to the rules. A packet with no socket, such as
+    // IPv6 neighbour discovery, never reaches the refusals: on Fly that cut the machine off.
+    expect(rules).toMatch(/chain out \{[^}]*meta skuid 10001-10256 jump workers\s*\}/);
+    expect(rules).not.toContain("!=");
+    const workers = rules.slice(rules.indexOf("chain workers"));
     // Accepted before the private ranges are refused, or the refusal wins.
-    const firstReject = rules.findIndex((rule) => rule.includes("-j REJECT"));
-    const lastAccept = rules.map((rule) => rule.endsWith("ACCEPT")).lastIndexOf(true);
-    expect(lastAccept).toBeLessThan(firstReject);
-    expect(rules.some((rule) => rule.includes("fc00::/7 -j REJECT"))).toBe(true);
-    expect(rules.at(-1)).toMatch(/^node .*host-bin\.js --url http:\/\/app\.internal:8080$/);
+    expect(workers.lastIndexOf(" accept")).toBeLessThan(workers.indexOf(" reject"));
+    expect(rules).toMatch(/ip6 daddr \{[^}]*fc00::\/7[^}]*\} reject/);
+    expect(rules).toMatch(/ip daddr \{[^}]*169\.254\.0\.0\/16[^}]*\} reject/);
+    // A table a start before this one left is replaced, not added to.
+    expect(rules.indexOf("delete table inet volvel_workers")).toBeLessThan(
+      rules.indexOf("table inet volvel_workers {"),
+    );
+    expect(started).toMatch(/^node .*host-bin\.js --url http:\/\/app\.internal:8080$/);
   });
 
   test("VOLVEL_URL still names the control plane, and nothing else is opened by default (D20)", async () => {
-    const rules = await run([], { VOLVEL_URL: "http://control-plane:8080" });
-    const list = accepts(rules).map((rule) => rule.replace(/ -m owner --uid-owner \S+/, ""));
-    expect(list).toContain("iptables -A OUTPUT -d 172.20.0.2 -j ACCEPT");
-    expect(list).toHaveLength(3);
+    const { rules } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(accepted(rules).sort()).toEqual(["127.0.0.11", "172.20.0.2", "fdaa::3"]);
   });
 
   test("WORKER_EGRESS_ALLOW opens what it lists for workers, and EGRESS_ALLOW does not (D20)", async () => {
-    const rules = await run([], {
+    const { rules } = await run([], {
       VOLVEL_URL: "http://control-plane:8080",
       EGRESS_ALLOW: "10.99.0.0/16",
       WORKER_EGRESS_ALLOW: "10.1.0.0/16, api.corp,fd12::/48",
     });
-    const list = accepts(rules).map((rule) => rule.replace(/ -m owner --uid-owner \S+/, ""));
-    expect(list).toContain("iptables -A OUTPUT -d 10.1.0.0/16 -j ACCEPT");
-    expect(list).toContain("iptables -A OUTPUT -d 192.168.9.9 -j ACCEPT");
-    expect(list).toContain("ip6tables -A OUTPUT -d fd12::/48 -j ACCEPT");
-    expect(list.join("\n")).not.toContain("10.99.0.0");
+    expect(accepted(rules)).toEqual(
+      expect.arrayContaining(["10.1.0.0/16", "192.168.9.9", "fd12::/48"]),
+    );
+    expect(rules).not.toContain("10.99.0.0");
+  });
+
+  test("rules that cannot be loaded stop the host: no worker starts without them (#29)", async () => {
+    await nft(true);
+    const { status, output, started } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(status).toBe(1);
+    expect(output).toContain("could not be loaded");
+    expect(started).toBe("");
+  });
+
+  test("without NET_ADMIN the host says so and starts, kept by the container's network alone", async () => {
+    await stub("nft", "exit 1");
+    const { status, output, started } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(status).toBe(0);
+    expect(output).toContain("no NET_ADMIN");
+    expect(started).toMatch(/host-bin\.js/);
+  });
+
+  test("an address of this machine's own is never allowed, whatever a name answers (#29)", async () => {
+    // Fly's app-wide name answers with every machine of the app, the workers' own among them.
+    await stub("hostname", 'echo "172.20.0.2"');
+    const { rules, output } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(accepted(rules)).not.toContain("172.20.0.2");
+    expect(output).toContain("the control plane's name gives no address yet");
+  });
+
+  test("the names are looked up again, and a control plane that moved is followed (#29)", async () => {
+    await writeFile(join(dir, "plane"), "172.20.0.2");
+    await stub(
+      "getent",
+      `[ "$1 $2" = "ahostsv4 control-plane" ] && echo "$(cat ${JSON.stringify(join(dir, "plane"))}) STREAM control-plane"; exit 0`,
+    );
+    const child = spawn("sh", [script], {
+      env: {
+        PATH: `${dir}:/usr/bin:/bin`,
+        VOLVEL_RESOLV_CONF: join(dir, "resolv.conf"),
+        VOLVEL_FIREWALL_FILE: join(dir, "rules.nft"),
+        VOLVEL_FIREWALL_REFRESH: "1",
+        VOLVEL_URL: "http://control-plane:8080",
+      },
+      stdio: "ignore",
+      detached: true,
+    });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(accepted(await readFile(join(dir, "loaded"), "utf8"))).toContain("172.20.0.2");
+      await writeFile(join(dir, "plane"), "172.20.0.7");
+      let now: string[] = [];
+      for (let i = 0; i < 40 && !now.includes("172.20.0.7"); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        now = accepted(await readFile(join(dir, "loaded"), "utf8"));
+      }
+      expect(now).toContain("172.20.0.7");
+      expect(now).not.toContain("172.20.0.2");
+    } finally {
+      try {
+        process.kill(-(child.pid as number), "SIGKILL");
+      } catch {}
+    }
   });
 });

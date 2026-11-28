@@ -23,3 +23,11 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | A sandboxed page has no origin, cookie or storage; the API ignores a cookie sent with `Origin: null`. | `packages/manifest/src/app-policy.ts`; `kernel/principal.ts:124` | writer, read in code, not run, 2026-11-28 | holds |
 | A member's app token is app-only also at the console's address; the token is signed, 10 minutes, checked on each use. | `kernel/apps/tokens.ts:20,128-178`; `kernel/principal.ts` | writer, read in code, not run, 2026-11-28 | holds |
 | An app's files are served without a sign-in at a name made from their content. | `kernel/apps/front.ts:128,1569-1625,1779-1785` | writer, read in code, not run, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A worker host gives user, directory and firewall, not a box per run; `process` mode runs every tenant as one user; a worker host without NET_ADMIN starts with the container network alone. | `packages/worker/src/host.ts`; `deploy/image/volvel-worker-host:151,201`; issue #37 | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

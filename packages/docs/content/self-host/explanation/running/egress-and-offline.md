@@ -29,7 +29,7 @@ EGRESS_ALLOW=10.20.0.0/16,git.internal,192.168.1.40
 
 A name in the list is allowed whatever it resolves to. A network is allowed for any name that resolves into it.
 
-**The worker host's firewall.** It refuses a script every private, loopback and link-local address except the control plane and the name servers. To let scripts reach an API inside your network, list it on the worker host in `WORKER_EGRESS_ALLOW`, in the same form. It is empty unless you set it, and it needs the `NET_ADMIN` capability. See [Workers, users and what a script can reach](managed-workers-and-isolation).
+**The worker host's firewall.** It refuses a script every private, loopback, link-local and special address, and the worker host's own, except the control plane's port and the name servers' port 53. To let scripts reach an API inside your network, list it on the worker host in `WORKER_EGRESS_ALLOW`, in the same form. It is empty unless you set it, and it needs the `NET_ADMIN` capability. See [Workers, users and what a script can reach](managed-workers-and-isolation).
 
 Everything else a tenant's systems are asked, such as posting a failure alert or trying a connection, is done by a worker, not the control plane.
 

@@ -20,3 +20,11 @@ Lines are current at commit `5ebf1c80` (branch phase-31-write-the-docs), 2026-11
 | platform/run-finished for succeeded, failed and canceled. | CP/kernel/execution/runs.ts:645,677 | writer, read from the code 2026-11-23 | holds |
 | A user of its own for each managed worker; no container each. | inventory D1 (`fixed/host.md`) | second agent, read from the code 2026-11-23 | holds |
 | Priority -100 to 100 orders waiting runs. | ID:88-92,135 | writer, read from the code 2026-11-23 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A worker's user is emptied before another tenant's worker is given it; `MANAGED_WORKERS=host` for tenants who do not trust each other. | `packages/worker/src/host.ts:312-331` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

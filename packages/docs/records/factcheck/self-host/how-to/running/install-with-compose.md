@@ -24,3 +24,11 @@ Run again with the page's `.env` including the three worker-user lines: all four
 | The image `volvel/volvel:0.6.0` (and `latest`) is on Docker Hub from 0.6.0. | `.github/workflows/release.yml` (build step, `tags:`) | writer, 2026-11-28 | holds |
 | `VOLVEL_IMAGE` names the image Compose runs; without it Compose builds `volvel/volvel:local`. | `deploy/compose/compose.yaml:6,16` | writer, 2026-11-28 | holds |
 | The steps after the new step 3 (pull, name, start, check, sign in, remove bootstrap) are numbered 4 to 7 in order. | the page | writer, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The worker host stops when its firewall rules cannot be loaded. | `deploy/image/volvel-worker-host:170-173` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

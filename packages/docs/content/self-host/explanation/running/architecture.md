@@ -63,7 +63,7 @@ flowchart LR
 - `data` holds the database and the object store. Only the control plane joins it.
 - `execution` holds the control plane and the worker host.
 
-A tenant's script can reach the control plane and the internet. It cannot reach the database or the object store, because the worker host is not on `data`. See [What an instance reaches](egress-and-offline) for what the host's firewall refuses on top of that.
+A tenant's script can reach the control plane and the internet. It cannot reach the database or the object store, because the worker host is not on `data`. The worker host is the one program of the image that stays root. The control plane becomes `node` before it starts. See [What an instance reaches](egress-and-offline) for what the host's firewall refuses on top of that.
 
 A standalone worker makes outbound HTTPS requests to the instance and nothing needs to reach it. See [Run a standalone worker](../../how-to/running/run-a-standalone-worker).
 

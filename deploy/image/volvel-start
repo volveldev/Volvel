@@ -1,4 +1,11 @@
 #!/bin/sh
+# Starts the control plane, never as root. The image starts as root so that the worker host may
+# be (Fly runs every process as the image's user): started as root, this becomes `node` first,
+# keeping the container's capability bounding set, so that node-cp below may still switch users.
+if [ "$(id -u)" = 0 ]; then
+  export HOME=/home/node
+  exec setpriv --reuid=node --regid=node --init-groups -- "$0" "$@"
+fi
 # Starts the control plane on node-cp, the copy of node that may switch users, so
 # that managed workers can run as their own user. Where the container may not
 # switch users (its capabilities dropped), the kernel refuses to run node-cp at

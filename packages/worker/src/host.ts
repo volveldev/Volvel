@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { chown, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -16,6 +16,7 @@ import {
   procProbe,
   Reservations,
 } from "./machine.js";
+import { type SweepResult, sweepUser } from "./sweep.js";
 import type { WorkerLog } from "./worker.js";
 
 /**
@@ -51,6 +52,12 @@ export interface WorkerHostOptions {
   routeOffPauseMs?: number;
   /** Touched each time the control plane answers a request for work: what the container's health check reads. */
   heartbeatFile?: string;
+  /**
+   * Empties a worker's user before it is given to another worker: kills its processes and
+   * removes its files in the shared temporary places (`sweepUser`). By default it does so when
+   * the host is root, which may; replaced in tests.
+   */
+  sweep?: (user: { uid: number; gid: number }) => SweepResult | undefined;
   /** Workers alive at once. Default: twice the machine's run slots, as each costs memory too. */
   maxWorkers?: number;
   /** Scripts running at once on this machine, across all its workers. Default: from its memory. */
@@ -99,6 +106,8 @@ export class WorkerHost {
   readonly machine: MachineShare;
   /** The user slot each live lease holds, so that two never share one. */
   readonly #slots = new Map<string, number>();
+  /** Slots whose worker has ended and whose user is being emptied, or could not be: not given. */
+  readonly #held = new Set<number>();
   #stopping = false;
   #asking: AbortController | undefined;
 
@@ -150,6 +159,11 @@ export class WorkerHost {
       );
     }
     this.#log("info", "this machine's share", { ...this.machine, maxWorkers: max });
+    // A host that stopped with workers alive may have left their users as they were.
+    for (let slot = 0; slot < max; slot += 1) {
+      this.#held.add(slot);
+      this.#empty(slot);
+    }
     if (!canSignalOtherUsers()) {
       this.#log(
         "warn",
@@ -271,7 +285,10 @@ export class WorkerHost {
       const lease = ((await response.json()) as { lease: Lease | null }).lease;
       // The control plane answered: the host is well, whether or not there is work.
       const beat = this.#options.heartbeatFile ?? join(tmpdir(), "volvel-host-alive");
-      await writeFile(beat, `${new Date().toISOString()}\n`).catch(() => {});
+      // Only the host's own: it is in a place every worker's user may list.
+      await writeFile(beat, `${new Date().toISOString()}\n`, { mode: 0o600 })
+        .then(() => chmod(beat, 0o600))
+        .catch(() => {});
       return lease;
     } catch (error) {
       if (this.#stopping) return null;
@@ -281,9 +298,42 @@ export class WorkerHost {
     }
   }
 
+  /** The sweep in use: the options', or the real one when this process is root. */
+  #sweep(user: { uid: number; gid: number }): SweepResult | undefined {
+    if (this.#options.sweep) return this.#options.sweep(user);
+    return process.getuid?.() === 0 ? sweepUser(user) : undefined;
+  }
+
+  /**
+   * Empties the user of `slot` and gives the slot back. A user that still has a process after
+   * every try is never given again by this host: better one worker fewer than one tenant's
+   * process waiting for another's.
+   */
+  #empty(slot: number, tenantId?: string): void {
+    const user = { uid: this.#options.user.uid + slot, gid: this.#options.user.gid + slot };
+    const swept = this.#sweep(user);
+    if (swept && swept.left.length > 0) {
+      this.#log("error", "a worker's user could not be emptied: it is not given again", {
+        ...user,
+        ...(tenantId ? { tenantId } : {}),
+        left: swept.left,
+      });
+      return;
+    }
+    if (swept && (swept.killed > 0 || swept.removed.length > 0)) {
+      this.#log("warn", "a worker left processes or files behind: they were removed", {
+        ...user,
+        ...(tenantId ? { tenantId } : {}),
+        killed: swept.killed,
+        removed: swept.removed.length,
+      });
+    }
+    this.#held.delete(slot);
+  }
+
   /** The lowest user slot no live lease holds. */
   #freeSlot(): number {
-    const taken = new Set(this.#slots.values());
+    const taken = new Set([...this.#slots.values(), ...this.#held]);
     let slot = 0;
     while (taken.has(slot)) slot += 1;
     return slot;
@@ -364,8 +414,12 @@ export class WorkerHost {
       if (ended) return;
       ended = true;
       this.#workers.delete(lease.id);
+      // The user is held back until it is empty: what the worker's scripts left must not be
+      // the next tenant's (#29).
+      this.#held.add(slot);
       this.#slots.delete(lease.id);
       this.#log("info", "a worker exited", { tenantId: lease.tenantId, code });
+      this.#empty(slot, lease.tenantId);
       void rm(home, { recursive: true, force: true }).catch(() => {});
       void this.#ended(lease);
     };

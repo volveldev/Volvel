@@ -18,3 +18,12 @@ Every claim read against the code and matched; commands and messages were also r
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The image `volvel/volvel:0.6.0` (and `latest`) is on Docker Hub from 0.6.0. | `.github/workflows/release.yml` (build step, `tags:`) | writer, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The image starts as root; control plane and standalone worker drop to `node`; run them as user 1000 where root is refused; the worker host needs root. | `deploy/image/volvel-start:5-8`; `packages/worker/src/bin.ts:72-86` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+| The worker host's firewall is nftables, which the image carries. | `Dockerfile:55-57`; `deploy/image/volvel-worker-host:133` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

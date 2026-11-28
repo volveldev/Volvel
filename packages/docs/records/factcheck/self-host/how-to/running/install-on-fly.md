@@ -18,3 +18,12 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | `APPS_URL` is optional; without it apps are served at the console's address. | `routes/instance.ts:67`; `kernel/apps/hosts.ts:60` | writer, read in code, not run, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The `workers` group was run and tried on Fly; `--url` is `http://app.process.<app>.internal:8080`, not `<app>.internal`. | `deploy/fly/README.md:5,53,56`; run on Fly | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+| The image starts as root because Fly runs every process as the image's user and `fly.toml` cannot set a user per process group. | `Dockerfile:78-81`; `deploy/image/volvel-start:5-8` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

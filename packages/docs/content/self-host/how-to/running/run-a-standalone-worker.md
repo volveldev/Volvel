@@ -27,7 +27,7 @@ By the end a worker you run in another network takes a tenant's scripts, and not
    ```
 
    `VOLVEL_URL` is the instance's address as the worker reaches it. `VOLVEL_WORKER_CONCURRENCY` (4 when empty) is how many runs it handles at once. `VOLVEL_WORKER_IDLE_EXIT` (never when empty) is the seconds with nothing to do before it exits.
-4. Write the token into a file named `worker-token` beside the Compose file, and keep it to yourself: `chmod 600 worker-token`. The container runs as the user `node`, uid 1000, and reads the file as it is on the machine, so the file must be readable by uid 1000. If your user has another uid, run `sudo chown 1000 worker-token`, or the worker cannot read it.
+4. Write the token into a file named `worker-token` beside the Compose file, and keep it to yourself: `chmod 600 worker-token`. The container starts as root, reads the file, and then becomes the user `node`, uid 1000, so the file need not be readable by uid 1000. Where your platform refuses images that start as root (Kubernetes `runAsNonRoot`), run the worker as user `1000`. It then reads the file as uid 1000, so run `sudo chown 1000 worker-token` if your user has another uid, or the worker cannot read it.
 5. Start it:
 
    ```bash
@@ -69,7 +69,7 @@ The token comes from `--token-file`, which the Compose file points at a Compose 
 - **The log says the token was refused.** The credential was revoked, expired, or belongs to another instance.
 - **Scripts do not arrive.** The pool names differ, or the credential is for one workspace only.
 - **The log warns "kernel.yama.ptrace_scope is 0: a script could read this worker's memory. Set it to 1 or more."** Scripts run as the worker's own user. Set `kernel.yama.ptrace_scope` to 1 or more on the machine.
-- **The worker cannot read the token file.** See step 4: uid 1000.
+- **The worker cannot read the token file.** See step 4. Run as user `1000`, the file must be readable by uid 1000.
 - **The worker shows "Older version, takes no tasks".** The worker is older than 0.6.0, or older than the instance. Update it to the instance's version.
 - **The worker has no memory guard.** A standalone worker has no run slots and no floor. Size it by `VOLVEL_WORKER_CONCURRENCY`.
 
