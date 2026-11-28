@@ -46,8 +46,11 @@ export interface TaskRow {
 
 export type TaskOutcome = { result: unknown } | { error: { message: string } };
 
-/** What happens when a task of a kind ends, however it ends. */
-type Ended = (kernel: Kernel, task: TaskRow, outcome: TaskOutcome) => Promise<void>;
+/**
+ * What happens when a task of a kind ends, however it ends. It runs in the transaction that ends
+ * the task, with `db`: whoever sees the task ended sees what its ending wrote (#89).
+ */
+type Ended = (kernel: Kernel, task: TaskRow, outcome: TaskOutcome, db: Trx) => Promise<void>;
 const ended = new Map<TaskKind, Ended>();
 
 /** Says what to do when a task of `kind` ends. One per kind. */
@@ -200,26 +203,35 @@ export async function endTask(
         .where("id", "=", id)
         .executeTakeFirstOrThrow()) as TaskRow);
   const succeeded = "result" in outcome;
-  const finished = await kernel.db
-    .updateTable("task")
-    .set({
-      status: succeeded ? "succeeded" : "failed",
-      result: succeeded ? JSON.stringify(outcome.result ?? null) : null,
-      error: succeeded ? null : JSON.stringify(outcome.error),
-      finished_at: new Date(),
-    })
-    .where("id", "=", id)
-    .where("status", "in", ["queued", "running"])
-    .returningAll()
-    .executeTakeFirst();
-  // Another ended it first: what it did stands.
-  if (!finished) return;
-  const handler = ended.get(task.kind);
-  if (handler) {
-    await handler(kernel, finished as TaskRow, outcome).catch((error) =>
-      kernel.log.error({ err: error, taskId: id, kind: task.kind }, "a task's ending failed"),
-    );
-  }
+  // The task is ended, and what its kind does then is done, in one transaction. Ended first and
+  // done after, a reader who waited for the task could find it succeeded and its work not yet
+  // there: a draft's schema read from code, missing for a moment (#89).
+  await kernel.db.transaction().execute(async (trx) => {
+    const finished = await trx
+      .updateTable("task")
+      .set({
+        status: succeeded ? "succeeded" : "failed",
+        result: succeeded ? JSON.stringify(outcome.result ?? null) : null,
+        error: succeeded ? null : JSON.stringify(outcome.error),
+        finished_at: new Date(),
+      })
+      .where("id", "=", id)
+      .where("status", "in", ["queued", "running"])
+      .returningAll()
+      .executeTakeFirst();
+    // Another ended it first: what it did stands.
+    if (!finished) return;
+    const handler = ended.get(task.kind);
+    if (!handler) return;
+    // A handler that fails leaves the task ended, as before: its work alone is undone.
+    await sql`savepoint task_ended`.execute(trx);
+    try {
+      await handler(kernel, finished as TaskRow, outcome, trx);
+    } catch (error) {
+      await sql`rollback to savepoint task_ended`.execute(trx);
+      kernel.log.error({ err: error, taskId: id, kind: task.kind }, "a task's ending failed");
+    }
+  });
 }
 
 /**

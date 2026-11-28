@@ -888,7 +888,7 @@ function acceptable(schema: unknown): Record<string, unknown> | undefined {
  * revision it was read from: a newer save has a newer task of its own. The
  * revision does not move, since nobody changed what was written.
  */
-onTaskEnded("describe", async (kernel, task, outcome) => {
+onTaskEnded("describe", async (_kernel, task, outcome, db) => {
   if (!("result" in outcome)) return;
   const at = (task.subject ?? "").indexOf(":");
   const revision = Number((task.subject ?? "").slice(0, at));
@@ -896,7 +896,7 @@ onTaskEnded("describe", async (kernel, task, outcome) => {
   const found = (outcome.result ?? {}) as { input?: unknown; output?: unknown };
   const input = acceptable(found.input);
   const output = acceptable(found.output);
-  const draft = await kernel.db
+  const draft = await db
     .selectFrom("resource_draft")
     .select(["body"])
     .where("workspace_id", "=", task.workspace_id)
@@ -917,7 +917,7 @@ onTaskEnded("describe", async (kernel, task, outcome) => {
   } else {
     return;
   }
-  await kernel.db
+  await db
     .updateTable("resource_draft")
     .set({ body: JSON.stringify(body) })
     .where("workspace_id", "=", task.workspace_id)
