@@ -117,7 +117,7 @@ describe.each(["higher-ed-devices", "fernhill"])("the %s example", (name) => {
   }, 120_000);
 });
 
-test("stress builds: the table, the flow, two schedules, a webhook and the scripts", async () => {
+test("stress builds: the table, the flow, two schedules, a webhook, the scripts and the probes", async () => {
   const built = await buildRepository({ directory: example("stress") });
   expect(built.bundle.manifests.map((one) => `${one.kind} ${one.path}`).sort()).toEqual([
     "dashboard load/overview",
@@ -131,6 +131,8 @@ test("stress builds: the table, the flow, two schedules, a webhook and the scrip
     "script load/items",
     "script load/quick",
     "script load/sleep",
+    "script probe/inside",
+    "script probe/linger",
     "table load/records",
     "trigger load/quick-hook",
   ]);
