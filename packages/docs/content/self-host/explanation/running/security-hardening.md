@@ -28,9 +28,9 @@ Two rules hold the design:
 
 ## What it does not protect against
 
-- **Code a tenant deploys, from what its worker can reach.** No sandbox. Run a tenant you do not trust on a worker of its own, on a machine of its own.
-- **Workers started beside the control plane** (`MANAGED_WORKERS=process`). They share its network, and with `MANAGED_WORKER_USER=same` or where the container may not switch users, its user.
-- **A worker host without `NET_ADMIN`.** Block link-local addresses at the machine.
+- **Code a tenant deploys, from what its worker can reach.** No sandbox. A worker host gives each worker a user, a directory and a firewall, not a box of its own: a script sees the processes of its machine and their command lines, and a process it starts outlives its limits until its worker ends. A box per run or per tenant is not built (issue #37). Run a tenant you do not trust on a worker of its own, on a machine of its own.
+- **Workers started beside the control plane** (`MANAGED_WORKERS=process`). An instance whose tenants write code and do not trust each other runs `MANAGED_WORKERS=host`. In `process` mode every tenant's scripts run as one user, so it is for an instance where only the operator writes code. They share its network, and with `MANAGED_WORKER_USER=same` or where the container may not switch users, its user.
+- **A worker host without `NET_ADMIN`.** It starts, with only the container's network to keep workers from the instance's services. Block link-local addresses at the machine.
 - **An operator with access to the database, the master key or the host.** Such a person can read everything. Use a dedicated instance where that matters.
 - **A lost master key.** Nothing encrypted can be recovered without it.
 - **What an app's files hold.** An app's scripts, styles, fonts and pictures are served without a sign-in, at an address made from their content. Anyone who knows it can fetch it. An app's files must hold no secret: they are sent to every visitor in any case.
@@ -46,7 +46,8 @@ Two rules hold the design:
 - `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` are removed after the first start.
 - `MASTER_KEY` is kept in a second place, and every key is kept as long as the backups it sealed.
 - Backups run, and a restore has been tried. See [Restore an instance](../../how-to/running/restore-an-instance).
-- The worker host has `NET_ADMIN`, and `WORKER_EGRESS_ALLOW` lists only what scripts need.
+- Tenants who write code and do not trust each other run on `MANAGED_WORKERS=host`.
+- The worker host has `NET_ADMIN` and its log says the rules are in place, and `WORKER_EGRESS_ALLOW` lists only what scripts need.
 - `METRICS_TOKEN` is set if a scraper reads the metrics, and is at least 32 characters.
 - Postgres and the object store are not reachable from outside the instance.
 

@@ -15,7 +15,8 @@ What an instance needs from the machine and the services around it.
 | Image | Built on `node:24-slim`. `volvel/volvel:<version>` on Docker Hub from 0.6.0, or build it ([Build the image from source](../../how-to/running/build-the-image)). |
 | Docker | Docker with Compose, for the Compose file. |
 | Capabilities, control plane | `CAP_SETUID` and `CAP_SETGID` (Docker gives them by default), so that workers it starts can run as a user of their own. Without them it starts on plain Node and says so. |
-| Capabilities, worker host | `SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE`, `KILL`, `NET_ADMIN`, running as root (`user: "0:0"`) with `cap_drop: [ALL]`. The Compose file gives them. An older Compose file without `CHOWN`, `DAC_OVERRIDE` and `KILL` starts no worker. |
+| Capabilities, worker host | `SETUID`, `SETGID`, `CHOWN`, `DAC_OVERRIDE`, `KILL`, `NET_ADMIN` (the firewall is written with nftables, which the image carries), running as root (`user: "0:0"`) with `cap_drop: [ALL]`. The Compose file gives them. An older Compose file without `CHOWN`, `DAC_OVERRIDE` and `KILL` starts no worker. |
+| User | The image starts as root. The control plane becomes `node` before it starts, and a standalone worker becomes `node` once it has read its credential. Only the worker host stays root. Where the platform refuses an image whose user is root (Kubernetes `runAsNonRoot`), run the control plane and standalone workers as user `1000`: they then have nothing to drop. The worker host needs root. |
 | Port | 8080 inside the container. `VOLVEL_BIND` (default `127.0.0.1:8080`) says where it is published. |
 
 ## Postgres

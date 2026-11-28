@@ -69,6 +69,22 @@ if (!url || !token) {
 // The credential is in memory now. Nothing a script spawns should inherit it.
 delete process.env.VOLVEL_WORKER_TOKEN;
 
+// The image starts as root, so that the worker host may be (#29: Fly runs every process as the
+// image's user). A worker never runs scripts as root: started as root, it becomes the image's
+// `node` user once its credential is read, which a file only root may read allows.
+if (process.getuid?.() === 0) {
+  try {
+    process.setgroups?.([]);
+    process.setgid?.("node");
+    process.setuid?.("node");
+  } catch (error) {
+    console.error(
+      `volvel-worker was started as root and could not become the user node (${(error as Error).message}). Run it as an ordinary user, such as user: "1000:1000".`,
+    );
+    process.exit(2);
+  }
+}
+
 // Scripts run as this worker's own user. With the kernel's ptrace protection off, a
 // script's process could read this one's memory, credential included.
 try {

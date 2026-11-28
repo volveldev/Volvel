@@ -52,9 +52,9 @@ FROM node:24-slim
 # workers to tenants whose code is written outside the operator. See /docs/self-host/explanation/running/managed-workers-and-isolation on an instance.
 #
 # The same image runs the worker host (volvel-worker-host), which starts managed workers
-# in a container of its own; iptables lets it keep them from private addresses.
+# in a container of its own; nftables lets it keep them from private addresses.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends libcap2-bin iptables \
+  && apt-get install -y --no-install-recommends libcap2-bin nftables \
   && cp /usr/local/bin/node /usr/local/bin/node-cp \
   && chown root:node /usr/local/bin/node-cp \
   && chmod 0750 /usr/local/bin/node-cp \
@@ -63,7 +63,10 @@ RUN apt-get update \
   && apt-get autoremove -y \
   && rm -rf /var/lib/apt/lists/* \
   && groupadd --system --gid 10001 vxrun \
-  && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vxrun
+  && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin vxrun \
+  # No program here runs as its file's owner (su, mount, passwd...): nothing needs to, and a
+  # worker's script would otherwise have a way up to root to try (#29).
+  && find / -xdev -type f -perm /6000 -exec chmod a-s {} +
 ENV NODE_ENV=production
 ENV CONSOLE_DIR=/app/console
 ENV SCREENS_DIR=/app/screens
@@ -72,7 +75,10 @@ COPY --from=build /out .
 COPY --from=build /repo/THIRD_PARTY_NOTICES.md ./THIRD_PARTY_NOTICES.md
 COPY --from=build /repo/apps/console/dist ./console
 COPY --from=build /repo/packages/screens/runtime/dist ./screens
-USER node
+# The image starts as root, and nothing but the worker host stays root (#29). Fly runs every
+# process of an app as the image's user, and the worker host must be root to give each tenant's
+# worker a user of its own and to write its firewall rules. volvel-start becomes `node` before the
+# control plane starts, and a standalone worker becomes `node` once it has read its credential.
 EXPOSE 8080
 COPY --chmod=755 deploy/image/volvel-start /usr/local/bin/volvel-start
 COPY --chmod=755 deploy/image/volvel-worker-host /usr/local/bin/volvel-worker-host

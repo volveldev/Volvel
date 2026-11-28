@@ -9,7 +9,7 @@ subjects: [install]
 By the end the control plane runs on Fly.io. Fly is an example, not a supported topology: Compose is the supported one. The files are `deploy/fly/fly.toml` and `deploy/fly/README.md`.
 
 :::alert[What was run]{type=info}
-The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket, loaded and broken on purpose for a day. The `workers` group of step 4 has not been run, and whether Fly runs it as root, which it must be, is not proved.
+The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket, loaded and broken on purpose for a day. The `workers` group of step 4 was run and tried on Fly on 28 November 2026: two tenants' scripts on one worker host, under load, with the checks in [Workers, users and what a script can reach](../../explanation/running/managed-workers-and-isolation).
 :::
 
 ## Before you start
@@ -46,8 +46,10 @@ The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`
    ```toml
    [processes]
      app = "volvel-start dist/main.js"
-     workers = "volvel-worker-host --url http://<app>.internal:8080"
+     workers = "volvel-worker-host --url http://app.process.<app>.internal:8080"
    ```
+
+   `app.process.<app>.internal` is the name of the control plane's process group. Do not use `<app>.internal`: it names every machine of the app, the workers' own included.
 
    Or set `MANAGED_WORKERS=false` if every tenant is served by standalone workers.
 5. Verify: `curl https://<app>.fly.dev/api/v1/readyz` and `/api/v1/instance`.
@@ -60,7 +62,7 @@ The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`
 - `kill_timeout = 60`: give the `workers` machines the same. Without it Fly gives a stopping machine five seconds, and every deploy fails the scripts in progress. With it, a deploy lets them finish for thirty seconds.
 - The health check is `/api/v1/healthz`. Fly does not restart a machine whose check fails, it decides where traffic goes, and with one machine a failing check is the whole instance unreachable. `/api/v1/readyz` answers 503 while the object store cannot be reached, though the console, the API and scripts still work, so it is not the check: watch it from a monitor of your own. Migrations run when the new machine starts, before it listens.
 - `swap_size_mb = 512`, and a machine of `shared-cpu-1x` with 1024 MB, which gives three run slots in `process` mode. Size the `workers` machines for the scripts they will run.
-- The worker host runs as root, to start each worker as a user of its own. If its log says "not running as root" or "a worker could not be started", no worker will start.
+- The image starts as root, because Fly runs every process of an app as the image's user and `fly.toml` cannot set a user per process group. The control plane becomes `node` before it starts. The worker host stays root, to start each worker as a user of its own. If its log says "not running as root" or "a worker could not be started", no worker will start.
 - `APPS_URL` is optional. It gives apps written as code an address of their own: `fly certs add apps.<your domain>`. Without it they are served at the console's address, each page sandboxed.
 
 A shared CPU has burst credit for a while, then a fraction of a core. On `shared-cpu-1x` a Postgres spends its allowance when idle and every tenant's queries slow down together; on `shared-cpu-2x` the control plane served 160 requests a second on its burst and 22 to 27 after. Give both a `performance` CPU for anything past a trial: `performance-1x` with 2 GB each is what the figures in [Sizing and scaling](../../explanation/running/sizing-and-scaling) were measured on.

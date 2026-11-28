@@ -27,68 +27,188 @@ for argument in "$@"; do
   previous="$argument"
 done
 plane_host=$(printf '%s' "$plane_url" | sed -E 's#^[a-z]+://(\[[^]]+\]|[^/:]+).*#\1#; s#^\[(.*)\]$#\1#')
+# Its port: workers reach the control plane there and on no other port of its machine.
+plane_port=$(printf '%s' "$plane_url" | sed -nE 's#^[a-z]+://(\[[^]]+\]|[^/:]+):([0-9]+).*#\2#p')
+[ -z "$plane_port" ] && case "$plane_url" in https:*) plane_port=443 ;; *) plane_port=80 ;; esac
 resolv="${VOLVEL_RESOLV_CONF:-/etc/resolv.conf}"
 
-# Lets a worker's user reach `$2`, an address or a network, through the tool `$1`.
-allow() {
-  "$1" -A OUTPUT -m owner --uid-owner "$owners" -d "$2" -j ACCEPT
-}
-# The same, for what may be a name: every address it has, in both families.
-allow_name() {
-  case "$1" in
-    *:*) [ "$have6" = 1 ] && allow ip6tables "$1"; return 0 ;;
-    *[!0-9./]*) ;;
-    *) allow iptables "$1"; return 0 ;;
-  esac
-  for address in $(getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u); do
-    allow iptables "$address"
+# This machine's own addresses: never allowed, even when a name answers with one. Fly's app-wide
+# `<app>.internal` names every machine of the app, the workers' own among them, and an address of
+# its own would let a worker reach whatever else listens on this machine (#29).
+own_addresses() {
+  hostname -i 2>/dev/null | tr ' ' '\n'
+  [ -n "${FLY_PRIVATE_IP:-}" ] && echo "$FLY_PRIVATE_IP"
+  # /proc/net/if_inet6 lists IPv6 addresses as 32 hex digits.
+  awk '{ s=""; for (i = 1; i <= 32; i += 4) s = s (i > 1 ? ":" : "") substr($1, i, 4); print s }' \
+    /proc/net/if_inet6 2>/dev/null | while read -r long; do
+    getent ahostsv6 "$long" 2>/dev/null | awk 'NR == 1 {print $1}'
   done
-  if [ "$have6" = 1 ]; then
-    for address in $(getent ahostsv6 "$1" 2>/dev/null | awk '{print $1}' | sort -u); do
-      allow ip6tables "$address"
-    done
-  fi
-  return 0
 }
 
-if command -v iptables >/dev/null 2>&1 && iptables -n -L OUTPUT >/dev/null 2>&1; then
-  have6=0
-  if command -v ip6tables >/dev/null 2>&1 && ip6tables -n -L OUTPUT >/dev/null 2>&1; then
-    have6=1
-  fi
-  # The control plane: whatever its name answers, in IPv4 and IPv6 (Fly's `.internal` is IPv6).
-  [ -n "$plane_host" ] && allow_name "$plane_host"
-  # Any port: Docker's name server at 127.0.0.11 is reached on a port it rewrites 53 to,
-  # before these rules see the packet.
+# What a worker's user may reach, by family, as nftables set elements: worked out again at each
+# refresh, since a name's addresses change (a control plane machine is replaced, or restarts).
+allow4=""
+allow6=""
+mine=""
+add() {
+  case " $mine " in *" $1 "*) return 0 ;; esac
+  case "$1" in
+    *:*) allow6="$allow6 $1" ;;
+    *) allow4="$allow4 $1" ;;
+  esac
+}
+# The same, for what may be a name: every address it has, in both families.
+add_name() {
+  case "$1" in
+    *:*) add "$1"; return 0 ;;
+    *[!0-9./]*) ;;
+    *) add "$1"; return 0 ;;
+  esac
+  for address in $(getent ahostsv4 "$1" 2>/dev/null | awk '{print $1}' | sort -u); do add "$address"; done
+  for address in $(getent ahostsv6 "$1" 2>/dev/null | awk '{print $1}' | sort -u); do add "$address"; done
+  return 0
+}
+collect() {
+  allow4=""
+  allow6=""
+  mine=" $(own_addresses | tr '\n' ' ') "
+  # The control plane: whatever its name answers, in IPv4 and IPv6 (Fly's `.internal` is IPv6),
+  # on its port alone.
+  [ -n "$plane_host" ] && add_name "$plane_host"
+  plane4="$allow4"
+  plane6="$allow6"
+  # The name servers, on port 53 alone: on Fly the name server's address also serves the
+  # machines API. Docker's at 127.0.0.11 is reached on a port it rewrites 53 to, before these
+  # rules see the packet, so a loopback name server is allowed on any port.
+  allow4=""
+  allow6=""
+  loop=""
   for server in $(awk '/^nameserver/ {print $2}' "$resolv"); do
     case "$server" in
-      *:*) [ "$have6" = 1 ] && allow ip6tables "$server" ;;
-      *) allow iptables "$server" ;;
+      127.*) loop="$loop $server" ;;
+      *) add "$server" ;;
     esac
   done
+  dns4="$allow4"
+  dns6="$allow6"
+  allow4="$loop"
+  allow6=""
   # What the operator lists, for workers to reach, such as an internal API: networks and
   # names, comma separated. Nothing by default. The instance's own EGRESS_ALLOW is not this.
   old_ifs="$IFS"
   IFS=','
   for entry in ${WORKER_EGRESS_ALLOW:-}; do
     entry=$(printf '%s' "$entry" | tr -d ' ')
-    [ -n "$entry" ] && allow_name "$entry"
+    [ -n "$entry" ] && add_name "$entry"
   done
   IFS="$old_ifs"
-  for network in 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 \
-    172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4; do
-    iptables -A OUTPUT -m owner --uid-owner "$owners" -d "$network" -j REJECT
+}
+# A set's elements: `{ a, b }`, or nothing when there are none.
+elements() {
+  set -- $1
+  [ $# -eq 0 ] && return 0
+  printf '{ %s }' "$(printf '%s, ' "$@" | sed 's/, $//')"
+}
+# The statements that fill the two sets of allowed addresses.
+fill_sets() {
+  for set in plane4:"$plane4" plane6:"$plane6" dns4:"$dns4" dns6:"$dns6" allow4:"$allow4" allow6:"$allow6"; do
+    name="${set%%:*}"
+    echo "flush set inet volvel_workers $name"
+    [ -n "$(elements "${set#*:}")" ] && echo "add element inet volvel_workers $name $(elements "${set#*:}")"
   done
-  if [ "$have6" = 1 ]; then
-    # Mapped, NAT64, 6to4 and Teredo forms carry an IPv4 address; site-local is retired.
-    for network in ::1/128 fc00::/7 fe80::/10 fec0::/10 ::ffff:0:0/96 64:ff9b::/96 64:ff9b:1::/48 \
-      2002::/16 2001::/32; do
-      ip6tables -A OUTPUT -m owner --uid-owner "$owners" -d "$network" -j REJECT
+  return 0
+}
+# Loads nft statements from standard input, through a file only the host may read.
+load() {
+  file="${VOLVEL_FIREWALL_FILE:-/tmp/volvel-worker-firewall.nft}"
+  old_umask=$(umask)
+  umask 077
+  cat > "$file"
+  umask "$old_umask"
+  nft -f "$file"
+  status=$?
+  rm -f "$file"
+  return $status
+}
+
+# The rules are written with nft and loaded at once, as one table: all of them or none. They match
+# the worker's user (`meta skuid`), which nftables has of its own: Fly's kernel has no `owner`
+# match for iptables, and every per-user iptables rule was refused there (#29).
+if command -v nft >/dev/null 2>&1 && nft list tables >/dev/null 2>&1; then
+  collect
+  [ -z "$plane4$plane6" ] && log warn "the control plane's name gives no address yet: workers cannot reach it until it does. It is looked up again every 30 seconds."
+  # Mapped, NAT64, 6to4 and Teredo forms carry an IPv4 address; site-local is retired.
+  private4="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.0.0.0/24 192.168.0.0/16 198.18.0.0/15 224.0.0.0/4 240.0.0.0/4"
+  private6="::1/128 fc00::/7 fe80::/10 fec0::/10 ::ffff:0:0/96 64:ff9b::/96 64:ff9b:1::/48 2002::/16 2001::/32"
+  if ! {
+    # Replaces the table a start before this one left.
+    echo "table inet volvel_workers"
+    echo "delete table inet volvel_workers"
+    echo "table inet volvel_workers {"
+    for set in plane dns allow; do
+      echo "  set ${set}4 { type ipv4_addr; flags interval; }"
+      echo "  set ${set}6 { type ipv6_addr; flags interval; }"
     done
+    # Only what a worker's process sends goes to the workers' chain. A packet the kernel sends of
+    # its own, with no socket, such as IPv6 neighbour discovery to the link-local router, has no
+    # user to match: it must not fall through to the refusals, or the machine loses its network
+    # once its neighbour cache expires (#29, seen on Fly).
+    echo "  chain out {"
+    echo "    type filter hook output priority 0; policy accept;"
+    echo "    meta skuid $owners jump workers"
+    echo "  }"
+    echo "  chain workers {"
+    echo "    ip daddr @plane4 tcp dport $plane_port accept"
+    echo "    ip6 daddr @plane6 tcp dport $plane_port accept"
+    echo "    ip daddr @dns4 meta l4proto { tcp, udp } th dport 53 accept"
+    echo "    ip6 daddr @dns6 meta l4proto { tcp, udp } th dport 53 accept"
+    echo "    ip daddr @allow4 accept"
+    echo "    ip6 daddr @allow6 accept"
+    echo "    ip daddr $(elements "$private4") reject"
+    echo "    ip6 daddr $(elements "$private6") reject"
+    echo "  }"
+    echo "}"
+    fill_sets
+  } | load; then
+    log error "the firewall rules for workers could not be loaded: no worker is started. See the error above."
+    exit 1
+  fi
+  # Read back: a rule that is not there is not taken on trust.
+  if ! nft list table inet volvel_workers | grep -q "fc00::/7"; then
+    log error "the firewall rules for workers are not in place after loading them: no worker is started."
+    exit 1
   fi
   log info "workers may not reach private, loopback or link-local addresses, other than the control plane, the name servers and WORKER_EGRESS_ALLOW"
+  # The names are looked up again, and the sets refilled when an answer changed. The refusals
+  # never change, so a lookup that fails leaves workers with less, never with more.
+  if [ "${VOLVEL_FIREWALL_REFRESH:-30}" != 0 ]; then
+    (
+      known="$plane4 $plane6 | $dns4 $dns6 | $allow4 $allow6"
+      while sleep "${VOLVEL_FIREWALL_REFRESH:-30}"; do
+        collect
+        [ "$plane4 $plane6 | $dns4 $dns6 | $allow4 $allow6" = "$known" ] && continue
+        if fill_sets | load; then
+          log info "the addresses workers may reach changed: the control plane's are now$plane4$plane6"
+          known="$plane4 $plane6 | $dns4 $dns6 | $allow4 $allow6"
+        else
+          log error "the addresses workers may reach could not be updated: they are as they were"
+        fi
+      done
+    ) &
+  fi
 else
   log warn "no NET_ADMIN: workers are kept from the instance's services by the container network alone, and may reach link-local addresses such as cloud metadata"
+fi
+
+# The places every user may write are closed to workers: each has a directory of its own (its
+# home and TMPDIR, made inside /tmp by the host), and a shared one would let one tenant's script
+# leave a file for another's to read, or one under a name another's script will use (#29).
+# Workers may still pass through /tmp to their own directory. Only in this container: it runs
+# nothing but workers.
+if [ "$(id -u)" = 0 ]; then
+  for place in /tmp /var/tmp /dev/shm; do
+    [ -d "$place" ] && chmod 1771 "$place" 2>/dev/null
+  done
 fi
 
 exec node /app/node_modules/@volvel/worker/dist/host-bin.js "$@"

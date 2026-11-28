@@ -2,7 +2,7 @@
 
 Fly.io hosts the Vynxlabs-run instances. Nothing in the image is specific to Fly: it reads the same environment variables as every other deployment mode.
 
-The same steps, kept up to date, are in the documentation at `/docs/self-host/how-to/running/install-on-fly` on an instance. The control plane was run this way in November 2026, with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket (phase 35). The `workers` group below has not been run.
+The same steps, kept up to date, are in the documentation at `/docs/self-host/how-to/running/install-on-fly` on an instance. The control plane was run this way in November 2026, with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket (phase 35). The `workers` group below was run and tried on Fly on 28 November 2026 (issue #29).
 
 ## One-time setup
 
@@ -50,12 +50,12 @@ and add the group to `fly.toml`:
 ```toml
 [processes]
   app = "volvel-start dist/main.js"
-  workers = "volvel-worker-host --url http://<app>.internal:8080"
+  workers = "volvel-worker-host --url http://app.process.<app>.internal:8080"
 ```
 
-`fly.toml` sets `HOST = "::"`, because `<app>.internal` is an IPv6 address and the control plane would otherwise listen on IPv4 only, and names the `app` group for its service (`processes = ["app"]`), so the `workers` group has none. The worker host's rules let a worker reach the control plane at that address and the machine's name servers (IPv6 too), and nothing private else. `WORKER_EGRESS_ALLOW` lists, comma separated, networks and names that workers may also reach, such as an internal API. It is empty unless set, and it is not `EGRESS_ALLOW`, which is what the instance itself may reach for a tenant.
+`app.process.<app>.internal` is the control plane's process group. `<app>.internal` names every machine of the app, the workers' own included, so it is not the address to use. `fly.toml` sets `HOST = "::"`, because `<app>.internal` is an IPv6 address and the control plane would otherwise listen on IPv4 only, and names the `app` group for its service (`processes = ["app"]`), so the `workers` group has none. The worker host's rules let a worker reach the control plane at that address and the machine's name servers (IPv6 too), and nothing private else. `WORKER_EGRESS_ALLOW` lists, comma separated, networks and names that workers may also reach, such as an internal API. It is empty unless set, and it is not `EGRESS_ALLOW`, which is what the instance itself may reach for a tenant.
 
-The `workers` group must run as root. If its log says "not running as root" or "a worker could not be started", it does not, and no worker will start: the log names the error. The control plane's `kill_timeout` is in `fly.toml`; give the `workers` machines the same.
+The image starts as root, because Fly runs every process as the image's user and `fly.toml` cannot set one per process group. The control plane becomes `node` before it starts; the `workers` group stays root. If its log says "not running as root" or "a worker could not be started", it does not, and no worker will start: the log names the error. The control plane's `kill_timeout` is in `fly.toml`; give the `workers` machines the same.
 
 Size the `workers` machines for the scripts they will run. The worker host runs as root, to start each worker as a user of its own. Set `MANAGED_WORKERS=false` instead if every tenant is served by standalone workers.
 

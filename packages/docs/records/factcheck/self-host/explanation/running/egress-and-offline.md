@@ -14,3 +14,11 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 ## Second check (2026-11-23)
 
 Every claim read against the code and matched; commands and messages were also run in the drill (see the run log).
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The firewall refuses private, loopback, link-local and special addresses and the host's own; opens the control plane's port and name servers' port 53. | `deploy/image/volvel-worker-host:142-168` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

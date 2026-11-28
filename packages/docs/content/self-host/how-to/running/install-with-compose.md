@@ -76,7 +76,7 @@ Next:
 - **A container restarts on start.** Read its log: `docker compose -f deploy/compose/compose.yaml logs control-plane`. A missing or malformed setting is named there, every problem at once. `docker compose run --rm --no-deps control-plane node dist/main.js check-config` says whether the settings are valid and opens nothing.
 - **`up` stops with "set PUBLIC_URL in .env".** The Compose file requires `PUBLIC_URL`, `AUTH_SECRET`, `MASTER_KEY` and `WORKER_HOST_TOKEN`.
 - **No database starts.** `COMPOSE_PROFILES=postgres,objectstore` is missing from `.env`.
-- **The worker host is unhealthy.** Read `docker compose logs worker-host`. A worker user setting that is not a whole number stops it.
+- **The worker host is unhealthy.** Read `docker compose logs worker-host`. A worker user setting that is not a whole number stops it, and so do firewall rules that cannot be loaded.
 - **Sign-in fails.** The instance made the first operator only at its first start, and only with both settings. If the instance has members and nobody can sign in, see [Recover an operator](recover-an-operator).
 - **"The instance has no members. Set BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD and restart..."** in the log: add them and restart.
 

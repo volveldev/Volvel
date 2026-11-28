@@ -17,3 +17,11 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 ## Second check (2026-11-23)
 
 Every claim read against the code and matched; commands and messages were also run in the drill (see the run log).
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The worker host is the only program of the image that stays root; the control plane becomes `node`. | `deploy/image/volvel-start:5-8` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |

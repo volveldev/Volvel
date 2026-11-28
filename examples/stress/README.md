@@ -99,3 +99,21 @@ The webhook address is a credential. The file is written with mode 600.
 - A flow over 1,000 items: `--schedules on` starts both schedules. With the flow's `overlap: skip` there should be one flow run at a time and later ticks skipped.
 
 When you are done, `node setup/setup.mjs --tenants N --remove`. It pauses each workspace, cancels what is queued or running, and deletes the tenant.
+
+## Attacking the box scripts run in
+
+`src/probe.ts` deploys two scripts that attack the box a tenant's script runs in: `probe/inside`
+reports what it can reach of other tenants' processes, memory and files, of the host, and of the
+network; `probe/linger` leaves a process behind to catch whoever is next given its worker's user.
+`setup/probe.mjs` runs them in the first two tenants of `--out`, side by side and one after the
+other, and prints what held:
+
+```sh
+VOLVEL_URL=https://… node setup/probe.mjs --file ./.platform/stress.json \
+  --targets "db.internal:5432,169.254.169.254:80" --allow "app.process.<app>.internal:8080"
+```
+
+`--targets` are addresses a script must not reach, besides the machine's own name servers' other
+ports; `--allow` the ones it may (the control plane, anything public). They read and test, and
+change nothing of anyone else's. They found, and #29 fixed, a user handed on with a process still
+in it, and a firewall Fly's kernel had silently refused.

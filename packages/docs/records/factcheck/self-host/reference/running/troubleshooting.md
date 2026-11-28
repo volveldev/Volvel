@@ -20,3 +20,11 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | --- | --- | --- | --- |
 | `APPS_ON_CONSOLE_ADDRESS` is no longer read. | `git grep APPS_ON_CONSOLE_ADDRESS` finds it in no source file of `apps/` or `packages/` | writer, read in code, not run, 2026-11-28 | holds |
 | A sandboxed page has no browser storage. | `packages/manifest/src/app-policy.ts` (`CODE_APP_SANDBOX`) | writer, read in code, not run, 2026-11-28 | holds |
+
+## Worker host proved (#29), 2026-11-28
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The four log messages: firewall rules could not be loaded; a worker's user could not be emptied; a worker left processes or files behind; the control plane's name gives no address yet. | `deploy/image/volvel-worker-host:139,170`; `packages/worker/src/host.ts:316,324` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
