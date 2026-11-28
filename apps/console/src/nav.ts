@@ -355,6 +355,7 @@ const INSTANCE_WORKBENCHES = new Set([
   "/",
   "/instance/members",
   "/instance/operators",
+  "/instance/service-accounts",
   "/instance/audit",
 ]);
 
