@@ -24,6 +24,8 @@ By the end your monitoring checks the instance's probes and scrapes its `volvel_
    | `/api/v1/readyz` | 200 `ready` when Postgres and the object store each answer within 3 seconds, 503 `not_ready` otherwise. A database that takes no writes is still ready, and says `"readOnly": true`; each check carries its `latencyMs`. |
    | `/api/v1/instance` | The version and migration level. |
 
+   `/readyz` says whether this replica is serving. Whether the instance is whole is a second question, answered by `GET /api/v1/instance/health` for a member or an API key that holds `instance:read`, with no access grant: the database (reachable, read-only, how fast it answers), the object store, the migration level, the workers connected and the runs due, background steps that ran past their limit in the replica asked, and the tenants that are not well. Its `status` is `ok`, `waiting` or `failing`, and `reasons` says in sentences what to do. A tenant's own is `GET /api/v1/tenants/<id>/health`, for whoever holds `figures:read` there, and agents read it with the `get_health` tool. A tenant is `waiting` when runs are due and no worker can take them, the oldest due run has waited 2 minutes, the average wait over the last 15 minutes is a minute or more, or runs waited for a slot, a fair share, memory or a workspace limit 5 times or more; and `failing` when half or more of at least 4 runs that ended in the last 15 minutes failed.
+
 2. Set `METRICS_TOKEN` in `.env` and restart. Make the scraper send it as `Authorization: Bearer <token>` to `/api/v1/metrics`:
 
    ```yaml

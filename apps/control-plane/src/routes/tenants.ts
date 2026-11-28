@@ -519,12 +519,17 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         RETENTION_BOUNDS.auditDays,
         "The audit log, and the files that rows replaced or were deleted with. Both go when older.",
       ),
+      figuresDays: Days(
+        RETENTION_BOUNDS.figuresDays,
+        "Runs, waits, requests and refusals counted every five minutes.",
+      ),
     };
     const PolicyDays = Type.Object({
       runsDays: Type.Integer(),
       eventsDays: Type.Integer(),
       refusalsDays: Type.Integer(),
       auditDays: Type.Integer(),
+      figuresDays: Type.Integer(),
     });
     const Retention = Type.Object({
       ...RetentionFields,
@@ -550,6 +555,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         eventsDays: row?.events_days ?? null,
         refusalsDays: row?.refusals_days ?? null,
         auditDays: row?.audit_days ?? null,
+        figuresDays: row?.figures_days ?? null,
         effective: await effectivePolicy(kernel, tenantId),
         defaults: kernel.config.retention,
         bounds: RETENTION_BOUNDS,
@@ -596,9 +602,12 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ...(body.eventsDays !== undefined ? { events_days: body.eventsDays } : {}),
           ...(body.refusalsDays !== undefined ? { refusals_days: body.refusalsDays } : {}),
           ...(body.auditDays !== undefined ? { audit_days: body.auditDays } : {}),
+          ...(body.figuresDays !== undefined ? { figures_days: body.figuresDays } : {}),
         };
         if (Object.keys(set).length === 0) {
-          throw badRequest("Send at least one of runsDays, eventsDays, refusalsDays, auditDays.");
+          throw badRequest(
+            "Send at least one of runsDays, eventsDays, refusalsDays, auditDays, figuresDays.",
+          );
         }
         await ctx.mutate(async (trx, audit) => {
           await trx

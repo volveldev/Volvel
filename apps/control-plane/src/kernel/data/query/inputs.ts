@@ -3,6 +3,8 @@ import {
   type DataInput,
   displayGuess,
   enumColor,
+  type FigureName,
+  figuresSummary,
   groupName,
   type LastValue,
   type PageFilter,
@@ -14,6 +16,7 @@ import {
 } from "@volvel/manifest";
 import type { ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
+import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
 import type { RequestContext } from "../../http.js";
 import type { Kernel } from "../../kernel.js";
 import { type ApprovalsWire, readApprovals } from "../../pages/approvals.js";
@@ -739,6 +742,59 @@ export async function readWidget(
         widget,
         draft: request.draft === true,
       });
+      continue;
+    }
+    // The tenant's figures (#30): not a table. Read for a member who holds `figures:read`.
+    if ("figures" in input.source) {
+      if (declared.shape !== "summary" || !(declared.sources ?? []).includes("figures")) {
+        throw badRequest(`${definition.title} takes no figures as "${name}".`);
+      }
+      if (request.surface !== "dashboard") {
+        throw badRequest("Figures are read on a dashboard, not on an app's page.");
+      }
+      if (!(await ctx.allowed("figures:read", { tenantId }))) {
+        throw forbiddenBecause(
+          "This reads the tenant's figures, which needs the figures:read permission.",
+        );
+      }
+      const figures = input.source.figures;
+      const every = figures.every ?? "hour";
+      // The span: the page's range of dates when one is bound, else the last day up to now.
+      const bound = (input.filters ?? [])
+        .map((one) => rangeOf(request.values[one.filter]))
+        .find((one) => one !== undefined);
+      const now = new Date();
+      const to = bound?.to ? new Date(dayAfter(bound.to)) : now;
+      const from = bound?.from ? new Date(bound.from) : new Date(to.getTime() - 86_400_000);
+      if (!(from < to) || to.getTime() - from.getTime() > 400 * 86_400_000) {
+        throw badRequest("Figures are read over at most 400 days, from a day before the end.");
+      }
+      const period = { "5m": 300_000, hour: 3_600_000, day: 86_400_000 }[every as "5m"];
+      if (every !== "all" && (to.getTime() - from.getTime()) / period > 2000) {
+        throw badRequest(
+          "That is more than 2000 periods of figures: choose a longer period or a shorter range of dates.",
+        );
+      }
+      const tenantWide = figures.scope === "tenant";
+      const rows = await readFigures(kernel.db, {
+        tenantId,
+        ...(tenantWide ? {} : { workspaceId }),
+        names: figures.names as ReadableFigure[],
+        from,
+        to,
+        every,
+        ...(figures.by ? { by: figures.by } : {}),
+      });
+      out[name] = figuresSummary(
+        {
+          from: from.toISOString(),
+          to: to.toISOString(),
+          every,
+          items: await namedFigures(kernel.db, rows),
+        },
+        figures.names as FigureName[],
+        figures.by,
+      ) as unknown as WireData;
       continue;
     }
     // The record the page is open on, as a table to read.

@@ -1,6 +1,6 @@
 ---
 title: Retention and the audit log
-description: "How long runs, events, refused requests and audit entries are kept, the bounds of each, and how archived audit months are stored and read back."
+description: "How long runs, events, refused requests, figures and audit entries are kept, the bounds of each, and how archived audit months are stored and read back."
 subjects: [backup]
 ---
 
@@ -14,6 +14,7 @@ History is removed once it is older than its period. A pass runs every ten minut
 | Events | 30 days | `RETENTION_EVENTS_DAYS` | 1 | 3650 |
 | Refused webhook requests and SCIM pushes | 7 days | `RETENTION_REFUSALS_DAYS` | 1 | 3650 |
 | The audit log | 400 days | `RETENTION_AUDIT_DAYS` | 90 | 3650 |
+| Figures: a tenant's runs, waits, requests and refusals counted per five minutes | 90 days | `RETENTION_FIGURES_DAYS` | 1 | 3650 |
 
 A value outside its bounds is refused when the instance starts. A tenant's admins can set the tenant's own periods under Retention, within the same bounds. A flow run is removed whole, with everything it started, once all of it has ended and its top run is past the period. A run still going is not removed.
 

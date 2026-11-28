@@ -1162,7 +1162,18 @@ export interface TenantRetentionTable {
   events_days: number | null;
   refusals_days: number | null;
   audit_days: number | null;
+  figures_days: number | null;
   updated_at: Generated<Date>;
+}
+
+/** What happened in a tenant, counted per five-minute bucket (#30). */
+export interface FigureTable {
+  tenant_id: string;
+  workspace_id: string | null;
+  bucket: Date;
+  /** A name ending in `.max` keeps the greatest value written; every other adds up. */
+  name: string;
+  value: number;
 }
 
 /** Work a worker does for the platform that is not a script run (decision 0001). */
@@ -1460,4 +1471,5 @@ export interface PlatformSchema {
   health_check: HealthCheckTable;
   resource_draft_history: ResourceDraftHistoryTable;
   webhook_refusal: WebhookRefusalTable;
+  figure: FigureTable;
 }

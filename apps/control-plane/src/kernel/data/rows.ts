@@ -246,7 +246,21 @@ export async function withData<T>(
     });
   // Each tenant has a share of the connections, on the platform database and on a dedicated one
   // (several tenants may name one location), so one tenant's slow requests leave the others room.
-  return kernel.data.gate.run(tenantId, work);
+  const result = await kernel.data.gate.run(tenantId, work);
+  const returned = rowsIn(result);
+  if (returned > 0) kernel.figures.add(tenantId, null, "rows.returned", returned);
+  return result;
+}
+
+/** How many rows a data call gave back, by the shapes its callers use: a list, a page, a result. */
+function rowsIn(result: unknown): number {
+  if (Array.isArray(result)) return result.length;
+  if (!result || typeof result !== "object") return 0;
+  for (const key of ["items", "rows"] as const) {
+    const list = (result as Record<string, unknown>)[key];
+    if (Array.isArray(list)) return list.length;
+  }
+  return 0;
 }
 
 /** Database refusals that are the caller's doing, in words they can act on. */

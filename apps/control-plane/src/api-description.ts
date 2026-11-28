@@ -28,6 +28,11 @@ export const API_TAGS = [
     description: "SCIM 2.0, for an identity provider to keep members and groups in step.",
   },
   { name: "tenancy", description: "Tenants, their workspaces, and what needs attention in them." },
+  {
+    name: "figures",
+    description:
+      "What happened in each tenant, counted every five minutes, and how it is doing now.",
+  },
   { name: "permissions", description: "Roles, permissions and who holds them." },
   {
     name: "bindings",

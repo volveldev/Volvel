@@ -1028,3 +1028,68 @@ describe("the agent_runner role given for the whole workspace", () => {
     }
   });
 });
+
+describe("the tenant's health and figures, for an agent", () => {
+  test("are offered to an account that may read figures, and to no other; the preview shows them too", async () => {
+    const made = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "reads_figures",
+      description: "reads figures",
+      permissions: ["workspace:read", "figures:read"],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const created = await alice.post(`/tenants/${tenant}/service-accounts`, { name: "watcher" });
+    const key = await alice.post(
+      `/tenants/${tenant}/service-accounts/${created.body.id}/api-keys`,
+      { name: "agent" },
+    );
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      workspaceId: workspace,
+      principalType: "service_account",
+      principalId: created.body.id,
+      roleId: made.body.id,
+    });
+    const agent = await connect(key.body.token);
+    try {
+      const tools = (await agent.listTools()).tools;
+      expect(tools.map((tool) => tool.name)).toEqual([
+        "get_run",
+        "get_flow_run",
+        "get_health",
+        "get_figures",
+      ]);
+      // The tool's answer is the tenant health route's, in the shape its output schema says.
+      const health = answer(await agent.callTool({ name: "get_health", arguments: {} }));
+      expect(health.status).toBe("ok");
+      expect(health.reasons).toEqual([]);
+      expect(health.now).toMatchObject({ due: expect.any(Number) });
+      expect(health.recent.minutes).toBe(15);
+      const read = await agent.callTool({
+        name: "get_figures",
+        arguments: { names: ["runs.ended", "refused.count"], hours: 1, every: "all" },
+      });
+      expect(read.isError).toBeFalsy();
+      expect(answer(read).figures["runs.ended"]).toMatch(/ended/i);
+      expect(answer(read).items).toHaveLength(1);
+      // A name nobody counts is answered with the names there are, and so is too long a look back.
+      const unknown = await agent.callTool({ name: "get_figures", arguments: { names: ["nope"] } });
+      expect(unknown.isError).toBe(true);
+      expect(answer(unknown).error).toContain("There is no figure called");
+      const far = await agent.callTool({
+        name: "get_figures",
+        arguments: { names: ["runs.ended"], hours: 24 * 31 },
+      });
+      expect(far.isError).toBe(true);
+    } finally {
+      await agent.close();
+    }
+    const preview = await alice.get(
+      `/tenants/${tenant}/service-accounts/${created.body.id}/tools?workspace=${workspace}`,
+    );
+    expect(preview.body.tools.map((tool: { name: string }) => tool.name)).toEqual(
+      expect.arrayContaining(["get_health", "get_figures"]),
+    );
+    // An account that cannot read figures is not offered them.
+    expect((await narrow.listTools()).tools.map((tool) => tool.name)).not.toContain("get_health");
+    expect((await narrow.callTool({ name: "get_health", arguments: {} })).isError).toBe(true);
+  });
+});

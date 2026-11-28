@@ -86,11 +86,12 @@
                 "table",
                 "query",
                 "sql",
-                "approvals"
+                "approvals",
+                "figures"
               ],
               "description": "Where it may come from."
             },
-            "description": "Where it may come from: a table, a query, SQL or approvals."
+            "description": "Where it may come from: a table, a query, SQL, approvals or figures."
           },
           "values": {
             "type": "object",

@@ -12,6 +12,7 @@ import { Vault } from "./crypto.js";
 import { DataStores } from "./data/stores.js";
 import { configureEgress } from "./egress.js";
 import { registerExecutionHooks } from "./execution/triggers.js";
+import { Figures } from "./figures.js";
 import { Expressions } from "./flows/expressions.js";
 import { DATA_ROLE_SECRET, instanceSecret } from "./instance-secrets.js";
 import { type KindHook, registerDataHooks, registerKernelKinds } from "./kinds.js";
@@ -51,6 +52,8 @@ export interface Kernel {
   stream: StreamHub;
   /** What this replica counted: runs ended, waits, refusals. */
   metrics: Metrics;
+  /** What happened in each tenant, counted and kept in buckets (#30). */
+  figures: Figures;
   /** Traces and metrics sent by OTLP, when the operator named somewhere to send them. */
   telemetry: Telemetry;
 }
@@ -106,6 +109,9 @@ export function createKernel(
     mail: new Mailer(config, log),
     stream: new StreamHub(database, log),
     metrics: new Metrics(),
+    figures: new Figures(db, (error) =>
+      log.warn({ err: error }, "figures could not be written: kept for the next try"),
+    ),
     telemetry: new Telemetry(config.telemetry, version, log),
     screens: new RuntimeFiles(
       config.screensDir ??

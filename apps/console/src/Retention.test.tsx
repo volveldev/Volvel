@@ -11,13 +11,21 @@ const policy = (runsDays: number | null) => ({
   runsDays,
   eventsDays: null,
   refusalsDays: null,
+  figuresDays: null,
   auditDays: null,
-  effective: { runsDays: runsDays ?? 30, eventsDays: 30, refusalsDays: 7, auditDays: 400 },
-  defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400 },
+  effective: {
+    runsDays: runsDays ?? 30,
+    eventsDays: 30,
+    refusalsDays: 7,
+    auditDays: 400,
+    figuresDays: 90,
+  },
+  defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
   bounds: {
     runsDays: { min: 1, max: 3650 },
     eventsDays: { min: 1, max: 3650 },
     refusalsDays: { min: 1, max: 3650 },
+    figuresDays: { min: 1, max: 3650 },
     auditDays: { min: 90, max: 3650 },
   },
 });

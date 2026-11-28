@@ -434,6 +434,91 @@
                             "approvals"
                           ],
                           "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "figures": {
+                              "type": "object",
+                              "description": "The tenant's figures, counted by the instance every five minutes: runs, requests, refusals and why runs waited. On a dashboard, for a member who holds figures:read.",
+                              "properties": {
+                                "names": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "maxItems": 6,
+                                  "uniqueItems": true,
+                                  "items": {
+                                    "enum": [
+                                      "runs.started",
+                                      "runs.succeeded",
+                                      "runs.failed",
+                                      "runs.timed_out",
+                                      "runs.lost",
+                                      "runs.cancelled",
+                                      "runs.ms",
+                                      "queue_wait.ms",
+                                      "queue_wait.count",
+                                      "queue_wait.ms.max",
+                                      "memory.mb",
+                                      "memory.count",
+                                      "memory.mb.max",
+                                      "requests.count",
+                                      "requests.ms",
+                                      "requests.errors",
+                                      "rows.returned",
+                                      "refused.auth",
+                                      "refused.rate",
+                                      "refused.webhook",
+                                      "queued.max",
+                                      "wait.no_worker.max",
+                                      "wait.busy.max",
+                                      "wait.workspace_limit",
+                                      "wait.slots",
+                                      "wait.share",
+                                      "wait.memory",
+                                      "runs.ended",
+                                      "runs.failed_share",
+                                      "runs.avg_ms",
+                                      "queue_wait.avg_ms",
+                                      "memory.avg_mb",
+                                      "requests.avg_ms",
+                                      "refused.count",
+                                      "wait.count"
+                                    ]
+                                  },
+                                  "description": "The figures to read, by name."
+                                },
+                                "every": {
+                                  "enum": [
+                                    "5m",
+                                    "hour",
+                                    "day",
+                                    "all"
+                                  ],
+                                  "description": "The length of each period, or `all` for one figure over the whole span. Default: hour."
+                                },
+                                "by": {
+                                  "const": "workspace",
+                                  "description": "A row for each workspace in each period. Needs `scope: tenant`."
+                                },
+                                "scope": {
+                                  "enum": [
+                                    "workspace",
+                                    "tenant"
+                                  ],
+                                  "description": "Whose figures: this workspace's (the default) or the whole tenant's."
+                                }
+                              },
+                              "required": [
+                                "names"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "figures"
+                          ],
+                          "additionalProperties": false
                         }
                       ],
                       "description": "What it reads: a table from menus, a saved query, SQL on a dashboard, or the page's record."

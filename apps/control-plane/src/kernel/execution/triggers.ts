@@ -105,6 +105,7 @@ export async function recordRefusal(
   problem = "",
 ) {
   observe.webhookRefused(kernel.metrics, reason);
+  kernel.figures.add(state.tenant_id, state.workspace_id, "refused.webhook");
   await kernel.db
     .insertInto("webhook_refusal")
     .values({

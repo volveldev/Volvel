@@ -133,6 +133,8 @@ export interface RetentionDays {
   /** Refused webhook requests and SCIM pushes. */
   refusalsDays: number;
   auditDays: number;
+  /** What a tenant did, counted every five minutes. */
+  figuresDays: number;
 }
 
 /** The shortest and longest each kind may be kept, by an instance or a tenant. */
@@ -141,6 +143,7 @@ export const RETENTION_BOUNDS = {
   eventsDays: { min: 1, max: 3650 },
   refusalsDays: { min: 1, max: 3650 },
   auditDays: { min: 90, max: 3650 },
+  figuresDays: { min: 1, max: 3650 },
 } as const;
 
 const LOG_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace", "silent"] as const;
@@ -317,6 +320,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     eventsDays: days("RETENTION_EVENTS_DAYS", 30, RETENTION_BOUNDS.eventsDays),
     refusalsDays: days("RETENTION_REFUSALS_DAYS", 7, RETENTION_BOUNDS.refusalsDays),
     auditDays: days("RETENTION_AUDIT_DAYS", 400, RETENTION_BOUNDS.auditDays),
+    figuresDays: days("RETENTION_FIGURES_DAYS", 90, RETENTION_BOUNDS.figuresDays),
   };
   const egress = parseEgressAllow(value("EGRESS_ALLOW"));
   if (typeof egress === "string") problems.push(egress);

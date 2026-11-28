@@ -47,6 +47,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
   webhook_refusal:
     "Refused webhook requests: seen again where the tenant arrives, if they are sent again.",
   health_check: "How sources answered their last check: asked again where the tenant arrives.",
+  figure:
+    "Figures: what this instance counted of the tenant's runs, requests and waits. Counting begins again where the tenant arrives.",
   sso_state:
     "Single sign-ins in progress, and the assertions already used: they last minutes and answer to this instance's address.",
   sso_assertion:

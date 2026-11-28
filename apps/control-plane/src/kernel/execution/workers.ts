@@ -366,16 +366,24 @@ const shareKey = (machine: MachineClaim, tenantId: string) => `${machine.name}\n
 
 /** Whether this machine was found full a moment ago, so a claim need not ask the database. */
 export function machineFull(machine: MachineClaim | undefined, tenantId?: string): boolean {
-  if (machine === undefined) return false;
+  return fullBecause(machine, tenantId) !== null;
+}
+
+/** Why the machine was lately found to have no room for the tenant, or null: what a claim is spared asking again. */
+export function fullBecause(
+  machine: MachineClaim | undefined,
+  tenantId?: string,
+): "slots" | "share" | null {
+  if (machine === undefined) return null;
   const now = Date.now();
-  if ((fullUntil.get(machine.name) ?? 0) > now) return true;
-  if (tenantId === undefined) return false;
+  if ((fullUntil.get(machine.name) ?? 0) > now) return "slots";
+  if (tenantId === undefined) return null;
   const key = shareKey(machine, tenantId);
   const until = shareUntil.get(key);
-  if (until === undefined) return false;
-  if (until > now) return true;
+  if (until === undefined) return null;
+  if (until > now) return "share";
   shareUntil.delete(key);
-  return false;
+  return null;
 }
 
 /** A slot came free somewhere: who had had their share may have room again. */
@@ -395,6 +403,8 @@ export async function onMachine<T>(
   machine: MachineClaim | undefined,
   claim: (noteFull: () => void, noteShare: () => void) => Promise<T>,
   tenantId?: string,
+  /** Told when the claim is turned away by what was lately found, without asking again. */
+  turnedAway: (reason: "slots" | "share") => Promise<void> | void = () => {},
 ): Promise<T | undefined> {
   const noteFull = () => {
     if (machine) {
@@ -409,7 +419,11 @@ export async function onMachine<T>(
     }
   };
   if (!machine) return claim(noteFull, noteShare);
-  if (machineFull(machine, tenantId)) return undefined;
+  const known = fullBecause(machine, tenantId);
+  if (known) {
+    await turnedAway(known);
+    return undefined;
+  }
   const previous = turns.get(machine.name) ?? Promise.resolve();
   let release = () => {};
   const mine = new Promise<void>((resolve) => {
@@ -419,7 +433,11 @@ export async function onMachine<T>(
   turns.set(machine.name, tail);
   await previous;
   try {
-    if (machineFull(machine, tenantId)) return undefined;
+    const lately = fullBecause(machine, tenantId);
+    if (lately) {
+      await turnedAway(lately);
+      return undefined;
+    }
     return await claim(noteFull, noteShare);
   } finally {
     release();

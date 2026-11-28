@@ -373,6 +373,9 @@ export const list = defineWidget({
   layout: { min: { w: 3, h: 4 }, default: { w: 4, h: 8 }, phone: "stack" },
 });
 
+/** Where a summary may come from: the figures (a dashboard only, said where the page is checked) too. */
+const SUMMARY_SOURCES = ["table", "query", "sql", "figures"] as const;
+
 /** One number: a total, a count or an average. */
 export const stat = defineWidget({
   type: "core/stat",
@@ -382,7 +385,14 @@ export const stat = defineWidget({
   category: "understand",
   icon: "hash",
   surfaces: ["app", "dashboard"],
-  data: { value: { shape: "summary", values: { min: 1, max: 1 }, breakdowns: { min: 0, max: 0 } } },
+  data: {
+    value: {
+      shape: "summary",
+      sources: SUMMARY_SOURCES,
+      values: { min: 1, max: 1 },
+      breakdowns: { min: 0, max: 0 },
+    },
+  },
   dataHints: [
     {
       of: "value",
@@ -520,7 +530,14 @@ export const chart = defineWidget({
   category: "understand",
   icon: "chart",
   surfaces: ["app", "dashboard"],
-  data: { rows: { shape: "summary", values: { min: 1, max: 6 }, breakdowns: { min: 1, max: 2 } } },
+  data: {
+    rows: {
+      shape: "summary",
+      sources: SUMMARY_SOURCES,
+      values: { min: 1, max: 6 },
+      breakdowns: { min: 1, max: 2 },
+    },
+  },
   dataHints: [
     {
       of: "rows",
@@ -805,7 +822,14 @@ export const pivot = defineWidget({
   category: "understand",
   icon: "grid",
   surfaces: ["app", "dashboard"],
-  data: { rows: { shape: "summary", values: { min: 1, max: 1 }, breakdowns: { min: 2, max: 3 } } },
+  data: {
+    rows: {
+      shape: "summary",
+      sources: SUMMARY_SOURCES,
+      values: { min: 1, max: 1 },
+      breakdowns: { min: 2, max: 3 },
+    },
+  },
   dataHints: [
     {
       of: "rows",
@@ -1716,7 +1740,14 @@ export const goal = defineWidget({
   icon: "target",
   surfaces: ["app", "dashboard"],
   // The second value, when there is one, is where `goalFrom` reads the goal: a column of the source, summed or the like.
-  data: { value: { shape: "summary", values: { min: 1, max: 2 }, breakdowns: { min: 0, max: 0 } } },
+  data: {
+    value: {
+      shape: "summary",
+      sources: SUMMARY_SOURCES,
+      values: { min: 1, max: 2 },
+      breakdowns: { min: 0, max: 0 },
+    },
+  },
   dataHints: [
     {
       of: "value",

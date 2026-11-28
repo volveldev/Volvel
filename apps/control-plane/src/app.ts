@@ -2,7 +2,7 @@ import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import swagger from "@fastify/swagger";
 import type { TypeBoxTypeProvider } from "@fastify/type-provider-typebox";
-import { Database, newId } from "@volvel/db";
+import { Database, isId, newId } from "@volvel/db";
 import Fastify, { type RouteOptions } from "fastify";
 import { Type } from "typebox";
 import {
@@ -52,6 +52,7 @@ import { driftRoutes } from "./routes/drift.js";
 import { endUserRoutes } from "./routes/endusers.js";
 import { environmentRoutes } from "./routes/environments.js";
 import { executionRoutes } from "./routes/execution.js";
+import { figuresRoutes } from "./routes/figures.js";
 import { flowRoutes } from "./routes/flows.js";
 import { gitRoutes } from "./routes/git.js";
 import { healthRoutes } from "./routes/health.js";
@@ -177,6 +178,8 @@ export async function buildApp(options: AppOptions) {
     }
   });
   app.addHook("onClose", () => kernel.expressions.close());
+  // What was counted since the last minute is written before the instance stops.
+  app.addHook("onClose", () => kernel.figures.stop());
   app.addHook("onClose", () => closeAllSources());
   app.addHook("onClose", () => kernel.data.close());
   app.addHook("onClose", () => kernel.stream.close());
@@ -213,6 +216,17 @@ export async function buildApp(options: AppOptions) {
     const seconds = reply.elapsedTime / 1000;
     observe.http(kernel.metrics, { method: request.method, route, status }, seconds);
     const kind = request.routeOptions.config?.access?.kind;
+    // A request about a tenant counts in its figures (#30): a worker's asking for work does not.
+    const about = request.params as { t?: string; w?: string } | undefined;
+    if (about?.t && isId(about.t) && kind !== "worker" && kind !== "worker-host") {
+      const workspace = about.w && isId(about.w) ? about.w : null;
+      const code = reply.statusCode;
+      kernel.figures.add(about.t, workspace, "requests.count");
+      kernel.figures.add(about.t, workspace, "requests.ms", reply.elapsedTime);
+      if (code === 401 || code === 403) kernel.figures.add(about.t, workspace, "refused.auth");
+      else if (code === 429 || code === 503) kernel.figures.add(about.t, workspace, "refused.rate");
+      else if (code >= 500) kernel.figures.add(about.t, workspace, "requests.errors");
+    }
     // A worker asking for work, and a scrape, are not work anyone follows.
     if (!kernel.telemetry.tracing || kind === "worker" || kind === "worker-host") return;
     if (request.routeOptions.config?.traced === false) return;
@@ -312,6 +326,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(instanceRoutes(options));
       await api.register(brandingRoutes(kernel));
       await api.register(instanceControlRoutes(kernel));
+      await api.register(figuresRoutes(kernel));
       await api.register(authRoutes(kernel));
       await api.register(identityRoutes(kernel));
       await api.register(tenantRoutes(kernel));

@@ -8,7 +8,7 @@ import { ErrorState, Pending } from "../kit/LoadState.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Page } from "../ListScreen.tsx";
 
-type Kind = "runsDays" | "eventsDays" | "refusalsDays" | "auditDays";
+type Kind = "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays";
 
 interface Retention extends Record<Kind, number | null> {
   effective: Record<Kind, number>;
@@ -33,6 +33,12 @@ const KINDS: { key: Kind; label: string; about: string }[] = [
     label: "Audit log",
     about:
       "Who changed what. Entries older than the period are hidden here and left out of the tenant's export at once. They leave with their month, which the instance exports whole to its object store before removing it, so they can be some time past the period. Until then, a longer period shows them again. Files that rows replaced or were deleted with are kept for this long too, and are deleted after it.",
+  },
+  {
+    key: "figuresDays",
+    label: "Figures",
+    about:
+      "Runs, waits, requests and refusals counted every five minutes, shown on the tenant's dashboard.",
   },
 ];
 
@@ -173,7 +179,7 @@ export function RetentionSettings({ base, bare = false }: { base: string; bare?:
   return (
     <Page
       title="Retention"
-      description="How long this tenant's history is kept. Runs, events and refused requests older than their period are removed within minutes; the audit log is different, as said under it. Leave a field empty to use the instance's default."
+      description="How long this tenant's history is kept. Runs, events, refused requests and figures older than their period are removed within minutes; the audit log is different, as said under it. Leave a field empty to use the instance's default."
     >
       {body}
     </Page>

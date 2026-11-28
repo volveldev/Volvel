@@ -774,6 +774,151 @@ describe("approvals (phase 28, decision 0007)", () => {
   });
 });
 
+describe("figures as a source (#30)", () => {
+  const at = { x: 0, y: 0, w: 6, h: 5 };
+  const chartOf = (figures: object, extra: Partial<PageWidget> = {}): PageWidget => ({
+    id: "runs",
+    type: "core/chart",
+    at,
+    data: { rows: { source: { figures } as never } },
+    ...extra,
+  });
+  const statOf = (figures: object): PageWidget => ({
+    id: "total",
+    type: "core/stat",
+    at: { x: 0, y: 0, w: 3, h: 3 },
+    data: { value: { source: { figures } as never } },
+  });
+  const dashboard = (widgets: PageWidget[]) =>
+    checkDashboard({ widgets }, tableOf).map((one) => `${one.path} ${one.message}`);
+  const kinds = new KindRegistry();
+  registerPlatformKinds(kinds);
+  const dashboardManifest = (widget: PageWidget) =>
+    kinds.validateManifest({
+      kind: "dashboard",
+      schemaVersion: 3,
+      path: "boards/figures",
+      workspace: "sandbox",
+      ownership: "code",
+      body: { title: "Figures", widgets: [widget] },
+    });
+
+  it("is read by a chart, a stat, a goal and a pivot on a dashboard", () => {
+    expect(dashboard([chartOf({ names: ["runs.started", "runs.failed"] })])).toEqual([]);
+    expect(
+      dashboard([
+        chartOf({ names: ["runs.started"], every: "day", scope: "tenant", by: "workspace" }),
+      ]),
+    ).toEqual([]);
+    expect(dashboard([statOf({ names: ["runs.failed_share"], every: "all" })])).toEqual([]);
+    expect(
+      dashboard([
+        {
+          id: "pivot",
+          type: "core/pivot",
+          at,
+          data: {
+            rows: {
+              source: {
+                figures: { names: ["runs.started"], scope: "tenant", by: "workspace" },
+              } as never,
+            },
+          },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("passes the schema, with one to six names of figures and nothing besides", () => {
+    const ok = (figures: object) => dashboardManifest(chartOf(figures)).ok;
+    expect(ok({ names: ["runs.started"] })).toBe(true);
+    expect(ok({ names: ["runs.started"], every: "5m", scope: "workspace" })).toBe(true);
+    expect(ok({ names: [] })).toBe(false);
+    expect(
+      ok({
+        names: [
+          "runs.started",
+          "runs.failed",
+          "runs.lost",
+          "runs.ms",
+          "requests.count",
+          "rows.returned",
+          "refused.count",
+        ],
+      }),
+    ).toBe(false);
+    expect(ok({ names: ["not.a.figure"] })).toBe(false);
+    expect(ok({ names: ["runs.started"], every: "week" })).toBe(false);
+    expect(ok({ names: ["runs.started"], scope: "instance" })).toBe(false);
+    expect(ok({ names: ["runs.started"], by: "tenant" })).toBe(false);
+    expect(ok({ names: ["runs.started"], rows: 1 })).toBe(false);
+  });
+
+  it("is refused on an app's page", () => {
+    expect(
+      checkInterface(body([chartOf({ names: ["runs.started"] })]), tableOf).map(
+        (one) => `${one.path} ${one.message}`,
+      ),
+    ).toEqual([
+      "/body/pages/0/widgets/0/data/rows/source figures are read on a dashboard, not on an app's page",
+    ]);
+  });
+
+  it("is refused for a widget that does not read figures, and one that reads another shape", () => {
+    const table: PageWidget = {
+      id: "t",
+      type: "core/table",
+      at,
+      data: { rows: { source: { figures: { names: ["runs.started"] } } as never } },
+    };
+    expect(dashboard([table])).toEqual([
+      "/body/widgets/0/data/rows/source Table can't read figures",
+    ]);
+  });
+
+  it("says when the figures are not the breakdowns the widget draws", () => {
+    // A stat is one number: one figure, over the whole span.
+    expect(dashboard([statOf({ names: ["runs.started"] })])[0]).toMatch(/broken down 0 ways/);
+    expect(
+      dashboard([statOf({ names: ["runs.started", "runs.failed"], every: "all" })])[0],
+    ).toMatch(/reads one figure/);
+    // A chart needs a period or `by`.
+    expect(dashboard([chartOf({ names: ["runs.started"], every: "all" })])[0]).toMatch(
+      /broken down 1 to 2 ways/,
+    );
+    // `by` needs the whole tenant's.
+    expect(dashboard([chartOf({ names: ["runs.started"], by: "workspace" })])[0]).toMatch(
+      /scope: tenant/,
+    );
+  });
+
+  it("is narrowed by a range of dates only, by the column at", () => {
+    const filterWidget: PageWidget = {
+      id: "filters",
+      type: "core/filter",
+      at: { x: 0, y: 6, w: 12, h: 2 },
+      config: {
+        filters: [
+          { name: "when", type: "date_range" },
+          { name: "team", type: "text" },
+        ],
+      },
+    };
+    const bound = (filter: object) => {
+      const widget = chartOf({ names: ["runs.started"] });
+      widget.data = {
+        rows: { source: widget.data?.rows?.source as never, filters: [filter as never] },
+      };
+      return dashboard([widget, filterWidget]);
+    };
+    expect(bound({ filter: "when", column: "at" })).toEqual([]);
+    expect(bound({ filter: "when" })).toEqual([]);
+    expect(bound({ filter: "when", column: "day" })[0]).toMatch(/column "at"/);
+    expect(bound({ filter: "team", column: "at" })[0]).toMatch(/range of dates only/);
+    expect(bound({ filter: "nope" })[0]).toMatch(/no filter "nope"/);
+  });
+});
+
 describe("the name of an app and of its interface (BLD-06, D52)", () => {
   it("is at most 100 characters in both, so one limit holds for a name typed once", () => {
     const kinds = new KindRegistry();

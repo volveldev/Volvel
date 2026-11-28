@@ -1901,7 +1901,7 @@ export const widgetKind: KindDefinition = {
             sources: {
               type: "array",
               items: { enum: [...WIDGET_SOURCE_KINDS], description: "Where it may come from." },
-              description: "Where it may come from: a table, a query, SQL or approvals.",
+              description: "Where it may come from: a table, a query, SQL, approvals or figures.",
             },
             values: rangeOf("For a summary: how many values it may work out."),
             breakdowns: rangeOf("For a summary: how many ways it may be broken down."),

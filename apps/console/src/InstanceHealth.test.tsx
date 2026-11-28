@@ -16,7 +16,7 @@ const settings: ReplicaSettings = {
   sqlStatementTimeoutMs: 30000,
   scheduleBacklogLimit: 0,
   triggersPausedByEnvironment: false,
-  retention: { runsDays: 30, eventsDays: 30, refusalsDays: 14, auditDays: 365 },
+  retention: { runsDays: 30, eventsDays: 30, refusalsDays: 14, auditDays: 365, figuresDays: 90 },
   mail: { from: "volvel@example.test" },
   publicUrl: "https://volvel.example.test",
   appsAddress: "console",

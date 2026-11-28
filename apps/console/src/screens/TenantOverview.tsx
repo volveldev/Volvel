@@ -10,6 +10,7 @@ import { when } from "../ListScreen.tsx";
 import { Link } from "../router.tsx";
 import type { TenantCounts, WorkspaceCounts } from "../Shell.tsx";
 import { ConsoleCodeButton, RenameTenantButton } from "./Environments.tsx";
+import { FiguresSection, useMayReadFigures } from "./Figures.tsx";
 import { PromotionRequests } from "./Promotion.tsx";
 
 /** Actions that recorded a person's own preference, not a change. */
@@ -57,6 +58,7 @@ export function TenantOverview({ base, tenantId }: { base: string; tenantId: str
     mayRename?: boolean;
     consoleCode?: boolean;
   }>(base);
+  const mayReadFigures = useMayReadFigures(base);
   const startsWorkers = useInstanceStartsWorkers(base, tenant.data?.managedWorkers);
   const counts = useLoad<TenantCounts>(`${base}/summary`);
   const instance = useLoad<{ mail?: boolean }>("/instance");
@@ -305,6 +307,8 @@ export function TenantOverview({ base, tenantId }: { base: string; tenantId: str
           </section>
         </div>
       </div>
+
+      {mayReadFigures ? <FiguresSection base={base} by="workspace" of="this tenant" /> : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
 import { checkDueSources } from "../data/health.js";
+import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
@@ -65,6 +66,14 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     rekeyed = Date.now();
     await rekeyIfRotating(kernel);
   };
+  let counted = 0;
+  /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
+  const figures = async () => {
+    if (Date.now() - counted < 60_000) return;
+    counted = Date.now();
+    await sampleWaiting(kernel.db, kernel.figures);
+    await kernel.figures.flush();
+  };
   const steps: [string, () => Promise<unknown>][] = [
     ["schedules", () => fireDueSchedules(kernel)],
     ["lost runs", () => requeueLostRuns(kernel)],
@@ -75,6 +84,7 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["health", health],
     ["retention", retention],
     ["master key", masterKey],
+    ["figures", figures],
     ...(supervisor
       ? ([["managed workers", () => supervisor.tick()]] as [string, () => Promise<unknown>][])
       : []),
@@ -90,6 +100,9 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
 
 /** A step that runs longer than this is said to be late; it is still waited for, never run twice. */
 export const STEP_LIMIT_MS = 60_000;
+
+/** The steps that ran past their limit in this process, with when last and how many times. */
+export const lateSteps = new Map<string, { at: Date; count: number; limitMs: number }>();
 
 interface StepLog {
   error(object: object, message: string): void;
@@ -117,6 +130,7 @@ export function startStepLoops(
       const started = Date.now();
       const warning = setTimeout(() => {
         late[name] = (late[name] ?? 0) + 1;
+        lateSteps.set(name, { at: new Date(), count: late[name] as number, limitMs });
         log.warn(
           { step: name, limitMs, late: late[name] },
           "a background step is taking longer than its limit; the others go on",

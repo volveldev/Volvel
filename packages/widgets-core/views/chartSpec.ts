@@ -154,6 +154,15 @@ function periodStart(stamp: number, period: Period): number {
   return Date.UTC(year, 0, 1);
 }
 
+/** A Vega expression naming each folded value by its label. */
+export function seriesLabels(names: readonly string[], label: (name: string) => string): string {
+  const quote = (text: string) => `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+  return names.reduceRight(
+    (rest, name) => `datum.series === ${quote(name)} ? ${quote(label(name))} : ${rest}`,
+    "datum.series",
+  );
+}
+
 /**
  * Periods the data skips, put back as zero, for each series alike. The step is the period the
  * query cut the dates into, when it is known (`period`), and then the first and last day the page
@@ -282,6 +291,14 @@ export function chartFor(
   const temporal = TEMPORAL.has(typeOf(x) ?? "");
   // Several values and no second breakdown: folded into one series each, named by the value.
   const several = measured.length > 1 && !series;
+  // Each value folded into a series is named as its column is labelled ("Waiting for a free
+  // worker"), not by its name with the underscores spaced out ("wait busy max").
+  const folded = {
+    transform: [
+      { fold: measured, as: ["series", "value"] },
+      { calculate: seriesLabels(measured, title), as: "series" },
+    ],
+  };
 
   let rows = data.rows.map((row, at) => {
     const copy: Record<string, unknown> = { ...row };
@@ -371,9 +388,30 @@ export function chartFor(
   // Periods are each named, by the day they begin: not ticked on hours the data does not have.
   // Bars over time are always so, or they have no room between them.
   const few = temporal && (rows.length <= 12 || mark === "bar") && mark !== "scatter";
-  const dayAxis = { labelOverlap: "parity", format: "%b %-d", grid: false };
+  // Periods shorter than a day (hours, five minutes) are named by their time, not by a day that
+  // every one of them would repeat.
+  const times = temporal
+    ? [...new Set(rows.map((row) => Date.parse(String(row[x]))))]
+        .filter((stamp) => !Number.isNaN(stamp))
+        .sort((a, b) => a - b)
+    : [];
+  const step = times
+    .slice(1)
+    .reduce((least, stamp, at) => Math.min(least, stamp - (times[at] as number)), Infinity);
+  const timeFormat = step < 86_400_000 ? "%H:%M" : "%b %-d";
+  const dayAxis = { labelOverlap: "parity", format: timeFormat, grid: false };
+  // As many series to a line as there is room for, about 180 px each: the next go on a line of
+  // their own, never cut off at the edge.
   const legend =
-    config.legend === "hidden" ? { legend: null } : { legend: { title: null, labelExpr: words } };
+    config.legend === "hidden"
+      ? { legend: null }
+      : {
+          legend: {
+            title: null,
+            labelExpr: words,
+            columns: Math.max(1, Math.floor((room.width ?? 560) / 180)),
+          },
+        };
   const description = `${mark} chart of ${measured.map(title).join(", ")} by ${[x, ...others].map(title).join(" and ")}`;
   const xEncoding = {
     field: xField,
@@ -400,8 +438,7 @@ export function chartFor(
             labelAngle: 0,
             labelOverlap: "parity",
             grid: false,
-            labelExpr:
-              "!isValid(datum.value) ? 'No date' : utcFormat(toDate(datum.value), '%b %-d')",
+            labelExpr: `!isValid(datum.value) ? 'No date' : utcFormat(toDate(datum.value), '${timeFormat}')`,
           },
         }
       : temporal
@@ -566,7 +603,7 @@ export function chartFor(
         : {}),
       ...(grouped ? { xOffset: { field: color, type: "nominal" } } : {}),
     },
-    ...(several ? { transform: [{ fold: measured, as: ["series", "value"] }] } : {}),
+    ...(several ? folded : {}),
   };
   const lying = lyingBars;
   const drawn = lying
@@ -601,7 +638,7 @@ export function chartFor(
         ...(palette ? { color: palette[0] } : {}),
       },
       encoding: place,
-      ...(several ? { transform: [{ fold: measured, as: ["series", "value"] }] } : {}),
+      ...(several ? folded : {}),
     });
   }
   layers.push(drawn);
@@ -643,7 +680,7 @@ export function chartFor(
         ...place,
         text: { field: value, type: "quantitative", format: axis?.format ?? ",~f" },
       },
-      ...(several ? { transform: [{ fold: measured, as: ["series", "value"] }] } : {}),
+      ...(several ? folded : {}),
     });
   }
   return { description, rows, spec: layers.length === 1 ? drawn : { layer: layers } };

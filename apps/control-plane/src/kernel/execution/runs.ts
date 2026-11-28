@@ -71,11 +71,17 @@ async function rememberPeaks(kernel: Kernel, run: { workspace_id: string; script
 /** Keeps what a run's script held at most, for this process and for the next. */
 async function keepPeak(
   kernel: Kernel,
-  run: { id: string; workspace_id: string; script_path: string },
+  run: { id: string; tenant_id?: string; workspace_id: string; script_path: string },
   peakMb: number | undefined,
 ) {
   if (peakMb === undefined || !Number.isFinite(peakMb) || peakMb <= 0) return;
   notePeak(scriptKey(run), peakMb);
+  const tenantId = (run as { tenant_id?: string }).tenant_id;
+  if (tenantId) {
+    kernel.figures.add(tenantId, run.workspace_id, "memory.mb", peakMb);
+    kernel.figures.add(tenantId, run.workspace_id, "memory.count");
+    kernel.figures.add(tenantId, run.workspace_id, "memory.mb.max", peakMb);
+  }
   await kernel.db
     .updateTable("run")
     .set({ peak_memory_mb: Math.min(Math.ceil(peakMb), 1_000_000) })
@@ -485,7 +491,12 @@ export async function claimRun(
   machine?: MachineClaim,
 ) {
   // A machine that says what memory it has is handed a script only where one more fits.
-  if (machine && machineShortOfMemory(machine)) return null;
+  if (machine && machineShortOfMemory(machine)) {
+    if (await runDue(kernel.db, scope.tenantId, scope.workspaceId ?? null, scope.pool)) {
+      kernel.figures.add(scope.tenantId, scope.workspaceId ?? null, "wait.memory");
+    }
+    return null;
+  }
   const run =
     (await onMachine(
       machine,
@@ -507,6 +518,16 @@ export async function claimRun(
         return claimed;
       },
       scope.tenantId,
+      // Turned away by what was lately found of the machine: a wait all the same, if one was due.
+      async (reason) => {
+        if (await runDue(kernel.db, scope.tenantId, scope.workspaceId ?? null, scope.pool)) {
+          kernel.figures.add(
+            scope.tenantId,
+            scope.workspaceId ?? null,
+            reason === "share" ? "wait.share" : "wait.slots",
+          );
+        }
+      },
     )) ?? null;
   return run;
 }
@@ -516,6 +537,27 @@ export async function claimRun(
  * (a signal, three seconds before it is killed, its logs, its report) comes first.
  */
 export const LIMIT_GRACE_SECONDS = 30;
+
+/**
+ * Whether a run is due and not taken, in the workspace or (with none) anywhere in the tenant, for
+ * the worker's pool: a claim turned away counts as a wait only when something was waiting (#30).
+ */
+async function runDue(
+  db: Db | Trx,
+  tenantId: string,
+  workspaceId: string | null,
+  pool: string | null | undefined,
+): Promise<boolean> {
+  let query = db
+    .selectFrom("run")
+    .select(sql`1`.as("one"))
+    .where("tenant_id", "=", tenantId)
+    .where("status", "=", "queued")
+    .where(sql<boolean>`coalesce(scheduled_for, created_at) <= now()`)
+    .where(sql<boolean>`pool is not distinct from ${pool ?? null}`);
+  if (workspaceId) query = query.where("workspace_id", "=", workspaceId);
+  return (await query.limit(1).executeTakeFirst()) !== undefined;
+}
 
 async function claimNext(
   kernel: Kernel,
@@ -568,12 +610,26 @@ async function claimNext(
             .where("workspace_id", "=", workspace.id)
             .where("status", "=", "running")
             .executeTakeFirstOrThrow();
-          if (Number(running.n) >= workspace.concurrency_limit) return "full" as const;
+          if (Number(running.n) >= workspace.concurrency_limit) {
+            if (await runDue(trx, scope.tenantId, workspace.id, scope.pool)) {
+              kernel.figures.add(scope.tenantId, workspace.id, "wait.workspace_limit");
+            }
+            return "full" as const;
+          }
           if (machine) {
             const room = await machineHasRoom(trx, machine, scope.tenantId);
             if (room === "full") noteFull();
             if (room === "share") noteShare();
-            if (room !== "room") return "machine" as const;
+            if (room !== "room") {
+              if (await runDue(trx, scope.tenantId, workspace.id, scope.pool)) {
+                kernel.figures.add(
+                  scope.tenantId,
+                  workspace.id,
+                  room === "share" ? "wait.share" : "wait.slots",
+                );
+              }
+              return "machine" as const;
+            }
           }
 
           const queue = queueName(workspace.id, scope.pool);
@@ -614,12 +670,15 @@ async function claimNext(
             .executeTakeFirstOrThrow();
           // Checked last, inside the transaction: rolling back leaves the job unclaimed.
           if (abandoned()) throw new ClaimAbandoned();
+          kernel.figures.add(run.tenant_id, run.workspace_id, "runs.started");
           // A first attempt waited from when it was due; a retry's wait is its backoff.
           if (!run.started_at) {
-            observe.runClaimed(kernel.metrics, {
-              workspace_id: run.workspace_id,
-              due: run.scheduled_for ?? run.created_at,
-            });
+            const due = run.scheduled_for ?? run.created_at;
+            observe.runClaimed(kernel.metrics, { workspace_id: run.workspace_id, due });
+            const waited = Math.max(0, Date.now() - due.getTime());
+            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms", waited);
+            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.count");
+            kernel.figures.add(run.tenant_id, run.workspace_id, "queue_wait.ms.max", waited);
           }
           // A job queued before its limit was carried in its data has its limit as its expiry.
           return { run: updated, timeoutSeconds: job.data.limitSeconds ?? job.timeoutSeconds };
@@ -697,6 +756,11 @@ export async function completeRun(
   // traced once that is known: never "succeeded" for a run that then failed.
   await afterRun(kernel, run, "succeeded", output, (status, message) => {
     observe.runEnded(kernel.metrics, { ...run, finished_at: finishedAt }, status);
+    countEnded(
+      kernel,
+      { ...run, finished_at: finishedAt },
+      status === "succeeded" ? "runs.succeeded" : "runs.failed",
+    );
     traceRun(kernel, { ...run, finished_at: finishedAt }, status, message);
   });
 }
@@ -835,8 +899,36 @@ export async function failRun(
   return { final: true };
 }
 
-/** Marks a run as failed for good and fires its alerts. Safe to call twice. */
-export async function finishFailed(kernel: Kernel, runId: string, error: RunFailure) {
+/** The worker's words for a run stopped at its time limit (packages/worker, worker.ts). */
+const TIME_LIMIT = /^The run took longer than its limit of \d+ seconds\.$/;
+
+/** Counts a run's end in its tenant's figures, with the time it took. */
+function countEnded(
+  kernel: Kernel,
+  run: {
+    tenant_id: string;
+    workspace_id: string;
+    started_at: Date | null;
+    finished_at: Date | null;
+  },
+  name: "runs.succeeded" | "runs.failed" | "runs.timed_out" | "runs.lost" | "runs.cancelled",
+) {
+  kernel.figures.add(run.tenant_id, run.workspace_id, name);
+  if (run.started_at && run.finished_at) {
+    kernel.figures.add(
+      run.tenant_id,
+      run.workspace_id,
+      "runs.ms",
+      Math.max(0, run.finished_at.getTime() - run.started_at.getTime()),
+    );
+  }
+}
+
+/**
+ * Marks a run as failed for good and fires its alerts. Safe to call twice. `lost` when nobody
+ * reported it: its worker stopped answering and no retry was left.
+ */
+export async function finishFailed(kernel: Kernel, runId: string, error: RunFailure, lost = false) {
   const run = await kernel.db
     .updateTable("run")
     .set({ status: "failed", error: JSON.stringify(error), finished_at: new Date() })
@@ -846,6 +938,11 @@ export async function finishFailed(kernel: Kernel, runId: string, error: RunFail
     .executeTakeFirst();
   if (!run) return;
   observe.runEnded(kernel.metrics, run, "failed");
+  countEnded(
+    kernel,
+    run,
+    lost ? "runs.lost" : TIME_LIMIT.test(error.message) ? "runs.timed_out" : "runs.failed",
+  );
   traceRun(kernel, run, "failed", error.message);
   await afterRun(kernel, run, "failed", error);
   // Inside a flow, the flow decides what a failed step means.
@@ -903,6 +1000,7 @@ export async function cancelRun(kernel: Kernel, trx: Trx, workspaceId: string, r
     .returningAll()
     .executeTakeFirstOrThrow();
   observe.runEnded(kernel.metrics, cancelled, "cancelled");
+  countEnded(kernel, cancelled, "runs.cancelled");
   traceRun(kernel, cancelled, "cancelled");
   canceledIn.set(trx, [...(canceledIn.get(trx) ?? []), cancelled]);
   return cancelled;
@@ -919,9 +1017,14 @@ export async function reapDeadRuns(kernel: Kernel): Promise<number> {
     job;
     job = await kernel.queue.takeDead()
   ) {
-    await finishFailed(kernel, job.data.runId, {
-      message: "The run timed out, or its worker stopped responding, and it had no retries left.",
-    });
+    await finishFailed(
+      kernel,
+      job.data.runId,
+      {
+        message: "The run timed out, or its worker stopped responding, and it had no retries left.",
+      },
+      true,
+    );
     closed += 1;
   }
   return closed;

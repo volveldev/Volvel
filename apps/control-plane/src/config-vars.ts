@@ -271,6 +271,12 @@ export const CONFIG_VARS = {
     default: "400",
     description: "How long audit entries are kept. Never less than 90.",
   },
+  RETENTION_FIGURES_DAYS: {
+    group: "Retention",
+    default: "90",
+    description:
+      "Days a tenant's figures are kept: its runs, waits, requests and refusals counted per five minutes, unless a tenant says otherwise.",
+  },
 
   OTEL_EXPORTER_OTLP_ENDPOINT: {
     group: "Telemetry",

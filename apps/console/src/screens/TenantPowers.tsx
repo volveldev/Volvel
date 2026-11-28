@@ -11,7 +11,10 @@ interface TenantState {
   managedWorkersLocked?: boolean;
 }
 interface Policy {
-  effective: Record<"runsDays" | "eventsDays" | "refusalsDays" | "auditDays", number>;
+  effective: Record<
+    "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays",
+    number
+  >;
 }
 
 /**
@@ -82,7 +85,7 @@ export function TenantPowers({ tenant }: { tenant: { id: string; name: string } 
           <>
             <p className="m-0 text-body-sm">
               Runs {days.runsDays} days, events {days.eventsDays}, refused requests{" "}
-              {days.refusalsDays}, audit log {days.auditDays}.
+              {days.refusalsDays}, audit log {days.auditDays}, figures {days.figuresDays}.
             </p>
             <span>
               <Button size="small" onClick={() => setOpen(true)}>
@@ -101,7 +104,7 @@ export function TenantPowers({ tenant }: { tenant: { id: string; name: string } 
           void policy.reload();
         }}
         title={`History kept for ${tenant.name}`}
-        description="Runs, events and refused requests older than their period are removed within minutes. Leave a field empty to use the instance's default."
+        description="Runs, events, refused requests and figures older than their period are removed within minutes. Leave a field empty to use the instance's default."
       >
         <RetentionSettings base={base} bare />
       </SideSheet>

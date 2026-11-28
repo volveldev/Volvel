@@ -49,6 +49,7 @@ export function instanceSettingsRoutes(kernel: Kernel): FastifyPluginAsyncTypebo
                 eventsDays: Type.Integer(),
                 refusalsDays: Type.Integer(),
                 auditDays: Type.Integer(),
+                figuresDays: Type.Integer(),
               }),
               mail: Type.Union([
                 Type.Object({ from: Type.String() }),
