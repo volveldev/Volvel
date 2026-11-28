@@ -31,7 +31,7 @@ To connect, the key needs `workspace:read` in the workspace, a binding to a scri
 
 ### Names
 
-A tool's name is made from the resource's path: `run_` or `start_`, then the path with `/` written `__` and `-` written `_`, cut to 64 characters. An author can choose another with `mcp: { name }` in `defineScript` or `defineFlow`. The names `get_run`, `get_flow_run`, `list_approvals`, `decide_approval`, `get_health` and `get_figures` are reserved.
+A tool's name is made from the resource's path: `run_` or `start_`, then the path with `/` written `__` and `-` written `_`, cut to 64 characters. An author can choose another with `mcp: { name }` in `defineScript` or `defineFlow`. The names `get_run`, `get_flow_run`, `list_approvals`, `decide_approval`, `get_health`, `get_figures`, `get_instance_health`, `list_tenants`, `get_tenant_health`, `get_tenant_figures`, `get_instance_figures` and `why_runs_wait` are reserved.
 
 ### Limits
 
@@ -44,6 +44,14 @@ A tool's name is made from the resource's path: `run_` or `start_`, then the pat
 ## Who sees what
 
 Another person's run, flow run or waiting approval is masked as it is on screen. The caller's own are given as they are. `decide_approval` is refused for a step with named approvers the key is not among, and a service account's decision is listed under its name. An agent's calls are in the audit log with `via: "mcp"`. **Try** on the **Agent tools** tab logs `service_account.tool_tried` against the member who pressed it.
+
+## The instance's endpoint
+
+```text
+POST /api/v1/mcp
+```
+
+An MCP server named `volvel:instance`, for a key holding `instance:read` at the instance: an instance service account's, or an operator's own. No key is refused with 401, and a key without `instance:read`, such as a tenant's service account, with 403. Its tools are `get_instance_health`, `list_tenants`, `get_tenant_health`, `get_tenant_figures`, `get_instance_figures` and `why_runs_wait`, described in [Service accounts of the instance](../../../self-host/explanation/access/instance-service-accounts). They answer counts and times only. An instance account that holds a role in a tenant, by an operator's access grant or by the tenant's own binding, connects to that workspace's endpoint above like any key.
 
 ## Related
 

@@ -1,0 +1,85 @@
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { HttpError } from "../kernel/errors.js";
+
+export interface Tool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  /** What the tool answers, as structured content alongside the text. */
+  outputSchema?: Record<string, unknown>;
+  call: (input: Record<string, unknown>) => Promise<unknown>;
+  /** Whether an answer reports a failure: a run that failed or was canceled. */
+  failed?: (answer: unknown) => boolean;
+}
+
+/**
+ * Answers one Model Context Protocol request over Streamable HTTP, with no session: each request
+ * stands alone. The tools are worked out when first asked for, from what the caller may do now.
+ * Shared by the workspace's endpoint and the instance's.
+ */
+export async function serveTools(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  info: { name: string; version: string },
+  loadTools: () => Promise<Tool[]>,
+): Promise<void> {
+  const server = new Server(info, { capabilities: { tools: {} } });
+  let tools: Tool[] | undefined;
+  const load = async () => {
+    tools ??= await loadTools();
+    return tools;
+  };
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: (await load()).map(({ name, description, inputSchema, outputSchema }) => ({
+      name,
+      description,
+      inputSchema: inputSchema as { type: "object" },
+      ...(outputSchema ? { outputSchema: outputSchema as { type: "object" } } : {}),
+    })),
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async ({ params: call }) => {
+    const tool = (await load()).find((one) => one.name === call.name);
+    const text = (value: unknown, isError = false, structured = false) => ({
+      content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
+      ...(structured ? { structuredContent: value as Record<string, unknown> } : {}),
+      ...(isError ? { isError: true } : {}),
+    });
+    if (!tool) {
+      return text({ error: `There is no tool ${call.name}, or you may not use it.` }, true);
+    }
+    try {
+      const answer = await tool.call((call.arguments ?? {}) as Record<string, unknown>);
+      // A run that failed is the tool's failure, though the call itself went through.
+      return text(answer, tool.failed?.(answer) ?? false, Boolean(tool.outputSchema));
+    } catch (error) {
+      // A refusal is the tool's answer, for the agent to read, not a protocol failure.
+      if (error instanceof HttpError && error.statusCode < 500) {
+        return text(
+          {
+            error: error.message,
+            ...(error.issues?.length ? { problems: error.issues } : {}),
+          },
+          true,
+        );
+      }
+      throw error;
+    }
+  });
+
+  // No session: the library asks for that to be said with an explicit `undefined`,
+  // which its own types do not allow under this project's settings.
+  const transport = new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  } as unknown as ConstructorParameters<typeof StreamableHTTPServerTransport>[0]);
+  reply.hijack();
+  reply.raw.on("close", () => {
+    void transport.close();
+    void server.close();
+  });
+  await server.connect(transport);
+  await transport.handleRequest(request.raw, reply.raw, request.body);
+}

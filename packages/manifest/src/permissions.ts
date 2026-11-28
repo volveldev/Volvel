@@ -42,6 +42,8 @@ export const BUILTIN_ROLE_NAMES: readonly string[] = [
   "deployer",
   "developer",
   "doc_writer",
+  "instance_operator",
+  "instance_reader",
   "operator_admin",
   "portal_reader",
   "portal_user",

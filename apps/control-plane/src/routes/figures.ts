@@ -5,7 +5,6 @@ import { FIGURES } from "../kernel/figures.js";
 import {
   DERIVED,
   type Every,
-  type FiguresRow,
   namedFigures,
   READABLE,
   type ReadableFigure,
@@ -240,6 +239,22 @@ export async function figuresFor(
   };
 }
 
+/** What the figures API answers for every tenant together, or a row for each tenant. */
+export async function instanceFiguresFor(
+  kernel: Kernel,
+  query: { names: string; from?: string; to?: string; every?: Every; by?: "tenant" },
+) {
+  const ask = asked(query);
+  const rows = await readFigures(kernel.db, { ...ask, ...(query.by ? { by: query.by } : {}) });
+  return {
+    from: ask.from.toISOString(),
+    to: ask.to.toISOString(),
+    every: ask.every,
+    figures: meaning(ask.names),
+    items: await namedFigures(kernel.db, rows),
+  };
+}
+
 /**
  * Figures (#30): what happened in a tenant, counted every five minutes and kept as the tenant's
  * retention says. A tenant's own are read by whoever holds `figures:read` there. Every tenant's
@@ -248,10 +263,6 @@ export async function figuresFor(
  */
 export function figuresRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
-    const { db } = kernel;
-
-    const names = (rows: FiguresRow[]) => namedFigures(db, rows);
-
     app.get(
       "/tenants/:t/figures",
       {
@@ -325,17 +336,7 @@ export function figuresRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: { 200: Answer },
         },
       },
-      async ({ query }) => {
-        const ask = asked(query);
-        const rows = await readFigures(db, { ...ask, ...(query.by ? { by: query.by } : {}) });
-        return {
-          from: ask.from.toISOString(),
-          to: ask.to.toISOString(),
-          every: ask.every,
-          figures: meaning(ask.names),
-          items: await names(rows),
-        };
-      },
+      async ({ query }) => instanceFiguresFor(kernel, query),
     );
   };
 }

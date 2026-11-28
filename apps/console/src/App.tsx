@@ -11,6 +11,7 @@ import { Account } from "./screens/Account.tsx";
 import { ApproveLink } from "./screens/ApproveLink.tsx";
 import { DatabaseLocations, TenantImport } from "./screens/Environments.tsx";
 import { InstanceAudit, InstanceMembers, Operators } from "./screens/Instance.tsx";
+import { InstanceAccounts } from "./screens/InstanceAccounts.tsx";
 import { InstanceBranding } from "./screens/InstanceBranding.tsx";
 import { InstanceHealth } from "./screens/InstanceHealth.tsx";
 import { InstanceTriggers } from "./screens/InstanceTriggers.tsx";
@@ -204,6 +205,8 @@ export function App() {
     screen = <ForOperators home="/" homeLabel="Go to your tenants" />;
   else if (path === "/instance/members") screen = <InstanceMembers />;
   else if (path === "/instance/operators") screen = <Operators />;
+  else if (path === "/instance/service-accounts" || path.startsWith("/instance/service-accounts/"))
+    screen = <InstanceAccounts path={path} />;
   else if (path === "/instance/single-sign-on") screen = <SingleSignOn base="/instance" />;
   else if (path === "/instance/audit") screen = <InstanceAudit />;
   else if (path === "/instance/databases") screen = <DatabaseLocations />;

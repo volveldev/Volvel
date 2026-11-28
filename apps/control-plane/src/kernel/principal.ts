@@ -59,15 +59,17 @@ async function fromApiKey(kernel: Kernel, token: string): Promise<Principal> {
   }
   const account = await kernel.db
     .selectFrom("service_account")
-    .select(["id", "name", "tenant_id"])
+    .select(["id", "name", "tenant_id", "disabled_at"])
     .where("id", "=", key.owner_id)
     .executeTakeFirst();
-  if (!account) throw unauthenticated("The API key is not valid.");
+  // An account turned off holds nothing: none of its keys works (#36).
+  if (!account || account.disabled_at) throw unauthenticated("The API key is not valid.");
   return {
     type: "service_account",
     id: account.id,
     name: account.name,
-    tenantId: account.tenant_id,
+    // An account of the instance has no tenant (#36).
+    ...(account.tenant_id ? { tenantId: account.tenant_id } : {}),
     apiKeyId: key.id,
   };
 }

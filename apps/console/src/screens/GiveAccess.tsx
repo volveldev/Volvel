@@ -9,6 +9,8 @@ interface Principal {
   id: string;
   label: string;
   detail: string | null;
+  /** A service account of the instance, which the tenant lets in by binding it to a role. */
+  instance?: boolean;
 }
 interface Role {
   id: string;
@@ -120,7 +122,7 @@ export function GiveAccess({
   const options = [
     ...(found.data?.items ?? []).map((one) => ({
       value: `${one.type}:${one.id}`,
-      label: one.label,
+      label: one.instance ? `${one.label} (of the instance)` : one.label,
       ...(one.detail ? { hint: one.detail } : {}),
     })),
     {

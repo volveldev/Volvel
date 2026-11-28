@@ -1,10 +1,11 @@
 import { Button, EmptyState, Menu, Notice, SelectField, TextField } from "@volvel/ui";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { ApiError, api, isOperator, type Me, useLoad } from "../api.ts";
 import { notify } from "../ask.tsx";
 import { Can, useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { useEditorKey } from "../kit/editorKey.ts";
+import { clock } from "../kit/format.ts";
 import { KeyValues } from "../kit/layout.tsx";
 import { setOperatorAccess } from "../kit/OperatorStrip.tsx";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
@@ -109,8 +110,11 @@ interface Workspace {
 }
 interface Grant {
   id: string;
-  memberId: string;
-  memberEmail: string;
+  /** Null for a grant opened for a service account of the instance. */
+  memberId: string | null;
+  memberEmail: string | null;
+  /** The instance's service account the grant is for, or null when it is for an operator. */
+  serviceAccount?: { id: string; name: string } | null;
   roleName: string;
   reason: string;
   createdAt: string;
@@ -121,11 +125,78 @@ interface Grant {
 /** Production is always marked. It is the one thing nobody should have to look for. */
 export const TypeBadge = ({ type }: { type: "production" | "dev" }) => <EnvTag type={type} />;
 
-const grantForm = (tenantId: string, roles: Role[]): CreateConfig => ({
+/** The one the grant is for: the operator asking, or a service account of the instance. */
+const FOR_ME = "";
+
+/**
+ * The access an operator opened here for service accounts of the instance (#36). The operator
+ * holds none of it, so the tenant's pages stay closed to them: this says what is open, and ends it.
+ */
+function AccountGrants({
+  grants,
+  base,
+  onEnded,
+}: {
+  grants: Grant[];
+  base: string;
+  onEnded: () => void;
+}) {
+  if (grants.length === 0) return null;
+  return (
+    <section aria-labelledby="account-grants" className="mt-6">
+      <h2 id="account-grants" className="mb-2 text-h3 font-semibold text-ink">
+        Open for service accounts
+      </h2>
+      <ul className="divide-y divide-line rounded-card border border-line bg-surface">
+        {grants.map((one) => (
+          <li key={one.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <div className="font-medium text-ink">{grantFor(one)}</div>
+              <div className="text-meta text-ink-muted">
+                {one.roleName} · until <Time value={one.expiresAt} mode="clock" /> · {one.reason}
+              </div>
+            </div>
+            <Button
+              size="small"
+              onClick={async () => {
+                await api.delete(`${base}/access-grants/${one.id}`);
+                notify.success(
+                  `Access ended for ${one.serviceAccount?.name ?? "the service account"}.`,
+                );
+                onEnded();
+              }}
+            >
+              End access
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const grantForm = (
+  tenantId: string,
+  roles: Role[],
+  accounts: { id: string; name: string }[] = [],
+): CreateConfig => ({
   action: "Open operator access",
   description:
     "Access is time-limited. The tenant's admins see this grant, your reason, and everything you do under it.",
   fields: [
+    ...(accounts.length > 0
+      ? [
+          {
+            name: "serviceAccountId",
+            label: "For",
+            options: [
+              { value: FOR_ME, label: "For me" },
+              ...accounts.map((one) => ({ value: one.id, label: `Service account: ${one.name}` })),
+            ],
+            hint: "A service account of the instance acts under the grant with its own keys. It is audited as operator access, under its name.",
+          },
+        ]
+      : []),
     {
       name: "reason",
       label: "Reason",
@@ -156,8 +227,32 @@ const grantForm = (tenantId: string, roles: Role[]): CreateConfig => ({
       reason: values.reason,
       roleId: values.roleId,
       durationMinutes: grantMinutes(values.durationMinutes),
+      ...(values.serviceAccountId ? { serviceAccountId: values.serviceAccountId } : {}),
     }),
+  // Who it is open for, and until when: for an account the operator still sees nothing inside.
+  done: (made) => {
+    const grant = made as Grant;
+    const until = clock(grant.expiresAt);
+    return grant.serviceAccount
+      ? `Access is open for ${grant.serviceAccount.name} until ${until}. You can end it here.`
+      : `Access is open for you until ${until}.`;
+  },
 });
+
+/** Who a grant is for, in words: an operator's email, or the service account's name. */
+export const grantFor = (grant: Pick<Grant, "memberEmail" | "serviceAccount">) =>
+  grant.serviceAccount
+    ? `Service account: ${grant.serviceAccount.name}`
+    : (grant.memberEmail ?? "");
+
+/** The instance's service accounts an operator may open a grant for, for the grant form. */
+function useInstanceAccounts(active: boolean) {
+  const list = useLoad<{ items: { id: string; name: string; disabled: boolean }[] }>(
+    active ? "/instance/service-accounts" : null,
+  );
+  const items = list.data?.items;
+  return useMemo(() => (items ?? []).filter((one) => !one.disabled), [items]);
+}
 
 const LONGEST_GRANT = 1440;
 const GRANT_LENGTHS = [
@@ -241,6 +336,7 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
   const isMember = me.tenants.some((tenant) => tenant.id === tenantId);
   const grants = useLoad<{ items: Grant[] }>(operator ? `${base}/access-grants` : null);
   const [opening, setOpening] = useState(false);
+  const instanceAccounts = useInstanceAccounts(operator && opening);
   const mine = grants.data?.items.find(
     (grant) => grant.active && grant.memberId === me.principal.id,
   );
@@ -295,8 +391,13 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
           >
             A grant is time-limited and needs a reason. The tenant's admins can see it and end it.
           </EmptyState>
+          <AccountGrants
+            grants={(grants.data?.items ?? []).filter((one) => one.serviceAccount && one.active)}
+            base={base}
+            onEnded={grants.reload}
+          />
           <CreateDialog
-            config={grantForm(tenantId, BUILTIN_ROLES)}
+            config={grantForm(tenantId, BUILTIN_ROLES, instanceAccounts)}
             open={opening}
             onClose={() => setOpening(false)}
             onCreated={() => {
@@ -346,7 +447,7 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
       ) : section === "service-accounts" ? (
         <ServiceAccounts base={base} path={path} />
       ) : section === "operator-access" ? (
-        <OperatorAccess base={base} />
+        <OperatorAccess base={base} operator={operator} />
       ) : section === "repository" ? (
         <RepositorySettings base={base} />
       ) : section === "single-sign-on" ? (
@@ -1300,18 +1401,30 @@ function DescriptionForm({
   );
 }
 
-function OperatorAccess({ base }: { base: string }) {
+function OperatorAccess({ base, operator }: { base: string; operator: boolean }) {
+  const tenantId = base.split("/")[2] as string;
+  const accounts = useInstanceAccounts(operator);
   return (
     <ListScreen<Grant>
       title="Operator access"
+      {...(operator
+        ? {
+            needs: {
+              base: "/instance",
+              permission: "access_grant:write",
+              what: "this tenant's operator access",
+            },
+            create: grantForm(tenantId, BUILTIN_ROLES, accounts),
+          }
+        : {})}
       description="Every time the people who run this instance opened access to your tenant, and why. You can end an active grant at any time."
       path={`${base}/access-grants`}
       rowKey={(row) => row.id}
       columns={[
         // On a phone a row keeps who and whether it is active; why, from a tablet up.
         {
-          header: "Operator",
-          cell: (row) => <Truncate mode="middle">{row.memberEmail}</Truncate>,
+          header: "Opened for",
+          cell: (row) => <Truncate mode="middle">{grantFor(row)}</Truncate>,
         },
         { header: "Reason", priority: 2, cell: (row) => row.reason },
         { header: "Access level", priority: 3, cell: (row) => <Code>{row.roleName}</Code> },
@@ -1338,7 +1451,7 @@ function OperatorAccess({ base }: { base: string }) {
         row.active ? (
           <RemoveButton
             label="End access"
-            confirm={`End ${row.memberEmail}'s access now?`}
+            confirm={`End ${grantFor(row)}'s access now?`}
             run={() => api.delete(`${base}/access-grants/${row.id}`)}
             onDone={reload}
           />

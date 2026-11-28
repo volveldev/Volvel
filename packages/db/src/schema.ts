@@ -183,12 +183,15 @@ export interface GroupMemberTable {
 
 export interface ServiceAccountTable {
   id: string;
-  tenant_id: string;
+  /** Null for an account of the instance (#36). */
+  tenant_id: string | null;
   key: Generated<string>;
   name: string;
   managed_by: Generated<ManagedBy>;
   description: Generated<string>;
   created_at: Generated<Date>;
+  /** Turned off: none of its keys works, and nothing it holds counts. */
+  disabled_at: Date | null;
 }
 
 export interface ApiKeyTable {
@@ -352,7 +355,10 @@ export interface BindingTable {
 export interface AccessGrantTable {
   id: string;
   tenant_id: string;
-  member_id: string;
+  /** The operator the grant is for, or null when it is an instance account's. */
+  member_id: string | null;
+  /** The instance account the grant is for (#36). */
+  service_account_id: string | null;
   role_id: string;
   reason: string;
   created_at: Generated<Date>;

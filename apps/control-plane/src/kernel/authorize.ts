@@ -143,8 +143,14 @@ function answerWithoutReading(
 ): Decision | undefined {
   if (principal.type === "system") return { allowed: true, related: true };
   const tenantId = target.tenantId ?? null;
-  // A service account has no standing outside its own tenant. Nor has an end user.
-  if (
+  if (isInstanceAccount(principal)) {
+    // At the instance, never what would let a key make keys or power (#36).
+    const [kind, verb] = permission.split(":");
+    if (tenantId === null && verb !== "read" && GROWS_ITSELF.has(kind ?? "")) {
+      return { allowed: false, related: true };
+    }
+  } else if (
+    // A tenant's service account has no standing outside its own tenant. Nor has an end user.
     (principal.type === "service_account" || principal.type === "end_user") &&
     principal.tenantId !== tenantId
   ) {
@@ -158,9 +164,47 @@ function answerWithoutReading(
   return undefined;
 }
 
-/** Whether an access grant can count for this principal: an operator's, not one signed in to an app. */
+/** A service account of the instance (#36): one with no tenant of its own. */
+export const isInstanceAccount = (principal: Principal) =>
+  principal.type === "service_account" && principal.tenantId === undefined;
+
+/**
+ * What an instance account is never let do at the instance, whatever a role says: what would make
+ * keys, roles, bindings, members, accounts or grants. A key that leaked makes no more keys or power
+ * (#36). Inside a tenant, the tenant's own binding decides.
+ */
+const GROWS_ITSELF = new Set(["binding", "access_grant", "member", "service_account", "role"]);
+
+/** Whether an access grant can count for this principal: an operator's, or an instance account's. */
 const mayHoldGrant = (principal: Principal) =>
-  principal.type === "member" && principal.appTenantId === undefined;
+  (principal.type === "member" && principal.appTenantId === undefined) ||
+  isInstanceAccount(principal);
+
+/**
+ * The grants a principal holds, as a condition on `access_grant g`. An operator's grant ends with
+ * being one: removed or disabled, it holds nothing. An instance account's ends when it is turned off.
+ */
+function grantHeldBy(principal: Principal) {
+  if (principal.type === "member" && principal.appTenantId === undefined) {
+    return sql`g.member_id = ${principal.id}
+      and exists (
+        select 1 from binding ib
+        join role ir on ir.id = ib.role_id
+        join member im on im.id = ib.principal_id
+        where ib.scope_type = 'instance' and ib.principal_type = 'member'
+          and ib.principal_id = g.member_id and ir.name = 'operator_admin'
+          and im.disabled_at is null
+      )`;
+  }
+  if (isInstanceAccount(principal)) {
+    return sql`g.service_account_id = ${principal.id}
+      and exists (
+        select 1 from service_account sa
+        where sa.id = g.service_account_id and sa.tenant_id is null and sa.disabled_at is null
+      )`;
+  }
+  return sql`false`;
+}
 
 /**
  * The rules, once, for `check()` and `checkMany()`: what a principal is let do at a target,
@@ -190,9 +234,13 @@ function decide(
   let related = rows.some((row) => row.scope_type !== "instance");
   let askMembership = false;
   if (!related && tenantId !== null) {
-    if (principal.type === "service_account" || principal.type === "end_user") {
+    if (
+      (principal.type === "service_account" && !isInstanceAccount(principal)) ||
+      principal.type === "end_user"
+    ) {
       related = true;
-    } else if (principal.type === "member") {
+    } else if (principal.type === "member" || isInstanceAccount(principal)) {
+      // Whether they stand anywhere in the tenant: a member, or an instance account a tenant bound.
       askMembership = true;
     }
   }
@@ -259,20 +307,11 @@ export async function check(
     select r.permissions, null::text as principal_type, 'tenant' as scope_type, g.id as access_grant_id
     from access_grant g
     join role r on r.id = g.role_id
-    where ${principal.type === "member" && !appOnly}
-      and g.member_id = ${id}
+    where ${!appOnly && mayHoldGrant(principal)}
+      and ${grantHeldBy(principal)}
       and g.tenant_id = ${tenantId}
       and g.revoked_at is null
       and g.expires_at > now()
-      -- A grant is the operator's, and ends with being one: removed or disabled, it holds nothing.
-      and exists (
-        select 1 from binding ib
-        join role ir on ir.id = ib.role_id
-        join member im on im.id = ib.principal_id
-        where ib.scope_type = 'instance' and ib.principal_type = 'member'
-          and ib.principal_id = g.member_id and ir.name = 'operator_admin'
-          and im.disabled_at is null
-      )
   `.execute(db),
   );
 
@@ -362,19 +401,10 @@ export async function checkMany(
     from access_grant g
     join role r on r.id = g.role_id
     where ${mayHoldGrant(principal)}
-      and g.member_id = ${id}
+      and ${grantHeldBy(principal)}
       and g.tenant_id in (${idList(tenantIds)})
       and g.revoked_at is null
       and g.expires_at > now()
-      -- A grant is the operator's, and ends with being one: removed or disabled, it holds nothing.
-      and exists (
-        select 1 from binding ib
-        join role ir on ir.id = ib.role_id
-        join member im on im.id = ib.principal_id
-        where ib.scope_type = 'instance' and ib.principal_type = 'member'
-          and ib.principal_id = g.member_id and ir.name = 'operator_admin'
-          and im.disabled_at is null
-      )
   `.execute(db)
     ).rows;
   }
@@ -531,7 +561,7 @@ export async function explainAccess(
     expiresAt: null,
     counts: !suspended,
   }));
-  if (principal.type === "member" && principal.appTenantId === undefined) {
+  if (mayHoldGrant(principal)) {
     const granted = await sql<{
       id: string;
       role_id: string;
@@ -542,16 +572,8 @@ export async function explainAccess(
       select g.id, g.role_id, r.name as role_name, r.permissions, g.expires_at
       from access_grant g
       join role r on r.id = g.role_id
-      where g.member_id = ${principal.id} and g.tenant_id = ${tenantId}
+      where ${grantHeldBy(principal)} and g.tenant_id = ${tenantId}
         and g.revoked_at is null and g.expires_at > now()
-        and exists (
-          select 1 from binding ib
-          join role ir on ir.id = ib.role_id
-          join member im on im.id = ib.principal_id
-          where ib.scope_type = 'instance' and ib.principal_type = 'member'
-            and ib.principal_id = g.member_id and ir.name = 'operator_admin'
-            and im.disabled_at is null
-        )
     `.execute(db);
     for (const row of granted.rows) {
       sources.push({

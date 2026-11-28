@@ -1210,7 +1210,9 @@ describe("the write path", () => {
           route !== "PATCH /api/v1/tenants/:t/members/:memberId" &&
           // Making a member's password link is exercised, and its audit checked, in member-reset.test.ts.
           route !== "POST /api/v1/tenants/:t/members/:memberId/password-link" &&
-          route !== "POST /api/v1/members/:memberId/password-link",
+          route !== "POST /api/v1/members/:memberId/password-link" &&
+          // An instance's service accounts and their keys are exercised, and their audit checked, in instance-accounts.test.ts.
+          !route.includes("/instance/service-accounts"),
       ),
     ).toEqual([]);
   });

@@ -373,6 +373,7 @@ export const workbenches = (ctx: Polish) => [
   ["tenants", "/"],
   ["instance members", "/instance/members"],
   ["operators", "/instance/operators"],
+  ["instance service accounts", "/instance/service-accounts"],
   ["instance audit", "/instance/audit"],
 ];
 
