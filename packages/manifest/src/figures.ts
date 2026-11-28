@@ -42,9 +42,9 @@ export const FIGURE_FACTS = {
     help: "Script runs that failed because their worker stopped answering, with no retries left.",
   },
   "runs.cancelled": {
-    label: "Runs cancelled",
+    label: "Runs canceled",
     unit: "count",
-    help: "Script runs cancelled before they ended.",
+    help: "Script runs canceled before they ended.",
   },
   "runs.ms": {
     label: "Run time",
