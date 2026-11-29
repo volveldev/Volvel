@@ -90,6 +90,8 @@ export const AUDIT_ACTIONS = [
   "file.deleted",
   "file.uploaded",
   "flow.layout_saved",
+  "flow.sample_deleted",
+  "flow.sample_saved",
   "flow_run.bulk_cancelled",
   "flow_run.cancelled",
   "flow_run.retried",

@@ -189,7 +189,9 @@ function Decision({ item, now }: { item: ApprovalItem; now: number }) {
       ? "from an app"
       : decision.via === "email"
         ? "from the mail"
-        : "in the console";
+        : decision.via === "test"
+          ? "in a test run"
+          : "in the console";
   return (
     <p className="m-0 text-body-sm text-ink-muted">
       <span className="text-ink">

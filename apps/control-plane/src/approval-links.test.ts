@@ -382,6 +382,50 @@ describe("deciding from the link", () => {
     const link = linkOf(sent[0] as Message);
     expect((await t.anonymous.get(`/approval-links/${link}`)).body.test).toBe(true);
   });
+
+  test("a mailed link on a test run is an approver's decision, by email, and deciding as the starter is a test", async () => {
+    await alice.put(`${ws()}/drafts/refunds/approve`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: flow(),
+    });
+    sent.length = 0;
+    const first = await alice.post(`${ws()}/test-runs`, {
+      flow: "refunds/approve",
+      input: { amount: 2 },
+    });
+    await waitForMail(2);
+    const decided = await t.anonymous.post(
+      `/approval-links/${linkOf(mailTo("bob@acme.example")[0] as Message)}`,
+      {
+        decision: "approve",
+      },
+    );
+    expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+    await flowRun(first.body.runId, (run) => run.status === "succeeded");
+    const viaLink = await t.db
+      .selectFrom("step_run")
+      .select("decided_via")
+      .where("flow_run_id", "=", first.body.runId)
+      .where("node_id", "=", "ask")
+      .executeTakeFirstOrThrow();
+    // The member who followed the link is an approver deciding, as for any run: the draft only
+    // shows in the mail. The starter deciding as themselves is the route that says "test".
+    expect(viaLink.decided_via).toBe("email");
+
+    const second = await alice.post(`${ws()}/test-runs`, {
+      flow: "refunds/approve",
+      input: { amount: 3 },
+    });
+    await flowRun(second.body.runId, (run) => run.state === "waiting_approval");
+    const asMe = await alice.post(
+      `${ws()}/flow-runs/${second.body.runId}/approvals/ask/test-decision`,
+      { decision: "reject", comment: "Not this one" },
+    );
+    expect(asMe.status, JSON.stringify(asMe.body)).toBe(204);
+    const listed = (await alice.get(`/tenants/${tenant}/approvals/decided`)).body.items[0];
+    expect(listed).toMatchObject({ via: "test", approved: false, comment: "Not this one" });
+  });
 });
 
 describe("the write path", () => {

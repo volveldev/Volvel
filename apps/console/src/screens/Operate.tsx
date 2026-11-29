@@ -1042,8 +1042,8 @@ interface Decided {
   comment: string | null;
   decidedBy: { id: string; label: string } | null;
   decidedAt: string | null;
-  /** Where it was decided: the console or the API, or a link in the mail. */
-  via?: "console" | "email";
+  /** Where it was decided: the console or the API, a link in the mail, or a test run. */
+  via?: "console" | "email" | "test";
   waitedSeconds: number | null;
 }
 
@@ -1270,12 +1270,13 @@ export function ApprovalsQueue({
               <span className="flex flex-col">
                 <span className="font-medium">{row.title}</span>
                 <StatePill state={row.approved ? "approved" : "declined"} />
-                {row.comment || row.via === "email" ? (
+                {row.comment || row.via === "email" || row.via === "test" ? (
                   <span className="max-w-[28rem] text-meta text-ink-muted break-words">
                     {row.comment ? `“${row.comment}”` : ""}
-                    {row.via === "email" ? (
+                    {row.via === "email" || row.via === "test" ? (
                       <span className="text-ink-subtle">
-                        {row.comment ? " · " : ""}decided from the mail
+                        {row.comment ? " · " : ""}
+                        {row.via === "test" ? "decided in a test run" : "decided from the mail"}
                       </span>
                     ) : null}
                   </span>

@@ -372,6 +372,8 @@ async function seedRetry(
         output_name: step.output_name,
         output: output === null || output === undefined ? null : JSON.stringify(output),
         output_ref: outputRef ? await copyStored(outputRef, name) : null,
+        input: step.input === null || step.input === undefined ? null : JSON.stringify(step.input),
+        input_ref: step.input_ref ? await copyStored(step.input_ref, `${name}-input`) : null,
         error: step.error ? JSON.stringify(step.error) : null,
         handled: step.handled,
         detail: JSON.stringify({
@@ -696,6 +698,24 @@ class Advance {
     this.#steps.set(stepKey(step.node_id, step.item_key), row as StepRow);
   }
 
+  /**
+   * Records what a step was given, as its expressions came to, before it acts: a step that
+   * fails still shows what it had. A large value goes to storage, as an output does.
+   */
+  async #record(step: StepRow, input: unknown) {
+    const name = `${step.node_id}${step.item_key ? `-${step.item_key}` : ""}-input`;
+    const stored = await storePayload(this.#kernel, this.#flowRun.id, name, input, "flow-runs");
+    const row = await this.#trx
+      .updateTable("step_run")
+      .set({ input: stored.inline, input_ref: stored.ref })
+      .where("flow_run_id", "=", step.flow_run_id)
+      .where("node_id", "=", step.node_id)
+      .where("item_key", "=", step.item_key)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    this.#steps.set(stepKey(step.node_id, step.item_key), row as StepRow);
+  }
+
   #fail(step: StepRow, message: string) {
     return this.#update(step, { status: "failed", error: { message } });
   }
@@ -790,6 +810,14 @@ class Advance {
   async #start(id: string) {
     const node = this.#body.nodes[id] as FlowNode;
     const step = await this.#insert(id, "", { status: "running" });
+    // What the step's expressions have come to so far. Kept in step with the evaluation, so a
+    // step that fails halfway still shows the part that was worked out.
+    let seen: unknown;
+    let recorded = false;
+    const record = async () => {
+      recorded = true;
+      await this.#record(step, seen);
+    };
     try {
       switch (node.type) {
         case "script": {
@@ -807,16 +835,21 @@ class Advance {
         }
         case "set": {
           const output: Record<string, unknown> = {};
+          seen = output;
           for (const [name, expression] of Object.entries(node.values)) {
             output[name] = await this.#evaluate(name, expression);
           }
+          await record();
           await this.#succeed(step, output);
           break;
         }
         case "branch": {
           let chosen = OTHERWISE;
+          const evaluated: { name: string; when: unknown }[] = [];
+          seen = { cases: evaluated };
           for (const item of node.cases) {
             const value = await this.#evaluate(`case ${item.name}`, item.when);
+            evaluated.push({ name: item.name, when: value });
             if (typeof value !== "boolean") {
               throw new StepFailure(
                 `The condition for the case "${item.name}" must be true or false, and gave ${JSON.stringify(value)}.`,
@@ -827,20 +860,30 @@ class Advance {
               break;
             }
           }
+          await record();
           await this.#succeed(step, { case: chosen }, { output_name: chosen });
           break;
         }
         case "join":
+          seen = {
+            arrived: this.#body.edges
+              .filter((edge) => edge.to === id && this.#edge(edge) === "taken")
+              .map((edge) => edge.from),
+          };
+          await record();
           await this.#succeed(step, null);
           break;
         case "delay": {
           if (node.until === undefined) {
+            seen = { seconds: node.seconds };
+            await record();
             await this.#update(step, {
               status: "waiting",
               wake_at: new Date(Date.now() + (node.seconds ?? 0) * 1000),
             });
             break;
           }
+          seen = { until: node.until };
           const gave = await this.#evaluate("until", node.until);
           const moment = typeof gave === "string" ? parseMoment(gave) : null;
           if (!moment) {
@@ -854,6 +897,8 @@ class Advance {
             );
           }
           const detail = { until: moment.toISOString() };
+          seen = detail;
+          await record();
           // A moment already past does not wait.
           if (moment.getTime() <= Date.now()) {
             await this.#update(step, { detail });
@@ -864,7 +909,10 @@ class Advance {
           break;
         }
         case "approval": {
+          seen = { title: node.title, detail: null };
           const detail = node.detail ? await this.#evaluate("detail", node.detail) : null;
+          seen = { title: node.title, detail };
+          await record();
           const named =
             node.approvers &&
             ((node.approvers.groups?.length ?? 0) > 0 || (node.approvers.roles?.length ?? 0) > 0)
@@ -927,8 +975,11 @@ class Advance {
           break;
         }
         case "respond": {
-          const body = node.body ? await this.#evaluate("body", node.body) : null;
           const headers: Record<string, string> = {};
+          const given = { status: node.status ?? 200, headers, body: null as unknown };
+          seen = given;
+          given.body = node.body ? await this.#evaluate("body", node.body) : null;
+          const body = given.body;
           for (const [name, expression] of Object.entries(node.headers ?? {})) {
             const value = await this.#evaluate(`header ${name}`, expression);
             if (typeof value !== "string" || /[\r\n]/.test(value)) {
@@ -936,6 +987,7 @@ class Advance {
             }
             headers[name.toLowerCase()] = value;
           }
+          await record();
           const answer = JSON.stringify(storable({ status: node.status ?? 200, headers, body }));
           if (answer.length > MAX_RESPONSE_LENGTH) {
             throw new StepFailure(
@@ -957,6 +1009,8 @@ class Advance {
         }
         case "fail": {
           const message = await this.#evaluate("message", node.message);
+          seen = { message };
+          await record();
           await this.#fail(step, typeof message === "string" ? message : JSON.stringify(message));
           break;
         }
@@ -966,6 +1020,8 @@ class Advance {
       }
     } catch (error) {
       if (!(error instanceof StepFailure)) throw error;
+      // What was worked out before the failure is kept with it.
+      if (seen !== undefined && !recorded) await record();
       await this.#fail(this.#steps.get(stepKey(id)) as StepRow, error.message);
     }
   }
@@ -1348,7 +1404,7 @@ export async function decideApproval(
     /** Who decided, by type and ID: a member, or a service account. */
     decidedBy: { type: string; id: string } | null;
     /** Where it was decided, kept on the step so a list can say so without searching the audit. */
-    via: "console" | "api" | "mcp" | "app" | "email";
+    via: "console" | "api" | "mcp" | "app" | "email" | "test";
   },
 ) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${request.flowRunId}, 1))`.execute(trx);

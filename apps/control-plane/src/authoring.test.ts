@@ -12,6 +12,7 @@ let dev: string;
 let prod: string;
 let alice: Client; // tenant admin
 let carol: Client; // workspace admin in dev: may change resources, not write code
+let dave: Client; // developer in dev: starts flows and test runs, may not approve
 let worker: Worker;
 let working: Promise<unknown>;
 
@@ -109,6 +110,7 @@ beforeAll(async () => {
     roleId: roles.tenant_admin,
   });
   const carolId = await member("carol@acme.example");
+  const daveId = await member("dave@acme.example");
   await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
   alice = await t.signIn("alice@acme.example", PASSWORD);
   prod = (
@@ -133,6 +135,13 @@ beforeAll(async () => {
     roleId: roles.workspace_admin,
   });
   carol = await t.signIn("carol@acme.example", PASSWORD);
+  await alice.post(`/tenants/${tenant}/bindings`, {
+    workspaceId: dev,
+    principalType: "member",
+    principalId: daveId,
+    roleId: roles.developer,
+  });
+  dave = await t.signIn("dave@acme.example", PASSWORD);
 
   const credential = await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "test" });
   worker = new Worker({ url, token: credential.body.token, claimWaitSeconds: 1 });
@@ -1092,6 +1101,105 @@ describe("testing a flow", () => {
     for (const path of ["pipe/flow", "pipe/check", "pipe/double"]) {
       await alice.delete(`${ws()}/drafts/${path}`);
     }
+  });
+});
+
+describe("deciding an approval of your own test run", () => {
+  const gated = {
+    description: "",
+    nodes: {
+      start: { type: "trigger", trigger: { type: "manual" } },
+      gate: { type: "approval", title: "Ship it?" },
+      done: { type: "set", values: { shipped: "true" } },
+    },
+    edges: [
+      { from: "start", to: "gate" },
+      { from: "gate", to: "done" },
+    ],
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: run bodies are inspected freely
+  const waiting = async (id: string): Promise<any> => {
+    for (let i = 0; i < 200; i++) {
+      const run = (await alice.get(`${ws()}/flow-runs/${id}`)).body;
+      const gate = run.steps.find((one: { node: string }) => one.node === "gate");
+      if (gate?.status === "waiting") return run;
+      await sleep(100);
+    }
+    throw new Error("The approval did not start waiting.");
+  };
+  const decide = (as: Client, id: string, body: object) =>
+    as.post(`${ws()}/flow-runs/${id}/approvals/gate/test-decision`, body);
+  const ordinary = (as: Client, id: string, body: object) =>
+    as.post(`${ws()}/flow-runs/${id}/approvals/gate`, body);
+  // biome-ignore lint/suspicious/noExplicitAny: run bodies are inspected freely
+  const ended = async (id: string): Promise<any> => {
+    for (let i = 0; i < 200; i++) {
+      const run = (await alice.get(`${ws()}/flow-runs/${id}`)).body;
+      if (run.status !== "running") return run;
+      await sleep(100);
+    }
+    throw new Error("The run did not end.");
+  };
+
+  test("the starter approves their own test run as themselves, and no one else may", async () => {
+    await draft("gated/flow", gated, "flow");
+    const started = await dave.post(`${ws()}/test-runs`, { flow: "gated/flow" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const id = started.body.runId as string;
+    await waiting(id);
+
+    // Without approval:write the ordinary route refuses, as it always did.
+    expect((await ordinary(dave, id, { decision: "approve" })).status).toBe(403);
+    // An admin who did not start it uses the ordinary route.
+    const notYours = await decide(alice, id, { decision: "approve" });
+    expect(notYours.status).toBe(403);
+    expect(notYours.body.detail).toContain("Only the person who started this test run");
+    // A refusal needs its reason, in the ordinary route's words.
+    const silent = await decide(dave, id, { decision: "reject" });
+    const plain = await ordinary(alice, id, { decision: "reject" });
+    expect(silent.status).toBe(400);
+    expect(silent.body.detail).toBe(plain.body.detail);
+
+    expect((await decide(dave, id, { decision: "approve", comment: "Looks right" })).status).toBe(
+      204,
+    );
+    const done = await ended(id);
+    expect(done.status).toBe("succeeded");
+    const gate = await t.db
+      .selectFrom("step_run")
+      .select(["decided_via", "decided_by_type", "decision_comment", "output"])
+      .where("flow_run_id", "=", id)
+      .where("node_id", "=", "gate")
+      .executeTakeFirstOrThrow();
+    expect(gate).toMatchObject({
+      decided_via: "test",
+      decided_by_type: "member",
+      decision_comment: "Looks right",
+      output: { approved: true, comment: "Looks right" },
+    });
+    const audit = await alice.get(`/tenants/${tenant}/audit?action=approval.approved`);
+    expect(audit.body.items[0]).toMatchObject({
+      targetId: id,
+      details: { node: "gate", test: true, comment: "Looks right" },
+    });
+    // Decided once.
+    expect((await decide(dave, id, { decision: "approve" })).status).toBe(409);
+    await alice.delete(`${ws()}/drafts/gated/flow`);
+  });
+
+  test("a run of the deployed flow is refused, with what to do instead", async () => {
+    await draft("gated/live", gated, "flow");
+    const deployed = await alice.post(`${ws()}/changes/deploy`, { paths: ["gated/live"] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const started = await dave.post(`${ws()}/flow-runs`, { flow: "gated/live" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    await waiting(started.body.id);
+    const refused = await decide(dave, started.body.id, { decision: "approve" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe(
+      "Only a test run can be decided this way: this one ran from the deployed flow. Decide it as an approver, from the approvals list.",
+    );
+    expect((await ordinary(alice, started.body.id, { decision: "approve" })).status).toBe(204);
   });
 });
 
