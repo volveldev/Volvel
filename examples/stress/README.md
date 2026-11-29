@@ -17,6 +17,8 @@ The code is in `src/scripts.ts`. Everything else is a file in `platform/load/`.
 | `load/items` | Returns the numbers 0 to `count - 1`. A foreach needs a list and an expression cannot make one, so this makes it. | The first step of the flow below. |
 | `load/item` | The per-item step of the flow. Does a tiny amount of work. | The cost of one flow item. |
 | `load/fill-table` | Inserts rows into `load/records` from `from` up to `rows` (default 200,000), 500 to a call. Stops itself 55 minutes in and says where to carry on. | Four 200k-row workspaces. |
+| `load/write-files` | Stores `count` files (default 20) of `megabytes` random bytes each (default 5), with a row in `load/attachments` for each. Random bytes, so no store can shrink them. | Not phase 11's: what files cost a backup, a restore and an export (issues #32 and #34). |
+| `load/attachments` (table) | One row for each file `load/write-files` stored: its place, the file and its size. | The files a restore must bring back. |
 | `load/records` (table) | Ten columns: whole numbers, decimals, text, a date, a timestamp, a yes or no, an enum of eight categories and a region of forty. It has no indexes of its own. | Twenty people browsing large tables: sorts and filters have to work the whole table. |
 | `load/fan-out` (flow) | Makes a list of `count` numbers (default 1,000, which is the most a foreach runs), then runs `load/item` for each, ten at a time. | A per-minute flow over 1,000 items. |
 | `load/sleep-every-minute` (schedule) | Starts `load/sleep` with 90 seconds every minute. `overlap: allow`, so runs stack. | Slow per-minute scripts. |

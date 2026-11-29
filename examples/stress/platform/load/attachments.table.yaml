@@ -1,0 +1,16 @@
+# The table load/write-files writes: one row for each file, so every file is one a row holds,
+# as a tenant's own files are. Used to measure a backup, a restore and an export with files.
+schemaVersion: 1
+body:
+  description: One row for each file load/write-files stored.
+  columns:
+    seq:
+      type: integer
+      required: true
+      description: The file's place in the run that wrote it.
+    file:
+      type: file
+      description: The stored file.
+    bytes:
+      type: integer
+      description: The file's size.

@@ -49,14 +49,42 @@ By the end an instance runs from a backup: the same tenants, tables, rows and fi
 
 ## On Fly.io
 
-The same restore, as it was run on Fly in November 2026 with a Fly Postgres app. From a dump to a second instance that answered took about two minutes: 14 seconds to dump a database of 288 MB under load, 35 to restore it, 48 for the new app to start.
+The same restore, of the database and the files together into a clean bucket, as it was run on Fly on 28 November 2026 with Fly Postgres apps and Tigris buckets. The instance held two tenants, a database of 25 MB and 418 files of 216 MB.
+
+| Step | Time |
+| --- | --- |
+| Dump the database (a 1.1 MB dump) | 2 s |
+| Copy the dump off the database's machine | 2 s |
+| Copy the bucket off Fly, 216 MB | 10 s |
+| Copy the files into a new, empty bucket | 14 s |
+| Make the user, the database and the data role, and put the dump on the new server | 6 s |
+| `pg_restore` | 3 s |
+| The new app, from its start to answering | 5 s on a restart. Its first start spent 54 s on its first connection to the new database |
+
+The backup took 14 seconds and the restore under two minutes, not counting the minute it takes Fly to make a Postgres app and a bucket. Copying the files is the part that grows: it took about 15 seconds for each 200 MB from a machine on a home connection.
 
 :::steps
-1. Dump on the database's machine, where `pg_dump` matches the server: `fly ssh console -a <db app>`, then `pg_dump -Fc --no-owner -h localhost -p 5433 -U postgres -d <database> -f /data/platform.dump` with `PGPASSWORD=$OPERATOR_PASSWORD`. Copy it off with `fly ssh sftp get`. The dump needs room on the volume: a tenth to a fifth of the database's size.
-2. On the target server, make the database (`create database <name> owner <app user>`) and the data role if it is a new server, as in step 3 above. Then `pg_restore --no-owner --role=<app user> -h localhost -p 5433 -U postgres -d <name> /data/platform.dump`.
-3. Create the new app and give it the same `MASTER_KEY` and `AUTH_SECRET`, the bucket's settings, a `DATABASE_URL` that names the restored database and its own `PUBLIC_URL`. `fly secrets import --stage` reads `NAME=value` lines from a file: keep that file readable by you alone and delete it after.
-4. Deploy the same image, or a newer one. Check as in step 6 above.
+1. Dump on the database's machine, where `pg_dump` matches the server: `fly ssh console -a <db app>`, then `pg_dump -Fc --no-owner -h localhost -p 5433 -U postgres -d <database> -f /data/platform.dump` with `PGPASSWORD=$OPERATOR_PASSWORD`. Copy it off with `fly ssh sftp get /data/platform.dump`. The dump needs room on the volume: a tenth to a fifth of the database's size.
+2. Copy the bucket, close to the time of the dump, with any S3 tool. With the AWS command line and the bucket's keys:
+
+   ```bash
+   aws s3 sync s3://<bucket> ./bucket --endpoint-url https://fly.storage.tigris.dev
+   ```
+
+3. Make a new Postgres app (`fly postgres create`) and on it the instance's user and database, as in [Install on Fly](install-on-fly).
+4. Make the data role **as the instance's user**, not as `postgres`. The instance changes that role's password at each start, and Postgres lets a user that may create roles change only the roles it made: a role made by `postgres` stops the instance with "permission denied to alter role". Find its name in the dump (`pg_restore -f - platform.dump | grep -oE 'vxd_[0-9a-f]{20}' | sort -u`), then:
+
+   ```bash
+   fly ssh console -a <new db app> -C "bash -c 'PGPASSWORD=<user password> psql -h localhost -p 5433 -U volvel -d volvel -c \"create role <vxd_ role> nologin\"'"
+   ```
+
+5. Put the dump on the new server (`fly ssh sftp shell`, then `put platform.dump /data/platform.dump`) and restore it: `pg_restore --no-owner --role=volvel -h localhost -p 5433 -U postgres -d volvel /data/platform.dump`, with `PGPASSWORD=$OPERATOR_PASSWORD`. It ends with exit status 0.
+6. Make a new, empty bucket (`fly storage create -n <new bucket> -a <new app>`) and copy the files into it: `aws s3 sync ./bucket s3://<new bucket> --endpoint-url https://fly.storage.tigris.dev` with the new bucket's keys.
+7. Give the new app the same `MASTER_KEY` and `AUTH_SECRET`, the new bucket's settings under the `S3_` names, a `DATABASE_URL` that names the restored database, and its own `PUBLIC_URL`. `fly secrets import --stage` reads `NAME=value` lines from a file: keep that file readable by you alone and delete it after. Leave out the bootstrap secrets: the operators in the backup sign in as before.
+8. Deploy the same image, or a newer one. Check as in step 6 of the restore above.
 :::
+
+In the run for this page, the restored instance answered ready with both the database and the bucket; the operator and a tenant's member signed in with the passwords from before; **Master key** listed no value that would not open; every one of the 400 files a table's rows named was read back through the instance, byte for byte the same as the backup; and a new row was written.
 
 A restore started beside the instance it was taken from fires the same schedules and takes the queued runs that were in the dump. Stop one of the two, or start the restore with `MANAGED_WORKERS=false` and its triggers stopped ([Stop triggers and clear a backlog](stop-triggers-and-clear-a-backlog)), unless both are meant to act.
 
@@ -68,6 +96,7 @@ The restored database may carry a different name. The data role's name comes fro
 
 ## If it does not work
 
+- **The instance stops at start and the log says "permission denied to alter role".** The data role was made by another user, such as `postgres`. Give it to the instance's user: `grant <vxd_ role> to <app user> with admin option`, as a superuser, and start the instance again.
 - **The instance stops at start and the log says "Unsupported state or unable to authenticate data".** `MASTER_KEY` is not the key the backup was sealed with. The instance cannot open the data role's seed.
 - **"The database is at migration N but this build only knows migrations up to M."** An older image was started on a newer database. Start the newer image.
 - **A tenant's tables answer 403 or are empty.** The policies were not made. Restart the control plane and check its log for "row policies now read the signed claim".
