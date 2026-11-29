@@ -9,7 +9,7 @@ You will have a repository on your machine with one script, one table, one sched
 ## Before you start
 
 - The `volvel` command is installed. See [Install the command line](../../how-to/cli/install-the-cli). From 0.6.0 it is `npm install --global @volvel/cli`.
-- Node 24 or later.
+- Node 26 or later.
 - You can sign in to the console as Maya Brooks, `maya.brooks@fernhill.example`, the tenant admin of Fernhill, on an instance where Fernhill is set up. The instance's address is written `<instance>` below; the examples use `http://localhost:8091`. A tenant admin may do everything in this tutorial. See the [permissions reference](../../../administer/reference/permissions) for what each step needs. See [Set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example).
 - The instance has a worker that runs scripts. If it has none, a run waits and never starts.
 - A terminal and a browser.

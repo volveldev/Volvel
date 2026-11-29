@@ -35,7 +35,7 @@ From 0.6.0, the first public release, Volvel is on Docker Hub and npm:
 
 ## Requirements
 
-- Node 24
+- Node 26
 - pnpm 9
 - Docker
 

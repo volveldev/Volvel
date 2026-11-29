@@ -53,9 +53,9 @@ By the end you will have an instance running on one machine, with its own Postgr
    ```
 
    Compose starts Postgres and the object store, then the control plane, then the worker host. The control plane makes and migrates the database on its first start. The command returns when every service is healthy.
-5. Check it. `curl http://localhost:8080/api/v1/readyz` answers 200 with `"status":"ready"`, and `curl http://localhost:8080/api/v1/instance` names the version and the migration level.
+5. Check it. `curl http://localhost:8080/api/v1/readyz` answers 200 with `"status":"ready"`, and `curl http://localhost:8080/api/v1/instance` names the version and the migration level. If you changed `VOLVEL_BIND`, use its address and port instead of `localhost:8080`.
 6. Open `PUBLIC_URL` in a browser and sign in with `BOOTSTRAP_ADMIN_EMAIL` and its password. You are an operator admin. Create a tenant from **Instance**, then **All tenants**.
-7. Remove `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` from `.env`, and apply the change: `docker compose -f deploy/compose/compose.yaml up -d`.
+7. Remove `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` from `.env`, and apply the change: `docker compose -f deploy/compose/compose.yaml up -d`. If you will [set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example), do that first and keep the password somewhere safe: its setup signs in as this operator.
 :::
 
 ## The result

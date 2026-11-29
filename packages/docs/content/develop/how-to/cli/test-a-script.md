@@ -11,7 +11,7 @@ By the end a test runs a script with the same checks a worker applies, against f
 ## Before you start
 
 - The repository's dependencies are installed, so `@volvel/sdk` resolves. The testing tools are a subpath of it: `@volvel/sdk/testing`.
-- A test runner. The SDK does not bring one. This page uses Node's own, which on Node 24 runs TypeScript files as they are.
+- A test runner. The SDK does not bring one. This page uses Node's own, which on Node 26 runs TypeScript files as they are.
 - This is separate from `volvel run`. `volvel run` runs your script with your real connections and secrets from `.platform/local.json`, and has no tables. A test runs with fakes, offline.
 
 ## Write the test

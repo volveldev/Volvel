@@ -52,7 +52,8 @@ export default [
   }),
   instance("import-check", "/instance/import", heading("Import a tenant"), {
     setup: "instance-import",
-    viewport: { width: 1440, height: 1800 },
+    // Tall enough for the choice of passwords, with its sentence, and the buttons under it.
+    viewport: { width: 1440, height: 2000 },
     mask: [...MOMENTS, "text=/kept until/"],
     steps: [
       { click: { role: "button", name: "Open" } },

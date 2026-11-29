@@ -14,7 +14,7 @@ The `@volvel` packages are on npm from 0.6.0, the first public release. The comm
 
 ## Before you start
 
-- Node 24 or later. The repository's `.nvmrc` says 24 and its `package.json` says `"node": ">=24"`.
+- Node 26 or later. The repository's `.nvmrc` says 26 and its `package.json` says `"node": ">=26"`.
 - npm, which comes with Node.
 - Only to install from tarballs: a checkout of the Volvel repository, built. If you do not have one, follow [Install from source](install-from-source) first and come back for the tarballs.
 

@@ -10,7 +10,7 @@ By the end you will have a local image, `volvel/volvel:docs` or a name you choos
 
 ## Before you start
 
-- Docker with Compose, and a machine that can reach the internet for this step only: the build pulls `node:24-slim` and fetches packages with `pnpm install`.
+- Docker with Compose, and a machine that can reach the internet for this step only: the build pulls `node:26-slim` and fetches packages with `pnpm install`.
 - A copy of the repository at the version you want. A clean copy keeps files you changed or added out of the image: `git archive HEAD | tar -x -C <folder>` makes one from a checkout.
 
 ## Build

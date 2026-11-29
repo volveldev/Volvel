@@ -9,7 +9,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 
 ## Before you start
 
-- **A checkout of the repository.** The example is in `examples/fernhill`, and no published package holds it. In the checkout, run `pnpm install` and `pnpm build` once: the script deploys with the built command line in `packages/cli/dist`. Use the Node version in the checkout's `.nvmrc` (24).
+- **A checkout of the repository.** The example is in `examples/fernhill`, and no published package holds it. In the checkout, run `pnpm install` and `pnpm build` once: the script deploys with the built command line in `packages/cli/dist`. Use the Node version in the checkout's `.nvmrc` (26).
 - **An instance that runs workers for tenant code.** The script runs scripts in Fernhill's workspaces to seed them. On an instance started with `MANAGED_WORKERS=process` the setting `MANAGED_WORKER_USER=same` makes the workers run as the control plane's user. Without it, where the control plane's process may not switch users, the step **Seeding six weeks of history** does not finish. `same` means everyone who writes code works for you: use it on a machine of your own. See [Managed workers and isolation](../../../self-host/explanation/running/managed-workers-and-isolation). To make an instance, see [Install an instance with Compose](../../../self-host/how-to/running/install-with-compose).
 - **The instance's address**, for example `http://localhost:8080`.
 - **The operator's email and password.** They are the ones the instance made at its first start (`BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`). The script signs in as the operator to make the tenant.
@@ -41,7 +41,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 
 3. **Sign in to the console as Maya Brooks.** Open the instance's address. Type `maya.brooks@fernhill.example`, press **Continue**, type the password `fernhill-demo-2026` and press **Sign in**. The console opens on **Tenants**, which lists **Fernhill Veterinary Group**, slug `fernhill`, with 2 workspaces. Open it, then **Workspaces** in the menu beside it (on a phone, press **Open the menu** first): the list shows **Clinics**, a production workspace, and **Sandbox**, a dev workspace that promotes to Clinics. The tenant's **Members & access** shows 65.
 
-4. **See an app and the portal.** Open `/portal/fernhill/` on the instance's address. The portal says **Apps** and lists the apps that Maya may open: **Fernhill handbook**, **My Fernhill account**, **Clinic operations** and **Clinic performance**. Open **Clinic performance**: it shows money, visits and stock for the three clinics. The front desk and pet portal apps are for end users: sign in as Jess Morgan or George Lewis to see them.
+4. **See an app and the portal.** Open `/portal/fernhill/` on the instance's address. Signed in to the console as Maya, the portal says **Apps** and lists the six apps she may open: **Front desk**, **Fernhill handbook**, **My Fernhill account**, **Clinic operations**, **Clinic performance** and **Fernhill pet portal**. Open **Clinic performance**: it shows money, visits and stock for the three clinics. The front desk and the pet portal are made for end users: sign in at the portal as Jess Morgan or George Lewis to see them as they do.
 :::
 
 ## On a Compose install

@@ -39,6 +39,8 @@ const anotherDatabase = async (own: string, name: string) => {
 /** The role of an operator, as the Operators screen adds one. */
 const OPERATOR_ROLE = "00000000-0000-7000-8000-000000000001";
 const PASSPHRASE = "willow-passphrase-2026";
+/** A member of Willow alone, so that the import has an account to create (#40). */
+const ROSA = "rosa.vale@willow.example";
 
 /**
  * A small tenant, exported, deleted, and its export uploaded and left waiting: the state in
@@ -79,11 +81,45 @@ const stageWillow = async (given: Given) => {
       { pet: "Juniper", reason: "booster shot" },
     ],
   });
-  await stage(given.page, tenant.id, slug);
+  // Someone who belongs to Willow alone, with a password: the import has an account to create, as
+  // it does for most tenants moved to another instance, so its choice of passwords can be ticked.
+  await given.call("POST", `/tenants/${tenant.id}/members`, {
+    email: ROSA,
+    name: "Rosa Vale",
+    password: "willow-rosa-password-2026",
+  });
+  await exportAndDelete(given.page, tenant.id, slug);
+  await forgetAccount(ROSA);
+  await upload(given.page);
 };
 
-/** Exports the tenant, deletes it, then uploads that file as a staged import: both in the page, as the administrator. */
-const stage = (page: Page, tenantId: string, slug: string) =>
+/**
+ * One instance plays both sides here, and an account is the instance's, not the tenant's: deleting
+ * Willow leaves Rosa's account, and the import would find it, by its id, rather than create it.
+ * Another instance would not have it, so it is removed, as if she had never been here. Nothing in
+ * the API removes an account, so the scene does it in the database.
+ */
+const forgetAccount = async (email: string) => {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString) throw new Error("DATABASE_URL is not set: the scene removes an account");
+  const { Client } = createRequire(new URL("../../packages/db/package.json", import.meta.url))(
+    "pg",
+  ) as typeof import("pg");
+  const client = new Client({ connectionString });
+  await client.connect();
+  try {
+    // Also any left by an earlier version of this scene, which moved the address aside.
+    await client.query("delete from member where lower(email) = $1 or email like $2", [
+      email,
+      `gone-%-${email}`,
+    ]);
+  } finally {
+    await client.end();
+  }
+};
+
+/** Exports the tenant and deletes it, in the page, as the administrator; the file is kept there. */
+const exportAndDelete = (page: Page, tenantId: string, slug: string) =>
   page.evaluate(
     async ([id, passphrase, slug]) => {
       const made = await fetch(`/api/v1/tenants/${id}/exports`, {
@@ -92,7 +128,7 @@ const stage = (page: Page, tenantId: string, slug: string) =>
         body: JSON.stringify({ passphrase }),
       });
       if (!made.ok) throw new Error(`export: ${made.status} ${await made.text()}`);
-      const file = await made.arrayBuffer();
+      (window as unknown as { willow: ArrayBuffer }).willow = await made.arrayBuffer();
       // The check is made when the file comes, so the tenant is gone by then: it can come in.
       const deleted = await fetch(`/api/v1/tenants/${id}/deletion`, {
         method: "POST",
@@ -100,15 +136,21 @@ const stage = (page: Page, tenantId: string, slug: string) =>
         body: JSON.stringify({ confirm: slug }),
       });
       if (!deleted.ok) throw new Error(`delete: ${deleted.status} ${await deleted.text()}`);
-      const sent = await fetch("/api/v1/instance/tenant-imports/staged?name=willow-clinic.tar", {
-        method: "POST",
-        headers: { "content-type": "application/x-tar" },
-        body: file,
-      });
-      if (!sent.ok) throw new Error(`stage: ${sent.status} ${await sent.text()}`);
     },
     [tenantId, PASSPHRASE, slug] as const,
   );
+
+/** Uploads the file exportAndDelete kept, as a staged import. */
+const upload = (page: Page) =>
+  page.evaluate(async () => {
+    const file = (window as unknown as { willow: ArrayBuffer }).willow;
+    const sent = await fetch("/api/v1/instance/tenant-imports/staged?name=willow-clinic.tar", {
+      method: "POST",
+      headers: { "content-type": "application/x-tar" },
+      body: file,
+    });
+    if (!sent.ok) throw new Error(`stage: ${sent.status} ${await sent.text()}`);
+  });
 
 export const scenes: Record<string, Scene> = {
   // Fernhill's second operator, so each row of Operators has its own Remove button.
