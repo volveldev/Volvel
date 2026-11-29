@@ -49,13 +49,16 @@ export {
   type PlatformEventDefinition,
   type PlatformEventField,
   type PlatformEventName,
+  platformPayloadSchema,
   WIDGET_FRAME_FILE,
 } from "./bundle-check.js";
 export {
+  columnValueSchema,
   columnValueType,
   ENV_TYPES_FILE,
   envDeclarations,
   type TypedManifest,
+  tableRowSchema,
   tableTypes,
   typeOfSchema,
 } from "./env-types.js";
@@ -115,6 +118,21 @@ export {
   reachableFrom,
   type WebhookVerify,
 } from "./flow.js";
+export {
+  APPROVAL_OUTPUT_SCHEMA,
+  flowOutputSchema,
+  formInputSchema,
+  ITEM_ERROR_SCHEMA,
+  type JsonSchema,
+  lastSteps,
+  literalText,
+  platformEventSchema,
+  RESPOND_OUTPUT_SCHEMA,
+  type SchemaContext,
+  startOutputSchema,
+  stepOutputSchema,
+  stepTable,
+} from "./flow-schemas.js";
 export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,

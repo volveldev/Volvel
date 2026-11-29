@@ -733,6 +733,10 @@ export function defineEventTrigger(options: EventTriggerOptions): ResourceDefini
 
 type Target = string | { path: string };
 
+/** A schema given as a zod type, or already as JSON Schema, as JSON Schema. */
+const schemaOf = (schema: z.ZodType | Record<string, unknown>, io: "input" | "output") =>
+  schema instanceof z.ZodType ? z.toJSONSchema(schema, { io }) : schema;
+
 /** A node of a flow, as the manifest stores it. */
 export type FlowNode = Record<string, unknown> & { type: string };
 
@@ -794,6 +798,11 @@ export const trigger = {
   webhook: (
     options: {
       input?: "body" | "request";
+      /**
+       * What the body of a request holds, as a schema. It tells completion and the checks what
+       * `trigger` is (`trigger.body` with `input: "request"`); it does not refuse a request.
+       */
+      body?: z.ZodType | Record<string, unknown>;
       verify?: WebhookVerify;
       source?: Target;
       /** `flow` holds the request open, for up to 25 seconds, for a respond step to answer. */
@@ -814,6 +823,7 @@ export const trigger = {
       type: "webhook",
       tags: options.tags,
       input: options.input,
+      body: options.body ? schemaOf(options.body, "input") : undefined,
       verify: options.verify,
       source: options.source ? pathOf(options.source) : undefined,
       respond: options.respond,
@@ -998,6 +1008,12 @@ export type FlowOptions<Nodes extends Record<string, FlowNode>> = ResourceNames 
       /** Which way the flow is drawn: top to bottom or left to right. It changes nothing about how it runs. Without it, horizontal. */
       direction?: "vertical" | "horizontal";
       nodes: Nodes;
+      /**
+       * What a run ends with, as a schema: an object keyed by the names of the flow's last
+       * steps. It is what a step that runs this flow as a sub-flow reads as its output.
+       * Left out, it is worked out from the last steps.
+       */
+      output?: z.ZodType | Record<string, unknown>;
       /** Each edge names two of the nodes above. */
       edges: FlowEdge<Extract<keyof Nodes, string>>[];
       /** Where each node sits in the editor, so positions survive a pull and a deploy. */
@@ -1014,7 +1030,8 @@ export function defineFlow<Nodes extends Record<string, FlowNode>>(
 ): ResourceDefinition {
   return resource("flow", options, () =>
     compact({
-      ...bodyOf(options, { omit: ["edges"] }),
+      ...bodyOf(options, { omit: ["edges", "output"] }),
+      ...(options.output ? { output: schemaOf(options.output, "output") } : {}),
       edges: options.edges.map(([from, to, edge]) =>
         compact({ from, to, output: edge?.when, error: edge?.error ? true : undefined }),
       ),

@@ -43,7 +43,24 @@ export interface PlatformEventField {
 export interface PlatformEventDefinition {
   name: string;
   description: string;
+  /** The fields of the payload, for a person to read. */
   payload: readonly PlatformEventField[];
+  /** The same payload as a JSON Schema, which the platform holds each published payload to. */
+  schema: Record<string, unknown>;
+}
+
+/** A platform event's payload as a JSON Schema, from its field list: the one the list's `schema` is made by. */
+export function platformPayloadSchema(
+  fields: readonly PlatformEventField[],
+): Record<string, unknown> {
+  return {
+    type: "object",
+    properties: Object.fromEntries(
+      fields.map((field) => [field.name, { type: field.type, description: field.description }]),
+    ),
+    required: fields.filter((field) => !field.optional).map((field) => field.name),
+    additionalProperties: false,
+  };
 }
 
 /**
@@ -105,9 +122,12 @@ const EVENT_LIST = [
       { name: "id", type: "string", description: "The row's ID." },
     ],
   },
-] as const satisfies readonly PlatformEventDefinition[];
+] as const satisfies readonly Omit<PlatformEventDefinition, "schema">[];
 
-export const PLATFORM_EVENTS: readonly PlatformEventDefinition[] = EVENT_LIST;
+export const PLATFORM_EVENTS: readonly PlatformEventDefinition[] = EVENT_LIST.map((one) => ({
+  ...one,
+  schema: platformPayloadSchema(one.payload),
+}));
 
 /** What a platform event is called. A publisher names one of these and nothing else. */
 export type PlatformEventName = (typeof EVENT_LIST)[number]["name"];

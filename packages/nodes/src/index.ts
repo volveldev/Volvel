@@ -10,7 +10,13 @@
  * one thing and nothing else.
  */
 
-import { type BundleManifest, CORE_PREFIX, entryFor } from "@volvel/manifest";
+import {
+  type BundleManifest,
+  CORE_PREFIX,
+  entryFor,
+  type TableColumn,
+  tableRowSchema,
+} from "@volvel/manifest";
 
 export { CORE_PREFIX };
 
@@ -337,6 +343,40 @@ export default async (
 `,
   },
 ];
+
+/**
+ * What a core node gives, once what the step chooses is known. `core/table-read` and
+ * `core/table-write` give rows of the table the step names, so with that table's columns their
+ * `row` and `rows` are typed. With no columns (the table is an expression, or unknown) the node's
+ * own schema stands: untyped, never a guess. Every other node gives what it declares.
+ */
+export function typedOutput(
+  node: Pick<CoreNode, "path" | "output">,
+  columns?: Record<string, TableColumn>,
+): Record<string, unknown> {
+  if (!columns) return node.output;
+  const row = tableRowSchema(columns);
+  const maybeRow = { anyOf: [row, { type: "null" }] };
+  if (node.path === "core/table-read") {
+    return {
+      type: "object",
+      properties: {
+        rows: { type: "array", items: row },
+        count: { type: "integer" },
+        row: maybeRow,
+      },
+      required: ["rows", "count", "row"],
+    };
+  }
+  if (node.path === "core/table-write") {
+    return {
+      type: "object",
+      properties: { row: maybeRow, deleted: { type: "boolean" } },
+      required: ["row"],
+    };
+  }
+  return node.output;
+}
 
 /** A core node as the manifest of a script the platform manages. */
 export function coreManifest(node: CoreNode): BundleManifest {
