@@ -326,7 +326,7 @@ test("a file is sent as the connection takes it, and what was sent is not kept (
   });
   await new Promise<void>((done) => sink.listen(0, "127.0.0.1", done));
   const { port } = sink.address() as { port: number };
-  const total = 256 * 1024 * 1024;
+  const total = 512 * 1024 * 1024;
   const chunk = Buffer.alloc(1 << 16);
   let made = 0;
   const source = new Readable({
@@ -336,10 +336,12 @@ test("a file is sent as the connection takes it, and what was sent is not kept (
       made += chunk.length;
     },
   });
-  const before = process.memoryUsage().rss;
+  // What buffers hold, not the process's resident memory: that also counts memory freed and not
+  // yet given back, which varies with the machine's load (it went 14 MB past the limit on CI).
+  const before = process.memoryUsage().arrayBuffers;
   let peak = before;
   const watch = setInterval(() => {
-    peak = Math.max(peak, process.memoryUsage().rss);
+    peak = Math.max(peak, process.memoryUsage().arrayBuffers);
   }, 20);
   const answer = await sendStream(
     `http://127.0.0.1:${port}/`,
@@ -351,5 +353,6 @@ test("a file is sent as the connection takes it, and what was sent is not kept (
   expect(answer.status).toBe(201);
   expect(await answer.json()).toEqual({ id: "s1" });
   expect(got).toBe(total);
-  expect(peak - before, "memory grew by").toBeLessThan(total / 2);
+  // Kept, it would be the whole 512 MB; sent as it is read, a few chunks at a time.
+  expect(peak - before, "buffers grew by").toBeLessThan(128 * 1024 * 1024);
 }, 60_000);
