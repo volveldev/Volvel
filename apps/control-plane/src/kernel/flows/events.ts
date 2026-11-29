@@ -1,5 +1,10 @@
 import { newId } from "@volvel/db";
-import { PLATFORM_EVENT_PREFIX, type PlatformEventName, validateJson } from "@volvel/manifest";
+import {
+  PLATFORM_EVENT_PREFIX,
+  PLATFORM_EVENTS,
+  type PlatformEventName,
+  validateJson,
+} from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import { instanceTriggersPaused } from "../execution/control.js";
@@ -203,6 +208,14 @@ export async function publishPlatformEvent(
     depth: number;
   },
 ): Promise<void> {
+  // The schema is what editors and checks tell flows the payload holds, so it is held to here: a
+  // payload that breaks it is the platform's own mistake, and is refused, not sent on.
+  const schema = PLATFORM_EVENTS.find((one) => one.name === event.name)?.schema;
+  if (!schema) throw new Error(`${event.name} is not an event the platform lists.`);
+  const issues = validateJson(schema, event.payload, "/payload", true);
+  if (issues.length > 0) {
+    throw badRequest(`The payload of ${event.name} does not match its schema.`, issues);
+  }
   const heard = await kernel.db
     .selectFrom("trigger_state")
     .innerJoin("workspace", "workspace.id", "trigger_state.workspace_id")

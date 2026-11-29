@@ -1,12 +1,18 @@
 import { EXPRESSION_NAMES } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
-import type { ManifestIssue } from "./registry.js";
+import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 
 /** The body of a `flow` manifest, version 1. */
 export interface FlowBody {
   description?: string;
   nodes: Record<string, FlowNode>;
   edges: FlowEdge[];
+  /**
+   * A JSON Schema for what a run ends with: an object keyed by the names of the
+   * flow's last steps, which is what a `subflow` step that runs this flow gives.
+   * Without one, it is worked out from the last steps.
+   */
+  output?: Record<string, unknown>;
   /** Where each node sits in the editor. Nothing about how the flow runs. */
   layout?: Record<string, { x: number; y: number }>;
 }
@@ -57,6 +63,12 @@ export type FlowTrigger =
       /** CEL expressions over `trigger` that tag each run it starts. */
       tags?: string[];
       input?: "body" | "request";
+      /**
+       * A JSON Schema for the body of a request. It says what `trigger` holds (or
+       * `trigger.body`, with `input: request`), for completion and checks. It does
+       * not refuse a request.
+       */
+      body?: Record<string, unknown>;
       verify?: WebhookVerify;
       source?: string;
       /** `flow` holds the request open for a respond step to answer. Default `now`. */
@@ -313,6 +325,12 @@ export function reachableFrom(body: FlowBody, start: string): Set<string> {
 export function checkFlow(body: FlowBody): ManifestIssue[] {
   const issues: ManifestIssue[] = [];
   const ids = Object.keys(body.nodes);
+  const schemaAt = (path: string, schema: unknown) => {
+    if (schema === undefined) return;
+    const problem = jsonSchemaProblem(schema);
+    if (problem !== undefined) issues.push({ path, message: `is not a JSON Schema: ${problem}` });
+  };
+  schemaAt("/body/output", body.output);
   const triggers = ids.filter((id) => body.nodes[id]?.type === "trigger");
   if (triggers.length === 0) {
     issues.push({ path: "/body/nodes", message: "a flow needs at least one trigger node" });
@@ -415,6 +433,9 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
     }
     if (node.type === "trigger" && node.trigger.type === "form") {
       issues.push(...checkForm(node.trigger, `${at}/trigger`));
+    }
+    if (node.type === "trigger" && node.trigger.type === "webhook") {
+      schemaAt(`${at}/trigger/body`, node.trigger.body);
     }
     if (node.type === "respond") {
       for (const name of Object.keys(node.headers ?? {})) {

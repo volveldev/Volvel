@@ -578,6 +578,8 @@ export type FlowBody = {
           /** How old a request may be, by its timestamp header. Default 300. */
           toleranceSeconds?: number;
         };
+        /** A JSON Schema for the body of a request. It says what `trigger` holds, for the console and the checks, and with `input: request` it describes `trigger.body`. It does not refuse a request. */
+        body?: Record<string, unknown>;
         /** CEL expressions over `trigger`, what the trigger was given. Each gives one tag for the run it starts, such as `'order:' + string(trigger.id)`. A tag is up to 64 characters of a-z, 0-9 and _.:-; an expression that fails or gives anything else is left out. */
         tags?: string[];
         /** `now` answers 202 as soon as the flow has started, and is the default. `flow` holds the request open for up to 25 seconds, for a respond step to answer. */
@@ -763,6 +765,8 @@ export type FlowBody = {
     /** Taken when the step it leaves fails, and only then. */
     error?: boolean;
   }[];
+  /** A JSON Schema for what a run of the flow ends with: an object keyed by the names of its last steps, which is what a step that runs this flow as a sub-flow reads as its output. Without one, the console works it out from the last steps. */
+  output?: Record<string, unknown>;
   /** Where each node sits in the editor, for a flow drawn in the console. It changes nothing about how the flow runs. */
   layout?: {
     [name: string]: {

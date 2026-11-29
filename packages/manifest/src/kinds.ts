@@ -726,6 +726,11 @@ export const flowKind: KindDefinition = {
                     }),
                     node("webhook", {
                       ...webhookOptions,
+                      body: {
+                        ...jsonSchema,
+                        description:
+                          "A JSON Schema for the body of a request. It says what `trigger` holds, for the console and the checks, and with `input: request` it describes `trigger.body`. It does not refuse a request.",
+                      },
                       tags: tagExpressions,
                       respond: {
                         enum: ["now", "flow"],
@@ -997,6 +1002,11 @@ export const flowKind: KindDefinition = {
           required: ["from", "to"],
           additionalProperties: false,
         },
+      },
+      output: {
+        ...jsonSchema,
+        description:
+          "A JSON Schema for what a run of the flow ends with: an object keyed by the names of its last steps, which is what a step that runs this flow as a sub-flow reads as its output. Without one, the console works it out from the last steps.",
       },
       // Last, so that in a file the logic comes first and where things sit on the canvas after it.
       layout: {

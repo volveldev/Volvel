@@ -157,6 +157,10 @@
                             ],
                             "additionalProperties": false
                           },
+                          "body": {
+                            "type": "object",
+                            "description": "A JSON Schema for the body of a request. It says what `trigger` holds, for the console and the checks, and with `input: request` it describes `trigger.body`. It does not refuse a request."
+                          },
                           "tags": {
                             "type": "array",
                             "maxItems": 10,
@@ -883,6 +887,10 @@
             ],
             "additionalProperties": false
           }
+        },
+        "output": {
+          "type": "object",
+          "description": "A JSON Schema for what a run of the flow ends with: an object keyed by the names of its last steps, which is what a step that runs this flow as a sub-flow reads as its output. Without one, the console works it out from the last steps."
         },
         "layout": {
           "type": "object",
