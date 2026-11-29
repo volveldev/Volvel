@@ -4,6 +4,212 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.7.0, released 2026-11-29
+
+### For operators
+
+- **Apps written as code are isolated from each other and from the console.** Every page of
+  such an app is now served sandboxed, with no origin of its own, at every address. One tenant's
+  app can no longer read another tenant's app, act as its visitors, or use the session of a
+  member of staff who opens it. An instance no longer needs a second address to host tenants
+  that do not trust each other.
+- **Apps written as code are served at the console's address by default.** With no `APPS_URL`,
+  they are served there, sandboxed. `APPS_ON_CONSOLE_ADDRESS` is no longer read: remove it from
+  your settings. `APPS_URL` still gives apps an address of their own, if you want one.
+- **An app with a hostname of its own is served only there.** Once its hostname is turned on and
+  proved, the shared address sends visitors to it.
+- **Approvals are decided in an app wherever it is served.** The Approvals widget no longer sends
+  managers to the console to decide.
+
+- **End users' email addresses are proved.** Where the instance sends mail, an app's sign-up now
+  mails a link, and the new account cannot sign in until the link is used. Signing in with the
+  right password before then sends a new link. Where the instance sends no mail, sign-up works as
+  before and the address is marked unproved: set up mail before you rely on people's addresses.
+- An address is also proved when a person uses an invitation or reset link that went to it by
+  mail, or signs in through an identity provider that vouches for it (a proved domain, a verified
+  email, or a provider whose word on emails the tenant takes). Accounts made before this release
+  are unproved until one of these happens.
+
+- **Service accounts of the instance.** Under Instance → Service accounts, an operator makes a key
+  that is not a person, for a monitor, a deploy pipeline or an agent. It can do an operator's
+  routine work without an operator's own key, and everything it does is audited under its own
+  name. It has one of two roles:
+  - **Reads the instance**: its settings, health, and every tenant's figures.
+  - **Operator's routine work**: the same, and pausing triggers and reading the instance's audit
+    log.
+
+  Its keys expire, after 365 days at most. Turning the account off stops every key at once. An
+  account can never make keys, roles, bindings, members or access grants, whatever role it holds,
+  so a key that leaks makes no more keys or power.
+- **An instance account gets into a tenant two ways, never by its instance role.** An operator can
+  open a time-limited access grant for it, recorded as operator access under the account's name.
+  Or a tenant's admin can give it a role in the tenant, as for a member; it stays until the tenant
+  removes it.
+- **An MCP server for the instance**, at `/api/v1/mcp`, takes these keys (or an operator's). Its
+  tools give the instance's health, the tenants, a tenant's health and figures, and why a
+  tenant's runs wait.
+
+- **Volvel runs on Node 26.** The Docker image is built on `node:26-slim`, and the repository's `package.json`
+  says `"node": ">=26"`. If you run the image from Docker Hub you change nothing. If you build the
+  image yourself, the build now installs pnpm with `npm install -g pnpm@9.15.0` instead of
+  corepack, which Node 25 and later no longer ship. If you run Volvel or its command line outside
+  the image, install Node 26 first.
+- **Building from source needs Node 26.** Use the version in `.nvmrc` (`nvm use`), then run
+  `pnpm install` as before. If your pnpm came from corepack, install it with
+  `npm install -g pnpm@9.15.0`, the version in `package.json`'s `packageManager` field.
+
+- **Figures for each tenant, and a reason when runs wait.** The instance counts, every five minutes
+  and for each tenant:
+  - runs started and how they ended, telling a script's failure apart from a time limit and from a
+    worker that stopped answering;
+  - how long runs waited, and the memory scripts held;
+  - API requests and their time, and the rows a tenant's data calls returned;
+  - refused requests and webhook calls;
+  - **why runs waited**: no free run slot, the tenant's fair share of a machine, the memory floor, a
+    workspace's limit, no worker connected, or workers busy with other scripts.
+
+  Before, all of these waits looked the same. Figures are kept 90 days, set with
+  `RETENTION_FIGURES_DAYS` or for one tenant on its retention screen.
+- **A figures dashboard on Instance health.** It shows runs, failures, waits and their reasons,
+  requests and refusals, over the last day, week or month, with a row for each tenant. It uses the
+  same chart, stat and table widgets as any dashboard. Operators see every tenant's figures without
+  an access grant: they are counts and times, never rows, inputs or outputs.
+- **Health that says what to do.** `GET /api/v1/instance/health` reports whether the instance is
+  well: its database, object store, workers, runs waiting, late background work, and the tenants
+  that are not well. Each reason is a sentence you can act on. `/api/v1/readyz` is unchanged: it
+  says whether this replica can serve.
+- **`GET /api/v1/instance/figures`** gives every tenant's figures, by tenant, to an operator's key.
+
+- **The worker host works on Fly.** Fly runs every process of an app as the image's user, and
+  the worker host must be root, so it could not start a single worker there. The image now
+  starts as root. The control plane gives that up before it starts and runs as `node`, as before,
+  and a standalone worker does the same once it has read its credential. Only the worker host
+  stays root. If your platform refuses images that start as root (Kubernetes' `runAsNonRoot`),
+  run the control plane and standalone workers as user `1000`.
+- **One tenant's script can no longer wait for another tenant's worker.** Each worker runs as a
+  Unix user of its own, taken from a range and handed on when the worker ends. A script could
+  leave a process behind, which then shared a user with the next tenant's worker given that
+  user. It could read that worker's files, change the code it keeps, and signal its scripts.
+  Before a user is handed on, the worker host now kills every process of it and removes its
+  files from `/tmp`, `/var/tmp` and `/dev/shm`.
+- **The worker host's firewall is written with nftables, all of it or none.** Fly's kernel
+  refused every per-user iptables rule, while the worker host said the rules were in place, so
+  workers there could reach any address on the organization's private network, other apps'
+  databases included. The rules are now one nftables table, loaded at once and read back. A
+  worker host whose rules cannot be loaded stops with an error, instead of starting workers
+  without them. The image carries `nftables` in place of `iptables`.
+- **Workers write in no place they share.** In the worker host's container, `/tmp`, `/var/tmp`
+  and `/dev/shm` are closed to workers' users: each worker keeps its temporary files in a directory
+  of its own, as it did. A shared place let one tenant's script leave a file for another's to read,
+  or one under a name another's would use.
+- **No program in the image runs as its file's owner.** `su`, `mount`, `passwd` and the rest
+  are no way up for a script.
+
+- **Fernhill's example works on a Compose install.** The scripts that call the example's outside systems (TextLine and VetSupply) ran in the worker host's container, where `127.0.0.1` is the container, so they failed and the tenant showed "Failing". The setup page now has "On a Compose install": start the stand-ins with `HOST=0.0.0.0`, set `WORKER_EGRESS_ALLOW=host.docker.internal` for the trial, and give the script `STAND_INS_FOR_INSTANCE=http://host.docker.internal:4020`. The Compose file gives the worker host the name `host.docker.internal` on Linux too; scripts still reach nothing private unless `WORKER_EGRESS_ALLOW` lists it.
+
+- **Install on Fly with a Fly Postgres app, not Fly Managed Postgres.** The install page said to
+  use Managed Postgres, and the instance cannot run on it: its users cannot create roles, and its
+  address goes through a transaction pooler. The page now makes a Fly Postgres app with a database
+  and a user that may create roles, and says that `fly storage create` sets names the instance
+  does not read.
+- **Restoring on Fly, files included, is written from a run.** A restore of the database and the
+  files into a clean bucket was timed: 14 seconds to back up an instance of 216 MB of files, under
+  two minutes to bring it back. The page now copies the bucket too, and makes the data role as the
+  instance's own user: made by `postgres`, it stops the instance with "permission denied to alter
+  role".
+
+- **`volvel tenant import` sends a file of any size.** It held the whole export file in memory as
+  it sent it, so an import larger than the memory of the machine sending it was stopped. It now
+  reads the file only as fast as the instance takes it: a 3.85 GB export was imported holding
+  about 220 MB.
+- **What more hardware buys is measured.** The sizing page has the same load on control planes
+  and databases of 1, 2 and 4 CPUs: each doubling a little more than doubled reads and scripts.
+  Moving a tenant gives the time for one of 3.7 GB of files.
+
+- **Which browsers are supported is written down.** Current versions of Chrome, Edge, Firefox and
+  Safari, on desktop and phones. Only Chromium is tested; a fault seen only in another supported
+  browser is a bug. See the requirements page.
+
+- **Two control planes have been run under load, and broken.** With one of two machines killed,
+  8 of about 140,000 requests failed and the 3 scripts running on it failed; restarting each in
+  turn, as a deploy does, lost no run. The figures, and what can and cannot be claimed about
+  availability, are on the sizing page.
+
+### For tenant developers
+
+- **Your app's page is sandboxed.** It sends no cookie and has no `localStorage`,
+  `sessionStorage` or `document.cookie`. Code that reads or writes them throws. Anything your
+  app kept in the browser is forgotten when the page is reloaded.
+- **Apps you built with 0.6 keep working without a rebuild.** The platform gives their calls the
+  page's token. Rebuild with 0.7 when you next deploy.
+- **`@volvel/app` calls the API with a token, not a cookie.** The page is given a token when it
+  is served, in `appContext().token`. The helpers send and renew it for you. If you call the API
+  with your own `fetch`, send `Authorization: Bearer <token>` (`appAuthorization()` gives the
+  header) and no credentials.
+- **Sign people in on the sign-in pages.** A sandboxed page cannot set a cookie, so an app
+  cannot sign someone in by calling the API. Send people to `signInUrl()` or `staffSignInUrl()`,
+  as before. `signOut()` still signs them out.
+- **Your app's files are served without a sign-in.** Scripts, styles, fonts and pictures are
+  fetched by a name made from their content, so anyone who has the name can fetch them. Keep
+  secrets out of them, as before. Only the pages need a sign-in.
+- **A member of staff acts in your app with what apps use.** At the console's address too, a
+  member's calls from your app reach only what an app sign-in reaches, in that tenant.
+- **`volvel dev` serves your page sandboxed too**, so what breaks when deployed breaks while you
+  write it.
+
+- **A rule can match the person's proved address.** End users have a built-in attribute `email`
+  that holds their address once it is proved, and nothing before. A row rule
+  `{ when: { column: "owner_email", equals: { attribute: "email" } } }` therefore never shows a
+  row to someone who only typed that address at sign-up. A tenant's own attribute called `email`
+  is replaced, and can no longer be set.
+- Apps' `user` has `emailProved`. The API's sign-up answers `202` with `awaitingProof` where mail
+  is sent, and `POST /api/v1/tenants/{t}/end-user-auth/proofs` takes the mailed link's token. A
+  sign-in before the link is used is refused with `email_unproved`.
+
+- **Scripts on an instance run on Node 26.** Volvel is tested on Node 26 only, so move your own
+  machine and CI to Node 26 when you run the command line or test a script locally.
+
+- **Your tenant's figures and health.** The tenant overview has the same dashboard for your tenant,
+  with a row for each workspace. `GET /api/v1/tenants/{t}/figures` and
+  `GET /api/v1/tenants/{t}/health` give the same through the API, and the MCP tools `get_figures`
+  and `get_health` give them to an agent. They need the new permission `figures:read`, which a
+  tenant admin and every role with `*:read` hold.
+- **Figures on your own dashboards.** A dashboard widget can read figures as a data source:
+  `{ figures: { names: ["runs.ended", "queue_wait.avg_ms"], every: "hour" } }`. Bind a date range
+  filter to choose the period.
+- **Charts name each series by its column's label**, wrap their legend onto more lines rather than
+  cutting it off, and label periods shorter than a day by the hour.
+
+- **A wide flow opens on its first step on a tablet or a phone.** A flow too wide to be read
+  whole at the editor's smallest readable size used to open with its left edge a fixed distance
+  in, and run off the canvas. It now opens at that size, centered on the step it starts from.
+  "Fit the flow in view" and the fit button in the corner do the same. On a wide screen, where
+  the whole flow fits, nothing changes.
+- **The flow editor's menus open from the keyboard.** Press Shift+F10, or the Menu key, on a
+  step for its menu (duplicate, copy, rename, remove), or on the canvas for the canvas's menu
+  (paste, select every step, fit the flow in view). The menu opens at what has focus, Escape
+  closes it, and focus goes back to where it was. The canvas can now be reached with Tab.
+
+### Changes
+
+- **An accessibility statement.** Volvel aims for WCAG 2.2 AA. A new page says what is checked on
+  every change, what was measured against WCAG 2.2 AA, what is known not to meet it yet, and how to
+  report a barrier.
+
+- **Where to report a fault, and what to expect.** Bugs go to GitHub issues and questions to
+  Discussions, answered as time allows with no promised answer time; a vulnerability report,
+  made privately, is answered within 3 working days. The page on versions and support says so.
+
+- **Start here says how to get an instance.** A newcomer following Start here alone could not
+  reach a working app: it assumed an instance was already running. It now begins with getting the
+  repository, installing an instance with Compose, and setting up the Fernhill example, and the
+  tutorials page lists all four tutorials. Wording that no longer matched the console is fixed.
+
+- **What a task's ending writes is there as soon as the task says it ended.** A script's input and
+  output read from its code, a connection's Test result and a run's alert status were written a
+  moment after their task was marked finished, so a screen that waited for the task could show
+  the old value. Both are now one change.
+
 ## 0.6.0, released 2026-11-28
 
 ### For operators
