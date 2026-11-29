@@ -13,7 +13,7 @@ You will have a table of visit notes in Fernhill's Sandbox workspace, with five 
 - A browser at least as wide as a laptop screen. The steps name the controls as they are on a wide screen.
 
 :::steps
-1. **Open the Tables screen.** Sign in as Maya. The console opens where she was last. Check that the bar at the top shows the **Sandbox** workspace. In the narrow bar on the left, press **Data**, then choose **Tables** in the menu beside it. The list shows Fernhill's tables, and the column **Managed in** says **Repository** or **Console** for each.
+1. **Open the Tables screen.** Sign in as Maya. The console opens where she was last. Check that the bar at the top shows the **Sandbox** workspace. In the narrow bar on the left, press **Data**, then choose **Tables** in the menu beside it. The list shows Fernhill's tables, and the column **Managed in** says **Files** or **Code** for each.
 
 2. **Start a table.** Press **Create table**. In the panel that opens, fill in:
    - **Name**: `visit-notes`. It takes lowercase letters, digits and dashes.
@@ -22,7 +22,7 @@ You will have a table of visit notes in Fernhill's Sandbox workspace, with five 
 
 3. **Add a second column.** Press **Add another column**. Name it `minutes`, and set **Column 2 holds** to **Whole number**. Leave **Who sees rows** as **Everyone who may use the table sees every row**.
 
-4. **Create it.** Press **Create table**. The table opens on **Rows** and the grid says "This table has no rows yet." Press the information button beside the table's name, named **About visit-notes**. It reads "What the vet wrote down after a visit. 0 rows. Everyone with access. Managed in the console." The table is in use at once. You do not deploy it.
+4. **Create it.** Press **Create table**. The table opens on **Rows** and the grid says "This table has no rows yet." Press the information button beside the table's name, named **About visit-notes**. It reads "What the vet wrote down after a visit. 0 rows. Everyone with access. Managed as files." The table is in use at once. You do not deploy it.
 
 5. **Add a column with a rule.** Choose **Definition**. Under **Columns**, press **Add column**. Fill in:
    - **Name**: `clinic`

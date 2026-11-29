@@ -40,7 +40,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 
 3. **Sign in to the console as Maya Brooks.** Open the instance's address. Type `maya.brooks@fernhill.example`, press **Continue**, type the password `fernhill-demo-2026` and press **Sign in**. The console opens on **Tenants**, which lists **Fernhill Veterinary Group**, slug `fernhill`, with 2 workspaces. Open it, then **Workspaces** in the menu beside it (on a phone, press **Open the menu** first): the list shows **Clinics**, a production workspace, and **Sandbox**, a dev workspace that promotes to Clinics. The tenant's **Members & access** shows 65.
 
-4. **See an app and the portal.** Open `/portal/fernhill/` on the instance's address. The portal says **Apps** and lists the apps that Maya may open: **Fernhill handbook**, **My Fernhill account**, **Clinic operations** and **Clinic performance**. Open **Clinic performance**: it shows money, visits and stock for the three clinics. The front desk and pet portal apps are for end users: sign in as Jess Morgan or George Lewis to see them.
+4. **See an app and the portal.** Open `/portal/fernhill/` on the instance's address. Signed in to the console as Maya, the portal says **Apps** and lists the six apps she may open: **Front desk**, **Fernhill handbook**, **My Fernhill account**, **Clinic operations**, **Clinic performance** and **Fernhill pet portal**. Open **Clinic performance**: it shows money, visits and stock for the three clinics. The front desk and the pet portal are made for end users: sign in at the portal as Jess Morgan or George Lewis to see them as they do.
 :::
 
 ## The result
