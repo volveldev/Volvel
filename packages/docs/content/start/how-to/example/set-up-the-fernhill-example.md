@@ -9,7 +9,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 
 ## Before you start
 
-- **A checkout of the repository.** The example is in `examples/fernhill`, and no published package holds it. In the checkout, run `pnpm install` and `pnpm build` once: the script deploys with the built command line in `packages/cli/dist`. Use the Node version in the checkout's `.nvmrc` (24).
+- **A checkout of the repository.** The example is in `examples/fernhill`, and no published package holds it. In the checkout, run `pnpm install` and `pnpm build` once: the script deploys with the built command line in `packages/cli/dist`. Use the Node version in the checkout's `.nvmrc` (26).
 - **An instance that runs workers for tenant code.** The script runs scripts in Fernhill's workspaces to seed them. On an instance started with `MANAGED_WORKERS=process` the setting `MANAGED_WORKER_USER=same` makes the workers run as the control plane's user. Without it, where the control plane's process may not switch users, the step **Seeding six weeks of history** does not finish. `same` means everyone who writes code works for you: use it on a machine of your own. See [Managed workers and isolation](../../../self-host/explanation/running/managed-workers-and-isolation). To make an instance, see [Install an instance with Compose](../../../self-host/how-to/running/install-with-compose).
 - **The instance's address**, for example `http://localhost:8080`.
 - **The operator's email and password.** They are the ones the instance made at its first start (`BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`). The script signs in as the operator to make the tenant.

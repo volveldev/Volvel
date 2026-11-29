@@ -13,7 +13,7 @@ This page is for working on Volvel itself, or for trying the CLI before there is
 ## Before you start
 
 - A checkout of the Volvel repository.
-- Node 24 or later and pnpm 9.15, the versions in the repository's `package.json` (`engines` and `packageManager`).
+- Node 26 or later and pnpm 9.15, the versions in the repository's `package.json` (`engines` and `packageManager`).
 - The setup for working on the instance itself (Docker, the database, `pnpm dev`) is in the repository's `CONTRIBUTING.md`. You do not need it to run the CLI. You do need an instance to sign in to: the steps use one you already have.
 
 ## Run it from the checkout
