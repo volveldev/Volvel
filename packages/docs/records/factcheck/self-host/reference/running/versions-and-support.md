@@ -31,3 +31,7 @@ Every claim read against the code and matched; commands and messages were also r
 | The `@volvel` packages are on npm from 0.6.0, under the tag `latest`; `npm install --global @volvel/cli` installs the CLI. | `.github/workflows/release.yml` (stages the packages, tag `latest`); `packages/cli/package.json` name | writer, 2026-11-28 | holds |
 | The first public release is 0.6.0. | `CHANGELOG.md`; `SECURITY.md` | writer, 2026-11-28 | holds |
 | A push to `main` stages `next` only when `PUBLISH_NEXT` is `true`; nothing is published unless `RELEASE_ENABLED` is `true`. | `.github/workflows/release.yml` header | writer, 2026-11-28 | holds |
+
+## Reporting a fault (issue #44, 2026-11-29)
+
+Owner's decision, 2026-11-29: issues and Discussions are answered as time allows, with no promised time; support and pricing are not this repository's to say (#44 closed as not applicable). The 3 working days for a vulnerability report: `SECURITY.md`. The sentence giving the tree's version and migration level was removed: it was out of date (0.5.0 and 99) and a page cannot keep it current; `GET /api/v1/instance` says it.
