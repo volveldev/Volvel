@@ -37,6 +37,12 @@ export interface KindHook {
 }
 
 export const INSTANCE_ONLY_ROLE = "operator_admin";
+/** The built-in roles given only at the instance: an operator's, and an instance account's (#36). Never inside a tenant. */
+export const INSTANCE_ROLES: readonly string[] = [
+  INSTANCE_ONLY_ROLE,
+  "instance_reader",
+  "instance_operator",
+];
 
 const roleHook: KindHook = {
   async apply(trx, resource) {
@@ -98,7 +104,7 @@ const bindingHook: KindHook = {
       .orderBy("workspace_id", (ob) => ob.asc().nullsLast())
       .orderBy("tenant_id", (ob) => ob.asc().nullsLast())
       .executeTakeFirst();
-    if (!role || body.role === INSTANCE_ONLY_ROLE) {
+    if (!role || INSTANCE_ROLES.includes(body.role)) {
       throw fail("/body/role", `no role named "${body.role}" can be bound in this workspace`);
     }
 

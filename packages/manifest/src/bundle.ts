@@ -41,6 +41,12 @@ export const RESERVED_TOOL_NAMES = [
   "decide_approval",
   "get_health",
   "get_figures",
+  "get_instance_health",
+  "list_tenants",
+  "get_tenant_health",
+  "get_tenant_figures",
+  "get_instance_figures",
+  "why_runs_wait",
 ];
 
 /**

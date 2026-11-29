@@ -1,8 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody } from "@volvel/manifest";
 import { Type } from "typebox";
@@ -25,6 +22,7 @@ import { tenantHealth } from "../kernel/health.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { figuresFor, TenantHealthAnswer } from "./figures.js";
+import { serveTools, type Tool } from "./mcp-server.js";
 import { Id } from "./shared.js";
 
 /**
@@ -44,17 +42,6 @@ const WAIT_MS = 25_000;
 const FIGURES_MAX_HOURS = 24 * 30;
 /** The most scripts and flows offered as tools. An agent is not helped by more. */
 const MAX_TOOLS = 200;
-
-interface Tool {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-  /** What the tool answers, as structured content alongside the text. */
-  outputSchema?: Record<string, unknown>;
-  call: (input: Record<string, unknown>) => Promise<unknown>;
-  /** Whether an answer reports a failure: a run that failed or was canceled. */
-  failed?: (answer: unknown) => boolean;
-}
 
 /** A tool name from a path. Kept under this name for those who import it from here. */
 export const toolName = derivedToolName;
@@ -959,66 +946,12 @@ export function mcpRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           await ctx.authorize("workspace:read", { tenantId: params.t, workspaceId: params.w });
         }
 
-        const server = new Server(
+        await serveTools(
+          request,
+          reply,
           { name: `volvel:${workspace.slug}`, version: kernel.version },
-          { capabilities: { tools: {} } },
+          () => toolsFor(kernel, ctx, workspace),
         );
-        // Tools are worked out per request, from what the caller may do now.
-        let tools: Tool[] | undefined;
-        const load = async () => {
-          tools ??= await toolsFor(kernel, ctx, workspace);
-          return tools;
-        };
-        server.setRequestHandler(ListToolsRequestSchema, async () => ({
-          tools: (await load()).map(({ name, description, inputSchema, outputSchema }) => ({
-            name,
-            description,
-            inputSchema: inputSchema as { type: "object" },
-            ...(outputSchema ? { outputSchema: outputSchema as { type: "object" } } : {}),
-          })),
-        }));
-        server.setRequestHandler(CallToolRequestSchema, async ({ params: call }) => {
-          const tool = (await load()).find((one) => one.name === call.name);
-          const text = (value: unknown, isError = false, structured = false) => ({
-            content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-            ...(structured ? { structuredContent: value as Record<string, unknown> } : {}),
-            ...(isError ? { isError: true } : {}),
-          });
-          if (!tool) {
-            return text({ error: `There is no tool ${call.name}, or you may not use it.` }, true);
-          }
-          try {
-            const answer = await tool.call((call.arguments ?? {}) as Record<string, unknown>);
-            // A run that failed is the tool's failure, though the call itself went through.
-            return text(answer, tool.failed?.(answer) ?? false, Boolean(tool.outputSchema));
-          } catch (error) {
-            // A refusal is the tool's answer, for the agent to read, not a protocol failure.
-            if (error instanceof HttpError && error.statusCode < 500) {
-              return text(
-                {
-                  error: error.message,
-                  ...(error.issues?.length ? { problems: error.issues } : {}),
-                },
-                true,
-              );
-            }
-            throw error;
-          }
-        });
-
-        // No session: the library asks for that to be said with an explicit `undefined`,
-        // which its own types do not allow under this project's settings.
-        const transport = new StreamableHTTPServerTransport({
-          sessionIdGenerator: undefined,
-          enableJsonResponse: true,
-        } as unknown as ConstructorParameters<typeof StreamableHTTPServerTransport>[0]);
-        reply.hijack();
-        reply.raw.on("close", () => {
-          void transport.close();
-          void server.close();
-        });
-        await server.connect(transport);
-        await transport.handleRequest(request.raw, reply.raw, request.body);
       },
     );
   };

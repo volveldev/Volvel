@@ -9,7 +9,7 @@ import { principalLabel } from "../kernel/binding-labels.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { INSTANCE_ONLY_ROLE } from "../kernel/kinds.js";
+import { INSTANCE_ROLES } from "../kernel/kinds.js";
 import { releaseOne } from "../kernel/tenant/releases.js";
 import { listOf, pageOf } from "../pagination.js";
 import {
@@ -101,6 +101,12 @@ const Binding = Type.Object({
   principalLabel: Type.String({
     description: "The member's or end user's email, or the group or account name.",
   }),
+  instance: Type.Optional(
+    Type.Boolean({
+      description:
+        "Set on a service account of the instance that the tenant let in, as opposed to one of the tenant's own.",
+    }),
+  ),
   roleId: Id,
   roleName: Type.String(),
   managedByResource: Type.Boolean(),
@@ -110,8 +116,11 @@ const Binding = Type.Object({
 const AccessGrant = Type.Object({
   id: Id,
   tenantId: Id,
-  memberId: Id,
-  memberEmail: Type.String(),
+  /** The operator the grant is for. Null when it is an instance account's. */
+  memberId: Type.Union([Id, Type.Null()]),
+  memberEmail: Type.Union([Type.String(), Type.Null()]),
+  /** The instance account the grant is for (#36). Null when it is an operator's. */
+  serviceAccount: Type.Union([Type.Object({ id: Id, name: Type.String() }), Type.Null()]),
   roleId: Id,
   roleName: Type.String(),
   reason: Type.String(),
@@ -160,7 +169,7 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .selectFrom("role")
           .selectAll()
           .where((eb) => eb.or([eb("tenant_id", "=", params.t), eb("tenant_id", "is", null)]))
-          .where("name", "!=", INSTANCE_ONLY_ROLE)
+          .where("name", "not in", [...INSTANCE_ROLES])
           .orderBy("builtin", "desc")
           .orderBy("name")
           .execute();
@@ -402,6 +411,7 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "principal_group.name as group_name",
             "end_user_group.name as end_user_group_name",
             "service_account.name as account_name",
+            "service_account.tenant_id as account_tenant_id",
           ])
           .where("binding.tenant_id", "=", params.t);
         if (query.workspaceId)
@@ -418,6 +428,10 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             principalType: row.principal_type,
             principalId: row.principal_id,
             principalLabel: principalLabel(row),
+            // A service account of the instance the tenant let in (#36), not one of its own.
+            ...(row.principal_type === "service_account" && row.account_tenant_id === null
+              ? { instance: true }
+              : {}),
             roleId: row.role_id,
             roleName: row.role_name,
             managedByResource: row.source_resource_id !== null,
@@ -608,12 +622,15 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const grantRows = (tenantId: string) =>
       db
         .selectFrom("access_grant")
-        .innerJoin("member", "member.id", "access_grant.member_id")
+        .leftJoin("member", "member.id", "access_grant.member_id")
+        .leftJoin("service_account", "service_account.id", "access_grant.service_account_id")
         .innerJoin("role", "role.id", "access_grant.role_id")
         .select([
           "access_grant.id",
           "access_grant.tenant_id",
           "access_grant.member_id",
+          "access_grant.service_account_id",
+          "service_account.name as service_account_name",
           "access_grant.role_id",
           "access_grant.reason",
           "access_grant.created_at",
@@ -629,7 +646,10 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       id: row.id,
       tenantId: row.tenant_id,
       memberId: row.member_id,
-      memberEmail: row.email,
+      memberEmail: row.email ?? null,
+      serviceAccount: row.service_account_id
+        ? { id: row.service_account_id, name: row.service_account_name ?? "" }
+        : null,
       roleId: row.role_id,
       roleName: row.name,
       reason: row.reason,
@@ -682,6 +702,13 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body: Type.Object({
             reason: Type.String({ minLength: 3, maxLength: 500 }),
             roleId: Type.Optional(Id),
+            serviceAccountId: Type.Optional(
+              Type.Unsafe<string>({
+                ...Id,
+                description:
+                  "An instance service account to open the grant for, in place of the operator asking (#36). It is audited as operator access, under the account's name.",
+              }),
+            ),
             durationMinutes: Type.Optional(
               Type.Integer({ minimum: 1, maximum: MAX_GRANT_MINUTES, default: 60 }),
             ),
@@ -691,7 +718,22 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }, reply) => {
         await ctx.authorize("access_grant:write", {});
+        // An operator opens a grant for themselves, or for an instance account (#36): a person
+        // always opens it, so an account never opens one for itself.
         const memberId = ctx.memberId;
+        if (body.serviceAccountId) {
+          const account = await db
+            .selectFrom("service_account")
+            .select(["id", "tenant_id", "disabled_at"])
+            .where("id", "=", body.serviceAccountId)
+            .executeTakeFirst();
+          if (!account || account.tenant_id !== null) {
+            throw badRequest("There is no service account of the instance with that ID.");
+          }
+          if (account.disabled_at) {
+            throw badRequest("That service account is turned off. Turn it on first.");
+          }
+        }
         const tenant = await db
           .selectFrom("tenant")
           .select("id")
@@ -706,7 +748,7 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ? roleQuery.where("id", "=", body.roleId)
             : roleQuery.where("name", "=", "viewer");
           const role = await roleQuery.executeTakeFirst();
-          if (!role || role.name === INSTANCE_ONLY_ROLE) {
+          if (!role || INSTANCE_ROLES.includes(role.name)) {
             throw badRequest("An access grant takes a built-in tenant role.");
           }
           const expiresAt = new Date(Date.now() + (body.durationMinutes ?? 60) * 60_000);
@@ -715,7 +757,8 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .values({
               id,
               tenant_id: params.t,
-              member_id: memberId,
+              member_id: body.serviceAccountId ? null : memberId,
+              service_account_id: body.serviceAccountId ?? null,
               role_id: role.id,
               reason: body.reason,
               expires_at: expiresAt,
@@ -728,7 +771,12 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             targetType: "access_grant",
             targetId: id,
             tenantId: params.t,
-            details: { reason: body.reason, role: role.name, expiresAt: iso(expiresAt) },
+            details: {
+              reason: body.reason,
+              role: role.name,
+              expiresAt: iso(expiresAt),
+              ...(body.serviceAccountId ? { serviceAccountId: body.serviceAccountId } : {}),
+            },
           });
         });
         const row = await grantRows(params.t)
@@ -757,13 +805,18 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params }, reply) => {
         const grant = await db
           .selectFrom("access_grant")
-          .select(["id", "member_id", "revoked_at"])
+          .select(["id", "member_id", "service_account_id", "revoked_at"])
           .where("id", "=", params.id)
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
         const own =
           grant && ctx.principal.type === "member" && grant.member_id === ctx.principal.id;
-        if (!own) await ctx.authorize("access_grant:write", { tenantId: params.t });
+        // An instance account's grant was opened by an operator: any operator ends it (#36).
+        const operatorEnds =
+          grant?.service_account_id != null && (await ctx.allowed("access_grant:write", {}));
+        if (!own && !operatorEnds) {
+          await ctx.authorize("access_grant:write", { tenantId: params.t });
+        }
         if (!grant) throw notFound("The access grant");
         // Ended already: nothing changes, so nothing is written and nothing is audited.
         if (grant.revoked_at) {
@@ -839,6 +892,12 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   id: Id,
                   label: Type.String(),
                   detail: Type.Union([Type.String(), Type.Null()]),
+                  instance: Type.Optional(
+                    Type.Boolean({
+                      description:
+                        "True for a service account of the instance, which a tenant may bind to a role to let it in (#36).",
+                    }),
+                  ),
                 }),
               ),
             }),
@@ -871,8 +930,13 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .execute(),
           db
             .selectFrom("service_account")
-            .select(["id", "name"])
-            .where("tenant_id", "=", params.t)
+            .select(["id", "name", "tenant_id"])
+            .where((eb) =>
+              eb.or([
+                eb("tenant_id", "=", params.t),
+                eb.and([eb("tenant_id", "is", null), eb("disabled_at", "is", null)]),
+              ]),
+            )
             .where("name", "ilike", like)
             .orderBy("name")
             .limit(limit)
@@ -912,7 +976,9 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               type: "service_account" as const,
               id: one.id,
               label: one.name,
-              detail: "Service account",
+              detail:
+                one.tenant_id === null ? "Service account of the instance" : "Service account",
+              ...(one.tenant_id === null ? { instance: true } : {}),
             })),
             ...endUsers.map((one) => ({
               type: "end_user" as const,
@@ -1092,7 +1158,7 @@ export async function insertBinding(
     .executeTakeFirst();
   const usable =
     role &&
-    role.name !== INSTANCE_ONLY_ROLE &&
+    !INSTANCE_ROLES.includes(role.name) &&
     (role.tenant_id === null || role.tenant_id === tenantId) &&
     (role.workspace_id === null || role.workspace_id === workspaceId);
   if (!role || !usable) throw badRequest("That role cannot be bound at this scope.");
@@ -1134,18 +1200,22 @@ export async function insertBinding(
               .where("tenant_id", "=", tenantId)
               .where("id", "=", principalId)
               .executeTakeFirst()
-          : await trx
-              .selectFrom(
-                body.principalType === "group"
-                  ? "principal_group"
-                  : body.principalType === "end_user_group"
-                    ? "end_user_group"
-                    : "service_account",
-              )
-              .select("id")
-              .where("tenant_id", "=", tenantId)
-              .where("id", "=", principalId)
-              .executeTakeFirst();
+          : body.principalType === "service_account"
+            ? // The tenant's own account, or one of the instance's that the tenant lets in (#36):
+              // the tenant's consent, standing until the tenant takes it back.
+              await trx
+                .selectFrom("service_account")
+                .select("id")
+                .where("id", "=", principalId)
+                .where((eb) => eb.or([eb("tenant_id", "=", tenantId), eb("tenant_id", "is", null)]))
+                .where("disabled_at", "is", null)
+                .executeTakeFirst()
+            : await trx
+                .selectFrom(body.principalType === "group" ? "principal_group" : "end_user_group")
+                .select("id")
+                .where("tenant_id", "=", tenantId)
+                .where("id", "=", principalId)
+                .executeTakeFirst();
     if (!found) throw badRequest("The principal does not belong to this tenant.");
   }
 

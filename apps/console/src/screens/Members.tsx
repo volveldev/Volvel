@@ -149,6 +149,8 @@ interface Binding {
   principalType: string;
   principalId: string | null;
   principalLabel: string;
+  /** A service account of the instance, which this tenant let in. */
+  instance?: boolean;
   roleName: string;
   managedByResource: boolean;
 }
@@ -655,7 +657,9 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
               <span className="flex min-w-0 flex-col">
                 <span className="font-medium">{row.principalLabel}</span>
                 <span className="text-meta text-ink-subtle">
-                  {KIND_LABEL[row.principalType] ?? row.principalType}
+                  {row.instance
+                    ? "Service account of the instance"
+                    : (KIND_LABEL[row.principalType] ?? row.principalType)}
                 </span>
               </span>
             ),

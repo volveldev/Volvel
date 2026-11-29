@@ -34,6 +34,8 @@ export const BUILTIN_ROLES: Record<string, string[]> = {
     "variable:write",
   ],
   doc_writer: ["app:read", "doc:*", "table:read", "workspace:read"],
+  instance_operator: ["audit:read", "instance:read", "instance:write", "tenant:read"],
+  instance_reader: ["instance:read", "tenant:read"],
   operator_admin: [
     "access_grant:*",
     "audit:read",

@@ -20,6 +20,8 @@ A binding at the instance never reaches inside a tenant. An operator gets into a
 
 This is a decision about who is trusted with what: the operator runs the machine but is not given the tenant's data by being an operator. One exception is the operator's own choice: the dialog that makes a tenant has the box **Make me a member, as tenant admin**, on by default. With it, the operator is a member of the new tenant like any other and holds `tenant_admin` there, with no grant. Without it, the grant is the only way in.
 
+An access grant may also be for a [service account of the instance](instance-service-accounts), opened with `serviceAccountId` in place of a member. It is audited as operator access under the account's name.
+
 ## How it fits
 
 ### Accounts and sign-in

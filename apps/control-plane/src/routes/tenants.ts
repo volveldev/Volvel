@@ -131,7 +131,12 @@ const ServiceAccount = Type.Object({
   ...Group.properties,
   description: Type.String({ description: 'What it is for, in a sentence: "deploys from CI".' }),
 });
-const toServiceAccount = toGroup;
+/** A tenant's service account: its routes only ever read the tenant's own, whose tenant is set. */
+const toServiceAccount = (
+  row: Parameters<typeof toGroup>[0] extends infer R
+    ? Omit<R, "tenant_id"> & { tenant_id: string | null }
+    : never,
+) => toGroup({ ...row, tenant_id: row.tenant_id as string } as Parameters<typeof toGroup>[0]);
 
 const GroupParams = Type.Object({ t: Id, g: Id });
 const GroupMemberParams = Type.Object({ t: Id, g: Id, memberId: Id });

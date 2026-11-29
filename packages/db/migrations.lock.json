@@ -105,5 +105,6 @@
   "0104_workspace_admin_holds_what_it_gives.sql": "86dd55ff864942f73609d76690e2ec61dfc4cd1a83510160d68ba70e93e44af8",
   "0105_member_proved.sql": "6ffeefc0897ef0da0bb0f3ffd10482d9419d3d5d7c6e00efcc4ed2ddd2ae22ca",
   "0106_member_password_set_by.sql": "715f52707c482d3d40dbe8208c3cf5515610b8d1fffab656cc4d77bce0882360",
-  "0107_figures.sql": "794dcd219e291301e0c60e95daebc57a8c37603feaed6f193492a3953806e54d"
+  "0107_figures.sql": "794dcd219e291301e0c60e95daebc57a8c37603feaed6f193492a3953806e54d",
+  "0108_instance_service_accounts.sql": "749b1355d1bf9a72d1288b7e5e1315106af3fedb41d6ce8fa7380cbea61f8abd"
 }

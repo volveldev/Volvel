@@ -59,7 +59,9 @@ import { healthRoutes } from "./routes/health.js";
 import { iconRoutes, instanceIcon } from "./routes/icons.js";
 import { identityRoutes } from "./routes/identity.js";
 import { instanceRoutes } from "./routes/instance.js";
+import { instanceAccountRoutes } from "./routes/instance-accounts.js";
 import { instanceControlRoutes } from "./routes/instance-control.js";
+import { instanceMcpRoutes } from "./routes/instance-mcp.js";
 import { instanceSettingsRoutes } from "./routes/instance-settings.js";
 import { interfaceRoutes } from "./routes/interfaces.js";
 import { locationRoutes } from "./routes/locations.js";
@@ -329,6 +331,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(figuresRoutes(kernel));
       await api.register(authRoutes(kernel));
       await api.register(identityRoutes(kernel));
+      await api.register(instanceAccountRoutes(kernel));
       await api.register(tenantRoutes(kernel));
       await api.register(permissionRoutes(kernel));
       await api.register(accessReleaseRoutes(kernel));
@@ -337,6 +340,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(authoringRoutes(kernel));
       await api.register(gitRoutes(kernel));
       await api.register(mcpRoutes(kernel));
+      await api.register(instanceMcpRoutes(kernel));
       await api.register(flowRoutes(kernel));
       await api.register(dataRoutes(kernel));
       await api.register(iconRoutes(kernel));

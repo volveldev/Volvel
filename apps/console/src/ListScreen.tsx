@@ -36,7 +36,8 @@ export interface FormField {
   required?: boolean;
   /** The most characters the field takes: said at the field, and a longer text is refused, never cut. */
   maxLength?: number;
-  options?: { value: string; label: string }[];
+  /** `hint` on an option is said under the field while that option is chosen, in place of the field's own. */
+  options?: { value: string; label: string; hint?: string }[];
   /**
    * With `options`: nothing is chosen for the person, who has to pick one. For a
    * choice where the first option would be a costly guess, such as a workspace's type.
@@ -368,7 +369,13 @@ export function CreateDialog({
               field.pick ? [{ value: "", label: "Choose…" }, ...field.options] : field.options
             }
             value={values[field.name] ?? (field.pick ? "" : (field.options[0]?.value ?? ""))}
-            {...(field.hint ? { hint: field.hint } : {})}
+            {...(() => {
+              // What the chosen option means, where it says; otherwise the field's own hint.
+              const chosen = values[field.name] ?? (field.pick ? "" : field.options[0]?.value);
+              const hint =
+                field.options.find((option) => option.value === chosen)?.hint ?? field.hint;
+              return hint ? { hint } : {};
+            })()}
             error={fieldError(field.name)}
             onChange={(value) => setValues((v) => ({ ...v, [field.name]: value }))}
           />

@@ -238,6 +238,13 @@ export const INSTANCE_SECTIONS: readonly (Section & { to: string })[] = [
     help: "instance-operators",
   },
   {
+    slug: "service-accounts",
+    to: "/instance/service-accounts",
+    label: "Service accounts",
+    icon: Bot,
+    help: "volvel-instance-service-accounts",
+  },
+  {
     slug: "single-sign-on",
     to: "/instance/single-sign-on",
     label: "Single sign-on",
@@ -348,6 +355,7 @@ const INSTANCE_WORKBENCHES = new Set([
   "/",
   "/instance/members",
   "/instance/operators",
+  "/instance/service-accounts",
   "/instance/audit",
 ]);
 
@@ -411,10 +419,14 @@ export function whereIs(path: string, operator: boolean): Where {
   if (path.startsWith("/account/"))
     return { area: "account", section: path, editor: false, workbench: false, help: "account" };
   if (path.startsWith("/instance/") || (operator && path === "/")) {
-    const help = INSTANCE_SECTIONS.find((one) => one.to === path)?.help;
+    // One service account's page belongs to the entry that lists them.
+    const section = path.startsWith("/instance/service-accounts/")
+      ? "/instance/service-accounts"
+      : path;
+    const help = INSTANCE_SECTIONS.find((one) => one.to === section)?.help;
     return {
       area: "instance",
-      section: path,
+      section,
       editor: false,
       workbench: INSTANCE_WORKBENCHES.has(path),
       ...(help ? { help } : {}),
