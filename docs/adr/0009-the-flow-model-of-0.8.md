@@ -46,7 +46,7 @@ In short:
 5. **Approval outcomes.**
    - An approval has three outcomes, `approved`, `refused` and `timed_out`, each an edge wired like a branch case (`output` carries the name). The error path is for real failures only.
    - The output gains `decided_by`, which the step row already stores (`engine.ts:1353`).
-   - **Upgrade.** An existing error edge from an approval becomes a `refused` edge, and a copy of it becomes the `timed_out` edge, so an old flow behaves as before. An approval with **no** error edge gets none: its refusal and its timeout end the flow as they did, because an outcome with no edge ends the run without a failure from this step. A **run in flight** at the upgrade keeps its decision rules, since the engine reads the outcome of a rejection from the flow version the run started on.
+   - **Upgrade.** An existing error edge from an approval becomes a `refused` edge, and a copy of it becomes the `timed_out` edge, so an old flow behaves as before. An approval with **no** error edge gets none: an outcome with no edge fails the step, and so the run, as a refusal or a timeout did before. A **run in flight** at the upgrade keeps its decision rules, since the engine reads the outcome of a rejection from the flow version the run started on.
 6. **Direction.**
    - `body.direction` is `vertical` or `horizontal`. New flows are vertical. A flow without the field reads as horizontal, so its saved `layout` still looks right.
    - It is a view setting, like `layout`. It changes nothing about how a flow runs. Connection points follow it, and tidy up lays out either.
