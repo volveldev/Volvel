@@ -25,6 +25,7 @@
     "dist"
   ],
   "dependencies": {
+    "@marcbachmann/cel-js": "8.0.0",
     "@volvel/widgets": "workspace:*",
     "@volvel/widgets-core": "workspace:*",
     "@volvel/widgets-labs": "workspace:*",

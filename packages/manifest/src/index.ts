@@ -134,6 +134,24 @@ export {
   stepTable,
 } from "./flow-schemas.js";
 export {
+  type ContractManifest,
+  contractsFromManifests,
+  type FlowScope,
+  flowOutputType,
+  OPEN_OBJECT,
+  RESERVED_STEP_NAMES,
+  type ScopeField,
+  type ScopeOptions,
+  type ScopeRoot,
+  type ScopeType,
+  SHORT_PATHS,
+  schemaToScopeType,
+  scopeAt,
+  scopeAtPath,
+  startsReaching,
+  unionOfStarts,
+} from "./flow-scope.js";
+export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,
   EXPRESSION_LIMITS,

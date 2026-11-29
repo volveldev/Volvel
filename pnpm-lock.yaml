@@ -456,6 +456,9 @@ importers:
 
   packages/manifest:
     dependencies:
+      '@marcbachmann/cel-js':
+        specifier: 8.0.0
+        version: 8.0.0
       '@volvel/widgets':
         specifier: workspace:*
         version: link:../widget-sdk
