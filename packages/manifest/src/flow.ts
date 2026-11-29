@@ -2,9 +2,21 @@ import { EXPRESSION_NAMES } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 
+/** The ways a flow can be drawn. */
+export const FLOW_DIRECTIONS = ["vertical", "horizontal"] as const;
+export type FlowDirection = (typeof FLOW_DIRECTIONS)[number];
+
+/** The longest a Wait may last, in seconds: 30 days. One limit for `seconds` and for `until`. */
+export const DELAY_MAX_SECONDS = 2592000;
+
 /** The body of a `flow` manifest, version 1. */
 export interface FlowBody {
   description?: string;
+  /**
+   * Which way the flow is drawn: top to bottom or left to right. It changes nothing about how the
+   * flow runs. A flow without it reads as horizontal.
+   */
+  direction?: FlowDirection;
   nodes: Record<string, FlowNode>;
   edges: FlowEdge[];
   /**
@@ -131,7 +143,13 @@ export type FlowNode =
       with?: FlowGrants;
     }
   | { type: "join" }
-  | { type: "delay"; seconds: number }
+  | {
+      type: "delay";
+      /** Wait for this many seconds. Give this or `until`. */
+      seconds?: number;
+      /** An expression that gives the moment to wake at, a timestamp. Give this or `seconds`. */
+      until?: string;
+    }
   | {
       type: "approval";
       title: string;
@@ -238,6 +256,9 @@ export function flowExpressions(body: FlowBody): { path: string; expression: str
         at("items", node.items);
         at("flowFrom", node.flowFrom);
         at("input", node.input);
+        break;
+      case "delay":
+        at("until", node.until);
         break;
       case "approval":
         at("detail", node.detail);
@@ -423,6 +444,15 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
         path: `${at}/inputs`,
         message:
           "give the input as one expression with `input`, or field by field with `inputs`: not both",
+      });
+    }
+    if (node.type === "delay" && (node.seconds === undefined) === (node.until === undefined)) {
+      issues.push({
+        path: node.seconds === undefined ? at : `${at}/until`,
+        message:
+          node.seconds === undefined
+            ? "a wait needs `seconds` or `until`: wait for a number of seconds with `seconds`, or until a moment with `until`"
+            : "wait for a number of seconds with `seconds`, or until a moment with `until`: not both",
       });
     }
     if (node.type === "foreach" && node.with !== undefined && node.script === undefined) {

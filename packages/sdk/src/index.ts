@@ -930,8 +930,14 @@ export const step = {
     }) as FlowNode,
   /** Waits for every path that leads into it. */
   join: (): FlowNode => ({ type: "join" }),
-  /** Waits this many seconds. */
-  delay: (seconds: number): FlowNode => ({ type: "delay", seconds }),
+  /**
+   * Waits this many seconds, or until a moment: `step.delay({ until: "…" })` takes an
+   * expression that gives a timestamp. A moment already past does not wait. Up to 30 days.
+   */
+  delay: (seconds: number | { until: string }): FlowNode =>
+    typeof seconds === "number"
+      ? { type: "delay", seconds }
+      : { type: "delay", until: seconds.until },
   /**
    * Pauses until a person approves. Rejecting, or the timeout passing, fails the
    * step. `approvers` names who may decide: members of these groups, or holders
@@ -999,6 +1005,8 @@ export type FlowOptions<Nodes extends Record<string, FlowNode>> = ResourceNames 
 } & Take<
     Kinds.FlowBody,
     {
+      /** Which way the flow is drawn: top to bottom or left to right. It changes nothing about how it runs. Without it, horizontal. */
+      direction?: "vertical" | "horizontal";
       nodes: Nodes;
       /**
        * What a run ends with, as a schema: an object keyed by the names of the flow's last

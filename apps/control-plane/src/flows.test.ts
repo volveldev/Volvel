@@ -324,6 +324,21 @@ function bundle(
       ],
     ),
     flow(
+      "waiting-until",
+      {
+        start: manual,
+        pause: { type: "delay", until: "timestamp(trigger.when)" },
+        after: set({ done: "true" }),
+      },
+      [
+        ["start", "pause"],
+        ["pause", "after"],
+      ],
+    ),
+    flow("waiting-until-raw", { start: manual, pause: { type: "delay", until: "trigger.when" } }, [
+      ["start", "pause"],
+    ]),
+    flow(
       "leaks",
       {
         start: manual,
@@ -1401,6 +1416,40 @@ describe("waiting", () => {
     // The delay gave null, as its schema says.
     expect(step(await read(id), "pause").output).toBeNull();
     expect(await outputsHold(id)).toBeGreaterThanOrEqual(2);
+  });
+
+  test("a wait until a moment wakes at that moment, at once when it is past", async () => {
+    const soon = await start("waiting-until", { when: new Date(Date.now() + 2000).toISOString() });
+    const waiting = await until(
+      () => read(soon),
+      (r) => step(r, "pause")?.status === "waiting",
+    );
+    expect(waiting.state).toBe("waiting_time");
+    expect(step(waiting, "pause").wakeAt).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 2100));
+    await advanceDueFlows(t.kernel);
+    const done = await finished(soon);
+    expect(done.output).toEqual({ after: { done: true } });
+
+    const past = await start("waiting-until", { when: "2020-01-01T00:00:00Z" });
+    expect((await finished(past)).output).toEqual({ after: { done: true } });
+  }, 20_000);
+
+  test("a wait until something that is not a moment, or too far off, fails the step", async () => {
+    const text = await finished(await start("waiting-until-raw", { when: "tomorrow" }));
+    expect(text.status).toBe("failed");
+    expect(step(text, "pause").error.message).toBe(
+      'The expression for "until" must give a moment, and gave "tomorrow"',
+    );
+    const number = await finished(await start("waiting-until-raw", { when: 5 }));
+    expect(step(number, "pause").error.message).toBe(
+      'The expression for "until" must give a moment, and gave 5',
+    );
+    const far = await finished(
+      await start("waiting-until", { when: new Date(Date.now() + 31 * 86400_000).toISOString() }),
+    );
+    expect(far.status).toBe("failed");
+    expect(step(far, "pause").error.message).toContain("2592000 seconds");
   });
 
   test("an approval waits for a person, and only someone permitted may decide", async () => {

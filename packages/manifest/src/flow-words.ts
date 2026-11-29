@@ -60,7 +60,8 @@ export const FLOW_STEPS: Record<FlowNode["type"], FlowStepWords> = {
   },
   delay: {
     label: "Wait",
-    description: "Pauses the flow for a number of seconds. No worker is held while it waits.",
+    description:
+      "Pauses the flow for a number of seconds (`seconds`), or until a moment (`until`, an expression that gives a timestamp; a moment already past does not wait). Up to 30 days. No worker is held while it waits.",
     output: "Nothing: it is null.",
   },
   approval: {

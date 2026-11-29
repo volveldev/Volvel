@@ -539,6 +539,8 @@ export type EventBody = {
 export type FlowBody = {
   /** What it is for, in plain text. */
   description?: string;
+  /** Which way the flow is drawn: `vertical`, top to bottom, or `horizontal`, left to right. It changes nothing about how the flow runs. A flow without it is drawn horizontally. */
+  direction?: "vertical" | "horizontal";
   /** The steps of the flow, by name. Each is of one type, and what it may say depends on it. */
   nodes: {
     [name: string]: {
@@ -716,8 +718,10 @@ export type FlowBody = {
     } | {
       /** Always `delay`. */
       type: "delay";
-      /** How long to wait, in seconds. */
-      seconds: number;
+      /** How long to wait, in seconds. Give this or `until`. */
+      seconds?: number;
+      /** An expression that gives the moment to wake at, a timestamp. Give this or `seconds`. */
+      until?: string;
     } | {
       /** Always `approval`. */
       type: "approval";

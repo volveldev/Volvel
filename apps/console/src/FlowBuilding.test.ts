@@ -53,6 +53,13 @@ test("every expression of a step is renamed: inputs, values, cases", () => {
   });
 });
 
+test("a wait until a moment is renamed too, and one for seconds is left alone", () => {
+  expect(renameInNode({ type: "delay", until: "steps.fetch.output.due" }, "fetch", "load")).toEqual(
+    { node: { type: "delay", until: "steps.load.output.due" }, count: 1 },
+  );
+  expect(renameInNode({ type: "delay", seconds: 5 }, "fetch", "load").count).toBe(0);
+});
+
 test("a step added after the chosen one is joined to it and takes over where it went", () => {
   const nodes = [
     { id: "start", position: { x: 0, y: 0 } },

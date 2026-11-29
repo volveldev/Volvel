@@ -113,6 +113,9 @@ export function renameInNode<T extends Expressions>(
         when: one(item.when) as string,
       }));
       break;
+    case "delay":
+      if ("until" in node) next.until = one(node.until);
+      break;
     case "approval":
       if ("detail" in node) next.detail = one(node.detail);
       break;

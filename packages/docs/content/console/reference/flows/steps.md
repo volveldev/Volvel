@@ -19,7 +19,7 @@ Where a field says it takes an expression, it is written in CEL: see [Expression
 | **Branch** (`branch`) | Cases tried in order, each with a name and an expression that gives true or false. Then **Otherwise**. | The name of the case taken. | 1 to 20 cases. Has an error path. |
 | **For each** (`foreach`) | **Items**, a script or **Or a flow**, **Input**, **Keep going when an item fails**, **How many at once (optional)**. | A list, in order, of what each item gave. | 1000 items. 1 to 20 at once; empty means one at a time. An item that failed gives `error.message` when you keep going. |
 | **Join** (`join`) | None. | Nothing. | Needs two or more paths into it. No error path. |
-| **Wait** (`delay`) | **How long to wait**: an amount and a unit. | Nothing. | 1 second to 30 days. No error path. |
+| **Wait** (`delay`) | **How long to wait**: an amount and a unit. In a file, `seconds`, or `until`: an expression that gives a moment (a timestamp), not both. | Nothing. | 1 second to 30 days, for `seconds` and for `until` alike. A moment already past does not wait. `until` must give a timestamp, or the step fails. No error path. |
 | **Approval** (`approval`) | **What is being approved**, **Detail to show**, **Give up after**, **Who may decide**, **Where it waits**. | `approved`, `comment` and, when a link decided it, `via`. | Title 200 characters. **Give up after** up to 30 days. A rejection or a timeout takes its error path, or fails the flow when it has none. |
 | **Fail** (`fail`) | **Message**, an expression that gives text. | Nothing. | Ends the flow as failed. No error path. |
 
