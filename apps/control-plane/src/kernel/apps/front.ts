@@ -44,7 +44,10 @@ import {
   createEndUser,
   createRequestedResetToken,
   endUserIdentity,
+  proveWithToken,
   readPasswordToken,
+  readProofToken,
+  sendProofLink,
   setPasswordWithToken,
   signUpAllowed,
 } from "../endusers.js";
@@ -81,9 +84,11 @@ import {
   type Notice,
   type PageFrame,
   PORTAL_CSS,
+  provePage,
   setPasswordPage,
   signInPage,
   signUpPage,
+  withReturn,
 } from "./pages.js";
 import { SANDBOX_CORS_HEADERS } from "./sandbox-cors.js";
 import { actorOf, endAppSession, readCookie, signInEndUser } from "./sessions.js";
@@ -316,6 +321,9 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
   ) {
     const base = portalPath(place, tenant.slug);
     const home = place.kind === "domain" ? "/" : `${base}/`;
+    // The portal's whole address, for a link that goes by mail.
+    const portalAddress = () =>
+      portalUrl(kernel, tenant.slug, place.kind === "domain" ? place.domain.hostname : undefined);
     const look = await frame(tenant);
     const isPost = request.method === "POST";
     const sso = /^\/sso\/([0-9a-f-]{36})\/(start|callback|acs|finish|metadata)$/.exec(sub);
@@ -405,6 +413,24 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
           ),
         );
       }
+      if (user.awaiting_proof) {
+        // The right password, and the mailed link not used: a new one goes, in case it was lost.
+        const sent = await sendProofLink(kernel, tenant, user, portalAddress());
+        return html(
+          reply,
+          403,
+          signInPage(
+            look,
+            { ...at, email: form.email ?? "" },
+            {
+              kind: "danger",
+              text: sent
+                ? `Your email address is not proved yet. A new link has gone to ${user.email}: open it to finish making your account.`
+                : `Your email address is not proved yet, and a new link could not be sent. Try again in a few minutes.`,
+            },
+          ),
+        );
+      }
       await signInEndUser(kernel, request, reply, tenant.id, user.id);
       return redirect(reply, back ?? home);
     }
@@ -422,6 +448,8 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
             `Sign in with ${required.name}. Passwords are turned off for this email address.`,
           );
         }
+        // Where mail is sent, the address is proved before anyone signs in as it (#31).
+        const proving = kernel.mail.configured;
         const user = await db.transaction().execute((trx) =>
           createEndUser(
             kernel,
@@ -431,11 +459,26 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
               tenantId: tenant.id,
               email: form.email ?? "",
               password: form.password ?? "",
+              awaitingProof: proving,
               ...(form.name ? { name: form.name } : {}),
             },
             "signed_up",
           ),
         );
+        if (proving) {
+          const sent = await sendProofLink(kernel, tenant, user, portalAddress());
+          return html(
+            reply,
+            200,
+            messagePage(look, {
+              title: "Check your email",
+              text: sent
+                ? `A link has gone to ${user.email}. Open it to finish making your account and sign in. It works for two days.`
+                : `Your account is made, but the link to ${user.email} could not be sent. Sign in in a few minutes and a new one will go.`,
+              link: { href: withReturn(`${base}/sign-in`, back), label: "Sign in" },
+            }),
+          );
+        }
         await signInEndUser(kernel, request, reply, tenant.id, user.id);
         return redirect(reply, back ?? home);
       } catch (error) {
@@ -454,6 +497,33 @@ export function installFrontDoor(app: FastifyInstance, kernel: Kernel): void {
                   : error.message,
             },
           ),
+        );
+      }
+    }
+
+    if (sub === "/prove") {
+      const token = (isPost ? form.token : query.get("token")) ?? "";
+      const proving = token === "" ? undefined : await readProofToken(db, tenant.id, token);
+      if (!proving) return html(reply, 410, messagePage(look, PROOF_EXPIRED(base)));
+      const at = { portal: base, token, email: proving.email };
+      if (!isPost) return html(reply, 200, provePage(look, at));
+      try {
+        const user = await db.transaction().execute((trx) =>
+          proveWithToken(trx, (input) => writeAudit(trx, actorOf(request, ANONYMOUS), input), {
+            tenantId: tenant.id,
+            token,
+          }),
+        );
+        await signInEndUser(kernel, request, reply, tenant.id, user.id);
+        return redirect(reply, home);
+      } catch (error) {
+        if (!(error instanceof HttpError)) throw error;
+        if (error.statusCode === 410)
+          return html(reply, 410, messagePage(look, PROOF_EXPIRED(base)));
+        return html(
+          reply,
+          error.statusCode,
+          provePage(look, at, { kind: "danger", text: error.message }),
         );
       }
     }
@@ -1881,6 +1951,11 @@ const NOT_ALLOWED = {
 const LINK_EXPIRED = (portal: string) => ({
   title: "This link no longer works",
   text: "It has been used already, or it has run out. Ask for a new one.",
+  link: { href: `${portal}/sign-in`, label: "Sign in" },
+});
+const PROOF_EXPIRED = (portal: string) => ({
+  title: "This link no longer works",
+  text: "It has been used already, or it has run out. Sign in, and a new one will be sent.",
   link: { href: `${portal}/sign-in`, label: "Sign in" },
 });
 const NO_SIGN_UP = (portal: string) => ({

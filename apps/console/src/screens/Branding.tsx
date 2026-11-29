@@ -560,6 +560,13 @@ function BrandingForm({ base, data, reload }: { base: string; data: Portal; relo
             hint="When this is off, only people invited under End users have an account."
             onChange={setSignUp}
           />
+          {signUp ? (
+            <p className="m-0 max-w-measure text-ink-muted">
+              {data.mail
+                ? "A link is mailed to each person who signs up. They can sign in once they use it, and a table rule on email then matches them."
+                : "This instance sends no mail, so people who sign up cannot be proved to own their address. A table rule on email will not match them."}
+            </p>
+          ) : null}
         </section>
         <ThemeEditor
           light={light}

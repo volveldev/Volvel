@@ -600,7 +600,9 @@ export function AttributesDialog({
   // The server's rule, said at the field: lowercase letters, digits and underscores, starting with a letter.
   const unusable = (name: string) =>
     name.trim() !== "" && !/^[a-z][a-z0-9_]{0,62}$/.test(name.trim());
-  const badNames = rows.filter(([name]) => unusable(name)).length;
+  // The address is the server's to set: it holds the person's email only once it is proved.
+  const reserved = (name: string) => name.trim() === "email";
+  const badNames = rows.filter(([name]) => unusable(name) || reserved(name)).length;
   const change = (index: number, at: 0 | 1, text: string) =>
     setRows((before) =>
       before.map((row, each) =>
@@ -654,11 +656,15 @@ export function AttributesDialog({
               placeholder="customer_id"
               {...(repeats.has(index)
                 ? { error: `${name.trim()} is given twice. Each name takes one value.` }
-                : unusable(name)
+                : reserved(name)
                   ? {
-                      error: `${name.trim()} cannot be a name. Use lowercase letters, digits and underscores, starting with a letter, up to 63 characters.`,
+                      error: "email is built in: it holds the person's address once it is proved.",
                     }
-                  : {})}
+                  : unusable(name)
+                    ? {
+                        error: `${name.trim()} cannot be a name. Use lowercase letters, digits and underscores, starting with a letter, up to 63 characters.`,
+                      }
+                    : {})}
               onChange={(text) => change(index, 0, text)}
             />
             <TextField

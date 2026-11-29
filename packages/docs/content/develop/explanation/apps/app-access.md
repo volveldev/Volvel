@@ -30,11 +30,24 @@ The session is a cookie named for the tenant, `vx_app_` and the tenant's ID, set
 
 The browser opens a page of an app written as code in a sandbox, so the page never holds a cookie. The instance reads the cookie when it serves the page, and puts an **app token** (`vxa_…`) in the page. The token names the tenant, the address, the sign-in it stands on and the person. It lasts 10 minutes, and `@volvel/app` renews it before it ends. Every call the client makes carries it as `Authorization: Bearer`. It is worth nothing once the sign-in it stands on ends or the person is disabled. A member's token is always limited to what apps use, also at the console's address (see below). A page that is not signed in has no token, and is known as `anonymous`.
 
-### An end user's email address is not proved by signing up
+### What proves an end user's email address
 
-Where the tenant lets people create their own account, they can sign up with any email address, and they are signed in at once. The instance does not ask them to prove the address, whether or not it sends mail. An app, a script or a flow sees that address as `email` on the person, and it is only what they typed. A rule that shows a person the rows that carry their email address shows those rows to whoever signed up with it.
+An address a person types is not an address they own. Anyone can type anyone's. So the instance keeps two things apart: the address the account was made with, and whether that address is **proved**. An end user's address is proved when:
 
-So do not key an app's access on an end user's email address when people sign themselves up. Rows named by the person's ID, by a group or by an attribute you set are not affected. Make the end users yourself instead: invite them from the console ([Invite end users](../../../administer/how-to/access/invite-end-users)), where the account has no password until its link is opened, or have them sign in through an identity provider, which refuses an email it says is not verified. An instance that sends mail also lets the owner of an address take back an account made with it, by asking for a new password. See [Set up the instance's mail](../../../self-host/how-to/running/set-up-mail).
+- they open the link sign-up mailed to it, and press **Finish and sign in**;
+- they use an invitation link or a password reset link that the instance mailed to the address. A link a member of staff copied from the console and passed on does not prove it: whoever holds it need not read that mailbox;
+- they sign in through an identity provider that vouches for the address. Either the address's domain is proved for the provider, or the provider says the address is verified (`email_verified: true` from an OIDC provider), or, for a SAML provider, the tenant chose **Take the provider's word on emails**;
+- a directory pushes them with SCIM on the same terms: a proved domain, or **Take the provider's word on emails**.
+
+Once an address is proved it stays proved. An account made before this was built is unproved until one of these happens: a person who resets their password by a mailed link becomes proved.
+
+Where the instance sends mail, sign-up does not sign anyone in. It makes the account, mails a link and waits. Until the link is used, a sign-in with the right password is refused with `email_unproved` (403), and sends a new link. A wrong password only says the email or the password is wrong, so the answer tells a stranger nothing about the account. Where the instance sends no mail, a person who signs up is signed in at once and their address stays unproved. See [Set up the instance's mail](../../../self-host/how-to/running/set-up-mail).
+
+An app sees the difference in two places. The `user` an app is given has `emailProved`, true or false, for an end user. And the built-in attribute **`email`** holds the address once it is proved, and is missing before. The address is also on the person as `email` whether or not it is proved, and that one is only what they typed.
+
+So match a rule on the attribute, not on a column you fill from what people typed. A rule `{ allow: "read", when: { column: "owner_email", equals: { attribute: "email" } } }` shows a row only to a person whose proved address is in `owner_email`. An app that filters rows by the `email` on the person, which is only what was typed, shows the rows that carry an address to whoever signed up with it. Rows named by the person's ID, by a group or by an attribute you set are not affected. See [Rule rows by group or attribute](../../../administer/how-to/access/rule-rows-by-group-or-attribute).
+
+A tenant cannot set an attribute called `email` of its own. `PATCH /tenants/{t}/end-users/{id}` answers 400 for it.
 
 `signOut()` ends the sign-in the page's token stands on. At the instance's own address, a member still has the console session, so they stay signed in as staff.
 

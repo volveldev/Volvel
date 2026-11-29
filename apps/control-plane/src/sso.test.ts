@@ -1187,6 +1187,15 @@ describe("a tenant's end users signing in over SAML", () => {
     );
     expect(later.groups).toEqual(["customers"]);
     expect(later.attributes).toEqual({});
+    // Neither a proved domain nor the provider's word on emails: the address is not proved (#31).
+    expect(later.emailProvedAt).toBeNull();
+    await alice.patch(`${providers()}/${provider}`, { config: { trustEmail: true } });
+    await signIn(browser(), { nameId: "cust-77", attributes: { email: "pat@customer.example" } });
+    const vouched = (await alice.get(`/tenants/${tenant}/end-users`)).body.items.find(
+      (user: Any) => user.email === "pat@customer.example",
+    );
+    expect(vouched.emailProvedAt).toBeTruthy();
+    await alice.patch(`${providers()}/${provider}`, { config: { trustEmail: false } });
   });
 
   test("an answer is accepted once, and only for a request this instance made", async () => {

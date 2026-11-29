@@ -16,6 +16,10 @@ import {
   createRequestedResetToken,
   endUnusedTokens,
   endUserIdentity,
+  noteMailed,
+  proveWithToken,
+  refuseUnproved,
+  sendProofLink,
   setPasswordWithToken,
   signUpAllowed,
 } from "../kernel/endusers.js";
@@ -64,6 +68,18 @@ const EndUser = Type.Object({
       "Whether an identity provider has signed the person in. Such a person may have no password, and is not waiting for an invitation.",
   }),
   disabled: Type.Boolean(),
+  emailProvedAt: Type.Optional(
+    Type.Union([Time, Type.Null()], {
+      description:
+        "When the address was proved: a link mailed to it was used, or an identity provider vouched for it. Null while unproved.",
+    }),
+  ),
+  awaitingProof: Type.Optional(
+    Type.Boolean({
+      description:
+        "Signed up where mail is sent, and has not used the mailed link yet: cannot sign in until it does.",
+    }),
+  ),
   lastSignedInAt: NullableTime,
   createdAt: Time,
 });
@@ -76,6 +92,8 @@ const toEndUser = (row: {
   groups?: string[] | null;
   provider_linked?: boolean | null;
   disabled_at: Date | null;
+  email_proved_at?: Date | null;
+  awaiting_proof?: boolean;
   last_signed_in_at: Date | null;
   created_at: Date;
 }) => ({
@@ -87,6 +105,8 @@ const toEndUser = (row: {
   groups: row.groups ?? [],
   signsInWithProvider: row.provider_linked ?? false,
   disabled: row.disabled_at !== null,
+  ...(row.email_proved_at !== undefined ? { emailProvedAt: isoOrNull(row.email_proved_at) } : {}),
+  ...(row.awaiting_proof !== undefined ? { awaitingProof: row.awaiting_proof } : {}),
   lastSignedInAt: isoOrNull(row.last_signed_in_at),
   createdAt: iso(row.created_at),
 });
@@ -122,7 +142,13 @@ const Session = Type.Object({
     attributes: Type.Optional(
       Type.Record(Type.String(), Type.String(), {
         description:
-          "An end user's attributes, which tables' rules can match. Empty for anyone else.",
+          "An end user's attributes, which tables' rules can match. Empty for anyone else. `email` is built in: it holds the address once it is proved, and is missing before.",
+      }),
+    ),
+    emailProved: Type.Optional(
+      Type.Boolean({
+        description:
+          "Whether an end user's address is proved: a link mailed to it was used, or an identity provider vouched for it. Missing for anyone who is not an end user.",
       }),
     ),
   }),
@@ -171,6 +197,8 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               ? `An account has been made for you at ${tenant.name}.\n\nOpen this link to choose your password:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}.\n`
               : `Open this link to choose a new password for your account at ${tenant.name}:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}. If you did not ask for it, you can ignore this message.\n`,
         }));
+      // A link that went to the address proves it when used (#31).
+      if (emailed) await noteMailed(db, made.token);
       return { url, expiresAt: iso(made.expiresAt), emailed };
     }
 
@@ -401,6 +429,12 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           throw badRequest("An attribute's name is lowercase letters, digits and underscores.", [
             { path: `/body/attributes/${badName}`, message: "is not a usable name" },
           ]);
+        }
+        if (body.attributes && "email" in body.attributes) {
+          throw badRequest(
+            "`email` is built in: it holds the person's address once it is proved, and cannot be set.",
+            [{ path: "/body/attributes/email", message: "is built in" }],
+          );
         }
         const row = await ctx.mutate(async (trx, audit) => {
           const updated = await trx
@@ -966,6 +1000,22 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await requireEndUserPasswordAllowed(db, params.t, body.email, actorOf(request, ANONYMOUS));
         const user = await checkEndUserPassword(kernel, params.t, body.email, body.password);
         if (!user) throw unauthenticated("The email or the password is not right.");
+        if (user.awaiting_proof) {
+          // The right password, and the link not used: a new one goes, in case the first was lost.
+          const tenant = await tenantOf(params.t);
+          const place = await kernel.hosts.place(request);
+          await sendProofLink(
+            kernel,
+            tenant,
+            user,
+            portalUrl(
+              kernel,
+              tenant.slug,
+              place.kind === "domain" ? place.domain.hostname : undefined,
+            ),
+          );
+          refuseUnproved(user);
+        }
         await signIn(request, reply, params.t, user.id);
         return {
           principal: { type: "end_user", id: user.id, name: user.name, email: user.email },
@@ -1018,11 +1068,21 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.public, rateLimit: SIGN_UP_LIMIT },
         schema: {
           summary: "Make an end-user account for yourself",
-          description: "Only when the tenant allows it. Signs the new account in.",
+          description:
+            "Only when the tenant allows it. Where the instance sends mail, a link goes to the address and the answer is 202: the account signs in once the link is used. Where it does not, the new account is signed in at once and its address is unproved.",
           tags: ["end users"],
           params: TenantParams,
           body: Type.Object({ email: Email, name: Type.Optional(Name), password: Password }),
-          response: { 201: Session },
+          response: {
+            201: Session,
+            202: Type.Object({
+              awaitingProof: Type.Literal(true),
+              email: Type.String({ description: "Where the link was sent." }),
+              sent: Type.Boolean({
+                description: "False when sending failed: signing in sends the link again.",
+              }),
+            }),
+          },
         },
       },
       async (request, reply) => {
@@ -1035,6 +1095,8 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           userAgent: request.headers["user-agent"],
           requestId: request.id,
         };
+        // Where mail is sent, the address is proved before anyone signs in as it (#31).
+        const proving = kernel.mail.configured;
         const user = await db.transaction().execute((trx) =>
           createEndUser(
             kernel,
@@ -1044,16 +1106,71 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               tenantId: params.t,
               email: body.email,
               password: body.password,
+              awaitingProof: proving,
               ...(body.name !== undefined ? { name: body.name } : {}),
             },
             "signed_up",
           ),
         );
+        if (proving) {
+          const tenant = await tenantOf(params.t);
+          const place = await kernel.hosts.place(request);
+          const sent = await sendProofLink(
+            kernel,
+            tenant,
+            user,
+            portalUrl(
+              kernel,
+              tenant.slug,
+              place.kind === "domain" ? place.domain.hostname : undefined,
+            ),
+          );
+          return reply.code(202).send({ awaitingProof: true as const, email: user.email, sent });
+        }
         await signIn(request, reply, params.t, user.id);
         return reply.code(201).send({
           principal: { type: "end_user", id: user.id, name: user.name, email: user.email },
           signUp: true,
         });
+      },
+    );
+
+    app.post(
+      "/tenants/:t/end-user-auth/proofs",
+      {
+        config: {
+          access: access.publicWith("Needs the token of the link sign-up mailed, in the body."),
+          rateLimit: SIGN_IN_LIMIT,
+        },
+        schema: {
+          summary: "Prove an end user's address with the link sign-up mailed",
+          description: "The token works once. The address is proved, and the account signed in.",
+          tags: ["end users"],
+          params: TenantParams,
+          body: Type.Object({ token: Type.String({ minLength: 20, maxLength: 200 }) }),
+          response: { 200: Session },
+        },
+      },
+      async (request, reply) => {
+        const { params, body } = request;
+        const user = await db.transaction().execute((trx) =>
+          proveWithToken(trx, (input) => writeAudit(trx, actorOf(request, ANONYMOUS), input), {
+            tenantId: params.t,
+            token: body.token,
+          }),
+        );
+        await signIn(request, reply, params.t, user.id);
+        const principal = { type: "end_user", id: user.id };
+        return {
+          principal: {
+            type: "end_user",
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            ...(await endUserIdentity(db, params.t, principal)),
+          },
+          signUp: await signUpAllowed(db, params.t),
+        };
       },
     );
 

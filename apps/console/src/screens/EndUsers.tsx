@@ -20,6 +20,10 @@ interface EndUser {
   hasPassword: boolean;
   /** An identity provider has signed them in: they set no password, and wait for no invitation. */
   signsInWithProvider?: boolean;
+  /** When the address was proved: a mailed link was used, or an identity provider vouched for it. */
+  emailProvedAt?: string | null;
+  /** Signed up where the instance sends mail, and has not used the mailed link: cannot sign in yet. */
+  awaitingProof?: boolean;
   attributes: Record<string, string>;
   groups: string[];
   disabled: boolean;
@@ -102,6 +106,7 @@ const failed = (error: unknown) => {
 
 function Status({ user }: { user: EndUser }) {
   if (user.disabled) return <StatePill state="disabled" />;
+  if (user.awaitingProof) return <StatePill state="awaiting_proof" />;
   // Invited until they have used the invitation, or a provider has signed them in.
   if (!user.hasPassword && !user.signsInWithProvider && !user.lastSignedInAt)
     return <StatePill state="invited" />;
@@ -342,6 +347,12 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
             cell: (row) => (
               <span className="flex min-w-0 flex-col">
                 <Truncate className="font-medium">{row.email}</Truncate>
+                {/* Under the address, not a column of its own: on a phone it is not cut off. */}
+                {row.awaitingProof ? null : (
+                  <span className="text-meta">
+                    <StatePill state={row.emailProvedAt ? "email_proved" : "email_unproved"} />
+                  </span>
+                )}
                 {row.name ? (
                   <span className="text-meta text-ink-muted md:hidden">{row.name}</span>
                 ) : null}
@@ -410,6 +421,19 @@ export function EndUsers({ base, framed }: { base: string; framed?: Framed }) {
                   rows={[
                     { label: "Name", value: chosen.name || "Not given" },
                     { label: "Status", value: <Status user={chosen} /> },
+                    {
+                      label: "Email address",
+                      value: chosen.emailProvedAt ? (
+                        <StatePill
+                          state="email_proved"
+                          detail={<Time value={chosen.emailProvedAt} mode="stamp" />}
+                        />
+                      ) : (
+                        <StatePill
+                          state={chosen.awaitingProof ? "awaiting_proof" : "email_unproved"}
+                        />
+                      ),
+                    },
                     {
                       label: "Last signed in",
                       value: chosen.lastSignedInAt ? (

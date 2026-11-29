@@ -1,6 +1,7 @@
 import { type Kysely, newId, sql } from "@volvel/db";
 import { hasNul, isCalendarDate, isIsoTime, type TablePolicy } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
+import { endUserAttributes } from "../endusers.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { constraintName, workspaceSchema } from "./apply.js";
@@ -155,7 +156,7 @@ export async function scopeFor(
         .execute(),
       kernel.db
         .selectFrom("end_user")
-        .select("attributes")
+        .select(["attributes", "email", "email_proved_at"])
         .where("id", "=", id)
         .where("tenant_id", "=", tenantId)
         .executeTakeFirst(),
@@ -164,7 +165,8 @@ export async function scopeFor(
       principalId: id,
       all,
       groups: groupValues(groups),
-      attributes: user?.attributes ?? {},
+      // With the built-in `email`, which holds the address only once it is proved (#31).
+      attributes: user ? endUserAttributes(user) : {},
     };
   }
   if (principal.type === "member") {

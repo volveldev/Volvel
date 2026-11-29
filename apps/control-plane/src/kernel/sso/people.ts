@@ -2,7 +2,7 @@ import { newId } from "@volvel/db";
 import { SSO_REFUSAL_WORDS, type SsoRefusalReason } from "@volvel/manifest";
 import { isOperator } from "../administer.js";
 import { type Actor, type Audit, type Db, type Trx, writeAudit } from "../audit.js";
-import { createEndUser } from "../endusers.js";
+import { createEndUser, markEndUserProved } from "../endusers.js";
 import { HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kinds.js";
@@ -247,6 +247,15 @@ export async function resolvePerson(
       throw new SsoRefusal("disabled", "This account has been turned off.");
     }
     await setAttributes(trx, provider, principalId, user.attributes, asserted.attributes);
+    // The provider vouched for the address (#31): its domain is proved for this provider, the
+    // provider says it verified it, or the tenant takes a SAML provider's word on emails.
+    const address = email ?? link?.email ?? undefined;
+    const vouched =
+      (address !== undefined &&
+        (await provedDomains(trx, provider.id)).has(domainOfEmail(address) ?? "")) ||
+      asserted.emailVerified === true ||
+      (provider.protocol === "saml" && (provider.config.trustEmail ?? false));
+    if (vouched) await markEndUserProved(trx, principalId);
   }
 
   const groups =

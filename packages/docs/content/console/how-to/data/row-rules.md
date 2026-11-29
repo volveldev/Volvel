@@ -55,6 +55,7 @@ The list of tables says "By 2 rules" for the table. Someone in `northside` sees 
 | **People with a matching attribute** | Anyone whose attribute (the **Attribute**) equals the column's value. | ID, text or whole number. |
 
 - An attribute's name starts with a lowercase letter and holds lowercase letters, digits and underscores, up to 63 characters.
+- `email` is a built-in attribute. It holds an end user's address once it is proved, and is missing before. A rule on it matches only proved addresses. A tenant cannot set an attribute of that name. See [Rule rows by group or attribute](../../../administer/how-to/access/rule-rows-by-group-or-attribute).
 - **May** is **Read** or **Read and change**. A person sees a row when any rule lets them. A person adds, changes or deletes a row only when a rule that says **Read and change** lets them.
 - A table has at most 20 rules.
 - The other two choices under **Who sees rows** are **Everyone with access sees every row**, and **Each person sees their own rows** with **The column that holds each row's owner** (ID or text). A row added with no owner is given to the person who added it. With rules, it is the column of the first rule that says "The person named in a column" and **Read and change**.

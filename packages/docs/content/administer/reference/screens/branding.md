@@ -21,7 +21,7 @@ The screen is under **Tenant**, in the group **Delivery**. F1 opens the help top
 | --- | --- |
 | The portal link | The tenant's portal address, which opens in a new tab. |
 | The mail note | "This instance sends mail, so invitations and password reset links are emailed to them." or "This instance sends no mail, so invitation and password reset links have to be passed on by hand. They are shown under End users when they are made." |
-| **People may create their own account** | Off by default. "When this is off, only people invited under End users have an account." |
+| **People may create their own account** | Off by default. "When this is off, only people invited under End users have an account." With it on, the screen says what follows: where the instance sends mail, "A link is mailed to each person who signs up. They can sign in once they use it, and a table rule on email then matches them."; where it does not, "This instance sends no mail, so people who sign up cannot be proved to own their address. A table rule on email will not match them." |
 
 ## Theme
 

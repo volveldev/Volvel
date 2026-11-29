@@ -121,7 +121,7 @@ Changes are kept by the save bar. :kbd[Ctrl+S] or :kbd[⌘S] saves, and leaving 
 | **Also read the user-info address** | OIDC | For a provider that leaves groups or email out of the ID token. |
 | **Subject**, **Email**, **Name**, **Groups** | Both | The claim or attribute to read. Leave a field empty to use the usual name. |
 | **Attributes** | End users | One a line, `attribute = claim`. |
-| **Take the provider's word on emails** | End users | Lets a first sign-in take over an existing account with the same email, in a domain that has not been proved here. |
+| **Take the provider's word on emails** | End users | Lets a first sign-in take over an existing account with the same email, in a domain that has not been proved here. For a SAML provider it also counts the address as proved, and so does a SCIM push from it. |
 | **Create people the first time they sign in** | Both | Off: only people who already exist can sign in. |
 | **Role given to a new member** | Members of a tenant | Leave empty to give nothing. |
 

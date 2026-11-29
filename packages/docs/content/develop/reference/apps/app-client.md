@@ -12,7 +12,7 @@ subjects: [apps, app-client]
 | --- | --- |
 | `appContext()` | The context the instance put in the page: `{ api, tenant, workspace, app, base, portal, principal, token }`. `api` is `/api/v1`. `tenant` has `id`, `slug`, `name` and `logo`. `app` has `path`, `title` and, for an app made in the console, `interface` and `pages`. `base` is the path the app is served under, ending in a slash: give it to your router. `portal` is where the tenant's sign-in pages are, as a path. `principal` is who the page was served to. `token` is `{ token, expiresAt }`, the app token the page calls with, or `null` when nobody is signed in. Throws when there is no context. |
 | `setAppContext(context)` | Replaces the context, or clears it with `undefined`. For tests. |
-| Types `AppContext`, `AppToken`, `Principal` | An `AppToken` has `token`, a string that begins `vxa_`, and `expiresAt`, a time. The token lasts 10 minutes. The client renews it before it ends, with `GET /api/v1/app-token`, and calls once more with a fresh one when an answer is 401. A `Principal` has `type` (`member`, `end_user`, `service_account` or `anonymous`), `id`, `name`, `email`, and, when known, `groups`, `groupKeys` and `attributes`. The page fills `groups` for a member too, and `attributes` for an end user. |
+| Types `AppContext`, `AppToken`, `Principal` | An `AppToken` has `token`, a string that begins `vxa_`, and `expiresAt`, a time. The token lasts 10 minutes. The client renews it before it ends, with `GET /api/v1/app-token`, and calls once more with a fresh one when an answer is 401. A `Principal` has `type` (`member`, `end_user`, `service_account` or `anonymous`), `id`, `name`, `email`, and, when known, `groups`, `groupKeys`, `attributes` and `emailProved`. The page fills `groups` for a member too, and `attributes` and `emailProved` for an end user. `emailProved` is true when the end user's address is proved. `attributes.email` holds the address once it is proved, and is missing before; `email` on the principal is the address as given, proved or not. |
 
 ## Calling the API
 
@@ -83,8 +83,8 @@ A page of an app written as code has no `localStorage`, `sessionStorage` or cook
 
 | Export | What it does |
 | --- | --- |
-| `session()` | `{ principal, signUp }` from the instance. An end user's `groups` and `attributes` are filled in. `signUp` says whether people may make their own account. |
-| `useSession()` | `{ principal, signedIn, groups, attributes, refresh }`. It starts from who the page was served to, so the first draw is right, and `refresh` asks the instance again. |
+| `session()` | `{ principal, signUp }` from the instance. An end user's `groups`, `attributes` and `emailProved` are filled in. `signUp` says whether people may make their own account. |
+| `useSession()` | `{ principal, signedIn, groups, attributes, refresh }`. `attributes.email` is there only once the address is proved. The hook starts from who the page was served to, so the first draw is right, and `refresh` asks the instance again. |
 | `signInUrl(returnTo)` | The address of the tenant's sign-in page. A page of an app written as code cannot sign a person in by calling the API, so it sends them here. The page opened there sends the person back to where they are now (or to `returnTo`). |
 | `staffSignInUrl(returnTo)` | The address that signs a member of staff in to this app. |
 | `signOut()` | Ends the sign-in the page's token stands on, and the page then calls as no one. A member's console session is left alone. |

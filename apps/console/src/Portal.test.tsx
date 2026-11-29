@@ -236,6 +236,25 @@ test("inviting an end user shows the link once, and says to pass it on when no m
   await screen.findByText("Invited");
 });
 
+test("an end user's address shows as proved, not proved, or waiting for the link", async () => {
+  const waiting = { ...invited, id: "u3", email: "wes@customer.example", awaitingProof: true };
+  const proved = { ...ada, emailProvedAt: "2026-11-02T10:00:00.000Z", awaitingProof: false };
+  routes[`GET /api/v1${base}/end-users`] = () => [
+    200,
+    { items: [proved, { ...grace, emailProvedAt: null }, waiting], nextCursor: null },
+  ];
+  wide();
+  show(<EndUsers base={base} />);
+  await screen.findByText(ada.email);
+  expect(screen.getAllByText("Proved")).toHaveLength(1);
+  expect(screen.getAllByText("Not proved")).toHaveLength(1);
+  expect(screen.getAllByText("Waiting for the link")).toHaveLength(1);
+  // The inspector says when it was proved.
+  fireEvent.click(screen.getByText(ada.email));
+  expect(await screen.findByText("Email address")).toBeTruthy();
+  expect(screen.getAllByText("Proved")).toHaveLength(2);
+});
+
 /** A wide screen: the inspector stands beside the list instead of over it. */
 const wide = () =>
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -412,6 +431,20 @@ test("branding saves only the tokens that are set, and shows the server's error 
   await waitFor(() =>
     expect(sent("PUT")[2]?.body).toEqual({ signUp: false, theme: { tokens: {}, dark: {} } }),
   );
+});
+
+test("the sign-up setting says whether people who sign up can be proved", async () => {
+  routes[`GET /api/v1${base}/portal`] = () => [200, { ...portal, signUp: true, mail: false }];
+  const view = show(<Branding base={base} />);
+  await screen.findByLabelText("People may create their own account");
+  expect(document.body.textContent).toContain(
+    "This instance sends no mail, so people who sign up cannot be proved to own their address. A table rule on email will not match them.",
+  );
+  view.unmount();
+  routes[`GET /api/v1${base}/portal`] = () => [200, { ...portal, signUp: true, mail: true }];
+  show(<Branding base={base} />);
+  await screen.findByLabelText("People may create their own account");
+  expect(document.body.textContent).toContain("A link is mailed to each person who signs up.");
 });
 
 test("self sign-up is saved with the page, and a logo is checked before it is sent", async () => {

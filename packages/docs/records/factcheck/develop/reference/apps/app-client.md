@@ -36,3 +36,12 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | The context has `token: { token, expiresAt }` (null when nobody is signed in), and `AppToken` is exported. | `packages/app/src/client.ts:29-35`; `packages/app/src/index.ts:7` | writer, read in code, not run, 2026-11-28 | holds |
 | Calls carry the token as `Authorization: Bearer` and renew it; one retry on 401. | `packages/app/src/client.ts:98-154` | writer, read in code, not run, 2026-11-28 | holds |
 | The run stream is read with `fetch`, the token in a header. | `packages/app/src/stream.ts:29,68-74` | writer, read in code, not run, 2026-11-28 | holds |
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| An end user's session and an app's `user` carry `emailProved`; `attributes.email` follows the proof. | `kernel/endusers.ts:504-536` (`endUserIdentity`); `routes/endusers.ts` (`Session`, `emailProved`); `packages/app/src/client.ts` (`Principal.emailProved`) | writer, read in code, not run, 2026-11-28 | holds |
+| The built-in attribute `email` holds the address once proved and is missing before; a tenant's own attribute of that name is replaced; rules read it through the same function. | `kernel/endusers.ts:536-548` (`endUserAttributes`); `kernel/data/rows.ts:156-169` (`scopeFor`); test "a rule on the built-in email matches a proved address, and never one only typed (#31)" (`apps.test.ts` ("a rule on the built-in email matches a proved address…")) | writer, read in code, not run, 2026-11-28 | holds |

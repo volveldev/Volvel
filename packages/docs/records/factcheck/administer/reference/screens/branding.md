@@ -16,3 +16,13 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Server refusal: 'must be a plain color, length or font list' and 'That is not a theme.' | `apps/console/src/screens/Branding.tsx:374` | second agent, run, 2026-11-23 | holds |
 | Needs portal:write; read-only line | `apps/console/src/screens/Branding.tsx:536` | second agent, code, 2026-11-23 | holds |
 | portal verbs | `packages/manifest/src/permissions.ts:153` | second agent, code, 2026-11-23 | holds |
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Branding says what follows sign-up, by whether mail is set up. | `apps/console/src/screens/Branding.tsx` (the paragraph under the switch) | writer, read in code, not run, 2026-11-28 | holds |
+| Where mail is sent, sign-up makes the account with `awaiting_proof`, mails a link and signs nobody in; the API answers 202 with `awaitingProof`, `email`, `sent`. | `routes/endusers.ts:1066-1130` (`proving = kernel.mail.configured`, 202 at `:1128`); `kernel/apps/front.ts:452-480`; `kernel/endusers.ts:276-297` (`sendProofLink`) | writer, read in code, not run, 2026-11-28 | holds |
+| Where the instance sends no mail, sign-up signs the person in at once and the address stays unproved. | `routes/endusers.ts:1096-1141`; test "where the instance sends no mail, sign-up signs the person in, and the address is unproved" (`apps.test.ts` ("where the instance sends no mail, sign-up signs the person in…")) | writer, read in code, not run, 2026-11-28 | holds |

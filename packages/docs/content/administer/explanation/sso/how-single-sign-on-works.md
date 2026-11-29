@@ -44,6 +44,8 @@ End users belong to one tenant, so the tenant may instead choose **Take the prov
 
 A provider's word that an email is *not* verified is always respected.
 
+The same decision gives an end user's address its proof. When a provider signs an end user in, their address is **proved** if its domain is proved for the provider, if the provider says it is verified (OIDC `email_verified: true`), or, for a SAML provider, if the tenant chose **Take the provider's word on emails**. A SCIM push counts on the same terms. A table rule on the built-in `email` attribute then matches them. See [What proves an end user's email address](../../../develop/explanation/apps/app-access).
+
 ## What requiring a provider changes
 
 Turning a provider on adds a way in. **Require it** takes the other way away: the people the provider covers can no longer sign in with a password, and their open sessions end. Who is covered is decided by domain: members with an email in a proved domain; end users in a proved domain, or everyone when there is none. An API key is not a sign-in, and keeps working.

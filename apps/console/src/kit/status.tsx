@@ -115,6 +115,10 @@ const STATES = {
   unchecked: ["Not tested", CircleDashed, "subtle"],
   verified: ["Verified", ShieldCheck, "success"],
   unverified: ["Not verified", ShieldAlert, "attention"],
+  // A person's email address: proved by a mailed link, or by their identity provider.
+  email_proved: ["Proved", ShieldCheck, "success"],
+  email_unproved: ["Not proved", ShieldAlert, "subtle"],
+  awaiting_proof: ["Waiting for the link", Mail, "attention"],
   bound: ["Set up here", CircleCheck, "success"],
   unbound: ["Not set up here", Unlink, "attention"],
   disconnected: ["Not connected", Unlink, "attention"],

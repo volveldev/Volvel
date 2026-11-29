@@ -44,8 +44,13 @@ export interface Principal {
   groups?: string[];
   /** The same groups by key, which stays when a group is renamed. */
   groupKeys?: string[];
-  /** An end user's attributes, the ones tables' rules match. Empty for anyone else. */
+  /**
+   * An end user's attributes, the ones tables' rules match. Empty for anyone else. `email` is
+   * built in: it holds the address once it is proved, and is missing before.
+   */
   attributes?: Record<string, string>;
+  /** Whether an end user's address is proved: a link mailed to it was used, or an identity provider vouched for it. */
+  emailProved?: boolean;
 }
 
 /** A request the API refused, with the server's own code and explanation. */

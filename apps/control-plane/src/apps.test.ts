@@ -844,7 +844,9 @@ describe("end users", () => {
         email: "ed@customer.example",
         groupKeys: [],
         groups: [],
-        attributes: {},
+        // Ed set his password from an invitation that went by mail: the address is proved (#31).
+        attributes: { email: "ed@customer.example" },
+        emailProved: true,
       },
       signUp: false,
     });
@@ -1038,27 +1040,129 @@ describe("end users", () => {
       portalUrl: "http://localhost:8080/portal/acme/",
     });
     expect((await visitor.get("/portal/acme/sign-in")).body).toContain("Create an account");
+    // Mail is sent here, so the address is proved before anyone signs in as it (#31).
+    const before = mail.length;
     const made = await visitor.form("/portal/acme/sign-up", {
       email: "new@customer.example",
       name: "New",
       password: PASSWORD,
     });
-    expect(made.status).toBe(303);
+    expect(made.status).toBe(200);
+    expect(made.body).toContain("Check your email");
+    expect((await visitor.get(`${base}/session`)).body.principal.type).toBe("anonymous");
+    await expect.poll(() => mail.length).toBe(before + 1);
+    expect(mail.at(-1)?.to).toBe("new@customer.example");
+
+    // The right password is not enough yet; a new link goes, in case the first was lost.
+    const early = await visitor.form("/portal/acme/sign-in", {
+      email: "new@customer.example",
+      password: PASSWORD,
+    });
+    expect(early.status).toBe(403);
+    expect(early.body).toContain("not proved yet");
+    await expect.poll(() => mail.length).toBe(before + 2);
+    // A wrong password says nothing about proof. (Through the API: the portal's forms are
+    // limited per address, and the suite's tests all come from one.)
+    const wrong = await browser(t, MAIN).post(`${base}/end-user-auth/sign-in`, {
+      email: "new@customer.example",
+      password: "not-the-password",
+    });
+    expect(wrong.status).toBe(401);
+    expect(JSON.stringify(wrong.body)).not.toContain("proved");
+
+    // The newest link works; opening it uses nothing, so a mail scanner cannot spend it.
+    const link = new URL(/http\S+/.exec(mail.at(-1)?.text ?? "")?.[0] as string);
+    expect(link.pathname).toBe("/portal/acme/prove");
+    const opened = await visitor.get(`${link.pathname}${link.search}`);
+    expect(opened.body).toContain("Finish making your account");
+    expect((await visitor.get(`${link.pathname}${link.search}`)).status).toBe(200);
+    const proved = await visitor.form("/portal/acme/prove", {
+      token: link.searchParams.get("token") as string,
+    });
+    expect(proved.status).toBe(303);
     expect((await visitor.get(`${base}/session`)).body.principal).toMatchObject({
       type: "end_user",
       email: "new@customer.example",
+      emailProved: true,
+      attributes: { email: "new@customer.example" },
     });
+    // Used once.
+    expect((await browser(t, MAIN).get(`${link.pathname}${link.search}`)).status).toBe(410);
+    // The first link was ended by the second.
+    const first = new URL(/http\S+/.exec(mail.at(-2)?.text ?? "")?.[0] as string);
+    expect((await browser(t, MAIN).get(`${first.pathname}${first.search}`)).status).toBe(410);
+
     const again = await browser(t, MAIN).form("/portal/acme/sign-up", {
       email: "new@customer.example",
       password: PASSWORD,
     });
     expect(again.status).toBe(409);
-    const byApi = await browser(t, MAIN).post(`${base}/end-user-auth/sign-up`, {
+
+    // Through the API: 202 and a link, a refused sign-in, then the link signs the person in.
+    const api = browser(t, MAIN);
+    const byApi = await api.post(`${base}/end-user-auth/sign-up`, {
       email: "api@customer.example",
       password: PASSWORD,
     });
-    expect(byApi.status).toBe(201);
+    expect(byApi.status, JSON.stringify(byApi.body)).toBe(202);
+    expect(byApi.body).toEqual({ awaitingProof: true, email: "api@customer.example", sent: true });
+    const refused = await api.post(`${base}/end-user-auth/sign-in`, {
+      email: "api@customer.example",
+      password: PASSWORD,
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("email_unproved");
+    const token = new URL(/http\S+/.exec(mail.at(-1)?.text ?? "")?.[0] as string).searchParams.get(
+      "token",
+    );
+    const byLink = await api.post(`${base}/end-user-auth/proofs`, { token });
+    expect(byLink.status, JSON.stringify(byLink.body)).toBe(200);
+    expect(byLink.body.principal).toMatchObject({
+      email: "api@customer.example",
+      emailProved: true,
+    });
+    expect((await api.post(`${base}/end-user-auth/proofs`, { token })).status).toBe(410);
+    // A link sign-up mailed is not a password link.
+    expect(
+      (await api.post(`${base}/end-user-auth/passwords`, { token, password: PASSWORD })).status,
+    ).toBe(410);
+
+    // Staff see which addresses are proved.
+    const listed = (await alice.get(`/tenants/${tenant}/end-users?search=api@customer`)).body.items;
+    expect(listed[0]).toMatchObject({ awaitingProof: false });
+    expect(listed[0].emailProvedAt).toBeTruthy();
     await alice.put(`/tenants/${tenant}/portal`, { signUp: false });
+  });
+
+  test("where the instance sends no mail, sign-up signs the person in, and the address is unproved", async () => {
+    const base = `/api/v1/tenants/${tenant}`;
+    await alice.put(`/tenants/${tenant}/portal`, { signUp: true });
+    const deliver = t.kernel.mail.deliver;
+    t.kernel.mail.deliver = undefined;
+    try {
+      const visitor = browser(t, MAIN);
+      const made = await visitor.post(`${base}/end-user-auth/sign-up`, {
+        email: "nomail@customer.example",
+        password: PASSWORD,
+      });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const session = (await visitor.get(`${base}/session`)).body.principal;
+      expect(session).toMatchObject({ type: "end_user", emailProved: false });
+      // Nothing a row rule could match on: the typed address is not the person's proved one.
+      expect(session.attributes.email).toBeUndefined();
+    } finally {
+      t.kernel.mail.deliver = deliver;
+      await alice.put(`/tenants/${tenant}/portal`, { signUp: false });
+    }
+  });
+
+  test("a tenant cannot set an attribute called email: it is the proved address", async () => {
+    const someone = (await alice.get(`/tenants/${tenant}/end-users?search=nomail`)).body.items[0];
+    const set = await alice.patch(`/tenants/${tenant}/end-users/${someone.id}`, {
+      attributes: { email: "someone-else@customer.example" },
+    });
+    expect(set.status).toBe(400);
+    expect(set.body.detail).toContain("built in");
   });
 
   test("a forgotten password: a link by mail, saying the same for any email", async () => {
@@ -1609,6 +1713,66 @@ describe("rows ruled by group and by attribute", () => {
     expect((await kay.browser.post(`${rowsOf()}/rows/invoices`, { number: "K-9" })).status).toBe(
       403,
     );
+  });
+
+  test("a rule on the built-in email matches a proved address, and never one only typed (#31)", async () => {
+    const made = await alice.put(`${ws()}/resources/letters`, {
+      kind: "table",
+      schemaVersion: 1,
+      ownership: "ui",
+      body: {
+        columns: { subject: { type: "text", required: true }, owner_email: { type: "text" } },
+        policy: {
+          type: "rules",
+          rules: [
+            { allow: "read", when: { column: "owner_email", equals: { attribute: "email" } } },
+          ],
+        },
+      },
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      workspaceId: prod,
+      resourceId: made.body.id,
+      principalType: "end_users",
+      roleId: roles.portal_user,
+    });
+    const base = `/api/v1/tenants/${tenant}`;
+    // One person whose invitation went by mail, and one whose link staff handed over by hand.
+    const person = async (email: string) => {
+      const created = await alice.post(`/tenants/${tenant}/end-users`, { email });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const visitor = browser(t, MAIN);
+      const set = await visitor.post(`${base}/end-user-auth/passwords`, {
+        token: new URL(created.body.invitation.url).searchParams.get("token"),
+        password: PASSWORD,
+      });
+      expect(set.status, JSON.stringify(set.body)).toBe(200);
+      return { visitor, emailed: created.body.invitation.emailed as boolean };
+    };
+    const mailed = await person("lena@customer.example");
+    expect(mailed.emailed).toBe(true);
+    const deliver = t.kernel.mail.deliver;
+    t.kernel.mail.deliver = undefined;
+    const handed = await person("max@customer.example").finally(() => {
+      t.kernel.mail.deliver = deliver;
+    });
+    expect(handed.emailed).toBe(false);
+
+    await alice.post(`${ws()}/rows/letters`, {
+      rows: [
+        { subject: "For Lena", owner_email: "lena@customer.example" },
+        { subject: "For Max", owner_email: "max@customer.example" },
+      ],
+    });
+    const subjects = async (visitor: ReturnType<typeof browser>) =>
+      ((await visitor.get(`${rowsOf()}/rows/letters`)).body.items as Any[]).map(
+        (row) => row.subject,
+      );
+    expect(await subjects(mailed.visitor)).toEqual(["For Lena"]);
+    // Max signed in with an address nobody proved: the rule matches nothing for him.
+    expect(await subjects(handed.visitor)).toEqual([]);
+    expect((await handed.visitor.get(`${base}/session`)).body.principal.emailProved).toBe(false);
   });
 });
 
@@ -2310,7 +2474,7 @@ describe("guards", () => {
     const apps = /\/(end-users|end-user-groups|end-user-auth|bundle-assets|portal|domains)(\/|$)/;
     // Signing in, signing up and using a link are public routes, which record what they do
     // themselves. The logo is sent as an image, which this client cannot do: its entry is read here.
-    const own = /end-user-auth\/(sign-in|sign-up|password-links|passwords)$|portal\/logo$/;
+    const own = /end-user-auth\/(sign-in|sign-up|password-links|passwords|proofs)$|portal\/logo$/;
     expect(
       t.unexercised(
         (route) =>
