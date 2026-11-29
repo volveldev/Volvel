@@ -8,7 +8,7 @@ import { envDeclarations, PATH_PATTERN, validateJson } from "@volvel/manifest";
 import { procProbe } from "@volvel/worker";
 import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
-import { keepConsoleManaged, namedResources } from "../kernel/authoring.js";
+import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/authoring.js";
 import { forgetHealth } from "../kernel/data/health.js";
 import { badRequest, guestStart, HttpError, notFound } from "../kernel/errors.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
@@ -1147,6 +1147,12 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   description: Type.String(),
                   timeoutSeconds: Type.Integer(),
                   inputSchema: AnyObject,
+                  output: Type.Unsafe<Record<string, unknown>>({
+                    type: "object",
+                    additionalProperties: true,
+                    description:
+                      'A JSON Schema for what the script gives; `{ "type": "object" }` when it declares none. A draft\'s, where there is one.',
+                  }),
                   node: Type.Union([
                     Type.Object(
                       {
@@ -1186,6 +1192,9 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     secrets: Type.Array(Type.String()),
                     variables: Type.Array(Type.String()),
                     tables: Type.Array(Type.String()),
+                    events: Type.Array(Type.String(), { description: "Events it may publish." }),
+                    connectionGroups: Type.Array(Type.String()),
+                    sources: Type.Array(Type.String()),
                   }),
                 }),
               ),
@@ -1252,6 +1261,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               description: body.description ?? "",
               timeoutSeconds: body.timeoutSeconds ?? 60,
               inputSchema: (body.input ?? { type: "object" }) as Record<string, unknown>,
+              output: (body.output ?? { type: "object" }) as Record<string, unknown>,
               node: (body as { node?: { label: string } }).node ?? null,
               lastRun: last
                 ? {
@@ -1272,10 +1282,164 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 secrets: body.uses?.secrets ?? [],
                 variables: body.uses?.variables ?? [],
                 tables: body.uses?.tables ?? [],
+                events: body.uses?.events ?? [],
+                connectionGroups: body.uses?.connectionGroups ?? [],
+                sources: body.uses?.sources ?? [],
               },
             };
           }),
         };
+      },
+    );
+
+    const Schema = Type.Unsafe<Record<string, unknown>>({
+      type: "object",
+      additionalProperties: true,
+      description: "A JSON Schema.",
+    });
+    const InState = {
+      draft: Type.Boolean({ description: "A change waits to be deployed." }),
+      deployed: Type.Boolean({ description: "A version of it runs here." }),
+    };
+    const NodeLook = Type.Object({
+      label: Type.String(),
+      icon: Type.Optional(Type.String()),
+      category: Type.Optional(Type.String()),
+      takes: Type.Optional(Type.Array(Type.String())),
+    });
+
+    app.get(
+      `${base}/flow-contracts`,
+      {
+        config: {
+          access: access.workspace("script:read"),
+        },
+        schema: {
+          summary: "What the flow editor may choose from: typed, drafts included",
+          description:
+            "One read of the workspace's scripts (with input and output schemas), events (its own " +
+            "and Volvel's, with payload schemas), flows (with their manual start's input and " +
+            "declared output), tables (with columns and a row schema), the core nodes it could add, " +
+            "its connections by name, and the groups and roles an approval may name. Deployed and " +
+            "saved drafts are laid together, as in `scripts`: a script that is only a draft is " +
+            "there with `draft: true`, a draft that deletes one takes it out. Schemas and names only: " +
+            "no run data, and no connection's configuration. Needs `script:read`. Each of the " +
+            "other parts needs its own permission: `event:read`, `flow:read`, `table:read`, " +
+            "`connection:read`, `group:read` (tenant), and `role:read` (tenant) or `binding:read`. A part " +
+            "the caller may not see is empty and named in `withheld`.",
+          tags: ["flows"],
+          params: WorkspaceParams,
+          response: {
+            200: Type.Object({
+              scripts: Type.Array(
+                Type.Object({
+                  path: Type.String(),
+                  description: Type.String(),
+                  input: Schema,
+                  output: Schema,
+                  node: Type.Union([NodeLook, Type.Null()]),
+                  uses: Type.Object({
+                    connections: Type.Array(Type.String()),
+                    connectionGroups: Type.Array(Type.String()),
+                    secrets: Type.Array(Type.String()),
+                    variables: Type.Array(Type.String()),
+                    events: Type.Array(Type.String()),
+                    tables: Type.Array(Type.String()),
+                    sources: Type.Array(Type.String()),
+                  }),
+                  ...InState,
+                }),
+              ),
+              coreNodes: Type.Array(
+                Type.Object({
+                  path: Type.String(),
+                  description: Type.String(),
+                  input: Schema,
+                  output: Schema,
+                  node: NodeLook,
+                }),
+                { description: "Core nodes the workspace has no script for yet." },
+              ),
+              events: Type.Array(
+                Type.Object({
+                  name: Type.String(),
+                  description: Type.String(),
+                  payload: Schema,
+                  source: Type.Union([Type.Literal("workspace"), Type.Literal("platform")]),
+                  ...InState,
+                }),
+              ),
+              flows: Type.Array(
+                Type.Object({
+                  path: Type.String(),
+                  description: Type.String(),
+                  starts: Type.Array(Type.String(), { description: "The types of its starts." }),
+                  input: Type.Union([Schema, Type.Null()], {
+                    description: "The manual start's input schema; null with none.",
+                  }),
+                  output: Type.Union([Schema, Type.Null()], {
+                    description: "The output the flow declares; null when it does not.",
+                  }),
+                  ...InState,
+                }),
+              ),
+              tables: Type.Array(
+                Type.Object({
+                  path: Type.String(),
+                  description: Type.String(),
+                  columns: Type.Array(
+                    Type.Object({
+                      name: Type.String(),
+                      type: Type.String(),
+                      required: Type.Boolean(),
+                      description: Type.String(),
+                      values: Type.Optional(Type.Array(Type.String())),
+                      references: Type.Optional(Type.String()),
+                    }),
+                  ),
+                  row: Schema,
+                  ...InState,
+                }),
+              ),
+              groups: Type.Array(Type.Object({ key: Type.String(), name: Type.String() })),
+              roles: Type.Array(Type.Object({ name: Type.String() })),
+              connections: Type.Array(
+                Type.Object({
+                  path: Type.String(),
+                  connector: Type.String(),
+                  description: Type.String(),
+                  ...InState,
+                }),
+              ),
+              withheld: Type.Array(Type.String(), {
+                description:
+                  "Parts left empty because the caller may not see them: events, flows, tables, connections, groups or roles.",
+              }),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params }) => {
+        const at = { tenantId: params.t, workspaceId: params.w };
+        const tenant = { tenantId: params.t };
+        const [events, flows, tables, connections, groups, roles] = await Promise.all([
+          ctx.allowed("event:read", at),
+          ctx.allowed("flow:read", at),
+          ctx.allowed("table:read", at),
+          ctx.allowed("connection:read", at),
+          ctx.allowed("group:read", tenant),
+          ctx
+            .allowed("role:read", tenant)
+            .then(async (held) => held || (await ctx.allowed("binding:read", at))),
+        ]);
+        return flowContracts(kernel, db, params.w, {
+          events,
+          flows,
+          tables,
+          connections,
+          groups,
+          roles,
+        });
       },
     );
 
