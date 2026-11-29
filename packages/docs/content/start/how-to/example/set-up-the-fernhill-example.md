@@ -13,6 +13,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 - **An instance that runs workers for tenant code.** The script runs scripts in Fernhill's workspaces to seed them. On an instance started with `MANAGED_WORKERS=process` the setting `MANAGED_WORKER_USER=same` makes the workers run as the control plane's user. Without it, where the control plane's process may not switch users, the step **Seeding six weeks of history** does not finish. `same` means everyone who writes code works for you: use it on a machine of your own. See [Managed workers and isolation](../../../self-host/explanation/running/managed-workers-and-isolation). To make an instance, see [Install an instance with Compose](../../../self-host/how-to/running/install-with-compose).
 - **The instance's address**, for example `http://localhost:8080`.
 - **The operator's email and password.** They are the ones the instance made at its first start (`BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`). The script signs in as the operator to make the tenant.
+- **On a Compose install, a way for its containers to reach the stand-ins.** The workers run in the worker host's container, where `127.0.0.1` is the container itself, so they cannot reach stand-ins at `127.0.0.1` on your machine. See "On a Compose install" below. An instance run with `MANAGED_WORKERS=process` on your machine needs nothing.
 - **A free port**, 4020 unless you choose another, on the machine where you run the script, for Fernhill's outside systems (below).
 - An instance that has no tenant with the slug `fernhill`. If it has one, see "Run it again" below.
 
@@ -25,7 +26,7 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
    pnpm stand-ins
    ```
 
-   It prints "Fernhill's outside systems on http://127.0.0.1:4020/". These are stand-ins for the SMS service TextLine, the supplier VetSupply and the payment service PayFern. Leave it running: some of the tutorials send a text and read it there. The script looks for them at `http://127.0.0.1:4020`. If port 4020 is taken, the command stops with `Error: listen EADDRINUSE: address already in use 127.0.0.1:4020`. Choose another with `PORT`, for example `PORT=4021 pnpm stand-ins`, and set `STAND_INS=http://127.0.0.1:4021` in the next step. If the stand-ins of an earlier run already answer on 4020, you can use those.
+   It prints "Fernhill's outside systems on http://127.0.0.1:4020/". These are stand-ins for the SMS service TextLine, the supplier VetSupply and the payment service PayFern. Leave it running: some of the tutorials send a text and read it there. The script looks for them at `http://127.0.0.1:4020` (and the instance calls them there, unless you set `STAND_INS_FOR_INSTANCE`, below). If port 4020 is taken, the command stops with `Error: listen EADDRINUSE: address already in use 127.0.0.1:4020`. Choose another with `PORT`, for example `PORT=4021 pnpm stand-ins`, and set `STAND_INS=http://127.0.0.1:4021` in the next step. If the stand-ins of an earlier run already answer on 4020, you can use those.
 
 2. **Run the script.** In a second terminal, from `examples/fernhill`, run:
 
@@ -42,6 +43,27 @@ By the end the instance holds a tenant called Fernhill Veterinary Group, with it
 
 4. **See an app and the portal.** Open `/portal/fernhill/` on the instance's address. Signed in to the console as Maya, the portal says **Apps** and lists the six apps she may open: **Front desk**, **Fernhill handbook**, **My Fernhill account**, **Clinic operations**, **Clinic performance** and **Fernhill pet portal**. Open **Clinic performance**: it shows money, visits and stock for the three clinics. The front desk and the pet portal are made for end users: sign in at the portal as Jess Morgan or George Lewis to see them as they do.
 :::
+
+## On a Compose install
+
+On an instance installed with [Compose](../../../self-host/how-to/running/install-with-compose), the workers that run Fernhill's scripts are in the worker host's container. Without the steps below the setup finishes, but every run that calls TextLine or VetSupply fails with `fetch failed`, and the tenant's overview says **Failing**. Make three changes for the trial, and take them away after it:
+
+1. **Start the stand-ins where containers can reach them.** Run `HOST=0.0.0.0 pnpm stand-ins`. They then listen on every network interface of the machine, not only on loopback, so anything that reaches the machine on that port can read the texts and orders they hold and switch the outage on. They hold only demo data. On a machine other people can reach, close the port with a firewall, or use the machine's Docker bridge address in place of `0.0.0.0` (on Linux, `172.17.0.1` unless you changed it).
+2. **Let the worker host's workers reach the machine.** In `deploy/compose/.env`, set `WORKER_EGRESS_ALLOW=host.docker.internal`, and apply it with `docker compose -f deploy/compose/compose.yaml up -d`. The Compose file already gives the worker host the name `host.docker.internal` for the machine, on Linux as on Docker Desktop. Naming it opens **every** port of the machine to the workers of every tenant, so remove the line when you have finished with Fernhill. `EGRESS_ALLOW` is not needed: the calls to TextLine and VetSupply are made by the workers, not by the instance.
+3. **Tell the script two addresses.** The script checks the stand-ins from your machine, and stores the address the workers call. Run step 2 with both, for example with the stand-ins on port 4020:
+
+   ```bash
+   STAND_INS=http://127.0.0.1:4020 \
+   STAND_INS_FOR_INSTANCE=http://host.docker.internal:4020 \
+   VOLVEL_URL=http://localhost:8080 \
+   VOLVEL_ADMIN_EMAIL=admin@example.com \
+   VOLVEL_ADMIN_PASSWORD='the operator password' \
+   node setup/setup.mjs
+   ```
+
+   `STAND_INS_FOR_INSTANCE` is the address stored in the TextLine and VetSupply connections. Without it, it is `STAND_INS`.
+
+On a Compose install that ran it this way, the tenant's overview showed 2 failed runs in 117, the two that the script makes fail on purpose: reminders during an outage of TextLine, and a payment of the wrong amount.
 
 ## The result
 
@@ -82,6 +104,7 @@ To make a copy beside the first, set `FERNHILL_SLUG`, for example `FERNHILL_SLUG
 - **"Signing in as admin@example.com: 401 ... Invalid email or password".** The email or password is not the operator's. Use the ones the instance was started with. If nobody can sign in, see [Recover an operator](../../../self-host/how-to/running/recover-an-operator).
 - **"The stand-ins are not running at http://127.0.0.1:4020. Start them: node stand-ins/server.mjs".** Do step 1, or set `STAND_INS` to the address where they run.
 - **"fetch failed" and `ECONNREFUSED`.** Nothing answers at `VOLVEL_URL`. Start the instance, or correct the address.
+- **The overview says "Failing", and runs of `reminders/send` or `inventory/place-order` fail with `fetch failed`.** The workers cannot reach the stand-ins. On a Compose install, do "On a Compose install" above, then run the script with `--reset`. To see it from the worker host: `docker compose exec -u 10001 worker-host node -e "fetch('http://host.docker.internal:4020/').then(r => console.log(r.status), e => console.log(e.cause?.code))"` prints 200 when they can.
 - **A tenant `"fernhill"` exists.** Run again with `--reset`, as above, or use `FERNHILL_SLUG` for a copy.
 - **The script stops printing at "Seeding six weeks of history" and does not go on.** The instance has no worker that can run Fernhill's code. Its log says "no managed worker for this tenant: its code is written outside the operator". Press :kbd[Ctrl+C], set `MANAGED_WORKER_USER=same` (with `MANAGED_WORKERS=process`) on the instance and restart it, or run a worker host (`MANAGED_WORKERS=host`), then run the script with `--reset`. At its start the instance also logs "managed workers cannot run as their own user".
 - **"Seeding failed: ..." or a message beginning `POST` or `GET` with a number.** The instance refused a call. The number and text are the instance's own: read the control plane's log, fix the cause, and run with `--reset`. A script that stops in the middle leaves a tenant that is not whole: do not use it.

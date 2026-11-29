@@ -21,6 +21,13 @@ const ADMIN = {
   password: process.env.VOLVEL_ADMIN_PASSWORD ?? "change-me-please",
 };
 const STAND_INS = process.env.STAND_INS ?? "http://127.0.0.1:4020";
+// The address the instance and its workers call the stand-ins at, which is stored in the tenant's
+// connections. It is STAND_INS unless they reach the machine by another name: on a Compose install
+// they run in containers, where 127.0.0.1 is the container itself.
+const STAND_INS_FOR_INSTANCE = (process.env.STAND_INS_FOR_INSTANCE ?? STAND_INS).replace(
+  /\/+$/,
+  "",
+);
 const PASSWORD = "fernhill-demo-2026";
 // FERNHILL_SLUG makes a copy of Fernhill beside the first (the browser suite runs on several, one
 // per worker). People are instance-wide accounts: a copy adds the existing Maya, Rowan... to
@@ -318,11 +325,19 @@ step("Connecting TextLine and VetSupply, and storing PayFern's signing secret");
 for (const ws of [prod, dev]) {
   const W = `${T}/workspaces/${ws.id}`;
   await admin.put(`${W}/connection-bindings/sms`, {
-    config: { baseUrl: `${STAND_INS}/textline`, testPath: "/ping", auth: { type: "bearer" } },
+    config: {
+      baseUrl: `${STAND_INS_FOR_INSTANCE}/textline`,
+      testPath: "/ping",
+      auth: { type: "bearer" },
+    },
     credential: "tl_demo_7f3a9c",
   });
   await admin.put(`${W}/connection-bindings/supplier`, {
-    config: { baseUrl: `${STAND_INS}/vetsupply`, testPath: "/ping", auth: { type: "bearer" } },
+    config: {
+      baseUrl: `${STAND_INS_FOR_INSTANCE}/vetsupply`,
+      testPath: "/ping",
+      auth: { type: "bearer" },
+    },
     credential: "vs_demo_51be22",
   });
   await admin.put(`${W}/secrets/PAYFERN_SIGNING_SECRET`, { value: PAYFERN_SECRET });

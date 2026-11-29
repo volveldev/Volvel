@@ -39,6 +39,20 @@ Lines are current at commit `a2c970ae` (branch p33-d3, lane d3). Paths are from 
 | On a phone (390 px) the tenant's menu is behind **Open the menu**; at 1440 it is beside the page. | Playwright, tenant page, both widths | second agent, 2026-11-24 | page lacked it; added |
 | Every claim above (labels, defaults, messages, counts 65 members, 16 ▸ parts, 39.6 s, Done lines, the portal's four apps, Clinic performance tabs Money, Visits, Stock) re-checked against `setup/setup.mjs` and a fresh run; and on the console at 1440 and 390, light and dark, with a reload. | `setup/setup.mjs:15-30,100-118,153-154,237-246,833,841-882`; `supervisor.ts:253,299` | Checked by: second agent, 2026-11-24 | holds as run |
 
+## On a Compose install (issue #120, 2026-11-29)
+
+Run on a throwaway Compose stack (`-p fernhill120`, image `volvel-proof:bb69325d`, `MANAGED_WORKERS=host`), stand-ins started with `HOST=0.0.0.0 PORT=4031`.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `HOST=0.0.0.0` makes the stand-ins listen on every interface; the default is loopback. | `examples/fernhill/stand-ins/server.mjs:11,147`; run (`ss -ltn`, log line "http://0.0.0.0:4031/") | writer, run 2026-11-29 | holds as run |
+| `STAND_INS_FOR_INSTANCE` is the address stored in the TextLine and VetSupply connections, `STAND_INS` when unset; `STAND_INS` is still what the script checks and calls for the outage. | `setup/setup.mjs:23-27,325,329` | writer, run 2026-11-29 | holds as run |
+| The worker host's container resolves `host.docker.internal` (to 172.17.0.1). | `deploy/compose/compose.yaml` `extra_hosts`; run (`getent hosts`) | writer, run 2026-11-29 | holds as run |
+| With `WORKER_EGRESS_ALLOW` unset a worker's user gets `ECONNREFUSED` for `host.docker.internal:4031`; with `host.docker.internal` listed it gets 200; naming it opens other ports of the machine too (a GET on 172.17.0.1:8080 answered 200). | run (`docker exec -u 10001 ... node -e fetch`) | writer, run 2026-11-29 | holds as run |
+| `EGRESS_ALLOW` is not needed: the calls to the stand-ins are made by workers. | `packages/sdk/src/http.ts:203` (plain `fetch` in the worker); run (setup done with `EGRESS_ALLOW` unset) | writer, run 2026-11-29 | holds as run |
+| Overview after setup: 2 failed runs in 117 (`reminders/send` during the outage, `billing/record-payment` wrong amount); health `failedShare` 0.017; `inventory/place-order` 3 succeeded and the stand-ins hold 3 orders. | run (API: `/tenants/:t/health`, `/workspaces/:w/runs`) | writer, run 2026-11-29 | holds as run |
+| The diagnostic command prints 200 from the worker host when they can reach the stand-ins. | run | writer, run 2026-11-29 | holds as run |
+
 ## A newcomer's walk (issue #41, 2026-11-29)
 
 Run: Start here and the four tutorials followed literally on a throwaway Compose stack (image from `main`, project `newcomer41`), every step recorded. Changed here from what it found: Start here gave no way to an instance and no name for the repository; the tutorials index linked one tutorial of four; the table tutorial said **Repository**/**Console** and "Managed in the console" where the console says **Files**/**Code** and "Managed as files" (`apps/console/src/kit/ownership.ts`); Your first script asked for Fernhill though it makes its own tenant; the Fernhill page named four portal apps where Maya, signed in to the console, sees six (run on a Fernhill instance); the Compose page's checks did not say to follow `VOLVEL_BIND`, nor that the bootstrap password is needed by the Fernhill setup.

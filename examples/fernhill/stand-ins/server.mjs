@@ -8,6 +8,8 @@
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.PORT ?? 4020);
+// Loopback only, unless HOST says otherwise: 0.0.0.0 lets the containers of a Compose install reach them.
+const HOST = process.env.HOST ?? "127.0.0.1";
 const TOKENS = {
   textline: process.env.TEXTLINE_TOKEN ?? "tl_demo_7f3a9c",
   vetsupply: process.env.VETSUPPLY_TOKEN ?? "vs_demo_51be22",
@@ -142,6 +144,4 @@ createServer((request, response) => {
     }
     return done(404, { error: "Not found." });
   });
-}).listen(PORT, process.env.HOST ?? "127.0.0.1", () =>
-  console.log(`Fernhill's outside systems on http://127.0.0.1:${PORT}/`),
-);
+}).listen(PORT, HOST, () => console.log(`Fernhill's outside systems on http://${HOST}:${PORT}/`));

@@ -40,3 +40,11 @@
 - What's new: served at /docs/start/reference/whats-new shows Unreleased, 0.5.0, 0.4.0 and "3 older entries". The feed is at /docs/changelog.xml, not beside the page (404 at .../reference/changelog.xml): page corrected.
 - Not run: 768 px, keyboard-only.
 
+
+## Compose install (issue #120, 2026-11-29)
+
+- Stack: `docker compose -p fernhill120`, image `volvel-proof:bb69325d`, `VOLVEL_BIND=127.0.0.1:8096`, `PUBLIC_URL=http://localhost:8096`, `WORKER_EGRESS_ALLOW=host.docker.internal`, `EGRESS_ALLOW` unset, default `MANAGED_WORKERS=host`. Stand-ins: `HOST=0.0.0.0 PORT=4031`.
+- Setup with `STAND_INS=http://127.0.0.1:4031 STAND_INS_FOR_INSTANCE=http://host.docker.internal:4031` ran to "Done" (reminders `{"sent":131,"failed":16}`: the 16 are TextLine's staged outage).
+- Runs in Clinics, 117: 115 succeeded, 2 failed (both staged). `/tenants/:t/health`: status ok, 118 ended in 15 minutes, `failedShare` 0.017. `inventory/place-order` 3 succeeded, `reminders/send` 1 succeeded and 1 failed (outage).
+- Without `WORKER_EGRESS_ALLOW` the worker user got `ECONNREFUSED` for `host.docker.internal:4031`.
+- The stack was removed with `down -v`. The owner's `.platform/demo.json` was backed up and restored byte for byte.
