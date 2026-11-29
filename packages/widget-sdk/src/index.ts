@@ -593,13 +593,13 @@ export interface ApprovalItem {
   mayDecide: boolean;
   /** Who may decide, in words ("the practice-managers group"), or null when anyone holding the permission may. */
   approvers: string | null;
-  /** Set on a decided one. `via` is where: the app, the console, or a link in the mail. */
+  /** Set on a decided one. `via` is where: the app, the console, a link in the mail, or `test` (the starter of a test run). */
   decision?: {
     approved: boolean;
     by: string;
     at: string | null;
     comment: string | null;
-    via: "app" | "console" | "email";
+    via: "app" | "console" | "email" | "test";
   };
 }
 

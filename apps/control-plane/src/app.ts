@@ -53,6 +53,7 @@ import { endUserRoutes } from "./routes/endusers.js";
 import { environmentRoutes } from "./routes/environments.js";
 import { executionRoutes } from "./routes/execution.js";
 import { figuresRoutes } from "./routes/figures.js";
+import { flowSampleRoutes } from "./routes/flow-samples.js";
 import { flowRoutes } from "./routes/flows.js";
 import { gitRoutes } from "./routes/git.js";
 import { healthRoutes } from "./routes/health.js";
@@ -342,6 +343,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(mcpRoutes(kernel));
       await api.register(instanceMcpRoutes(kernel));
       await api.register(flowRoutes(kernel));
+      await api.register(flowSampleRoutes(kernel));
       await api.register(dataRoutes(kernel));
       await api.register(iconRoutes(kernel));
       await api.register(queryRoutes(kernel));

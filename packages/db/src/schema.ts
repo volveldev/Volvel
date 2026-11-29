@@ -782,6 +782,9 @@ export interface StepRunTable {
   output_name: string | null;
   output: NullableJson;
   output_ref: string | null;
+  /** What the step was given, as its expressions came to. Null for a kind that keeps it on its run, and for a step from before this was kept. */
+  input: NullableJson;
+  input_ref: string | null;
   error: ErrorColumn;
   handled: Generated<boolean>;
   run_id: string | null;
@@ -791,11 +794,28 @@ export interface StepRunTable {
   /** The ID of the principal that decided: a member, a service account. */
   decided_by: string | null;
   decided_by_type: string | null;
-  /** Where: console, api, mcp, app or email. */
+  /** Where: console, api, mcp, app, email or test (the starter of a test run, as themselves). */
   decided_via: string | null;
   decision_comment: string | null;
   started_at: Generated<Date>;
   finished_at: Date | null;
+}
+
+/** An input a person kept as a named sample of a flow's start (masked, at most 256 KB). */
+export interface FlowSampleTable {
+  id: Generated<string>;
+  tenant_id: string;
+  workspace_id: string;
+  /** The flow's resource key and the start's key (or step name): both survive a rename. */
+  flow_key: string;
+  start_key: string;
+  name: string;
+  input: Json<unknown>;
+  /** The run it was saved from. No foreign key: deleting the run leaves the sample. */
+  flow_run_id: string | null;
+  created_by_type: string | null;
+  created_by_id: string | null;
+  created_at: Generated<Date>;
 }
 
 export interface FlowLayoutTable {
@@ -1436,6 +1456,7 @@ export interface PlatformSchema {
   flow_run: FlowRunTable;
   step_run: StepRunTable;
   flow_layout: FlowLayoutTable;
+  flow_sample: FlowSampleTable;
   data_table: DataTableTable;
   data_column: DataColumnTable;
   data_source_binding: DataSourceBindingTable;

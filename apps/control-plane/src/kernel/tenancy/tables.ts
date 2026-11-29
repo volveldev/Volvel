@@ -228,6 +228,13 @@ export const OWNED_TABLES: OwnedTable[] = [
     export: "always",
   },
   {
+    table: "flow_sample",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
+    export: "always",
+  },
+  {
     table: "file",
     ofTenant: own,
     ofWorkspace: inWorkspace,
@@ -265,7 +272,7 @@ export const OWNED_TABLES: OwnedTable[] = [
     ofWorkspace: (id) => sql`t.flow_run_id in (select id from flow_run where workspace_id = ${id})`,
     key: ["flow_run_id", "node_id", "item_key"],
     export: "history",
-    stored: ["output_ref"],
+    stored: ["input_ref", "output_ref"],
   },
   {
     table: "run_log",

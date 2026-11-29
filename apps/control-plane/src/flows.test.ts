@@ -308,6 +308,36 @@ function bundle(
       ],
     ),
     flow(
+      "answering",
+      {
+        start: manual,
+        answer: {
+          type: "respond",
+          status: 201,
+          body: "{'ok': trigger.who}",
+          headers: { "X-Who": "trigger.who" },
+        },
+      },
+      [["start", "answer"]],
+    ),
+    flow(
+      "brittle",
+      { start: manual, work: set({ first: "trigger.n * 2.0", second: "trigger.nothing.deeper" }) },
+      [["start", "work"]],
+    ),
+    flow(
+      "echoes",
+      {
+        start: manual,
+        show: run("leaky", "{'say': trigger.say}"),
+        copy: set({ again: "steps.show.output.echo" }),
+      },
+      [
+        ["start", "show"],
+        ["show", "copy"],
+      ],
+    ),
+    flow(
       "leaks",
       {
         start: manual,
@@ -786,6 +816,82 @@ describe("running a flow", () => {
     expect((await alice.get(`${ws()}/flow-runs?flow=linear`)).body.items[0].id).toBe(id);
     const audit = await alice.get(`/tenants/${tenant}/audit?action=flow_run.started`);
     expect(audit.body.items[0]).toMatchObject({ targetId: id, details: { flow: "linear" } });
+  });
+
+  test("every kind of step keeps what it was given, worked out before it acted", async () => {
+    const branched = await finished(await start("branching", { total: 500 }));
+    // The branch lists each case it evaluated, up to the one that matched.
+    expect(step(branched, "size").input).toEqual({ cases: [{ name: "large", when: true }] });
+    expect(step(branched, "large_path").input).toEqual({ kind: "large" });
+    expect(step(branched, "together").input).toEqual({ arrived: ["large_path"] });
+    expect(step(branched, "done").input).toEqual({ kind: "large" });
+
+    const answered = await finished(await start("answering", { who: "ada" }));
+    expect(step(answered, "answer").input).toEqual({
+      status: 201,
+      headers: { "x-who": "ada" },
+      body: { ok: "ada" },
+    });
+
+    const stopped = await finished(await start("stopping", { reason: "enough" }));
+    expect(step(stopped, "stop")).toMatchObject({
+      status: "failed",
+      input: { message: "Stopped: enough" },
+    });
+
+    const paused = await start("waiting");
+    const sleeping = await until(
+      () => read(paused),
+      (r) => step(r, "pause")?.status === "waiting",
+    );
+    expect(step(sleeping, "pause").input).toEqual({ seconds: 3600 });
+    await alice.post(`${ws()}/flow-runs/${paused}/cancel`, {});
+
+    // A code step's input is still its run's, and is not copied onto the step.
+    const linear = await finished(await start("linear", { n: 3 }));
+    expect(step(linear, "a").input).toEqual({ n: 3 });
+    const row = await t.db
+      .selectFrom("step_run")
+      .select(["input", "input_ref"])
+      .where("flow_run_id", "=", linear.id)
+      .where("node_id", "=", "a")
+      .executeTakeFirstOrThrow();
+    expect(row).toEqual({ input: null, input_ref: null });
+  });
+
+  test("a step that fails still shows the part of its input that was worked out", async () => {
+    const failed = await finished(await start("brittle", { n: 4 }));
+    expect(step(failed, "work")).toMatchObject({ status: "failed", input: { first: 8 } });
+    expect(step(failed, "work").error.message).toContain('"second"');
+  });
+
+  test("what a run was served is masked in the inputs of the steps that use it", async () => {
+    const id = await start("echoes", { say: LEAK_VALUE });
+    const done = await finished(id);
+    expect(JSON.stringify(done)).not.toContain(LEAK_VALUE);
+    expect(step(done, "copy").input).toEqual({ again: "[redacted]" });
+    // Kept as it was, so the step acts on the real value: only the page masks it.
+    const row = await t.db
+      .selectFrom("step_run")
+      .select("input")
+      .where("flow_run_id", "=", id)
+      .where("node_id", "=", "copy")
+      .executeTakeFirstOrThrow();
+    expect(JSON.stringify(row.input)).toContain(LEAK_VALUE);
+  });
+
+  test("a run made before inputs were kept reports what it reported before, with no error", async () => {
+    const id = await start("branching", { total: 5 });
+    await finished(id);
+    await t.db
+      .updateTable("step_run")
+      .set({ input: null, input_ref: null })
+      .where("flow_run_id", "=", id)
+      .execute();
+    const old = await read(id);
+    expect(step(old, "size").input).toBeNull();
+    expect(step(old, "small_path").input).toBeNull();
+    expect(old.state).toBe("succeeded");
   });
 
   test("a branch follows one case, and a join does not wait for the path not taken", async () => {
@@ -1398,6 +1504,14 @@ describe("waiting", () => {
     expect(
       (await bob.post(`${ws()}/flow-runs/${id}/approvals/gate`, { decision: "approve" })).status,
     ).toBe(403);
+    // Deciding as oneself is for a test run only, and this one ran from the deployed flow.
+    expect(
+      (
+        await bob.post(`${ws()}/flow-runs/${id}/approvals/gate/test-decision`, {
+          decision: "approve",
+        })
+      ).status,
+    ).toBe(409);
 
     expect(
       (
@@ -1425,6 +1539,38 @@ describe("waiting", () => {
       details: { node: "gate", title: "Approve the order", comment: "Known customer" },
     });
     expect((await alice.get(`${ws()}/approvals`)).body.items).toEqual([]);
+  });
+
+  test("the person who started a test run approves its approval as themselves", async () => {
+    const saved = await alice.put(`${ws()}/drafts/drafted/ask`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: {
+        nodes: {
+          start: manual,
+          gate: { type: "approval", title: "Try it" },
+          after: set({ ok: "true" }),
+        },
+        edges: [
+          { from: "start", to: "gate" },
+          { from: "gate", to: "after" },
+        ],
+      },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const started = await alice.post(`${ws()}/test-runs`, { flow: "drafted/ask" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const id = started.body.runId as string;
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    const decided = await alice.post(`${ws()}/flow-runs/${id}/approvals/gate/test-decision`, {
+      decision: "approve",
+    });
+    expect(decided.status, JSON.stringify(decided.body)).toBe(204);
+    expect((await finished(id)).state).toBe("succeeded");
+    await alice.delete(`${ws()}/drafts/drafted/ask`);
   });
 
   test("a rejection fails the step, which takes its error path", async () => {
@@ -1569,6 +1715,8 @@ describe("retrying a flow run", () => {
       status: "succeeded",
       output: { approved: true },
       copiedFrom: { flowRunId: id },
+      // What it was asked is copied with it, as its output is.
+      input: { title: "Go ahead?", detail: null },
     });
   });
 

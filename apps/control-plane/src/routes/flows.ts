@@ -3,7 +3,14 @@ import { sql } from "@volvel/db";
 import { type FlowBody, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import type { Target } from "../kernel/authorize.js";
-import { badRequest, conflict, guestStart, HttpError, notFound } from "../kernel/errors.js";
+import {
+  badRequest,
+  conflict,
+  forbiddenBecause,
+  guestStart,
+  HttpError,
+  notFound,
+} from "../kernel/errors.js";
 import { cancelFlowRuns } from "../kernel/execution/bulk-cancel.js";
 import { bundleManifest, payloadSchemas } from "../kernel/execution/bundles.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
@@ -307,10 +314,11 @@ const DecidedApproval = Type.Object({
       Type.Literal("mcp"),
       Type.Literal("app"),
       Type.Literal("email"),
+      Type.Literal("test"),
     ],
     {
       description:
-        "Where it was decided: the console, the API, MCP, an app, or a link in the mail.",
+        "Where it was decided: the console, the API, MCP, an app, a link in the mail, or `test`: the person who started a test run, deciding it as themselves.",
     },
   ),
   waitedSeconds: Type.Union([Type.Number(), Type.Null()]),
@@ -1444,7 +1452,13 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             outputName: step.output_name,
             // What the step was given: a code step's run input, a sub-flow's input, the items
             // of a foreach, the detail an approval showed. Masked as payloads are.
-            input: stepInput(step, (script) => scriptSchemas.get(script)?.input, known),
+            // One that was kept with the step comes first; a step from before they were kept
+            // reports what it did.
+            input: step.input_ref
+              ? { stored: step.input_ref }
+              : step.input !== null && step.input !== undefined
+                ? redact(step.input, undefined, known)
+                : stepInput(step, (script) => scriptSchemas.get(script)?.input, known),
             // A code step's output is its run's. Something large is named, not sent.
             output: step.run_id
               ? step.run_output_ref
@@ -1678,7 +1692,8 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         | "api"
         | "mcp"
         | "app"
-        | "email",
+        | "email"
+        | "test",
       waitedSeconds: row.finished_at
         ? Math.round((row.finished_at.getTime() - row.started_at.getTime()) / 1000)
         : null,
@@ -1898,6 +1913,84 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               node: params.node,
               title: decided.title,
               comment: body.comment ?? null,
+            },
+          });
+        });
+        kickFlow(kernel, params.id);
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.post(
+      `${base}/flow-runs/:id/approvals/:node/test-decision`,
+      {
+        config: {
+          access: access.custom(
+            "Needs `flow_run:write` at the workspace or at the run's flow itself, and to be the one who started the test run. It does not need `approval:write` or a place among the approvers.",
+          ),
+        },
+        schema: {
+          summary: "Decide an approval of your own test run, as yourself",
+          description:
+            "For the person who started a test run of a draft flow: they wrote the flow and are " +
+            "trying it, so they need not be on the approver list. The step records that it was " +
+            "decided by a test (`via: test`), with their name, and the audit entry says " +
+            "`test: true`. A run of the deployed flow answers 409, and a test run someone else " +
+            "started answers 403: use the ordinary route there.",
+          tags: ["flows"],
+          params: Type.Object({ t: Id, w: Id, id: Id, node: Type.String() }),
+          body: Type.Object({
+            decision: Type.Union([Type.Literal("approve"), Type.Literal("reject")]),
+            comment: Type.Optional(Type.String({ maxLength: 2000 })),
+          }),
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params, body }, reply) => {
+        await authorizeRun(ctx, params, "flow_run:write");
+        const run = await db
+          .selectFrom("flow_run")
+          .select(["trigger_detail", "started_by_type", "started_by_id"])
+          .where("id", "=", params.id)
+          .where("workspace_id", "=", params.w)
+          .executeTakeFirst();
+        if (!run) throw notFound("The flow run");
+        if ((run.trigger_detail as { draft?: boolean } | null)?.draft !== true) {
+          throw conflict(
+            "Only a test run can be decided this way: this one ran from the deployed flow. Decide it as an approver, from the approvals list.",
+          );
+        }
+        if (
+          ctx.principal.id === null ||
+          run.started_by_id !== ctx.principal.id ||
+          run.started_by_type !== ctx.principal.type
+        ) {
+          throw forbiddenBecause(
+            "Only the person who started this test run may decide it as themselves. Decide it as an approver, from the approvals list.",
+          );
+        }
+        await ctx.mutate(async (trx, audit) => {
+          const decided = await decideApproval(trx, {
+            workspaceId: params.w,
+            flowRunId: params.id,
+            node: params.node,
+            approve: body.decision === "approve",
+            comment: body.comment,
+            decidedBy: deciderOf(ctx.principal),
+            via: "test",
+          });
+          await audit({
+            action: body.decision === "approve" ? "approval.approved" : "approval.rejected",
+            targetType: "flow_run",
+            targetId: params.id,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: {
+              flow: decided.flow,
+              node: params.node,
+              title: decided.title,
+              comment: body.comment ?? null,
+              test: true,
             },
           });
         });

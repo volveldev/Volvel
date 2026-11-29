@@ -308,6 +308,14 @@ export async function deleteResource(
     body: existing.body,
     ownership: existing.ownership,
   });
+  // The samples kept for a flow's starts go with it: they are read by its key, which is gone.
+  if (existing.kind === "flow") {
+    await trx
+      .deleteFrom("flow_sample")
+      .where("workspace_id", "=", existing.workspace_id)
+      .where("flow_key", "=", existing.key)
+      .execute();
+  }
   // Roles and bindings projected from this resource go with it.
   await trx.deleteFrom("resource").where("id", "=", existing.id).execute();
   await audit({

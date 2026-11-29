@@ -51,7 +51,7 @@ export interface ApprovalItem {
     by: string;
     at: string | null;
     comment: string | null;
-    via: "app" | "console" | "email";
+    via: "app" | "console" | "email" | "test";
   };
 }
 
@@ -279,7 +279,7 @@ function waitingBatch(
 }
 
 /** Where a decision was made, from what the step and its mailed links say. */
-type Via = "app" | "console" | "email";
+type Via = "app" | "console" | "email" | "test";
 
 /**
  * What an approvals widget shows to whoever is looking: the steps of its flows that wait, those
@@ -413,6 +413,7 @@ async function decidedSteps(
       "step_run.detail",
       "step_run.status",
       "step_run.decision_comment",
+      "step_run.decided_via",
       "step_run.started_at",
       "step_run.finished_at",
       "flow_run.flow_path",
@@ -435,7 +436,13 @@ async function decidedSteps(
     .execute();
   return rows.map((row) => ({
     ...row,
-    via: (row.by_link ? "email" : row.by_app ? "app" : "console") as Via,
+    via: (row.decided_via === "test"
+      ? "test"
+      : row.by_link
+        ? "email"
+        : row.by_app
+          ? "app"
+          : "console") as Via,
   }));
 }
 

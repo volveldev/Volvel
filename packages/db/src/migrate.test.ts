@@ -81,6 +81,26 @@ describe("built-in migrations", () => {
     const again = await database.migrate();
     expect(again.applied).toEqual([]);
   });
+
+  test("step input is optional, so a step from before it was kept reads as it did (#147)", async () => {
+    const database = open();
+    await database.migrate();
+    const columns = await sql<{ column_name: string; is_nullable: string }>`
+      select column_name, is_nullable from information_schema.columns
+      where table_schema = 'public' and table_name = 'step_run' and column_name in ('input', 'input_ref')
+      order by column_name
+    `.execute(database.router.platform());
+    expect(columns.rows).toEqual([
+      { column_name: "input", is_nullable: "YES" },
+      { column_name: "input_ref", is_nullable: "YES" },
+    ]);
+    // A start keeps one sample under a name.
+    const unique = await sql<{ n: string }>`
+      select count(*) as n from pg_indexes
+      where tablename = 'flow_sample' and indexdef like '%UNIQUE%(workspace_id, flow_key, start_key, name)%'
+    `.execute(database.router.platform());
+    expect(Number(unique.rows[0]?.n)).toBe(1);
+  });
 });
 
 describe("runner", () => {
