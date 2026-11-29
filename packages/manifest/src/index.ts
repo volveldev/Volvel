@@ -98,8 +98,11 @@ export {
 export {
   addressedStarts,
   checkFlow,
+  DELAY_MAX_SECONDS,
   EXPRESSION_ROOTS,
+  FLOW_DIRECTIONS,
   type FlowBody,
+  type FlowDirection,
   type FlowEdge,
   type FlowGrants,
   type FlowNode,

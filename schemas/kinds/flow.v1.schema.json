@@ -9,6 +9,13 @@
       "maxLength": 500,
       "description": "What it is for, in plain text."
     },
+    "direction": {
+      "enum": [
+        "vertical",
+        "horizontal"
+      ],
+      "description": "Which way the flow is drawn: `vertical`, top to bottom, or `horizontal`, left to right. It changes nothing about how the flow runs. A flow without it is drawn horizontally."
+    },
     "nodes": {
       "type": "object",
       "description": "The steps of the flow, by name. Each is of one type, and what it may say depends on it.",
@@ -674,7 +681,7 @@
           },
           {
             "type": "object",
-            "description": "Pauses the flow for a number of seconds. No worker is held while it waits.",
+            "description": "Pauses the flow for a number of seconds (`seconds`), or until a moment (`until`, an expression that gives a timestamp; a moment already past does not wait). Up to 30 days. No worker is held while it waits.",
             "properties": {
               "type": {
                 "const": "delay",
@@ -684,12 +691,17 @@
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 2592000,
-                "description": "How long to wait, in seconds."
+                "description": "How long to wait, in seconds. Give this or `until`."
+              },
+              "until": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000,
+                "description": "An expression that gives the moment to wake at, a timestamp. Give this or `seconds`."
               }
             },
             "required": [
-              "type",
-              "seconds"
+              "type"
             ],
             "additionalProperties": false
           },

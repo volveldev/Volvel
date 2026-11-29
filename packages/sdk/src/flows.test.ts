@@ -47,6 +47,31 @@ describe("a flow's options", () => {
   });
 });
 
+describe("a flow's direction and a wait", () => {
+  test("a direction and a wait until a moment are written into the body", () => {
+    const flow = defineFlow({
+      path: "orders/wait",
+      direction: "vertical",
+      nodes: {
+        start: trigger.manual(),
+        short: step.delay(30),
+        late: step.delay({ until: "trigger.when" }),
+      },
+      edges: [
+        ["start", "short"],
+        ["short", "late"],
+      ],
+    });
+    const body = flow.toManifest("flow").body as Record<string, unknown>;
+    expect(body.direction).toBe("vertical");
+    expect(body.nodes).toMatchObject({
+      short: { type: "delay", seconds: 30 },
+      late: { type: "delay", until: "trigger.when" },
+    });
+    expect((body.nodes as Record<string, object>).late).not.toHaveProperty("seconds");
+  });
+});
+
 describe("a flow's choice of flow, tags and layout", () => {
   const flow = defineFlow({
     path: "orders/route",

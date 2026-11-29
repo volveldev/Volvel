@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId, type StepStatus, sql } from "@volvel/db";
 import {
+  DELAY_MAX_SECONDS,
   type FlowBody,
   type FlowEdge,
   type FlowGrants,
@@ -872,14 +873,41 @@ class Advance {
           await record();
           await this.#succeed(step, null);
           break;
-        case "delay":
-          seen = { seconds: node.seconds };
+        case "delay": {
+          if (node.until === undefined) {
+            seen = { seconds: node.seconds };
+            await record();
+            await this.#update(step, {
+              status: "waiting",
+              wake_at: new Date(Date.now() + (node.seconds ?? 0) * 1000),
+            });
+            break;
+          }
+          seen = { until: node.until };
+          const gave = await this.#evaluate("until", node.until);
+          const moment = typeof gave === "string" ? parseMoment(gave) : null;
+          if (!moment) {
+            throw new StepFailure(
+              `The expression for "until" must give a moment, and gave ${describeGiven(gave)}`,
+            );
+          }
+          if (moment.getTime() - Date.now() > DELAY_MAX_SECONDS * 1000) {
+            throw new StepFailure(
+              `The expression for "until" gave ${moment.toISOString()}, which is more than ${DELAY_MAX_SECONDS} seconds (30 days) away, the longest a wait may last`,
+            );
+          }
+          const detail = { until: moment.toISOString() };
+          seen = detail;
           await record();
-          await this.#update(step, {
-            status: "waiting",
-            wake_at: new Date(Date.now() + node.seconds * 1000),
-          });
+          // A moment already past does not wait.
+          if (moment.getTime() <= Date.now()) {
+            await this.#update(step, { detail });
+            await this.#succeed(step, null);
+          } else {
+            await this.#update(step, { status: "waiting", wake_at: moment, detail });
+          }
           break;
+        }
         case "approval": {
           seen = { title: node.title, detail: null };
           const detail = node.detail ? await this.#evaluate("detail", node.detail) : null;
@@ -1278,6 +1306,19 @@ class Advance {
 const MAX_FLOW_DEPTH = 10;
 
 class StepFailure extends Error {}
+
+/** A timestamp as the evaluator gives it: an ISO 8601 string with a date and a time. */
+function parseMoment(text: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) return null;
+  const moment = new Date(text);
+  return Number.isNaN(moment.getTime()) ? null : moment;
+}
+
+/** What an expression gave, in a few words for a failure message. */
+function describeGiven(value: unknown): string {
+  const text = typeof value === "string" ? `"${value}"` : (JSON.stringify(value) ?? String(value));
+  return text.length > 80 ? `${text.slice(0, 77)}...` : text;
+}
 
 /** Cancels a flow run and everything it started, in the caller's transaction. */
 async function cancelFlowTree(kernel: Kernel, trx: Trx, flowRunId: string): Promise<void> {

@@ -679,6 +679,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               path: Type.String(),
               version: Type.Integer(),
               description: Type.String(),
+              direction: Type.Union([Type.Literal("vertical"), Type.Literal("horizontal")]),
               nodes: AnyObject,
               edges: Type.Array(AnyObject),
               layout: Type.Record(Type.String(), Position),
@@ -729,6 +730,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           path,
           version: flow.version,
           description: body.description ?? "",
+          direction: body.direction ?? "horizontal",
           nodes: body.nodes as unknown as Record<string, unknown>,
           edges: body.edges as unknown as Record<string, unknown>[],
           // A flow drawn in the console carries its layout in its body. Others keep it apart.
@@ -1101,6 +1103,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             200: Type.Object({
               path: Type.String(),
               bundleVersion: Type.Integer(),
+              direction: Type.Union([Type.Literal("vertical"), Type.Literal("horizontal")]),
               nodes: AnyObject,
               edges: Type.Array(AnyObject),
               layout: Type.Record(Type.String(), Position),
@@ -1155,6 +1158,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         return {
           path: row.flow_path,
           bundleVersion: row.bundle_version,
+          direction: body.direction ?? "horizontal",
           nodes: body.nodes as unknown as Record<string, unknown>,
           edges: body.edges as unknown as Record<string, unknown>[],
           layout: flowPositions(body.layout, positions),
