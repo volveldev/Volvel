@@ -9,6 +9,7 @@ import { readPayload } from "../kernel/execution/runs.js";
 import { flowKnown } from "../kernel/flows/known.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { resolveResource } from "../kernel/resolve.js";
 import { Id, iso, NoContent, Time, WorkspaceParams } from "./shared.js";
 
 /** The most samples one start keeps: the editor lists them all, to suggest and to preview from. */
@@ -76,14 +77,16 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .where("path", "=", flow)
         .where("deleted", "=", false)
         .executeTakeFirst();
-      const deployed = await db
-        .selectFrom("resource")
-        .select(["id", "key", "body"])
-        .where("workspace_id", "=", params.w)
-        .where("kind", "=", "flow")
-        .$if(draft !== undefined, (query) => query.where("key", "=", draft?.key as string))
-        .$if(draft === undefined, (query) => query.where("path", "=", flow))
-        .executeTakeFirst();
+      // Without a draft, the deployed flow, found as every path is: a former path still answers.
+      const deployed = draft
+        ? await db
+            .selectFrom("resource")
+            .select(["id", "key", "body"])
+            .where("workspace_id", "=", params.w)
+            .where("kind", "=", "flow")
+            .where("key", "=", draft.key)
+            .executeTakeFirst()
+        : (await resolveResource(db, params.w, flow, { kind: "flow" }))?.resource;
       await ctx.authorize(permission, {
         tenantId: params.t,
         workspaceId: params.w,
