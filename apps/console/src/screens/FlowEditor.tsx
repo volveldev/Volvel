@@ -367,6 +367,32 @@ const nodeTypes = { flow: FlowNodeCard };
 /** The whole flow in view, but never smaller than text can be read at: a long flow is panned, not shrunk. */
 // Padding is a share of the canvas (xyflow 13 reads a bare number as pixels): 10% is what 0.25 was.
 export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
+/**
+ * Whether a flow of this size fits a canvas of that size whole, at a zoom text can be read at.
+ * It is the arithmetic of `fitView` with `FIT`'s padding (a share of the canvas on each side).
+ */
+export function fitsWhole(
+  flow: { width: number; height: number },
+  canvas: { width: number; height: number },
+): boolean {
+  if (flow.width <= 0 || flow.height <= 0 || canvas.width <= 0 || canvas.height <= 0) return true;
+  const share = 1 + 2 * 0.1;
+  return (
+    Math.min(canvas.width / (flow.width * share), canvas.height / (flow.height * share)) >=
+    FIT.minZoom
+  );
+}
+/** The step a flow reads from: the one with nothing leading to it that is furthest left, then highest. */
+export function firstStepOf(
+  steps: { id: string; position: { x: number; y: number } }[],
+  edges: { target: string }[],
+): string | undefined {
+  const entered = new Set(edges.map((edge) => edge.target));
+  const starts = steps.filter((step) => !entered.has(step.id));
+  return [...(starts.length > 0 ? starts : steps)].sort(
+    (a, b) => a.position.x - b.position.x || a.position.y - b.position.y,
+  )[0]?.id;
+}
 /** "1 step", "3 steps". */
 const plural = (count: number) => `${count} step${count === 1 ? "" : "s"}`;
 
@@ -864,6 +890,7 @@ export function FlowEditor({
   // Where the canvas was left this session, read once per flow.
   const kept = useMemo(() => viewportOf(path), [path]);
   const [canvas, setCanvas] = useState<ReactFlowInstance<CanvasNode, Edge>>();
+  const canvasBox = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"new" | "draft" | "deployed" | "repository" | "removed">(
     "new",
   );
@@ -1419,9 +1446,37 @@ export function FlowEditor({
         label: "Select every step",
         onSelect: () => setNodes((before) => before.map((node) => ({ ...node, selected: true }))),
       },
-      { label: "Fit the flow in view", onSelect: () => canvas?.fitView(FIT) },
+      { label: "Fit the flow in view", onSelect: () => fitFlow(glide(200)) },
     ];
   };
+  // The whole flow in view. A flow too wide for the canvas at a zoom that can be read (a phone, a
+  // tablet) is not shrunk past reading: it opens at that zoom, centered on its first step.
+  const fitFlow = (duration = 0) => {
+    if (!canvas) return;
+    const box = canvasBox.current?.getBoundingClientRect();
+    const first = firstStepOf(canvas.getNodes(), canvas.getEdges());
+    const bounds = canvas.getNodesBounds(canvas.getNodes());
+    if (box && first && !fitsWhole(bounds, box)) {
+      void canvas.fitView({
+        nodes: [{ id: first }],
+        minZoom: FIT.minZoom,
+        maxZoom: FIT.minZoom,
+        padding: FIT.padding,
+        duration,
+      });
+      return;
+    }
+    void canvas.fitView({ ...FIT, duration });
+  };
+  const fitFlowRef = useRef(fitFlow);
+  fitFlowRef.current = fitFlow;
+  // A flow opens in view, unless its canvas was left somewhere this session.
+  const fittedFor = useRef<{ path: string | undefined } | null>(null);
+  useEffect(() => {
+    if (!canvas || kept || (fittedFor.current && fittedFor.current.path === path)) return;
+    fittedFor.current = { path };
+    fitFlowRef.current();
+  }, [canvas, kept, path]);
   const connect = (connection: Connection) => {
     if (connection.source === connection.target) return;
     history.record("Connect steps");
@@ -1832,7 +1887,7 @@ export function FlowEditor({
               setMenuOn(target?.closest<HTMLElement>(".react-flow__node")?.dataset.id ?? undefined)
             }
           >
-            <div className="min-h-0 flex-1 bg-sunken" data-testid="flow-canvas">
+            <div ref={canvasBox} className="min-h-0 flex-1 bg-sunken" data-testid="flow-canvas">
               <NodeNames.Provider value={names}>
                 <NodeRuns.Provider value={nodeRuns}>
                   <ReactFlow
@@ -1878,7 +1933,8 @@ export function FlowEditor({
                     }}
                     onInit={setCanvas}
                     // Where the canvas was left, this session, or the whole flow in view.
-                    {...(kept ? { defaultViewport: kept } : { fitView: true, fitViewOptions: FIT })}
+                    {...(kept ? { defaultViewport: kept } : {})}
+                    fitViewOptions={FIT}
                     onMoveEnd={(_, viewport) => keepViewport(viewport)}
                     maxZoom={1.5}
                     minZoom={0.2}
@@ -1887,9 +1943,13 @@ export function FlowEditor({
                     // theme, not the system's (xyflow 13 would follow the system's).
                     style={CANVAS_COLORS}
                     forceColorMode="light"
+                    // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
+                    tabIndex={0}
+                    aria-label="The flow"
+                    className="focus-visible:outline-offset-[-2px]"
                   >
                     <Background />
-                    <Controls />
+                    <Controls onFitView={() => fitFlow(glide(200))} />
                     {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
                     {testing ? null : <MiniMap pannable zoomable className="max-sm:hidden" />}
                   </ReactFlow>

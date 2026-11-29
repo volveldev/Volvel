@@ -3,6 +3,8 @@ import { expect, test } from "vitest";
 import {
   carryName,
   FIT,
+  firstStepOf,
+  fitsWhole,
   followCases,
   insertAfter,
   keepsAddress,
@@ -265,6 +267,27 @@ test("FLW-23: a step named from a script path, a long text and too many cases ar
 
 test("NARROW-5: fitting the flow never shrinks it below a size its text can be read at", () => {
   expect(FIT.minZoom).toBeGreaterThanOrEqual(0.7);
+});
+
+test("POLISH-005: a flow too wide to read whole at 0.7 is not fitted whole; one that fits is", () => {
+  // Fernhill's billing/chase-unpaid, about 980 by 150 flow units.
+  const flow = { width: 980, height: 150 };
+  expect(fitsWhole(flow, { width: 963, height: 600 })).toBe(true); // 1440 px: unchanged
+  expect(fitsWhole(flow, { width: 704, height: 600 })).toBe(false); // 768 px
+  expect(fitsWhole(flow, { width: 390, height: 450 })).toBe(false); // 390 px
+  // A canvas not measured (no layout) is not a reason to move the view.
+  expect(fitsWhole(flow, { width: 0, height: 0 })).toBe(true);
+});
+
+test("POLISH-005: a wide flow opens on its first step: nothing leads to it, furthest left, then highest", () => {
+  const at = (id: string, x: number, y: number) => ({ id, position: { x, y } });
+  const steps = [at("find", 300, 0), at("weekly", 0, 80), at("by_hand", 0, 0), at("chase", 600, 0)];
+  const edges = [{ target: "find" }, { target: "chase" }];
+  expect(firstStepOf(steps, edges)).toBe("by_hand");
+  expect(firstStepOf([at("a", 0, 0), at("b", 100, 0)], [{ target: "a" }, { target: "b" }])).toBe(
+    "a",
+  );
+  expect(firstStepOf([], [])).toBeUndefined();
 });
 
 test("an event start's filter that reads trigger is a problem, since only event is there (FLW-filter)", () => {
