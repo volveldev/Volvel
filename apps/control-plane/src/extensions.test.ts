@@ -743,12 +743,20 @@ export const onLetter = { execute: async (input) => ({ read: input.letter }) };
       );
       try {
         const source = await tick("mixed");
-        const stored = await t.db
-          .selectFrom("run")
-          .select("alert")
-          .where("id", "=", source.id)
-          .executeTakeFirstOrThrow();
-        expect(stored.alert).toMatchObject({ alertedAt: expect.any(String) });
+        // The alert is sent after the refusal is recorded, which is what the tick waits for (#112).
+        await expect
+          .poll(
+            async () =>
+              (
+                await t.db
+                  .selectFrom("run")
+                  .select("alert")
+                  .where("id", "=", source.id)
+                  .executeTakeFirstOrThrow()
+              ).alert,
+            { timeout: 5000 },
+          )
+          .toMatchObject({ alertedAt: expect.any(String) });
         const said = (await refusal()) as Any;
         expect(said.reason).toBe("input");
         // Where the refused item is kept.
