@@ -32,3 +32,9 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The worker host stops when its firewall rules cannot be loaded. | `deploy/image/volvel-worker-host:170-173` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+## Fernhill on Compose (issue #120, 2026-11-29)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The worker host knows the machine as `host.docker.internal` and reaches it only when `WORKER_EGRESS_ALLOW` names it. | `deploy/compose/compose.yaml` `extra_hosts`; run on a throwaway stack: `getent hosts` gave 172.17.0.1; a worker user got `ECONNREFUSED` without the setting and 200 with it | writer, run 2026-11-29 | holds as run |
