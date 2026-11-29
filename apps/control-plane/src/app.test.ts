@@ -259,6 +259,7 @@ const LISTS_NOT_YET_SAID: string[] = [
   "GET /api/v1/me/recent",
   "GET /api/v1/kinds",
   "GET /api/v1/core-nodes",
+  "GET /api/v1/platform-events",
   "GET /api/v1/permissions",
   "GET /api/v1/tenants/{t}/me/groups",
   "GET /api/v1/tenants/{t}/principals",

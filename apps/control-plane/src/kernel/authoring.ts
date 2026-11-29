@@ -5,12 +5,19 @@ import {
   type Bundle,
   type BundleManifest,
   CORE_PREFIX,
+  type EnumValue,
   entryFor,
+  enumValues,
+  type FlowBody,
   keyOf,
   movedFile,
+  PLATFORM_EVENTS,
   schemaProblem,
+  type TableColumn,
+  tableRowSchema,
   validateJson,
 } from "@volvel/manifest";
+import { CORE_NODES } from "@volvel/nodes";
 import { CORE_RANGE, SDK_VERSION } from "@volvel/sdk";
 import { type Audit, type Db, mutate, type Principal, type Trx } from "./audit.js";
 import {
@@ -22,9 +29,11 @@ import {
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { loadUpgradedBundle, storeBundle } from "./execution/bundles.js";
 import { deployBundle } from "./execution/deploy.js";
+import type { ScriptBody } from "./execution/runs.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
+import { INSTANCE_ROLES } from "./kinds.js";
 
 /**
  * Resources written in the console.
@@ -152,10 +161,49 @@ export async function namedResources(
   db: Db | Trx,
   workspaceId: string,
 ): Promise<{ kind: string; path: string; body: Record<string, unknown> }[]> {
+  return (await stateOfResources(kernel, db, workspaceId)).map(({ kind, path, body }) => ({
+    kind,
+    path,
+    body,
+  }));
+}
+
+/**
+ * `namedResources`, each with where it stands: `deployed` when the bundle the workspace runs
+ * holds it, `draft` when a saved draft is laid over it or makes it. The draft's body wins.
+ */
+export async function stateOfResources(
+  kernel: Kernel,
+  db: Db | Trx,
+  workspaceId: string,
+): Promise<
+  {
+    kind: string;
+    path: string;
+    body: Record<string, unknown>;
+    draft: boolean;
+    deployed: boolean;
+  }[]
+> {
   const active = await activeBundle(kernel, db, workspaceId);
-  const byKey = new Map<string, { kind: string; path: string; body: Record<string, unknown> }>();
+  const byKey = new Map<
+    string,
+    {
+      kind: string;
+      path: string;
+      body: Record<string, unknown>;
+      draft: boolean;
+      deployed: boolean;
+    }
+  >();
   for (const manifest of active?.content.manifests ?? []) {
-    byKey.set(keyOf(manifest), { kind: manifest.kind, path: manifest.path, body: manifest.body });
+    byKey.set(keyOf(manifest), {
+      kind: manifest.kind,
+      path: manifest.path,
+      body: manifest.body,
+      draft: false,
+      deployed: true,
+    });
   }
   const drafts = await db
     .selectFrom("resource_draft")
@@ -169,10 +217,209 @@ export async function namedResources(
         kind: draft.kind,
         path: draft.path,
         body: draft.body as Record<string, unknown>,
+        draft: true,
+        deployed: byKey.get(draft.key)?.deployed ?? false,
       });
     }
   }
   return [...byKey.values()];
+}
+
+/** The parts of the flow contracts a caller may be refused one by one. */
+export const CONTRACT_PARTS = [
+  "events",
+  "flows",
+  "tables",
+  "connections",
+  "groups",
+  "roles",
+] as const;
+export type ContractPart = (typeof CONTRACT_PARTS)[number];
+
+const OBJECT_SCHEMA = { type: "object" } as const;
+const schemaOf = (value: unknown): Record<string, unknown> =>
+  value && typeof value === "object" ? (value as Record<string, unknown>) : { ...OBJECT_SCHEMA };
+
+/**
+ * What the flow editor offers from the workspace, in one read: its scripts with their input and
+ * output, its events, flows and tables, the core nodes it could add, the connections it names, and
+ * the groups and roles an approval may name. Deployed and drafts together, as `namedResources`
+ * lays them, so a script someone is writing can be picked at once. Schemas and names only: no
+ * run data, and for a connection no configuration or credential.
+ *
+ * `allowed` says which parts the caller may see. A part the caller may not see is empty and is
+ * listed in `withheld`, so the editor can say so rather than show an empty workspace.
+ */
+export async function flowContracts(
+  kernel: Kernel,
+  db: Db | Trx,
+  workspaceId: string,
+  allowed: Readonly<Record<ContractPart, boolean>> = {
+    events: true,
+    flows: true,
+    tables: true,
+    connections: true,
+    groups: true,
+    roles: true,
+  },
+) {
+  const resources = await stateOfResources(kernel, db, workspaceId);
+  const byPath = (kind: string) =>
+    resources.filter((one) => one.kind === kind).sort((a, b) => a.path.localeCompare(b.path));
+  const state = (one: { draft: boolean; deployed: boolean }) => ({
+    draft: one.draft,
+    deployed: one.deployed,
+  });
+  const textOf = (body: Record<string, unknown>) =>
+    typeof body.description === "string" ? body.description : "";
+
+  const scripts = byPath("script").map((one) => {
+    const body = one.body as Partial<ScriptBody> & {
+      node?: { label: string; icon?: string; category?: string; takes?: string[] };
+    };
+    const uses = body.uses;
+    return {
+      path: one.path,
+      description: textOf(one.body),
+      input: schemaOf(body.input),
+      output: schemaOf(body.output),
+      node: body.node
+        ? {
+            label: body.node.label,
+            ...(body.node.icon ? { icon: body.node.icon } : {}),
+            ...(body.node.category ? { category: body.node.category } : {}),
+            ...(body.node.takes ? { takes: [...body.node.takes] } : {}),
+          }
+        : null,
+      uses: {
+        connections: uses?.connections ?? [],
+        connectionGroups: uses?.connectionGroups ?? [],
+        secrets: uses?.secrets ?? [],
+        variables: uses?.variables ?? [],
+        events: uses?.events ?? [],
+        tables: uses?.tables ?? [],
+        sources: uses?.sources ?? [],
+      },
+      ...state(one),
+    };
+  });
+  const present = new Set(scripts.map((one) => one.path));
+  const coreNodes = CORE_NODES.filter((one) => !present.has(one.path)).map((one) => ({
+    path: one.path,
+    description: one.description,
+    input: one.input,
+    output: one.output,
+    node: { label: one.label, icon: one.icon, category: "Core", takes: [...one.takes] },
+  }));
+
+  const events = allowed.events
+    ? [
+        ...byPath("event").map((one) => ({
+          name: one.path,
+          description: textOf(one.body),
+          payload: schemaOf((one.body as { payload?: unknown }).payload),
+          source: "workspace" as const,
+          ...state(one),
+        })),
+        ...PLATFORM_EVENTS.map((one) => ({
+          name: one.name,
+          description: one.description,
+          payload: one.schema,
+          source: "platform" as const,
+          draft: false,
+          deployed: true,
+        })),
+      ]
+    : [];
+
+  const flows = allowed.flows
+    ? byPath("flow").map((one) => {
+        const body = one.body as unknown as FlowBody;
+        const triggers = Object.values(body.nodes ?? {}).flatMap((node) =>
+          node.type === "trigger" ? [node.trigger] : [],
+        );
+        const manual = triggers.find((trigger) => trigger.type === "manual");
+        return {
+          path: one.path,
+          description: textOf(one.body),
+          starts: triggers.map((trigger) => trigger.type),
+          input: manual?.type === "manual" ? (manual.input ?? null) : null,
+          output: body.output ?? null,
+          ...state(one),
+        };
+      })
+    : [];
+
+  const tables = allowed.tables
+    ? byPath("table").map((one) => {
+        const columns = ((one.body as { columns?: Record<string, TableColumn> }).columns ??
+          {}) as Record<string, TableColumn>;
+        return {
+          path: one.path,
+          description: textOf(one.body),
+          columns: Object.entries(columns).map(([name, column]) => ({
+            name,
+            type: column.type,
+            required: column.required === true,
+            description: column.description ?? "",
+            ...(column.values
+              ? { values: enumValues(column.values).map((value: EnumValue) => value.value) }
+              : {}),
+            ...(column.references ? { references: column.references } : {}),
+          })),
+          row: tableRowSchema(columns),
+          ...state(one),
+        };
+      })
+    : [];
+
+  const connections = allowed.connections
+    ? byPath("connection").map((one) => ({
+        path: one.path,
+        connector: String((one.body as { connector?: unknown }).connector ?? ""),
+        description: textOf(one.body),
+        ...state(one),
+      }))
+    : [];
+
+  const owner = await db
+    .selectFrom("workspace")
+    .select("tenant_id")
+    .where("id", "=", workspaceId)
+    .executeTakeFirstOrThrow();
+  const groups = allowed.groups
+    ? await db
+        .selectFrom("principal_group")
+        .select(["key", "name"])
+        .where("tenant_id", "=", owner.tenant_id)
+        .orderBy("name")
+        .execute()
+    : [];
+  const roleRows = allowed.roles
+    ? await db
+        .selectFrom("role")
+        .select("name")
+        .where((eb) => eb.or([eb("tenant_id", "=", owner.tenant_id), eb("tenant_id", "is", null)]))
+        .where((eb) =>
+          eb.or([eb("workspace_id", "is", null), eb("workspace_id", "=", workspaceId)]),
+        )
+        .where("name", "not in", [...INSTANCE_ROLES])
+        .orderBy("name")
+        .execute()
+    : [];
+  const roles = [...new Set(roleRows.map((one) => one.name))].map((name) => ({ name }));
+
+  return {
+    scripts,
+    coreNodes,
+    events,
+    flows,
+    tables,
+    groups,
+    roles,
+    connections,
+    withheld: CONTRACT_PARTS.filter((part) => !allowed[part]),
+  };
 }
 
 /** A base for a workspace with no bundle yet: no resources and no code. */
