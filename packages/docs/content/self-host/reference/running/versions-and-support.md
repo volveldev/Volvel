@@ -30,8 +30,8 @@ The first public release is 0.6.0. See [Report a vulnerability](security-reports
 
 ## Reporting a fault or asking a question
 
-- A bug, or something you would like it to do: an issue on [GitHub](https://github.com/volveldev/volvel/issues/new/choose).
-- A question: [Discussions](https://github.com/volveldev/volvel/discussions).
+- A bug, or something you would like it to do: an issue in the `volveldev/volvel` repository on GitHub.
+- A question: the Discussions of the same repository.
 - A suspected vulnerability: privately, as [Report a vulnerability](security-reports) says. It is answered within 3 working days.
 
 Issues and questions are answered as time allows. No answer time is promised for them: only a vulnerability report has one.
