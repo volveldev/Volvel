@@ -3,9 +3,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { type Io, run } from "./cli.js";
-import { endedBecause } from "./tenant-move.js";
+import { endedBecause, sendStream } from "./tenant-move.js";
 
 /**
  * Moving a tenant from the command line: an export is written to disk as it arrives and says why
@@ -310,3 +311,45 @@ describe("tenant import", () => {
     expect(calls).not.toContain("POST /api/v1/instance/tenant-imports/staged/s1/import");
   });
 });
+
+test("a file is sent as the connection takes it, and what was sent is not kept (#34)", async () => {
+  // Node's fetch kept every byte of a streamed body until the request ended: a 3.8 GB import
+  // took 3.8 GB of memory and was killed. sendStream must hold far less than it sends.
+  let got = 0;
+  const sink = createServer((req, res) => {
+    req.on("data", (chunk: Buffer) => {
+      got += chunk.length;
+    });
+    req.on("end", () =>
+      res.writeHead(201, { "content-type": "application/json" }).end('{"id":"s1"}'),
+    );
+  });
+  await new Promise<void>((done) => sink.listen(0, "127.0.0.1", done));
+  const { port } = sink.address() as { port: number };
+  const total = 256 * 1024 * 1024;
+  const chunk = Buffer.alloc(1 << 16);
+  let made = 0;
+  const source = new Readable({
+    read() {
+      // A fresh buffer each time, as a file read gives: kept ones would show in the memory.
+      this.push(made < total ? Buffer.from(chunk) : null);
+      made += chunk.length;
+    },
+  });
+  const before = process.memoryUsage().rss;
+  let peak = before;
+  const watch = setInterval(() => {
+    peak = Math.max(peak, process.memoryUsage().rss);
+  }, 20);
+  const answer = await sendStream(
+    `http://127.0.0.1:${port}/`,
+    { "content-length": String(total), "content-type": "application/x-tar" },
+    source,
+  );
+  clearInterval(watch);
+  await new Promise<void>((done) => sink.close(() => done()));
+  expect(answer.status).toBe(201);
+  expect(await answer.json()).toEqual({ id: "s1" });
+  expect(got).toBe(total);
+  expect(peak - before, "memory grew by").toBeLessThan(total / 2);
+}, 60_000);

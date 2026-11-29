@@ -28,3 +28,7 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Throw it away removes the file | `apps/console/src/screens/Environments.tsx:1512` | writer, run | |
 
 Checked by: second agent, 2026-11-23. Re-run on the instance with my own tenants (see the run log): the delete dialog and its slug gate; export, delete, import with a wrong and a right passphrase, a slug, and a database location. Texts compared with the screen and the code (`Environments.tsx:1578, 1281, 1322-1333`; `routes/portability.ts:24`). fault fixed (fb 5, 6): the import report says the tenant had no workspaces, and the Delete anyway dialog ends the error with a full stop, confirmed in the code (Environments.tsx, kit/format.ts); the page quotes neither wording.
+
+## A large tenant moved, run on Fly (issue #34, 2026-11-28)
+
+Run, not read. The sizing page's record has the setup; at 4 CPUs and 8 GB. `stress-01` with `load/write-files` runs: 230 files, 3.71 GiB, hashed (SHA-256, each file a row names) before. `volvel tenant export --tenant stress-01 --out … --history`: 4,035,613,696 bytes, exit 0, 62 s, "3848.7 MB, 63.0 MB/s". `POST /tenants/:t/deletion`: 204, 10 s. The first `volvel tenant import --yes` was killed by the machine's kernel after 377 s with 3.8 GB resident: Node's fetch kept the streamed body. Fixed in `packages/cli/src/tenant-move.ts` (`sendStream`, node:http) with a test; the second import: exit 0, 251 s, 105,160 rows and 231 stored objects, the CLI's memory at most 224 MB (sampled every 5 s). Hashed again: 230 files, every one the same.

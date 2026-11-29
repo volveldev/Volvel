@@ -57,6 +57,18 @@ volvel tenant import SLUG.tar --slug NEW --yes
 
 `volvel tenant export` writes to `SLUG.tar.part` and renames it to `SLUG.tar` when the archive is whole. If the instance ends the export, it removes the part file and says why. It resumes nothing: run it again. When the instance answers that it is writing as many exports as it allows, or that the tenant is being exported, the command waits for the time the instance names (30 seconds) and asks again, up to 10 tries.
 
+### How long a large tenant takes
+
+Run on Fly on 28 November 2026: a tenant with 100,000 rows, 230 files of 3.7 GB and its run history, on a control plane and a database of 4 CPUs and 8 GB, moved by the command line from a machine beside them.
+
+| Step | Time |
+| --- | --- |
+| `volvel tenant export --history`: a file of 3.85 GB | 62 s (63 MB/s) |
+| Deleting the tenant | 10 s |
+| `volvel tenant import --yes` | 251 s |
+
+Every file came back byte for byte the same. The command line held about 220 MB while it sent the file. Before version 0.7 it held the whole file in memory, and an import larger than the memory of the machine sending it was stopped.
+
 ### The limits on exports
 
 An instance bounds its exports so that slow readers cannot take every database connection. Four settings, in [How an instance is configured](../../reference/running/configuration):
