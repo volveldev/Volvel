@@ -17,3 +17,18 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 ## Second check (2026-11-23)
 
 Every claim read against the code and matched; commands and messages were also run in the drill (see the run log).
+
+## Two replicas, run on Fly (issue #33, 2026-11-28)
+
+Run, not read. Image from `main` at the merge of #99; app `volvel-proof33` with `--ha=true` (two machines, performance-1x 2 GB, `MANAGED_WORKERS` process), Fly Postgres app performance-1x 2 GB, region lax; `examples/stress` setup with `--tenants 12 --fill 20000`. Load from a machine on a home connection: `scripts/load/run.mjs table-read --fixed 12 --seconds 900 --stage-seconds 10` and `run-start --rate 2 --seconds 900` with the mix quick ×2, sleep 5 s, hold-memory 80 MB 5 s, item. `readyz` asked every second. Events: kill (`fly machine kill`) at 180 s, `fly machine restart` of it at 480 s, of the other at 630 s. Every app, database and bucket destroyed after.
+
+| Claim | Source | Verdict |
+| --- | --- | --- |
+| Restarted within two seconds | `fly machine status` every 2 s: `started` at the first sample after the kill | holds |
+| 7 of 134,519 reads failed at the kill (6 × 502, 1 status 0 after 30 s) | table-read result, stage at the kill and the next | holds |
+| 1 of 5,601 run calls answered 502 | run-start result | holds |
+| 3 scripts failed 49 s after the kill, "its worker stopped responding" | each tenant's `GET /runs?status=failed`, started 2 s before to 2 s after the kill | holds |
+| 5 reads answered 502 at the restart of the killed machine; none at the other's | table-read stages | holds |
+| 1,811 runs, 1,808 succeeded | each tenant's runs, counted | holds |
+| p95 of reads 129 to 208 ms | the 90 stages' p95 | holds |
+| `readyz` failed once (502), in the second of the kill | probe log | holds |

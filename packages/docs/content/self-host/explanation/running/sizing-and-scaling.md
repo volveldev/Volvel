@@ -93,6 +93,20 @@ When there are several replicas:
 - set `AUTH_SECRET` to the same value on all of them;
 - add up each replica's counted metrics, as Prometheus does with `sum`.
 
+### What two replicas did
+
+Measured on Fly on 28 November 2026: two control planes of one dedicated CPU and 2 GB each, in `process` mode, sharing a database of the same size, with 12 tenants. For 15 minutes, 12 readers read and totalled tables of 20,000 rows, about 150 reads a second, while scripts were started at 2 a second: short ones, ones that sleep five seconds and ones that hold 80 MB for five seconds. One machine was killed outright, then each was restarted in turn.
+
+| What happened | What it cost |
+| --- | --- |
+| One machine killed (`SIGKILL`) | Fly started it again within two seconds. 7 of 134,519 reads failed: 6 answered 502, and 1 had no answer for 30 seconds. 1 of 5,601 calls to start or follow a run answered 502. The 3 scripts running on that machine failed 49 seconds later, as not heard from. The queue was whole. |
+| The same machine restarted | 5 reads answered 502. No run failed. |
+| The other machine restarted | Nothing failed. |
+
+Every one of the 1,811 runs ended: 1,808 succeeded, and the 3 above failed. The slowest twentieth of reads took 129 to 208 ms throughout, and the instance's own check answered every second but one.
+
+What can be said, then: with two replicas, losing one costs a few requests and the scripts it was running, and a restart of each in turn, as a deploy does, costs a few requests and no run. A script that must survive its machine needs retries. The database is still one machine, and losing it is losing the instance, as with one replica.
+
 ## What to watch
 
 Alert on a queue that keeps growing (`volvel_queue_oldest_seconds`) rather than on full slots: full slots are the limit doing its work. See [Monitor an instance](../../how-to/running/monitor-an-instance).

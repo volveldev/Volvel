@@ -86,6 +86,7 @@ A shared CPU has burst credit for a while, then a fraction of a core. On `shared
 Each was done on purpose, under load:
 
 - **The app's machine killed.** Fly started it again: answering after 22 seconds, scripts running after 53. The queue was whole. Scripts in progress failed as not heard from, and one with no retries is not run again.
+- **One of two app machines killed** (28 November 2026, `fly deploy --ha=true`). The other went on answering: 8 of about 140,000 requests failed, and the 3 scripts running on the killed machine failed 49 seconds later. Restarting each machine in turn lost no run. See [Sizing and scaling](../../explanation/running/sizing-and-scaling).
 - **The database's machine killed.** The control plane stayed up, answered 503 for about five seconds, and went on. No script failed.
 - **The database's disk full.** Fly's Postgres turns the database read-only. Reads and the console went on, changes were answered 503 `read_only`, and writes came back 11 to 17 seconds after the disk was freed, with no restart. See [Run on a read-only database](run-on-a-read-only-database).
 - **The bucket unreachable.** `/api/v1/readyz` said so within three seconds. Everything that needs no file went on.
