@@ -116,6 +116,55 @@ export function columnValueType(column: Pick<TableColumn, "type" | "values">): s
 }
 
 /**
+ * What one column holds in a row, as a JSON Schema, apart from whether it may be empty. Kept in
+ * step with `columnValueType` by a test that runs both over every column type.
+ */
+export function columnValueSchema(
+  column: Pick<TableColumn, "type" | "values">,
+): Record<string, unknown> {
+  switch (column.type) {
+    case "integer":
+      return { type: "integer" };
+    case "number":
+      return { type: "number" };
+    case "boolean":
+      return { type: "boolean" };
+    case "json":
+      return {};
+    case "enum":
+    case "enum_list": {
+      const values = enumValues(column.values).map((one) => one.value);
+      const one = values.length === 0 ? { type: "string" } : { enum: values };
+      return column.type === "enum" ? one : { type: "array", items: one };
+    }
+    default:
+      // text, uuid, date, timestamp, reference and file are all text in a row.
+      return { type: "string" };
+  }
+}
+
+/**
+ * A row of a table as a JSON Schema, by the rule `tableTypes` states: a column that is not
+ * required may be null. Every column is in a row that was read, so each is listed as present.
+ */
+export function tableRowSchema(columns: Record<string, TableColumn>): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    id: { type: "string" },
+    created_at: { type: "string" },
+    updated_at: { type: "string" },
+  };
+  for (const [name, column] of Object.entries(columns)) {
+    const value = columnValueSchema(column);
+    const nullable = column.required !== true && column.type !== "json";
+    properties[name] = {
+      ...(nullable ? { anyOf: [value, { type: "null" }] } : value),
+      ...(column.description ? { description: column.description } : {}),
+    };
+  }
+  return { type: "object", properties, required: Object.keys(properties) };
+}
+
+/**
  * A table's row and insert types, by the rules of `RowOf` and `InsertOf` in `@volvel/sdk`:
  * a column that is not required may be null, and one that is required with no default must
  * be given when a row is written. A test keeps the two in step.

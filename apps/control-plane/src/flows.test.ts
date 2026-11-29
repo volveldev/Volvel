@@ -1,12 +1,20 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
+import {
+  type Bundle,
+  type BundleManifest,
+  bundleDigest,
+  type FlowBody,
+  type SchemaContext,
+  stepOutputSchema,
+  validateJson,
+} from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { fireDueSchedules } from "./kernel/execution/triggers.js";
 import { advanceDueFlows, startFlowRun } from "./kernel/flows/engine.js";
-import { publishEvent } from "./kernel/flows/events.js";
+import { publishEvent, publishPlatformEvent } from "./kernel/flows/events.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -300,6 +308,14 @@ function bundle(
       [["start", "stop"]],
     ),
     flow(
+      "answering-plain",
+      {
+        start: manual,
+        answer: { type: "respond", status: 201, body: "{'ok': true}" },
+      },
+      [["start", "answer"]],
+    ),
+    flow(
       "waiting",
       { start: manual, pause: { type: "delay", seconds: 3600 }, after: set({ done: "true" }) },
       [
@@ -570,6 +586,37 @@ async function start(path: string, input: unknown = {}, as = alice): Promise<str
 }
 const step = (flowRun: Any, node: string, item = "") =>
   flowRun.steps.find((s: Any) => s.node === node && s.item === item);
+/**
+ * Holds what each step of a run gave to the schema `stepOutputSchema` says it gives, so that the
+ * schemas the console and the checks rely on cannot drift from the engine. Returns how many
+ * steps were checked (a step whose schema is undefined is untyped, and not checked).
+ */
+async function outputsHold(id: string): Promise<number> {
+  const run = await read(id);
+  const manifests = bundle().manifests;
+  const named = (kind: string, path: string) =>
+    manifests.find((one) => one.kind === kind && one.path === path)?.body;
+  const context: SchemaContext = {
+    scriptOutput: (path) => named("script", path)?.output as Record<string, unknown> | undefined,
+    flow: (path) => named("flow", path) as FlowBody | undefined,
+  };
+  const definition = (await alice.get(`${ws()}/flow-runs/${id}/definition`)).body;
+  let checked = 0;
+  for (const one of run.steps as Any[]) {
+    if (one.item !== "" || one.status !== "succeeded") continue;
+    const schema = stepOutputSchema(definition.nodes[one.node], context);
+    if (!schema) continue;
+    // A sub-flow's output is what the flow it started ended with, kept on that run.
+    const gave =
+      definition.nodes[one.node].type === "subflow"
+        ? (await read(one.childFlowRunId)).output
+        : (one.output ?? null);
+    const problems = validateJson(schema, gave, "", true);
+    expect(problems, `${run.flow}: ${one.node} gave ${JSON.stringify(gave)}`).toEqual([]);
+    checked++;
+  }
+  return checked;
+}
 async function deploy(content: Bundle) {
   const uploaded = await alice.post(`${ws()}/bundles`, content);
   if (uploaded.status >= 300) return uploaded;
@@ -907,6 +954,31 @@ describe("running a flow", () => {
     expect(step(old, "size").input).toBeNull();
     expect(step(old, "small_path").input).toBeNull();
     expect(old.state).toBe("succeeded");
+  });
+
+  test("what each kind of step gave is what its schema says (script, set, branch, foreach, join, subflow, respond)", async () => {
+    const runs = [
+      await start("linear", { n: 3 }),
+      await start("branching", { total: 500 }),
+      await start("branching", { total: 5 }),
+      await start("parallel", { a: 1, b: 10 }),
+      await start("looping", { numbers: [1, 2, 3] }),
+      await start("tolerant", { fails: [false, true, false] }),
+      await start("parent", { n: 5 }),
+      await start("answering-plain"),
+    ];
+    let checked = 0;
+    for (const id of runs) {
+      expect((await finished(id)).status).toBe("succeeded");
+      checked += await outputsHold(id);
+    }
+    // Every step that has a schema was held to it: the set, branch, foreach (with and without
+    // continueOnError), join, subflow and respond steps, and the scripts that declare an output.
+    expect(checked).toBeGreaterThanOrEqual(20);
+    // A wrong schema is caught: the run really gave the case "large", not "small".
+    const large = await finished(runs[1] as string);
+    const schema = stepOutputSchema({ type: "branch", cases: [{ name: "small", when: "true" }] });
+    expect(validateJson(schema as object, step(large, "size").output, "", true)).not.toEqual([]);
   });
 
   test("a branch follows one case, and a join does not wait for the path not taken", async () => {
@@ -1447,6 +1519,9 @@ describe("waiting", () => {
       .execute();
     expect(await advanceDueFlows(t.kernel)).toBeGreaterThanOrEqual(1);
     expect((await read(id)).output).toEqual({ after: { done: true } });
+    // The delay gave null, as its schema says.
+    expect(step(await read(id), "pause").output).toBeNull();
+    expect(await outputsHold(id)).toBeGreaterThanOrEqual(2);
   });
 
   test("a wait until a moment wakes at that moment, at once when it is past", async () => {
@@ -1574,6 +1649,7 @@ describe("waiting", () => {
     expect(done.state).toBe("succeeded");
     expect(done.output).toEqual({ send: { sent: "1001" } });
     expect(step(done, "gate").output).toEqual({ approved: true, comment: "Known customer" });
+    expect(await outputsHold(id)).toBeGreaterThanOrEqual(2);
     // Deciding twice is refused.
     expect(
       (await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, { decision: "reject" })).status,
@@ -2091,6 +2167,36 @@ describe("events and triggers", () => {
     expect((await alice.get(`${ws()}/events?name=orders/placed`)).body.items[0].payload.id).toBe(
       "deep",
     );
+  });
+
+  test("a platform event whose payload breaks its schema is refused, and one that fits is not", async () => {
+    const base = {
+      tenantId: tenant,
+      workspaceId: dev,
+      sourceId: "test",
+      depth: 0,
+    };
+    await expect(
+      publishPlatformEvent(t.kernel, {
+        ...base,
+        name: "platform/run-failed",
+        payload: { runId: "r1" },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      publishPlatformEvent(t.kernel, {
+        ...base,
+        name: "platform/deployment-created",
+        payload: { deploymentId: "d1", bundleVersion: "3" },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      publishPlatformEvent(t.kernel, {
+        ...base,
+        name: "platform/deployment-created",
+        payload: { deploymentId: "d1", bundleVersion: 3 },
+      }),
+    ).resolves.toBeUndefined();
   });
 
   test("the platform's own events reach their subscribers", async () => {

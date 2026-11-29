@@ -22,65 +22,72 @@ export const FLOW_STEPS: Record<FlowNode["type"], FlowStepWords> = {
     label: "Trigger",
     description:
       "Where a flow starts. A flow may have several, and a run begins at the one that fired. What starts it is its `trigger`, one of the starts listed on the starts page.",
-    output: "What the start was given: for a webhook the request, for an event its payload.",
+    output:
+      "What the start was given: for a webhook the body or the request, for an event its payload, for a form one value per field.",
   },
   script: {
     label: "Script",
     description:
       "Runs a script of the workspace, or a node, on a worker, with the input the step works out. The flow goes on when the script ends, and takes the error path when it fails.",
-    output: "What the script returned.",
+    output:
+      "What the script returned, as the script's `output` schema says. A node that reads or writes a table gives that table's rows once the table is chosen.",
   },
   set: {
     label: "Set values",
     description:
       "Works out values from expressions and names them, so that later steps read them in one place.",
-    output: "An object with each value under the name given.",
+    output:
+      "An object with one key for each value, under the name given. Every key is always there.",
   },
   branch: {
     label: "Branch",
     description:
       "Goes one way. The cases are tried in order, and the flow leaves by the first whose `when` is true, or by `otherwise` when none is.",
-    output: "Nothing: its edges are what it decides.",
+    output:
+      "An object with one key, `case`: the name of the case taken, or `otherwise`. Its edges decide where the flow goes.",
   },
   foreach: {
     label: "For each",
     description:
       "Runs a script or a flow once for each item of a list, of at most 1000 items, with a limit on how many run at once. The flow goes on when every item has ended.",
-    output: "A list with what each item gave, in order.",
+    output:
+      "A list with what each item gave, in the order of the items. With `continueOnError`, an item that failed is `{ error: { message } }`.",
   },
   join: {
     label: "Join",
     description: "Waits for every path that leads into it before the flow goes on.",
-    output: "Nothing.",
+    output: "Nothing: it is null.",
   },
   delay: {
     label: "Wait",
     description:
       "Pauses the flow for a number of seconds (`seconds`), or until a moment (`until`, an expression that gives a timestamp; a moment already past does not wait). Up to 30 days. No worker is held while it waits.",
-    output: "Nothing.",
+    output: "Nothing: it is null.",
   },
   approval: {
     label: "Approval",
     description:
       "Pauses the flow until a person with permission decides. It goes on when the decision is to approve, and takes the error path, with the reason given, when it is to reject.",
-    output: "`approved`, true or false, and the `comment` given with the decision.",
+    output:
+      "`approved`, true or false, and the `comment` given with the decision (text, or null when none was given). `decided_by`, who decided, and `via` are there when they are known.",
   },
   subflow: {
     label: "Run a flow",
     description:
       "Starts another flow of the workspace, from its manual start, and waits for it to end.",
-    output: "What the other flow ended with.",
+    output:
+      "What the other flow ended with: the `output` schema the flow declares, or an object keyed by the names of the steps it ended with.",
   },
   respond: {
     label: "Answer the request",
     description:
       "Answers the request of a webhook whose flow holds it open. Only a flow whose webhook says `respond: flow` may have one.",
-    output: "`status`, and `answered`, true when this was the first answer given.",
+    output: "`status`, the number sent, and `answered`, true when this was the first answer given.",
   },
   fail: {
     label: "Fail",
     description: "Ends the flow as failed, with a message.",
-    output: "Nothing.",
+    output: "Nothing: the step never succeeds, so nothing reads it.",
   },
 };
 
@@ -110,7 +117,8 @@ export const FLOW_STARTS: Record<FlowTrigger["type"], FlowStartWords> = {
     label: "On a webhook",
     description:
       "Starts when its address is called. It may check a signature, answer at once or hold the request open for an Answer step.",
-    gives: "The body of the request, or with `input: request` the whole request, headers included.",
+    gives:
+      "The body of the request, or with `input: request` the whole request: `method`, `headers`, `query`, `body` and `rawBody`. A `body` schema says what the body holds.",
   },
   event: {
     label: "On an event",

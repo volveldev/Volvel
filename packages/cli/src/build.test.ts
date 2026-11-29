@@ -247,6 +247,32 @@ describe("a repository with mistakes", () => {
     ]);
   });
 
+  test("builds a flow that declares its output and a webhook's body, and names the field of one that is not a schema", async () => {
+    const flowHead = 'import { defineFlow, step, trigger, z } from "@volvel/sdk";\n';
+    const flow = (output: string, body: string) => `${flowHead}export const f = defineFlow({
+      path: "flows/declared",
+      output: ${output},
+      nodes: {
+        hook: trigger.webhook({ body: ${body} }),
+        done: step.set({ ok: "true" }),
+      },
+      edges: [["hook", "done"]],
+    });`;
+    expect(
+      await problems(
+        flow("z.object({ done: z.object({ ok: z.boolean() }) })", "z.object({ sku: z.string() })"),
+      ),
+    ).toEqual([]);
+    expect(await problems(flow('{ type: "nonsense" }', "z.object({ sku: z.string() })"))).toEqual([
+      expect.stringMatching(/^flows\/declared \(flow\): \/body\/output is not a JSON Schema: /),
+    ]);
+    expect(await problems(flow("z.object({})", '{ type: "nonsense" }'))).toEqual([
+      expect.stringMatching(
+        /^flows\/declared \(flow\): \/body\/nodes\/hook\/trigger\/body is not a JSON Schema: /,
+      ),
+    ]);
+  });
+
   test("catches a name no expression of a flow has, such as `input` (FLW-11)", async () => {
     const source = `import { defineFlow, defineScript, step, trigger, z } from "@volvel/sdk";\n${script()}export const f = defineFlow({
       path: "flows/wrong-name",

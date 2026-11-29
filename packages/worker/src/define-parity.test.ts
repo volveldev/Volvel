@@ -106,6 +106,8 @@ const examples: Record<string, ResourceDefinition[]> = {
       nodes: { start: trigger.manual({}) },
       edges: [],
       layout: { start: { x: 1, y: 2 } },
+      direction: "vertical",
+      output: z.object({ start: z.object({}) }),
     }),
   ],
   dashboard: [
