@@ -42,6 +42,7 @@ jobs:
       mode: ${{ steps.decide.outputs.mode }}
       browser: ${{ steps.decide.outputs.browser }}
       unit: ${{ steps.decide.outputs.unit }}
+      reads: ${{ steps.decide.outputs.reads }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +59,7 @@ jobs:
           mode=full
           reason="${EVENT}"
           e2e=false
+          reads=""
           if [ "${EVENT}" = "pull_request" ]; then
             # Read now, not from the event: a label added before a re-run counts.
             labels=$(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json labels --jq '[.labels[].name] | join(",")')
@@ -77,6 +79,11 @@ jobs:
               reason="a pull request"
             fi
             echo "${files}" | grep -q '^e2e/' && e2e=true
+            # Tests that read files they do not import, which `vitest --changed` cannot follow
+            # (#87): the docs' pages, and the examples' resources and code.
+            echo "${files}" | grep -q '^packages/docs/content/' &&
+              reads="${reads} packages/docs-site/src/export.test.ts packages/docs/src/generators.test.ts packages/docs/src/rules.test.ts"
+            echo "${files}" | grep -q '^examples/' && reads="${reads} packages/cli/src/examples.test.ts"
           fi
           browser=false
           if [ "${mode}" = "full" ] || { [ "${mode}" = "fast" ] && [ "${e2e}" = "true" ]; }; then browser=true; fi
@@ -88,6 +95,7 @@ jobs:
           echo "mode=${mode}" >> "$GITHUB_OUTPUT"
           echo "browser=${browser}" >> "$GITHUB_OUTPUT"
           echo "unit=${unit}" >> "$GITHUB_OUTPUT"
+          echo "reads=${reads# }" >> "$GITHUB_OUTPUT"
           {
             echo "### CI: ${mode}"
             echo "Because of ${reason}. Browser tests: ${browser}."
@@ -159,6 +167,9 @@ jobs:
       - name: The tests the change reaches
         if: matrix.shard == 'changed'
         run: pnpm exec vitest run --changed "origin/${{ github.base_ref }}" --passWithNoTests
+      - name: The tests that read what changed without importing it
+        if: matrix.shard == 'changed' && needs.scope.outputs.reads != ''
+        run: pnpm exec vitest run ${{ needs.scope.outputs.reads }}
       - name: One shard of every test
         if: matrix.shard != 'changed'
         run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
