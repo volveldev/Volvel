@@ -4,6 +4,11 @@
   "type": "module",
   "description": "The widget contract: what a widget for Volvel's pages and dashboards declares, and what its view is given.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/widget-sdk"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

@@ -4,6 +4,11 @@
   "type": "module",
   "description": "Volvel's own documentation: the pages, and the built trees, manifest and search index the console and the website read.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/docs"
+  },
   "exports": {
     "./manifest.json": "./dist/manifest.json",
     "./search.json": "./dist/search.json",

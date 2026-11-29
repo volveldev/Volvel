@@ -4,6 +4,11 @@
   "type": "module",
   "description": "The SDK a tenant's repository is written with: scripts, flows, tables, apps and the rest, defined in TypeScript.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/sdk"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

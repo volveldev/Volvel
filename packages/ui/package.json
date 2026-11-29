@@ -4,6 +4,11 @@
   "type": "module",
   "description": "Volvel's component kit: the components the console and tenants' apps are drawn with, on theme tokens.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/ui"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./tokens.css": "./src/tokens.css",
