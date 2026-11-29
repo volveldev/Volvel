@@ -1,6 +1,6 @@
 # Load tests
 
-Tooling for the load test of phase 11 and its re-runs. It uses Node 24 and no packages. Run it
+Tooling for the load test of phase 11 and its re-runs. It uses Node 26 and no packages. Run it
 only against an instance made for it.
 
 ## Files

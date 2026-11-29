@@ -1,7 +1,8 @@
 # One image for every deployment mode. Differences between modes are configuration.
-FROM node:24-slim AS build
+FROM node:26-slim AS build
 WORKDIR /repo
-RUN corepack enable
+# Node 25 and later do not ship corepack, so pnpm is installed at the version package.json pins.
+RUN npm install -g pnpm@9.15.0
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json .pnpmfile.cjs ./
 COPY apps/control-plane/package.json apps/control-plane/
 COPY apps/console/package.json apps/console/
@@ -39,7 +40,7 @@ RUN node scripts/third-party-notices.mjs --out /repo/THIRD_PARTY_NOTICES.md
 # It includes the worker, which the control plane starts for tenants that have work.
 RUN pnpm --filter @volvel/control-plane deploy --prod /out
 
-FROM node:24-slim
+FROM node:26-slim
 # Managed workers run as vxrun, a user of their own, so a tenant's script can neither read
 # the control plane's environment nor signal it. Switching users needs CAP_SETUID and
 # CAP_SETGID. Only node-cp, the copy of node the control plane runs on, holds them: a
