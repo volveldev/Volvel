@@ -8,7 +8,7 @@ What version an instance is, which versions are supported, and where the image a
 
 ## The version an instance reports
 
-`GET /api/v1/instance` answers the `coreVersion`, the `apiVersion` (`v1`) and the `migrationLevel`. At the time of this page the tree is at version 0.5.0 and migration level 99. The image reports the version it was released as: a release writes one version into the published packages, the control plane, the console, the worker, the SDK's constants and the command line's starter range.
+`GET /api/v1/instance` answers the `coreVersion`, the `apiVersion` (`v1`) and the `migrationLevel`. The image reports the version it was released as: a release writes one version into the published packages, the control plane, the console, the worker, the SDK's constants and the command line's starter range.
 
 ## What a version number promises
 
@@ -27,6 +27,14 @@ Before 1.0, changes are said in the release notes, which are the changelog's ent
 The newest minor version gets fixes for security problems. Older ones do not: upgrade to the newest.
 
 The first public release is 0.6.0. See [Report a vulnerability](security-reports).
+
+## Reporting a fault or asking a question
+
+- A bug, or something you would like it to do: an issue in the `volveldev/volvel` repository on GitHub.
+- A question: the Discussions of the same repository.
+- A suspected vulnerability: privately, as [Report a vulnerability](security-reports) says. It is answered within 3 working days.
+
+Issues and questions are answered as time allows. No answer time is promised for them: only a vulnerability report has one.
 
 ## What is published
 

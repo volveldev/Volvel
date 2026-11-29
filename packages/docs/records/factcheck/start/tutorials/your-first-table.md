@@ -33,3 +33,7 @@ Code as of commit `be324f78` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Every table has `id`, `created_at`, `updated_at` | `Data.tsx:2836-2837` | writer, run; second agent, 2026-11-23 | holds |
 
 Checked by: second agent, 2026-11-23. Tutorial done again end to end on the instance as Maya Brooks, at 1440 px and at 390 px (names chk-vn-a, chk-vn-c; see the run log). Corrected: the table header sentence is in the **About** popover, not on the page.
+
+## A newcomer's walk (issue #41, 2026-11-29)
+
+Run: Start here and the four tutorials followed literally on a throwaway Compose stack (image from `main`, project `newcomer41`), every step recorded. Changed here from what it found: Start here gave no way to an instance and no name for the repository; the tutorials index linked one tutorial of four; the table tutorial said **Repository**/**Console** and "Managed in the console" where the console says **Files**/**Code** and "Managed as files" (`apps/console/src/kit/ownership.ts`); Your first script asked for Fernhill though it makes its own tenant; the Fernhill page named four portal apps where Maya, signed in to the console, sees six (run on a Fernhill instance); the Compose page's checks did not say to follow `VOLVEL_BIND`, nor that the bootstrap password is needed by the Fernhill setup.

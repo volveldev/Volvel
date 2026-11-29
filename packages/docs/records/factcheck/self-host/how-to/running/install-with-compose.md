@@ -32,3 +32,7 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The worker host stops when its firewall rules cannot be loaded. | `deploy/image/volvel-worker-host:170-173` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+## A newcomer's walk (issue #41, 2026-11-29)
+
+Run: Start here and the four tutorials followed literally on a throwaway Compose stack (image from `main`, project `newcomer41`), every step recorded. Changed here from what it found: Start here gave no way to an instance and no name for the repository; the tutorials index linked one tutorial of four; the table tutorial said **Repository**/**Console** and "Managed in the console" where the console says **Files**/**Code** and "Managed as files" (`apps/console/src/kit/ownership.ts`); Your first script asked for Fernhill though it makes its own tenant; the Fernhill page named four portal apps where Maya, signed in to the console, sees six (run on a Fernhill instance); the Compose page's checks did not say to follow `VOLVEL_BIND`, nor that the bootstrap password is needed by the Fernhill setup.

@@ -46,3 +46,9 @@ The instance lists nothing, and needs no bucket policy, versioning or lifecycle 
 An internet connection, once the images are on the machine. An instance asks for no license, makes no update check and sends no telemetry. See [What an instance reaches](../../explanation/running/egress-and-offline).
 
 Related: [Install an instance with Compose](../../how-to/running/install-with-compose), [Settings](../settings).
+
+## Browsers
+
+The console, the portal and apps are supported in current versions of Chrome, Edge, Firefox and Safari, on desktop and on phones.
+
+Only Chromium is tested. Every browser test in the repository runs in Chromium, at desktop, tablet and phone widths. Firefox and Safari are not tested, though the console is built for every browser of the last few years: Chrome and Edge 111, Firefox 114, and Safari 16.4 and later, on Mac and iPhone. A fault seen only in Firefox or Safari is a bug, and is fixed like any other: report it as [Versions, support and license](versions-and-support) says.
