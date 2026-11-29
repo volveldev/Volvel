@@ -2,6 +2,10 @@ import { ContextMenu as Base } from "@base-ui/react/context-menu";
 import type { ReactNode } from "react";
 import type { MenuItem } from "./Menu.tsx";
 
+/** Shift+F10 and the Menu key: the keyboard's way to a context menu. */
+const asksForMenu = (event: { key: string; shiftKey: boolean }) =>
+  event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+
 /**
  * A menu that opens where something is right-clicked, or from the keyboard
  * with Shift+F10 or the Menu key on what has focus (08 §3.16). Its items have
@@ -25,6 +29,30 @@ export function ContextMenu({
     <Base.Root>
       <Base.Trigger
         className={className}
+        // Browsers do not all send a right click for these keys, nor to the focused element, so the
+        // menu is opened here, at the element that has focus: the step or the canvas.
+        onKeyDown={(event) => {
+          const on = event.target;
+          if (event.defaultPrevented || !asksForMenu(event) || !(on instanceof HTMLElement)) return;
+          if (on.matches("input, textarea, select, [contenteditable]")) return;
+          event.preventDefault();
+          const at = on.getBoundingClientRect();
+          // A small element is opened on at its lower edge; a large one (the canvas) near its corner.
+          const big = at.width > 320 || at.height > 240;
+          on.dispatchEvent(
+            new MouseEvent("contextmenu", {
+              bubbles: true,
+              cancelable: true,
+              button: 2,
+              clientX: Math.round(big ? at.left + 24 : at.left + at.width / 2),
+              clientY: Math.round(big ? at.top + 24 : at.bottom),
+            }),
+          );
+        }}
+        // Some systems send the menu on the key coming up: that one is already answered.
+        onKeyUp={(event) => {
+          if (asksForMenu(event)) event.preventDefault();
+        }}
         onContextMenu={(event) => onOpen?.(event.target instanceof Element ? event.target : null)}
       >
         {children}
