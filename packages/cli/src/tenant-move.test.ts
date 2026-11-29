@@ -353,6 +353,8 @@ test("a file is sent as the connection takes it, and what was sent is not kept (
   expect(answer.status).toBe(201);
   expect(await answer.json()).toEqual({ id: "s1" });
   expect(got).toBe(total);
-  // Kept, it would be the whole 512 MB; sent as it is read, a few chunks at a time.
-  expect(peak - before, "buffers grew by").toBeLessThan(128 * 1024 * 1024);
+  // Kept, it would be at least the whole 512 MB (fetch: 571 MB). Sent as it is read it stays far
+  // under, though buffers freed and not yet collected still count: up to about 146 MB on a busy
+  // CI runner. Half the file is between the two with room on each side.
+  expect(peak - before, "buffers grew by").toBeLessThan(total / 2);
 }, 60_000);
