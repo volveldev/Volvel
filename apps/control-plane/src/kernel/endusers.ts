@@ -9,6 +9,8 @@ import { endUserPasswordRefusedBy } from "./sso/people.js";
 /** How long an invitation stays good, and how long a reset does. */
 export const INVITE_DAYS = 7;
 export const RESET_HOURS = 2;
+/** How long the link that sign-up mails stays good (#31). */
+export const PROVE_HOURS = 48;
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -41,7 +43,16 @@ export async function createEndUser(
   kernel: Kernel,
   trx: Trx,
   audit: Audit,
-  input: { tenantId: string; email: string; name?: string; password?: string },
+  input: {
+    tenantId: string;
+    email: string;
+    name?: string;
+    password?: string;
+    /** Signed up where mail is sent: no sign-in until the mailed link is used. */
+    awaitingProof?: boolean;
+    /** An identity provider vouched for the address. */
+    proved?: boolean;
+  },
   how: "created" | "signed_up" = "created",
 ) {
   const email = cleanEmail(input.email);
@@ -62,6 +73,8 @@ export async function createEndUser(
       name: input.name?.trim() ?? "",
       password_hash:
         input.password === undefined ? null : await (await passwords(kernel)).hash(input.password),
+      awaiting_proof: input.awaitingProof ?? false,
+      email_proved_at: input.proved ? new Date() : null,
     })
     .returningAll()
     .executeTakeFirstOrThrow();
@@ -95,7 +108,7 @@ export async function endUnusedTokens(trx: Trx, endUserId: string): Promise<void
 export async function createPasswordToken(
   trx: Trx,
   user: { id: string; tenantId: string },
-  purpose: "invite" | "reset",
+  purpose: "invite" | "reset" | "prove",
 ): Promise<{ token: string; expiresAt: Date }> {
   await trx
     .deleteFrom("end_user_token")
@@ -105,7 +118,12 @@ export async function createPasswordToken(
     .execute();
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(
-    Date.now() + (purpose === "invite" ? INVITE_DAYS * 86_400_000 : RESET_HOURS * 3_600_000),
+    Date.now() +
+      (purpose === "invite"
+        ? INVITE_DAYS * 86_400_000
+        : purpose === "prove"
+          ? PROVE_HOURS * 3_600_000
+          : RESET_HOURS * 3_600_000),
   );
   await trx
     .insertInto("end_user_token")
@@ -179,9 +197,128 @@ export async function createRequestedResetToken(
       purpose: "reset",
       token_hash: hash(token),
       expires_at: expiresAt,
+      // Made only where mail is sent, and only ever sent to the address: never shown to anyone.
+      mailed: true,
     })
     .execute();
   return { token, expiresAt };
+}
+
+/** The link went to the address by mail, so using it proves the address (#31). */
+export async function noteMailed(db: Db | Trx, token: string): Promise<void> {
+  await db
+    .updateTable("end_user_token")
+    .set({ mailed: true })
+    .where("token_hash", "=", hash(token))
+    .execute();
+}
+
+/** The address is proved, from now on. Once proved it stays proved: the time is the first proof. */
+export async function markEndUserProved(db: Db | Trx, endUserId: string): Promise<void> {
+  await db
+    .updateTable("end_user")
+    .set((eb) => ({
+      email_proved_at: eb.fn.coalesce("email_proved_at", eb.val(new Date())),
+      awaiting_proof: false,
+    }))
+    .where("id", "=", endUserId)
+    .execute();
+}
+
+/**
+ * Uses the link sign-up mailed, once: the address is proved, and the account may sign in.
+ * Signs nobody in by itself; the caller does.
+ */
+export async function proveWithToken(
+  trx: Trx,
+  audit: Audit,
+  input: { tenantId: string; token: string },
+) {
+  const taken = await trx
+    .updateTable("end_user_token")
+    .set({ used_at: new Date() })
+    .where("token_hash", "=", hash(input.token))
+    .where("tenant_id", "=", input.tenantId)
+    .where("purpose", "=", "prove")
+    .where("used_at", "is", null)
+    .where("expires_at", ">", new Date())
+    .returning(["end_user_id"])
+    .executeTakeFirst();
+  if (!taken) {
+    throw new HttpError(
+      410,
+      "link_expired",
+      "This link has been used or has run out. Sign in to have a new one sent.",
+    );
+  }
+  await markEndUserProved(trx, taken.end_user_id);
+  const user = await trx
+    .selectFrom("end_user")
+    .selectAll()
+    .where("id", "=", taken.end_user_id)
+    .where("disabled_at", "is", null)
+    .executeTakeFirst();
+  if (!user) throw notFound("The account");
+  await audit({
+    action: "end_user.email_proved",
+    targetType: "end_user",
+    targetId: user.id,
+    tenantId: input.tenantId,
+    details: { email: user.email },
+  });
+  return user;
+}
+
+/**
+ * Mails the link that proves the address, at the portal given. A newer link ends an older one
+ * not used yet. True when the mail went: false where the instance sends none, or sending failed.
+ */
+export async function sendProofLink(
+  kernel: Kernel,
+  tenant: { id: string; name: string },
+  user: { id: string; email: string },
+  portal: string,
+): Promise<boolean> {
+  if (!kernel.mail.configured) return false;
+  const made = await kernel.db
+    .transaction()
+    .execute((trx) => createPasswordToken(trx, { id: user.id, tenantId: tenant.id }, "prove"));
+  const url = `${portal}/prove?token=${made.token}`;
+  const sent = await kernel.mail.send({
+    to: user.email,
+    subject: `Finish making your account at ${tenant.name}`,
+    text: `Open this link to finish making your account at ${tenant.name}, and to sign in:\n${url}\n\nThe link works once, until ${made.expiresAt.toUTCString()}. If you did not make an account, you can ignore this message: without the link nobody can sign in to it.\n`,
+  });
+  if (sent) await noteMailed(kernel.db, made.token);
+  return Boolean(sent);
+}
+
+/**
+ * Sign-in is refused to an account that signed up where mail is sent and has not used its link.
+ * Said only after the password matched, so it tells a stranger nothing.
+ */
+export function refuseUnproved(user: { awaiting_proof: boolean; email: string }): void {
+  if (!user.awaiting_proof) return;
+  throw new HttpError(
+    403,
+    "email_unproved",
+    `Open the link sent to ${user.email} to finish making your account. Signing in again sends a new one.`,
+  );
+}
+
+/** Who the link sign-up mailed is for, while it is still good. For showing the page. */
+export async function readProofToken(db: Db | Trx, tenantId: string, token: string) {
+  return db
+    .selectFrom("end_user_token")
+    .innerJoin("end_user", "end_user.id", "end_user_token.end_user_id")
+    .select(["end_user.id", "end_user.email"])
+    .where("end_user_token.token_hash", "=", hash(token))
+    .where("end_user_token.tenant_id", "=", tenantId)
+    .where("end_user_token.purpose", "=", "prove")
+    .where("end_user_token.used_at", "is", null)
+    .where("end_user_token.expires_at", ">", new Date())
+    .where("end_user.disabled_at", "is", null)
+    .executeTakeFirst();
 }
 
 /** Who a link token is for, while it is still good. For showing the form. */
@@ -191,6 +328,7 @@ export async function readPasswordToken(db: Db | Trx, tenantId: string, token: s
     .innerJoin("end_user", "end_user.id", "end_user_token.end_user_id")
     .select(["end_user.id", "end_user.email", "end_user.name", "end_user_token.purpose"])
     .where("end_user_token.token_hash", "=", hash(token))
+    .where("end_user_token.purpose", "in", ["invite", "reset"])
     .where("end_user_token.tenant_id", "=", tenantId)
     .where("end_user_token.used_at", "is", null)
     .where("end_user_token.expires_at", ">", new Date())
@@ -214,9 +352,10 @@ export async function setPasswordWithToken(
     .set({ used_at: new Date() })
     .where("token_hash", "=", hash(input.token))
     .where("tenant_id", "=", input.tenantId)
+    .where("purpose", "in", ["invite", "reset"])
     .where("used_at", "is", null)
     .where("expires_at", ">", new Date())
-    .returning(["end_user_id", "purpose"])
+    .returning(["end_user_id", "purpose", "mailed"])
     .executeTakeFirst();
   if (!taken) {
     throw new HttpError(
@@ -253,6 +392,8 @@ export async function setPasswordWithToken(
     .returningAll()
     .executeTakeFirst();
   if (!user) throw notFound("The account");
+  // A link that went to the address by mail proves it: whoever used it reads that mailbox.
+  if (taken.mailed) await markEndUserProved(trx, user.id);
   await endUnusedTokens(trx, user.id);
   await trx
     .deleteFrom("app_session")
@@ -360,12 +501,17 @@ export async function endUserIdentity(
   db: Db | Trx,
   tenantId: string,
   principal: { type: string; id: string | null },
-): Promise<{ groups: string[]; groupKeys: string[]; attributes: Record<string, string> }> {
+): Promise<{
+  groups: string[];
+  groupKeys: string[];
+  attributes: Record<string, string>;
+  emailProved?: boolean;
+}> {
   const nobody = { groups: [], groupKeys: [], attributes: {} };
   if (principal.type !== "end_user" || !principal.id) return nobody;
   const user = await db
     .selectFrom("end_user")
-    .select("attributes")
+    .select(["attributes", "email", "email_proved_at"])
     .where("id", "=", principal.id)
     .where("tenant_id", "=", tenantId)
     .executeTakeFirst();
@@ -382,6 +528,21 @@ export async function endUserIdentity(
     groups: groups.map((group) => group.name),
     // What an app decides by: a group's key is the same whatever the group is called.
     groupKeys: groups.map((group) => group.key),
-    attributes: user.attributes ?? {},
+    attributes: endUserAttributes(user),
+    emailProved: user.email_proved_at !== null,
   };
+}
+
+/**
+ * An end user's attributes as rules and apps see them. `email` is built in: it holds the address
+ * once it is proved, and nothing before, so a rule that matches it never matches a typed address
+ * (#31). A tenant's own attribute of that name is replaced.
+ */
+export function endUserAttributes(user: {
+  attributes: Record<string, string> | null;
+  email: string;
+  email_proved_at: Date | null;
+}): Record<string, string> {
+  const { email: _theirs, ...own } = user.attributes ?? {};
+  return user.email_proved_at ? { ...own, email: user.email } : own;
 }

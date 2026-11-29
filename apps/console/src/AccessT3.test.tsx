@@ -188,6 +188,26 @@ test("p31 fc: an attribute name that is not usable is refused at its field, in w
   await waitFor(() => expect(document.activeElement).toBe(field));
 });
 
+test("an attribute named email is refused at its field with the server's words", async () => {
+  show(
+    <AttributesDialog
+      base={base}
+      open
+      user={{ id: "u1", email: "pat@x.test", attributes: {} }}
+      onClose={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Name", { selector: '[name="name-0"]' }), {
+    target: { value: "email" },
+  });
+  expect(
+    await screen.findByText("email is built in: it holds the person's address once it is proved."),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+});
+
 test("ACC-MP8: a group can say what it is for when made and afterwards", async () => {
   routes.push((method, url) => {
     if (method === "GET" && url.endsWith("/groups")) return [200, { items: [deskGroup] }];

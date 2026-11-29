@@ -70,6 +70,7 @@ export const AUDIT_ACTIONS = [
   "end_user.created",
   "end_user.deleted",
   "end_user.disabled",
+  "end_user.email_proved",
   "end_user.enabled",
   "end_user.invitation_accepted",
   "end_user.invite_link_created",

@@ -118,7 +118,7 @@ ${body}
 
 const hidden = (name: string, value: string | undefined) =>
   value === undefined ? "" : `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
-const withReturn = (href: string, back: string | undefined) =>
+export const withReturn = (href: string, back: string | undefined) =>
   back === undefined ? href : `${href}?return=${encodeURIComponent(back)}`;
 
 export function signInPage(
@@ -216,6 +216,28 @@ ${hidden("token", at.token)}
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="new-password" required minlength="${at.minPassword}">
 <button type="submit">Save and sign in</button>
+</form>`,
+    notice,
+  );
+}
+
+/**
+ * The page the link sign-up mailed opens (#31). It asks for one press: a mail scanner that opens
+ * links must not use the link, so only the form's POST proves the address.
+ */
+export function provePage(
+  frame: PageFrame,
+  at: { portal: string; token: string; email: string },
+  notice?: Notice,
+): string {
+  return page(
+    frame,
+    "Finish making your account",
+    `<h1>Finish making your account</h1>
+<p>For ${escapeHtml(at.email)}.</p>
+<form method="post" action="${escapeHtml(at.portal)}/prove">
+${hidden("token", at.token)}
+<button type="submit">Finish and sign in</button>
 </form>`,
     notice,
   );

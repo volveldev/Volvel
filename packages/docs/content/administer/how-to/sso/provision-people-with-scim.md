@@ -31,7 +31,7 @@ A provider can push the people and groups it holds, and say when one has left. B
 
 | The provider | Here |
 | --- | --- |
-| Pushes a person | An end user's account is made or found. A member's account is found or made, and the person is added to the tenant with the provider's default role. The email must be in a proved domain for members. |
+| Pushes a person | An end user's account is made or found. A member's account is found or made, and the person is added to the tenant with the provider's default role. The email must be in a proved domain for members. An end user's address counts as proved when its domain is proved for the provider or the provider has **Take the provider's word on emails** on. |
 | Turns a person off, or deletes them | An end user is disabled. A member is suspended in this tenant. For the instance's own provider the account is disabled everywhere. An account is never deleted. |
 | Turns a person on again | A person turned off by the provider is turned on. One that someone here turned off by hand stays off. |
 

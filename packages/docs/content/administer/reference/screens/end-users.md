@@ -22,6 +22,8 @@ The nav item **End users** has two tabs: **End users** and **Groups**. F1 (**Hel
 | **Groups** | The groups of end users they are in. |
 | **Last signed in** | When. |
 
+Under each address a mark says whether it is proved: **Proved** or **Not proved**. A person who signed up where the instance sends mail and has not used the link shows **Waiting for the link** as their status. They cannot sign in until they do. See [What proves an end user's email address](../../../develop/explanation/apps/app-access).
+
 The list loads 50 at a time, with **Previous** and **Next** and "Page N". **Search by email or name** narrows it; the search is in the address (`?q=`) and so is the end user whose inspector is open (`?user=`). Empty: "No end users yet", "Invite someone by email. They get a link to choose a password, and can then open the apps that are open to them." With a search that finds nothing: "No end user matches that search".
 
 ### Invite an end user
@@ -38,7 +40,7 @@ Giving the invitation does not give any access. Give the end user a role under [
 
 ### The end user inspector
 
-Choosing a row opens the inspector with **Email**, **Name** ("Not given" when empty), **Status**, **Last signed in** ("Never" when so), **Added** and **Groups** ("None"), and these buttons:
+Choosing a row opens the inspector with **Email**, **Email address** (**Proved** with the time, **Not proved**, or **Waiting for the link**), **Name** ("Not given" when empty), **Status**, **Last signed in** ("Never" when so), **Added** and **Groups** ("None"), and these buttons:
 
 | Button | What it does |
 | --- | --- |

@@ -27,6 +27,12 @@ You decide who sees which rows of a table from the groups people are in, or from
 
 In Fernhill, clinic staff are in a group per clinic and a row holds its clinic's key, so a rule **A group named in a column** with the column `clinic` gives each clinic its own rows (the rule reads "People in the group named in clinic may read the row."). A pet portal client has the attribute `client_id`, and a rule **People with a matching attribute**, with the column `code` and the attribute `client_id`, lets them read their own record ("People whose client_id is in code may read the row.").
 
+### Match a person's email address
+
+Every end user has one more attribute, `email`, that you do not set. It holds their address once the address is **proved**, and is missing before. Make a rule **People with a matching attribute** with the attribute `email` and a column that holds the address, such as `owner_email`. A row is then seen only by the person whose proved address it holds. A person who signed up with someone else's address, and never proved it, sees nothing.
+
+Do not fill that column from, or match it against, an address the person typed. See [What proves an end user's email address](../../../develop/explanation/apps/app-access) for what proves one. In a file, the rule is `{ allow: "read", when: { column: "owner_email", equals: { attribute: "email" } } }`.
+
 ### The result
 
 A person sees a row when any rule lets them. People who hold `data_all:read` and `data_all:write` see and change every row. A rename of a group does not break a rule that holds its key: a rule that holds the old name stops matching its people, so keep the key in the rows.
@@ -34,6 +40,7 @@ A person sees a row when any rule lets them. People who hold `data_all:read` and
 ### If it does not work
 
 - A person sees nothing: check **See it as** for them, then their group or attribute under **View access** or **Attributes**.
+- A person sees nothing from a rule on `email`: their address is not proved. The **End users** screen shows **Not proved** or **Waiting for the link**.
 - A rule that names a group by its old name stopped matching after a rename: change the rows to hold the key.
 
 ## Related

@@ -981,6 +981,10 @@ export interface EndUserTable {
   /** Who turned the account off: a person here, or the tenant's identity provider. */
   disabled_by: "hand" | "provider" | null;
   last_signed_in_at: Date | null;
+  /** When a link mailed to the address was used, or an identity provider vouched for it (#31). */
+  email_proved_at: Date | null;
+  /** Signed up where mail is sent, and the link not used yet: no sign-in until it is. */
+  awaiting_proof: Generated<boolean>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -1007,8 +1011,10 @@ export interface EndUserTokenTable {
   id: string;
   tenant_id: string;
   end_user_id: string;
-  purpose: "invite" | "reset";
+  purpose: "invite" | "reset" | "prove";
   token_hash: string;
+  /** The link went to the address by mail: using it proves the address. */
+  mailed: Generated<boolean>;
   expires_at: Timestamp;
   used_at: Date | null;
   decided_at: Date | null;

@@ -12,7 +12,7 @@ By the end the instance sends the mail it owns: end users' invitations and passw
 
 - An SMTP server the control plane can reach, and an address mail is sent from.
 - Mail is recommended for an instance people use, and not required. Without it the instance sends nothing: whoever makes an invitation is shown the link to pass on, and "Forgot your password" tells people to ask.
-- Mail does not make an end user's email address a proved one. Read [What mail does and does not prove](#what-mail-does-and-does-not-prove) before you build rules on an email address.
+- Where mail is set up, signing up mails a link, and the address is proved when it is used. Read [What mail proves](#what-mail-proves) before you build rules on an email address.
 
 ## Set it up
 
@@ -43,18 +43,24 @@ A forwarded link can be used once by whoever holds it, and decides as the approv
 
 A tenant sends mail from its flows through its own `smtp` connection, made by a worker. The instance's `SMTP_URL` is not used for that, and the mail server must be reachable from where workers run.
 
-## What mail does and does not prove
+## What mail proves
 
-When a tenant lets people create their own account, anyone can sign up with any email address, and is signed in at once. The instance does not ask them to prove the address, with mail or without it.
+An address a person types is not one they own. When a tenant lets people create their own account, what happens depends on whether the instance sends mail.
 
-What mail changes:
+**With mail.** Sign-up makes the account and mails a link to the address, good for 48 hours. It signs nobody in. The link opens a page with **Finish and sign in**, and only that button uses the link, so a mail scanner that opens the link does not spend it. Until the button is pressed, a sign-in with the right password is refused ("Your email address is not proved yet. A new link has gone to …"; the API answers 403 `email_unproved`). Each such attempt mails a new link and ends the older one. A wrong password only says the email or the password is wrong. The API's sign-up answers 202 with `awaitingProof`, `email` and `sent`.
+
+**Without mail.** Sign-up signs the person in at once, as before, and the address stays **unproved**.
+
+What proves an address, with mail: using the sign-up link, or using an invitation or reset link that was mailed. A link a member of staff copied from the console and passed on does not prove it. An identity provider that vouches for the address proves it too, and so does a directory's SCIM push on the same terms. See [What proves an end user's email address](../../../develop/explanation/apps/app-access). Once proved, an address stays proved.
+
+What mail also changes:
 
 - An invitation made in the console is emailed. The account has no password until its link is opened, so whoever opens it is someone who can read that mailbox. Without mail, the person who made the invitation passes the link on.
 - "Forgot your password" sends a reset link to the address. The owner of an address can use it to take back an account someone else made with it: using the link sets a new password and signs out every session of the account. Without mail, the page tells people to ask.
 
-What it does not change: an account made by signing up is not marked as checked, and an app sees the address as the person gave it, in lower case.
+Accounts made before the proof existed are unproved until one of these happens.
 
-Without mail, an app that shows a person the rows that carry their email address shows them to whoever signed up with it. Whether or not you set up mail, do not key an app's rules, or a script's or a flow's decisions, on an end user's email address when people sign themselves up. Make the end users yourself instead, by inviting them from the console (see [Invite end users](../../../administer/how-to/access/invite-end-users)), or have them sign in through an identity provider of end users, which refuses an email its provider says is not verified. Rules that name a person by their ID, a group or an attribute you set are not affected.
+An app sees the result. The built-in attribute `email` holds an end user's address once it is proved, and is missing before. A table rule that matches `email` therefore matches only proved addresses. Without mail, nobody who signs up is proved, so such a rule matches none of them: invite them from the console (see [Invite end users](../../../administer/how-to/access/invite-end-users)) or have them sign in through an identity provider. Do not key an app's rules, or a script's or a flow's decisions, on the address as typed. Rules that name a person by their ID, a group or an attribute you set are not affected.
 
 ## Try mail without a server
 
@@ -62,6 +68,7 @@ Without mail, an app that shows a person the rows that carry their email address
 
 ## If it does not work
 
+- **People who sign up are not getting their link.** The sign-up page says the link could not be sent. Check `SMTP_URL`, `MAIL_FROM` and the log. Signing in with the password sends a new link.
 - **Invitations are not arriving.** Check `SMTP_URL`, `MAIL_FROM` and the instance's log, which names the address that could not be sent to.
 - **The log says "MAIL_CAPTURE_DIR is set: mail is written to files there and nothing is sent. For development only".** Remove `MAIL_CAPTURE_DIR`.
 - **A tenant's flow cannot send mail.** That is the tenant's `smtp` connection, not this setting.

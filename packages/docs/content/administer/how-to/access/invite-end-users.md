@@ -35,9 +35,17 @@ The person is listed with the status **Invited**. When they open the link and ch
 
 Sign-up is off by default. The switch **People may create their own account** is on the [Branding](../../reference/screens/branding) screen. With it on, the sign-in page offers **Create an account**.
 
+What happens next depends on mail:
+
+- **The instance sends mail.** A link goes to the address, good for 48 hours, and the person is not signed in. They open the link and press **Finish and sign in**. Until then, signing in with the right password is refused, and sends a new link. The address is then **proved**.
+- **The instance sends no mail.** The person is signed in at once, and their address stays **not proved**. A table rule on the built-in `email` attribute does not match them.
+
+The **End users** screen shows each person's address as **Proved** or **Not proved**, and **Waiting for the link** for someone who has not used the sign-up link. A person you invite is proved when they use an invitation link the instance mailed; a link you copy and pass on does not prove it. See [What proves an end user's email address](../../../develop/explanation/apps/app-access).
+
 ### If it does not work
 
 - The link says it was used or has run out: select the person and press **New invitation link** or **Password reset link** again.
+- `email` cannot be given as an attribute: it is built in, and holds the person's address once it is proved. Saving it is refused.
 - An attribute name must be lowercase letters, digits and underscores, starting with a letter. A name that is not, or is given twice, is refused at the field, and **Save** sends nothing: "<name> cannot be a name. Use lowercase letters, digits and underscores, starting with a letter, up to 63 characters." or "<name> is given twice. Each name takes one value."
 
 ## Related

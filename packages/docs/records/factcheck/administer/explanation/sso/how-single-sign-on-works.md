@@ -15,3 +15,13 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | 10 minutes | `apps/control-plane/src/kernel/sso/saml.ts:9` | second agent, code, 2026-11-23 | holds |
 | Recovery code spent first | `apps/console/src/screens/SignIn.tsx:141` | second agent, code, 2026-11-23 | holds |
 | Audience | `apps/control-plane/src/kernel/sso/providers.ts:85` | second agent, code, 2026-11-23 | holds |
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| An identity provider proves the address when its domain is proved for the provider, the provider says the email is verified, or, for SAML, the tenant has `trustEmail`. | `kernel/sso/people.ts:250-258`; test with `trustEmail` in `sso.test.ts` ("a signed assertion makes the person…") | writer, read in code, not run, 2026-11-28 | holds |
+| A SCIM push proves the address on the same terms (proved domain, or `trustEmail`). | `kernel/sso/scim.ts:771-772` | writer, read in code, not run, 2026-11-28 | holds |
+| The built-in attribute `email` holds the address once proved and is missing before; a tenant's own attribute of that name is replaced; rules read it through the same function. | `kernel/endusers.ts:536-548` (`endUserAttributes`); `kernel/data/rows.ts:156-169` (`scopeFor`); test "a rule on the built-in email matches a proved address, and never one only typed (#31)" (`apps.test.ts` ("a rule on the built-in email matches a proved address…")) | writer, read in code, not run, 2026-11-28 | holds |

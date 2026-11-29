@@ -38,3 +38,13 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Read-only notice and disabled controls | `apps/console/src/kit/Can.tsx:187` | second agent, code, 2026-11-23 | holds |
 | sso:read / sso:write meanings | `packages/manifest/src/permissions.ts:180` | second agent, code, 2026-11-23 | holds |
 | Group mapping needs group:write / end_user_group:write / binding:write | `apps/control-plane/src/routes/sso.ts:750` | second agent, code, 2026-11-23 | holds |
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Take the provider's word on emails** now also counts the address proved for a SAML provider, and for a SCIM push. | `kernel/sso/people.ts:253-257`; `kernel/sso/scim.ts:772` | writer, read in code, not run, 2026-11-28 | holds |
+| An identity provider proves the address when its domain is proved for the provider, the provider says the email is verified, or, for SAML, the tenant has `trustEmail`. | `kernel/sso/people.ts:250-258`; test with `trustEmail` in `sso.test.ts` ("a signed assertion makes the person…") | writer, read in code, not run, 2026-11-28 | holds |
+| A SCIM push proves the address on the same terms (proved domain, or `trustEmail`). | `kernel/sso/scim.ts:771-772` | writer, read in code, not run, 2026-11-28 | holds |

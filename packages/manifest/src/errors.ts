@@ -229,6 +229,11 @@ export const ERROR_CODES = {
   link_expired: code(410, "The link has been used or has run out", "Ask for a new one."),
 
   // Sign-in and domains.
+  email_unproved: code(
+    403,
+    "The account's email address is not proved yet",
+    "Open the link that was mailed to the address when the account was made. Signing in again sends a new one.",
+  ),
   secret_needed: code(
     409,
     "The provider has no client secret",

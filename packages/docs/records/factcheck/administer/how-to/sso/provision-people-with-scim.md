@@ -17,3 +17,12 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Member added with default role | `apps/control-plane/src/kernel/sso/scim.ts:740` | second agent, code, 2026-11-23 | holds |
 | scim audit actions | `packages/manifest/src/audit.ts:184` | second agent, code, 2026-11-23 | holds |
 | Paused blocks pushes | `apps/control-plane/src/kernel/sso/scim.ts:124` | second agent, code, 2026-11-23 | holds |
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A SCIM push proves the address on the same terms (proved domain, or `trustEmail`). | `kernel/sso/scim.ts:771-772` | writer, read in code, not run, 2026-11-28 | holds |
+| **Take the provider's word on emails** now also counts the address proved for a SAML provider, and for a SCIM push. | `kernel/sso/people.ts:253-257`; `kernel/sso/scim.ts:772` | writer, read in code, not run, 2026-11-28 | holds |

@@ -25,3 +25,12 @@ Lines are current at commit `be324f78` (branch phase-31-write-the-docs). Paths a
 | Seeded people: Jess Morgan (northside) sees the 2 northside rows; George Lewis (`client_id` C-1001) sees 1 row; the riverside group "would see 2 rows in all." | run 2026-11-23 | second agent, 2026-11-23 | holds |
 
 Checked by: second agent, 2026-11-23. Code re-read; the steps run end to end on the instance (rules, save, undo and redo of the saved change, See it as for Jess Morgan, George Lewis and a group). Corrected: "the server" now "the instance". The two claims taken from the brief are confirmed (see below).
+
+## Round four (2026-11-28): proof of an end user's email address (#31)
+
+Lines are those of the working tree of branch `feat/end-user-email-proof`, before its commit. Paths are under `apps/control-plane/src`. Read in code, not run.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The built-in attribute `email` holds the address once proved and is missing before; a tenant's own attribute of that name is replaced; rules read it through the same function. | `kernel/endusers.ts:536-548` (`endUserAttributes`); `kernel/data/rows.ts:156-169` (`scopeFor`); test "a rule on the built-in email matches a proved address, and never one only typed (#31)" (`apps.test.ts` ("a rule on the built-in email matches a proved address…")) | writer, read in code, not run, 2026-11-28 | holds |
+| `PATCH /tenants/{t}/end-users/{id}` with an attribute `email` answers 400. | `routes/endusers.ts:433-438`; test `apps.test.ts` ("a tenant cannot set an attribute called email…") | writer, read in code, not run, 2026-11-28 | holds |

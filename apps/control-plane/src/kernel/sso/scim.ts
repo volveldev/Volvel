@@ -3,7 +3,7 @@ import { newId, sql } from "@volvel/db";
 import type { FastifyRequest } from "fastify";
 import { endEndUserSignIns, endSessions } from "../administer.js";
 import type { Audit, Db, Trx } from "../audit.js";
-import { cleanEmail, createEndUser, endUnusedTokens } from "../endusers.js";
+import { cleanEmail, createEndUser, endUnusedTokens, markEndUserProved } from "../endusers.js";
 import { HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { setMemberDisabled } from "../members.js";
@@ -768,6 +768,8 @@ export async function createScimUser(
         await createEndUser(kernel, trx, audit, { tenantId, email, ...(name ? { name } : {}) })
       ).id;
     }
+    // The directory vouches for the address on the same terms as a sign-in (#31).
+    if (proved || (provider.config.trustEmail ?? false)) await markEndUserProved(trx, principalId);
   }
 
   const held = await trx
