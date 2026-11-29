@@ -468,7 +468,7 @@ const asked = (
   prefix = "",
 ) => {
   const params = new URLSearchParams(
-    Object.entries(query).map(([key, value]) => [
+    Object.entries(query).map(([key, value]): [string, string] => [
       key,
       typeof value === "string" ? value : JSON.stringify(value),
     ]),
