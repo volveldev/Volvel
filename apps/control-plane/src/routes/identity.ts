@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId, sql } from "@volvel/db";
-import { PERMISSION_KINDS } from "@volvel/manifest";
+import { PERMISSION_KINDS, PLATFORM_EVENTS } from "@volvel/manifest";
 import { CORE_NODES } from "@volvel/nodes";
 import { Type } from "typebox";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
@@ -873,6 +873,40 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           output,
         })),
       }),
+    );
+
+    app.get(
+      "/platform-events",
+      {
+        config: { access: access.signedIn },
+        schema: {
+          summary: "The events Volvel publishes itself, each with its payload as a JSON Schema",
+          description:
+            "A flow may start on one, and a script may read one. A payload that is published is " +
+            "held to the schema. The list is the same for every workspace and changes only with a " +
+            "release, so it may be kept.",
+          tags: ["flows"],
+          response: {
+            200: Type.Object({
+              items: Type.Array(
+                Type.Object({
+                  name: Type.String(),
+                  description: Type.String(),
+                  payload: AnyObject,
+                }),
+              ),
+            }),
+          },
+        },
+      },
+      async (_request, reply) =>
+        reply.header("cache-control", "private, max-age=3600").send({
+          items: PLATFORM_EVENTS.map((one) => ({
+            name: one.name,
+            description: one.description,
+            payload: one.schema,
+          })),
+        }),
     );
 
     app.get(
