@@ -27,3 +27,7 @@ Lines are those of the working tree of the branch, before its commit.
 | --- | --- | --- | --- |
 | The `workers` group was run and tried on Fly; `--url` is `http://app.process.<app>.internal:8080`, not `<app>.internal`. | `deploy/fly/README.md:5,53,56`; run on Fly | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
 | The image starts as root because Fly runs every process as the image's user and `fly.toml` cannot set a user per process group. | `Dockerfile:78-81`; `deploy/image/volvel-start:5-8` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+## Managed Postgres, tried (issue #32, 2026-11-28)
+
+Run, not read. A Fly Managed Postgres cluster (Basic, Postgres 17; 18 is not offered) was attached with `fly mpg attach`. The instance stopped at its first start: "Migration 12 (data) failed and was rolled back: permission denied to create role". `fly mpg users set-role` offers `schema_admin`, `writer` and `reader`; the attached user is already `schema_admin`. The attached `DATABASE_URL` names `pgbouncer.<cluster>.flympg.net`; `fly mpg status` lists a direct address too. The page now names a Fly Postgres app, with the database and user made as in step 2, which the same run then used. `fly storage create` set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and `BUCKET_NAME` on the app (run); the instance reads `S3_*` (`apps/control-plane/src/config.ts`).

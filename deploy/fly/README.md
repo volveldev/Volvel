@@ -9,8 +9,8 @@ The same steps, kept up to date, are in the documentation at `/docs/self-host/ho
 1. Sign in: `fly auth login`.
 2. Choose an app name and region, and set `app` and `primary_region` in `fly.toml`.
 3. Create the app: `fly apps create <app>`.
-4. Create a Managed Postgres cluster in the same region and note its connection string. Postgres 16 or newer.
-5. Create a bucket: `fly storage create`. Note the bucket name, endpoint and credentials it prints.
+4. Create a Fly Postgres app in the same region (`fly postgres create`), Postgres 16 or newer, and on it a database and a user that owns it and may create roles. The steps are in the documentation. Not Fly Managed Postgres: its users cannot create roles, which the instance needs, and its address goes through a transaction pooler.
+5. Create a bucket: `fly storage create`. Note the bucket name, endpoint and credentials it prints. It also sets them on the app under `AWS_*` names and `BUCKET_NAME`, which the instance does not read: remove those with `fly secrets unset`.
 6. Set the secrets under the names the platform reads:
 
    ```sh
@@ -38,7 +38,7 @@ From the repository root:
 fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile
 ```
 
-Managed workers run in a second process group, `workers`, on machines of their own, started by the worker host. Fly gives every machine of an app the same private network, so set the machines' firewall rules (the worker host adds them at start when it has `NET_ADMIN`, which Fly machines have) and keep the database outside the app's network: a Managed Postgres cluster is. Set the shared secret once:
+Managed workers run in a second process group, `workers`, on machines of their own, started by the worker host. Fly gives every machine of an app the same private network, so set the machines' firewall rules (the worker host adds them at start when it has `NET_ADMIN`, which Fly machines have) and keep the database in an app of its own, as a Fly Postgres app is. Set the shared secret once:
 
 ```sh
 fly secrets set --app <app> WORKER_HOST_TOKEN="$(openssl rand -hex 32)" MANAGED_WORKERS=host \
@@ -70,7 +70,7 @@ Fly does not restart a machine whose health check fails: the check only decides 
 
 `swap_size_mb` in `fly.toml` gives the machine room to slow down rather than stall. Size the machine with [Sizing and scaling](/docs/self-host/explanation/running/sizing-and-scaling) in the documentation, served at `/docs` on the instance.
 
-The database matters as much as the app. A `shared-cpu-1x` Postgres has burst credit for a while, then a fraction of a core, and every tenant's queries slow down together. Give it a `performance` CPU, or use Fly Managed Postgres, for anything past a trial.
+The database matters as much as the app. A `shared-cpu-1x` Postgres has burst credit for a while, then a fraction of a core, and every tenant's queries slow down together. Give it a `performance` CPU for anything past a trial.
 
 ## Verify
 

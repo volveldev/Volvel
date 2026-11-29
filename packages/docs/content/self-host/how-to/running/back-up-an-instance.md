@@ -25,7 +25,7 @@ By the end you have the three things a restore needs: a copy of Postgres, a copy
    ```
 
    `--no-owner` is what lets the dump be restored under any user or database name. A dump taken this way is a backup: the instance makes its policies again at the first start after a restore.
-2. Back up the object store, close to the time of the dump. For an S3 service, copy the bucket with your provider's tool. For the bundled store, stop it and copy its volume:
+2. Back up the object store, close to the time of the dump. For an S3 service, copy the bucket with any S3 tool: `aws s3 sync s3://<bucket> ./bucket --endpoint-url <the store's address>` copied 216 MB from a Tigris bucket on Fly in 10 seconds. For the bundled store, stop it and copy its volume:
 
    ```bash
    docker compose -f deploy/compose/compose.yaml stop objectstore

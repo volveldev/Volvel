@@ -1,6 +1,6 @@
 ---
 title: Install an instance on Fly.io, as an example
-description: "Deploy the image to Fly.io with a managed Postgres and a bucket, and add the workers group. An example topology; Compose is the supported one."
+description: "Deploy the image to Fly.io with a Fly Postgres app and a bucket, and add the workers group. An example topology; Compose is the supported one."
 subjects: [install]
 ---
 
@@ -9,19 +9,33 @@ subjects: [install]
 By the end the control plane runs on Fly.io. Fly is an example, not a supported topology: Compose is the supported one. The files are `deploy/fly/fly.toml` and `deploy/fly/README.md`.
 
 :::alert[What was run]{type=info}
-The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket, loaded and broken on purpose for a day. The `workers` group of step 4 was run and tried on Fly on 28 November 2026: two tenants' scripts on one worker host, under load, with the checks in [Workers, users and what a script can reach](../../explanation/running/managed-workers-and-isolation).
+The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`, a Fly Postgres app and a Tigris bucket, loaded and broken on purpose for a day. The `workers` group of step 6 was run and tried on Fly on 28 November 2026: two tenants' scripts on one worker host, under load, with the checks in [Workers, users and what a script can reach](../../explanation/running/managed-workers-and-isolation).
 :::
 
 ## Before you start
 
 - The `fly` command, signed in with `fly auth login`.
-- A Fly Managed Postgres cluster in the same region (Postgres 16 or later), and a bucket from `fly storage create`.
+- A Fly Postgres app in the same region, from `fly postgres create` (Postgres 16 or later), and a bucket from `fly storage create`.
+
+:::alert[Not Fly Managed Postgres]{type=warning}
+The instance cannot run on Fly Managed Postgres. The most a Managed Postgres user may be is `schema_admin`, which cannot create roles, and the instance makes a role for tenants' data: it stops at its first start with "permission denied to create role". The address `fly mpg attach` gives also goes through PgBouncer, a transaction pooler, which the instance cannot use ([Requirements](../../reference/running/requirements)). Tried on 28 November 2026.
+:::
 
 ## Deploy
 
 :::steps
 1. Set `app` and `primary_region` in `deploy/fly/fly.toml`, then `fly apps create <app>`.
-2. Set the secrets under the names the instance reads:
+2. Make the instance's database and its user on the Postgres app. The user owns the database and may create roles; it need not be a superuser ([Use your own Postgres](use-your-own-postgres)):
+
+   ```bash
+   fly ssh console -a <db app> -C "bash -c 'PGPASSWORD=\$OPERATOR_PASSWORD psql -h localhost -p 5433 -U postgres \
+     -c \"create role volvel login createrole password '\\''<a long random password>'\\''\" \
+     -c \"create database volvel owner volvel\"'"
+   ```
+
+   The instance's `DATABASE_URL` is then `postgres://volvel:<password>@<db app>.internal:5433/volvel`.
+3. Make the bucket with `fly storage create -n <bucket> -a <app>`. It sets its own secrets on the app, under the names `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3` and `BUCKET_NAME`, which the instance does not read: give their values again under the names below, and remove those with `fly secrets unset`.
+4. Set the secrets under the names the instance reads:
 
    ```bash
    fly secrets set --app <app> \
@@ -35,8 +49,8 @@ The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`
    ```
 
    Keep a copy of `MASTER_KEY`. Remove the two bootstrap secrets after the first sign-in.
-3. Deploy from the repository root: `fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile`.
-4. For managed workers, set the shared secret and add a `workers` group:
+5. Deploy from the repository root: `fly deploy . --config deploy/fly/fly.toml --dockerfile Dockerfile`.
+6. For managed workers, set the shared secret and add a `workers` group:
 
    ```bash
    fly secrets set --app <app> WORKER_HOST_TOKEN="$(openssl rand -hex 32)" MANAGED_WORKERS=host \
@@ -52,7 +66,7 @@ The control plane was run on Fly in November 2026 with `MANAGED_WORKERS=process`
    `app.process.<app>.internal` is the name of the control plane's process group. Do not use `<app>.internal`: it names every machine of the app, the workers' own included.
 
    Or set `MANAGED_WORKERS=false` if every tenant is served by standalone workers.
-5. Verify: `curl https://<app>.fly.dev/api/v1/readyz` and `/api/v1/instance`.
+7. Verify: `curl https://<app>.fly.dev/api/v1/readyz` and `/api/v1/instance`.
 :::
 
 ## What the file sets

@@ -12,3 +12,7 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 ## Second check (2026-11-23)
 
 Every claim read against the code and matched; commands and messages were also run in the drill (see the run log).
+
+## The bucket copy, run on Fly (issue #32, 2026-11-28)
+
+`aws s3 sync s3://<bucket> ./bucket` from a Tigris bucket of 418 objects, 216 MB, took 10 s from a machine on a home connection, and the copy restored into a new bucket whole (see the restore page's record). Run, not read.

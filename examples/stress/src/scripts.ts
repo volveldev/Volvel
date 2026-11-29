@@ -225,3 +225,52 @@ export const fillTable = defineScript({
     };
   },
 });
+
+/** The table load/write-files writes. Its columns are in platform/load/attachments.table.yaml. */
+export const ATTACHMENTS = "load/attachments";
+
+/**
+ * Stores `count` files of `megabytes` each, of random bytes so no store can shrink them, and a
+ * row in load/attachments for each. For measuring what files cost a backup, a restore and an
+ * export: run it until the tenant holds what you want to measure.
+ */
+export const writeFiles = defineScript({
+  path: "load/write-files",
+  description:
+    "Stores `count` files of `megabytes` random bytes each, with a row in load/attachments for each.",
+  input: z.object({
+    count: z.number().int().min(1).max(500).default(20).describe("How many files."),
+    megabytes: z.number().min(0.01).max(20).default(5).describe("Each file's size."),
+  }),
+  output: z.object({
+    files: z.number(),
+    bytes: z.number().describe("All the files' bytes together."),
+    seconds: z.number(),
+  }),
+  tables: [ATTACHMENTS],
+  timeoutSeconds: TIMEOUT_SECONDS,
+  memoryMb: 256,
+  async run({ count, megabytes }, ctx) {
+    const started = Date.now();
+    const size = Math.round(megabytes * 1024 * 1024);
+    const table = ctx.table(ATTACHMENTS);
+    for (let seq = 0; seq < count; seq += 1) {
+      const content = new Uint8Array(size);
+      // getRandomValues fills at most 64 KiB at a time.
+      for (let at = 0; at < size; at += 65_536) {
+        crypto.getRandomValues(content.subarray(at, Math.min(size, at + 65_536)));
+      }
+      const stored = await ctx.files.put(
+        `load-${Date.now()}-${seq}.bin`,
+        content,
+        "application/octet-stream",
+      );
+      await table.insert({ seq, file: stored.id, bytes: size });
+    }
+    return {
+      files: count,
+      bytes: count * size,
+      seconds: Math.round((Date.now() - started) / 100) / 10,
+    };
+  },
+});
