@@ -7,7 +7,7 @@ Outside contributions are not accepted yet. A contributor agreement must be in p
 ## How work is tracked
 
 - **Issues** hold the work: one per bug, feature or task, with its acceptance criteria. Planned work uses the *Milestone task* form.
-- **Milestones** group the issues of one body of work, such as a release or one of the steps in [docs/before-publicizing.md](docs/before-publicizing.md). The [project board](https://github.com/orgs/volveldev/projects) shows what is next and what is in progress.
+- **Milestones** group the issues of one body of work, such as a release, or one proof or assessment the product needs. The [project board](https://github.com/orgs/volveldev/projects) shows what is next and what is in progress.
 - **Labels** say the type (`type: bug`, `type: feature`, `type: docs`, `type: chore`, `type: security`), the area (`area: console`, `area: worker`, …), the priority (`priority: p0` to `p2`) and the state (`status: needs-triage`, `status: blocked`).
 - **A pull request** closes its issue (`Closes #123`) and is squash-merged. Its title is a [conventional commit](https://www.conventionalcommits.org): `feat(console): …`, `fix(worker): …`, `docs: …`, with `!` for a breaking change. CI checks the title.
 - **A change a person would notice adds a changeset** (`pnpm changeset`): how big it is, and what to tell people about it, in the words of the changelog. Tests, CI and refactors need none. See [.changeset/README.md](.changeset/README.md).
