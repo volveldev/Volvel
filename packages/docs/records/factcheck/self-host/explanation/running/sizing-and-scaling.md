@@ -32,3 +32,15 @@ Run, not read. Image from `main` at the merge of #99; app `volvel-proof33` with 
 | 1,811 runs, 1,808 succeeded | each tenant's runs, counted | holds |
 | p95 of reads 129 to 208 ms | the 90 stages' p95 | holds |
 | `readyz` failed once (502), in the second of the kill | probe log | holds |
+
+## Three sizes, run on Fly (issue #34, 2026-11-28)
+
+Run, not read. Image from `main` at `bb69325d`; app `volvel-proof34` and Fly Postgres app `volvel-proof34-db`, both resized together with `fly machine update --vm-size performance-Nx --vm-memory` between runs; region lax; `examples/stress` with 12 tenants, `load/records` filled to 100,000 rows each. Load from a performance-2x machine in the same region running `scripts/load/run.mjs`: `table-read` ramp from 8 readers by 8 every 45 s to 160, p95 limit 1000 ms; `run-start` with `load/quick` at 4, 8, 16 and 32 a second for 60 s each; the mix (quick ×2, sleep 5 s, hold-memory 80 MB 5 s, item) at 2 and 4 a second for 120 s. Between script tests every tenant's queue was drained, and "finished a second" is runs started over the time from the start to the last ending. A first 1x pass ran two copies of the script at once and was thrown away; the 1x script tests were run again after the queues were drained. Every app, database and bucket destroyed after.
+
+| Claim | Run | Verdict |
+| --- | --- | --- |
+| Reads a second: 47–54, 106–116, 207–231 | the table-read stages at each size | holds |
+| Readers before p95 over 1000 ms: 8 (p95 1219 at 16), 56 (1033 at 64), 160 (991) | knee of each ramp | holds |
+| Quick scripts finished a second: 2.9 (426 in 146 s, 765 in 275 s, 1,476 in 510 s), ~6 (851 in 133 s, 1,535 in 268 s), ~13 (1,717 in 134 s) | runs started and drain times | holds |
+| Mix: 1x 239 in 126 s at 2/s, 424 in 262 s at 4/s; 2x and 4x drained within 5 s at 4/s | the same | holds |
+| No request failed | `errorShare` 0 in every result | holds |

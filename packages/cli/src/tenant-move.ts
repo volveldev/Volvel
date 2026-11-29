@@ -1,5 +1,7 @@
 import { createReadStream, createWriteStream } from "node:fs";
 import { open, rename, rm, stat } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { basename, resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -44,6 +46,44 @@ const duration = (seconds: number) =>
     : `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`;
 
 /** Counts the bytes that pass, and says so once a second where there is a terminal. */
+/**
+ * Sends a stream as a request's body with node:http, and answers a fetch Response. Not fetch:
+ * Node's fetch keeps every byte of a streamed body it has sent until the request ends, so a file
+ * of several gigabytes took as much memory as its size and the process was killed (issue #34).
+ * Here the file is read only as fast as the connection takes it, and nothing sent is kept.
+ */
+export function sendStream(
+  url: string,
+  headers: Record<string, string>,
+  body: Readable,
+): Promise<Response> {
+  const target = new URL(url);
+  const send = target.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((done, fail) => {
+    const req = send(target, { method: "POST", headers }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("error", fail);
+      res.on("end", () => {
+        const answer = new Headers();
+        for (const [name, value] of Object.entries(res.headers)) {
+          if (value !== undefined)
+            answer.set(name, Array.isArray(value) ? value.join(", ") : value);
+        }
+        const status = res.statusCode ?? 0;
+        // A 204 or 304 carries no body, and a Response refuses one.
+        const content = status === 204 || status === 304 ? null : Buffer.concat(chunks);
+        done(new Response(content, { status, headers: answer }));
+      });
+    });
+    req.on("error", fail);
+    pipeline(body, req).catch((error: Error) => {
+      req.destroy(error);
+      fail(error);
+    });
+  });
+}
+
 function counting(io: Io, verb: string, total?: number) {
   const started = Date.now();
   let bytes = 0;
@@ -298,20 +338,15 @@ export async function tenantImport(
   const reading = createReadStream(file);
   reading.on("error", (error) => counted.stream.destroy(error));
   reading.pipe(counted.stream);
-  const sent = await fetch(
+  const sent = await sendStream(
     `${base}/instance/tenant-imports/staged?name=${encodeURIComponent(basename(file))}`,
     {
-      method: "POST",
-      headers: {
-        ...headers,
-        "content-type": "application/x-tar",
-        "content-length": String(size),
-        "x-export-passphrase": secret,
-      },
-      body: Readable.toWeb(counted.stream) as never,
-      // Node needs this said to send a body as it is read.
-      duplex: "half",
-    } as RequestInit,
+      ...headers,
+      "content-type": "application/x-tar",
+      "content-length": String(size),
+      "x-export-passphrase": secret,
+    },
+    counted.stream,
   ).catch((error: Error) => {
     counted.done();
     throw new CliError(

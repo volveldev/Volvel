@@ -249,7 +249,7 @@ export const writeFiles = defineScript({
   }),
   tables: [ATTACHMENTS],
   timeoutSeconds: TIMEOUT_SECONDS,
-  memoryMb: 256,
+  memoryMb: 512,
   async run({ count, megabytes }, ctx) {
     const started = Date.now();
     const size = Math.round(megabytes * 1024 * 1024);

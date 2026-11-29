@@ -63,6 +63,21 @@ Measured in November 2026 on one dedicated CPU and 2 GB for the control plane an
 
 These are one machine's figures, not a promise. The fixtures that put on the load are `examples/stress` in the repository, so the test can be run again.
 
+## What more hardware buys
+
+Measured on Fly on 28 November 2026 with one instance resized between runs, so that the data, the load and the machine sending it were the same at each size. The control plane ran scripts in `process` mode. The database was always the same size as the control plane, with 12 tenants and a table of 100,000 rows in each. The load came from a machine beside them.
+
+| | 1 CPU, 2 GB | 2 CPUs, 4 GB | 4 CPUs, 8 GB |
+| --- | --- | --- | --- |
+| Reads and totals of the tables, a second | about 50 | about 115 | about 220 |
+| Readers at once before the slowest twentieth took over a second | 8 | 56 | 160, and not yet over |
+| Scripts that return at once, finished a second | 2.9 | about 6 | about 13 |
+| A mix of short scripts and ones that sleep or hold 80 MB for five seconds | kept up at 2 a second; at 4 a second, 1.6 a second finished | kept up at 4 a second | kept up at 4 a second |
+
+Each doubling a little more than doubled what the instance did, and no request failed at any size. Doubling only the control plane, or only the database, was not measured: reads of large tables are the database's work, and scripts are the control plane's.
+
+The scripts that return at once finished at 2.9 a second here and about four a second in the earlier test: the earlier figure was over 24 tenants and different scripts, and is not this table's.
+
 ## The database's connection budget
 
 Every tenant's table requests share one pool of connections per replica, on the instance's database and on each dedicated database. Each tenant has a share of it:
