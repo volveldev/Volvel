@@ -33,7 +33,7 @@ A step that fails takes its error path, the red dot, if it has one. The step is 
 
 Steps have no retry setting. A script has its own retries, and its default is none. A failed run can be run again from its failed step; see [Retry or cancel runs](../../how-to/flows/retry-or-cancel-runs).
 
-An **Approval** that is rejected, or that times out, fails like any step: it takes its error path, or fails the flow. A **For each** can keep going when an item fails; the failed item then gives `error.message` in the list.
+An **Approval** leaves by one of three outcomes, **approved**, **refused** or **timed out**, each a path you draw from it. An outcome with no path fails the step and the flow. The error path of an approval is for a real failure, such as a detail that cannot be worked out. A **For each** can keep going when an item fails; the failed item then gives `error.message` in the list.
 
 ## Waiting
 

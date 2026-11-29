@@ -20,7 +20,7 @@ Where a field says it takes an expression, it is written in CEL: see [Expression
 | **For each** (`foreach`) | **Items**, a script or **Or a flow**, **Input**, **Keep going when an item fails**, **How many at once (optional)**. | A list, in order, of what each item gave. | 1000 items. 1 to 20 at once; empty means one at a time. An item that failed gives `error.message` when you keep going. |
 | **Join** (`join`) | None. | Nothing. | Needs two or more paths into it. No error path. |
 | **Wait** (`delay`) | **How long to wait**: an amount and a unit. In a file, `seconds`, or `until`: an expression that gives a moment (a timestamp), not both. | Nothing. | 1 second to 30 days, for `seconds` and for `until` alike. A moment already past does not wait. `until` must give a timestamp, or the step fails. No error path. |
-| **Approval** (`approval`) | **What is being approved**, **Detail to show**, **Give up after**, **Who may decide**, **Where it waits**. | `approved`, `comment` and, when a link decided it, `via`. | Title 200 characters. **Give up after** up to 30 days. A rejection or a timeout takes its error path, or fails the flow when it has none. |
+| **Approval** (`approval`) | **What is being approved**, **Detail to show**, **Give up after**, **Who may decide**, **Where it waits**. | `outcome`, `approved`, `comment`, `decided_by` (`type`, `id` and `name`, null for a timeout) and, when it was decided in an app, `via`. | Title 200 characters. **Give up after** up to 30 days. It leaves by `approved`, `refused` or `timed_out`, each a path that must say which; an outcome with no path fails the flow. The error path is for a real failure. |
 | **Fail** (`fail`) | **Message**, an expression that gives text. | Nothing. | Ends the flow as failed. No error path. |
 
 A start is also a step. See [Ways a flow starts](starts).
@@ -43,7 +43,7 @@ None of them retries. The full list of fields is the generated [nodes reference]
 
 **Who may decide** takes groups, by key, and roles, by name. Left empty, anyone with the `approval:write` permission may decide. A person who decides needs `approval:write` in any case. Groups are matched by key first, then by name, and are looked up when the wait starts. **Where it waits** is **This workspace**, or **This workspace and the tenant**.
 
-An approval is mailed to up to 50 people. The links in the mail last 48 hours, or until **Give up after**. The title is shown masked, in the queue, the mail and the agent tools, wherever the run was given a secret; the audit entry keeps it as written. A decision needs a reason when it rejects, on every route. Rejecting fails the step: the flow takes its error path, or fails if it has none.
+An approval is mailed to up to 50 people. The links in the mail last 48 hours, or until **Give up after**. The title is shown masked, in the queue, the mail and the agent tools, wherever the run was given a secret; the audit entry keeps it as written. A decision needs a reason when it rejects, on every route. Rejecting takes the flow down its refused path, or fails the flow if it has none.
 
 ## Answers and errors
 

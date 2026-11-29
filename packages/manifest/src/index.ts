@@ -99,6 +99,8 @@ export {
   sameResourceFile,
 } from "./files.js";
 export {
+  APPROVAL_OUTCOMES,
+  type ApprovalOutcome,
   addressedStarts,
   checkFlow,
   DELAY_MAX_SECONDS,
@@ -116,6 +118,7 @@ export {
   OTHERWISE,
   RESPONSE_HEADERS_REFUSED,
   reachableFrom,
+  upgradeFlowBody,
   type WebhookVerify,
 } from "./flow.js";
 export {
@@ -133,6 +136,7 @@ export {
   stepOutputSchema,
   stepTable,
 } from "./flow-schemas.js";
+export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,

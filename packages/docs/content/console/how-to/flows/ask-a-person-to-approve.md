@@ -22,7 +22,7 @@ By the end a flow will wait for a person at an Approval step, and you will have 
 4. In **Give up after (optional)**, set an **Amount** and a **Unit** (seconds, minutes, hours or days), up to 30 days, if the step should fail when nobody decides. Left empty, it waits as long as it takes.
 5. Under **Who may decide**, pick **Groups** and **Roles**. Left empty, anyone with `approval:write` may decide.
 6. In **Where it waits**, choose **This workspace**, or **This workspace and the tenant**.
-7. Connect the step's red dot to what should happen when it is rejected or times out. With no error path the flow fails.
+7. Connect what should happen for each outcome: **When approved, go to**, **When refused, go to** and **When timed_out, go to**. An outcome with nothing connected fails the flow. **On failure, go to** is only for a real failure, such as a detail that cannot be worked out.
 8. Save, then press **Test** to try it. A test mails the approvers with the subject "[Test] Approval needed: <title>".
 :::
 
@@ -31,7 +31,7 @@ By the end a flow will wait for a person at an Approval step, and you will have 
 :::steps
 1. Open **Operate**, then **Approvals**. The chips are **Waiting for you**, **Waiting for others** and **Decided**. Choose the approval in **Waiting for you**.
 2. Press **Approve** or **Reject**. A dialog asks "Note (optional)" for an approval, or "Why is it rejected?" for a rejection, which must be answered.
-3. Press **Approve** or **Reject** in the dialog. The console says "Approved “<title>”. The flow goes on." or "Rejected “<title>”. Rejecting fails the step: the flow takes its error path, or fails if it has none."
+3. Press **Approve** or **Reject** in the dialog. The console says "Approved “<title>”. The flow goes on." or "Rejected “<title>”. Rejecting takes the flow down its refused path, or fails the flow if it has none."
 :::
 
 You can also decide from the run's page, which says "Waiting for approval: <title>" and "You may decide this." with **Approve** and **Reject**, or from several at once on the Approvals screen.
@@ -50,7 +50,7 @@ The link works once, until 48 hours after it was sent or until **Give up after**
 
 ## The result
 
-On approval the flow goes on, and the step's `approved` is true with the `comment` you gave. On a rejection or a timeout, the step failed and `steps.<name>.error.message` holds the reason. A decision made by a service account is listed with its name.
+On approval the flow goes on, and the step's `approved` is true with the `comment` you gave. On a rejection the step leaves by `refused`, and on a timeout by `timed_out`, with `approved` false. `steps.<name>.output.decided_by` says who decided, as `type`, `id` and `name`, and is null when nobody did. A decision made by a service account is listed with its name.
 
 ## If it does not work
 

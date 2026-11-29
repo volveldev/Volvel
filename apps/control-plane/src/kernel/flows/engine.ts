@@ -33,6 +33,7 @@ import { observe } from "../metrics.js";
 import { type AliasUse, formerPaths, resolveResource } from "../resolve.js";
 import { traceFlowRun, traceFor } from "../trace.js";
 import { expireLinks, mailApprovers } from "./approval-links.js";
+import { approvalOutcomeOf, isUnroutedOutcome } from "./approval-outcome.js";
 import { resolveApprovers } from "./approvers.js";
 import { buildContext, type ContextStep, readOutput, tooLargeIn } from "./context.js";
 import { ExpressionError } from "./expressions.js";
@@ -257,7 +258,13 @@ export async function startFlowRun(kernel: Kernel, trx: Trx, startRequest: Start
  */
 export function keptNodes(
   body: FlowBody,
-  steps: { node_id: string; item_key: string; status: string; handled: boolean }[],
+  steps: {
+    node_id: string;
+    item_key: string;
+    status: string;
+    handled: boolean;
+    output_name?: string | null;
+  }[],
   triggerNode: string,
 ): Set<string> {
   const top = new Map(
@@ -265,6 +272,15 @@ export function keptNodes(
   );
   const done = (node: string) => {
     const step = top.get(node);
+    // An approval that was refused, or timed out, is asked again, as it was before it was an outcome.
+    if (
+      step?.status === "succeeded" &&
+      body.nodes[node]?.type === "approval" &&
+      approvalOutcomeOf({ status: step.status, output_name: step.output_name ?? null }) !==
+        "approved"
+    ) {
+      return false;
+    }
     return (
       step !== undefined &&
       (step.status === "succeeded" ||
@@ -590,11 +606,18 @@ class Advance {
       for (const step of [...this.#steps.values()]) {
         if (isActive(step) && (await this.#settle(step))) moved = true;
       }
+      // A refusal or a timeout with no edge for it ends the flow as it did before it was an
+      // outcome: the step fails, so a retry, the lists and every reader of a status see a failure.
+      for (const step of this.#steps.values()) await this.#failUnrouted(step);
       const failed = [...this.#steps.values()].find(
         (step) => step.item_key === "" && step.status === "failed" && !step.handled,
       );
       if (failed) {
-        if (this.#outgoing(failed.node_id).some((edge) => edge.error)) {
+        // The error path is for a real failure: an outcome with no edge does not take it.
+        if (
+          !isUnroutedOutcome(failed) &&
+          this.#outgoing(failed.node_id).some((edge) => edge.error)
+        ) {
           await this.#update(failed, { handled: true });
           moved = true;
         } else {
@@ -618,6 +641,27 @@ class Advance {
     }
     if ([...this.#steps.values()].some(isActive)) return undefined;
     return this.#finish("succeeded");
+  }
+
+  /** An approval that left by an outcome nobody drew an edge for fails, with the words it always had. */
+  async #failUnrouted(step: StepRow) {
+    if (
+      step.item_key !== "" ||
+      step.status !== "succeeded" ||
+      this.#body.nodes[step.node_id]?.type !== "approval"
+    ) {
+      return;
+    }
+    const outcome = approvalOutcomeOf(step);
+    if (outcome !== "refused" && outcome !== "timed_out") return;
+    if (this.#outgoing(step.node_id).some((edge) => edge.output === outcome)) return;
+    const output = (await this.#outputOf(step)) as { comment?: string | null } | null;
+    await this.#fail(
+      step,
+      outcome === "timed_out"
+        ? "Nobody decided before the approval timed out."
+        : `Rejected${output?.comment ? `: ${output.comment}` : "."}`,
+    );
   }
 
   // ----- State -----
@@ -745,7 +789,8 @@ class Advance {
       if (edge.output !== undefined) return source.output_name === edge.output ? "taken" : "dead";
       return "taken";
     }
-    if (source.status === "failed") return edge.error ? "taken" : "dead";
+    if (source.status === "failed")
+      return edge.error && !isUnroutedOutcome(source) ? "taken" : "dead";
     return "dead";
   }
 
@@ -1168,7 +1213,15 @@ class Advance {
     if (node.type === "foreach") return this.#settleForeach(step);
     if (step.wake_at && step.wake_at <= new Date()) {
       if (node.type === "delay") await this.#succeed(step, null);
-      else await this.#fail(step, "Nobody decided before the approval timed out.");
+      else {
+        // Nobody decided: the step ends by its `timed_out` outcome, and the run loop fails it when
+        // the flow has no edge for that.
+        await this.#succeed(
+          step,
+          { outcome: "timed_out", approved: false, comment: null, decided_by: null },
+          { output_name: "timed_out" },
+        );
+      }
       return true;
     }
     return false;
@@ -1392,6 +1445,28 @@ export function deciderOf(principal: {
     : null;
 }
 
+/** Who decided, as the flow reads it: `{ type, id, name }`. The name is the member's name or email, or the service account's. */
+async function deciderName(
+  trx: Trx,
+  decider: { type: string; id: string } | null,
+): Promise<{ type: string; id: string; name: string } | null> {
+  if (!decider) return null;
+  if (decider.type === "service_account") {
+    const row = await trx
+      .selectFrom("service_account")
+      .select("name")
+      .where("id", "=", decider.id)
+      .executeTakeFirst();
+    return { ...decider, name: row?.name ?? "A service account" };
+  }
+  const row = await trx
+    .selectFrom("member")
+    .select(["name", "email"])
+    .where("id", "=", decider.id)
+    .executeTakeFirst();
+  return { ...decider, name: row?.name || row?.email || "A member" };
+}
+
 /** Records a person's decision on a waiting approval step. */
 export async function decideApproval(
   trx: Trx,
@@ -1432,18 +1507,23 @@ export async function decideApproval(
       { path: "/comment", message: "is needed" },
     ]);
   }
+  const outcome = request.approve ? "approved" : "refused";
+  const decider = await deciderName(trx, request.decidedBy);
+  // The step ends `succeeded` either way, by its outcome: the engine fails a refusal that has no
+  // edge when it next advances the flow.
   await trx
     .updateTable("step_run")
     .set({
-      status: request.approve ? "succeeded" : "failed",
+      status: "succeeded",
+      output_name: outcome,
       output: JSON.stringify({
+        outcome,
         approved: request.approve,
         comment: request.comment ?? null,
+        decided_by: decider,
         ...(request.via === "app" ? { via: request.via } : {}),
       }),
-      error: request.approve
-        ? null
-        : JSON.stringify({ message: `Rejected${request.comment ? `: ${request.comment}` : "."}` }),
+      error: null,
       decided_by: request.decidedBy?.id ?? null,
       decided_by_type: request.decidedBy?.type ?? null,
       decided_via: request.via,

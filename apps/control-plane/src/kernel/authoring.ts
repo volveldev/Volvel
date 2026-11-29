@@ -20,7 +20,7 @@ import {
   renamedQuery,
 } from "./dashboard-queries.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
-import { loadBundle, storeBundle } from "./execution/bundles.js";
+import { loadUpgradedBundle, storeBundle } from "./execution/bundles.js";
 import { deployBundle } from "./execution/deploy.js";
 import { onTaskEnded, queueTask } from "./execution/tasks.js";
 import type { WorkspaceRef } from "./http.js";
@@ -139,7 +139,7 @@ async function activeBundle(kernel: Kernel, db: Db | Trx, workspaceId: string) {
     .select(["bundle.id", "bundle.storage_key", "bundle.version"])
     .where("workspace.id", "=", workspaceId)
     .executeTakeFirst();
-  return row ? { ...row, content: await loadBundle(kernel, row) } : undefined;
+  return row ? { ...row, content: await loadUpgradedBundle(kernel, row) } : undefined;
 }
 
 /**
@@ -790,7 +790,7 @@ export async function keepConsoleManaged(
     .where("workspace_id", "=", workspace.id)
     .executeTakeFirst();
   if (!row) return bundleId;
-  const { digest: _digest, ...uploaded } = await loadBundle(kernel, row);
+  const { digest: _digest, ...uploaded } = await loadUpgradedBundle(kernel, row);
   const saysWhatIsManaged = uploaded.manifests.some(
     (manifest) => manifest.ownership === "ui" && !manifest.path.startsWith(CORE_PREFIX),
   );

@@ -33,4 +33,4 @@ An expression field is plain text with no autocomplete. After you stop typing fo
 - A field that is not there is an error. Use `has(trigger.name)` first. An optional form question left unanswered is absent.
 - `duration` has no day: write `24h`.
 - A flow's output is its last steps only, by name.
-- A rejection or timeout of an **Approval** is in `steps.<name>.error.message`. The output of an approval is readable only when it was approved.
+- An **Approval** gives `steps.<name>.output` whichever way it ends: `outcome` (`approved`, `refused` or `timed_out`), `approved`, `comment` and `decided_by`. A flow reads them in the step that follows the outcome. `steps.<name>.error.message` is only there when the step failed for real.

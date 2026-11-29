@@ -269,7 +269,12 @@ describe("deciding from the link", () => {
     expect(decided.body).toMatchObject({ decision: "approve", approver: { name: "Bob" } });
     const done = await flowRun(run, (body) => body.status === "succeeded");
     const step = done.steps.find((one: { node: string }) => one.node === "ask");
-    expect(step.output).toEqual({ approved: true, comment: "Receipt checked" });
+    expect(step.output).toEqual({
+      outcome: "approved",
+      approved: true,
+      comment: "Receipt checked",
+      decided_by: { type: "member", id: expect.any(String), name: expect.any(String) },
+    });
     const audit = await t.db
       .selectFrom("audit_entry")
       .select(["action", "actor_type", "actor_id", "details"])

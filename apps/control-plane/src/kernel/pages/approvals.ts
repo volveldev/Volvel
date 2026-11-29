@@ -5,6 +5,7 @@ import { check } from "../authorize.js";
 import { badRequest, conflict, forbiddenBecause, HttpError, notFound } from "../errors.js";
 import type { Known } from "../execution/redact.js";
 import { approvalDetail, approvalTitle } from "../flows/approval-detail.js";
+import { isApproved } from "../flows/approval-outcome.js";
 import { approversOf, approverTitles, describeApprovers, isApprover } from "../flows/approvers.js";
 import { decideApproval, kickFlow } from "../flows/engine.js";
 import { flowKnown } from "../flows/known.js";
@@ -371,7 +372,7 @@ export async function readApprovals(
       mayDecide: false,
       approvers: null,
       decision: {
-        approved: row.status === "succeeded",
+        approved: isApproved(row),
         by: row.name || row.email || row.service_name || "A member",
         at: row.finished_at ? row.finished_at.toISOString() : null,
         comment: row.decision_comment,
@@ -412,6 +413,7 @@ async function decidedSteps(
       "step_run.node_id",
       "step_run.detail",
       "step_run.status",
+      "step_run.output_name",
       "step_run.decision_comment",
       "step_run.decided_via",
       "step_run.started_at",
@@ -562,6 +564,7 @@ export async function decideFromPage(
       .select([
         "service_account.name as decider_service",
         "step_run.status",
+        "step_run.output_name",
         "step_run.detail",
         "step_run.decided_by",
         "step_run.decision_comment",
@@ -646,6 +649,7 @@ export async function decideFromPage(
 async function whoDecided(
   step: {
     status: string;
+    output_name: string | null;
     decided_by: string | null;
     decider_name: string | null;
     decider_email: string | null;
@@ -658,8 +662,9 @@ async function whoDecided(
 ): Promise<string> {
   if (step.decided_by) {
     const who = step.decider_name || step.decider_email || step.decider_service || "Someone";
-    const what = step.status === "succeeded" ? "approved" : "rejected";
-    const same = (wanted === "approve") === (step.status === "succeeded");
+    const approved = isApproved(step);
+    const what = approved ? "approved" : "rejected";
+    const same = (wanted === "approve") === approved;
     return `${who} ${what} this ${agoWords(step.finished_at)}${same ? ", as you meant to" : ""}.`;
   }
   if (step.flow_status !== "running") {
