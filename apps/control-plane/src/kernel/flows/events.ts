@@ -208,13 +208,21 @@ export async function publishPlatformEvent(
     depth: number;
   },
 ): Promise<void> {
-  // The schema is what editors and checks tell flows the payload holds, so it is held to here: a
-  // payload that breaks it is the platform's own mistake, and is refused, not sent on.
+  // The schema is what editors and checks tell flows the payload holds. A payload that breaks it
+  // is the platform's own mistake: under the tests it is refused, so the mistake fails CI; in a
+  // running instance it is logged and still sent on, since dropping it would stop the flows that
+  // wait for it.
   const schema = PLATFORM_EVENTS.find((one) => one.name === event.name)?.schema;
   if (!schema) throw new Error(`${event.name} is not an event the platform lists.`);
   const issues = validateJson(schema, event.payload, "/payload", true);
   if (issues.length > 0) {
-    throw badRequest(`The payload of ${event.name} does not match its schema.`, issues);
+    if (process.env.VITEST) {
+      throw badRequest(`The payload of ${event.name} does not match its schema.`, issues);
+    }
+    kernel.log.warn(
+      { event: event.name, issues },
+      "a platform event's payload does not match its schema; it is sent on as it is",
+    );
   }
   const heard = await kernel.db
     .selectFrom("trigger_state")

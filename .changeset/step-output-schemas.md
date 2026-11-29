@@ -17,6 +17,7 @@
 
 ### For operators
 
-- **Platform events are held to their payload schemas.** The events Volvel publishes itself
-  (`platform/run-failed`, `platform/row-changed` and the rest) are checked against a JSON Schema
-  before they are stored, so the payload a flow reads is the one the reference documents.
+- **Platform events have payload schemas.** The events Volvel publishes itself
+  (`platform/run-failed`, `platform/row-changed` and the rest) each have a JSON Schema, which the
+  console and the checks use to say what a flow can read. A payload that does not match is logged
+  as a warning and still delivered.
