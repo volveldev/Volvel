@@ -213,10 +213,10 @@ export async function publishPlatformEvent(
   // running instance it is logged and still sent on, since dropping it would stop the flows that
   // wait for it.
   const schema = PLATFORM_EVENTS.find((one) => one.name === event.name)?.schema;
-  if (!schema) throw new Error(`${event.name} is not an event the platform lists.`);
+  if (!schema) throw new Error(`${event.name} is not an event Volvel lists.`);
   const issues = validateJson(schema, event.payload, "/payload", true);
   if (issues.length > 0) {
-    if (process.env.VITEST) {
+    if (process.env.NODE_ENV === "test") {
       throw badRequest(`The payload of ${event.name} does not match its schema.`, issues);
     }
     kernel.log.warn(
