@@ -4,6 +4,11 @@
   "type": "module",
   "description": "A docs site's pages, drawn: the stylesheet, the script, the icons and the page functions that turn a set of documentation into HTML that works with scripts off.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/docs-site"
+  },
   "sideEffects": false,
   "exports": {
     ".": {

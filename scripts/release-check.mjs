@@ -10,6 +10,9 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+/** Where the packages are built: npm checks it against the provenance of each one. */
+const REPOSITORY = "git+https://github.com/volveldev/Volvel.git";
+
 /** What is published, and what each pack has to hold. */
 export const PUBLISHED = [
   {
@@ -90,6 +93,12 @@ try {
     const manifest = JSON.parse(run("tar", ["-xzOf", join(out, pack), "package/package.json"]));
     if (manifest.private) problems.push(`${one.name}: is marked private.`);
     if (manifest.name !== one.name) problems.push(`${one.name}: is named ${manifest.name}.`);
+    // npm refuses a package staged with provenance unless its repository is the one that built
+    // it (0.7.0's tag failed on this; the rehearsal's --dry-run does not check it).
+    if (manifest.repository?.url !== REPOSITORY || manifest.repository?.directory !== one.folder)
+      problems.push(
+        `${one.name}: its repository is not { url: "${REPOSITORY}", directory: "${one.folder}" }.`,
+      );
     const needs = { ...manifest.dependencies, ...manifest.peerDependencies };
     for (const [name, range] of Object.entries(needs)) {
       if (String(range).startsWith("workspace:")) {

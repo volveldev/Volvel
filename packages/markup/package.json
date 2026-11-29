@@ -4,6 +4,11 @@
   "type": "module",
   "description": "One page of documentation: Markdown to a checked tree, drawn as React, HTML or plain text. Nothing in it runs as code.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/volveldev/Volvel.git",
+    "directory": "packages/markup"
+  },
   "sideEffects": [
     "./dist/prism.js",
     "./dist/prism-manual.js",
