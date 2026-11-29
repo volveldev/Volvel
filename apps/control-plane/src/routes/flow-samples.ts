@@ -10,6 +10,7 @@ import { flowKnown } from "../kernel/flows/known.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
+import { listOf } from "../pagination.js";
 import { Id, iso, NoContent, Time, WorkspaceParams } from "./shared.js";
 
 /** The most samples one start keeps: the editor lists them all, to suggest and to preview from. */
@@ -165,7 +166,7 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["flows"],
           params: WorkspaceParams,
           querystring: Type.Object({ flow: FlowPath, start: StartName }),
-          response: { 200: Type.Object({ items: Type.Array(Sample) }) },
+          response: { 200: listOf(Sample, MAX_SAMPLES_PER_START) },
         },
       },
       async ({ ctx, params, query }) => {
