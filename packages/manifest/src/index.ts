@@ -137,7 +137,6 @@ export {
   stepOutputSchema,
   stepTable,
 } from "./flow-schemas.js";
-export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   type ContractManifest,
   contractsFromManifests,
@@ -156,6 +155,7 @@ export {
   startsReaching,
   unionOfStarts,
 } from "./flow-scope.js";
+export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,
