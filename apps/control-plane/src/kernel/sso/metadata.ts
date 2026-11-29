@@ -19,15 +19,19 @@ export function parseXml(xml: string, what: string): Node {
   if (/<!DOCTYPE/i.test(xml) || /<!ENTITY/i.test(xml)) {
     throw badRequest(`${what} has a document type, which is refused.`);
   }
-  let failed = false;
-  const document = new DOMParser({
-    errorHandler: {
-      warning: () => {},
-      error: () => (failed = true),
-      fatalError: () => (failed = true),
-    },
-  }).parseFromString(xml, "text/xml") as unknown as { documentElement: Node | null };
-  if (failed || !document?.documentElement) throw badRequest(`${what} is not well-formed XML.`);
+  // Anything xmldom reports as an error is refused, not recovered from: a recoverable error, such
+  // as an end tag with content after its name, ends the parse as a fatal one does (xmldom 0.9).
+  let document: { documentElement: Node | null } | undefined;
+  try {
+    document = new DOMParser({
+      onError: (level) => {
+        if (level !== "warning") throw new Error(level);
+      },
+    }).parseFromString(xml, "text/xml") as unknown as { documentElement: Node | null };
+  } catch {
+    throw badRequest(`${what} is not well-formed XML.`);
+  }
+  if (!document?.documentElement) throw badRequest(`${what} is not well-formed XML.`);
   return document.documentElement;
 }
 
