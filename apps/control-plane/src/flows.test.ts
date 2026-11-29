@@ -6,6 +6,7 @@ import {
   type BundleManifest,
   bundleDigest,
   type FlowBody,
+  formatFor,
   type SchemaContext,
   stepOutputSchema,
   validateJson,
@@ -163,7 +164,7 @@ function bundle(
       },
       [
         ["start", "gate"],
-        ["gate", "b"],
+        ["gate", "b", { output: "approved" }],
         ["b", "c"],
       ],
     ),
@@ -442,18 +443,16 @@ function bundle(
         ["gate", "caught", { error: true }],
       ],
     ),
-    // A flow as an older CLI built it: nothing says which outcome, and an error edge for both.
+    // In format 5 an approval with only an error edge is read as written: a refusal has no path.
     flow(
-      "old-approval",
+      "error-only",
       {
         start: manual,
-        gate: { type: "approval", title: "Old", timeoutSeconds: 3600 },
-        send: set({ sent: "true" }),
+        gate: { type: "approval", title: "Error only", timeoutSeconds: 3600, surface: "tenant" },
         caught: set({ caught: "true" }),
       },
       [
         ["start", "gate"],
-        ["gate", "send"],
         ["gate", "caught", { error: true }],
       ],
     ),
@@ -486,7 +485,7 @@ function bundle(
       },
       [
         ["start", "gate"],
-        ["gate", "send"],
+        ["gate", "send", { output: "approved" }],
       ],
     ),
     flow(
@@ -620,7 +619,7 @@ function bundle(
     ),
   ]);
   const unsigned = {
-    formatVersion: 1 as const,
+    formatVersion: formatFor(1, manifests),
     sdkVersion: "0.2.0",
     core: { min: "0.0.0", below: "99.0.0" },
     manifests,
@@ -1759,7 +1758,7 @@ describe("waiting", () => {
         },
         edges: [
           { from: "start", to: "gate" },
-          { from: "gate", to: "after" },
+          { from: "gate", to: "after", output: "approved" },
         ],
       },
     });
@@ -1898,38 +1897,140 @@ describe("waiting", () => {
     expect(step(done, "send").status).toBe("skipped");
   });
 
-  test("a flow an older CLI built, with an unlabelled edge and an error edge, behaves as it did", async () => {
-    const refused = await start("old-approval");
+  test("a format 5 bundle is read as written: an approval with only an error edge is not upgraded", async () => {
+    const id = await start("error-only");
     await until(
-      () => read(refused),
+      () => read(id),
       (r) => step(r, "gate")?.status === "waiting",
     );
-    await alice.post(`${ws()}/flow-runs/${refused}/approvals/gate`, {
+    const definition = (await alice.get(`${ws()}/flow-runs/${id}/definition`)).body;
+    expect(definition.edges).toEqual([
+      { from: "start", to: "gate" },
+      { from: "gate", to: "caught", error: true },
+    ]);
+    await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, {
       decision: "reject",
       comment: "No",
     });
-    const done = await finished(refused);
-    // The bundle holds the old shape, and the flow is read in the new one.
-    const definition = (await alice.get(`${ws()}/flow-runs/${refused}/definition`)).body;
-    expect(definition.edges).toEqual([
-      { from: "start", to: "gate" },
-      { from: "gate", to: "send", output: "approved" },
-      { from: "gate", to: "caught", output: "refused" },
-      { from: "gate", to: "caught", output: "timed_out" },
-    ]);
-    expect(done.status).toBe("succeeded");
-    expect(step(done, "caught").status).toBe("succeeded");
-    expect(step(done, "send").status).toBe("skipped");
+    const done = await finished(id);
+    expect(done.status).toBe("failed");
+    expect(step(done, "caught")?.status).not.toBe("succeeded");
+  });
 
-    const approved = await start("old-approval");
-    await until(
-      () => read(approved),
-      (r) => step(r, "gate")?.status === "waiting",
-    );
-    await alice.post(`${ws()}/flow-runs/${approved}/approvals/gate`, { decision: "approve" });
-    const ok = await finished(approved);
-    expect(step(ok, "send").status).toBe("succeeded");
-    expect(step(ok, "caught").status).toBe("skipped");
+  test("a format 4 bundle, as an older CLI built it, is read upgraded and behaves as it did", async () => {
+    const flows = [
+      flow(
+        "old-approval",
+        {
+          start: manual,
+          gate: { type: "approval", title: "Old", timeoutSeconds: 3600 },
+          send: set({ sent: "true" }),
+          caught: set({ caught: "true" }),
+        },
+        [
+          ["start", "gate"],
+          ["gate", "send"],
+          ["gate", "caught", { error: true }],
+        ],
+      ),
+      // The shape that format 5 reads as written, in format 4 stands for an old flow.
+      flow(
+        "old-error-only",
+        {
+          start: manual,
+          gate: { type: "approval", title: "Old", timeoutSeconds: 3600 },
+          caught: set({ caught: "true" }),
+        },
+        [
+          ["start", "gate"],
+          ["gate", "caught", { error: true }],
+        ],
+      ),
+    ];
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.2.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: flows,
+      code: "",
+    };
+    const old: Bundle = { ...unsigned, digest: bundleDigest(unsigned) };
+    // A bundle that says an outcome is not format 4.
+    const claims = {
+      ...unsigned,
+      manifests: [
+        flow(
+          "claims",
+          { start: manual, gate: { type: "approval", title: "X" }, a: set({ a: "1" }) },
+          [
+            ["start", "gate"],
+            ["gate", "a", { output: "approved" }],
+          ],
+        ),
+      ],
+    };
+    const refusedUpload = await alice.post(`${ws()}/bundles`, {
+      ...claims,
+      digest: bundleDigest(claims),
+    });
+    expect(refusedUpload.status).toBe(400);
+    expect(JSON.stringify(refusedUpload.body)).toContain("format 5");
+    try {
+      const stored = await alice.post(`${ws()}/bundles`, old);
+      expect(stored.status, JSON.stringify(stored.body)).toBeLessThan(300);
+      const put = await alice.post(`${ws()}/deployments`, {
+        bundleId: stored.body.id,
+        allowDelete: bundle().manifests.map((one) => one.path),
+      });
+      expect(put.status, JSON.stringify(put.body)).toBe(201);
+      const refused = await start("old-approval");
+      await until(
+        () => read(refused),
+        (r) => step(r, "gate")?.status === "waiting",
+      );
+      await alice.post(`${ws()}/flow-runs/${refused}/approvals/gate`, {
+        decision: "reject",
+        comment: "No",
+      });
+      const done = await finished(refused);
+      // The bundle holds the old shape, and the flow is read in the new one.
+      const definition = (await alice.get(`${ws()}/flow-runs/${refused}/definition`)).body;
+      expect(definition.edges).toEqual([
+        { from: "start", to: "gate" },
+        { from: "gate", to: "send", output: "approved" },
+        { from: "gate", to: "caught", output: "refused" },
+        { from: "gate", to: "caught", output: "timed_out" },
+      ]);
+      expect(done.status).toBe("succeeded");
+      expect(step(done, "caught").status).toBe("succeeded");
+      expect(step(done, "send").status).toBe("skipped");
+
+      const approved = await start("old-approval");
+      await until(
+        () => read(approved),
+        (r) => step(r, "gate")?.status === "waiting",
+      );
+      await alice.post(`${ws()}/flow-runs/${approved}/approvals/gate`, { decision: "approve" });
+      const ok = await finished(approved);
+      expect(step(ok, "send").status).toBe("succeeded");
+      expect(step(ok, "caught").status).toBe("skipped");
+
+      const errorOnly = await start("old-error-only");
+      const upgraded = (await alice.get(`${ws()}/flow-runs/${errorOnly}/definition`)).body;
+      expect(upgraded.edges).toEqual([
+        { from: "start", to: "gate" },
+        { from: "gate", to: "caught", output: "refused" },
+        { from: "gate", to: "caught", output: "timed_out" },
+      ]);
+      await alice.post(`${ws()}/flow-runs/${errorOnly}/cancel`);
+    } finally {
+      const stored = await alice.post(`${ws()}/bundles`, bundle());
+      const back = await alice.post(`${ws()}/deployments`, {
+        bundleId: stored.body.id,
+        allowDelete: ["old-approval", "old-error-only"],
+      });
+      expect(back.status, JSON.stringify(back.body)).toBe(201);
+    }
   });
 
   test("an approval nobody decides times out and fails", async () => {

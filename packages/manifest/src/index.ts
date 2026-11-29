@@ -35,6 +35,7 @@ export {
   MAX_BUNDLE_ASSETS,
   MAX_BUNDLE_SOURCE,
   needsFormat4,
+  needsFormat5,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";

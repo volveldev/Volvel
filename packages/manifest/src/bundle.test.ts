@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { type BundleManifest, bundleDigest, formatFor, keyOf, needsFormat4 } from "./bundle.js";
+import {
+  type BundleManifest,
+  bundleDigest,
+  formatFor,
+  keyOf,
+  needsFormat4,
+  needsFormat5,
+} from "./bundle.js";
 import { checkBundleAssets, checkBundleManifests } from "./bundle-check.js";
 
 const variable = (path: string, extra: Partial<BundleManifest> = {}): BundleManifest => ({
@@ -11,7 +18,7 @@ const variable = (path: string, extra: Partial<BundleManifest> = {}): BundleMani
   ...extra,
 });
 
-const unsigned = (formatVersion: 1 | 2 | 3 | 4, manifests: BundleManifest[]) => ({
+const unsigned = (formatVersion: 1 | 2 | 3 | 4 | 5, manifests: BundleManifest[]) => ({
   formatVersion,
   sdkVersion: "0.5.0",
   core: { min: "0.5.0", below: "0.6.0" },
@@ -119,6 +126,34 @@ describe("the format a bundle is written in", () => {
       "a (variable): a key, a title, a tool name and a source need bundle format 4. Build with a current SDK and CLI.",
     ]);
     expect(checkBundleAssets(unsigned(4, manifests))).toEqual([]);
+  });
+
+  test("a flow with an edge out of an approval by an outcome is format 5, and no older format carries it", () => {
+    const flow = (edge: object): BundleManifest =>
+      ({
+        kind: "flow",
+        schemaVersion: 1,
+        path: "a",
+        ownership: "code",
+        body: {
+          nodes: {
+            start: { type: "trigger", trigger: { type: "manual" } },
+            ask: { type: "approval", title: "A" },
+            x: { type: "set", values: {} },
+          },
+          edges: [{ from: "start", to: "ask" }, edge],
+        },
+      }) as BundleManifest;
+    const outcome = flow({ from: "ask", to: "x", output: "approved" });
+    const errorOnly = flow({ from: "ask", to: "x", error: true });
+    expect(needsFormat5(outcome)).toBe(true);
+    expect(formatFor(1, [outcome])).toBe(5);
+    expect(needsFormat5(errorOnly)).toBe(false);
+    expect(formatFor(2, [errorOnly])).toBe(2);
+    expect(checkBundleAssets(unsigned(4, [outcome]))[0]).toContain(
+      "need bundle format 5".replace("need", "needs"),
+    );
+    expect(checkBundleAssets(unsigned(5, [outcome]))).toEqual([]);
   });
 
   test("a bundle that says none of it hashes as it always did", () => {

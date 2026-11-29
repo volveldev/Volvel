@@ -115,7 +115,7 @@ describe("building the example repository", () => {
     ).toEqual(expect.arrayContaining(["orders", "contact", "orders/handle", "core/table-write"]));
     // A bundle that carries them is written as format 3.
     expect(bundle).toMatchObject({
-      formatVersion: 3,
+      formatVersion: 5,
       sdkVersion,
       core: { min: `${major}.${minor}.0`, below: `${major}.${minor + 1}.0` },
     });

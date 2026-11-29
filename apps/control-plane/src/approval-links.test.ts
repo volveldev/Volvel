@@ -27,7 +27,7 @@ const flow = (approvers?: { groups?: string[]; roles?: string[] }) => ({
   },
   edges: [
     { from: "start", to: "ask" },
-    { from: "ask", to: "done" },
+    { from: "ask", to: "done", output: "approved" },
   ],
 });
 const linkOf = (message: Message) =>
