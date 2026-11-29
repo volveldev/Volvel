@@ -2272,11 +2272,14 @@ export function FlowEditor({
                       onChange={(grants) => update(chosen.id, { with: grants })}
                     />
                   ) : null}
-                  {node.type === "delay" ? (
+                  {node.type === "delay" && typeof node.until === "string"
+                    ? expression("Wait until", "until")
+                    : null}
+                  {node.type === "delay" && typeof node.until !== "string" ? (
                     <DurationField
                       name="seconds"
                       label="How long to wait"
-                      value={node.seconds as number}
+                      value={(node.seconds as number | undefined) ?? 1}
                       onChange={(seconds) => update(chosen.id, { seconds: seconds ?? 1 })}
                     />
                   ) : null}

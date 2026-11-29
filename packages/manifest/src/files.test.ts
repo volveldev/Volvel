@@ -95,6 +95,15 @@ describe("resources as files", () => {
     );
   });
 
+  test("a flow's direction is written after its description and before its nodes, and read back", () => {
+    const drawn = { ...flow, body: { ...flow.body, direction: "vertical" } } as BundleManifest;
+    const files = renderResourceFiles([drawn], platformKinds);
+    const text = files[0]?.content ?? "";
+    expect(text.indexOf("description:")).toBeLessThan(text.indexOf("direction: vertical"));
+    expect(text.indexOf("direction:")).toBeLessThan(text.indexOf("nodes:"));
+    expect(parseResourceFiles(files).manifests[0]?.body).toMatchObject({ direction: "vertical" });
+  });
+
   test("a flow keeps its nodes in the order their author gave them, and strings that look like something else stay strings", () => {
     const files = renderResourceFiles([flow, variable], platformKinds);
     const text = files.find((file) => file.path.endsWith(".flow.yaml"))?.content ?? "";

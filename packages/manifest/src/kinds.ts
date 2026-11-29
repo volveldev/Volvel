@@ -6,6 +6,7 @@ import {
   SURFACES as WIDGET_SURFACES,
 } from "@volvel/widgets";
 import { PATH_PATTERN } from "./envelope.js";
+import { DELAY_MAX_SECONDS, FLOW_DIRECTIONS } from "./flow.js";
 import { FLOW_STARTS, FLOW_STEPS } from "./flow-words.js";
 import { dashboardKind, interfaceKind } from "./page.js";
 import type { KindDefinition, KindRegistry } from "./registry.js";
@@ -695,6 +696,11 @@ export const flowKind: KindDefinition = {
     type: "object",
     properties: {
       description: aboutIt,
+      direction: {
+        enum: [...FLOW_DIRECTIONS],
+        description:
+          "Which way the flow is drawn: `vertical`, top to bottom, or `horizontal`, left to right. It changes nothing about how the flow runs. A flow without it is drawn horizontally.",
+      },
       nodes: {
         type: "object",
         description:
@@ -899,11 +905,16 @@ export const flowKind: KindDefinition = {
                 seconds: {
                   type: "integer",
                   minimum: 1,
-                  maximum: 2592000,
-                  description: "How long to wait, in seconds.",
+                  maximum: DELAY_MAX_SECONDS,
+                  description: "How long to wait, in seconds. Give this or `until`.",
+                },
+                until: {
+                  ...expression,
+                  description:
+                    "An expression that gives the moment to wake at, a timestamp. Give this or `seconds`.",
                 },
               },
-              ["seconds"],
+              [],
             ),
             node(
               "approval",
