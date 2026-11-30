@@ -215,9 +215,9 @@ describe("markers", () => {
   });
 
   test("a case that cannot be a boolean is marked; a list field marks a number; untyped is never marked", () => {
-    expect(celMarkers("quote.amount", source, "bool")).toHaveLength(1);
-    expect(celMarkers("quote.amount", source, "list")).toHaveLength(1);
-    expect(celMarkers("quote.lines", source, "list")).toEqual([]);
+    expect(celMarkers("quote.amount", source, { expect: "bool" })).toHaveLength(1);
+    expect(celMarkers("quote.amount", source, { expect: "list" })).toHaveLength(1);
+    expect(celMarkers("quote.lines", source, { expect: "list" })).toEqual([]);
     expect(celMarkers("trigger.anything.at_all", { scope: scopeFor("quote", "input") })).toEqual(
       celMarkers("trigger.anything.at_all", { scope: scopeFor("quote", "input") }),
     );
@@ -290,6 +290,50 @@ describe("problems of a flow", () => {
     );
     (runs.nodes.run as { input?: string }).input = "{'sku': 'A-1'}";
     expect(typedProblems(runs, contextFromContracts(withChild))).toEqual([]);
+  });
+  test("a script's input boxes underline what Problems lists: a map key it does not take, a kind it does not take (#197)", () => {
+    const withInput = {
+      ...contracts,
+      scripts: [
+        {
+          ...(contracts.scripts[0] as object),
+          path: "inventory/pick",
+          input: {
+            type: "object",
+            properties: { sku: { type: "string" }, count: { type: "number" } },
+            required: ["sku"],
+          },
+        },
+      ],
+    } as unknown as FlowContracts;
+    const ctx = contextFromContracts(withInput);
+    const flow = {
+      nodes: {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        pick: { type: "script", script: "inventory/pick", input: "{'count': 1}", inputs: {} },
+      },
+      edges: [{ from: "start", to: "pick" }],
+    } as unknown as FlowBody;
+    const scope = scopeAt(flow, "pick", "input", ctx);
+    // A required key not written: an error in the box, and in the list.
+    const shape = expectOf(flow.nodes.pick, "input", ctx);
+    expect(shape.shape).toBeDefined();
+    expect(celMarkers("{'count': 1}", { scope }, shape).map((one) => one.severity)).toContain(
+      "error",
+    );
+    expect(typedProblems(flow, ctx)).toContainEqual(
+      expect.objectContaining({ node: "pick", field: "input" }),
+    );
+    // A key it does not take: a warning in the box.
+    expect(
+      celMarkers("{'sku': 'A', 'colour': 'red'}", { scope }, shape).map((one) => one.severity),
+    ).toEqual(["warning"]);
+    // An input of a kind it does not take.
+    const kind = expectOf(flow.nodes.pick, "inputs/count", ctx);
+    expect(kind.expect).toBeDefined();
+    const inputScope = scopeAt(flow, "pick", "inputs/count", ctx);
+    expect(celMarkers("'many'", { scope: inputScope }, kind)).toHaveLength(1);
+    expect(celMarkers("'many'", { scope: inputScope })).toEqual([]);
   });
   test("with no contracts nothing is typed, so nothing is wrong", () => {
     expect(typedProblems(body, contextFromContracts(undefined))).toEqual([]);

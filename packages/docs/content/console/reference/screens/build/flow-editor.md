@@ -10,7 +10,7 @@ The flow editor is where a flow is drawn: steps on a canvas, what each takes in 
 
 What each step and start takes is in [Flow steps](../../../reference/flows/steps) and [Ways a flow starts](../../../reference/flows/starts). What an expression may read, and what the editor checks, is in [Expressions in a flow](../../../reference/flows/expressions) and [How the editor checks a flow](../../../explanation/flows/how-the-editor-checks-a-flow). The goal-first guides are [Draw and deploy a flow](../../../how-to/flows/draw-and-deploy-a-flow) and [Test a flow](../../../how-to/flows/test-a-flow). The help topic is `build-flows-editor`: :kbd[F1] or :kbd[Mod+/] opens this page from the editor.
 
-::screenshot{name=console/flow-editor alt="The flow editor: the header with its direction, Tidy up, Test and Deploy, the canvas with connected steps, and the inspector open on one step."}
+::screenshot{name=console/flow-editor alt="The flow editor: the header with its direction, Tidy up and Save draft, a flow drawn top to bottom on the canvas with its branch chosen, and the branch's cases written as sentences in the inspector beside it."}
 
 ## The header
 
@@ -24,11 +24,13 @@ What each step and start takes is in [Flow steps](../../../reference/flows/steps
 | **Top to bottom**, **Left to right** | The flow's direction: which way it is drawn. See [Direction](#direction). |
 | **Tidy up** | Lays the steps out again for the flow's direction, then fits the flow in view. One **Undo** takes it back. |
 | **Undo**, **Redo** | Step back and forward. The tooltip names the change, such as "Undo: Add approve". Undo holds 100 steps, and typing in one field within a second is one step. The selection is not undone. |
-| **Test** | Opens and closes the test panel. See [Test runs](#test-runs). |
+| **Test** | Opens and closes the test panel: under the canvas on a laptop, in the sheet on a phone or a tablet. See [Test runs](#test-runs). |
 | **Name and path** | Changes the flow's path or title, as a draft. Not on a new flow. |
 | **Discard draft** or **Remove** | Throws away the draft, or removes the deployed flow in the draft. A flow the draft removes has **Keep this flow** instead. Not on a new flow. |
 | **Save draft** | Saves the flow as a draft. It is enabled while there is something unsaved. |
 | **Deploy** | A menu with **This change only** and **Review all drafts**. It appears once the draft is saved and has no unsaved change. |
+
+Under 640 pixels wide, **Test**, **Undo**, **Redo** and **Save draft** stay in the header, and **Deploy** takes the place of **Save draft** once there is nothing to save. The rest are behind **⋯** (More): **This flow**, which opens the flow's own settings, the direction, **Tidy up**, **Name and path** and **Remove**.
 
 On a new flow the header also has **Path** (for example `orders/handle`; a path already in use is refused) and **Start from**: **Started by hand** ("A manual trigger, ready for its first step.") or **Decide, then answer** ("Takes an amount, and goes one way above 100 and another below."). The starters are disabled after the first change.
 
@@ -72,17 +74,17 @@ Changing the direction is one **Undo**. Press **Tidy up** after it to lay the st
 | Control | What it does |
 | --- | --- |
 | **Add step** | Opens the [add-step picker](#the-add-step-picker). Its key is :kbd[A]. |
-| `+` on a connection | "Add a step between *a* and *b*": opens the picker to put a step there. Hidden during a test. |
+| `+` on a connection | "Add a step between *a* and *b*": opens the picker to put a step there. :kbd[Enter] on a focused `+` opens it too. Hidden during a test. |
 | A step | Its name, and under it what it runs or does. A triangle with a number counts its problems. During a test it shows its state and how long it took. |
-| Connection points | Drag from one to another step to connect them. A step leaves by **next**, or by one point for each case of a **Branch** (and **otherwise**), or each outcome of an **Approval**: **approved**, **refused** and **gave up**. The labels are on the step, in a fixed order, and on its connections. |
+| Connection points | Drag from one to another step to connect them. A step leaves by **next**, or by one point for each case of a **Branch** (and **otherwise**), or each outcome of an **Approval**: **approved**, **refused** and **gave up**. The labels are on the step, in a fixed order; a connection's name is read out to a screen reader. |
 | The red point | The error path, "on error". Its connection is dashed. It is on every step that can fail: not on a start, a **Join**, a **Wait** for a time, or a **Fail**. A **Wait** until a date has one. |
-| Zoom | From 0.2 to 1.5. The zoom buttons, **Fit view**, and the lock are at the bottom left. A flow opens fitted in view, never zoomed below 0.7: a larger one opens on its first step. |
-| Minimap | Hidden on a narrow screen and while the test panel is open. |
+| Zoom | From 0.2 to 1.5. The zoom buttons, **Fit view**, and the lock are at the bottom left. A flow opens fitted in view. One too large for the screen opens from its first step: drawn top to bottom, as wide as the screen; drawn left to right, at its left. A step is never drawn under 44 pixels high, so it can be tapped. |
+| Minimap | Hidden under 640 pixels wide and while the test panel is open. |
 | Selecting | Click a step to choose it; its name is in the address (`?step=`). :kbd[Ctrl] or :kbd[⌘] click, or hold :kbd[Shift] and drag a box, to choose several steps. |
 
 The viewport is kept for each flow for the browser session.
 
-**Removing a step does not ask.** The **Remove this step** button, the menu's **Remove**, :kbd[Backspace] and cut all remove it with its connections and say "Removed X. Its connections went with it." with **Undo**.
+**Removing a step does not ask.** The **Remove this step** button, the menu's **Remove**, :kbd[Delete] or :kbd[Backspace] on a step, and cut all remove it with its connections and say "Removed X. Its connections went with it." with **Undo**. The focus goes to the step before it.
 
 ### The step menu and canvas menu
 
@@ -90,15 +92,22 @@ Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename�
 
 Copy and paste work between flows. A pasted step whose name is taken gets `_2`. References between the pasted steps follow the new names. Connections to steps that were not copied are dropped, and steps whose name or type is not valid are skipped, and the message says what was skipped.
 
-### Keys
+### By keyboard
+
+The canvas can be used without a pointer. :kbd[Tab] reaches the canvas and then each step; the focused step has a ring, in light and in dark. A screen reader names a step by its name, its kind, what it does, its state in the test shown and its problems: "quote, script, inventory/quote, succeeded". What the keys below do is said to it too.
 
 | Keys | What they do |
 | --- | --- |
+| :kbd[↓] or :kbd[→] | The next step along the flow: down when it is drawn top to bottom, right when left to right. From a branch, its first case. |
+| :kbd[↑] or :kbd[←] | Back to the step before. The other two arrows go across: the next or previous case of a branch, or the next start. |
+| :kbd[Shift] and an arrow | Moves the chosen step. |
+| :kbd[Enter] | Chooses the step and puts the focus in its first setting. :kbd[Esc] in the settings comes back to the step. |
+| :kbd[C] | Connects the step. With more than one way out, the arrows choose it (next, a case, an outcome, on error) and :kbd[Enter] takes it; then the arrows choose the step it goes to, ringed with a dashed line, and :kbd[Enter] connects them: "Connected quote to route." :kbd[Esc] cancels. |
 | :kbd[A] | Add a step after the chosen one. |
-| :kbd[Mod+D] | Duplicate the chosen steps. |
+| :kbd[Delete] or :kbd[Backspace] | Removes the step, or every chosen step. |
+| :kbd[Mod+D] | Duplicate. |
 | :kbd[Mod+C], :kbd[Mod+X], :kbd[Mod+V] | Copy, cut or paste the chosen steps, here or in another flow. |
 | :kbd[Shift+F10] | The menu for a step, or for the canvas. |
-| :kbd[Backspace] | Remove the chosen steps. |
 | :kbd[Mod+Z] | Undo. |
 | :kbd[Shift+Mod+Z] or :kbd[Ctrl+Y] | Redo. |
 | :kbd[Mod+S] | Save now. |
@@ -106,7 +115,17 @@ Copy and paste work between flows. A pasted step whose name is taken gets `_2`. 
 
 While you type in a field, the keys act on the field: only :kbd[Mod+S] and help still work. The direction and **Tidy up** have no key.
 
+## On a phone or a tablet
+
+Under 1024 pixels wide the inspector is a sheet over the foot of the canvas, and the canvas has the rest of the screen. Choosing a step opens the sheet halfway, and the canvas moves so the step is in sight above it, still ringed. Drag the sheet's grip up, or press it, for the whole height; drag it down, press the ×, or press :kbd[Esc] to close it, and the focus goes back to the step. Tap a step again to open it. **This flow** under **⋯** opens it with nothing chosen. With a field focused and the on-screen keyboard open, the sheet stays above the keyboard and the field in view. A reload keeps the chosen step, and the sheet opens on it. During a test the sheet holds the test panel while no step is chosen: **Test** opens it there, and choosing a step shows what that step got and gave.
+
+::screenshot{name=console/flow-editor-phone alt="The flow editor at a phone's width: the canvas above, and the chosen branch's settings in a sheet over its lower half."}
+
+One finger on the canvas pans it, two pinch to zoom, and one finger on a step drags it.
+
 ## The add-step picker
+
+::screenshot{name=console/flow-editor-add-step alt="The list of steps to add, open under Add step: a search box, the line saying where the step will go, and tiles of the workspace's scripts, flow steps and logic."}
 
 **Add step**, :kbd[A] with a step chosen, or the `+` on a connection opens the picker. On a phone it is a sheet from the bottom, with **Close**.
 

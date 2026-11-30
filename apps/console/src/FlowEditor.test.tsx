@@ -1,5 +1,6 @@
 import type { Edge } from "@xyflow/react";
 import { describe, expect, test } from "vitest";
+import { fitAcross, TOUCH_ZOOM } from "./flowCanvas.ts";
 import {
   carryName,
   FIT,
@@ -16,6 +17,14 @@ import {
 } from "./screens/FlowEditor.tsx";
 import { headerProblem } from "./screens/FlowStepAnswer.tsx";
 import { setNameProblem } from "./screens/FlowStepSet.tsx";
+import {
+  type Connecting,
+  connectingWords,
+  connectKey,
+  startConnecting,
+  stepToward,
+  wayOf,
+} from "./screens/flow/canvasKeys.ts";
 
 test("a flow with nothing wrong has no problems", () => {
   expect(
@@ -461,4 +470,106 @@ test("an event start's filter that reads trigger is a problem, since only event 
   expect(problemsOf(listen("trigger.amount > 100"), [])).toEqual([
     "listen's filter reads trigger, which an event start does not have. Read the event instead: event.payload or event.name.",
   ]);
+});
+
+describe("the canvas by keyboard (#159)", () => {
+  // Two starts lead to quote, quote to route; route's cases: large to approve, otherwise to place.
+  const steps = [
+    { id: "low", position: { x: 0, y: 0 } },
+    { id: "by_hand", position: { x: 300, y: 0 } },
+    { id: "quote", position: { x: 150, y: 150 } },
+    { id: "route", position: { x: 150, y: 300 } },
+    { id: "approve", position: { x: 0, y: 450 } },
+    { id: "place", position: { x: 300, y: 450 } },
+  ];
+  const links = [
+    { source: "low", target: "quote", sourceHandle: "next" },
+    { source: "by_hand", target: "quote", sourceHandle: "next" },
+    { source: "quote", target: "route", sourceHandle: "next" },
+    { source: "route", target: "place", sourceHandle: "case:otherwise" },
+    { source: "route", target: "approve", sourceHandle: "case:large" },
+  ];
+  const rank = (_step: string, handle: string) =>
+    ["case:large", "case:otherwise", "error"].indexOf(handle);
+  const go = (from: string | undefined, key: string, direction: "vertical" | "horizontal") => {
+    const way = wayOf(key, direction);
+    return way ? stepToward(from, way, steps, links, direction, rank) : undefined;
+  };
+
+  test("drawn top to bottom, Down goes along the flow, Up back, and Right and Left across", () => {
+    expect(go("quote", "ArrowDown", "vertical")).toBe("route");
+    // A branch goes on by its first case, in the order the cases are tried.
+    expect(go("route", "ArrowDown", "vertical")).toBe("approve");
+    expect(go("approve", "ArrowRight", "vertical")).toBe("place");
+    expect(go("place", "ArrowLeft", "vertical")).toBe("approve");
+    expect(go("route", "ArrowUp", "vertical")).toBe("quote");
+    // The starts are side by side: across goes from one to the next.
+    expect(go("low", "ArrowRight", "vertical")).toBe("by_hand");
+    expect(go("place", "ArrowDown", "vertical")).toBeUndefined();
+    // With nothing focused, the first arrow goes to the step the flow starts from.
+    expect(go(undefined, "ArrowDown", "vertical")).toBe("low");
+  });
+
+  test("drawn left to right, Right goes along the flow and Down across", () => {
+    expect(go("quote", "ArrowRight", "horizontal")).toBe("route");
+    expect(go("route", "ArrowLeft", "horizontal")).toBe("quote");
+    expect(go("approve", "ArrowDown", "horizontal")).toBe("place");
+    expect(go("place", "ArrowUp", "horizontal")).toBe("approve");
+    expect(wayOf("Enter", "horizontal")).toBeUndefined();
+  });
+
+  test("C connects by the next way out to the step after it first; arrows choose, Enter connects", () => {
+    const ports = [{ id: "next", label: "" }];
+    const started = startConnecting("quote", ports, steps, links, new Set(["low", "by_hand"]));
+    expect(started?.phase).toBe("target");
+    // Where next already goes is offered first, then the rest after it along the flow.
+    expect(started?.targets).toEqual(["route", "place", "approve"]);
+    expect(connectingWords(started as Connecting)).toBe(
+      "Connecting quote by next to route, 1 of 3. Arrows choose the step, Enter connects, Escape cancels.",
+    );
+    const moved = connectKey(started as Connecting, "ArrowDown", links);
+    const on = (moved as { connecting: Connecting }).connecting;
+    expect(on.targets[on.target]).toBe("place");
+    expect(connectKey(on, "Enter", links)).toEqual({
+      done: { source: "quote", handle: "next", target: "place" },
+    });
+    expect(connectKey(on, "Escape", links)).toEqual({ cancel: true });
+    expect(connectKey(on, "x", links)).toBeUndefined();
+  });
+
+  test("a step with several ways out chooses the way first, and the step it already goes to comes first", () => {
+    const ports = [
+      { id: "case:large", label: "large" },
+      { id: "case:otherwise", label: "otherwise" },
+      { id: "error", label: "on error" },
+    ];
+    const started = startConnecting("route", ports, steps, links, new Set(["low", "by_hand"]));
+    expect(started?.phase).toBe("port");
+    const second = (
+      connectKey(started as Connecting, "ArrowRight", links) as { connecting: Connecting }
+    ).connecting;
+    expect(second.ports[second.port]?.id).toBe("case:otherwise");
+    expect(second.targets[second.target]).toBe("place");
+    const chosen = (connectKey(second, "Enter", links) as { connecting: Connecting }).connecting;
+    expect(chosen.phase).toBe("target");
+    expect(connectKey(chosen, "Enter", links)).toEqual({
+      done: { source: "route", handle: "case:otherwise", target: "place" },
+    });
+    // A step with no way out cannot start one.
+    expect(startConnecting("place", [], steps, links)).toBeUndefined();
+  });
+
+  test("a flow drawn downwards opens as wide as a phone, from its top, and a card stays a touch target", () => {
+    const wide = fitAcross({ x: 0, y: 0, width: 600, height: 1400 }, { width: 390, height: 600 });
+    expect(wide.zoom).toBe(TOUCH_ZOOM);
+    expect(wide.y).toBe(16);
+    expect(60 * wide.zoom).toBeGreaterThanOrEqual(44);
+    const narrow = fitAcross(
+      { x: 100, y: 50, width: 300, height: 1400 },
+      { width: 390, height: 600 },
+    );
+    expect(narrow.zoom).toBe(1);
+    // Centred across the screen.
+    expect(narrow.x + 250 * narrow.zoom).toBe(195);
+  });
 });

@@ -1,4 +1,9 @@
-import { checkExpression, type FlowScope, type ScopeKind } from "@volvel/manifest";
+import {
+  type CheckOptions,
+  checkExpression,
+  type FlowScope,
+  type ScopeKind,
+} from "@volvel/manifest";
 import {
   Braces,
   Clock,
@@ -178,17 +183,29 @@ export function CelField({
   const labelId = useId();
   const noteId = useId();
   const chipId = useId();
+  // The same options the flow's Problems and the deploy check use for this place in the step
+  // (the kind it must give, the map shape it is read against), so that the box underlines what is listed.
+  const checkOf = shared?.checkOf;
+  const node = shared?.node;
+  const placed = useMemo(
+    () => (checkOf && node && field ? checkOf(node, field) : {}),
+    [checkOf, node, field],
+  );
+  const check: CheckOptions = useMemo(
+    () => ({ ...placed, ...(kind ? { expect: kind } : {}) }),
+    [placed, kind],
+  );
   const answer = useAnswer(preview ? value : "", items);
   const samples = useMemo(() => withItem(shared?.samples, items), [shared?.samples, items]);
   const source: CelSource = useMemo(
-    () => ({ scope: scope ?? scopeless(field), samples, prefer, preferKind: kind }),
-    [scope, samples, field, prefer, kind],
+    () => ({ scope: scope ?? scopeless(field), samples, prefer, preferKind: check.expect }),
+    [scope, samples, field, prefer, check.expect],
   );
   // Types may still be coming: nothing is marked wrong from names the contracts have not given yet.
   const known = scope !== undefined && shared?.contracts === "ready";
   const checked = useMemo(
-    () => (known ? checkExpression(value, source.scope, kind ? { expect: kind } : {}) : undefined),
-    [known, value, source.scope, kind],
+    () => (known ? checkExpression(value, source.scope, check) : undefined),
+    [known, value, source.scope, check],
   );
   const wrong = checked?.diagnostics.find((one) => one.severity === "error");
   // What is only maybe wrong (an optional field, a start that does not send it) is said too, quieter, and never stops a deploy.
@@ -236,6 +253,8 @@ export function CelField({
         <button
           type="button"
           disabled={disabled}
+          // In the flow editor's sheet on a phone, asking for the large view gives the sheet the whole height.
+          data-wants-room=""
           aria-label={`Open editor for ${label}`}
           title="Open editor"
           onClick={() => {
@@ -256,7 +275,7 @@ export function CelField({
           label={label}
           name={name}
           source={source}
-          expect={known ? kind : undefined}
+          check={known ? check : undefined}
           onCommit={stop}
           onCancel={stop}
           onBlur={() => setEditing(false)}
@@ -277,7 +296,7 @@ export function CelField({
           onClick={open}
           onPointerEnter={warm}
           onFocus={warm}
-          className={`flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1 rounded-control border bg-field px-2 py-1 text-left text-code-sm text-ink hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${wrong ? "border-danger" : "border-line-control"}`}
+          className={`flex min-h-9 w-full min-w-0 flex-wrap items-center gap-1 rounded-control border bg-field px-2 py-1 text-left text-code-sm text-ink hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${wrong ? "border-danger" : warned ? "border-attention" : "border-line-control"}`}
         >
           {chips.length === 0 ? (
             <span className="text-ink-subtle">{placeholder ?? "Write an expression"}</span>
@@ -307,7 +326,7 @@ export function CelField({
         {hint ? <p className="m-0 break-words text-meta text-ink-muted">{hint}</p> : null}
         <Preview
           answer={wrong ? undefined : answer}
-          condition={kind === "bool"}
+          condition={check.expect === "bool"}
           type={checked?.type}
           empty={value.trim() === ""}
           scoped={shared?.contracts}
@@ -322,7 +341,8 @@ export function CelField({
           value={value}
           onChange={onChange}
           source={source}
-          expect={known ? kind : undefined}
+          expect={known ? check.expect : undefined}
+          check={known ? check : undefined}
           items={items}
           answer={answer}
           onClose={() => {
@@ -346,11 +366,17 @@ function ChipView({
   warned?: boolean;
   kind: string | undefined;
 }) {
+  // One mark for every kind of chip: an error is red, a maybe is the attention colour, both wavy.
+  const mark = wrong
+    ? "underline decoration-danger decoration-wavy underline-offset-4"
+    : warned
+      ? "underline decoration-attention decoration-wavy underline-offset-4"
+      : "";
   if (chip.kind === "path") {
     const Icon = kind ? (KIND_ICONS[kind] ?? Braces) : chip.root === "trigger" ? Play : undefined;
     return (
       <span
-        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
+        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${mark}`}
       >
         {Icon ? <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" /> : null}
         <span className="min-w-0 break-words">{[chip.root, ...chip.parts].join(" · ")}</span>
@@ -358,14 +384,8 @@ function ChipView({
     );
   }
   if (chip.kind === "key") {
-    return <span className="font-mono text-ink-muted">{chip.name}</span>;
+    return <span className={`font-mono text-ink-muted ${mark}`}>{chip.name}</span>;
   }
-  if (chip.kind === "text") return <span className="break-words">{chip.text}</span>;
-  return (
-    <span
-      className={`min-w-0 break-words font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
-    >
-      {chip.source}
-    </span>
-  );
+  if (chip.kind === "text") return <span className={`break-words ${mark}`}>{chip.text}</span>;
+  return <span className={`min-w-0 break-words font-mono ${mark}`}>{chip.source}</span>;
 }

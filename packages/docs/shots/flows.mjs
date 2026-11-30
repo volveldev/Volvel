@@ -1,6 +1,6 @@
 // The pictures of the area "flows". Each entry is described at SHOTS in ../screenshots.mjs;
 // its `setup` names a scene of e2e/scenes/flows.ts (or "handbook", "visit-notes", "fernhill").
-import { THEMES, TIMES, VIEW } from "./common.mjs";
+import { PHONE, THEMES, TIMES, VIEW } from "./common.mjs";
 
 // A flow's last run and the day it was deployed are the day the scene was built.
 const MASK = [
@@ -36,7 +36,24 @@ export default [
       { role: "button", name: "Remove" },
     ],
   }),
-  shot("console/flow-editor", "flows/edit/orders/decide?step=approve", [
-    { text: "Approve a large amount" },
+  // The builder of 0.8 (#159): the flow drawn top to bottom, the branch chosen, its cases as sentences.
+  shot("console/flow-editor", "flows/edit/orders/decide?step=size", [
+    { text: "Cases, tried in order" },
   ]),
+  // At a phone's width the chosen step's settings are a sheet over the foot of the canvas.
+  shot(
+    "console/flow-editor-phone",
+    "flows/edit/orders/decide?step=size",
+    [{ text: "Cases, tried in order" }],
+    { viewport: PHONE },
+  ),
+  // The add-step picker, opened with A after the chosen step: its tiles are the console's tokens.
+  shot(
+    "console/flow-editor-add-step",
+    "flows/edit/orders/decide?step=large",
+    [{ role: "button", name: "Add step" }],
+    {
+      steps: [{ press: "a" }, { role: "combobox", name: "Find a step" }],
+    },
+  ),
 ];

@@ -1,4 +1,5 @@
 import {
+  type CheckOptions,
   type Completion,
   checkExpression,
   completionsAt,
@@ -142,8 +143,8 @@ export interface CelMarker {
 }
 
 /** The wavy underlines of an expression, as offsets. Untyped values never have one. */
-export function celMarkers(text: string, source: CelSource, expect?: ScopeKind): CelMarker[] {
-  const { diagnostics } = checkExpression(text, source.scope, expect ? { expect } : {});
+export function celMarkers(text: string, source: CelSource, check: CheckOptions = {}): CelMarker[] {
+  const { diagnostics } = checkExpression(text, source.scope, check);
   return diagnostics.map((one) => ({
     range:
       one.range.end > one.range.start

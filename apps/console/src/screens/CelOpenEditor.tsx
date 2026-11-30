@@ -1,4 +1,4 @@
-import type { ScopeKind, ScopeType } from "@volvel/manifest";
+import type { CheckOptions, ScopeKind, ScopeType } from "@volvel/manifest";
 import { Dialog } from "@volvel/ui";
 import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -149,6 +149,7 @@ export function CelOpenEditor({
   onChange,
   source,
   expect,
+  check,
   answer,
   open,
   onClose,
@@ -160,6 +161,7 @@ export function CelOpenEditor({
   onChange: (value: string) => void;
   source: CelSource;
   expect: ScopeKind | undefined;
+  check: CheckOptions | undefined;
   items?: string | undefined;
   answer: Answer | undefined;
   open: boolean;
@@ -191,7 +193,7 @@ export function CelOpenEditor({
               label={label}
               name={`${name}-large`}
               source={source}
-              expect={expect}
+              check={check}
               handle={handle}
             />
           </div>

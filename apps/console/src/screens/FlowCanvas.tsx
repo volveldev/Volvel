@@ -14,19 +14,20 @@ import {
   cardSize,
   type FlowDirection,
   firstOf,
+  fitAcross,
   type GraphEdge,
   type GraphNode,
   type Positions,
+  TOUCH_ZOOM,
 } from "../flowCanvas.ts";
 import { glide } from "../kit/motion.ts";
 import { type RunState, stateLabel } from "../kit/status.tsx";
 import { useLook } from "../theme.ts";
 import {
+  CANVAS_COLORS,
   CanvasDirection,
   type CanvasNode,
   cardName,
-  EDGE_NOT_TAKEN,
-  EDGE_TAKEN,
   edgeTypes,
   NodeLooks,
   NodeProblems,
@@ -36,6 +37,7 @@ import {
   subtitleOf,
 } from "./FlowCanvasParts.tsx";
 import type { FlowRunDetail } from "./Flows.tsx";
+import { drawnEdge, toCanvasEdge } from "./flow/canvasEdges.ts";
 import { type Route, readRun } from "./flow/runState.ts";
 import "@xyflow/react/dist/style.css";
 
@@ -52,36 +54,6 @@ const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
 /** How long after the last move the new arrangement is handed on, so a held arrow key is one save. */
 const SETTLE = 500;
 
-/** The console's tokens for every color the canvas library paints with, so it follows light and dark. */
-const COLORS = {
-  "--xy-background-color": "var(--vx-sunken)",
-  "--xy-background-pattern-color": "var(--vx-line)",
-  "--xy-edge-stroke": "var(--vx-ink-muted)",
-  "--xy-edge-stroke-selected": "var(--vx-action)",
-  "--xy-edge-label-color": "var(--vx-ink)",
-  "--xy-edge-label-background-color": "var(--vx-surface)",
-  "--xy-handle-background-color": "var(--vx-ink-muted)",
-  "--xy-handle-border-color": "var(--vx-surface)",
-  "--xy-controls-button-background-color": "var(--vx-surface)",
-  "--xy-controls-button-background-color-hover": "var(--vx-sunken)",
-  "--xy-controls-button-color": "var(--vx-ink)",
-  "--xy-controls-button-border-color": "var(--vx-line)",
-  "--xy-attribution-background-color": "transparent",
-  "--xy-node-background-color": "var(--vx-raised)",
-  "--xy-node-color": "var(--vx-ink)",
-  "--xy-node-border": "1px solid var(--vx-line)",
-  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
-  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
-  "--xy-node-group-background-color": "transparent",
-  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
-  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
-  "--xy-controls-button-color-hover": "var(--vx-ink)",
-} as React.CSSProperties;
-
-/** The handle a connection leaves by: the manifest's `next`, `case:<name>` or `error`. */
-const handleOf = (edge: GraphEdge) =>
-  edge.error ? "error" : edge.output ? `case:${edge.output}` : "next";
-
 /**
  * The connections as drawn. With a run, the ones it went down are drawn strong and the others
  * recede; only how they are drawn.
@@ -91,45 +63,23 @@ export function drawnConnections(
   runs: ReadonlyMap<string, { state: RunState }> | undefined,
   /** The run as read against the graph: where it goes, its rule decides which were taken. */
   routes?: ReadonlyMap<string, Route>,
+  /** The kind of each step, so an approval's outcomes are said in words. */
+  kindOf?: (id: string) => string | undefined,
 ): Edge[] {
   return edges.map((edge, index) => {
-    const sourceHandle = handleOf(edge);
-    const label = edge.error ? "on error" : edge.output;
-    const from = runs?.get(edge.from);
-    const to = runs?.get(edge.to);
-    const id = `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`;
-    const route = routes?.get(id);
-    const taken =
-      routes !== undefined
-        ? route === "taken"
-          ? true
-          : route === "dead"
-            ? false
-            : undefined
-        : runs === undefined
-          ? undefined
-          : Boolean(
-              from &&
-                to &&
-                to.state !== "skipped" &&
-                (sourceHandle === "error" ? from.state === "failed" : from.state !== "failed"),
-            );
-    return {
-      id,
-      type: "flow",
-      source: edge.from,
-      target: edge.to,
-      sourceHandle,
-      ...(label ? { label } : {}),
-      style: {
-        ...(edge.error ? { strokeDasharray: "4 3" } : {}),
-        ...(taken === true ? EDGE_TAKEN : {}),
-        ...(taken === false ? EDGE_NOT_TAKEN : {}),
-      },
-      ariaLabel: `${edge.from} to ${edge.to}${label ? `, ${label}` : ""}${
-        taken === undefined ? "" : taken ? ", taken in this run" : ", not taken"
-      }`,
-    };
+    const canvasEdge = toCanvasEdge(edge, index, kindOf);
+    if (routes !== undefined) return drawnEdge(canvasEdge, routes.get(canvasEdge.id));
+    if (runs === undefined) return drawnEdge(canvasEdge);
+    // Without the run's own record, a connection is taken when both its ends ran the way it goes.
+    const from = runs.get(edge.from);
+    const to = runs.get(edge.to);
+    const taken = Boolean(
+      from &&
+        to &&
+        to.state !== "skipped" &&
+        (edge.error ? from.state === "failed" : from.state !== "failed"),
+    );
+    return drawnEdge(canvasEdge, taken ? "taken" : "dead");
   });
 }
 
@@ -160,19 +110,15 @@ function OpensAtTheStart({
     const fits =
       Math.min(view.width / (box.width * share), view.height / (box.height * share)) >= FIT.minZoom;
     if (fits) return void flow.fitView(FIT);
-    const zoom = FIT.minZoom;
-    const width = start.measured?.width ?? 232;
+    // A flow drawn downwards opens as wide as the screen, from its top, as the editor opens it.
+    if (direction === "vertical") return void flow.setViewport(fitAcross(box, view));
+    const zoom = TOUCH_ZOOM;
     const height = start.measured?.height ?? 60;
+    // Drawn left to right, it opens on the step it starts from, at the least readable zoom.
     void flow.setViewport({
       zoom,
-      x:
-        direction === "vertical"
-          ? view.width / 2 - (start.position.x + width / 2) * zoom
-          : 16 - start.position.x * zoom,
-      y:
-        direction === "vertical"
-          ? 16 - start.position.y * zoom
-          : view.height / 2 - (start.position.y + height / 2) * zoom,
+      x: 16 - start.position.x * zoom,
+      y: view.height / 2 - (start.position.y + height / 2) * zoom,
     });
   }, [ready]);
   return null;
@@ -249,8 +195,14 @@ export function FlowCanvas({
     [nodes, statuses, reading],
   );
   const drawn = useMemo(
-    () => drawnConnections(edges, statuses ? runs : undefined, reading?.routes),
-    [edges, runs, statuses, reading],
+    () =>
+      drawnConnections(
+        edges,
+        statuses ? runs : undefined,
+        reading?.routes,
+        (id) => nodes[id]?.type,
+      ),
+    [edges, runs, statuses, reading, nodes],
   );
   const shown: CanvasNode[] = useMemo(
     () =>
@@ -355,7 +307,7 @@ export function FlowCanvas({
                   maxZoom={1.5}
                   minZoom={0.2}
                   proOptions={{ hideAttribution: false }}
-                  style={COLORS}
+                  style={CANVAS_COLORS}
                   forceColorMode={look}
                   aria-label="The flow"
                 >

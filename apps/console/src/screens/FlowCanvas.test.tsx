@@ -62,11 +62,11 @@ test("every step is a card that says what it is and how it went, and a step the 
   );
   await waitFor(() => expect(place("approve")).not.toBeNull());
   expect(place("approve").getAttribute("aria-label")).toBe(
-    "Approval approve, Approve a large order, Waiting for approval",
+    "approve, approval, Approve a large order, Waiting for approval",
   );
   expect(place("check").getAttribute("aria-label")).toContain("Succeeded");
   expect(place("send").getAttribute("aria-label")).toBe(
-    "Script send, orders/send-to-erp, Not reached",
+    "send, script, orders/send-to-erp, Not reached",
   );
   expect(screen.getAllByText("Not reached")).toHaveLength(2);
 });

@@ -1,5 +1,4 @@
 import {
-  APPROVAL_OUTCOME_WORDS,
   checkFlow,
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
@@ -15,6 +14,7 @@ import {
   MoveButtons,
   Notice,
   type Option,
+  Popover,
   TextField,
   useFlip,
   useKeys,
@@ -38,7 +38,7 @@ import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
 import { glide } from "../kit/motion.ts";
 import { takeOverNotice } from "../kit/ownership.ts";
 import "@xyflow/react/dist/style.css";
-import { Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
+import { Ellipsis, Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
@@ -47,11 +47,13 @@ import {
   directionOf,
   type FlowDirection,
   firstOf,
+  fitAcross,
   type GraphEdge,
   type GraphNode,
   NEW_FLOW_DIRECTION,
   OTHERWISE,
   portsOf,
+  TOUCH_ZOOM,
 } from "../flowCanvas.ts";
 import {
   type Clip,
@@ -61,6 +63,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
@@ -71,12 +74,13 @@ import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
+import { useWide } from "../kit/layout.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { inWords } from "../kit/refusalWords.ts";
 import { retryAfter } from "../kit/retry.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { StatePill } from "../kit/status.tsx";
+import { StatePill, stateLabel } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
 import { CaseRunNote, CaseSentenceEditor } from "./CaseSentenceEditor.tsx";
@@ -91,13 +95,13 @@ import {
   MAX_TITLE,
 } from "./FlowApproval.tsx";
 import {
+  CANVAS_COLORS,
   CanvasDirection,
   type CanvasNode,
   cardName,
-  EDGE_NOT_TAKEN,
-  EDGE_TAKEN,
   EdgeActions,
   edgeTypes,
+  KeyConnect,
   NodeLooks,
   NodeProblems,
   NodeRuns,
@@ -144,6 +148,16 @@ import {
 import { WaitInput } from "./FlowStepWait.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
+import { drawnEdges, lookOf, toCanvasEdge, toFlowEdge } from "./flow/canvasEdges.ts";
+import {
+  type Connecting,
+  connectingWords,
+  connectKey,
+  portWords,
+  startConnecting,
+  stepToward,
+  wayOf,
+} from "./flow/canvasKeys.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
@@ -250,71 +264,6 @@ function viewportOf(path: string | undefined): Viewport | undefined {
     return undefined;
   }
 }
-const CANVAS_COLORS = {
-  "--xy-background-color": "var(--vx-sunken)",
-  "--xy-background-pattern-color": "var(--vx-line)",
-  "--xy-edge-stroke": "var(--vx-ink-muted)",
-  "--xy-edge-stroke-selected": "var(--vx-action)",
-  "--xy-edge-label-color": "var(--vx-ink)",
-  "--xy-edge-label-background-color": "var(--vx-surface)",
-  "--xy-handle-background-color": "var(--vx-ink-muted)",
-  "--xy-handle-border-color": "var(--vx-surface)",
-  "--xy-minimap-background-color": "var(--vx-surface)",
-  "--xy-minimap-mask-background-color": "color-mix(in srgb, var(--vx-canvas) 70%, transparent)",
-  "--xy-minimap-node-background-color": "var(--vx-line)",
-  "--xy-controls-button-background-color": "var(--vx-surface)",
-  "--xy-controls-button-background-color-hover": "var(--vx-sunken)",
-  "--xy-controls-button-color": "var(--vx-ink)",
-  "--xy-controls-button-border-color": "var(--vx-line)",
-  "--xy-attribution-background-color": "transparent",
-  // Every other default of the library is a light-dark() pair that follows the system. These
-  // are all the console's, so the canvas is dark when the console is, whatever the system is.
-  "--xy-node-background-color": "var(--vx-raised)",
-  "--xy-node-color": "var(--vx-ink)",
-  "--xy-node-border": "1px solid var(--vx-line)",
-  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
-  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
-  "--xy-node-group-background-color": "transparent",
-  "--xy-selection-background-color": "color-mix(in srgb, var(--vx-action) 8%, transparent)",
-  "--xy-selection-border": "1px dotted var(--vx-action)",
-  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
-  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
-  "--xy-controls-button-color-hover": "var(--vx-ink)",
-  "--xy-minimap-mask-stroke-color": "var(--vx-line-strong)",
-  "--xy-minimap-node-stroke-color": "var(--vx-line-strong)",
-  "--xy-resize-background-color": "var(--vx-action)",
-} as React.CSSProperties;
-
-/** An edge of the manifest as the canvas draws it, and back. */
-const toCanvasEdge = (
-  edge: GraphEdge,
-  index: number,
-  /** The kind of the step the edge leaves: an approval's outcomes are said in words, not keys. */
-  kindOf?: (id: string) => string | undefined,
-): Edge => ({
-  id: `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`,
-  source: edge.from,
-  target: edge.to,
-  sourceHandle: edge.error ? "error" : edge.output ? `case:${edge.output}` : "next",
-  ...(edge.error
-    ? { label: "on error", style: { strokeDasharray: "4 3" } }
-    : edge.output
-      ? {
-          label:
-            kindOf?.(edge.from) === "approval"
-              ? (APPROVAL_OUTCOME_WORDS[edge.output as keyof typeof APPROVAL_OUTCOME_WORDS] ??
-                edge.output)
-              : edge.output,
-        }
-      : {}),
-});
-const toFlowEdge = (edge: Edge): GraphEdge => ({
-  from: edge.source,
-  to: edge.target,
-  ...(edge.sourceHandle === "error" ? { error: true } : {}),
-  ...(edge.sourceHandle?.startsWith("case:") ? { output: edge.sourceHandle.slice(5) } : {}),
-});
-
 /** How far apart two steps one after the other are placed, and how near is too near, by direction. */
 const SPACING = {
   vertical: { along: 150, nearAlong: 100, nearAcross: 240, step: 272 },
@@ -904,6 +853,15 @@ export function FlowEditor({
   const [selected, setSelected] = useUrlParam("step");
   // Until the flow is drawn with that step chosen, the canvas's own "nothing chosen" is not news.
   const restoring = useRef(true);
+  // Below a laptop's width the step's settings are a sheet over the bottom of the canvas, which
+  // stays in use above it; below a phone's the header's actions fold into a menu (#159).
+  const docked = useWide(1024);
+  const roomy = useWide(640);
+  const [sheet, setSheet] = useState<SheetSize>(selected ? "half" : "closed");
+  const sheetHeading = useRef<HTMLHeadingElement>(null);
+  // A connection being made by keyboard, and what the canvas last said to a screen reader.
+  const [connecting, setConnecting] = useState<Connecting>();
+  const [said, setSaid] = useState("");
   // Where the canvas was left this session, read once per flow.
   const kept = useMemo(() => viewportOf(path), [path]);
   const [canvas, setCanvas] = useState<ReactFlowInstance<CanvasNode, Edge>>();
@@ -1233,6 +1191,10 @@ export function FlowEditor({
     [keyed.loaded, keyed.groups],
   );
   const chosen = nodes.find((node) => node.id === selected);
+  // On a narrow screen a step chosen, on the canvas or from a problem, opens its settings' sheet.
+  useEffect(() => {
+    if (!docked && selected) setSheet((was) => (was === "closed" ? "half" : was));
+  }, [selected, docked]);
   const startContext = useMemo(() => contextFromContracts(contracts.data), [contracts.data]);
   // The names each expression may use, and what the last run held under them: read once here.
   const flowScope = useFlowScopeSource({
@@ -1557,11 +1519,31 @@ export function FlowEditor({
     notify.info(`Removed ${what}. Its connections went with it.`, {
       action: { label: "Undo", onClick: () => undoRef.current() },
     });
+  /** The step the focus goes to once `gone` are removed: the one before the first, else any left. */
+  const stepBefore = (gone: ReadonlySet<string>): string | undefined =>
+    edges.find(
+      (edge) =>
+        gone.has(edge.target) &&
+        !gone.has(edge.source) &&
+        nodes.some((one) => one.id === edge.source),
+    )?.source ?? nodes.find((one) => !gone.has(one.id))?.id;
+  /** After steps are removed, the focus is never lost: it goes to the step before them. */
+  const focusAfterRemoving = (gone: ReadonlySet<string>) => {
+    const to = stepBefore(gone);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (to) focusStep(to);
+        else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
+      }),
+    );
+  };
   const remove = (id: string) => {
     history.record(`Remove ${id}`);
+    focusAfterRemoving(new Set([id]));
     setNodes((before) => before.filter((node) => node.id !== id));
     setEdges((before) => before.filter((edge) => edge.source !== id && edge.target !== id));
     setSelected(undefined);
+    setSheet("closed");
     touch();
     saidRemoved(id);
   };
@@ -1625,6 +1607,7 @@ export function FlowEditor({
     if (ids.length === 0) return;
     const gone = new Set(ids);
     history.record(`Remove ${plural(ids.length)}`);
+    focusAfterRemoving(gone);
     setNodes((before) => before.filter((node) => !gone.has(node.id)));
     setEdges((before) => before.filter((edge) => !gone.has(edge.source) && !gone.has(edge.target)));
     setSelected(undefined);
@@ -1745,14 +1728,24 @@ export function FlowEditor({
     const box = canvasBox.current?.getBoundingClientRect();
     const first = firstStepOf(canvas.getNodes(), canvas.getEdges(), direction);
     const bounds = canvas.getNodesBounds(canvas.getNodes());
-    if (box && first && !fitsWhole(bounds, box)) {
-      void canvas.fitView({
-        nodes: [{ id: first }],
-        minZoom: FIT.minZoom,
-        maxZoom: FIT.minZoom,
-        padding: FIT.padding,
-        duration,
-      });
+    // A flow drawn downwards is read downwards: on a narrow screen it is as wide as the screen.
+    if (box && direction === "vertical" && !fitsWhole(bounds, box)) {
+      // Clear of the Add step button over the canvas's top left.
+      void canvas.setViewport(fitAcross(bounds, box, 16, 56), { duration });
+      return;
+    }
+    const start = first ? canvas.getNode(first) : undefined;
+    if (box && start && !fitsWhole(bounds, box)) {
+      // Drawn left to right, it opens on its first step at the left, a step kept a touch target.
+      const zoom = TOUCH_ZOOM;
+      void canvas.setViewport(
+        {
+          zoom,
+          x: 16 - start.position.x * zoom,
+          y: box.height / 2 - (start.position.y + (start.measured?.height ?? 60) / 2) * zoom,
+        },
+        { duration },
+      );
       return;
     }
     void canvas.fitView({ ...FIT, duration });
@@ -1766,6 +1759,16 @@ export function FlowEditor({
     fittedFor.current = { path };
     fitFlowRef.current();
   }, [canvas, kept, path]);
+  // A way in with a step chosen (a reload, a link, a problem, a run) shows that step, not only the
+  // start of the flow: it is brought into sight, above the sheet under one (POLISH-006).
+  const shownFor = useRef<string | undefined>(undefined);
+  const showChosenRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!canvas || !loaded || shownFor.current === path) return;
+    shownFor.current = path;
+    const timer = setTimeout(() => showChosenRef.current(), 120);
+    return () => clearTimeout(timer);
+  }, [canvas, loaded, path]);
   const connect = (connection: Connection, replacing?: string) => {
     if (connection.source === connection.target) return;
     history.record("Connect steps");
@@ -1787,11 +1790,7 @@ export function FlowEditor({
       return addEdge(
         {
           ...connection,
-          ...(handle === "error"
-            ? { label: "on error", style: { strokeDasharray: "4 3" } }
-            : handle.startsWith("case:")
-              ? { label: handle.slice(5) }
-              : {}),
+          ...lookOf(handle, nodes.find((one) => one.id === connection.source)?.data.node.type),
         },
         kept,
       );
@@ -1876,7 +1875,193 @@ export function FlowEditor({
         Boolean(node.selected) === (node.id === id) ? node : { ...node, selected: node.id === id },
       ),
     );
-    canvas?.fitView({ nodes: [{ id }], maxZoom: 1, padding: "19%", duration: glide(200) });
+    if (docked) {
+      canvas?.fitView({ nodes: [{ id }], maxZoom: 1, padding: "19%", duration: glide(200) });
+      return;
+    }
+    setSheet((was) => (was === "closed" ? "half" : was));
+    reveal(id);
+  };
+  /** The height of the sheet when half open, and the room kept above it. */
+  const sheetRoom = () => Math.round((paneBox.current?.getBoundingClientRect().height ?? 0) / 2);
+  /**
+   * Under the sheet, the canvas is panned so the chosen step is in the room above it, at the same
+   * zoom: the step stays ringed and in sight while its settings are open.
+   */
+  const reveal = (id: string, duration = glide(200)) => {
+    if (!canvas) return;
+    const zoom = canvas.getZoom();
+    void canvas.fitView({
+      nodes: [{ id }],
+      minZoom: zoom,
+      maxZoom: zoom,
+      padding: { top: "16px", left: "16px", right: "16px", bottom: `${sheetRoom() + 16}px` },
+      duration,
+    });
+  };
+  /** The card of a step on the canvas, which holds the keyboard's focus. */
+  const stepElement = (id: string) =>
+    canvasBox.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+  /** Whether a step's card is out of sight: outside the canvas, or under the sheet. */
+  const outOfSight = (id: string) => {
+    const card = stepElement(id)?.getBoundingClientRect();
+    const frame = canvasBox.current?.getBoundingClientRect();
+    if (!card || !frame) return false;
+    const floor = !docked && sheet !== "closed" ? frame.bottom - sheetRoom() : frame.bottom;
+    return (
+      card.left < frame.left ||
+      card.right > frame.right ||
+      card.top < frame.top ||
+      card.bottom > floor
+    );
+  };
+  /** Pans the canvas, at the same zoom, so a step is in the room there is (above the sheet, under one). */
+  const bringIntoView = (id: string) => {
+    const node = canvas?.getNode(id);
+    if (!canvas || !node) return;
+    const zoom = canvas.getZoom();
+    const lift = !docked && sheet !== "closed" ? sheetRoom() / 2 / zoom : 0;
+    void canvas.setCenter(
+      node.position.x + (node.measured?.width ?? 232) / 2,
+      node.position.y + (node.measured?.height ?? 60) / 2 + lift,
+      { zoom, duration: glide(200) },
+    );
+  };
+  showChosenRef.current = () => {
+    const id = selected;
+    if (!id || !outOfSight(id)) return;
+    if (docked) canvas?.fitView({ nodes: [{ id }], maxZoom: 1, padding: "19%" });
+    else reveal(id, 0);
+  };
+  /** Puts the focus on a step's card, and the card in view when it was not. */
+  const focusStep = (id: string) => {
+    const card = stepElement(id);
+    if (!card) return;
+    if (outOfSight(id)) bringIntoView(id);
+    card.focus({ preventScroll: true });
+  };
+  /** Enter on a step: it is chosen, and the focus goes to the first of its settings. */
+  const openStep = (id: string) => {
+    choose(id);
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        inspector.current
+          ?.querySelector<HTMLElement>(
+            "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]",
+          )
+          ?.focus({ preventScroll: true }),
+      ),
+    );
+  };
+  /** Escape in the settings: back to the chosen step on the canvas. */
+  const backToStep = () => {
+    const id = selected;
+    if (id) requestAnimationFrame(() => focusStep(id));
+  };
+  /** Where a way out comes among a step's ports: the arrows follow the cases in their order. */
+  const portRank = (step: string, handle: string) => {
+    const node = nodes.find((one) => one.id === step)?.data.node;
+    return node ? outputs(node).findIndex((port) => port.id === handle) : 0;
+  };
+  /**
+   * The canvas by keyboard. On a step: the arrows go to the next one along the flow, back, or
+   * across (Shift and an arrow still move it); Enter opens its settings; C starts a connection.
+   * While connecting, the arrows choose the way out and then the step, Enter connects and Escape
+   * cancels. Each move is said to a screen reader.
+   */
+  const onCanvasKey = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+    const target = event.target as HTMLElement;
+    if (connecting) {
+      const step = connectKey(connecting, event.key, edges);
+      if (!step) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if ("cancel" in step) {
+        setConnecting(undefined);
+        setSaid("No connection made.");
+        focusStep(connecting.source);
+        return;
+      }
+      if ("done" in step) {
+        const { source, handle, target: to } = step.done;
+        connect({ source, sourceHandle: handle, target: to, targetHandle: null });
+        setConnecting(undefined);
+        const by = handle === "next" ? "" : ` by ${portWords(connecting.ports[connecting.port])}`;
+        setSaid(`Connected ${source} to ${to}${by}.`);
+        focusStep(source);
+        return;
+      }
+      setConnecting(step.connecting);
+      setSaid(connectingWords(step.connecting));
+      const toShow = step.connecting.targets[step.connecting.target];
+      if (step.connecting.phase === "target" && toShow && outOfSight(toShow)) bringIntoView(toShow);
+      return;
+    }
+    const card = target.closest<HTMLElement>(".react-flow__node");
+    const onPane = target.classList.contains("react-flow");
+    if (!card && !onPane) return;
+    // Under a sheet, Escape on the canvas puts the sheet away too, and the canvas has the screen.
+    if (event.key === "Escape" && !docked && sheet !== "closed") {
+      event.preventDefault();
+      setSheet("closed");
+      return;
+    }
+    const id = card?.dataset.id;
+    if (event.shiftKey) return;
+    const way = wayOf(event.key, direction);
+    if (way) {
+      event.preventDefault();
+      event.stopPropagation();
+      const to = stepToward(id, way, nodes, edges, direction, portRank);
+      if (to) focusStep(to);
+      else
+        setSaid(
+          way === "along"
+            ? `Nothing follows ${id}.`
+            : way === "back"
+              ? `Nothing leads to ${id}.`
+              : `No step beside ${id} that way.`,
+        );
+      return;
+    }
+    if (!id) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      event.stopPropagation();
+      openStep(id);
+      return;
+    }
+    if (event.key === "Delete" || event.key === "Backspace") {
+      if (state === "removed") return;
+      event.preventDefault();
+      event.stopPropagation();
+      // The step with the focus, or every chosen step when it is one of them.
+      const chosenNow = chosenIds();
+      removeMany(chosenNow.includes(id) ? chosenNow : [id]);
+      return;
+    }
+    if (event.key === "c" || event.key === "C") {
+      if (state === "removed" || !mayWrite) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const node = nodes.find((one) => one.id === id)?.data.node;
+      const start = node
+        ? startConnecting(
+            id,
+            outputs(node),
+            nodes,
+            edges,
+            new Set(nodes.filter((one) => one.data.node.type === "trigger").map((one) => one.id)),
+          )
+        : undefined;
+      if (!start) {
+        setSaid(`${id} has no way out to connect.`);
+        return;
+      }
+      setConnecting(start);
+      setSaid(connectingWords(start));
+    }
   };
 
   toSend.current = () => ({
@@ -2064,33 +2249,8 @@ export function FlowEditor({
     [reading],
   );
   // The connections the test went down are drawn strong, the others it did not take dashed and
-  // muted (one style for every canvas). Only how they are drawn: never saved.
-  const drawnEdges = useMemo(
-    () =>
-      (reading
-        ? edges.map((edge) => {
-            const route = reading.routes.get(edge.id);
-            return route === "taken"
-              ? { ...edge, style: { ...edge.style, ...EDGE_TAKEN } }
-              : route === "dead"
-                ? { ...edge, style: { ...edge.style, ...EDGE_NOT_TAKEN } }
-                : edge;
-          })
-        : edges
-      ).map((edge) => ({
-        ...edge,
-        type: "flow",
-        // A connection is named for screen readers by where it goes, and why.
-        ariaLabel: `${edge.source} to ${edge.target}${edge.label ? `, ${String(edge.label)}` : ""}${
-          reading?.routes.get(edge.id) === "taken"
-            ? ", taken in this run"
-            : reading?.routes.get(edge.id) === "dead"
-              ? ", not taken"
-              : ""
-        }`,
-      })),
-    [edges, reading],
-  );
+  // muted: the one drawing every canvas uses. Only how they are drawn, never saved.
+  const drawn = useMemo(() => drawnEdges(edges, reading?.routes), [edges, reading]);
   // What is wrong with each step, for its card; the card and its accessible name say so.
   const problemsByNode = useMemo(() => {
     const byNode = new Map<string, string[]>();
@@ -2101,16 +2261,37 @@ export function FlowEditor({
   }, [found]);
   const shownNodes = useMemo(
     () =>
-      nodes.map((one) => ({
-        ...one,
-        ariaLabel: cardName(
-          one.id,
-          one.data.node,
-          subtitleOf(one.data.node, looks.get(String(one.data.node.script ?? ""))?.label),
-          problemsByNode.get(one.id) ?? [],
-        ),
-      })),
-    [nodes, looks, problemsByNode],
+      nodes.map((one) => {
+        const ran = nodeRuns.get(one.id);
+        return {
+          ...one,
+          ariaLabel: [
+            cardName(
+              one.id,
+              one.data.node,
+              subtitleOf(one.data.node, looks.get(String(one.data.node.script ?? ""))?.label),
+              problemsByNode.get(one.id) ?? [],
+            ),
+            reading ? (ran ? stateLabel(ran.state) : "not reached") : "",
+          ]
+            .filter(Boolean)
+            .join(", "),
+        };
+      }),
+    [nodes, looks, problemsByNode, nodeRuns, reading],
+  );
+  const keyConnect = useMemo(
+    () =>
+      connecting
+        ? {
+            source: connecting.source,
+            port: connecting.ports[connecting.port]?.id ?? "next",
+            ...(connecting.phase === "target"
+              ? { target: connecting.targets[connecting.target] }
+              : {}),
+          }
+        : undefined,
+    [connecting],
   );
   // The `+` on a connection opens the list of steps to add, for that connection.
   // biome-ignore lint/correctness/useExhaustiveDependencies: openPickerAt only reads the canvas's box
@@ -2240,7 +2421,740 @@ export function FlowEditor({
     }
   };
   // The canvas beside the chosen step's settings; the test run, when open, below both.
-  const editor = (
+  const canvasPane = (
+    <div
+      ref={paneBox}
+      className={`relative flex flex-1 flex-col ${docked ? "min-h-[28rem] lg:min-h-[16rem]" : "min-h-0"}`}
+    >
+      <div className="absolute top-3 left-3 z-10 flex flex-col gap-2">
+        <Button
+          data-add-step
+          variant="primary"
+          size="small"
+          aria-expanded={adding}
+          aria-keyshortcuts="A"
+          data-picker-opener
+          disabled={!canAdd}
+          title={
+            state === "removed"
+              ? "This flow is waiting to be removed."
+              : !mayWrite
+                ? "You need permission to change this workspace's flows."
+                : undefined
+          }
+          onClick={(event) => (adding ? closePicker(false) : openFromButton(event.currentTarget))}
+        >
+          <Plus aria-hidden="true" size={14} /> Add step
+          <span
+            aria-hidden="true"
+            className="rounded-control bg-surface px-1 text-meta text-ink-muted"
+          >
+            A
+          </span>
+        </Button>
+      </div>
+      <StepPicker
+        open={adding && canAdd}
+        onClose={closePicker}
+        place={place}
+        scripts={scriptEntries}
+        scriptsState={scripts.error ? "failed" : scripts.data ? "ready" : "loading"}
+        onRetry={scripts.reload}
+        stepName={stepNameFor}
+        hasManualStart={nodes.some(
+          (one) => (one.data.node as { trigger?: { type?: string } }).trigger?.type === "manual",
+        )}
+        mayWriteScripts={mayWrite}
+        taken={scriptPaths}
+        anchor={pickerAt}
+        onPick={(step) => {
+          add(step);
+        }}
+        onNewScript={makeNewScript}
+        onDrop={(step, at) => {
+          add(step, { at: canvas?.screenToFlowPosition(at) ?? { x: 0, y: 0 } });
+          closePicker(false);
+        }}
+      />
+      <ContextMenu
+        className="flex min-h-0 flex-1 flex-col"
+        items={menuItems()}
+        onOpen={(target) =>
+          setMenuOn(target?.closest<HTMLElement>(".react-flow__node")?.dataset.id ?? undefined)
+        }
+      >
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys of the cards inside it, which hold the focus */}
+        <div
+          ref={canvasBox}
+          className={`flex min-h-0 flex-1 flex-col bg-sunken ${gliding ? "vx-gliding" : ""}`}
+          data-testid="flow-canvas"
+          onKeyDownCapture={onCanvasKey}
+          onBlur={(event) => {
+            // A connection by keyboard ends when the focus leaves the canvas.
+            if (connecting && !event.currentTarget.contains(event.relatedTarget as Node | null))
+              setConnecting(undefined);
+          }}
+        >
+          {connecting ? (
+            <p
+              aria-hidden="true"
+              className="pointer-events-none absolute top-3 right-3 left-36 z-10 m-0 rounded-control border border-action bg-raised px-3 py-2 text-meta text-ink shadow-overlay max-sm:top-14 max-sm:left-3"
+            >
+              {connectingWords(connecting)}
+            </p>
+          ) : null}
+          <Appear
+            open={testing && (testRunId !== undefined || startingTest || live.error !== undefined)}
+            className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+          >
+            <RunBanner
+              root={root}
+              link={link}
+              run={live.run}
+              error={live.error}
+              reconnecting={live.reconnecting}
+              saving={startingTest}
+              reading={testRunId !== undefined && live.run === undefined}
+              changed={editedSinceTest && live.run !== undefined}
+              sample={bannerSample}
+              mayRun={mayTest}
+              onClose={() => setTesting(false)}
+              onRunAgain={() =>
+                document.querySelector<HTMLFormElement>("[data-test-form] form")?.requestSubmit()
+              }
+              onChanged={live.refresh}
+            />
+          </Appear>
+          <div className="relative min-h-0 flex-1">
+            <CanvasDirection.Provider value={direction}>
+              <NodeLooks.Provider value={looks}>
+                <NodeProblems.Provider value={problemsByNode}>
+                  <EdgeActions.Provider value={edgeActions}>
+                    <KeyConnect.Provider value={keyConnect}>
+                      <NodeRuns.Provider value={nodeRuns}>
+                        <NodeUnreached.Provider value={reading?.notReached ?? NO_NODES}>
+                          <ReactFlow
+                            nodes={shownNodes}
+                            edges={drawn}
+                            nodeTypes={nodeTypes}
+                            edgeTypes={edgeTypes}
+                            onNodesChange={(changeset) => {
+                              const changes = changeset.toArray();
+                              const gone = changes.filter((change) => change.type === "remove");
+                              if (gone.length > 0) {
+                                history.record("Remove a step");
+                                focusAfterRemoving(
+                                  new Set(gone.map((one) => (one as { id: string }).id)),
+                                );
+                              }
+                              onNodesChange(changeset);
+                              if (gone.length > 0)
+                                saidRemoved(
+                                  gone.length === 1
+                                    ? (gone[0] as { id: string }).id
+                                    : plural(gone.length),
+                                );
+                              if (
+                                changes.some(
+                                  (change) =>
+                                    change.type === "position" || change.type === "remove",
+                                )
+                              )
+                                touch();
+                            }}
+                            onEdgesChange={(changeset) => {
+                              const removes = changeset
+                                .toArray()
+                                .some((change) => change.type === "remove");
+                              if (removes) history.record("Remove a connection");
+                              onEdgesChange(changeset);
+                              if (removes) touch();
+                            }}
+                            onConnect={connect}
+                            // A flow drafted for removal is read, not changed.
+                            nodesDraggable={state !== "removed"}
+                            nodesConnectable={state !== "removed"}
+                            edgesReconnectable={state !== "removed"}
+                            deleteKeyCode={state === "removed" ? null : ["Backspace", "Delete"]}
+                            // A tap on a step opens its settings again, after the sheet was closed.
+                            onNodeClick={(_, node) => {
+                              if (!docked) {
+                                setSheet((was) => (was === "closed" ? "half" : was));
+                                reveal(node.id);
+                              }
+                            }}
+                            // A drag is one step to undo, however far it went.
+                            onNodeDragStart={() => history.record("Move a step")}
+                            onSelectionDragStart={() => history.record("Move steps")}
+                            onSelectionChange={({ nodes: picked }) => {
+                              if (restoring.current && picked.length === 0) return;
+                              setSelected(picked[0]?.id);
+                            }}
+                            onInit={setCanvas}
+                            // Where the canvas was left, this session, or the whole flow in view.
+                            {...(kept ? { defaultViewport: kept } : {})}
+                            fitViewOptions={FIT}
+                            onMoveEnd={(_, viewport) => keepViewport(viewport)}
+                            maxZoom={1.5}
+                            minZoom={0.2}
+                            proOptions={{ hideAttribution: false }}
+                            // The canvas takes its colors from the kit's tokens, and its own light and dark
+                            // from the console's look, not the system's (which xyflow 13 would follow).
+                            style={CANVAS_COLORS}
+                            forceColorMode={look}
+                            // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
+                            tabIndex={0}
+                            aria-label="The flow"
+                            className="focus-visible:outline-offset-[-2px]"
+                          >
+                            <Background />
+                            <Controls onFitView={() => fitFlow(glide(200))} />
+                            {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
+                            {testing ? null : (
+                              <MiniMap pannable zoomable className="max-sm:hidden" />
+                            )}
+                          </ReactFlow>
+                        </NodeUnreached.Provider>
+                      </NodeRuns.Provider>
+                    </KeyConnect.Provider>
+                  </EdgeActions.Provider>
+                </NodeProblems.Provider>
+              </NodeLooks.Provider>
+            </CanvasDirection.Provider>
+          </div>
+        </div>
+      </ContextMenu>
+      {/* What the keyboard on the canvas did, said to a screen reader. */}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
+    </div>
+  );
+  const inspectorPane = (
+    <aside
+      ref={inspector}
+      aria-label="The chosen step"
+      onKeyDown={(event) => {
+        // Escape in a step's settings goes back to the step on the canvas; the sheet closes by it too.
+        if (!docked || event.key !== "Escape" || event.defaultPrevented) return;
+        if (
+          (event.target as Element).closest?.(
+            '[role="listbox"], [role="combobox"][aria-expanded="true"], .monaco-editor',
+          )
+        )
+          return;
+        backToStep();
+      }}
+      className={`flex min-h-0 flex-1 flex-col gap-3 bg-surface p-4 ${
+        docked ? "overflow-y-auto border-line lg:border-l" : ""
+      }`}
+    >
+      <ExpressionPreview.Provider value={previewSource}>
+        <FlowScopeContext.Provider value={flowScope}>
+          <fieldset
+            disabled={state === "removed"}
+            className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+          >
+            {chosenIds().length > 1 ? (
+              <section aria-label="The chosen steps" className="flex flex-col gap-3">
+                <h2 className="m-0 text-title">{plural(chosenIds().length)} chosen</h2>
+                <p className="m-0 font-mono text-code text-ink-muted">{chosenIds().join(", ")}</p>
+                <p className="m-0 text-meta text-ink-muted">
+                  Drag one to move them all. Copy them with {formatCombo("Mod+C")} to paste here or
+                  in another flow; references between them follow their new names.
+                </p>
+                <span className="flex flex-wrap gap-2">
+                  <Button
+                    size="small"
+                    onClick={() => duplicate(chosenIds())}
+                    keys={keysOf("flow.duplicate")}
+                    tooltip="Duplicate"
+                  >
+                    Duplicate
+                  </Button>
+                  <Button size="small" variant="danger" onClick={() => removeMany(chosenIds())}>
+                    Remove {plural(chosenIds().length)}
+                  </Button>
+                </span>
+              </section>
+            ) : chosen && node ? (
+              <>
+                <InspectorHeader
+                  type={node.type}
+                  state={
+                    shown?.steps.find((one) => one.node === chosen.id && one.item === "")?.state
+                  }
+                >
+                  <NameField key={chosen.id} id={chosen.id} rename={rename} />
+                </InspectorHeader>
+                <StepSections
+                  type={node.type}
+                  ports={ports}
+                  {...(node.type === "script" && node.script
+                    ? {
+                        headings: {
+                          input: {
+                            title: `What ${String(node.script)} takes`,
+                            note: "From the script's input types",
+                          },
+                        },
+                      }
+                    : node.type === "subflow" &&
+                        node.flowFrom === undefined &&
+                        typeof node.flow === "string" &&
+                        node.flow
+                      ? {
+                          headings: {
+                            input: {
+                              title: `What ${node.flow} takes`,
+                              note: "From its manual start",
+                            },
+                          },
+                        }
+                      : {})}
+                  bodies={{
+                    runs: (
+                      <>
+                        {shown ? (
+                          <StepRun
+                            run={shown}
+                            node={chosen.id}
+                            type={node.type}
+                            root={root}
+                            declared={
+                              (node.type === "script"
+                                ? contracts.data?.scripts.find(
+                                    (one) => one.path === String(node.script),
+                                  )?.output
+                                : stepOutputSchema(node as never)) as
+                                | Record<string, unknown>
+                                | undefined
+                            }
+                            maySave={maySaveSample}
+                            onTestFrom={mayTest ? testFrom : undefined}
+                            onSaved={reloadSamples}
+                          />
+                        ) : null}
+                        <RunsNote
+                          type={node.type}
+                          root={root}
+                          link={link}
+                          script={
+                            node.type === "script"
+                              ? ((node.script as string | undefined) ?? "")
+                              : undefined
+                          }
+                          core={
+                            node.type === "script" && String(node.script).startsWith("core/")
+                              ? specs.get(String(node.script))
+                              : undefined
+                          }
+                          back={
+                            state === "new" || !pathNow.current
+                              ? undefined
+                              : { flow: pathNow.current, step: chosen.id }
+                          }
+                        />
+                        {node.type === "trigger" ? (
+                          <StartPanel
+                            id={chosen.id}
+                            flow={path}
+                            trigger={node.trigger as StartSettings}
+                            onChange={(trigger) =>
+                              update(chosen.id, { trigger: trigger as FlowNode["trigger"] })
+                            }
+                            root={root}
+                            nodes={flowNodes}
+                            edges={flowEdges}
+                            context={startContext}
+                            contracts={contracts.data}
+                            contractsLoading={!contracts.error}
+                            eventOptions={eventOptions}
+                            webhookSources={ofKind("trigger_source", "webhook")}
+                            pollSources={ofKind("trigger_source", "poll")}
+                            secrets={secretOptions}
+                            shelf={
+                              shelves.current.get(chosen.id) ??
+                              shelves.current.set(chosen.id, new Map()).get(chosen.id) ??
+                              new Map()
+                            }
+                            unsaved={unsavedSchemas.current}
+                            isNew={addedIds.current.has(chosen.id)}
+                            onStep={choose}
+                          />
+                        ) : null}
+                        {node.type === "script" ? (
+                          <ComboboxField
+                            field="script"
+                            label="Script"
+                            options={stepScripts}
+                            value={(node.script as string | undefined) || undefined}
+                            onChange={(script) => {
+                              // The inputs the new script does not take are dropped, and the panel says which.
+                              const left = changedScript(node, script ?? "", specs);
+                              const gone = Object.keys(
+                                (node.inputs as Record<string, string> | undefined) ?? {},
+                              ).filter(
+                                (name) =>
+                                  !(left.inputs && name in (left.inputs as Record<string, string>)),
+                              );
+                              setDropped(
+                                gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
+                              );
+                              update(chosen.id, left);
+                            }}
+                          />
+                        ) : null}
+                        {node.type === "foreach" ? (
+                          <ForeachRuns
+                            key={chosen.id}
+                            node={node}
+                            scripts={stepScripts}
+                            flows={flowOptions}
+                            child={child}
+                            link={link}
+                            scriptNote={
+                              node.script ? (
+                                <RunsNote
+                                  type="foreach"
+                                  sentence={false}
+                                  root={root}
+                                  link={link}
+                                  script={String(node.script)}
+                                  core={
+                                    String(node.script).startsWith("core/")
+                                      ? specs.get(String(node.script))
+                                      : undefined
+                                  }
+                                  back={
+                                    state === "new" || !pathNow.current
+                                      ? undefined
+                                      : { flow: pathNow.current, step: chosen.id }
+                                  }
+                                />
+                              ) : null
+                            }
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : null}
+                        {node.type === "subflow" ? (
+                          <SubflowRuns
+                            node={node}
+                            options={flowOptions}
+                            child={child}
+                            link={link}
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : null}
+                        {node.type === "respond" ? (
+                          <AnswerRunsNote
+                            starts={nodes
+                              .filter(
+                                (one) =>
+                                  (one.data.node as { trigger?: { type?: string } }).trigger
+                                    ?.type === "webhook",
+                              )
+                              .map((one) => ({
+                                id: one.id,
+                                waits:
+                                  (one.data.node as { trigger?: { respond?: string } }).trigger
+                                    ?.respond === "flow",
+                              }))}
+                            onChoose={choose}
+                          />
+                        ) : null}
+                        {node.type === "branch" ? (
+                          <CasesEditor
+                            cases={(node.cases as { name: string; when: string }[]) ?? []}
+                            took={reading?.steps.get(chosen.id)?.outputName ?? null}
+                            onChange={(cases, renamed) => {
+                              update(chosen.id, { cases });
+                              // A renamed case's connection leaves it under its new name, and a
+                              // removed case takes its connection with it, in the same step to undo.
+                              setEdges((before) => followCases(before, chosen.id, cases, renamed));
+                            }}
+                          />
+                        ) : null}
+                      </>
+                    ),
+                    input: (
+                      <>
+                        {node.type === "approval" ? (
+                          <ApprovalInput
+                            node={node}
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : null}
+                        {node.type === "foreach" ? (
+                          <ForeachInput
+                            key={chosen.id}
+                            node={node}
+                            spec={node.script ? specs.get(String(node.script)) : undefined}
+                            child={child}
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : null}
+                        {node.type === "subflow" ? (
+                          <ChildInput
+                            key={chosen.id}
+                            node={node}
+                            child={child}
+                            onChange={(input) => update(chosen.id, { input })}
+                          />
+                        ) : null}
+                        {node.type === "set" ? (
+                          <SetValues
+                            key={chosen.id}
+                            step={chosen.id}
+                            values={(node.values as Record<string, string>) ?? {}}
+                            onChange={(values) => update(chosen.id, { values })}
+                          />
+                        ) : null}
+                        {node.type === "delay" ? (
+                          <WaitInput
+                            key={chosen.id}
+                            node={node}
+                            onChange={(change) => {
+                              update(chosen.id, change);
+                              // A wait for a time cannot fail: its failure path goes, in the same step to undo.
+                              if ("until" in change && change.until === undefined)
+                                setEdges((before) =>
+                                  before.filter(
+                                    (edge) =>
+                                      !(edge.source === chosen.id && edge.sourceHandle === "error"),
+                                  ),
+                                );
+                            }}
+                          />
+                        ) : null}
+                        {node.type === "respond" ? (
+                          <AnswerInput
+                            key={chosen.id}
+                            node={node}
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : null}
+                        {node.type === "fail" ? (
+                          <FailInput
+                            message={(node.message as string | undefined) ?? ""}
+                            onChange={(message) => update(chosen.id, { message })}
+                          />
+                        ) : null}
+                        {node.type === "script" && specs.has(String(node.script)) ? (
+                          <ScriptInputs
+                            node={node}
+                            spec={specs.get(String(node.script)) as PickableNode}
+                            choices={pickChoices}
+                            dropped={dropped?.step === chosen.id ? dropped.names : undefined}
+                            onChange={(change) => update(chosen.id, change)}
+                          />
+                        ) : node.type === "script" ? (
+                          expression(
+                            "Input",
+                            "input",
+                            "An expression. trigger is what started the flow, steps.<name>.output what a step gave.",
+                          )
+                        ) : null}
+                      </>
+                    ),
+                    who:
+                      node.type === "approval" ? (
+                        <ApprovalWho
+                          root={root}
+                          node={node}
+                          onChange={(change) => update(chosen.id, change)}
+                        />
+                      ) : null,
+                    uses:
+                      (node.type === "script" || node.type === "foreach") && node.script ? (
+                        <ReachesFields
+                          root={root}
+                          script={String(node.script)}
+                          takes={specs.get(String(node.script))?.takes ?? []}
+                          value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
+                          choices={{
+                            connections: pickChoices.connection,
+                            tables: pickChoices.table,
+                            events: pickChoices.event,
+                          }}
+                          onChange={(grants) => update(chosen.id, { with: grants })}
+                        />
+                      ) : null,
+                    arrives:
+                      node.type === "join" ? (
+                        <JoinArrivals
+                          ran={reading !== undefined}
+                          arrivals={edges
+                            .filter((edge) => edge.target === chosen.id)
+                            .map((edge) => {
+                              const from = nodes.find((one) => one.id === edge.source);
+                              const handle = edge.sourceHandle ?? "next";
+                              return {
+                                from: edge.source,
+                                kind:
+                                  FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]
+                                    ?.label ?? "Step",
+                                by:
+                                  handle === "next"
+                                    ? undefined
+                                    : handle === "error"
+                                      ? "when it fails"
+                                      : handle.replace(/^case:/, ""),
+                                route: reading?.routes.get(edge.id),
+                              };
+                            })}
+                        />
+                      ) : null,
+                    next: (
+                      <>
+                        {connections("next")}
+                        {node.type === "set" ? (
+                          <GivesNote root={root} node={node} lead="It gives" />
+                        ) : null}
+                        {node.type === "foreach" ? (
+                          <>
+                            <GivesNote
+                              root={root}
+                              node={node}
+                              lead="It gives"
+                              untyped="a list; what each item gives is not declared"
+                            />
+                            <ForeachGivesWords node={node} />
+                          </>
+                        ) : null}
+                        {node.type === "subflow" ? (
+                          <GivesNote
+                            root={root}
+                            node={node}
+                            lead={`It gives what ${node.flowFrom === undefined && node.flow ? String(node.flow) : "the flow"} ends with`}
+                            untyped={
+                              node.flowFrom !== undefined
+                                ? "not known: the flow is chosen by the data"
+                                : "not declared, so it is not typed. A flow declares it with its output schema"
+                            }
+                          />
+                        ) : null}
+                        {node.type === "respond" ? (
+                          <p className="m-0 text-meta text-ink-muted">
+                            It gives status and whether this was the first answer (answered).
+                          </p>
+                        ) : null}
+                        {node.type === "delay" || node.type === "join" ? (
+                          <p className="m-0 text-meta text-ink-muted">It gives nothing.</p>
+                        ) : null}
+                      </>
+                    ),
+                    where:
+                      node.type === "approval" ? (
+                        <>
+                          {connections(
+                            "where",
+                            describeOutcome(node, (handle) =>
+                              edges.some(
+                                (edge) =>
+                                  edge.source === chosen.id &&
+                                  (edge.sourceHandle ?? "next") === handle,
+                              ),
+                            ),
+                          )}
+                          <ApprovalOutcomesNote node={node} />
+                        </>
+                      ) : (
+                        connections("where")
+                      ),
+                    fails:
+                      node.type === "approval" ? (
+                        <>
+                          {connections("fails")}
+                          <p className="m-0 text-meta text-ink-muted">{APPROVAL_FAILS_NOTE}</p>
+                        </>
+                      ) : (
+                        <>
+                          {connections("fails")}
+                          {node.type === "foreach" ? <ForeachFailsWords node={node} /> : null}
+                          {node.type === "subflow" ? (
+                            <p className="m-0 text-meta text-ink-muted">
+                              The flow it runs failing fails this step.
+                            </p>
+                          ) : null}
+                          {node.type === "delay" ? (
+                            <p className="m-0 text-meta text-ink-muted">
+                              When the expression does not give a date and time, or gives one more
+                              than 30 days away.
+                            </p>
+                          ) : null}
+                        </>
+                      ),
+                  }}
+                />
+                <div className="mt-auto">
+                  <Button variant="danger" onClick={() => remove(chosen.id)}>
+                    Remove this step
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <ThisFlow
+                root={root}
+                link={link}
+                path={opened}
+                description={description}
+                maxDescription={MAX_DESCRIPTION}
+                onDescription={(value) => {
+                  history.record("Change the description", "description");
+                  setDescription(value);
+                  touch();
+                }}
+                problems={found}
+                onGoToProblem={goToProblem}
+                starts={{
+                  body: { nodes: flowNodes, edges: flowEdges } as never,
+                  context: startContext,
+                  onStep: choose,
+                }}
+              />
+            )}
+          </fieldset>
+        </FlowScopeContext.Provider>
+      </ExpressionPreview.Provider>
+    </aside>
+  );
+  // The test run's form and steps: under the canvas on a laptop, in the sheet on a phone or a tablet.
+  const testPanel = (
+    <FlowTestPanel
+      path={path}
+      schema={chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined}
+      triggers={triggerNodes.map((one) => ({
+        node: one.id,
+        label: `${one.id} (${(one.data.node as { trigger?: { type?: string } }).trigger?.type ?? "trigger"})`,
+      }))}
+      trigger={testFromTrigger}
+      onTrigger={setTestTrigger}
+      blocked={testBlocked}
+      run={live.run}
+      error={live.error}
+      refused={testRefusal}
+      samples={samples}
+      sample={testSample}
+      onSample={setTestSample}
+      onRun={runTest}
+      withAll={testAll}
+      onWithAll={setTestAll}
+      onChoose={(id) => {
+        if (!docked) return choose(id);
+        setSelected(id);
+        setNodes((before) => before.map((one) => ({ ...one, selected: one.id === id })));
+      }}
+      onClose={() => {
+        setTesting(false);
+        if (!docked) setSheet("closed");
+      }}
+    />
+  );
+  /** On a narrow screen the sheet holds the test run while one is open and no step is chosen. */
+  const sheetHoldsTest = !docked && testing && !chosen && chosenIds().length <= 1;
+  // Side by side on a laptop; below it the canvas has the frame, and the settings are a sheet over its foot.
+  const editor = docked ? (
     <SplitPane
       id="flow-editor"
       label="Resize the canvas and the step's settings"
@@ -2250,675 +3164,115 @@ export function FlowEditor({
       minFirst={320}
       minSecond={280}
       paneLabels={{ first: "the canvas", second: "the step's settings" }}
-      first={
-        <div ref={paneBox} className="relative flex min-h-[28rem] flex-1 flex-col lg:min-h-[16rem]">
-          <div className="absolute top-3 left-3 z-10 flex flex-col gap-2">
-            <Button
-              data-add-step
-              variant="primary"
-              size="small"
-              aria-expanded={adding}
-              aria-keyshortcuts="A"
-              data-picker-opener
-              disabled={!canAdd}
-              title={
-                state === "removed"
-                  ? "This flow is waiting to be removed."
-                  : !mayWrite
-                    ? "You need permission to change this workspace's flows."
-                    : undefined
-              }
-              onClick={(event) =>
-                adding ? closePicker(false) : openFromButton(event.currentTarget)
-              }
-            >
-              <Plus aria-hidden="true" size={14} /> Add step
-              <span
-                aria-hidden="true"
-                className="rounded-control bg-surface px-1 text-meta text-ink-muted"
-              >
-                A
-              </span>
-            </Button>
-          </div>
-          <StepPicker
-            open={adding && canAdd}
-            onClose={closePicker}
-            place={place}
-            scripts={scriptEntries}
-            scriptsState={scripts.error ? "failed" : scripts.data ? "ready" : "loading"}
-            onRetry={scripts.reload}
-            stepName={stepNameFor}
-            hasManualStart={nodes.some(
-              (one) =>
-                (one.data.node as { trigger?: { type?: string } }).trigger?.type === "manual",
-            )}
-            mayWriteScripts={mayWrite}
-            taken={scriptPaths}
-            anchor={pickerAt}
-            onPick={(step) => {
-              add(step);
-            }}
-            onNewScript={makeNewScript}
-            onDrop={(step, at) => {
-              add(step, { at: canvas?.screenToFlowPosition(at) ?? { x: 0, y: 0 } });
-              closePicker(false);
-            }}
-          />
-          <ContextMenu
-            className="flex min-h-0 flex-1 flex-col"
-            items={menuItems()}
-            onOpen={(target) =>
-              setMenuOn(target?.closest<HTMLElement>(".react-flow__node")?.dataset.id ?? undefined)
-            }
-          >
-            <div
-              ref={canvasBox}
-              className={`flex min-h-0 flex-1 flex-col bg-sunken ${gliding ? "vx-gliding" : ""}`}
-              data-testid="flow-canvas"
-            >
-              <Appear
-                open={
-                  testing && (testRunId !== undefined || startingTest || live.error !== undefined)
-                }
-                className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
-              >
-                <RunBanner
-                  root={root}
-                  link={link}
-                  run={live.run}
-                  error={live.error}
-                  reconnecting={live.reconnecting}
-                  saving={startingTest}
-                  reading={testRunId !== undefined && live.run === undefined}
-                  changed={editedSinceTest && live.run !== undefined}
-                  sample={bannerSample}
-                  mayRun={mayTest}
-                  onClose={() => setTesting(false)}
-                  onRunAgain={() =>
-                    document
-                      .querySelector<HTMLFormElement>("[data-test-form] form")
-                      ?.requestSubmit()
-                  }
-                  onChanged={live.refresh}
-                />
-              </Appear>
-              <div className="relative min-h-0 flex-1">
-                <CanvasDirection.Provider value={direction}>
-                  <NodeLooks.Provider value={looks}>
-                    <NodeProblems.Provider value={problemsByNode}>
-                      <EdgeActions.Provider value={edgeActions}>
-                        <NodeRuns.Provider value={nodeRuns}>
-                          <NodeUnreached.Provider value={reading?.notReached ?? NO_NODES}>
-                            <ReactFlow
-                              nodes={shownNodes}
-                              edges={drawnEdges}
-                              nodeTypes={nodeTypes}
-                              edgeTypes={edgeTypes}
-                              onNodesChange={(changeset) => {
-                                const changes = changeset.toArray();
-                                const gone = changes.filter((change) => change.type === "remove");
-                                if (gone.length > 0) history.record("Remove a step");
-                                onNodesChange(changeset);
-                                if (gone.length > 0)
-                                  saidRemoved(
-                                    gone.length === 1
-                                      ? (gone[0] as { id: string }).id
-                                      : plural(gone.length),
-                                  );
-                                if (
-                                  changes.some(
-                                    (change) =>
-                                      change.type === "position" || change.type === "remove",
-                                  )
-                                )
-                                  touch();
-                              }}
-                              onEdgesChange={(changeset) => {
-                                const removes = changeset
-                                  .toArray()
-                                  .some((change) => change.type === "remove");
-                                if (removes) history.record("Remove a connection");
-                                onEdgesChange(changeset);
-                                if (removes) touch();
-                              }}
-                              onConnect={connect}
-                              // A flow drafted for removal is read, not changed.
-                              nodesDraggable={state !== "removed"}
-                              nodesConnectable={state !== "removed"}
-                              edgesReconnectable={state !== "removed"}
-                              deleteKeyCode={state === "removed" ? null : "Backspace"}
-                              // A drag is one step to undo, however far it went.
-                              onNodeDragStart={() => history.record("Move a step")}
-                              onSelectionDragStart={() => history.record("Move steps")}
-                              onSelectionChange={({ nodes: picked }) => {
-                                if (restoring.current && picked.length === 0) return;
-                                setSelected(picked[0]?.id);
-                              }}
-                              onInit={setCanvas}
-                              // Where the canvas was left, this session, or the whole flow in view.
-                              {...(kept ? { defaultViewport: kept } : {})}
-                              fitViewOptions={FIT}
-                              onMoveEnd={(_, viewport) => keepViewport(viewport)}
-                              maxZoom={1.5}
-                              minZoom={0.2}
-                              proOptions={{ hideAttribution: false }}
-                              // The canvas takes its colors from the kit's tokens, and its own light and dark
-                              // from the console's look, not the system's (which xyflow 13 would follow).
-                              style={CANVAS_COLORS}
-                              forceColorMode={look}
-                              // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
-                              tabIndex={0}
-                              aria-label="The flow"
-                              className="focus-visible:outline-offset-[-2px]"
-                            >
-                              <Background />
-                              <Controls onFitView={() => fitFlow(glide(200))} />
-                              {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
-                              {testing ? null : (
-                                <MiniMap pannable zoomable className="max-sm:hidden" />
-                              )}
-                            </ReactFlow>
-                          </NodeUnreached.Provider>
-                        </NodeRuns.Provider>
-                      </EdgeActions.Provider>
-                    </NodeProblems.Provider>
-                  </NodeLooks.Provider>
-                </CanvasDirection.Provider>
-              </div>
-            </div>
-          </ContextMenu>
-        </div>
-      }
-      second={
-        <aside
-          ref={inspector}
-          aria-label="The chosen step"
-          className="flex max-h-[60vh] min-h-0 flex-1 flex-col gap-3 overflow-y-auto border-line border-t bg-surface p-4 lg:max-h-none lg:border-t-0 lg:border-l"
-        >
-          <ExpressionPreview.Provider value={previewSource}>
-            <FlowScopeContext.Provider value={flowScope}>
-              <fieldset
-                disabled={state === "removed"}
-                className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-              >
-                {chosenIds().length > 1 ? (
-                  <section aria-label="The chosen steps" className="flex flex-col gap-3">
-                    <h2 className="m-0 text-title">{plural(chosenIds().length)} chosen</h2>
-                    <p className="m-0 font-mono text-code text-ink-muted">
-                      {chosenIds().join(", ")}
-                    </p>
-                    <p className="m-0 text-meta text-ink-muted">
-                      Drag one to move them all. Copy them with {formatCombo("Mod+C")} to paste here
-                      or in another flow; references between them follow their new names.
-                    </p>
-                    <span className="flex flex-wrap gap-2">
-                      <Button
-                        size="small"
-                        onClick={() => duplicate(chosenIds())}
-                        keys={keysOf("flow.duplicate")}
-                        tooltip="Duplicate"
-                      >
-                        Duplicate
-                      </Button>
-                      <Button size="small" variant="danger" onClick={() => removeMany(chosenIds())}>
-                        Remove {plural(chosenIds().length)}
-                      </Button>
-                    </span>
-                  </section>
-                ) : chosen && node ? (
-                  <>
-                    <InspectorHeader
-                      type={node.type}
-                      state={
-                        shown?.steps.find((one) => one.node === chosen.id && one.item === "")?.state
-                      }
-                    >
-                      <NameField key={chosen.id} id={chosen.id} rename={rename} />
-                    </InspectorHeader>
-                    <StepSections
-                      type={node.type}
-                      ports={ports}
-                      {...(node.type === "script" && node.script
-                        ? {
-                            headings: {
-                              input: {
-                                title: `What ${String(node.script)} takes`,
-                                note: "From the script's input types",
-                              },
-                            },
-                          }
-                        : node.type === "subflow" &&
-                            node.flowFrom === undefined &&
-                            typeof node.flow === "string" &&
-                            node.flow
-                          ? {
-                              headings: {
-                                input: {
-                                  title: `What ${node.flow} takes`,
-                                  note: "From its manual start",
-                                },
-                              },
-                            }
-                          : {})}
-                      bodies={{
-                        runs: (
-                          <>
-                            {shown ? (
-                              <StepRun
-                                run={shown}
-                                node={chosen.id}
-                                type={node.type}
-                                root={root}
-                                declared={
-                                  (node.type === "script"
-                                    ? contracts.data?.scripts.find(
-                                        (one) => one.path === String(node.script),
-                                      )?.output
-                                    : stepOutputSchema(node as never)) as
-                                    | Record<string, unknown>
-                                    | undefined
-                                }
-                                maySave={maySaveSample}
-                                onTestFrom={mayTest ? testFrom : undefined}
-                                onSaved={reloadSamples}
-                              />
-                            ) : null}
-                            <RunsNote
-                              type={node.type}
-                              root={root}
-                              link={link}
-                              script={
-                                node.type === "script"
-                                  ? ((node.script as string | undefined) ?? "")
-                                  : undefined
-                              }
-                              core={
-                                node.type === "script" && String(node.script).startsWith("core/")
-                                  ? specs.get(String(node.script))
-                                  : undefined
-                              }
-                              back={
-                                state === "new" || !pathNow.current
-                                  ? undefined
-                                  : { flow: pathNow.current, step: chosen.id }
-                              }
-                            />
-                            {node.type === "trigger" ? (
-                              <StartPanel
-                                id={chosen.id}
-                                flow={path}
-                                trigger={node.trigger as StartSettings}
-                                onChange={(trigger) =>
-                                  update(chosen.id, { trigger: trigger as FlowNode["trigger"] })
-                                }
-                                root={root}
-                                nodes={flowNodes}
-                                edges={flowEdges}
-                                context={startContext}
-                                contracts={contracts.data}
-                                contractsLoading={!contracts.error}
-                                eventOptions={eventOptions}
-                                webhookSources={ofKind("trigger_source", "webhook")}
-                                pollSources={ofKind("trigger_source", "poll")}
-                                secrets={secretOptions}
-                                shelf={
-                                  shelves.current.get(chosen.id) ??
-                                  shelves.current.set(chosen.id, new Map()).get(chosen.id) ??
-                                  new Map()
-                                }
-                                unsaved={unsavedSchemas.current}
-                                isNew={addedIds.current.has(chosen.id)}
-                                onStep={choose}
-                              />
-                            ) : null}
-                            {node.type === "script" ? (
-                              <ComboboxField
-                                field="script"
-                                label="Script"
-                                options={stepScripts}
-                                value={(node.script as string | undefined) || undefined}
-                                onChange={(script) => {
-                                  // The inputs the new script does not take are dropped, and the panel says which.
-                                  const left = changedScript(node, script ?? "", specs);
-                                  const gone = Object.keys(
-                                    (node.inputs as Record<string, string> | undefined) ?? {},
-                                  ).filter(
-                                    (name) =>
-                                      !(
-                                        left.inputs &&
-                                        name in (left.inputs as Record<string, string>)
-                                      ),
-                                  );
-                                  setDropped(
-                                    gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
-                                  );
-                                  update(chosen.id, left);
-                                }}
-                              />
-                            ) : null}
-                            {node.type === "foreach" ? (
-                              <ForeachRuns
-                                key={chosen.id}
-                                node={node}
-                                scripts={stepScripts}
-                                flows={flowOptions}
-                                child={child}
-                                link={link}
-                                scriptNote={
-                                  node.script ? (
-                                    <RunsNote
-                                      type="foreach"
-                                      sentence={false}
-                                      root={root}
-                                      link={link}
-                                      script={String(node.script)}
-                                      core={
-                                        String(node.script).startsWith("core/")
-                                          ? specs.get(String(node.script))
-                                          : undefined
-                                      }
-                                      back={
-                                        state === "new" || !pathNow.current
-                                          ? undefined
-                                          : { flow: pathNow.current, step: chosen.id }
-                                      }
-                                    />
-                                  ) : null
-                                }
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : null}
-                            {node.type === "subflow" ? (
-                              <SubflowRuns
-                                node={node}
-                                options={flowOptions}
-                                child={child}
-                                link={link}
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : null}
-                            {node.type === "respond" ? (
-                              <AnswerRunsNote
-                                starts={nodes
-                                  .filter(
-                                    (one) =>
-                                      (one.data.node as { trigger?: { type?: string } }).trigger
-                                        ?.type === "webhook",
-                                  )
-                                  .map((one) => ({
-                                    id: one.id,
-                                    waits:
-                                      (one.data.node as { trigger?: { respond?: string } }).trigger
-                                        ?.respond === "flow",
-                                  }))}
-                                onChoose={choose}
-                              />
-                            ) : null}
-                            {node.type === "branch" ? (
-                              <CasesEditor
-                                cases={(node.cases as { name: string; when: string }[]) ?? []}
-                                took={reading?.steps.get(chosen.id)?.outputName ?? null}
-                                onChange={(cases, renamed) => {
-                                  update(chosen.id, { cases });
-                                  // A renamed case's connection leaves it under its new name, and a
-                                  // removed case takes its connection with it, in the same step to undo.
-                                  setEdges((before) =>
-                                    followCases(before, chosen.id, cases, renamed),
-                                  );
-                                }}
-                              />
-                            ) : null}
-                          </>
-                        ),
-                        input: (
-                          <>
-                            {node.type === "approval" ? (
-                              <ApprovalInput
-                                node={node}
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : null}
-                            {node.type === "foreach" ? (
-                              <ForeachInput
-                                key={chosen.id}
-                                node={node}
-                                spec={node.script ? specs.get(String(node.script)) : undefined}
-                                child={child}
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : null}
-                            {node.type === "subflow" ? (
-                              <ChildInput
-                                key={chosen.id}
-                                node={node}
-                                child={child}
-                                onChange={(input) => update(chosen.id, { input })}
-                              />
-                            ) : null}
-                            {node.type === "set" ? (
-                              <SetValues
-                                key={chosen.id}
-                                step={chosen.id}
-                                values={(node.values as Record<string, string>) ?? {}}
-                                onChange={(values) => update(chosen.id, { values })}
-                              />
-                            ) : null}
-                            {node.type === "delay" ? (
-                              <WaitInput
-                                key={chosen.id}
-                                node={node}
-                                onChange={(change) => {
-                                  update(chosen.id, change);
-                                  // A wait for a time cannot fail: its failure path goes, in the same step to undo.
-                                  if ("until" in change && change.until === undefined)
-                                    setEdges((before) =>
-                                      before.filter(
-                                        (edge) =>
-                                          !(
-                                            edge.source === chosen.id &&
-                                            edge.sourceHandle === "error"
-                                          ),
-                                      ),
-                                    );
-                                }}
-                              />
-                            ) : null}
-                            {node.type === "respond" ? (
-                              <AnswerInput
-                                key={chosen.id}
-                                node={node}
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : null}
-                            {node.type === "fail" ? (
-                              <FailInput
-                                message={(node.message as string | undefined) ?? ""}
-                                onChange={(message) => update(chosen.id, { message })}
-                              />
-                            ) : null}
-                            {node.type === "script" && specs.has(String(node.script)) ? (
-                              <ScriptInputs
-                                node={node}
-                                spec={specs.get(String(node.script)) as PickableNode}
-                                choices={pickChoices}
-                                dropped={dropped?.step === chosen.id ? dropped.names : undefined}
-                                onChange={(change) => update(chosen.id, change)}
-                              />
-                            ) : node.type === "script" ? (
-                              expression(
-                                "Input",
-                                "input",
-                                "An expression. trigger is what started the flow, steps.<name>.output what a step gave.",
-                              )
-                            ) : null}
-                          </>
-                        ),
-                        who:
-                          node.type === "approval" ? (
-                            <ApprovalWho
-                              root={root}
-                              node={node}
-                              onChange={(change) => update(chosen.id, change)}
-                            />
-                          ) : null,
-                        uses:
-                          (node.type === "script" || node.type === "foreach") && node.script ? (
-                            <ReachesFields
-                              root={root}
-                              script={String(node.script)}
-                              takes={specs.get(String(node.script))?.takes ?? []}
-                              value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
-                              choices={{
-                                connections: pickChoices.connection,
-                                tables: pickChoices.table,
-                                events: pickChoices.event,
-                              }}
-                              onChange={(grants) => update(chosen.id, { with: grants })}
-                            />
-                          ) : null,
-                        arrives:
-                          node.type === "join" ? (
-                            <JoinArrivals
-                              ran={reading !== undefined}
-                              arrivals={edges
-                                .filter((edge) => edge.target === chosen.id)
-                                .map((edge) => {
-                                  const from = nodes.find((one) => one.id === edge.source);
-                                  const handle = edge.sourceHandle ?? "next";
-                                  return {
-                                    from: edge.source,
-                                    kind:
-                                      FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]
-                                        ?.label ?? "Step",
-                                    by:
-                                      handle === "next"
-                                        ? undefined
-                                        : handle === "error"
-                                          ? "when it fails"
-                                          : handle.replace(/^case:/, ""),
-                                    route: reading?.routes.get(edge.id),
-                                  };
-                                })}
-                            />
-                          ) : null,
-                        next: (
-                          <>
-                            {connections("next")}
-                            {node.type === "set" ? (
-                              <GivesNote root={root} node={node} lead="It gives" />
-                            ) : null}
-                            {node.type === "foreach" ? (
-                              <>
-                                <GivesNote
-                                  root={root}
-                                  node={node}
-                                  lead="It gives"
-                                  untyped="a list; what each item gives is not declared"
-                                />
-                                <ForeachGivesWords node={node} />
-                              </>
-                            ) : null}
-                            {node.type === "subflow" ? (
-                              <GivesNote
-                                root={root}
-                                node={node}
-                                lead={`It gives what ${node.flowFrom === undefined && node.flow ? String(node.flow) : "the flow"} ends with`}
-                                untyped={
-                                  node.flowFrom !== undefined
-                                    ? "not known: the flow is chosen by the data"
-                                    : "not declared, so it is not typed. A flow declares it with its output schema"
-                                }
-                              />
-                            ) : null}
-                            {node.type === "respond" ? (
-                              <p className="m-0 text-meta text-ink-muted">
-                                It gives status and whether this was the first answer (answered).
-                              </p>
-                            ) : null}
-                            {node.type === "delay" || node.type === "join" ? (
-                              <p className="m-0 text-meta text-ink-muted">It gives nothing.</p>
-                            ) : null}
-                          </>
-                        ),
-                        where:
-                          node.type === "approval" ? (
-                            <>
-                              {connections(
-                                "where",
-                                describeOutcome(node, (handle) =>
-                                  edges.some(
-                                    (edge) =>
-                                      edge.source === chosen.id &&
-                                      (edge.sourceHandle ?? "next") === handle,
-                                  ),
-                                ),
-                              )}
-                              <ApprovalOutcomesNote node={node} />
-                            </>
-                          ) : (
-                            connections("where")
-                          ),
-                        fails:
-                          node.type === "approval" ? (
-                            <>
-                              {connections("fails")}
-                              <p className="m-0 text-meta text-ink-muted">{APPROVAL_FAILS_NOTE}</p>
-                            </>
-                          ) : (
-                            <>
-                              {connections("fails")}
-                              {node.type === "foreach" ? <ForeachFailsWords node={node} /> : null}
-                              {node.type === "subflow" ? (
-                                <p className="m-0 text-meta text-ink-muted">
-                                  The flow it runs failing fails this step.
-                                </p>
-                              ) : null}
-                              {node.type === "delay" ? (
-                                <p className="m-0 text-meta text-ink-muted">
-                                  When the expression does not give a date and time, or gives one
-                                  more than 30 days away.
-                                </p>
-                              ) : null}
-                            </>
-                          ),
-                      }}
-                    />
-                    <div className="mt-auto">
-                      <Button variant="danger" onClick={() => remove(chosen.id)}>
-                        Remove this step
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  <ThisFlow
-                    root={root}
-                    link={link}
-                    path={opened}
-                    description={description}
-                    maxDescription={MAX_DESCRIPTION}
-                    onDescription={(value) => {
-                      history.record("Change the description", "description");
-                      setDescription(value);
-                      touch();
-                    }}
-                    problems={found}
-                    onGoToProblem={goToProblem}
-                    starts={{
-                      body: { nodes: flowNodes, edges: flowEdges } as never,
-                      context: startContext,
-                      onStep: choose,
-                    }}
-                  />
-                )}
-              </fieldset>
-            </FlowScopeContext.Provider>
-          </ExpressionPreview.Provider>
-        </aside>
-      }
+      first={canvasPane}
+      second={inspectorPane}
     />
+  ) : (
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+      {canvasPane}
+      <BottomSheet
+        size={sheet}
+        onSize={setSheet}
+        label="The step's settings"
+        title={
+          chosenIds().length > 1 ? (
+            `${plural(chosenIds().length)} chosen`
+          ) : chosen ? (
+            <span className="font-mono">{chosen.id}</span>
+          ) : sheetHoldsTest ? (
+            "The test run"
+          ) : (
+            "This flow"
+          )
+        }
+        headingRef={sheetHeading}
+        onClose={() => {
+          // Back to the step it was opened from, still chosen; or to the canvas.
+          const id = selected;
+          requestAnimationFrame(() => {
+            if (id && stepElement(id)) focusStep(id);
+            else canvasBox.current?.querySelector<HTMLElement>(".react-flow")?.focus();
+          });
+        }}
+      >
+        {sheetHoldsTest ? testPanel : inspectorPane}
+      </BottomSheet>
+    </div>
   );
 
+  // What the header holds beside Test run, Save draft and Deploy: on a phone it folds into a menu (#159).
+  const foldable = (
+    <>
+      <fieldset aria-label="Which way the flow is drawn" className="m-0 flex gap-1 border-0 p-0">
+        {(
+          [
+            ["vertical", "Top to bottom"],
+            ["horizontal", "Left to right"],
+          ] as const
+        ).map(([one, words]) => (
+          <Button
+            key={one}
+            size="small"
+            variant={direction === one ? "secondary" : "quiet"}
+            aria-pressed={direction === one}
+            disabled={state === "removed"}
+            onClick={() => changeDirection(one)}
+          >
+            {words}
+          </Button>
+        ))}
+      </fieldset>
+      <Button
+        size="small"
+        disabled={state === "removed"}
+        onClick={() => {
+          history.record("Tidy up");
+          const positions = autoLayout(flowNodes, flowEdges, direction);
+          // The steps glide to their places, and do not jump (not at all under reduced motion).
+          if (glide(200) > 0) {
+            setGliding(true);
+            setTimeout(() => setGliding(false), 260);
+          }
+          setNodes((before) =>
+            before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
+          );
+          touch();
+          setTimeout(() => fitFlow(glide(200)), 30);
+        }}
+      >
+        Tidy up
+      </Button>
+      {opened && state !== "new" && state !== "removed" ? (
+        <ResourceIdentity
+          root={root}
+          link={link}
+          label="Name and path"
+          row={{
+            path: opened,
+            kind: "flow",
+            ownership: state === "repository" ? "code" : "ui",
+          }}
+          unsaved={dirty}
+          onDone={(next) => {
+            if (next !== opened) navigate(`${link}/flows/edit/${next}`);
+            else setState("draft");
+          }}
+        />
+      ) : null}
+      {opened && state !== "new" && state !== "removed" ? (
+        <RemoveDraftButton
+          root={root}
+          kind="flow"
+          path={opened}
+          noun="flow"
+          state={state}
+          size="small"
+          disabled={busy}
+          onDone={(did) => navigate(`${link}/${did === "discarded" ? "flows" : "changes"}`)}
+        />
+      ) : null}
+    </>
+  );
   return (
     <section className="flex min-h-0 flex-1 flex-col">
       <div className="border-line border-b px-4 py-2 md:px-5">
@@ -2969,48 +3323,43 @@ export function FlowEditor({
           }
           actions={
             <>
-              <fieldset
-                aria-label="Which way the flow is drawn"
-                className="m-0 flex gap-1 border-0 p-0"
-              >
-                {(
-                  [
-                    ["vertical", "Top to bottom"],
-                    ["horizontal", "Left to right"],
-                  ] as const
-                ).map(([one, words]) => (
-                  <Button
-                    key={one}
-                    size="small"
-                    variant={direction === one ? "secondary" : "quiet"}
-                    aria-pressed={direction === one}
-                    disabled={state === "removed"}
-                    onClick={() => changeDirection(one)}
-                  >
-                    {words}
-                  </Button>
-                ))}
-              </fieldset>
-              <Button
-                size="small"
-                disabled={state === "removed"}
-                onClick={() => {
-                  history.record("Tidy up");
-                  const positions = autoLayout(flowNodes, flowEdges, direction);
-                  // The steps glide to their places, and do not jump (not at all under reduced motion).
-                  if (glide(200) > 0) {
-                    setGliding(true);
-                    setTimeout(() => setGliding(false), 260);
+              {roomy ? (
+                foldable
+              ) : (
+                <Popover
+                  title="More"
+                  titleHidden
+                  align="end"
+                  trigger={
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      aria-label="More: this flow, its direction and tidy up"
+                    >
+                      <Ellipsis aria-hidden="true" size={16} />
+                    </Button>
                   }
-                  setNodes((before) =>
-                    before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
-                  );
-                  touch();
-                  setTimeout(() => fitFlow(glide(200)), 30);
-                }}
-              >
-                Tidy up
-              </Button>
+                >
+                  <div className="flex flex-col items-start gap-3 p-1">
+                    <Button
+                      size="small"
+                      onClick={() => {
+                        setSelected(undefined);
+                        setNodes((before) =>
+                          before.map((one) => (one.selected ? { ...one, selected: false } : one)),
+                        );
+                        setSheet("half");
+                        requestAnimationFrame(() =>
+                          requestAnimationFrame(() => sheetHeading.current?.focus()),
+                        );
+                      }}
+                    >
+                      This flow
+                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">{foldable}</div>
+                  </div>
+                </Popover>
+              )}
               <Button
                 size="small"
                 variant="quiet"
@@ -3033,7 +3382,25 @@ export function FlowEditor({
               >
                 <Redo2 aria-hidden="true" size={14} />
               </Button>
-              <Button size="small" aria-pressed={testing} onClick={() => setTesting((on) => !on)}>
+              <Button
+                size="small"
+                aria-pressed={testing}
+                onClick={() => {
+                  if (docked) return setTesting((on) => !on);
+                  // On a phone the test run is in the sheet: Test opens it there, and closes it from there.
+                  if (testing && sheetHoldsTest && sheet !== "closed") {
+                    setTesting(false);
+                    setSheet("closed");
+                    return;
+                  }
+                  setTesting(true);
+                  setSelected(undefined);
+                  setNodes((before) =>
+                    before.map((one) => (one.selected ? { ...one, selected: false } : one)),
+                  );
+                  setSheet("half");
+                }}
+              >
                 <Play aria-hidden="true" size={14} /> Test
               </Button>
               {opened && state === "removed" ? (
@@ -3047,43 +3414,16 @@ export function FlowEditor({
                   onDone={() => setAgain((n) => n + 1)}
                 />
               ) : null}
-              {opened && state !== "new" && state !== "removed" ? (
-                <ResourceIdentity
-                  root={root}
-                  link={link}
-                  label="Name and path"
-                  row={{
-                    path: opened,
-                    kind: "flow",
-                    ownership: state === "repository" ? "code" : "ui",
-                  }}
-                  unsaved={dirty}
-                  onDone={(next) => {
-                    if (next !== opened) navigate(`${link}/flows/edit/${next}`);
-                    else setState("draft");
-                  }}
-                />
-              ) : null}
-              {opened && state !== "new" && state !== "removed" ? (
-                <RemoveDraftButton
-                  root={root}
-                  kind="flow"
-                  path={opened}
-                  noun="flow"
-                  state={state}
+              {!roomy && state === "draft" && !dirty && path ? null : (
+                <Button
                   size="small"
-                  disabled={busy}
-                  onDone={(did) => navigate(`${link}/${did === "discarded" ? "flows" : "changes"}`)}
-                />
-              ) : null}
-              <Button
-                size="small"
-                variant={state === "draft" && !dirty ? "secondary" : "primary"}
-                disabled={busy || state === "removed" || (!dirty && state !== "new")}
-                onClick={() => void save()}
-              >
-                Save draft
-              </Button>
+                  variant={state === "draft" && !dirty ? "secondary" : "primary"}
+                  disabled={busy || state === "removed" || (!dirty && state !== "new")}
+                  onClick={() => void save()}
+                >
+                  Save draft
+                </Button>
+              )}
               {state === "draft" && !dirty && path ? (
                 <DeployMenu
                   root={root}
@@ -3162,7 +3502,7 @@ export function FlowEditor({
           {problem ? <Notice tone="danger">{problem}</Notice> : null}
         </div>
       ) : null}
-      {testing ? (
+      {testing && docked ? (
         <SplitPane
           id="flow-test"
           orientation="vertical"
@@ -3173,35 +3513,7 @@ export function FlowEditor({
           minSecond={140}
           paneLabels={{ first: "the canvas", second: "the test run" }}
           first={editor}
-          second={
-            <FlowTestPanel
-              path={path}
-              schema={
-                chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined
-              }
-              triggers={triggerNodes.map((one) => ({
-                node: one.id,
-                label: `${one.id} (${(one.data.node as { trigger?: { type?: string } }).trigger?.type ?? "trigger"})`,
-              }))}
-              trigger={testFromTrigger}
-              onTrigger={setTestTrigger}
-              blocked={testBlocked}
-              run={live.run}
-              error={live.error}
-              refused={testRefusal}
-              samples={samples}
-              sample={testSample}
-              onSample={setTestSample}
-              onRun={runTest}
-              withAll={testAll}
-              onWithAll={setTestAll}
-              onChoose={(id) => {
-                setSelected(id);
-                setNodes((before) => before.map((one) => ({ ...one, selected: one.id === id })));
-              }}
-              onClose={() => setTesting(false)}
-            />
-          }
+          second={testPanel}
         />
       ) : (
         editor

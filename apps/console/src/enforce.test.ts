@@ -467,6 +467,35 @@ test("every section in the navigation is measured for polish, or says it is not"
 });
 
 /**
+ * The flow editor is a page under Flows, not a section of `nav.ts`, so the test above cannot see
+ * it, and it went unmeasured for that reason (#159). Its route is read from where the console
+ * draws it: each address it opens at (a new flow, a saved one) must be among `screens()`.
+ */
+test("the flow editor's every way in is measured for polish", () => {
+  const tenant = readFileSync(join(here, "screens/Tenant.tsx"), "utf8");
+  const at = tenant.indexOf("<FlowEditor");
+  expect(at).toBeGreaterThan(0);
+  // The condition the editor is drawn under, just before it: `tab === "flows" && (rest === "new" || rest.startsWith("edit/"))`.
+  const guard = tenant.slice(tenant.lastIndexOf("{tab ===", at), at);
+  const tab = /tab === "([\w-]+)"/.exec(guard)?.[1];
+  const exact = [...guard.matchAll(/rest === "([\w/-]+)"/g)].map(([, one]) => one);
+  const prefixes = [...guard.matchAll(/rest\.startsWith\("([\w/-]+)"\)/g)].map(([, one]) => one);
+  expect(tab).toBe("flows");
+  expect(exact.length + prefixes.length).toBeGreaterThan(0);
+  const spec = readFileSync(join(here, "../../../e2e/polish-setup.ts"), "utf8");
+  const listed = spec.slice(
+    spec.indexOf("export const screens = ("),
+    spec.indexOf("export const NOT_MEASURED"),
+  );
+  const addresses = [...listed.matchAll(/`\$\{ctx\.ws\}\/([^`?]+)/g)].map(([, one]) => one);
+  const missing = [
+    ...exact.filter((one) => !addresses.includes(`${tab}/${one}`)),
+    ...prefixes.filter((one) => !addresses.some((address) => address?.startsWith(`${tab}/${one}`))),
+  ];
+  expect(missing, "ways into the flow editor not in screens()").toEqual([]);
+});
+
+/**
  * A list is a screen of its own (`ListScreen` draws a page header with an `h1`), so one
  * drawn inside another screen is `as="section"`, or the page has two `h1`s (R-01,
  * phase 22 M7). A component that renders a `ListScreen` and is drawn by a screen that has

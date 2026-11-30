@@ -69,6 +69,45 @@ export const EDGE_NOT_TAKEN = {
   strokeWidth: 1.5,
   strokeDasharray: "5 4",
 } as const;
+/**
+ * The console's tokens for every color the canvas library paints with, so every canvas follows
+ * light and dark from the console's look, not the system's (which xyflow 13 would follow).
+ */
+export const CANVAS_COLORS = {
+  "--xy-background-color": "var(--vx-sunken)",
+  "--xy-background-pattern-color": "var(--vx-line)",
+  "--xy-edge-stroke": "var(--vx-ink-muted)",
+  "--xy-edge-stroke-selected": "var(--vx-action)",
+  "--xy-edge-label-color": "var(--vx-ink)",
+  "--xy-edge-label-background-color": "var(--vx-surface)",
+  "--xy-handle-background-color": "var(--vx-ink-muted)",
+  "--xy-handle-border-color": "var(--vx-surface)",
+  "--xy-minimap-background-color": "var(--vx-surface)",
+  "--xy-minimap-mask-background-color": "color-mix(in srgb, var(--vx-canvas) 70%, transparent)",
+  "--xy-minimap-node-background-color": "var(--vx-line)",
+  "--xy-controls-button-background-color": "var(--vx-surface)",
+  "--xy-controls-button-background-color-hover": "var(--vx-sunken)",
+  "--xy-controls-button-color": "var(--vx-ink)",
+  "--xy-controls-button-border-color": "var(--vx-line)",
+  "--xy-attribution-background-color": "transparent",
+  // Every other default of the library is a light-dark() pair that follows the system. These
+  // are all the console's, so the canvas is dark when the console is, whatever the system is.
+  "--xy-node-background-color": "var(--vx-raised)",
+  "--xy-node-color": "var(--vx-ink)",
+  "--xy-node-border": "1px solid var(--vx-line)",
+  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
+  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
+  "--xy-node-group-background-color": "transparent",
+  "--xy-selection-background-color": "color-mix(in srgb, var(--vx-action) 8%, transparent)",
+  "--xy-selection-border": "1px dotted var(--vx-action)",
+  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
+  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
+  "--xy-controls-button-color-hover": "var(--vx-ink)",
+  "--xy-minimap-mask-stroke-color": "var(--vx-line-strong)",
+  "--xy-minimap-node-stroke-color": "var(--vx-line-strong)",
+  "--xy-resize-background-color": "var(--vx-action)",
+} as React.CSSProperties;
+
 /** The steps a run did not reach, when a run is shown. */
 export const NodeUnreached = createContext<ReadonlySet<string>>(new Set());
 /** What is wrong with each step, in words, by node. */
@@ -79,6 +118,14 @@ export const EdgeActions = createContext<{
   /** `from` is the + that was pressed: the picker opens under it, and gives the focus back to it. */
   add: (edge: string, from?: HTMLElement) => void;
 }>({ canAdd: false, add: () => {} });
+
+/**
+ * A connection being made by keyboard (#159): the step it leaves, by which way out, and the step
+ * it would go to. The way out and the step are drawn with the focus ring, so the eye follows the keys.
+ */
+export const KeyConnect = createContext<
+  { source: string; port: string; target?: string | undefined } | undefined
+>(undefined);
 
 /** What each kind of step is drawn with. */
 const KIND_ICON: Record<string, LucideIcon> = {
@@ -121,8 +168,10 @@ export function cardName(
   subtitle: string,
   problems: readonly string[],
 ): string {
+  // "quote, script, inventory/quote": the name first, as a person looking for a step reads it.
   return [
-    `${KIND[node.type] ?? node.type} ${id}`,
+    id,
+    (KIND[node.type] ?? node.type).toLowerCase(),
     subtitle === (KIND[node.type] ?? node.type) ? "" : subtitle,
     problems.length > 0 ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : "",
   ]
@@ -139,6 +188,10 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
   const ran = useContext(NodeRuns).get(id);
   const problems = useContext(NodeProblems).get(id) ?? [];
   const unreached = useContext(NodeUnreached).has(id);
+  const keyed = useContext(KeyConnect);
+  /** The way out a keyboard connection leaves by, when it leaves this step. */
+  const keyPort = keyed?.source === id ? keyed.port : undefined;
+  const keyTarget = keyed?.target === id;
   const ports = portsOf(node);
   const onward = onwardPorts(node);
   const named = hasNamedPorts(node);
@@ -161,7 +214,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
         vertical ? "flex-col" : "flex-row"
       } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${ran?.state === "running" ? "animate-pulse motion-reduce:animate-none" : ""} ${
         unreached && !selected ? "border-dashed opacity-60" : ""
-      }`}
+      } ${keyTarget ? "outline-2 outline-focus outline-offset-4 outline-dashed" : ""}`}
       style={{
         width: size.width,
         minHeight: size.height,
@@ -218,7 +271,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
               key={port.id}
               className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center px-1 text-meta text-ink-muted ${
                 vertical ? "[&+&]:border-l [&+&]:border-line" : "[&+&]:border-t [&+&]:border-line"
-              }`}
+              } ${keyPort === port.id ? "rounded-inner text-ink outline-2 outline-focus -outline-offset-2" : ""}`}
             >
               <span className="truncate" title={port.label}>
                 {port.label}
@@ -242,6 +295,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
             position={side.out}
             title="next"
             isConnectable={isConnectable}
+            className={keyPort === port.id ? "vx-key-port" : undefined}
           />
         ))
       )}
@@ -256,6 +310,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
             style={{ background: "var(--vx-danger)" }}
             title={port.label}
             isConnectable={isConnectable}
+            className={keyPort === port.id ? "vx-key-port" : undefined}
           />
         ))}
     </div>
@@ -276,6 +331,7 @@ export function FlowEdge({
   style,
   markerEnd,
   interactionWidth,
+  sourceHandleId,
 }: EdgeProps) {
   const actions = useContext(EdgeActions);
   const [path, midX, midY] = getBezierPath({
@@ -286,7 +342,10 @@ export function FlowEdge({
     targetY,
     targetPosition,
   });
-  const words = typeof label === "string" ? label : "";
+  // A case's or an outcome's connection leaves a dot named on the card, as the boards draw it: the
+  // word is not drawn again on the line, where it fell on the card's own (its name stays for a
+  // screen reader). The error path's dot has no name on the card, so its line says "on error".
+  const words = typeof label === "string" && !sourceHandleId?.startsWith("case:") ? label : "";
   // The `+` is on the middle of the connection. A word on it is drawn above the middle when the
   // connection runs sideways, and beside it when it runs down, so the two never cover one another.
   // The error path leaves by the side that is neither in nor out and loops back to its target, so
@@ -314,7 +373,8 @@ export function FlowEdge({
         {words ? (
           <div
             className="nodrag nopan pointer-events-none absolute max-w-[120px] truncate rounded-control bg-surface px-1 text-meta text-ink"
-            style={{ transform: wordAt }}
+            // Over the connection, also when a chosen step lifts its connections above the rest.
+            style={{ transform: wordAt, zIndex: 1001 }}
             title={words}
           >
             {words}
@@ -323,7 +383,7 @@ export function FlowEdge({
         {actions.canAdd ? (
           <button
             type="button"
-            className="nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
+            className="vx-edge-add nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
             style={{
               pointerEvents: "all",
               transform: `translate(-50%, -50%) translate(${midX}px, ${midY}px)`,

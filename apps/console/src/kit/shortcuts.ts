@@ -95,6 +95,44 @@ const declared = {
     scope: "Flow editor",
     notInFields: true,
   },
+  "flow.step": {
+    keys: ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"],
+    label:
+      "Go to the next step along the flow, the one before, or the next case beside it (on the canvas)",
+    scope: "Flow editor",
+    handledBy: "FlowEditor's canvas",
+  },
+  "flow.nudge": {
+    keys: ["Shift+ArrowDown", "Shift+ArrowRight", "Shift+ArrowUp", "Shift+ArrowLeft"],
+    label: "Move the chosen step on the canvas",
+    scope: "Flow editor",
+    handledBy: "FlowEditor's canvas",
+  },
+  "flow.open": {
+    keys: ["Enter"],
+    label: "Choose the step and go to its settings; Escape comes back to the canvas",
+    scope: "Flow editor",
+    handledBy: "FlowEditor's canvas",
+  },
+  "flow.connect": {
+    keys: ["c"],
+    label:
+      "Connect the step: the arrows choose the way out and then the step, Enter connects, Escape cancels",
+    scope: "Flow editor",
+    handledBy: "FlowEditor's canvas",
+  },
+  "flow.add-between": {
+    keys: ["Enter"],
+    label: "On a connection's +: add a step between its two ends",
+    scope: "Flow editor",
+    handledBy: "FlowEdge",
+  },
+  "flow.remove": {
+    keys: ["Delete", "Backspace"],
+    label: "Remove the chosen steps; the focus goes to the step before",
+    scope: "Flow editor",
+    handledBy: "FlowEditor's canvas",
+  },
   "flow.duplicate": {
     keys: ["Mod+D"],
     label: "Duplicate the chosen steps",

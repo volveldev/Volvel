@@ -1,4 +1,5 @@
 import {
+  type CheckOptions,
   type FlowBody,
   type FlowScope,
   type JsonSchema,
@@ -9,6 +10,7 @@ import { createContext, useContext, useMemo } from "react";
 import { useLoad } from "../api.ts";
 import {
   contextFromContracts,
+  expectOf,
   type SampleData,
   typedProblems,
   valueAtPath,
@@ -26,6 +28,8 @@ export interface FlowScopeValue {
   node: string | undefined;
   /** The names a field of a step may use, or undefined when the step is unknown. */
   scopeOf: (node: string, field: string) => FlowScope | undefined;
+  /** What the checker holds a field to (its kind, its map shape): the function the deploy check and the Problems list read. */
+  checkOf?: ((node: string, field: string) => CheckOptions) | undefined;
   /** What the names held in the last run or a saved sample, when there is one. */
   samples: SampleData | undefined;
   /** The contracts are still being read, or could not be. Types may be missing: nothing is marked wrong then. */
@@ -99,6 +103,17 @@ export function useFlowScopeSource({
     };
   }, [body, context]);
 
+  const checkOf = useMemo(
+    () => (node: string, field: string) => {
+      try {
+        return expectOf((body as FlowBody).nodes[node], field, context);
+      } catch {
+        return {};
+      }
+    },
+    [body, context],
+  );
+
   // A start's saved sample, for when nothing has run yet.
   const start = Object.entries(nodes).find(
     ([, node]) => (node as { type?: string }).type === "trigger",
@@ -145,6 +160,7 @@ export function useFlowScopeSource({
     () => ({
       node: chosen,
       scopeOf,
+      checkOf,
       samples,
       contracts: contracts.error ? "failed" : contracts.data ? "ready" : "loading",
       steps: Object.entries(nodes).map(([id, node]) => ({
@@ -155,7 +171,7 @@ export function useFlowScopeSource({
       problems,
       iconOf: icon,
     }),
-    [chosen, scopeOf, samples, contracts.error, contracts.data, nodes, problems, icon],
+    [chosen, scopeOf, checkOf, samples, contracts.error, contracts.data, nodes, problems, icon],
   );
 }
 

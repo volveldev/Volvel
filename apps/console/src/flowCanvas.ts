@@ -268,3 +268,28 @@ export function firstOf<T extends { id: string; position: { x: number; y: number
     (a, b) => along(a) - along(b) || across(a) - across(b),
   )[0]?.id;
 }
+
+/** The least zoom a step's card is drawn at on a narrow screen: its 60 units stay 44 px, a touch target. */
+export const TOUCH_ZOOM = 0.74;
+
+/**
+ * How a flow drawn top to bottom opens on a screen too narrow for it at a readable size (a phone):
+ * as wide as the screen (#159), not at the least readable zoom of a long horizontal flow, and from
+ * its top, so it is read and scrolled downwards. A step stays a touch target: a flow too wide even
+ * then is centred and panned sideways.
+ */
+export function fitAcross(
+  bounds: { x: number; y: number; width: number; height: number },
+  frame: { width: number; height: number },
+  margin = 16,
+  /** Room kept above the flow: the editor's Add step button sits there. */
+  top = margin,
+): { x: number; y: number; zoom: number } {
+  const room = Math.max(1, frame.width - 2 * margin);
+  const zoom = Math.min(1, Math.max(TOUCH_ZOOM, room / Math.max(1, bounds.width)));
+  return {
+    zoom,
+    x: frame.width / 2 - (bounds.x + bounds.width / 2) * zoom,
+    y: top - bounds.y * zoom,
+  };
+}

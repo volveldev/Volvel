@@ -3,7 +3,8 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, type Plugin } from "vite";
+import type { Plugin } from "vite";
+import { defineConfig } from "vitest/config";
 
 /** The product's documentation, built by `pnpm --filter @volvel/docs build`. */
 const HELP = join(dirname(fileURLToPath(import.meta.url)), "../../packages/docs/dist");
@@ -85,6 +86,10 @@ function builderPreload(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), help(), builderPreload()],
+  // The root vitest.config.ts is what `pnpm test` reads. Run from this folder, vitest reads this
+  // file instead, and without the setup the tests loaded Monaco and printed its clipboard
+  // CancellationErrors at teardown (#159). The timeouts are the root's, for the same reason.
+  test: { setupFiles: ["./src/vitest.setup.ts"], testTimeout: 30_000, hookTimeout: 30_000 },
   build: {
     rolldownOptions: {
       // The console's JavaScript is distributed to every browser that opens it, with the code of
