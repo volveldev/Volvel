@@ -354,14 +354,45 @@ test("a search that failed says so, with its request ID, and can be tried again"
   searchFails = true;
   palette();
   type("reminders");
-  const failed = await screen.findByRole("alert");
-  expect(failed.textContent).toMatch(/search failed/);
-  expect(failed.textContent).toContain("req_search_1");
+  const retry = await screen.findByRole("option", { name: "Try again" });
+  // Said outside the listbox, which holds options only, and shown in it with the request ID.
+  const said = screen.getByRole("alert");
+  expect(said.textContent).toMatch(/search failed/);
+  expect(said.closest("[role=listbox]")).toBeNull();
+  const group = retry.closest("[role=group]") as HTMLElement;
+  expect(group.textContent).toMatch(/search failed/);
+  expect(group.textContent).toContain("req_search_1");
   expect(screen.queryByText(/Nothing matches/)).toBeNull();
+  // Nothing in the list takes the focus: Try again is reached from the search.
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   searchFails = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.mouseDown(retry);
   expect(await screen.findByText("This workspace")).toBeTruthy();
-  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("option", { name: "Try again" })).toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("");
+});
+
+test("a failed search's Try again is an option: the arrows reach it, Enter asks again, and the search keeps the focus", async () => {
+  searchFails = true;
+  palette();
+  type("secrets");
+  const retry = await screen.findByRole("option", { name: "Try again" });
+  const field = box();
+  field.focus();
+  // Away from it and back, by the arrows.
+  press("ArrowDown");
+  expect(field.getAttribute("aria-activedescendant")).not.toBe(retry.id);
+  press("ArrowUp");
+  expect(field.getAttribute("aria-activedescendant")).toBe(retry.id);
+  const asked = calls.filter((one) => one.url.includes("/search")).length;
+  searchFails = false;
+  press("Enter");
+  await waitFor(() =>
+    expect(calls.filter((one) => one.url.includes("/search")).length).toBe(asked + 1),
+  );
+  expect(await screen.findByText("This workspace")).toBeTruthy();
+  expect(document.activeElement).toBe(field);
+  expect(location.pathname).toBe("/");
 });
 
 test("with single keys off, the sheet marks only the shortcuts that turn off (SHL-03)", async () => {
