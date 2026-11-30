@@ -10,7 +10,7 @@ The flow editor is where a flow is drawn: steps on a canvas, what each takes in 
 
 What each step and start takes is in [Flow steps](../../../reference/flows/steps) and [Ways a flow starts](../../../reference/flows/starts). The goal-first guides are [Draw and deploy a flow](../../../how-to/flows/draw-and-deploy-a-flow) and [Test a flow](../../../how-to/flows/test-a-flow). The help topic is `build-flows-editor`.
 
-::screenshot{name=console/flow-editor alt="The flow editor: the header with its save state and Deploy menu, the canvas with connected steps, and the inspector open on one step."}
+::screenshot{name=console/flow-editor alt="The flow editor: the header with its direction, Tidy up and Save draft, a flow drawn top to bottom on the canvas with its branch chosen, and the branch's cases written as sentences in the inspector beside it."}
 
 ## The header
 
@@ -21,13 +21,16 @@ What each step and start takes is in [Flow steps](../../../reference/flows/steps
 | "N to fix" | How many problems the flow has. See **To fix** below. |
 | Save state | One of the states in the table below. |
 | **Retry** | Appears after a save was given up. Tries to save again. |
-| **Tidy up** | Lays the steps out again. One **Undo** takes it back. |
+| **Top to bottom**, **Left to right** | Which way the flow is drawn. The connection dots follow it, and it is saved with the flow. A new flow is drawn top to bottom. |
+| **Tidy up** | Lays the steps out again, for the way the flow is drawn. One **Undo** takes it back. |
 | **Undo**, **Redo** | Step back and forward. The tooltip names the change. Undo holds 100 steps, and typing in one field within a second is one step. |
 | **Test** | Opens and closes the test panel under the canvas. |
 | **Name and path** | Renames the flow or changes its path. Not on a new flow. |
 | **Discard draft** or **Remove** | Throws away the draft, or removes the deployed flow in the draft. Not on a new flow. |
 | **Save draft** | Saves the flow as a draft. It is the main button while there is something unsaved. |
 | **Deploy** | A menu with **This change only** and **Review all drafts**. It appears once the draft is saved and has no unsaved change. |
+
+Under 640 pixels wide, **Test**, **Undo**, **Redo**, **Save draft** and **Deploy** stay in the header, and the rest are behind **⋯** (More): **This flow**, which opens the flow's own settings, the direction, **Tidy up**, **Name and path** and **Remove**.
 
 On a new flow the header also has **Path** (for example `orders/handle`; a path already in use is refused) and **Start from**: **Started by hand** (a manual start, ready for its first step) or **Decide, then answer** (a start that takes an `amount`, and a Branch that goes one way above 100 and another below). The starters are disabled after the first change.
 
@@ -54,14 +57,18 @@ On a new flow the header also has **Path** (for example `orders/handle`; a path 
 | --- | --- |
 | **Find a step** | A search box over the steps you can add. :kbd[Enter] adds the first match. |
 | Add step list | **Starts**: **By hand**, **On a schedule**, **On an event**, **On a webhook**, **On a form**. **Steps**: **Run a script**, **Run a flow**, **Set values**, **Answer the request**. **Logic**: **Branch**, **For each**, **Join**, **Wait**, **Approval**, **Fail**. Then the workspace's own core nodes, by category or under "This workspace's", and **Scripts**. |
-| A dot on a step | Drag from it to another step to connect them. A red dot is the error path, "on error". |
-| Zoom | From 0.2 to 1.5. **Fit the flow** never zooms in past 0.7. |
+| **Add step** | Opens the list of steps to add, after the chosen step. :kbd[A] opens it too. |
+| **+** on a connection | Opens the same list for that connection: the step goes between its two ends. :kbd[Enter] on a focused **+** opens it. |
+| A dot on a step | Drag from it to another step to connect them. A red dot is the error path, "on error". A branch's cases and an approval's outcomes are dots named under the step. |
+| Zoom | From 0.2 to 1.5. **Fit the flow** never zooms in past 1. A flow too large for the screen opens from its first step: drawn top to bottom, as wide as the screen; drawn left to right, at its left. A step is never drawn under 44 pixels high, so it can be tapped. |
 | Minimap | Hidden under 640 pixels wide and while the test panel is open. |
 | Selecting | :kbd[Ctrl] or :kbd[⌘] click, or drag a box, to choose several steps. |
 
+::screenshot{name=console/flow-editor-add-step alt="The list of steps to add, open under Add step: a search box, the line saying where the step will go, and tiles of the workspace's scripts, flow steps and logic."}
+
 A new step goes after the chosen one and takes over its next connection. After a **Branch** it is attached to the first case, and after a **Fail** it is not attached. A step has an error path unless it is a start, **Join**, **Wait** or **Fail**. The viewport is kept for the browser session.
 
-**Removing a step does not ask.** The **Remove this step** button, the menu's **Remove**, :kbd[Backspace] and cut all remove it with its connections and say "Removed X. Its connections went with it." with **Undo**.
+**Removing a step does not ask.** The **Remove this step** button, the menu's **Remove**, :kbd[Delete] or :kbd[Backspace] on a step, and cut all remove it with its connections and say "Removed X. Its connections went with it." with **Undo**. The focus goes to the step before it.
 
 ### The step menu and canvas menu
 
@@ -69,14 +76,33 @@ Right-click a step, or press :kbd[Shift+F10]: **Duplicate**, **Copy**, **Rename�
 
 Copy and paste work between flows. A pasted step whose name is taken gets `_2`. References between the pasted steps follow the new names. Connections to steps that were not copied are dropped, and steps whose name or type is not valid are skipped, and the message says what was skipped.
 
+### By keyboard
+
+The canvas can be used without a pointer. :kbd[Tab] reaches the canvas and then each step; the focused step has a ring, in light and in dark. A screen reader names a step by its name, its kind, what it does, its state in the test shown and its problems: "quote, script, inventory/quote, succeeded". What the keys below do is said to it too.
+
 | Keys | What they do |
 | --- | --- |
+| :kbd[↓] or :kbd[→] | The next step along the flow: down when it is drawn top to bottom, right when left to right. From a branch, its first case. |
+| :kbd[↑] or :kbd[←] | Back to the step before. The other two arrows go across: the next or previous case of a branch, or the next start. |
+| :kbd[Shift] and an arrow | Moves the chosen step. |
+| :kbd[Enter] | Chooses the step and puts the focus in its first setting. :kbd[Esc] in the settings comes back to the step. |
+| :kbd[C] | Connects the step. With more than one way out, the arrows choose it (next, a case, an outcome, on error) and :kbd[Enter] takes it; then the arrows choose the step it goes to, ringed with a dashed line, and :kbd[Enter] connects them: "Connected quote to route." :kbd[Esc] cancels. |
+| :kbd[A] | Add a step after the chosen one. |
+| :kbd[Delete] or :kbd[Backspace] | Removes the step, or every chosen step. |
 | :kbd[Mod+D] | Duplicate. |
 | :kbd[Mod+C], :kbd[Mod+X], :kbd[Mod+V] | Copy, cut, paste. |
 | :kbd[Mod+Z] | Undo. |
 | :kbd[Shift+Mod+Z] or :kbd[Ctrl+Y] | Redo. |
 | :kbd[Mod+S] | Save draft. |
 | :kbd[F1] or :kbd[Mod+/] | Help for this page. |
+
+## On a phone or a tablet
+
+Under 1024 pixels wide the inspector is a sheet over the foot of the canvas, and the canvas has the rest of the screen. Choosing a step opens the sheet halfway, and the canvas moves so the step is in sight above it, still ringed. Drag the sheet's grip up, or press it, for the whole height; drag it down, press the ×, or press :kbd[Esc] to close it, and the focus goes back to the step. Tap a step again to open it. **This flow** under **⋯** opens it with nothing chosen. With a field focused and the on-screen keyboard open, the sheet stays above the keyboard and the field in view. A reload keeps the chosen step, and the sheet opens on it.
+
+::screenshot{name=console/flow-editor-phone alt="The flow editor at a phone's width: the canvas above, and the chosen branch's settings in a sheet over its lower half."}
+
+One finger on the canvas pans it, two pinch to zoom, and one finger on a step drags it.
 
 ## The inspector
 

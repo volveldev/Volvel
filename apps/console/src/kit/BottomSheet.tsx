@@ -66,16 +66,28 @@ export function BottomSheet({
   const body = useRef<HTMLDivElement>(null);
   const drag = useRef<{ y: number; id: number } | undefined>(undefined);
   const [pulled, setPulled] = useState(0);
+  /**
+   * Scrolls the sheet's own body, and nothing else, so a field is in its visible part. The
+   * browser's `scrollIntoView` would also scroll the frame the sheet is in, moving the canvas.
+   */
+  const keepInView = (target: HTMLElement) => {
+    const box = body.current;
+    if (!box) return;
+    const at = target.getBoundingClientRect();
+    const room = box.getBoundingClientRect();
+    if (at.bottom > room.bottom) box.scrollTop += at.bottom - room.bottom + 8;
+    else if (at.top < room.top) box.scrollTop -= room.top - at.top + 8;
+  };
   const close = () => {
     onSize("closed");
     onClose?.();
   };
   // A field focused while the keyboard opens is kept in view above it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the keyboard opening is the reason; keepInView reads refs
   useEffect(() => {
     if (!open || inset === 0) return;
     const at = document.activeElement;
-    if (at instanceof HTMLElement && body.current?.contains(at))
-      at.scrollIntoView({ block: "nearest" });
+    if (at instanceof HTMLElement && body.current?.contains(at)) keepInView(at);
   }, [inset, open]);
   return (
     <section
@@ -92,7 +104,7 @@ export function BottomSheet({
         // A field focused in the sheet is not left under the keyboard, nor under the sheet's edge.
         const target = event.target;
         if (target instanceof HTMLElement && target !== body.current)
-          requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+          requestAnimationFrame(() => keepInView(target));
       }}
       onClickCapture={(event) => {
         if ((event.target as Element).closest?.("[data-wants-room]")) onSize("full");

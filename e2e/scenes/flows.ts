@@ -10,6 +10,8 @@ const decide = (description: string) => ({
   schemaVersion: 1,
   body: {
     description,
+    // Drawn top to bottom, as a new flow is since 0.8: the editor's pictures show the builder so.
+    direction: "vertical",
     nodes: {
       start: {
         type: "trigger",

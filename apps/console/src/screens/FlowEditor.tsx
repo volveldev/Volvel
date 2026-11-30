@@ -53,6 +53,7 @@ import {
   NEW_FLOW_DIRECTION,
   OTHERWISE,
   portsOf,
+  TOUCH_ZOOM,
 } from "../flowCanvas.ts";
 import {
   type Clip,
@@ -1731,14 +1732,18 @@ export function FlowEditor({
       void canvas.setViewport(fitAcross(bounds, box), { duration });
       return;
     }
-    if (box && first && !fitsWhole(bounds, box)) {
-      void canvas.fitView({
-        nodes: [{ id: first }],
-        minZoom: FIT.minZoom,
-        maxZoom: FIT.minZoom,
-        padding: FIT.padding,
-        duration,
-      });
+    const start = first ? canvas.getNode(first) : undefined;
+    if (box && start && !fitsWhole(bounds, box)) {
+      // Drawn left to right, it opens on its first step at the left, a step kept a touch target.
+      const zoom = TOUCH_ZOOM;
+      void canvas.setViewport(
+        {
+          zoom,
+          x: 16 - start.position.x * zoom,
+          y: box.height / 2 - (start.position.y + (start.measured?.height ?? 60) / 2) * zoom,
+        },
+        { duration },
+      );
       return;
     }
     void canvas.fitView({ ...FIT, duration });
@@ -3102,7 +3107,7 @@ export function FlowEditor({
       second={inspectorPane}
     />
   ) : (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
       {canvasPane}
       <BottomSheet
         size={sheet}

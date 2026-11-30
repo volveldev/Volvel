@@ -18,6 +18,7 @@ import {
   type GraphEdge,
   type GraphNode,
   type Positions,
+  TOUCH_ZOOM,
 } from "../flowCanvas.ts";
 import { glide } from "../kit/motion.ts";
 import { type RunState, stateLabel } from "../kit/status.tsx";
@@ -111,7 +112,7 @@ function OpensAtTheStart({
     if (fits) return void flow.fitView(FIT);
     // A flow drawn downwards opens as wide as the screen, from its top, as the editor opens it.
     if (direction === "vertical") return void flow.setViewport(fitAcross(box, view));
-    const zoom = FIT.minZoom;
+    const zoom = TOUCH_ZOOM;
     const height = start.measured?.height ?? 60;
     // Drawn left to right, it opens on the step it starts from, at the least readable zoom.
     void flow.setViewport({
