@@ -31,13 +31,14 @@ import type { Problem } from "./FlowEditor.tsx";
  */
 
 /** The sections of a step's panel, in the order they are drawn. */
-export const SECTION_ORDER = ["runs", "input", "uses", "next", "where", "fails"] as const;
+export const SECTION_ORDER = ["runs", "input", "who", "uses", "next", "where", "fails"] as const;
 export type SectionName = (typeof SECTION_ORDER)[number];
 
 /** Each section's heading, in the design's words. */
 export const SECTION_TITLES: Record<SectionName, string> = {
   runs: "Runs",
   input: "Input",
+  who: "Who decides",
   uses: "Uses",
   next: "Then",
   where: "Where each goes",
@@ -51,7 +52,7 @@ const OWN_SECTIONS: Record<string, readonly SectionName[]> = {
   foreach: ["runs", "input", "uses"],
   subflow: ["runs", "input"],
   delay: ["runs"],
-  approval: ["runs", "input"],
+  approval: ["runs", "input", "who"],
   fail: ["runs"],
   respond: ["runs"],
   branch: ["runs"],
@@ -79,13 +80,14 @@ export function sectionsFor(type: string, ports: readonly { id: string }[]): Sec
 export const SECTION_LABELS: Record<SectionName, string> = {
   runs: "What the step is",
   input: "What it takes",
+  who: "Who may decide",
   uses: "What it reaches",
   next: "What follows",
   where: "Where each outcome goes",
   fails: "Failure path",
 };
 
-const HEADING =
+export const HEADING =
   "m-0 text-meta font-semibold uppercase tracking-wider text-ink-subtle [font-variant-caps:all-small-caps]";
 
 /** A titled group of a panel: a labelled region with a heading and a stable name to find it by. */
@@ -264,6 +266,7 @@ export function ConnectionsBody({
   leaving,
   onConnect,
   onDisconnect,
+  describe,
 }: {
   section: "next" | "where" | "fails";
   id: string;
@@ -274,6 +277,11 @@ export function ConnectionsBody({
   leaving: (handle: string) => string[];
   onConnect: (handle: string, target: string, replacing?: string) => void;
   onDisconnect: (handle: string, target?: string) => void;
+  /**
+   * Words for a port of "where" in place of its name, with what happens when nothing is chosen.
+   * Nothing back hides the port (an outcome that cannot happen).
+   */
+  describe?: (port: { id: string; label: string }) => { label: string; none: string } | null;
 }) {
   const name = (target: string) => {
     const found = targets.find((one) => one.id === target);
@@ -349,16 +357,20 @@ export function ConnectionsBody({
   const cases = ports.filter((port) => port.id.startsWith("case:"));
   return (
     <div className="flex flex-col gap-3">
-      {cases.map((port) => (
-        <SelectField
-          key={port.id}
-          name={`${port.id}-of-${id}`}
-          label={`${port.label} goes to`}
-          value={leaving(port.id)[0] ?? ""}
-          options={[{ value: "", label: "End of flow" }, ...choices()]}
-          onChange={(target) => (target ? onConnect(port.id, target) : onDisconnect(port.id))}
-        />
-      ))}
+      {cases.map((port) => {
+        const words = describe ? describe(port) : { label: port.label, none: "End of flow" };
+        if (!words) return null;
+        return (
+          <SelectField
+            key={port.id}
+            name={`${port.id}-of-${id}`}
+            label={`${words.label} goes to`}
+            value={leaving(port.id)[0] ?? ""}
+            options={[{ value: "", label: words.none }, ...choices()]}
+            onChange={(target) => (target ? onConnect(port.id, target) : onDisconnect(port.id))}
+          />
+        );
+      })}
       <p className="m-0 text-meta text-ink-muted">{GOES_HINT}</p>
     </div>
   );

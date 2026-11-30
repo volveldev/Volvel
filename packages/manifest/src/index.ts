@@ -100,6 +100,7 @@ export {
   sameResourceFile,
 } from "./files.js";
 export {
+  APPROVAL_OUTCOME_WORDS,
   APPROVAL_OUTCOMES,
   type ApprovalOutcome,
   addressedStarts,
