@@ -9,6 +9,7 @@
  * - optional (a field) or maybe (a step): it may be absent;
  * - unknown (`any`): nothing is declared, so nothing can be wrong.
  */
+import { orderedProperties } from "@volvel/widgets/schema-order";
 import { tableRowSchema } from "./env-types.js";
 import type { FlowBody, FlowNode } from "./flow.js";
 import {
@@ -165,7 +166,8 @@ function fromObject(schema: JsonSchema, root: JsonSchema, depth: number): ScopeT
   const properties = isObject(schema.properties) ? schema.properties : undefined;
   const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : [];
   const fields: Record<string, ScopeField> = {};
-  for (const [name, value] of Object.entries(properties ?? {})) {
+  // In the order the schema was written, which a deployed (jsonb) body keeps only in `x-order`.
+  for (const [name, value] of orderedProperties<JsonSchema>(schema)) {
     const field: ScopeField = {
       type: convert(value, root, depth + 1),
       optional: !required.includes(name),

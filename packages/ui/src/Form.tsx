@@ -1,3 +1,4 @@
+import { orderedProperties } from "@volvel/widgets/schema-order";
 import { useRef, useState } from "react";
 import { Button } from "./Button.tsx";
 import {
@@ -185,7 +186,7 @@ export function Form({ schema, value, onSubmit, submitLabel, errors, disabled }:
       {schema.title ? <h2 className="m-0 text-title font-semibold">{schema.title}</h2> : null}
       {schema.description ? <p className="m-0 text-ink-muted">{schema.description}</p> : null}
       {failure ? <Notice tone="danger">{failure}</Notice> : null}
-      {Object.entries(schema.properties).map(([name, property]) => {
+      {orderedProperties<FormSchema["properties"][string]>(schema).map(([name, property]) => {
         const common = {
           name,
           label: labelOf(name, property),

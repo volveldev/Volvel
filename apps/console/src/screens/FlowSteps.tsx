@@ -10,6 +10,7 @@ import {
   TextAreaField,
   TextField,
 } from "@volvel/ui";
+import { orderedProperties } from "@volvel/widgets/schema-order";
 import { type ReactNode, useState } from "react";
 import type { GraphNode } from "../flowCanvas.ts";
 import { CelField } from "./CelField.tsx";
@@ -262,7 +263,7 @@ export function ScriptInputs({
     onChange({ inputs: next, with: updateGrants(spec, node.with, inputs, next) });
   };
   const required = new Set(spec.input.required ?? []);
-  const properties = Object.entries(spec.input.properties ?? {});
+  const properties = orderedProperties<InputProperty>(spec.input);
   // Going back to fields from an expression that is more than a list of them would lose it.
   const [leaving, setLeaving] = useState(false);
   // A field that offers a list can be given by an expression instead: the switch holds

@@ -6,6 +6,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { rowOfSchema, schemaRowOf } from "./screens/FieldBuilder.tsx";
 import { ThisFlow } from "./screens/FlowInspector.tsx";
 import { StartKinds, StartPreview, StartSends } from "./screens/FlowStart.tsx";
+import { InputSchemaField } from "./screens/FlowStepFields.tsx";
 import { fieldsOf, schemaOf } from "./screens/inputSchema.ts";
 import { startsTable } from "./screens/startSends.ts";
 
@@ -54,7 +55,45 @@ test("Fernhill's by_hand schema is a form of six fields, and a round trip loses 
     shown.title,
     shown.extras,
   );
-  expect(back).toEqual(byHand);
+  // The order of the rows is said beside them, so it outlives a deploy.
+  expect(back).toEqual({ ...byHand, "x-order": Object.keys(byHand.properties) });
+});
+
+/** `byHand` as it comes back deployed: jsonb's keys by length then alphabetically, and its x-order. */
+const BY_HAND_ORDER = ["line", "clinic", "sku", "item", "on_hand", "quantity"];
+const deployedByHand = {
+  ...byHand,
+  properties: Object.fromEntries(
+    Object.entries(byHand.properties).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1)),
+  ),
+  "x-order": BY_HAND_ORDER,
+};
+
+test("a deployed schema, its keys scrambled, shows in its x-order in the field builder and the preview", () => {
+  expect(Object.keys(deployedByHand.properties)).not.toEqual(BY_HAND_ORDER);
+  const { container } = render(<InputSchemaField value={deployedByHand} onChange={() => {}} />);
+  const names = [...container.querySelectorAll<HTMLInputElement>('input[name$="-name"]')].map(
+    (one) => one.value,
+  );
+  expect(names).toEqual(BY_HAND_ORDER);
+  cleanup();
+  const preview = render(<StartPreview flow="inventory/reorder" schema={deployedByHand} />);
+  const drawn = [...preview.container.querySelectorAll("[name^='/']")].map((one) =>
+    one.getAttribute("name"),
+  );
+  // Clinic, a pick of three, is drawn as buttons between line and sku.
+  expect(drawn).toEqual(["/line", "/sku", "/item", "/on_hand", "/quantity"]);
+  // A change in the builder writes the order again, and no stale one is kept.
+  const shown = fieldsOf(deployedByHand);
+  if (!("rows" in shown)) throw new Error(shown.why);
+  const moved = [...shown.rows.slice(1), ...shown.rows.slice(0, 1)];
+  expect(
+    schemaOf(
+      moved.map((one) => schemaRowOf(rowOfSchema(one))),
+      shown.title,
+      shown.extras,
+    )?.["x-order"],
+  ).toEqual([...BY_HAND_ORDER.slice(1), "line"]);
 });
 
 test("a key the form does not edit is kept on its property and at the top, and a change leaves it", () => {

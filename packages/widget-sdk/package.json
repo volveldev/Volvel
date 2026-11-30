@@ -29,6 +29,10 @@
     "./pattern": {
       "types": "./dist/pattern.d.ts",
       "default": "./dist/pattern.js"
+    },
+    "./schema-order": {
+      "types": "./dist/schema-order.d.ts",
+      "default": "./dist/schema-order.js"
     }
   },
   "files": [

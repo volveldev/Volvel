@@ -4,7 +4,12 @@
  * `exclusiveMinimum`) is kept on its property or at the top, so a round trip loses nothing;
  * a choice of shapes, a nested object or a reference is the JSON box's alone, and `fieldsOf`
  * says which part it could not show.
+ *
+ * The rows are in the schema's `x-order`, then any field it does not name: a deployed schema is
+ * stored as jsonb, which keeps no order of keys. The schema the rows make says their order so.
  */
+
+import { FIELD_ORDER, orderedNames } from "@volvel/widgets/schema-order";
 
 export type FieldType = "string" | "number" | "integer" | "boolean";
 
@@ -64,8 +69,8 @@ const UNDRAWN = [
   "else",
   "dependentSchemas",
 ];
-/** What the form edits at the top of the schema. */
-const TOP = ["type", "title", "properties", "required"];
+/** What the form edits at the top of the schema. The order of the rows is written afresh. */
+const TOP = ["type", "title", "properties", "required", FIELD_ORDER];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -87,7 +92,8 @@ export function fieldsOf(
     return { why: "Its required list is not a list of names." };
   }
   const rows: SchemaRow[] = [];
-  for (const [name, property] of Object.entries(properties)) {
+  for (const name of orderedNames(schema)) {
+    const property = properties[name];
     if (!isObject(property)) return { why: `"${name}" is not an object.` };
     const key = Object.keys(property).find((one) => UNDRAWN.includes(one));
     if (key) return { why: `"${name}" uses ${key}.` };
@@ -207,11 +213,13 @@ export function schemaOf(
     };
   }
   const required = rows.filter((row) => row.required).map((row) => row.name.trim());
+  const order = Object.keys(properties);
   return {
     ...extras,
     type: "object",
     ...(title ? { title } : {}),
     properties,
+    ...(order.length > 1 ? { [FIELD_ORDER]: order } : {}),
     ...(required.length > 0 ? { required } : {}),
   };
 }

@@ -281,6 +281,53 @@ describe("a form drawn from a schema", () => {
   });
 });
 
+describe("x-order: the fields in the order they were written", () => {
+  // As a deployed schema comes back from jsonb: keys by length, then alphabetically.
+  const stored: JsonSchema = {
+    type: "object",
+    properties: {
+      sku: { type: "string" },
+      item: { type: "string" },
+      line: { type: "string" },
+      clinic: { type: "string" },
+      on_hand: { type: "integer" },
+      quantity: { type: "integer" },
+    },
+    "x-order": ["line", "clinic", "sku", "item", "on_hand", "quantity"],
+  };
+  const names = (container: HTMLElement) =>
+    [...container.querySelectorAll("input")]
+      .map((one) => one.name)
+      .filter((one) => one.startsWith("/"));
+
+  test("are drawn in the schema's x-order", () => {
+    const sent = vi.fn();
+    const { container } = render(<SchemaForm schema={stored} onSubmit={sent} />);
+    expect(names(container)).toEqual([
+      "/line",
+      "/clinic",
+      "/sku",
+      "/item",
+      "/on_hand",
+      "/quantity",
+    ]);
+  });
+
+  test("a schema without one, or one that leaves fields out, draws the rest as they come", () => {
+    const { container } = render(
+      <SchemaForm schema={{ ...stored, "x-order": ["quantity"] }} onSubmit={() => {}} />,
+    );
+    expect(names(container)).toEqual([
+      "/quantity",
+      "/sku",
+      "/item",
+      "/line",
+      "/clinic",
+      "/on_hand",
+    ]);
+  });
+});
+
 describe("a string's box", () => {
   const field = (schema: JsonSchema) => {
     render(

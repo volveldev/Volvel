@@ -82,6 +82,23 @@ async function load(code: string) {
 }
 
 describe("composing a bundle", () => {
+  test("a console-managed schema says the order of its fields (x-order), so the deployed body keeps it", async () => {
+    const ordered = {
+      ...hello,
+      body: {
+        ...hello.body,
+        input: {
+          type: "object",
+          properties: { name: { type: "string" }, at: { type: "string" }, id: { type: "integer" } },
+        },
+      },
+    };
+    const bundle = await composeBundle(base, [ordered], options);
+    const composed = bundle.manifests.find((one) => one.path === "orders/hello");
+    expect(composed?.body.input).toMatchObject({ "x-order": ["name", "at", "id"] });
+    expect(bundle.digest).toBe(bundleDigest(bundle));
+  });
+
   test("a repository's script and a console script run from one module, as a worker calls them", async () => {
     const bundle = await composeBundle(base, [hello], options);
     expect(bundle.formatVersion).toBe(3);
