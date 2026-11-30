@@ -34,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 // A member's preference is sent a moment after it changes, so one from the test before may land
@@ -424,6 +425,30 @@ describe("where it is used", () => {
       },
     ];
     routes[`PUT ${api}/drafts/orders/sync`] = () => [200, { revision: 1 }];
+    // happy-dom measures nothing, and the canvas's map of a step with no size loops.
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly call: ResizeObserverCallback) {}
+        observe(target: Element) {
+          setTimeout(() => {
+            this.call(
+              [
+                {
+                  target,
+                  contentRect: { width: 232, height: 60 },
+                } as unknown as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            );
+          }, 20);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
     fireEvent.click(await screen.findByRole("button", { name: "Add step" }));
     fireEvent.click(await screen.findByRole("option", { name: /^Run a flow/ }));
