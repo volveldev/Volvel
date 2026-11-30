@@ -305,7 +305,7 @@ export const f = defineFlow({
 });`;
     expect(await problems(source("amount: z.number()"))).toEqual([
       expect.stringMatching(
-        /^flows\/typed \(flow\): \/body\/nodes\/place\/input .*total.*amount.*\(at \d+-\d+\)$/,
+        /^flows\/typed \(flow\): \/body\/nodes\/place\/input .*amount.*total.*\(at \d+-\d+\)$/,
       ),
     ]);
     expect(await problems(source("total: z.number()"))).toEqual([]);
