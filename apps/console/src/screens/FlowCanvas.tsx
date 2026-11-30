@@ -25,6 +25,8 @@ import {
   CanvasDirection,
   type CanvasNode,
   cardName,
+  EDGE_NOT_TAKEN,
+  EDGE_TAKEN,
   edgeTypes,
   NodeLooks,
   NodeProblems,
@@ -109,8 +111,8 @@ export function drawnConnections(
       ...(label ? { label } : {}),
       style: {
         ...(edge.error ? { strokeDasharray: "4 3" } : {}),
-        ...(taken === true ? { stroke: "var(--vx-action)", strokeWidth: 2.5 } : {}),
-        ...(taken === false ? { opacity: 0.4 } : {}),
+        ...(taken === true ? EDGE_TAKEN : {}),
+        ...(taken === false ? EDGE_NOT_TAKEN : {}),
       },
       ariaLabel: `${edge.from} to ${edge.to}${label ? `, ${label}` : ""}${
         taken === undefined ? "" : taken ? ", taken in this run" : ", not taken"

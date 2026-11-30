@@ -62,6 +62,13 @@ export const NodeLooks = createContext<ReadonlyMap<string, { label: string; icon
 export const NodeRuns = createContext<ReadonlyMap<string, { state: RunState; took?: string }>>(
   new Map(),
 );
+/** How a connection is drawn in a run: strong when the run went down it, dashed and muted when it did not. One style for every canvas. */
+export const EDGE_TAKEN = { stroke: "var(--vx-action)", strokeWidth: 2.5 } as const;
+export const EDGE_NOT_TAKEN = {
+  stroke: "var(--vx-ink-subtle)",
+  strokeWidth: 1.5,
+  strokeDasharray: "5 4",
+} as const;
 /** The steps a run did not reach, when a run is shown. */
 export const NodeUnreached = createContext<ReadonlySet<string>>(new Set());
 /** What is wrong with each step, in words, by node. */
@@ -151,7 +158,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
     <div
       className={`relative flex rounded-control border bg-raised text-ink [.dragging_&]:shadow-drag ${
         vertical ? "flex-col" : "flex-row"
-      } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${
+      } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${ran?.state === "running" ? "animate-pulse motion-reduce:animate-none" : ""} ${
         unreached && !selected ? "border-dashed opacity-60" : ""
       }`}
       style={{
