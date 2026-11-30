@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
-import { splitRefusal } from "./flowRefusal.ts";
+import { type RefusalItem, splitRefusal } from "./flowRefusal.ts";
 import { RefusalList } from "./RefusalList.tsx";
 
 interface WorkspaceRef {
@@ -53,9 +53,7 @@ export function DeployMenu({
    * in a step's field) into them, and says how many and how to go to the first. What it does not
    * take is shown as for any other screen.
    */
-  onRefused?: (
-    errors: { path: string; message: string }[],
-  ) => { count: string; goToFirst?: () => void } | undefined;
+  onRefused?: (errors: RefusalItem[]) => { count: string; goToFirst?: () => void } | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const target = usePromotesTo(root);
@@ -67,7 +65,7 @@ export function DeployMenu({
     try {
       const preview = await api.get<{
         possible: boolean;
-        refusal: { detail: string; errors: { path: string; message: string }[] } | null;
+        refusal: { detail: string; errors: RefusalItem[] } | null;
       }>(`${root}/changes/preview?paths=${encodeURIComponent(path)}`);
       if (!preview.possible) {
         const errors = preview.refusal?.errors ?? [];

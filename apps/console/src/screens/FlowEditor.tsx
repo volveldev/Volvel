@@ -71,7 +71,7 @@ import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
-import { refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
+import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -1887,7 +1887,7 @@ export function FlowEditor({
       : (manualId ?? triggerNodes[0]?.id);
   const chosenTrigger = triggerOf(testFromTrigger);
   /** Takes what a refusal names into the problems. The first that has a step is gone to from the returned `first`. */
-  const takeRefusal = (errors: { path: string; message: string }[]) => {
+  const takeRefusal = (errors: RefusalItem[]) => {
     const { flows } = splitRefusal(errors);
     if (flows.length === 0) return undefined;
     const problems = refusalProblems(flows, opened ?? path, flowNodes);

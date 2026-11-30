@@ -67,7 +67,15 @@ export function codeOfWords(words: string): string | undefined {
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
-  readonly fields: { path: string; message: string }[];
+  readonly fields: {
+    path: string;
+    message: string;
+    flow?: string;
+    node?: string;
+    field?: string;
+    range?: { start: number; end: number };
+    sentence?: string;
+  }[];
   /** The server's ID for the request, for a report to whoever runs the instance. */
   readonly requestId: string | undefined;
 
@@ -77,7 +85,7 @@ export class ApiError extends Error {
       code?: string;
       detail?: string;
       title?: string;
-      errors?: { path: string; message: string }[];
+      errors?: ApiError["fields"];
       requestId?: string;
     },
     requestId?: string | null,

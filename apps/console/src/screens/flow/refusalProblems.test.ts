@@ -25,6 +25,26 @@ describe("a refusal read as the flow's problems", () => {
     expect(refusedCount(flows)).toBe("1 type error");
   });
 
+  test("the server's fields are read first, and the text only when they are absent", () => {
+    const text = checker("orders/handle", "total/values/sum", "from the text");
+    const { flows } = splitRefusal([
+      {
+        ...text,
+        flow: "orders/handle",
+        node: "total",
+        field: "values/sum",
+        range: { start: 0, end: 9 },
+        sentence: "from the fields",
+      },
+      text,
+    ]);
+    expect(flows.map((one) => [one.node, one.where, one.sentence, one.typed])).toEqual([
+      ["total", "values/sum", "from the fields", true],
+      ["total", "values/sum", "from the text", true],
+    ]);
+    expect(flows[0]?.words).toBe("total, values sum: from the fields");
+  });
+
   test("a flow other than the open one is named, with no step to go to", () => {
     const { flows } = splitRefusal([checker("other/flow", "a/input", "wrong")]);
     expect(refusalProblems(flows, "orders/handle", nodes)).toEqual([

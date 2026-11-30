@@ -4,6 +4,12 @@ import { inWords } from "./refusalWords.ts";
 export interface RefusalItem {
   path: string;
   message: string;
+  /** A flow's type error says these as fields; an older server does not, and the text is read. */
+  flow?: string;
+  node?: string;
+  field?: string;
+  range?: { start: number; end: number };
+  sentence?: string;
 }
 
 /** One entry of a refusal that is about a flow, read into its parts. */
@@ -29,6 +35,20 @@ const OFFSET = /\s*\(at \d+-\d+\)$/;
  * … (at 3-9)" }`. Anything else (a script that does not build, a connection not set up) is not one.
  */
 export function flowRefusal(entry: RefusalItem): FlowRefusal | undefined {
+  // The fields first: nothing is taken from the text when the server gave them.
+  if (entry.flow !== undefined && entry.sentence !== undefined) {
+    const place = entry.field ? `/${entry.field}` : "";
+    return {
+      flow: entry.flow,
+      ...(entry.node ? { node: entry.node } : {}),
+      ...(entry.field ? { where: entry.field } : {}),
+      sentence: entry.sentence,
+      words: entry.node
+        ? inWords(`/body/nodes/${entry.node}${place} ${entry.sentence}`)
+        : entry.sentence,
+      typed: entry.range !== undefined,
+    };
+  }
   const flow = /^(.+) \(flow\)$/.exec(entry.path)?.[1];
   if (!flow) return undefined;
   const at = /^\/body\/nodes\/([^/\s]+)(?:\/(\S+))?\s+(.*)$/s.exec(entry.message);

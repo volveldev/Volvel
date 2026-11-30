@@ -12,6 +12,7 @@ import {
   upgradeFlowBody,
   validateJson,
 } from "@volvel/manifest";
+import type { ProblemIssue } from "../../problem.js";
 import { lockAppFiles, missingAssets, touchAssets } from "../apps/assets.js";
 import type { Audit, Principal, Trx } from "../audit.js";
 import { productNames } from "../docs/product.js";
@@ -151,12 +152,22 @@ export async function storeBundle(
   // Then the definite type errors, from the function `volvel build` calls too. The whole bundle
   // is read for contracts: changing a script's output can break a flow that was not touched.
   const enforced = enforceFlows ?? (origin === "preview" ? new Set<string>() : undefined);
+  // What the checker knows of each type error, said as fields beside its text.
+  const typed = new Map<string, Partial<ProblemIssue>>();
   if (!enforced || enforced.size > 0) {
     // An expression that did not parse is already said above.
     const said = new Set(problems.map((one) => one.split(" is not a valid expression")[0]));
     for (const problem of checkFlowTypes(upgraded.manifests, enforced ? { only: enforced } : {})) {
-      if (!said.has(`${problem.flow} (flow): ${problem.path}`))
-        problems.push(flowTypeProblemText(problem));
+      if (said.has(`${problem.flow} (flow): ${problem.path}`)) continue;
+      const text = flowTypeProblemText(problem);
+      problems.push(text);
+      typed.set(text, {
+        flow: problem.flow,
+        node: /^\/body\/nodes\/([^/]+)/.exec(problem.path)?.[1] ?? "",
+        field: problem.field,
+        range: problem.range,
+        sentence: problem.message.replace(/\s*\(at \d+-\d+\)$/, ""),
+      });
     }
   }
   if (problems.length > 0) {
@@ -164,7 +175,7 @@ export async function storeBundle(
       "The bundle's manifests are not valid.",
       problems.map((problem) => {
         const [where, ...rest] = problem.split(": ");
-        return { path: where ?? "", message: rest.join(": ") };
+        return { path: where ?? "", message: rest.join(": "), ...typed.get(problem) };
       }),
     );
   }
