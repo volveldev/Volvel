@@ -29,3 +29,7 @@ The mailed link (the instance has no mail configured on this instance), a batch 
 - Walked **Approvals** at 390 and 768 px, light and dark: no horizontal scroll; the rows stack. By keyboard: focused **Approve** on a row and pressed Enter, the question opened and Escape returned focus to the button. A reload of `?show=decided` kept the view.
 
 Still not run: a service account deciding.
+
+## 0.8 (issue #160)
+
+Only the last item of "If it does not work" changed: the outcome pickers are now **Refused goes to** and **Gave up goes to**. Seen in the approval panel on a throwaway Fernhill instance (`http://localhost:8271`), 2026-11-30. The Approvals screen still says **Approve** and **Reject**; deciding as Rowan was run in the tutorial's log.

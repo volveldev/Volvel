@@ -16,15 +16,18 @@ By the end a flow will wait for a person at an Approval step, and you will have 
 ## Add the approval
 
 :::steps
-1. Click the step the approval should follow. Press **Add step** and choose **Approval** from the **Logic** group. It goes after the chosen step and is named `approve`.
+1. Click the step the approval should follow, and press :kbd[A] or **Add step**. Type `Approval` and press :kbd[Enter], or choose **Approval** under **Flow**. It goes after the chosen step, is connected to it, and is named `approve`.
 2. In **What is being approved**, write the title people see, up to 200 characters.
-3. In **Detail to show**, write an expression that gives more for the decider to read, if you want to.
-4. In **Give up after (optional)**, set an **Amount** and a **Unit** (seconds, minutes, hours or days), up to 30 days, if the step should fail when nobody decides. Left empty, it waits as long as it takes.
-5. Under **Who may decide**, pick **Groups** and **Roles**. Left empty, anyone with `approval:write` may decide.
-6. In **Where it waits**, choose **This workspace**, or **This workspace and the tenant**.
-7. Connect what should happen for each outcome: **When approved, go to**, **When refused, go to** and **When timed_out, go to**. An outcome with nothing connected fails the flow. **On failure, go to** is only for a real failure, such as a detail that cannot be worked out.
-8. Save, then press **Test** to try it. A test mails the approvers with the subject "[Test] Approval needed: <title>".
+3. Under **Shows the approver**, press **Field** for each thing the decider should read. Give each a **Label**, and choose its **Value** from the run, such as `trigger.amount` or `quote.amount`: completion lists what the steps before give. **The approver sees** shows what they will read.
+4. Under **Who may decide**, pick **Groups** and **Roles**. Left empty, anyone with `approval:write` may decide.
+5. In **Gives up after (optional)**, set an **Amount** and a **Unit** (seconds, minutes, hours or days), up to 30 days, if the step should stop waiting. Left empty, it waits as long as it takes, and the outcome **gave up** is not used.
+6. In **Listed in**, choose **This workspace**, or **This workspace and the tenant**.
+7. Under **Where each goes**, choose a step for each outcome: **Approved goes to**, **Refused goes to** and, when the step gives up, **Gave up goes to**. Or drag from the **approved**, **refused** and **gave up** points of the step on the canvas. An approved with no step ends the flow well; a refused or gave up with no step ends it as failed.
+8. Leave **If it fails** for a real failure, such as a field that cannot be worked out. A refusal is not a failure.
+9. Save, then press **Test** to try it. A test mails the approvers with the subject "[Test] Approval needed: <title>", and you can decide it yourself with **Approve as me** or **Refuse as me** in the banner: see [Test a flow](test-a-flow).
 :::
+
+The steps after it read what was decided: `approve.outcome`, `approve.comment` and `approve.decided_by.name`.
 
 ## Decide it
 
@@ -46,15 +49,16 @@ Each person who may decide gets a mail with the subject "Approval needed: <title
 3. Press **Approve** or **Reject**. The page says "Approved. Thank you, <name>." and "The flow carries on." and has **Open the run**.
 :::
 
-The link works once, until 48 hours after it was sent or until **Give up after** if that comes first, or until someone else decides. A second visit says "Nothing to decide here".
+The link works once, until 48 hours after it was sent or until **Gives up after** if that comes first, or until someone else decides. A second visit says "Nothing to decide here".
 
 ## The result
 
-On approval the flow goes on, and the step's `approved` is true with the `comment` you gave. On a rejection the step leaves by `refused`, and on a timeout by `timed_out`, with `approved` false. `steps.<name>.output.decided_by` says who decided, as `type`, `id` and `name`, and is null when nobody did. A decision made by a service account is listed with its name.
+On approval the step leaves by `approved`, with `approved` true and the `comment` you gave. On a rejection it leaves by `refused`, and when it gives up by `timed_out`, with `approved` false. The run's page says which way it went ("Went on by `refused`"). `steps.<name>.output.decided_by` says who decided, as `type`, `id` and `name`, and is null when nobody did. A decision made by a service account is listed with its name.
 
 ## If it does not work
 
 - **The flow shows in Flows as waiting but you cannot decide.** You are not in **Who may decide**, or lack `approval:write`.
 - **Nobody is waiting on the screen.** The count on **Flows** counts approvals only. A **Wait** step is not one.
 - **The run says "You may not decide this: it waits for the Billing group."** You are not in a group or role named under **Who may decide**. The mail goes to its members.
+- **The run failed with "Rejected:" and the reason, or "Nobody decided before the approval timed out."** The outcome had no step. Choose one in **Refused goes to** or **Gave up goes to**.
 - **The mail never came.** A test mails the same people. Check that the group has members who are active and hold `approval:write` in the workspace.

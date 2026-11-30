@@ -720,7 +720,7 @@ export type FlowBody = {
       type: "delay";
       /** How long to wait, in seconds. Give this or `until`. */
       seconds?: number;
-      /** An expression that gives the moment to wake at, a timestamp. Give this or `seconds`. */
+      /** An expression that gives the moment to wake at, a timestamp or text that is one. Give this or `seconds`. */
       until?: string;
     } | {
       /** Always `approval`. */
@@ -729,7 +729,7 @@ export type FlowBody = {
       title: string;
       /** An expression for the details shown beside the question. */
       detail?: string;
-      /** How long the approval waits, in seconds, before it fails. */
+      /** How long the approval waits for a decision, in seconds. Then it leaves by `timed_out`. */
       timeoutSeconds?: number;
       /** Who may decide, beyond holding approval:write: a member of one of these groups, or one bound to one of these roles. */
       approvers?: {

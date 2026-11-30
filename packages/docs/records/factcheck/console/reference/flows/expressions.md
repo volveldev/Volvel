@@ -1,16 +1,26 @@
 # Fact-check record: console/reference/flows/expressions
 
-Code as of branch `phase-31-write-the-docs`, 2026-11-23. Written by the page's writer. Checked by: second agent, 2026-11-23.
+Code as of commit `339944c6` (main, 2026-11-30), with the branch `docs/flows-0-8` of issue #160. Written by the page's writer for 0.8; the walk is on the throwaway instance `http://localhost:8271` seeded by `examples/fernhill/setup/setup.mjs` from this branch. This record replaces the one written for phase 31.
 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
-| Gives line 400 ms, 160 chars | apps/console/src/screens/ExpressionField.tsx:7,9 | second agent, 2026-11-23 | checked: labels matched against the console source |
+| Roots: trigger, steps, now, item/index in a For each, event in an event filter, trigger only in tags | `packages/manifest/src/flow-words.ts:219-258` | second agent, 2026-11-30 | holds |
+| A step is a root only where it certainly or maybe ran; a failed step has no short path | `packages/manifest/src/flow-scope.ts:27-28,272-273,479-491`; `packages/manifest/src/flow-check.ts:451-464` | second agent, 2026-11-30 | corrected: the page said a step is a root only where it certainly ran; a step that may have run is a root too, and reading it unguarded is the amber `maybe_step` warning. The table row and the paragraph now say so. |
+| Reserved names and the refusal text for "now" | `packages/manifest/src/flow-words.ts:139-207`; `packages/manifest/src/flow.ts:485-486` | second agent, 2026-11-30 | holds |
+| Errors: unknown name, step not run, unknown key, start_missing, type mismatch, doubles, wrong result, missing key, syntax, too long, unknown function | `packages/manifest/src/flow-check.ts:37-57,462-1305`; `packages/manifest/src/flow-types.ts:68-73,124-138` | second agent, 2026-11-30 | corrected: "a wait's date that is not a date" is now "a wait's time that is neither a moment nor text", which is what the check takes. |
+| Warnings: optional field, maybe step, never-there value of an enum; warnings never refuse | `packages/manifest/src/flow-check.ts:462,551,633-653,698`; `packages/manifest/src/flow-types.ts:4,121` | second agent, 2026-11-30 | holds |
+| Refusal text has `(at a-b)` and names the flow, step and field | `packages/manifest/src/flow-types.ts:142,174-175`; `apps/control-plane/src/kernel/execution/bundles.ts:160-185` | second agent, 2026-11-30 | holds |
+| Untyped values are never flagged | `packages/manifest/src/flow-check.ts:15-16`; `apps/console/src/editor/celCompletion.ts:144` | second agent, 2026-11-30 | holds |
+| 2000-character schema limit; editor check limit 4000 | `packages/manifest/src/kinds.ts:426-431`; `packages/manifest/src/flow-check.ts:101,1208-1219`; `apps/console/src/screens/FlowEditor.tsx:179,801-806`; `apps/control-plane/src/routes/flows.ts:355` | second agent, 2026-11-30 | corrected: an expression over 2,000 characters is not underlined: the editor lists it as a problem of its step, and saving (the kind's schema) and deploying refuse it; the editor checks and previews up to 4,000. The table row and the paragraph now say so. |
+| Completion contents, `.?` for optional, allowed values after == != in [, preferred field first | `apps/console/src/editor/celCompletion.ts:74-103`; `packages/manifest/src/flow-check.ts:1420-1560` | second agent, 2026-11-30 | holds |
+| Preview 400 ms, 160 characters, type when no value, not shown for filter/items/fail/approval fields/headers | `apps/console/src/screens/CelField.tsx:42,57-86`; `apps/console/src/screens/CelPreview.tsx:5,33-89`; `apps/control-plane/src/routes/flows.ts:420-430`; `apps/console/src/screens/FlowStepFail.tsx:27`; `apps/console/src/screens/FlowStepFields.tsx:366`; `apps/console/src/screens/FlowStepForeach.tsx:165`; `apps/console/src/screens/FlowApproval.tsx:242`; `apps/console/src/screens/FlowStepAnswer.tsx:325` | second agent, 2026-11-30 | corrected: the page said values given in secret are masked in the preview; an expression that reads a masked value is not worked out, and the line says it reads a secret. Corrected. |
+| Approval output fields outcome, approved, comment, decided_by | `packages/manifest/src/flow-schemas.ts:54-72` | second agent, 2026-11-30 | holds |
+| Renaming a step rewrites `steps.<old>` and the short path | `apps/console/src/flowRename.ts:1-12,86-110` | second agent, 2026-11-30 | holds |
+| Input over 256 KB gives the "too large to use in an expression" text | `apps/control-plane/src/kernel/execution/runs.ts:27`; `apps/control-plane/src/kernel/flows/context.ts:33-44`; `apps/control-plane/src/kernel/flows/engine.ts:833-846` | second agent, 2026-11-30 | holds |
+| `matches()` runs on RE2; 100,000 characters, fewer for a large pattern | `apps/control-plane/src/kernel/flows/expressions.ts:33,78-96`; `packages/widget-sdk/src/pattern.ts:31-48,157` | second agent, 2026-11-30 | holds |
+| "N problems to fix"; **Open editor**; **Data you can use here** | `apps/console/src/screens/FlowInspector.tsx:652`; `apps/console/src/screens/CelField.tsx:239-240`; `apps/console/src/screens/CelOpenEditor.tsx:219-222` | second agent, 2026-11-30 | holds |
+| A flow's output is its last steps, by name | `packages/manifest/src/flow-schemas.ts:126-148` | second agent, 2026-11-30 | holds |
 
-| Variables, limits, gotchas | packages/docs/generated/develop/reference/flows/expressions.md (generated from the code); packages/manifest/src/flow.ts:191-200 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Gives line after 400 ms, cut at 160 | apps/console/src/screens/ExpressionField.tsx:7,9 | second agent, 2026-11-23 | checked: labels matched against the console source |
+## Second check (2026-11-30)
 
-## Second check, 2026-11-23
-
-Checked by: second agent, 2026-11-23. Every label and quoted string was searched for in `apps/console/src` and the manifest source by script; the ones below were read in the code or run on the instance (http://localhost:8091, own workspace `flows-check` and own flows `flows-…`).
-
-- "Gives " (ExpressionField.tsx:136) and "Run a test to see its value." (routes/flows.ts:382) exist; limits as in kernel/flows/expressions.ts:29 (2000 nodes is the parser's, the 2000 characters is the schema's).
+The second agent checked every row against the code at `339944c6` with the branch, and added rows for renaming, the large-input text, `matches`, the editor's labels and a flow's output. Corrected on the page: a step that may have run is a root too, with a warning, not only one that certainly ran; an expression over 2,000 characters is a problem of its step, not an underline, and 4,000 is what the editor checks and previews; a wait's expression must give a moment or text; a preview that reads a masked value is not worked out, rather than shown masked. Sources corrected for the 2,000 and 4,000 limits, the preview and the wait. Not verified by a run: the hover texts and the order of completion items, read from the code only.

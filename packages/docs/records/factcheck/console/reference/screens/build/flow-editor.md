@@ -1,28 +1,52 @@
 # Fact-check record: console/reference/screens/build/flow-editor
 
-Code as of branch `phase-31-write-the-docs`, 2026-11-23. Written by the page's writer. Checked by: second agent, 2026-11-23.
+Code as of commit `339944c6` (main, 2026-11-30), with the branch `docs/flows-0-8` of issue #160. Written by the page's writer for 0.8; the walk is on the throwaway instance `http://localhost:8271` seeded by `examples/fernhill/setup/setup.mjs` from this branch. This record replaces the one written for phase 31.
 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
-| Header controls and labels; Deploy menu This change only / Review all drafts | FlowEditor.tsx:2350-2490; kit/DeployMenu.tsx:100-130 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Save-state texts; retry 1.5, 3, 6, 12 s; five failures | FlowEditor.tsx:1692-1706; kit/retry.ts | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Add-step groups and labels | FlowEditor.tsx:128-245 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Starters Started by hand, Decide then answer | apps/console/src/screens/starters.ts:96-140 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Notices for repository and removed flows | FlowEditor.tsx:2505-2545 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Rename keeps address via key and its message | FlowEditor.tsx:1185-1230 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Test panel labels, Build with all drafts, Last test, Test from | FlowTestPanel.tsx:30-230 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Test permissions | apps/control-plane/src/routes/authoring.ts:1276-1284 | second agent, 2026-11-23 | checked: labels matched against the console source |
+| Header: direction buttons Top to bottom / Left to right, Tidy up, Undo/Redo, Test, Name and path, Discard draft or Remove, Save draft, Deploy | `apps/console/src/screens/FlowEditor.tsx:2968-3092` | second agent, 2026-11-30 | holds |
+| State pill words Draft, Deployed, From the repository, Removing | `apps/console/src/screens/FlowEditor.tsx:2927-2935`; `apps/console/src/kit/status.tsx:87-91` | second agent, 2026-11-30 | holds |
+| "N problems to fix" button goes to the next problem's step and field | `apps/console/src/screens/FlowInspector.tsx:651-654`; `apps/console/src/screens/FlowEditor.tsx:1818-1859` | second agent, 2026-11-30 | holds |
+| Save states, autosave 1.5 s, retries 1.5/3/6/12/30 s, gives up after five | `apps/console/src/screens/FlowEditor.tsx:1906-1951,2216-2228`; `apps/console/src/kit/retry.ts:3-7` | second agent, 2026-11-30 | corrected: the retries are after 1.5, 3, 6 and 12 s (the fifth failure gives up, so 30 s is never reached); page said 1.5, 3, 6, 12 and 30 |
+| Leave guard text | `apps/console/src/screens/FlowEditor.tsx:1937-1940` | second agent, 2026-11-30 | holds |
+| Starters and their descriptions | `apps/console/src/screens/starters.ts:95-105` | second agent, 2026-11-30 | holds |
+| Deployed toast with Promote to; refusal "Not deployed: N type errors." or "N errors." with Go to the first; cannot be deployed alone dialog | `apps/console/src/kit/DeployMenu.tsx:73-114`; `apps/console/src/kit/flowRefusal.ts:84-86` | second agent, 2026-11-30 | holds |
+| Notices for a code-owned and a removed flow | `apps/console/src/screens/FlowEditor.tsx:3140-3160`; `apps/console/src/kit/ownership.ts:42-47` | second agent, 2026-11-30 | holds |
+| New flows are vertical; a flow without direction is horizontal; changing it moves the connection sides only, one undo | `apps/console/src/flowCanvas.ts:24-28`; `apps/console/src/screens/FlowEditor.tsx:1172,1860-1869`; `packages/manifest/src/kinds.ts:699-703` | second agent, 2026-11-30 | holds |
+| Connection sides per direction (in, out, error) | `apps/console/src/screens/FlowCanvasParts.tsx:99-102` | second agent, 2026-11-30 | holds |
+| Tidy up records one undo and fits the view | `apps/console/src/screens/FlowEditor.tsx:2990-3009` | second agent, 2026-11-30 | holds |
+| Undo 100 steps, one second merges typing; selection not undone | `apps/console/src/kit/history.ts:3-6`; `apps/console/src/screens/FlowEditor.tsx:1112-1130` | second agent, 2026-11-30 | holds |
+| `+` on a connection: "Add a step between a and b", hidden during a test | `apps/console/src/screens/FlowCanvasParts.tsx:323-338`; `apps/console/src/screens/FlowEditor.tsx:2117-2127` | second agent, 2026-11-30 | holds |
+| Approval ports approved / refused / gave up; branch ports per case and otherwise | `packages/manifest/src/flow.ts:206-212`; `apps/console/src/flowCanvas.ts:79-94` | second agent, 2026-11-30 | holds |
+| Red error point on steps that can fail; none on start, join, wait for a time, fail; wait until has one | `apps/console/src/flowCanvas.ts:96-112`; `apps/console/src/screens/FlowCanvasParts.tsx:248-260` | second agent, 2026-11-30 | holds |
+| Zoom 0.2 to 1.5; opens fitted, never below 0.7 | `apps/console/src/screens/FlowEditor.tsx:213,1740-1767,2399-2400` | second agent, 2026-11-30 | holds; also corrected: a box is dragged with Shift held (xyflow's default `selectionKeyCode`, no `selectionOnDrag` set) |
+| Minimap hidden on a narrow screen and during a test | `apps/console/src/screens/FlowEditor.tsx:2413-2416` | second agent, 2026-11-30 | holds |
+| Removal message with Undo; never asks | `apps/console/src/screens/FlowEditor.tsx:1555-1558` | second agent, 2026-11-30 | holds |
+| Step and canvas menus; copy and paste rules | `apps/console/src/screens/FlowEditor.tsx:1583-1739` | second agent, 2026-11-30 | holds |
+| Keys: A, Mod+D, Mod+C/X/V, Shift+F10, Mod+Z, Shift+Mod+Z / Ctrl+Y, Mod+S, F1 / Mod+/ | `apps/console/src/kit/shortcuts.ts:32,81,89-115` | second agent, 2026-11-30 | corrected: page said no key works while typing; `Mod+S`, `F1` and `Mod+/` still do (`apps/console/src/kit/keys.ts:104-114`) |
+| Picker: Find a step, placeholder, where-it-goes lines, groups Your scripts / Flow / Logic / Starts, tiles and hints | `apps/console/src/screens/flow/StepPicker.tsx:44-49,334-359`; `apps/console/src/screens/flow/stepKinds.ts:25` | second agent, 2026-11-30 | holds |
+| Picker keys and phone sheet; drag a tile | `apps/console/src/screens/flow/StepPicker.tsx:211-310,349-367` | second agent, 2026-11-30 | holds |
+| Where a new step goes and how it is named | `apps/console/src/screens/FlowEditor.tsx:171-176,363-488,1274-1334`; `apps/console/src/flowRename.ts:33-38` | second agent, 2026-11-30 | holds |
+| New script… form and toast | `apps/console/src/screens/flow/StepPicker.tsx:484-537`; `apps/console/src/screens/FlowEditor.tsx:1449-1459` | second agent, 2026-11-30 | holds |
+| This flow: About, Problems ("Nothing to fix."), What each start sends, Last runs, footer | `apps/console/src/screens/FlowInspector.tsx:583-648` | second agent, 2026-11-30 | holds |
+| Problems list contents and refusal entries merged until the next change | `apps/console/src/screens/FlowEditor.tsx:581-860,1109,1265-1272`; `apps/console/src/screens/flow/refusalProblems.ts:7-63` | second agent, 2026-11-30 | holds |
+| Name field hint, name rules, reserved names, rename rewrites both forms | `apps/console/src/screens/FlowEditor.tsx:3209-3240`; `apps/console/src/flowRename.ts:4-38,70-129`; `packages/manifest/src/flow-words.ts:139-207` | second agent, 2026-11-30 | holds |
+| Section order Runs, What arrives, Input, Who decides, Uses, Then, Where each goes, If it fails | `apps/console/src/screens/FlowInspector.tsx:35-85` | second agent, 2026-11-30 | holds |
+| Then / Also go to / When it fails / "<case> goes to" pickers and hints | `apps/console/src/screens/FlowInspector.tsx:352-468` | second agent, 2026-11-30 | corrected: the "gives" line is drawn for every kind but a script (`FlowEditor.tsx:2801-2837`), not for every step |
+| Several chosen: N steps chosen, Duplicate, Remove N steps | `apps/console/src/screens/FlowEditor.tsx:2441-2464` | second agent, 2026-11-30 | holds |
+| Expression field: chips, Enter/Esc, completion, wavy underline colors, hover, preview 400 ms and 160 characters, no fixes | `apps/console/src/screens/CelField.tsx:42,123-336`; `apps/console/src/editor/celCompletion.ts:74-136`; `apps/console/src/editor/cel.ts:8-9,158-176` | second agent, 2026-11-30 | holds |
+| Open editor dialog and Data you can use here | `apps/console/src/screens/CelOpenEditor.tsx:145-252` | second agent, 2026-11-30 | holds |
+| Test panel: Start from, Use a sample, Build with all drafts, Run a test / Run again | `apps/console/src/screens/FlowTestPanel.tsx:70-125` | second agent, 2026-11-30 | corrected: **Use a sample** is shown only when the start has samples (`FlowTestPanel.tsx:108`) |
+| Test refused text and Go to the first | `apps/console/src/screens/FlowTestPanel.tsx:132-143` | second agent, 2026-11-30 | holds |
+| Banner states, Approve as me / Refuse as me / Stop / Run again; only the starter may decide | `apps/console/src/screens/flow/RunBanner.tsx:15-51,117-256`; `apps/control-plane/src/routes/flows.ts:1932-1952` | second agent, 2026-11-30 | corrected: added "The test run is queued" and "waiting at *step*" (`RunBanner.tsx:23-28`); **Stop** needs `flow_run:write` only, not being the starter (`apps/control-plane/src/routes/flows.ts:1515-1528`) |
+| Run in the address (`?run=`) | `apps/console/src/screens/FlowEditor.tsx:917-931` | second agent, 2026-11-30 | holds |
+| Step during a test: Went on by, It got / It gave, Log, Run from this step again, Save as a sample, not reached text | `apps/console/src/screens/flow/StepRun.tsx:40-282`; `apps/console/src/screens/flow/runState.ts:104-203` | second agent, 2026-11-30 | corrected: **Save as a sample** is on every step and keeps the start's input (`StepRun.tsx:191-203,283-287`), not only on a start; hidden values are those that look secret (`StepRun.tsx:88-91`) |
+| A start keeps at most 20 samples | `apps/control-plane/src/routes/flow-samples.ts:17` | second agent, 2026-11-30 | holds |
+| Permissions: resource:write to edit; test needs flow_run:write and code:write with code drafts; samples need flow:write; deploy needs deployment:write | `apps/control-plane/src/routes/authoring.ts:1203-1207,1368-1376,1463-1478`; `apps/control-plane/src/routes/flow-samples.ts:193-197` | second agent, 2026-11-30 | corrected: the test route also needs `run:write` (`authoring.ts:1370`, enforced in `apps/control-plane/src/kernel/http.ts:289-360`); opening the editor needs no permission (`apps/console/src/screens/Tenant.tsx:658-667`), only adding a step does (`FlowEditor.tsx:1358`) |
+| Help topic build-flows-editor from the editor | `apps/console/src/nav.ts:320`; `apps/console/src/help/Help.test.tsx:115` | second agent, 2026-11-30 | corrected: source line is nav.ts:320, not 321 |
 
-| Undo holds 100 steps; typing in one field within 1 s is one step | apps/console/src/kit/history.ts:4-6 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Shortcuts Mod+D, Mod+C/X/V, Mod+Z, Shift+Mod+Z or Ctrl+Y, Mod+S, F1 or Mod+/, Shift+F10 | apps/console/src/kit/shortcuts.ts:32,81,89-105 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Zoom 0.2 to 1.5; Fit never smaller than 0.7 | FlowEditor.tsx:367,1874-1875 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Minimap hidden under 640 px (max-sm) and while testing | FlowEditor.tsx:1882-1883 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| To fix lists problems of the build's graph check; one fault at a time | FlowEditor.tsx:514 (manifestProblems), 2548-2575 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| 200 steps, 1000 edges | schemas/kinds/flow.v1.schema.json:20,833 | second agent, 2026-11-23 | checked: labels matched against the console source |
-| Run: a test was driven in the browser; panel showed Build with all drafts, As JSON, Run again, Open the run, the steps with times, Last test, Test from set | packages/docs/records/runs/console/how-to/flows/test-a-flow.md | second agent, 2026-11-23 | checked: labels matched against the console source |
+Walk notes: the header, picker, inspector sections, problems, the deploy refusal and a test run with Approve as me were seen on `inventory/reorder` and on drafts `tut-*` and `howto/*` at 1440 x 900 light and dark, 768 x 1024 light and 390 x 844 dark.
 
-## Second check, 2026-11-23
+## Second check (2026-11-30)
 
-Checked by: second agent, 2026-11-23. Every label and quoted string was searched for in `apps/console/src` and the manifest source by script; the ones below were read in the code or run on the instance (http://localhost:8091, own workspace `flows-check` and own flows `flows-…`).
-
-- State pill words: **Draft**, **Deployed**, **From the repository**, **Removing** (kit/status.tsx:79-82; FlowEditor.tsx:2352-2365); corrected from "draft, deployed, repository". Test panel shows the output with a **Copy** button and no "Output of" label (confirmed on the instance and in the run log); corrected. Walked at 390 px light and dark: no sideways scroll; the Test panel sits under the canvas.
+Every row was checked against the code by a second agent, by reading the lines cited and the strings they render: the header and save states, the deploy refusal, direction and ports, the canvas, menus and keys, the add-step picker and where a new step goes, the inspector's sections, the expression field, the test panel, banner and step-run view, and the permissions of the routes behind them. Corrected on the page: the save retries (1.5, 3, 6 and 12 seconds; the fifth failure gives up), that a box is dragged with Shift held, that `Mod+S` and help still work in a field, that the "gives" line is not drawn for a script, that **Use a sample** shows only when the start has samples, the banner's "queued" and "waiting at *step*" states, that **Save as a sample** is on every step and keeps the start's input, that hidden values are the ones that look secret, and the permissions (a test also needs `run:write`; **Stop** does not need the person who started the test; opening the editor needs no permission). The help topic row's source line was corrected. The second check read the code only; it did not walk the screen.

@@ -16,7 +16,7 @@ A run that fails is not yet a failure to tell anyone about: it may have attempts
 - A **flow run** that failed, as a whole. A flow's own steps are not alerted: the flow decides what a failed step means, and its failure is the flow run's. A sub-flow's failure is reported by the flow that started it.
 - A **trigger source's** run that ends as failed because what it gave back could not be passed on, or because some of its items were refused (the alert goes out once for the whole tick).
 
-These are not alerted: a run that was canceled; a run that failed but has attempts left; a failure the flow handled down an error path; a run of the failure handler itself, so a handler that fails does not start another.
+These are not alerted: a run that was canceled; a run that failed but has attempts left; a failure the flow handled down an error path; an approval that was refused or gave up and has a path for that outcome, since that is an outcome and not a failure; a run of the failure handler itself, so a handler that fails does not start another.
 
 Nothing alerts on a queue that backs up, on a run that runs long, or on a run that succeeded.
 

@@ -943,7 +943,7 @@ export const step = {
   join: (): FlowNode => ({ type: "join" }),
   /**
    * Waits this many seconds, or until a moment: `step.delay({ until: "…" })` takes an
-   * expression that gives a timestamp. A moment already past does not wait. Up to 30 days.
+   * expression that gives a timestamp, or text that is one. A moment already past does not wait. Up to 30 days.
    */
   delay: (seconds: number | { until: string }): FlowNode =>
     typeof seconds === "number"
@@ -953,7 +953,8 @@ export const step = {
    * Pauses until a person decides. It leaves by one of three outcomes, each an edge written
    * `[ask, next, { when: "approved" }]`, `"refused"` or `"timed_out"` (the time in
    * `timeoutSeconds` passed with no decision). An edge out of an approval must name its
-   * outcome. An outcome with no edge fails the step, and the flow. The error path, `{ error: true }`,
+   * outcome. `approved` with no edge ends that path; `refused` or `timed_out` with no edge fails the
+   * step, and the flow. The error path, `{ error: true }`,
    * is for a real failure. Whoever the flow hands the decision to reads `steps.ask.output.decided_by`
    * (`{ type, id, name }`, null for a timeout) and `comment`. `approvers` names who may decide: members of these groups, or holders
    * of these roles. Without it, anyone who may decide approvals here may.

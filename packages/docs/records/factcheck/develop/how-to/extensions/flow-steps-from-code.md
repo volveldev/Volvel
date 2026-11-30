@@ -32,3 +32,18 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build (a7 merged), throwaway instance http://localhost:8722 (database a7r34, Fernhill seeded), lane CLI `packages/cli/dist/bin.js`. `pnpm docs:check` passes. Built the page's script and flow file together with a `visits` table file: builds as the page says.
+
+## 0.8 (issue #160)
+
+Code as of commit `339944c6`. The parts of the page changed for 0.8, by the writer, walked on a throwaway Fernhill instance (`http://localhost:8271`).
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Picker groups: Your scripts first (workspace scripts, drafts, then the steps that come with Volvel), then Flow, Logic, Starts | `apps/console/src/screens/flow/stepKinds.ts:25`; `apps/console/src/screens/FlowEditor.tsx:1382-1408`; `apps/console/src/screens/flow/StepPicker.tsx:174-185`; `apps/console/src/kit/shortcuts.ts:92-97` | second agent, 2026-11-30 | holds |
+| Input: What <script> takes, Field by field / One expression; a box of the wrong kind is refused | `apps/console/src/screens/FlowEditor.tsx:2478-2486`; `apps/console/src/screens/FlowSteps.tsx:307-366`; `packages/manifest/src/flow-types.ts:68-73`; `apps/console/src/screens/CelField.tsx:353`; `apps/control-plane/src/kernel/execution/bundles.ts:160` | second agent, 2026-11-30 | holds |
+
+Only the steps that name the picker and the input changed for 0.8; the rest stands as checked in phase 31.
+
+## Second check (2026-11-30)
+
+The second agent checked the 0.8 rows against the code at `339944c6`: the picker's groups in order (**Your scripts**, **Flow**, **Logic**, **Starts**), the order inside **Your scripts** (the workspace's scripts, then drafts, then the `core/` steps), the `A` shortcut, the **Input** heading "What *script* takes", the choices **Field by field** and **One expression**, the wavy underline on a box of the wrong kind and the deploy's refusal of it (`checkFlowTypes`). All hold. The sources gained the shortcut, underline and deploy lines; the page was not changed.

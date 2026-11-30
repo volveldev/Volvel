@@ -1,24 +1,28 @@
-# Run log: console/how-to/flows/draw-and-deploy-a-flow
+# Run log: console/how-to/flows/draw-and-deploy-a-flow (0.8)
 
-- Instance: the walk instance, `http://localhost:8091`, Fernhill seeded. Code at branch `phase-31-write-the-docs`, 2026-11-23. Signed in as Maya Brooks (`maya.brooks@fernhill.example`), tenant admin, workspace Sandbox, headless Chromium through Playwright, 1440 x 900, light. Flows were named `flows-…`. Scripts are in `/home/gplascencia/.local/share/volvel-walk/flows31/`.
+- Instance `http://localhost:8271`, a throwaway instance on its own database, seeded by `examples/fernhill/setup/setup.mjs` from the branch `docs/flows-0-8` (main at `339944c6` plus this issue's changes), 2026-11-30. Playwright, Chromium.
+- Maya Brooks, Fernhill Sandbox, 1440 x 900 light, new flows `howto/draw` and `howto/draw2`.
+- This log replaces the phase 31 log.
 
-## Steps as followed
-1. **New flow** (button, `.../flows/new`): editor opened, header "New flow", **Draft**, "Not saved".
-2. **Path** `flows-orders/handle`; **Started by hand**: canvas shows one step, `start`.
-3. **Add step**, **Find a step** `Set values`, Enter: a step `set` was added. Inspector: **Name**, **Values** (**Name**, **Expression**), **Add a value**, **Where it goes next** with **On failure, go to**.
-4. With nothing chosen first, the step was not connected and the header said "1 to fix" with "Nothing leads to set.". Choosing `start` first connected it.
-5. **Save draft**: "Draft saved just now"; **Deploy** appeared. **Deploy**, **This change only**: the flow was in the list at **v1** with 2 steps, and the editor's pill said **Live**.
+## Seen
 
-## What the page got wrong, corrected
-- It had no **Add step** button and said Enter in the search box on its own; the palette opens from **Add step**.
-- It did not say to choose the start first.
-- The button is **Add a value**, not **Add**.
-- The state after a deploy is **Live**.
-Not reached: the "cannot be deployed alone" refusal, and the full toast text (only "Deployed" was read).
+1. **New flow**: **Top to bottom** is pressed.
+2. Path `howto/draw2`, **Started by hand**.
+3. `start` chosen, :kbd[A]: "Goes after start."; `Set values`, :kbd[Enter]: a `set` step connected after `start`, chosen; its value `value` is `trigger` ("Gives an object.").
+4. Its **Worked out from** changed to `1.0 + 'a'`: "1.0 is a number; text cannot be added to it" under it; header "1 problem to fix".
+5. A `+` "Add a step between start and set" is on the connection.
+6. **Left to right**, **Tidy up**: the steps laid out left to right.
+7. **Save draft**, then **Deploy**, **This change only**: the toast "Not deployed: 1 error." with **Go to the first**. **Problems** lists `set: 1.0 is a number; text cannot be added to it` and the server's `set, value "value": is not a valid expression: no such overload: double + string`.
 
-## Second check, 2026-11-23 (second agent)
+## What the page got wrong, and was corrected
 
-On the walk instance, Maya Brooks, in a workspace of my own: Fernhill tenant, dev workspace `flows-check` (created with triggers running, so the shared Sandbox's paused triggers were not touched). Flows `flows-approve/mail`, `flows-hook/signed`, `flows-form/intake`, `flows-sched/tick`. Scripts in `/home/gplascencia/.local/share/volvel-walk/flows31/` (`h2.mjs` to `h15.mjs`, `w1.mjs`, `w2.mjs`).
+- The toast says "1 error." rather than "1 type error." when the server also refuses the expression as one that does not compile; the page names both forms.
+- The phase 31 page's **Find a step**, red dot for connecting, and "N to fix" are rewritten to the picker, the points and "N problems to fix".
 
-Corrected: the header's state pill reads **Deployed** after a deploy (the earlier "Live" was the connection indicator beside it). Seen at 1440 px, and at 390 px in light and dark (no sideways scroll, **Add step** and the header controls wrap). A reload of the editor showed the deployed flow with **Deployed**.
-Not run: the "cannot be deployed alone" refusal.
+## Findings for the owner (in the pull request)
+
+- For `1.0 + 'a'` the problems list shows two lines for one mistake: the checker's sentence and the server's compile error ("no such overload: double + string").
+
+## Not run
+
+A deploy that succeeds (unchanged from phase 31), 768 and 390 px.

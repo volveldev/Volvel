@@ -1,6 +1,6 @@
 ---
 title: Draw and deploy a flow
-description: Make a flow in a dev workspace, add and connect its steps, fix what the editor lists, save it as a draft and deploy it.
+description: "Make a flow in a dev workspace, add steps with the picker, connect them, choose its direction, fix what the editor marks, save it as a draft and deploy it."
 subjects: [flows, deploy]
 ---
 
@@ -16,13 +16,13 @@ By the end you will have a flow that runs on a deployed version.
 ## Draw it
 
 :::steps
-1. Open **Build**, then **Flows**, then **New flow**. The editor opens on a new flow.
+1. Open **Build**, then **Flows**, then **New flow**. The editor opens on a new flow, drawn **Top to bottom**.
 2. In **Path**, type a path such as `orders/handle`. A path already in use is refused.
-3. Under **Start from**, press **Started by hand**, or **Decide, then answer** to begin with a Branch. The canvas shows the starter. After your first change the starters are disabled.
-4. Click the start step on the canvas to choose it. Press **Add step**, and in **Find a step** type part of the name, such as `Set values`, and press :kbd[Enter], or choose it in the list. The new step goes after the one you chose and is connected to it. With no step chosen, the new step is not connected, and the editor lists "Nothing leads to set." under **to fix**.
-5. Fill in the step's fields in the inspector. A **Set values** step takes a name and an expression for each value; press **Add a value** for another.
-6. Connect by dragging from a step's dot to another step. A red dot is the error path, taken when the step fails. Press **Tidy up** to lay the steps out again.
-7. Read "N to fix" in the header, such as "1 to fix". Each item in the list under the header is a link to the step and field. Fix each until the header no longer shows it.
+3. Under **Start from**, press **Started by hand**, or **Decide, then answer** to begin with a Branch. The canvas shows the starter. After your first change the other starter is disabled.
+4. Click the start step on the canvas to choose it, and press :kbd[A] or **Add step**. The picker says where the step goes ("Goes after start."). Type part of a name, such as `Set values` or a script's path, and press :kbd[Enter], or click a tile. The new step goes after the one you chose, is connected to it, and is chosen. To put a step between two others, press the `+` on the connection between them.
+5. Fill in the step's fields in the inspector. In an expression field, type and choose from what completion offers: a step before this one is read by its name, as in `quote.amount`. Under **Then**, **Where each goes** and **If it fails**, choose where it goes next, or drag between the points on the canvas.
+6. To draw the flow the other way, press **Left to right**, then **Tidy up** to lay the steps out again. The direction changes how the flow is drawn, not how it runs.
+7. Read "N problems to fix" in the header, such as "1 problem to fix". Press it to go to the step and the field, or read **Problems** under **This flow**. A red wavy underline is a mistake a deploy refuses; see [Fix a flow the editor marks](fix-a-flow-the-editor-marks). Fix each until the header no longer shows it.
 8. Press **Save draft**. The header says "Draft saved" and how long ago. After the first save the editor saves by itself 1.5 seconds after a change.
 :::
 
@@ -40,7 +40,8 @@ The header's state pill says **Deployed**. The flow is on the **Flows** list wit
 
 ## If it does not work
 
-- **"N to fix" will not clear.** The item says what the step lacks. A new **Run a script**, **Run a flow** or **On an event** step is listed until you choose what it runs or hears. A draft with an unfinished step saves, but a deploy refuses it.
+- **"N problems to fix" will not clear.** The item says what the step lacks. A new **Run a flow** or **On an event** step is listed until you choose what it runs or hears. A draft with an unfinished step saves, but a deploy refuses it.
+- **"Not deployed: N type errors."** or **"Not deployed: N errors."** An expression of the flow cannot work, such as `quote.price` when `quote` has no `price`. Nothing is deployed. Press **Go to the first**: each error is under **Problems**, at its step and field, with what is wrong. See [Fix a flow the editor marks](fix-a-flow-the-editor-marks).
 - **The deploy refuses a field.** A fault that only the server's schema knows arrives in words when you deploy. Open the step it names and fix the field.
 - **"Not saved: someone else saved this flow".** Another person saved first. Take their version, or press **Copy what I wrote** and merge by hand.
 - **A removed step.** Removing a step does not ask. Press **Undo** in the message, or :kbd[Mod+Z].

@@ -61,13 +61,13 @@ export const FLOW_STEPS: Record<FlowNode["type"], FlowStepWords> = {
   delay: {
     label: "Wait",
     description:
-      "Pauses the flow for a number of seconds (`seconds`), or until a moment (`until`, an expression that gives a timestamp; a moment already past does not wait). Up to 30 days. No worker is held while it waits.",
+      "Pauses the flow for a number of seconds (`seconds`), or until a moment (`until`, an expression that gives a timestamp, or text that is one; a moment already past does not wait). Up to 30 days. No worker is held while it waits.",
     output: "Nothing: it is null.",
   },
   approval: {
     label: "Approval",
     description:
-      "Pauses the flow until a person with permission decides, or the time given runs out. It leaves by one of three outcomes, each an edge you draw from it: `approved`, `refused` and `timed_out`. An outcome with no edge ends the flow as failed. The error path is for a real failure, such as a detail that cannot be worked out.",
+      "Pauses the flow until a person with permission decides, or the time given runs out. It leaves by one of three outcomes, each an edge you draw from it: `approved`, `refused` and `timed_out`. An `approved` with no edge ends that path; a `refused` or `timed_out` with no edge ends the flow as failed. The error path is for a real failure, such as a detail that cannot be worked out.",
     output:
       "`outcome`, which of the three it left by; `approved`, true or false; the `comment` given with the decision (text, or null when none was given); and `decided_by`, who decided, as `{ type, id, name }`, or null when nobody did because it timed out. `via` is there when the decision was made in an app.",
   },

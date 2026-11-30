@@ -274,6 +274,26 @@ describe("the inspector of a flow's steps", () => {
     );
   });
 
+  test("a value half typed keeps the fields as fields, until it is finished (FLW-approval-rows)", async () => {
+    // Typing `trigger.amount` passes through `trigger.`, which no map can hold. The panel used to
+    // turn the whole detail into an expression there, and the box being typed in went away.
+    await openAt(approvalFlow({ detail: "{'Amount': ''}" }), "gate", "Listed in");
+    const list = screen.getByRole("list", { name: "Fields the approver sees" });
+    fireEvent.click(within(list).getByRole("button", { name: /^Value/ }));
+    const box = within(list).getByRole("textbox", { name: "Value" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "trigger." } });
+    expect(screen.getByRole("list", { name: "Fields the approver sees" })).toBeTruthy();
+    expect(screen.queryByText(/its fields are not listed here/)).toBeNull();
+    const still = within(screen.getByRole("list", { name: "Fields the approver sees" }));
+    fireEvent.change(still.getByRole("textbox", { name: "Value" }), {
+      target: { value: "trigger.amount" },
+    });
+    await waitFor(async () =>
+      expect((await lastSaved()).nodes.gate?.detail).toBe("{'Amount': trigger.amount}"),
+    );
+    expect(screen.getByRole("list", { name: "Fields the approver sees" })).toBeTruthy();
+  });
+
   test("a row can be moved and removed, and each says which (FLW-approval-rows)", async () => {
     await openAt(approvalFlow({ detail: "{'a': trigger.a, 'b': trigger.b}" }), "gate", "Listed in");
     fireEvent.click(screen.getByRole("button", { name: "Move b up" }));

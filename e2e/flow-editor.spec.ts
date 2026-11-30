@@ -394,7 +394,7 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
     `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=place`,
   );
   const aside = page.getByRole("complementary", { name: "The chosen step" });
-  const field = aside.getByRole("button", { name: /^Input( |$)/ });
+  const field = aside.getByRole("button", { name: /^total( |$)/ });
 
   // Typing the name of an earlier step and a dot lists what it returns, with each type.
   await field.click();
@@ -404,8 +404,9 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
   const option = page.getByRole("option", { name: /^amount/ });
   await expect(option).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("option", { name: /^needs_approval/ })).toBeVisible();
+  // The field is `total`, so the field of the same name is offered first.
   await page.keyboard.press("Tab");
-  await expect(page.locator("[data-cel-editor] .view-lines")).toContainText("quote.amount");
+  await expect(page.locator("[data-cel-editor] .view-lines")).toContainText("quote.total");
 
   // A name the step does not return is underlined; hovering says what it does return.
   await page.keyboard.press("ControlOrMeta+a");
@@ -540,7 +541,7 @@ test("Fernhill's route case is built as a sentence, and what it writes is the ex
 
   // What it writes is the expression, and the draft keeps it.
   await large.getByRole("button", { name: "Write as an expression" }).click();
-  await expect(large).toContainText("steps.quote.output.needs_approval || quote.total > 500");
+  await expect(large).toContainText("quote.needs_approval || quote.total > 500");
   await expect
     .poll(
       async () =>
@@ -549,7 +550,7 @@ test("Fernhill's route case is built as a sentence, and what it writes is the ex
         timeout: 15_000,
       },
     )
-    .toBe("steps.quote.output.needs_approval || quote.total > 500");
+    .toBe("quote.needs_approval || quote.total > 500");
 
   // It reads back as a sentence after a reload.
   await page.reload();

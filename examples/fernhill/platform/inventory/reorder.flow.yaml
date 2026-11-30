@@ -1,5 +1,6 @@
 schemaVersion: 1
 body:
+  direction: vertical
   description: Prices and places an order for low stock. Orders over the threshold wait for a practice manager.
   nodes:
     low:
@@ -50,16 +51,18 @@ body:
     quote:
       type: script
       script: inventory/quote
-      input: "{'sku': trigger.sku, 'quantity': trigger.quantity}"
+      inputs:
+        sku: trigger.sku
+        quantity: trigger.quantity
     route:
       type: branch
       cases:
         - name: large
-          when: steps.quote.output.needs_approval
+          when: quote.needs_approval
     approve:
       type: approval
       title: Approve a stock order
-      detail: "{'clinic': trigger.clinic, 'item': trigger.item, 'quantity': trigger.quantity, 'total': steps.quote.output.amount, 'on_hand': trigger.on_hand}"
+      detail: "{'clinic': trigger.clinic, 'item': trigger.item, 'quantity': trigger.quantity, 'total': quote.amount, 'on_hand': trigger.on_hand}"
       timeoutSeconds: 259200
       approvers:
         groups:
@@ -67,11 +70,17 @@ body:
     place:
       type: script
       script: inventory/place-order
-      input: "{'line': trigger.line, 'quantity': trigger.quantity, 'total': steps.quote.output.total}"
+      inputs:
+        line: trigger.line
+        quantity: trigger.quantity
+        total: quote.total
     refused:
       type: script
       script: inventory/record-refused
-      input: "{'line': trigger.line, 'quantity': trigger.quantity, 'total': steps.quote.output.total}"
+      inputs:
+        line: trigger.line
+        quantity: trigger.quantity
+        total: quote.total
   edges:
     - from: low
       to: quote

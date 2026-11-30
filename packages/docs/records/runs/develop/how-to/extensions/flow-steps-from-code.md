@@ -21,3 +21,7 @@
 Instance http://localhost:8712 (throwaway, lane a7's build, commit `d619bfbd` plus the working tree), Fernhill seeded. Terminal only.
 
 - The flow and script deployed (`walk1`); the flow was not started (the earlier run of the TypeScript form in phase 31 is the same manifest).
+
+## 0.8 (issue #160)
+
+Steps 1 and 3 changed for the add-step picker and the script's typed input. Seen on a throwaway Fernhill instance (`http://localhost:8271`), 2026-11-30: the picker lists YOUR SCRIPTS first ("17 more. Type to find one.", then `agent/clinic-day` and the others by path), then FLOW, LOGIC, STARTS; a script step's **Input** is headed "What inventory/place-order takes" with **Field by field** and **One expression**. The rest of the page was not re-run.
