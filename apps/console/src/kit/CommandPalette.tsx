@@ -17,6 +17,7 @@ import {
   Play,
   Plug,
   Radio,
+  RotateCw,
   Search,
   Table2,
   User,
@@ -82,6 +83,10 @@ interface Item {
   pin?: Pinnable | undefined;
   danger?: boolean | undefined;
 }
+
+/** The section of a failed search's Try again: first, with what failed said above it. */
+const FAILED_SECTION = "Search";
+const FAILED = "The search failed. What is typed may still be there; try again.";
 
 const KIND_ICON: Record<string, LucideIcon> = {
   script: FileCode2,
@@ -740,11 +745,22 @@ export function CommandPalette({
     pins,
   ]);
 
-  // Lines grouped by section, in the sections' order.
-  const ordered = useMemo(
-    () => [...items].sort((a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section)),
-    [items],
-  );
+  // Lines grouped by section, in the sections' order. A failed search offers Try again first: an
+  // option, so the arrows reach it and Enter asks again, with the focus kept in the search.
+  const ordered = useMemo(() => {
+    const sorted = [...items].sort(
+      (a, b) => SECTIONS.indexOf(a.section) - SECTIONS.indexOf(b.section),
+    );
+    if (!failure) return sorted;
+    const retry: Item = {
+      key: "search-again",
+      label: "Try again",
+      icon: RotateCw,
+      section: FAILED_SECTION,
+      open: () => setAgain((count) => count + 1),
+    };
+    return [retry, ...sorted];
+  }, [items, failure]);
 
   useEffect(() => {
     list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: "nearest" });
@@ -805,6 +821,10 @@ export function CommandPalette({
               className="min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
             />
           </label>
+          {/* A listbox holds options only: a failed search is said here, and shown in the list. */}
+          <p role="alert" className="sr-only">
+            {failure ? FAILED : ""}
+          </p>
           <div
             id="command-results"
             ref={list}
@@ -813,28 +833,9 @@ export function CommandPalette({
             aria-busy={searching || undefined}
             className="max-h-[calc(100dvh-10rem)] overflow-y-auto md:max-h-[55vh]"
           >
-            {failure ? (
-              <div
-                role="alert"
-                className="m-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control bg-danger-soft px-3 py-2 text-body-sm text-danger"
-              >
-                <span>The search failed. What is typed may still be there; try again.</span>
-                {failure instanceof ApiError && failure.requestId ? (
-                  <span className="font-mono text-code-sm">Request ID {failure.requestId}</span>
-                ) : null}
-                <button
-                  type="button"
-                  className="ml-auto font-medium underline"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setAgain((count) => count + 1)}
-                >
-                  Try again
-                </button>
-              </div>
-            ) : null}
             {slow && ordered.length === 0 ? (
               <p className="m-0 px-3 py-6 text-center text-ink-muted">Searching…</p>
-            ) : ordered.length === 0 && !failure ? (
+            ) : ordered.length === 0 ? (
               <p className="m-0 px-3 py-6 text-center text-ink-muted">
                 {text ? `Nothing matches “${text}”.` : "Type to find something."}
               </p>
@@ -851,6 +852,16 @@ export function CommandPalette({
                     >
                       {section}
                     </div>
+                    {section === FAILED_SECTION && failure ? (
+                      <p className="m-0 mx-2 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control bg-danger-soft px-3 py-2 text-body-sm text-danger">
+                        <span>{FAILED}</span>
+                        {failure instanceof ApiError && failure.requestId ? (
+                          <span className="font-mono text-code-sm">
+                            Request ID {failure.requestId}
+                          </span>
+                        ) : null}
+                      </p>
+                    ) : null}
                     {members.map(([item, index]) => {
                       const Icon = item.icon;
                       return (
