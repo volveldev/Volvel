@@ -21,10 +21,10 @@ afterEach(() => {
 });
 
 /** Binds every shortcut the console binds itself, and counts what each was pressed for. */
-function Bound({ seen }: { seen: string[] }) {
+function Bound({ seen, without }: { seen: string[]; without?: ShortcutId }) {
   for (const id of Object.keys(SHORTCUTS) as ShortcutId[]) {
     // biome-ignore lint/correctness/useHookAtTopLevel: the list is fixed, so the order is too
-    useShortcut(id, () => seen.push(id), { enabled: !SHORTCUTS[id].handledBy });
+    useShortcut(id, () => seen.push(id), { enabled: !SHORTCUTS[id].handledBy && id !== without });
   }
   return <input aria-label="A field" />;
 }
@@ -58,14 +58,20 @@ const PRESSES: [ShortcutId, () => void][] = [
   ["add.widget", () => press("a")],
   ["close", () => press("Escape")],
   ["flow.duplicate", () => press("d", { ctrlKey: true })],
+  ["flow.add", () => press("a")],
 ];
 
 test("every shortcut the console binds itself is pressed here, and reaches its handler", () => {
   const bound = (Object.keys(SHORTCUTS) as ShortcutId[]).filter((id) => !SHORTCUTS[id].handledBy);
   expect(PRESSES.map(([id]) => id).sort()).toEqual(bound.sort());
   const seen: string[] = [];
-  render(<Bound seen={seen} />);
+  // A on the page builder and A in the flow editor are one key on two screens: never bound together.
+  render(<Bound seen={seen} without="flow.add" />);
   for (const [id, doIt] of PRESSES) {
+    if (id === "flow.add") {
+      cleanup();
+      render(<Bound seen={seen} without="add.widget" />);
+    }
     seen.length = 0;
     doIt();
     // ⌘↵ is both the editor's Run and the palette's; the palette's is its own component's.

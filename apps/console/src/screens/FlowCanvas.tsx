@@ -35,6 +35,8 @@ import {
   nodeTypes,
   subtitleOf,
 } from "./FlowCanvasParts.tsx";
+import type { FlowRunDetail } from "./Flows.tsx";
+import { type Route, readRun } from "./flow/runState.ts";
 import "@xyflow/react/dist/style.css";
 
 /**
@@ -87,23 +89,33 @@ const handleOf = (edge: GraphEdge) =>
 export function drawnConnections(
   edges: GraphEdge[],
   runs: ReadonlyMap<string, { state: RunState }> | undefined,
+  /** The run as read against the graph: where it goes, its rule decides which were taken. */
+  routes?: ReadonlyMap<string, Route>,
 ): Edge[] {
   return edges.map((edge, index) => {
     const sourceHandle = handleOf(edge);
     const label = edge.error ? "on error" : edge.output;
     const from = runs?.get(edge.from);
     const to = runs?.get(edge.to);
+    const id = `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`;
+    const route = routes?.get(id);
     const taken =
-      runs === undefined
-        ? undefined
-        : Boolean(
-            from &&
-              to &&
-              to.state !== "skipped" &&
-              (sourceHandle === "error" ? from.state === "failed" : from.state !== "failed"),
-          );
+      routes !== undefined
+        ? route === "taken"
+          ? true
+          : route === "dead"
+            ? false
+            : undefined
+        : runs === undefined
+          ? undefined
+          : Boolean(
+              from &&
+                to &&
+                to.state !== "skipped" &&
+                (sourceHandle === "error" ? from.state === "failed" : from.state !== "failed"),
+            );
     return {
-      id: `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`,
+      id,
       type: "flow",
       source: edge.from,
       target: edge.to,
@@ -175,6 +187,8 @@ export interface FlowCanvasProps {
   direction: FlowDirection;
   /** What each step did, when a run is shown. A step with none was not reached. */
   statuses?: Record<string, RunState>;
+  /** The run being shown, when there is one: its record decides which connections were taken. */
+  run?: FlowRunDetail | undefined;
   selected?: string | undefined;
   /** Chosen with a click or Enter. Absent, steps cannot be chosen. */
   onSelect?: (node: string) => void;
@@ -193,6 +207,7 @@ export function FlowCanvas({
   layout,
   direction,
   statuses,
+  run,
   selected,
   onSelect,
   onMove,
@@ -222,13 +237,20 @@ export function FlowCanvas({
         : new Map<string, { state: RunState }>(),
     [statuses],
   );
+  const reading = useMemo(
+    () => (run ? readRun(run, Object.keys(nodes), drawnConnections(edges, undefined)) : undefined),
+    [run, nodes, edges],
+  );
   const unreached = useMemo(
-    () => new Set(statuses ? Object.keys(nodes).filter((id) => !(id in statuses)) : []),
-    [nodes, statuses],
+    () =>
+      reading
+        ? reading.notReached
+        : new Set(statuses ? Object.keys(nodes).filter((id) => !(id in statuses)) : []),
+    [nodes, statuses, reading],
   );
   const drawn = useMemo(
-    () => drawnConnections(edges, statuses ? runs : undefined),
-    [edges, runs, statuses],
+    () => drawnConnections(edges, statuses ? runs : undefined, reading?.routes),
+    [edges, runs, statuses, reading],
   );
   const shown: CanvasNode[] = useMemo(
     () =>

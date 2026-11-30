@@ -76,7 +76,8 @@ export const NodeProblems = createContext<ReadonlyMap<string, string[]>>(new Map
 /** What the connections offer: the `+` that adds a step between their two ends. */
 export const EdgeActions = createContext<{
   canAdd: boolean;
-  add: (edge: string) => void;
+  /** `from` is the + that was pressed: the picker opens under it, and gives the focus back to it. */
+  add: (edge: string, from?: HTMLElement) => void;
 }>({ canAdd: false, add: () => {} });
 
 /** What each kind of step is drawn with. */
@@ -329,7 +330,8 @@ export function FlowEdge({
             }}
             aria-label={`Add a step between ${source} and ${target}`}
             title={`Add a step between ${source} and ${target}`}
-            onClick={() => actions.add(id)}
+            data-picker-opener
+            onClick={(event) => actions.add(id, event.currentTarget)}
           >
             <Plus size={14} aria-hidden />
           </button>

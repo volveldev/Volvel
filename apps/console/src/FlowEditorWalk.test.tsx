@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FlowEditor } from "./screens/FlowEditor.tsx";
 import { show } from "./testing.tsx";
@@ -479,7 +479,7 @@ describe("the flow editor, as a person uses it", () => {
     expect((await screen.findByText(/Goes between first and second/)).textContent).toContain(
       "first and second",
     );
-    fireEvent.click(await screen.findByRole("button", { name: /^Set values/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Set values/ }));
     const saved = await lastSaved();
     expect(saved.edges).toContainEqual({ from: "first", to: "set" });
     expect(saved.edges).toContainEqual({ from: "set", to: "second" });
@@ -493,7 +493,7 @@ describe("the flow editor, as a person uses it", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Add a step between route and first" }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: /^Set values/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Set values/ }));
     const saved = await lastSaved();
     expect(saved.edges).toContainEqual({ from: "route", to: "set", output: "large" });
     expect(saved.edges).toContainEqual({ from: "set", to: "first" });
@@ -527,7 +527,7 @@ describe("the flow editor, as a person uses it", () => {
       "Values",
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Branch/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Branch/ }));
     const saved = await lastSaved();
     expect(saved.edges).toContainEqual({ from: "branch", to: "second", output: "yes" });
     expect(saved.edges).toContainEqual({ from: "first", to: "branch" });
@@ -547,7 +547,7 @@ describe("the flow editor, as a person uses it", () => {
       "Values",
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^Branch/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Branch/ }));
     expect(await screen.findByRole("button", { name: "Copy what I wrote" })).toBeTruthy();
     const status = screen
       .getAllByRole("status")
@@ -571,6 +571,99 @@ describe("the flow editor, as a person uses it", () => {
     const saved = await lastSaved();
     expect(Object.values(saved.nodes).some((node) => node.type === "branch")).toBe(true);
     expect(screen.queryByLabelText("Find a step")).toBeNull();
+  });
+
+  test("A opens the picker for the chosen step, naming where the step goes; typing, Down and Enter add it; Escape gives the focus back", async () => {
+    scripts = [
+      {
+        path: "inventory/check-stock",
+        description: "Reads stock levels",
+        timeoutSeconds: 60,
+        inputSchema: { type: "object" },
+        node: null,
+      },
+    ];
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          first: { type: "set", values: { a: "1" } },
+          second: { type: "join" },
+        },
+        edges: [
+          { from: "start", to: "first" },
+          { from: "first", to: "second" },
+        ],
+      },
+      "first",
+      "Values",
+    );
+    fireEvent.keyDown(document.body, { key: "a" });
+    const find = await screen.findByRole("combobox", { name: "Find a step" });
+    await waitFor(() => expect(document.activeElement).toBe(find));
+    expect(screen.getByText("Goes between first and second; it gets first's output.")).toBeTruthy();
+    expect(
+      within(screen.getByRole("complementary", { name: "Steps to add" }))
+        .getAllByRole("group")
+        .map((one) => one.getAttribute("aria-label")),
+    ).toEqual(["Your scripts", "Flow", "Logic"]);
+    // Escape closes it and the focus is on Add step again.
+    fireEvent.keyDown(find, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Find a step" })).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Add step/ })),
+    );
+    // By keyboard alone: A, type, Down to the script, Enter.
+    fireEvent.keyDown(document.body, { key: "a" });
+    const again = await screen.findByRole("combobox", { name: "Find a step" });
+    fireEvent.change(again, { target: { value: "check" } });
+    fireEvent.keyDown(again, { key: "ArrowDown" });
+    fireEvent.keyDown(again, { key: "Enter" });
+    const saved = await lastSaved();
+    expect(saved.nodes["check-stock".replace("-", "_")]).toMatchObject({
+      type: "script",
+      script: "inventory/check-stock",
+    });
+    expect(saved.edges).toContainEqual({ from: "first", to: "check_stock" });
+    expect(saved.edges).toContainEqual({ from: "check_stock", to: "second" });
+  });
+
+  test("a step put on a connection from the picker is one change: one Undo takes both connections back", async () => {
+    measuredCanvas();
+    await openAt(
+      {
+        direction: "vertical",
+        nodes: {
+          start: manual,
+          first: { type: "set", values: { a: "1" } },
+          second: { type: "join" },
+        },
+        edges: [
+          { from: "start", to: "first" },
+          { from: "first", to: "second" },
+        ],
+      },
+      "start",
+      /Press Enter to rename/,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add a step between first and second" }));
+    fireEvent.click(await screen.findByRole("option", { name: /^Approval/ }));
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(3),
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: /^Undo/ })[0] as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(2),
+    );
+  });
+
+  test("the picker offers no starts when it goes after a step", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
+    fireEvent.click(screen.getByRole("button", { name: /^Add step/ }));
+    expect(screen.queryByRole("group", { name: "Starts" })).toBeNull();
   });
 
   test("renaming a Branch case past another's name keeps each connection with its case (FLW-08)", async () => {
@@ -644,7 +737,7 @@ describe("the flow editor, as a person uses it", () => {
       "Press Enter to rename. Expressions that read this step are changed to the new name.",
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /^For each/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /^For each/ }));
     const saved = await lastSaved();
     expect(saved.nodes.each).toBeDefined();
     expect("script" in (saved.nodes.each as object)).toBe(false);
@@ -817,7 +910,7 @@ describe("the flow editor, as a person uses it", () => {
     await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     const iconOf = async (label: string) => {
-      const row = (await screen.findByText(label)).closest("span") as HTMLElement;
+      const row = (await screen.findByText(label)).closest("[role=option]") as HTMLElement;
       return row.querySelector("svg")?.getAttribute("class") ?? "";
     };
     expect(await iconOf("Ship it")).toContain("lucide-truck");
