@@ -158,3 +158,14 @@ test("the connections taken in a run are drawn strong and the others recede, wit
   expect(by("report")?.label).toBe("on error");
   expect(drawnConnections(edges, undefined)[0]?.style?.opacity).toBeUndefined();
 });
+
+test("with the run's own record, a connection is taken by the case the step chose, not guessed from its ends", () => {
+  const routes = new Map([
+    ["e0-start-check--", "taken" as const],
+    ["e1-check-route--", "dead" as const],
+  ]);
+  const drawn = drawnConnections(edges, undefined, routes);
+  expect(drawn[0]?.style?.stroke).toBe("var(--vx-action)");
+  expect(drawn[1]?.style?.strokeDasharray).toBe("5 4");
+  expect((drawn[1] as { ariaLabel?: string }).ariaLabel).toContain("not taken");
+});

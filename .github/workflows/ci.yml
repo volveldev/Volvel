@@ -6,9 +6,13 @@ name: CI
 # migrations and licenses, the image, and only the unit tests that the change reaches (Vitest
 # follows imports from what changed), on the newest Postgres.
 #
-# The full suite runs on every push to main, every night, on the release pull request, on a pull
-# request that changes what everything rests on (dependencies, migrations, CI, build settings),
-# and on any pull request labeled `full-ci` (add the label, then re-run). It is every unit test,
+# The full suite runs on every push to main, every night, on a pull request that changes what
+# everything rests on (dependencies, migrations, CI, build settings), and on any pull request
+# labeled `full-ci` (add the label, then re-run).
+#
+# The release pull request is updated by every push to main, whose own run is the full suite of
+# the same code: on each update it runs only lint, types, the build and the checks. Before it is
+# merged it is labeled `full-ci` and re-run, so what ships is tested in full. It is every unit test,
 # in four shards, on the oldest supported Postgres and the newest, and every browser test.
 #
 # A change to docs, changesets or issue templates alone runs nothing but the summary.
@@ -68,7 +72,8 @@ jobs:
             if [[ ",${labels}," == *",full-ci,"* ]]; then
               reason="the full-ci label"
             elif [ "${HEAD_REF}" = "changeset-release/main" ]; then
-              reason="the release pull request: what ships is tested in full"
+              mode=release
+              reason="the release pull request: main's run tests this code in full; label it full-ci before merging"
             elif echo "${files}" | grep -q -E '^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.cjs|\.nvmrc|vitest\.config\.ts|tsconfig[^/]*\.json|biome\.json|\.github/workflows/ci\.yml|packages/db/migrations/|packages/[^/]+/package\.json|apps/[^/]+/package\.json)'; then
               reason="it changes what everything rests on"
             elif ! echo "${files}" | grep -q -v -E '^(docs/|\.changeset/|\.github/ISSUE_TEMPLATE/|\.github/[^/]+\.md$|\.github/CODEOWNERS$|\.github/dependabot\.yml$|\.github/release\.yml$|[^/]+\.md$|LICENSE$)'; then
@@ -133,7 +138,7 @@ jobs:
   unit:
     name: Unit tests (Postgres ${{ matrix.postgres }}, ${{ matrix.shard == 'changed' && 'what the change reaches' || format('shard {0} of 4', matrix.shard) }})
     needs: scope
-    if: needs.scope.outputs.mode != 'none'
+    if: needs.scope.outputs.mode != 'none' && needs.scope.outputs.mode != 'release'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -177,7 +182,7 @@ jobs:
   image:
     name: Image and single-host stack
     needs: scope
-    if: needs.scope.outputs.mode != 'none'
+    if: needs.scope.outputs.mode != 'none' && needs.scope.outputs.mode != 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -304,10 +309,9 @@ jobs:
           done
           docker logs platform
           exit 1
-      - name: Build the CLI that seeds Fernhill
-        # Group c is the only one that walks Fernhill: a and b are the polish specs, which
-        # make a tenant of their own.
-        if: matrix.group == 'c'
+      - name: Build the CLI
+        # Group c seeds Fernhill with it, and specs in every group deploy with it
+        # (widget-frame, widget-dev).
         run: pnpm exec tsc -b
       - name: Seed Fernhill, the example the walk-throughs use
         if: matrix.group == 'c'
