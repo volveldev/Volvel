@@ -161,6 +161,10 @@ export interface StepDrawerProps {
   bare?: readonly DrawerSection[] | undefined;
   /** Read, not changed (forbidden, or a flow drafted for removal): no pencil, no ⋯, every setting disabled. × still closes. */
   readOnly?: boolean | undefined;
+  /** A heading in the kind's words in place of the design's: "Cases, tried in order" for a branch's Runs. */
+  titles?: Partial<Record<DrawerSection, string>> | undefined;
+  /** The quiet line under THEN, in the kind's words. Left out: "Or drag from a dot on the canvas." */
+  thenHint?: string | undefined;
 }
 
 /** Whether a slot has anything to draw: a section with nothing is never drawn empty. */
@@ -181,6 +185,8 @@ export function StepDrawer(props: StepDrawerProps) {
     kindOf,
     readOnly = false,
     bare = [],
+    titles = {},
+    thenHint = "Or drag from a dot on the canvas.",
   } = props;
   const root = useRef<HTMLDivElement>(null);
   const [inputHeading, setInputHeading] = useState<HTMLElement | null>(null);
@@ -245,9 +251,9 @@ export function StepDrawer(props: StepDrawerProps) {
               aria-label={DRAWER_LABELS[section]}
               className="flex min-w-0 flex-col gap-2"
             >
-              {DRAWER_TITLES[section] ? (
+              {(titles[section] ?? DRAWER_TITLES[section]) ? (
                 <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                  <h3 className={HEADING}>{DRAWER_TITLES[section]}</h3>
+                  <h3 className={HEADING}>{titles[section] ?? DRAWER_TITLES[section]}</h3>
                   {section === "input" ? (
                     <span ref={setInputHeading} data-input-mode="" className="contents" />
                   ) : null}
@@ -270,7 +276,7 @@ export function StepDrawer(props: StepDrawerProps) {
                 <ProblemBox key={`${at}:${one.message}`} message={one.message} />
               ))}
               {section === "next" ? (
-                <p className="m-0 text-meta text-ink-muted">Or drag from a dot on the canvas.</p>
+                <p className="m-0 text-meta text-ink-muted">{thenHint}</p>
               ) : null}
             </section>
           ))}

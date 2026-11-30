@@ -236,6 +236,8 @@ describe("the flow editor, as a person uses it", () => {
       "Cases, tried in order",
     );
     measured.length = 0;
+    // A case is edited by its row.
+    fireEvent.click(screen.getByRole("button", { name: /^a\b/ }));
     rename("Name", 1, "b");
     await waitFor(() => expect(measured).toContain("route"));
   });
@@ -747,7 +749,8 @@ describe("the flow editor, as a person uses it", () => {
       "Cases, tried in order",
     );
     // The name is typed one key at a time: "ab" on the way to "abc" is another case's name.
-    const first = screen.getAllByLabelText("Name")[0] as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: /^a\b/ }));
+    const first = screen.getByLabelText("Name") as HTMLInputElement;
     fireEvent.change(first, { target: { value: "ab" } });
     fireEvent.change(first, { target: { value: "abc" } });
     const form = first.closest("form");
@@ -781,7 +784,8 @@ describe("the flow editor, as a person uses it", () => {
       "route",
       "Cases, tried in order",
     );
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove case" })[1] as HTMLElement);
+    fireEvent.click(screen.getByRole("button", { name: /^maybe\b/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove case" }));
     const saved = await lastSaved();
     expect(saved.edges.some((edge) => edge.output === "maybe")).toBe(false);
   });

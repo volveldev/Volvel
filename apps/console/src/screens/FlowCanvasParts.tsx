@@ -25,6 +25,7 @@ import {
 } from "../flowCanvas.ts";
 import { type RunState, STATE_STROKE, StatePill } from "../kit/status.tsx";
 import { outlineIcon } from "./builder/widgetIcons.ts";
+import { branchSubtitle } from "./CaseSentence.ts";
 import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
 
 /**
@@ -121,6 +122,9 @@ const SIDES = {
 /** What a step says it is: its description, or the kind when it has none yet. */
 export function subtitleOf(node: GraphNode, label?: string): string {
   let what = label ?? "";
+  // A branch says its case: it follows the case as it is edited.
+  if (!what && node.type === "branch")
+    what = branchSubtitle((node.cases as { when: string }[] | undefined) ?? []);
   if (!what) {
     try {
       what = describe(node);

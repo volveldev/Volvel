@@ -1042,10 +1042,15 @@ describe("the inspector of a flow's steps", () => {
         ],
       },
       "meet",
-      /It waits until every path that can still arrive has/,
+      /connect the paths straight to the next step/,
     );
-    const list = screen.getByRole("list", { name: "Connections into this join" });
+    const list = screen.getByRole("list", { name: "Paths it waits for" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    // Its heading is the design's, and it says what each gave under GIVES.
+    expect(screen.getByRole("heading", { name: "Waits for" })).toBeTruthy();
+    const gives = screen.getByRole("region", { name: "What it gives" });
+    expect(within(gives).getByText("what a gave")).toBeTruthy();
+    expect(within(gives).getByText("what b gave")).toBeTruthy();
     // What arrives is a join's own setting, so it takes Runs.
     expect(
       within(screen.getByRole("region", { name: "What the step is" })).getByRole("list"),

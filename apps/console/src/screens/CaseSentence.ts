@@ -1,7 +1,10 @@
 import { Environment } from "@marcbachmann/cel-js";
 import type { FlowScope, ScopeType } from "@volvel/manifest";
 import { describeType } from "../kit/celScope.ts";
-import { quoted } from "./FlowSteps.tsx";
+import type { SentencePart } from "./flow/stepSentence.ts";
+
+/** A text as the CEL literal that gives it. FlowSteps' own, here so that this file stays light. */
+const quoted = (text: string) => `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
 /**
  * A branch case read as a sentence: "quote · needs_approval is true or quote · amount is over 500".
@@ -69,8 +72,8 @@ export interface OpInfo {
 const LABELS: Record<Op, string> = {
   is: "is",
   is_not: "is not",
-  over: "is over",
-  under: "is under",
+  over: "is more than",
+  under: "is less than",
   at_least: "is at least",
   at_most: "is at most",
   between: "is between",
@@ -608,4 +611,91 @@ export function chipWords(path: string): string {
       ? rest.filter((one, at) => !(at === 1 && one === "output"))
       : names;
   return parts.join(" · ");
+}
+
+// ----- The case as the drawer reads it -----
+
+/** A value's type as the tag beside its chip says it: "yes/no", "number", "text". Nothing for one not known. */
+export function typeTag(type: ScopeType | undefined): string | undefined {
+  switch (type?.kind) {
+    case "bool":
+      return "yes/no";
+    case "double":
+      return "number";
+    case "string":
+      return type.enum ? "choice" : "text";
+    case "list":
+      return "list";
+    case "timestamp":
+      return "date and time";
+    case "object":
+      return "object";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The one line under a condition that says why these operators are the ones offered: by the type
+ * of the value. It is help, so it shows only while the condition has the focus.
+ */
+export function operatorHelp(type: ScopeType | undefined): string {
+  switch (type?.kind) {
+    case "bool":
+      return "A yes/no value only offers true or false. A number would offer is more than, is between, and so on.";
+    case "double":
+      return "A number offers is more than, is between, and so on. Text would offer is, contains, starts with.";
+    case "string":
+      return "Text offers is, contains, starts with, and so on. A number would offer is more than, is between.";
+    case "list":
+      return "A list offers is empty, has items and contains. A number would offer is more than, is between.";
+    case "timestamp":
+      return "A date and time offers is before and is after.";
+    default:
+      return "What is offered follows the value's type: true or false for a yes/no value, is more than for a number, contains for text.";
+  }
+}
+
+/** "1st", "2nd", "3rd", "4th"… "11th", "12th", "21st". */
+export function ordinal(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th"}`;
+}
+
+/**
+ * What a case's `when` says, as parts of a sentence: "quote · needs_approval is true". Without
+ * "when", for the caller to put where it reads. A case no sentence can say is its expression and
+ * "holds"; an empty one, or one with no finished condition, is nothing.
+ */
+export function caseParts(when: string, scope?: FlowScope): SentencePart[] {
+  const read = readCase(when, scope);
+  if (!read) return [{ expr: when.trim() }, { text: " holds" }];
+  const done = read.conditions.filter((one) => pathNames(one.path));
+  const parts: SentencePart[] = [];
+  done.forEach((one, at) => {
+    if (at > 0) parts.push({ text: read.join === "or" ? " or " : " and " });
+    parts.push({ expr: one.path }, { text: ` ${LABELS[one.op]}` });
+    if (valueKind(one.op, typeOf(one.path, scope)) === "none" || one.value.trim() === "") return;
+    parts.push({ text: " " }, { expr: one.value });
+    if (one.op === "between") parts.push({ text: " and " }, { expr: one.to || "…" });
+  });
+  return parts;
+}
+
+/**
+ * The words a branch's card says under its name: the condition, when there is one case of one
+ * condition ("needs_approval is true"); else how many cases it tries. It follows the cases as
+ * they are edited.
+ */
+export function branchSubtitle(cases: readonly { when: string }[]): string {
+  if (cases.length === 0) return "No cases yet";
+  const read = cases.length === 1 ? readCase(cases[0]?.when ?? "") : null;
+  const one = read && read.conditions.length === 1 ? read.conditions[0] : undefined;
+  if (one && pathNames(one.path)) {
+    const last = pathNames(one.path)?.at(-1) ?? one.path;
+    const value = one.value.trim() === "" ? "" : ` ${textOf(one.value) ?? one.value}`;
+    return `When ${last} ${LABELS[one.op]}${value}`;
+  }
+  return cases.length === 1 ? "1 case" : `${cases.length} cases`;
 }
