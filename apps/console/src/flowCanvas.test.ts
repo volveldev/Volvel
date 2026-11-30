@@ -150,4 +150,14 @@ describe("the step a flow reads from", () => {
   test("is one that nothing leads to", () => {
     expect(firstOf(steps, [{ target: "b" }], "horizontal")).toBe("a");
   });
+  test("WLK-15: the step after a connection with a long word on it is placed far enough to read it", () => {
+    const two = { a: { type: "trigger" }, b: { type: "join" }, c: { type: "join" } } as never;
+    const plain = autoLayout(two, [{ from: "a", to: "b" }]);
+    const worded = autoLayout(two, [
+      { from: "a", to: "b", output: "otherwise" },
+      { from: "a", to: "c", output: "large" },
+    ]);
+    const gap = (p: ReturnType<typeof autoLayout>) => (p.b?.x as number) - (p.a?.x as number);
+    expect(gap(worded)).toBeGreaterThan(gap(plain) + 40);
+  });
 });

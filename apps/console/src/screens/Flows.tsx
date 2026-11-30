@@ -14,7 +14,13 @@ import { ListChecks, Play, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
-import { FlowGraph, type GraphEdge, type GraphNode, type Positions } from "../FlowGraph.tsx";
+import {
+  directionOf,
+  type FlowDirection,
+  type GraphEdge,
+  type GraphNode,
+  type Positions,
+} from "../flowCanvas.ts";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { InputDialog } from "../InputDialog.tsx";
 import { StateAnnouncer } from "../kit/Announce.tsx";
@@ -39,6 +45,7 @@ import { Page, when } from "../ListScreen.tsx";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { useStreamConnected, useStreamEvents } from "../stream.ts";
 import { LogWindowNote, useLiveRun, wholeLogDownload } from "./Execution.tsx";
+import { FlowCanvas } from "./FlowCanvas.tsx";
 import { TriggersOf } from "./ObjectPages.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
 import { detailSummary } from "./Operate.tsx";
@@ -362,6 +369,7 @@ export interface FlowDetail {
   path: string;
   version: number;
   description: string;
+  direction?: FlowDirection;
   nodes: Record<string, GraphNode>;
   edges: GraphEdge[];
   layout: Positions;
@@ -516,11 +524,12 @@ export function FlowView({
           navigate(`${link}/runs/${started.id}`);
         }}
       />
-      <FlowGraph
+      <FlowCanvas
         key={may("flow:write") ? "arrange" : "fixed"}
         nodes={data.nodes}
         edges={data.edges}
         layout={data.layout}
+        direction={directionOf(data.direction)}
         {...(may("flow:write") ? { onMove: arrange } : {})}
       />
       <p className="m-0 text-body-sm text-ink-muted" aria-live="polite">
@@ -531,7 +540,7 @@ export function FlowView({
             : saved === "saved"
               ? "Arrangement saved. The flow itself is unchanged."
               : (saved ??
-                "Drag a step, or focus it and use the arrow keys, to arrange the graph. Arranging changes nothing about how the flow runs.")}
+                "Drag a step, or focus it, press Enter and use the arrow keys, to arrange the graph. Arranging changes nothing about how the flow runs.")}
       </p>
       {data.triggers.length > 0 ? (
         <section>
@@ -977,15 +986,18 @@ export function FlowRunView({
                           {drawn.data.bundleVersion}.
                         </p>
                       ) : null}
-                      <FlowGraph
+                      <FlowCanvas
                         nodes={(drawn.data ?? flow.data)?.nodes ?? {}}
                         edges={(drawn.data ?? flow.data)?.edges ?? []}
                         layout={(drawn.data ?? flow.data)?.layout ?? {}}
+                        direction={directionOf((drawn.data ?? flow.data)?.direction)}
                         statuses={statuses}
                         selected={selected}
                         onSelect={setSelected}
                       />
                     </div>
+                  ) : drawn.error && flow.error ? (
+                    <ErrorState error={drawn.error} what="the graph" onRetry={drawn.reload} />
                   ) : (
                     <Loading />
                   ),
@@ -1116,7 +1128,7 @@ export function FlowRunView({
 }
 
 /** The flow as a run ran it. */
-interface RunDefinition extends Pick<FlowDetail, "nodes" | "edges" | "layout"> {
+interface RunDefinition extends Pick<FlowDetail, "nodes" | "edges" | "layout" | "direction"> {
   bundleVersion: number;
   changed: boolean;
 }
