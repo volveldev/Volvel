@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
@@ -15,11 +15,43 @@ const here = dirname(fileURLToPath(import.meta.url));
  * by how long their tests take, not by their names: Playwright's own `--shard` splits files in
  * order by count, which put every slow spec on one runner. Group c is whatever a and b do not
  * name, so a new spec is never left out. Without E2E_GROUP, everything runs.
+ *
+ * Only c seeds Fernhill, so its specs, and the copies they run on, stay in c and set its floor.
+ * Specs that make a tenant of their own can go anywhere: b takes the heaviest of them, so that c
+ * is not left with half the suite (measured on main: c took 15 to 20 minutes while b took 4).
+ * A spec that walks Fernhill for any of its tests stays in c, and the check below refuses one
+ * listed in a or b.
  */
 const GROUPS: Record<string, string[]> = {
   a: ["polish-measures.spec.ts", "redesign.spec.ts"],
-  b: ["polish-layout.spec.ts", "polish-behaviour.spec.ts"],
+  b: [
+    "polish-layout.spec.ts",
+    "polish-behaviour.spec.ts",
+    "documentation.spec.ts",
+    "script-editor.spec.ts",
+    "keyboard.spec.ts",
+    "loop.spec.ts",
+    "data-grid.spec.ts",
+    "data-insight.spec.ts",
+    "widget-frame.spec.ts",
+    "dashboards.spec.ts",
+    "drawer.spec.ts",
+  ],
 };
+// A renamed or removed spec would silently drop out of its group: say so instead.
+for (const file of Object.values(GROUPS).flat()) {
+  if (!existsSync(`${here}/${file}`)) {
+    throw new Error(
+      `e2e/playwright.config.ts names ${file} in a CI group, and there is no such spec.`,
+    );
+  }
+  // Only c seeds Fernhill: elsewhere a Fernhill test would skip itself, and nothing would say so.
+  if (readFileSync(`${here}/${file}`, "utf8").includes("fernhillTenant")) {
+    throw new Error(
+      `${file} walks Fernhill, which only CI's group c seeds: leave it out of a and b.`,
+    );
+  }
+}
 const group = process.env.E2E_GROUP;
 const inGroup = (file: string) =>
   group === "a" || group === "b"
