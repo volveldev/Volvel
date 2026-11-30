@@ -83,6 +83,7 @@ import { SplitPane } from "../kit/SplitPane.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
+import { CaseRunNote, CaseSentenceEditor } from "./CaseSentenceEditor.tsx";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
 import {
   APPROVAL_FAILS_NOTE,
@@ -802,7 +803,7 @@ export function problemsAt(
       problems.push({
         message: `${id} has a case with no condition.`,
         node: id,
-        field: "cases",
+        field: `when-${((node.cases as { when?: unknown }[]) ?? []).findIndex((one) => empty(one.when))}`,
       });
     if (
       node.type === "set" &&
@@ -2719,6 +2720,7 @@ export function FlowEditor({
                             {node.type === "branch" ? (
                               <CasesEditor
                                 cases={(node.cases as { name: string; when: string }[]) ?? []}
+                                took={reading?.steps.get(chosen.id)?.outputName ?? null}
                                 onChange={(cases, renamed) => {
                                   update(chosen.id, { cases });
                                   // A renamed case's connection leaves it under its new name, and a
@@ -3281,8 +3283,11 @@ function CaseName({
 export function CasesEditor({
   cases,
   onChange,
+  took = null,
 }: {
   cases: { name: string; when: string }[];
+  /** The case the test run left this step by (`otherwise` included), or null when it has not run. */
+  took?: string | null;
   /** With `renamed` when a case's name changed, so its connection follows it. */
   onChange: (
     cases: { name: string; when: string }[],
@@ -3312,16 +3317,15 @@ export function CasesEditor({
               )
             }
           />
-          <CelField
-            name={`when-${index}`}
-            field={`cases/${index}/when`}
-            label="When"
-            expect="bool"
-            value={one.when}
+          <CaseSentenceEditor
+            index={index}
+            name={one.name}
+            when={one.when}
             onChange={(when) =>
               onChange(cases.map((each, at) => (at === index ? { ...each, when } : each)))
             }
           />
+          <CaseRunNote when={one.when} name={one.name} took={took === null ? undefined : took} />
           <div className="flex flex-wrap gap-1">
             <MoveButtons
               label={one.name || "this case"}
@@ -3350,13 +3354,24 @@ export function CasesEditor({
       <div>
         <Button
           size="small"
-          onClick={() => onChange([...cases, { name: freeName("case", cases), when: "true" }])}
+          onClick={() => onChange([...cases, { name: freeName("case", cases), when: "" }])}
         >
           Add a case
         </Button>
       </div>
+      <div className="flex min-w-0 flex-col gap-1 rounded-control border border-dashed border-line p-2">
+        <span className="text-body-sm font-medium">Case: {OTHERWISE}</span>
+        <p className="m-0 text-meta text-ink-muted">
+          {cases.length === 0
+            ? "There are no cases yet, so every run leaves by otherwise."
+            : "When no case holds."}
+        </p>
+        {took === OTHERWISE ? (
+          <p className="m-0 text-meta font-medium text-ink">Went this way in the test run.</p>
+        ) : null}
+      </div>
       <p className="m-0 text-meta text-ink-muted">
-        When no case holds, the flow leaves by “otherwise”. Removing a case removes its connection.
+        Removing a case removes its connection. Where each one goes is under “Where each goes”.
       </p>
     </fieldset>
   );
