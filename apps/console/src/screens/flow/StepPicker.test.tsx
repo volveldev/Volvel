@@ -16,7 +16,24 @@ const SCRIPTS = [
   },
   { path: "inventory/notify-manager", label: "Notify the manager", description: "Messages them" },
   { path: "orders/draft-one", label: "orders/draft-one", draft: true },
-  { path: "core/send-email", label: "Send email", description: "Sends a message" },
+];
+
+const BUILT_IN = [
+  { path: "core/http-request", label: "HTTP request", description: "Calls a URL", icon: "globe" },
+  { path: "core/send-email", label: "Send email", description: "Sends a message", icon: "mail" },
+  { path: "core/table-read", label: "Read rows", description: "Reads a table", icon: "table-2" },
+  {
+    path: "core/table-write",
+    label: "Write a row",
+    description: "Writes a table",
+    icon: "table-2",
+  },
+  {
+    path: "core/publish-event",
+    label: "Publish an event",
+    description: "Tells others",
+    icon: "radio",
+  },
 ];
 
 function setup(
@@ -35,6 +52,9 @@ function setup(
         scripts={SCRIPTS}
         scriptsState="ready"
         onRetry={vi.fn()}
+        builtIn={BUILT_IN}
+        builtInState="ready"
+        onRetryBuiltIn={vi.fn()}
         stepName={(path) => path.split("/").at(-1) ?? path}
         hasManualStart={false}
         mayWriteScripts
@@ -60,28 +80,78 @@ test("it says where the step goes, naming real steps", () => {
   expect(placeLine({})).toBe("Goes anywhere; it has no input.");
 });
 
-test("the groups are Your scripts, Flow, Logic and Starts, in that order, and the search has focus", async () => {
+test("the groups are Your scripts, Built in, Flow, Logic and Starts, in that order, and the search has focus", async () => {
   setup({ place: {} });
   const field = screen.getByRole("combobox", { name: "Find a step" });
   await waitFor(() => expect(document.activeElement).toBe(field));
   const groups = screen.getAllByRole("group").map((one) => one.getAttribute("aria-label"));
-  expect(groups).toEqual(["Your scripts", "Flow", "Logic", "Starts"]);
+  expect(groups).toEqual(["Your scripts", "Built in", "Flow", "Logic", "Starts"]);
   expect(screen.getByText("Goes anywhere; it has no input.")).toBeTruthy();
 });
 
-test("a script that is only a draft says so, and the platform's scripts come after the workspace's", () => {
-  setup();
-  expect(screen.getByText("A draft, not yet deployed.")).toBeTruthy();
-  const scripts = within(screen.getByRole("group", { name: "Your scripts" }))
+const inGroup = (name: string) =>
+  within(screen.getByRole("group", { name }))
     .getAllByRole("option")
     .map((one) => one.querySelector("span span")?.textContent);
-  expect(scripts).toEqual([
+
+test("a script that is only a draft says so, and the built-in steps are a group of their own", () => {
+  setup();
+  expect(screen.getByText("A draft, not yet deployed.")).toBeTruthy();
+  expect(inGroup("Your scripts")).toEqual([
     "inventory/check-stock",
     "Notify the manager",
     "orders/draft-one",
-    "Send email",
     "New script…",
   ]);
+  expect(inGroup("Built in")).toEqual([
+    "HTTP request",
+    "Send email",
+    "Read rows",
+    "Write a row",
+    "Publish an event",
+  ]);
+});
+
+test("six or more of the workspace's scripts do not hide the built-in steps, and N more counts only scripts", () => {
+  const many = Array.from({ length: 9 }, (_, at) => ({
+    path: `inventory/script-${at}`,
+    label: `inventory/script-${at}`,
+  }));
+  setup({ scripts: many });
+  expect(inGroup("Your scripts")).toHaveLength(7);
+  expect(screen.getByText("3 more. Type to find one.")).toBeTruthy();
+  expect(inGroup("Built in")).toHaveLength(5);
+});
+
+test("typing mail leaves only Send email under Built in, and Enter adds it as a script step", () => {
+  const { onPick } = setup();
+  const field = screen.getByRole("combobox", { name: "Find a step" });
+  fireEvent.change(field, { target: { value: "mail" } });
+  expect(inGroup("Built in")).toEqual(["Send email"]);
+  expect(names()).toEqual(["Send email"]);
+  fireEvent.keyDown(field, { key: "Enter" });
+  const step = (onPick as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as PickedStep;
+  expect(step.base).toBe("send-email");
+  expect(step.make()).toEqual({ type: "script", script: "core/send-email", inputs: {} });
+  // By its path too.
+  fireEvent.change(field, { target: { value: "core/table" } });
+  expect(names()).toEqual(["Read rows", "Write a row"]);
+});
+
+test("built-in steps that could not be listed say so in their group, with Try again, and the rest is offered", () => {
+  const retry = vi.fn();
+  setup({ builtIn: [], builtInState: "failed", onRetryBuiltIn: retry });
+  const group = screen.getByRole("group", { name: "Built in" });
+  expect(within(group).getByRole("alert").textContent).toContain(
+    "The built-in steps could not be listed",
+  );
+  fireEvent.click(within(group).getByRole("button", { name: "Try again" }));
+  expect(retry).toHaveBeenCalled();
+  expect(screen.getByRole("option", { name: /^inventory\/check-stock/ })).toBeTruthy();
+  expect(screen.getByRole("option", { name: /^Approval/ })).toBeTruthy();
+  cleanup();
+  setup({ builtIn: [], builtInState: "loading" });
+  expect(screen.getByText("Loading the built-in steps…")).toBeTruthy();
 });
 
 test("after a step, the starts are not offered: they have no input", () => {

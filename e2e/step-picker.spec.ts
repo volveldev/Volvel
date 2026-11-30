@@ -93,7 +93,19 @@ for (const [width, theme] of [
     await page.keyboard.press("a");
     await expect(picker.getByRole("combobox", { name: "Find a step" })).toBeFocused();
     await expect(picker).toContainText("Goes between quote and route; it gets quote's output.");
-    await expect(picker.getByRole("group")).toHaveText([/Your scripts/, /Flow/, /Logic/]);
+    await expect(picker.getByRole("group")).toHaveText([
+      /Your scripts/,
+      /Built in/,
+      /Flow/,
+      /Logic/,
+    ]);
+    await expect(picker.getByRole("group", { name: "Built in" }).getByRole("option")).toHaveText([
+      /HTTP request/,
+      /Send email/,
+      /Read rows/,
+      /Write a row/,
+      /Publish an event/,
+    ]);
     await expectNoAxeViolations(page, "the step picker");
     // Every tile is drawn from tokens: its title is the page's ink on the raised surface.
     const tile = picker.getByRole("option").first();

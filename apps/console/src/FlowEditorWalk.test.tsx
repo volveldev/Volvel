@@ -607,7 +607,7 @@ describe("the flow editor, as a person uses it", () => {
       within(screen.getByRole("complementary", { name: "Steps to add" }))
         .getAllByRole("group")
         .map((one) => one.getAttribute("aria-label")),
-    ).toEqual(["Your scripts", "Flow", "Logic"]);
+    ).toEqual(["Your scripts", "Built in", "Flow", "Logic"]);
     // Escape closes it and the focus is on Add step again.
     fireEvent.keyDown(find, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("combobox", { name: "Find a step" })).toBeNull());

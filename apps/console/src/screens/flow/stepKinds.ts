@@ -21,13 +21,16 @@ import { newForm } from "../FlowSteps.tsx";
 /** A step as the flow's manifest holds it. */
 export type StepMade = GraphNode & Record<string, unknown>;
 
-/** The groups of the add-step picker, in the order it shows them (board 6). */
-export const PICKER_GROUPS = ["Your scripts", "Flow", "Logic", "Starts"] as const;
+/**
+ * The groups of the add-step picker, in the order it shows them (board 6). "Built in" holds the
+ * steps Volvel comes with (HTTP request, Send email, the tables, events), listed in full.
+ */
+export const PICKER_GROUPS = ["Your scripts", "Built in", "Flow", "Logic", "Starts"] as const;
 export type PickerGroup = (typeof PICKER_GROUPS)[number];
 
 /** A kind of step that can be put on the canvas, apart from a script. */
 export interface StepKind {
-  group: Exclude<PickerGroup, "Your scripts">;
+  group: Exclude<PickerGroup, "Your scripts" | "Built in">;
   label: string;
   hint: string;
   /** What its name starts from; the flow makes it free. */
