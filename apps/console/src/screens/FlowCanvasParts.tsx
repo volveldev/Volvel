@@ -62,6 +62,8 @@ export const NodeLooks = createContext<ReadonlyMap<string, { label: string; icon
 export const NodeRuns = createContext<ReadonlyMap<string, { state: RunState; took?: string }>>(
   new Map(),
 );
+/** The steps a run did not reach, when a run is shown. */
+export const NodeUnreached = createContext<ReadonlySet<string>>(new Set());
 /** What is wrong with each step, in words, by node. */
 export const NodeProblems = createContext<ReadonlyMap<string, string[]>>(new Map());
 /** What the connections offer: the `+` that adds a step between their two ends. */
@@ -120,7 +122,7 @@ export function cardName(
     .join(", ");
 }
 
-export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
+export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<CanvasNode>) {
   const { id, node } = data;
   const direction = useContext(CanvasDirection);
   const vertical = direction === "vertical";
@@ -128,6 +130,7 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
   const look = useContext(NodeLooks).get(String(node.script ?? ""));
   const ran = useContext(NodeRuns).get(id);
   const problems = useContext(NodeProblems).get(id) ?? [];
+  const unreached = useContext(NodeUnreached).has(id);
   const ports = portsOf(node);
   const onward = onwardPorts(node);
   const named = hasNamedPorts(node);
@@ -148,14 +151,18 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
     <div
       className={`relative flex rounded-control border bg-raised text-ink [.dragging_&]:shadow-drag ${
         vertical ? "flex-col" : "flex-row"
-      } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""}`}
+      } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${
+        unreached && !selected ? "border-dashed opacity-60" : ""
+      }`}
       style={{
         width: size.width,
         minHeight: size.height,
         ...(ran && !selected ? { borderColor: STATE_STROKE[ran.state] } : {}),
       }}
     >
-      {node.type === "trigger" ? null : <Handle type="target" position={side.in} />}
+      {node.type === "trigger" ? null : (
+        <Handle type="target" position={side.in} isConnectable={isConnectable} />
+      )}
       <div className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2">
         <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-sunken text-ink-muted">
           <Icon size={14} aria-hidden />
@@ -184,6 +191,8 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
             <div className="mt-1 text-meta">
               <StatePill state={ran.state} detail={ran.took} />
             </div>
+          ) : unreached ? (
+            <div className="mt-1 text-meta text-ink-muted">Not reached</div>
           ) : null}
         </div>
       </div>
@@ -206,13 +215,26 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
               <span className="truncate" title={port.label}>
                 {port.label}
               </span>
-              <Handle id={port.id} type="source" position={side.out} title={port.label} />
+              <Handle
+                id={port.id}
+                type="source"
+                position={side.out}
+                title={port.label}
+                isConnectable={isConnectable}
+              />
             </div>
           ))}
         </div>
       ) : (
         onward.map((port) => (
-          <Handle key={port.id} id={port.id} type="source" position={side.out} title="next" />
+          <Handle
+            key={port.id}
+            id={port.id}
+            type="source"
+            position={side.out}
+            title="next"
+            isConnectable={isConnectable}
+          />
         ))
       )}
       {ports
@@ -225,6 +247,7 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
             position={side.error}
             style={{ background: "var(--vx-danger)" }}
             title={port.label}
+            isConnectable={isConnectable}
           />
         ))}
     </div>

@@ -13,7 +13,7 @@ import {
   useKeys,
 } from "@volvel/ui";
 import { useEffect, useState } from "react";
-import type { GraphNode } from "../FlowGraph.tsx";
+import type { GraphNode } from "../flowCanvas.ts";
 import { ExpressionField } from "./ExpressionField.tsx";
 import { DurationField, TagsField } from "./FlowStepFields.tsx";
 
