@@ -152,3 +152,8 @@ test("Open editor shows the data you can use and what it gives", async () => {
   expect(screen.getByText("Data you can use here")).toBeTruthy();
   expect(screen.getByText("With the test run's data, this gives")).toBeTruthy();
 });
+
+test("the chips accessible name is exactly the field label, optional or not", () => {
+  render(<Field start="trigger.x" />);
+  expect(screen.getByRole("button", { name: "Expression" })).toBeTruthy();
+});

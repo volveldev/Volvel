@@ -122,7 +122,6 @@ export function CelField({
   expect,
   condition,
   items,
-  required,
   disabled,
   preview = true,
 }: {
@@ -156,7 +155,6 @@ export function CelField({
   const chip = useRef<HTMLButtonElement>(null);
   const back = useRef(false);
   const labelId = useId();
-  const shown = required === false ? `${label} (optional)` : label;
   const noteId = useId();
   const answer = useAnswer(preview ? value : "", items);
   const samples = useMemo(() => withItem(shared?.samples, items), [shared?.samples, items]);
@@ -201,7 +199,7 @@ export function CelField({
     <div className="flex min-w-0 flex-col gap-1" data-field={field ?? name}>
       <div className="flex items-center justify-between gap-2">
         <span id={labelId} className="text-body-sm font-medium text-ink">
-          {shown}
+          {label}
         </span>
         <button
           type="button"
@@ -222,7 +220,7 @@ export function CelField({
         <CelEditor
           value={value}
           onChange={onChange}
-          label={shown}
+          label={label}
           name={name}
           source={source}
           expect={known ? kind : undefined}

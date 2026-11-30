@@ -277,7 +277,7 @@ export function EventStartFields({
       <CelField
         name="filter"
         field="trigger/filter"
-        label="Only when"
+        label="Only when (optional)"
         expect="bool"
         preview={false}
         value={filter ?? ""}
