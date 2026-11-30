@@ -1,4 +1,5 @@
 import {
+  APPROVAL_OUTCOME_WORDS,
   checkFlow,
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
@@ -85,6 +86,15 @@ import { useLook } from "../theme.ts";
 import { CaseRunNote, CaseSentenceEditor } from "./CaseSentenceEditor.tsx";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
 import {
+  APPROVAL_FAILS_NOTE,
+  ApprovalInput,
+  ApprovalOutcomesNote,
+  ApprovalWho,
+  describeOutcome,
+  detailProblems,
+  MAX_TITLE,
+} from "./FlowApproval.tsx";
+import {
   CanvasDirection,
   type CanvasNode,
   cardName,
@@ -110,7 +120,6 @@ import {
 import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
 
 import {
-  ApproversFields,
   DurationField,
   EventStartFields,
   GrantsFields,
@@ -166,7 +175,7 @@ export function stepNameFor(path: string): string {
 
 /** What the flow kind's schema allows in a step's text. */
 const MAX_EXPRESSION = 2000; // said as "2,000" in the problem below
-const MAX_APPROVAL_TITLE = 200;
+const MAX_APPROVAL_TITLE = MAX_TITLE;
 const MAX_CASES = 20;
 export const MAX_DESCRIPTION = 500;
 
@@ -278,7 +287,12 @@ const CANVAS_COLORS = {
 } as React.CSSProperties;
 
 /** An edge of the manifest as the canvas draws it, and back. */
-const toCanvasEdge = (edge: GraphEdge, index: number): Edge => ({
+const toCanvasEdge = (
+  edge: GraphEdge,
+  index: number,
+  /** The kind of the step the edge leaves: an approval's outcomes are said in words, not keys. */
+  kindOf?: (id: string) => string | undefined,
+): Edge => ({
   id: `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`,
   source: edge.from,
   target: edge.to,
@@ -286,7 +300,13 @@ const toCanvasEdge = (edge: GraphEdge, index: number): Edge => ({
   ...(edge.error
     ? { label: "on error", style: { strokeDasharray: "4 3" } }
     : edge.output
-      ? { label: edge.output }
+      ? {
+          label:
+            kindOf?.(edge.from) === "approval"
+              ? (APPROVAL_OUTCOME_WORDS[edge.output as keyof typeof APPROVAL_OUTCOME_WORDS] ??
+                edge.output)
+              : edge.output,
+        }
       : {}),
 });
 const toFlowEdge = (edge: Edge): GraphEdge => ({
@@ -746,6 +766,10 @@ export function problemsAt(
         }
       }
     }
+    if (node.type === "approval") {
+      for (const found of detailProblems(id, node))
+        problems.push({ ...found, node: id, field: "detail" });
+    }
     if (node.type === "approval" && empty(node.title))
       problems.push({ message: `${id} needs a title for the approval.`, node: id, field: "title" });
     if (
@@ -1118,7 +1142,7 @@ export function FlowEditor({
       setTimeout(() => {
         restoring.current = false;
       });
-      setEdges(body.edges.map(toCanvasEdge));
+      setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
       setLoaded(true);
     },
     [setNodes, setEdges, clearHistory],
@@ -1537,7 +1561,13 @@ export function FlowEditor({
     ]);
     setEdges((before) => [
       ...before,
-      ...pasted.edges.map((edge, index) => toCanvasEdge(edge, before.length + index)),
+      ...pasted.edges.map((edge, index) =>
+        toCanvasEdge(
+          edge,
+          before.length + index,
+          (id) => pasted.steps.find((step) => step.id === id)?.node.type as string | undefined,
+        ),
+      ),
     ]);
     setSelected(pasted.steps[0]?.id);
     touch();
@@ -2053,10 +2083,14 @@ export function FlowEditor({
   /** What the chosen step offers to connect: the same list the canvas draws its dots from. */
   const ports = node ? outputs(node) : [];
   /** The panel's way to say where the chosen step goes: the same connections a drag makes. */
-  const connections = (section: "next" | "where" | "fails") =>
+  const connections = (
+    section: "next" | "where" | "fails",
+    describe?: Parameters<typeof ConnectionsBody>[0]["describe"],
+  ) =>
     chosen && node ? (
       <ConnectionsBody
         section={section}
+        {...(describe ? { describe } : {})}
         id={chosen.id}
         ports={ports}
         targets={nodes
@@ -2663,52 +2697,6 @@ export function FlowEditor({
                                 onChange={(seconds) => update(chosen.id, { seconds: seconds ?? 1 })}
                               />
                             ) : null}
-                            {node.type === "approval" ? (
-                              <>
-                                <TextField
-                                  name="title"
-                                  label="What is being approved"
-                                  maxLength={MAX_APPROVAL_TITLE}
-                                  value={(node.title as string) ?? ""}
-                                  onChange={(title) => update(chosen.id, { title })}
-                                />
-                                {expression("Detail to show", "detail")}
-                                <DurationField
-                                  name="timeout"
-                                  label="Give up after"
-                                  value={node.timeoutSeconds as number | undefined}
-                                  required={false}
-                                  hint="When nobody has decided by then, the step leaves by timed_out, and fails if nothing is connected there. Left empty, it waits as long as it takes."
-                                  onChange={(timeoutSeconds) =>
-                                    update(chosen.id, { timeoutSeconds })
-                                  }
-                                />
-                                <ApproversFields
-                                  root={root}
-                                  value={
-                                    node.approvers as
-                                      | { groups?: string[]; roles?: string[] }
-                                      | undefined
-                                  }
-                                  onChange={(approvers) => update(chosen.id, { approvers })}
-                                />
-                                <SelectField
-                                  name="surface"
-                                  label="Where it waits"
-                                  hint="An approval is always listed in this workspace. One that matters beyond it can be listed for the whole tenant too."
-                                  value={(node.surface as string) ?? "workspace"}
-                                  options={[
-                                    { value: "workspace", label: "This workspace" },
-                                    { value: "tenant", label: "This workspace and the tenant" },
-                                  ]}
-                                  onChange={(surface) =>
-                                    update(chosen.id, {
-                                      surface: surface === "tenant" ? "tenant" : undefined,
-                                    })
-                                  }
-                                />
-                              </>
-                            ) : null}
                             {node.type === "fail"
                               ? expression("Message", "message", "An expression that gives text.", {
                                   required: true,
@@ -2753,6 +2741,12 @@ export function FlowEditor({
                         ),
                         input: (
                           <>
+                            {node.type === "approval" ? (
+                              <ApprovalInput
+                                node={node}
+                                onChange={(change) => update(chosen.id, change)}
+                              />
+                            ) : null}
                             {node.type === "foreach"
                               ? expression("Items", "items", "An expression that gives a list.", {
                                   required: true,
@@ -2804,6 +2798,14 @@ export function FlowEditor({
                             ) : null}
                           </>
                         ),
+                        who:
+                          node.type === "approval" ? (
+                            <ApprovalWho
+                              root={root}
+                              node={node}
+                              onChange={(change) => update(chosen.id, change)}
+                            />
+                          ) : null,
                         uses: (
                           <>
                             {(node.type === "script" || node.type === "foreach") && node.script ? (
@@ -2820,8 +2822,33 @@ export function FlowEditor({
                           </>
                         ),
                         next: connections("next"),
-                        where: connections("where"),
-                        fails: connections("fails"),
+                        where:
+                          node.type === "approval" ? (
+                            <>
+                              {connections(
+                                "where",
+                                describeOutcome(node, (handle) =>
+                                  edges.some(
+                                    (edge) =>
+                                      edge.source === chosen.id &&
+                                      (edge.sourceHandle ?? "next") === handle,
+                                  ),
+                                ),
+                              )}
+                              <ApprovalOutcomesNote node={node} />
+                            </>
+                          ) : (
+                            connections("where")
+                          ),
+                        fails:
+                          node.type === "approval" ? (
+                            <>
+                              {connections("fails")}
+                              <p className="m-0 text-meta text-ink-muted">{APPROVAL_FAILS_NOTE}</p>
+                            </>
+                          ) : (
+                            connections("fails")
+                          ),
                       }}
                     />
                     <div className="mt-auto">

@@ -398,7 +398,7 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
 
   // Typing the name of an earlier step and a dot lists what it returns, with each type.
   await field.click();
-  await page.locator("[data-cel-editor]").waitFor();
+  await page.locator("[data-cel-editor] .monaco-editor.focused").waitFor();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("quote.");
   const option = page.getByRole("option", { name: /^amount/ });
@@ -426,6 +426,66 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
   await expect(page.locator("[data-cel-editor]")).toHaveCount(0);
   await expect(field).toContainText("quote · price");
   await expect(aside.getByText(/it has no "price"/)).toBeVisible();
+
+  // The draft is left as it was.
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page
+    .getByRole("button", { name: /Discard/ })
+    .last()
+    .click()
+    .catch(() => {});
+});
+
+test("an approval's three outcomes are wired from its panel, drawn with their words, and each undone in one step @fernhill @builder", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signInAs(page, "maya");
+  const tenants = await read(page, "/tenants");
+  const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
+  test.skip(!tenant, "No Fernhill: set up the example first.");
+  const workspaces = await read(page, `/tenants/${tenant.id}/workspaces`);
+  const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
+  test.skip(!sandbox, "Fernhill has no sandbox workspace.");
+  await page.goto(
+    `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=approve`,
+  );
+  const aside = page.getByRole("complementary", { name: "The chosen step" });
+
+  // The detail is five rows with chips, and the preview is the approver's view with no values made up.
+  const rows = aside.getByRole("list", { name: "Fields the approver sees" }).getByRole("listitem");
+  await expect(rows).toHaveCount(5);
+  await expect(aside.getByRole("region", { name: "What the approver sees" })).toBeVisible();
+
+  const approved = aside.getByLabel("Approved goes to");
+  const refused = aside.getByLabel("Refused goes to");
+  const gaveUp = aside.getByLabel("Gave up goes to");
+  await expect(approved).toHaveValue("place");
+  await expect(refused).toHaveValue("refused");
+  await expect(gaveUp).toHaveValue("refused");
+
+  // Each outcome goes where it is told, and the canvas says which outcome the connection is.
+  await approved.selectOption("refused");
+  await expect(approved).toHaveValue("refused");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(approved).toHaveValue("place");
+
+  await refused.selectOption("place");
+  await expect(refused).toHaveValue("place");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(refused).toHaveValue("refused");
+
+  await gaveUp.selectOption("");
+  await expect(gaveUp).toHaveValue("");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(gaveUp).toHaveValue("refused");
+
+  // "Gives up after" is what makes "gave up" an outcome: without it, and without a connection to
+  // take away, the row is not drawn, and the panel says it waits as long as it takes.
+  await gaveUp.selectOption("");
+  await aside.getByRole("spinbutton", { name: "Amount" }).fill("");
+  await expect(gaveUp).toHaveCount(0);
+  await expect(aside.getByText(/waits as long as it takes/).first()).toBeVisible();
 
   // The draft is left as it was.
   await page.getByRole("button", { name: "Discard draft" }).click();

@@ -37,16 +37,16 @@ export function freeStepName(base: string, taken: ReadonlySet<string>): string {
   return id;
 }
 
-interface Node {
+export interface Node {
   op: string;
   args: unknown;
   range: { start: number; end: number };
 }
-const isNode = (value: unknown): value is Node =>
+export const isNode = (value: unknown): value is Node =>
   typeof value === "object" && value !== null && "op" in value && "range" in value;
 
 // The engine's own reading of an expression, so `.?` parses as it does at run time.
-const cel = new Environment({
+export const cel = new Environment({
   unlistedVariablesAreDyn: true,
   homogeneousAggregateLiterals: false,
   enableOptionalTypes: true,
