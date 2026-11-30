@@ -118,12 +118,7 @@ import {
 } from "./FlowInspector.tsx";
 import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
 import { StartPanel } from "./FlowStart.tsx";
-import {
-  DurationField,
-  GrantsFields,
-  MAX_TAGS,
-  type StartSettings,
-} from "./FlowStepFields.tsx";
+import { DurationField, GrantsFields, MAX_TAGS, type StartSettings } from "./FlowStepFields.tsx";
 import {
   missingInputs,
   NodeInputs,
