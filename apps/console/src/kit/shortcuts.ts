@@ -89,6 +89,12 @@ const declared = {
   undo: { keys: ["Mod+Z"], label: "Undo", scope: "Editors", notInFields: true },
   redo: { keys: ["Shift+Mod+Z", "Ctrl+Y"], label: "Redo", scope: "Editors", notInFields: true },
 
+  "flow.add": {
+    keys: ["a"],
+    label: "Add a step after the chosen one",
+    scope: "Flow editor",
+    notInFields: true,
+  },
   "flow.duplicate": {
     keys: ["Mod+D"],
     label: "Duplicate the chosen steps",

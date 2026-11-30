@@ -133,7 +133,7 @@ export default async function (
 /** The kinds of resource that are code, each written in the same editor. */
 export type CodeKind = "script" | "connector" | "trigger_source";
 
-interface ScriptBody {
+export interface ScriptBody {
   description?: string;
   /** A script's. */
   input?: unknown;
@@ -221,7 +221,8 @@ const CODE_KINDS: Record<
     }),
   },
 };
-const NEW_BODY: ScriptBody = {
+/** What a new script starts as; a script made from a flow's picker changes its input and code. */
+export const NEW_BODY: ScriptBody = {
   description: "",
   input: { type: "object", properties: { name: { type: "string" } } },
   output: { type: "object" },
@@ -457,6 +458,9 @@ export function ScriptEditor({
   // then a copy is kept in this browser.
   // Opened from a failed run, as "Edit in dev": its input is carried into the test pane.
   const [fromRun] = useUrlParam("fromRun");
+  // Opened from a flow's picker or a step: a way back to that flow, on that step.
+  const [backTo] = useUrlParam("back");
+  const [backStep] = useUrlParam("backStep");
   const [carried, setCarried] = useState<{
     workspace: string;
     version: number;
@@ -862,6 +866,14 @@ export function ScriptEditor({
 
   return (
     <section className="flex flex-col gap-4">
+      {backTo ? (
+        <Link
+          to={`${link}/flows/edit/${backTo}${backStep ? `?step=${encodeURIComponent(backStep)}` : ""}`}
+          className="w-fit text-meta"
+        >
+          ← Back to the flow {backTo}
+        </Link>
+      ) : null}
       <PageHeader
         compact
         mono={Boolean(opened)}

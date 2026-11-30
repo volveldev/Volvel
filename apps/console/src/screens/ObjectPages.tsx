@@ -30,6 +30,7 @@ import {
 } from "./CodeSettings.tsx";
 import { CONNECTOR_NAMES, type ConnectionRow, ConnectionWizard } from "./ConnectionWizard.tsx";
 import { ConnectionHealth, RunButton, TestConnection } from "./Execution.tsx";
+import { AddToFlow } from "./flow/AddToFlow.tsx";
 import { NotFound } from "./NotFound.tsx";
 import { type Trigger, TriggerState, useTriggerPause } from "./Operate.tsx";
 import { PublishEventButton } from "./PublishEvent.tsx";
@@ -748,6 +749,7 @@ export function ScriptPage({
                     size="regular"
                   />
                 </fieldset>
+                {production ? null : <AddToFlow root={root} link={link} script={script.path} />}
                 <Button
                   variant="primary"
                   onClick={() => navigate(`${link}/scripts/edit/${script.path}`)}

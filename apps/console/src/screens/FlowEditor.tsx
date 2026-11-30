@@ -1,13 +1,12 @@
 import {
-  APPROVAL_OUTCOMES,
   checkFlow,
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
   type FlowBody as ManifestFlow,
   RESPONSE_HEADERS_REFUSED,
+  stepOutputSchema,
 } from "@volvel/manifest";
 import {
-  Appear,
   Button,
   CheckboxField,
   ComboboxField,
@@ -65,10 +64,12 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { useCan } from "../kit/Can.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { useFlowContracts } from "../kit/flowContracts.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -80,7 +81,6 @@ import { SplitPane } from "../kit/SplitPane.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
-import { outlineIcon } from "./builder/widgetIcons.ts";
 import { ExpressionField, ExpressionPreview } from "./ExpressionField.tsx";
 import {
   CanvasDirection,
@@ -127,6 +127,8 @@ import {
 } from "./FlowSteps.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, LastTest, stepsOf, took } from "./FlowTestPanel.tsx";
+import { makeScriptDraft } from "./flow/newScript.ts";
+import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { WhenFields } from "./ScheduleForm.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
@@ -141,129 +143,8 @@ interface FlowBody {
   layout?: Record<string, { x: number; y: number }>;
 }
 
-/** A step's icon in the palette, from the kit's set; a name the set lacks is a puzzle piece. */
-function PaletteIcon({ name }: { name: string }) {
-  const Icon = outlineIcon(name);
-  return <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" />;
-}
-
 const NODE_ID = /^[a-z][a-z0-9_]*$/;
 const PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
-
-/** What can be put on the canvas, in the order the palette shows it. */
-const PALETTE: {
-  group: string;
-  label: string;
-  hint: string;
-  base: string;
-  make: () => FlowNode;
-}[] = [
-  {
-    group: "Starts",
-    label: "By hand",
-    hint: "Someone starts it, or another flow does.",
-    base: "start",
-    make: () => ({ type: "trigger", trigger: { type: "manual" } }),
-  },
-  {
-    group: "Starts",
-    label: "On a schedule",
-    hint: "At times given as a cron line.",
-    base: "schedule",
-    make: () => ({ type: "trigger", trigger: { type: "schedule", cron: "0 8 * * *" } }),
-  },
-  {
-    group: "Starts",
-    label: "On an event",
-    hint: "When an event is published.",
-    base: "on_event",
-    make: () => ({ type: "trigger", trigger: { type: "event", event: "" } }),
-  },
-  {
-    group: "Starts",
-    label: "On a webhook",
-    hint: "When its address is called.",
-    base: "webhook",
-    make: () => ({ type: "trigger", trigger: { type: "webhook" } }),
-  },
-  {
-    group: "Starts",
-    label: "On a form",
-    hint: "When someone fills in a page Volvel serves.",
-    base: "form",
-    make: () => ({ type: "trigger", trigger: newForm() }),
-  },
-  {
-    group: "Steps",
-    label: "Run a script",
-    hint: "Runs on a worker.",
-    base: "run",
-    make: () => ({ type: "script", script: "" }),
-  },
-  {
-    group: "Steps",
-    label: "Run a flow",
-    hint: "Waits for another flow.",
-    base: "subflow",
-    make: () => ({ type: "subflow", flow: "" }),
-  },
-  {
-    group: "Steps",
-    label: "Set values",
-    hint: "Works values out and names them.",
-    base: "set",
-    make: () => ({ type: "set", values: { value: "trigger" } }),
-  },
-  {
-    group: "Steps",
-    label: "Answer the request",
-    hint: "Answers the webhook that started the flow.",
-    base: "answer",
-    make: () => ({ type: "respond", body: "{'ok': true}" }),
-  },
-  {
-    group: "Logic",
-    label: "Branch",
-    hint: "Goes one way or another.",
-    base: "branch",
-    make: () => ({ type: "branch", cases: [{ name: "yes", when: "true" }] }),
-  },
-  {
-    group: "Logic",
-    label: "For each",
-    hint: "Runs a script or flow per item.",
-    base: "each",
-    make: () => ({ type: "foreach", items: "trigger.items" }),
-  },
-  {
-    group: "Logic",
-    label: "Join",
-    hint: "Waits for every path into it.",
-    base: "join",
-    make: () => ({ type: "join" }),
-  },
-  {
-    group: "Logic",
-    label: "Wait",
-    hint: "Pauses for a time.",
-    base: "wait",
-    make: () => ({ type: "delay", seconds: 60 }),
-  },
-  {
-    group: "Logic",
-    label: "Approval",
-    hint: "Pauses until a person decides.",
-    base: "approve",
-    make: () => ({ type: "approval", title: "Approve" }),
-  },
-  {
-    group: "Logic",
-    label: "Fail",
-    hint: "Ends the flow as failed.",
-    base: "fail",
-    make: () => ({ type: "fail", message: "'Stopped'" }),
-  },
-];
 
 /** The name a script's step starts with: its last word, in what a step's name may hold. */
 export function stepNameFor(path: string): string {
@@ -980,6 +861,7 @@ export function FlowEditor({
   const kept = useMemo(() => viewportOf(path), [path]);
   const [canvas, setCanvas] = useState<ReactFlowInstance<CanvasNode, Edge>>();
   const canvasBox = useRef<HTMLDivElement>(null);
+  const paneBox = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<"new" | "draft" | "deployed" | "repository" | "removed">(
     "new",
   );
@@ -1040,12 +922,18 @@ export function FlowEditor({
   const pathNow = useRef(path);
   pathNow.current = path;
   const [adding, setAdding] = useState(false);
-  const [addSearch, setAddSearch] = useState("");
+  // Where the picker opens from, under a connection's +; and what had the focus, to give it back.
+  const [pickerAt, setPickerAt] = useState<{ x: number; y: number }>();
+  const opener = useRef<HTMLElement | null>(null);
+  const mayWrite = useCan(root, "resource:write");
+  const contracts = useFlowContracts(root);
   const [, setTick] = useState(0);
   const scripts = useLoad<{
     items: {
       path: string;
       description: string;
+      /** False for a script that is only a draft. */
+      deployed?: boolean;
       inputSchema: PickableNode["input"];
       node: { label: string; icon?: string; category?: string; takes?: string[] } | null;
     }[];
@@ -1284,7 +1172,17 @@ export function FlowEditor({
   }, [flowNodes, flowEdges, specs, memberGroups]);
   const chosen = nodes.find((node) => node.id === selected);
 
-  const add = (entry: { base: string; make: () => FlowNode }) => {
+  const add = (
+    entry: { base: string; make: () => FlowNode },
+    where: {
+      /** Let go on the canvas: the step stands there, joined to nothing. */
+      at?: { x: number; y: number };
+      /** The step it follows, instead of the chosen one. */
+      after?: string;
+    } = {},
+  ) => {
+    const dropped = where.at;
+    const follows = where.after ?? selected;
     const id = freeStepName(entry.base, new Set(nodes.map((node) => node.id)));
     history.record(`Add ${id}`);
     const made = entry.make();
@@ -1293,18 +1191,21 @@ export function FlowEditor({
     // or a step added with nothing chosen, goes to the right of everything.
     // Joined only after a step that goes on to one next step: a branch goes on by its
     // cases, and a fail step goes nowhere, so a step added after them stands apart.
-    const before = nodes.find((node) => node.id === selected)?.data.node;
+    const before = nodes.find((node) => node.id === follows)?.data.node;
     const joinable =
       made.type !== "trigger" &&
       before !== undefined &&
       outputs(before).some((output) => output.id === "next");
     // Put on a connection, it goes between the two ends the connection had.
-    const onEdge = between ? insertBetween(nodes, edges, between, id, made, direction) : undefined;
-    const placed =
-      onEdge ?? insertAfter(nodes, edges, joinable ? selected : undefined, id, made, direction);
+    const onEdge =
+      between && !dropped ? insertBetween(nodes, edges, between, id, made, direction) : undefined;
+    const placed = dropped
+      ? { position: dropped, edges }
+      : (onEdge ?? insertAfter(nodes, edges, joinable ? follows : undefined, id, made, direction));
     const moved = onEdge?.moved ?? {};
     const at = placed.position;
     setBetween(undefined);
+    setAdding(false);
     setNodes((before) => [
       // The new step is the chosen one, on the canvas as in the panel beside it.
       ...before.map((node) => ({
@@ -1317,12 +1218,173 @@ export function FlowEditor({
     setEdges(placed.edges);
     setSelected(id);
     touch();
+    // The focus goes to the new step's settings, where it is named and set up, not to the page.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>('[aria-label="The chosen step"] :is(input, select, textarea)')
+          ?.focus({ preventScroll: true }),
+      ),
+    );
     // Brought into view where it is, at the same zoom: the rest of the graph stays put.
     setTimeout(() => {
       if (!canvas) return;
       canvas.setCenter(at.x + 90, at.y + 30, { zoom: canvas.getZoom(), duration: glide(200) });
     }, 50);
+    return id;
   };
+  /** Opens the picker, under the + it came from when it came from one. */
+  const openPickerAt = (from?: HTMLElement) => {
+    const pane = paneBox.current?.getBoundingClientRect();
+    const spot = from?.getBoundingClientRect();
+    setPickerAt(
+      pane && spot
+        ? { x: spot.x + spot.width / 2 - pane.x, y: spot.y + spot.height - pane.y }
+        : undefined,
+    );
+    setAdding(true);
+  };
+  const addStepButton = () =>
+    paneBox.current?.querySelector<HTMLElement>("[data-add-step]") ?? null;
+  const closePicker = (focus: boolean) => {
+    setAdding(false);
+    setBetween(undefined);
+    if (!focus) return;
+    // Back to what opened it: the button, or the connection's +.
+    requestAnimationFrame(() => {
+      const back = opener.current;
+      (back?.isConnected ? back : addStepButton())?.focus();
+    });
+  };
+  const canAdd = state !== "removed" && mayWrite;
+  const openFromButton = (from: HTMLElement | null) => {
+    if (!canAdd) return;
+    opener.current = from ?? addStepButton();
+    setBetween(undefined);
+    openPickerAt();
+  };
+  useShortcut("flow.add", () => (adding ? false : openFromButton(null)), { enabled: loaded });
+  // Where the step will go, in the words the picker opens with: on the connection chosen, or
+  // after the chosen step, in front of where that one went on.
+  const place: Place = (() => {
+    if (between) {
+      const edge = edges.find((one) => one.id === between);
+      return { after: edge?.source, before: edge?.target };
+    }
+    const from = nodes.find((node) => node.id === selected)?.data.node;
+    if (!from || !outputs(from).some((output) => output.id === "next")) return {};
+    return {
+      after: selected,
+      before: edges.find(
+        (edge) => edge.source === selected && (edge.sourceHandle ?? "next") === "next",
+      )?.target,
+    };
+  })();
+  /** The scripts the picker lists: the workspace's, then drafts, then the platform's own. */
+  const scriptEntries = useMemo<ScriptEntry[]>(() => {
+    const entry = (one: PickableNode, draft = false): ScriptEntry => ({
+      path: one.path,
+      label: one.label,
+      ...(one.description ? { description: one.description } : {}),
+      ...(one.icon ? { icon: one.icon } : {}),
+      ...(draft ? { draft } : {}),
+    });
+    const own = pickable.filter((one) => !one.path.startsWith("core/"));
+    const listed = new Set(pickable.map((one) => one.path));
+    const draftsOnly: ScriptEntry[] = [
+      ...(scripts.data?.items ?? [])
+        .filter((one) => one.deployed === false && !listed.has(one.path))
+        .map((one) => one.path),
+      ...(drafts.data?.items ?? [])
+        .filter((one) => one.kind === "script" && !one.deleted)
+        .map((one) => one.path),
+    ]
+      .filter((one, at, all) => !listed.has(one) && all.indexOf(one) === at)
+      .map((one) => ({ path: one, label: one, draft: true }));
+    return [
+      ...own.map((one) => entry(one)),
+      ...draftsOnly,
+      ...pickable.filter((one) => one.path.startsWith("core/")).map((one) => entry(one)),
+    ];
+  }, [pickable, scripts.data, drafts.data]);
+  const scriptPaths = useMemo(() => new Set(scriptEntries.map((one) => one.path)), [scriptEntries]);
+  /** What the step in front of a new one gives, as the input schema of a script made for it. */
+  const inputFor = (after: string | undefined): Record<string, unknown> => {
+    const nothing = { type: "object", properties: {} };
+    const node = nodes.find((one) => one.id === after)?.data.node;
+    if (!node) return nothing;
+    const outputOf = new Map(
+      [...(contracts.data?.scripts ?? []), ...(contracts.data?.coreNodes ?? [])].map((one) => [
+        one.path,
+        one.output,
+      ]),
+    );
+    const given = stepOutputSchema(node as Parameters<typeof stepOutputSchema>[0], {
+      scriptOutput: (script) => outputOf.get(script),
+    }) as Record<string, unknown> | undefined;
+    return given?.type === "object" ? given : nothing;
+  };
+  const makeNewScript = async (script: string): Promise<string | undefined> => {
+    const schema = inputFor(place.after);
+    try {
+      await makeScriptDraft(root, script, schema);
+    } catch (error) {
+      return takenText(error) ?? failureText(error);
+    }
+    // Each field the step receives is read from the step in front of it, so the new step is whole.
+    const source = nodes.find((one) => one.id === place.after)?.data.node;
+    const inputs = Object.fromEntries(
+      Object.keys((schema.properties as Record<string, unknown> | undefined) ?? {})
+        .filter((field) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(field))
+        .map((field) => [
+          field,
+          source?.type === "trigger" ? `trigger.${field}` : `steps.${place.after}.output.${field}`,
+        ]),
+    );
+    drafts.reload();
+    scripts.reload();
+    const made = add({
+      base: stepNameFor(script),
+      make: () => ({ type: "script", script, inputs }),
+    });
+    notify.success(
+      place.after
+        ? `Made ${script}. Its input is what ${place.after} gives it.`
+        : `Made ${script}, with an empty input.`,
+      {
+        link: {
+          label: "Open script",
+          href: `${link}/scripts/edit/${script}${state === "new" ? "" : `?back=${encodeURIComponent(pathNow.current)}&backStep=${made}`}`,
+        },
+      },
+    );
+    return undefined;
+  };
+  // "Add to a flow…" on the Scripts list opens this flow with `?add=<script>`: the step goes after
+  // the chosen step, or the last, and the address is cleaned.
+  const [fromList, setFromList] = useUrlParam("add");
+  const listed = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when the flow is drawn
+  useEffect(() => {
+    if (!loaded || !fromList || listed.current) return;
+    listed.current = true;
+    const last = nodes.reduce<(typeof nodes)[number] | undefined>(
+      (furthest, one) =>
+        !furthest || alongOf(one.position, direction) > alongOf(furthest.position, direction)
+          ? one
+          : furthest,
+      undefined,
+    );
+    const after = nodes.some((one) => one.id === selected) ? selected : last?.id;
+    add(
+      {
+        base: stepNameFor(fromList),
+        make: () => ({ type: "script", script: fromList, inputs: {} }),
+      },
+      after ? { after } : {},
+    );
+    setFromList(undefined);
+  }, [loaded, fromList]);
   const update = (id: string, change: Partial<FlowNode>) => {
     history.record(`Change ${id}`, `${id}:${Object.keys(change).sort().join(",")}`);
     setNodes((before) =>
@@ -1888,13 +1950,14 @@ export function FlowEditor({
     [nodes, looks, problemsByNode],
   );
   // The `+` on a connection opens the list of steps to add, for that connection.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: openPickerAt only reads the canvas's box
   const edgeActions = useMemo(
     () => ({
       canAdd: !testing && state !== "removed",
-      add: (edge: string) => {
+      add: (edge: string, from?: HTMLElement) => {
+        opener.current = from ?? null;
         setBetween(edge);
-        setAddSearch("");
-        setAdding(true);
+        openPickerAt(from);
       },
     }),
     [testing, state],
@@ -1970,10 +2033,6 @@ export function FlowEditor({
       />
     ) : null;
 
-  const onConnection = between ? edges.find((edge) => edge.id === between) : undefined;
-  const wanted = addSearch.trim().toLowerCase();
-  const matches = (label: string, hint?: string) =>
-    !wanted || label.toLowerCase().includes(wanted) || (hint ?? "").toLowerCase().includes(wanted);
   const saveState = dirty
     ? draft.clashed
       ? "Not saved: someone else saved this flow"
@@ -2008,112 +2067,60 @@ export function FlowEditor({
       minSecond={280}
       paneLabels={{ first: "the canvas", second: "the step's settings" }}
       first={
-        <div className="relative flex min-h-[28rem] flex-1 flex-col lg:min-h-[16rem]">
+        <div ref={paneBox} className="relative flex min-h-[28rem] flex-1 flex-col lg:min-h-[16rem]">
           <div className="absolute top-3 left-3 z-10 flex flex-col gap-2">
             <Button
+              data-add-step
               variant="primary"
               size="small"
               aria-expanded={adding}
-              disabled={state === "removed"}
-              onClick={() => {
-                setBetween(undefined);
-                setAdding((open) => !open);
-              }}
+              aria-keyshortcuts="A"
+              data-picker-opener
+              disabled={!canAdd}
+              title={
+                state === "removed"
+                  ? "This flow is waiting to be removed."
+                  : !mayWrite
+                    ? "You need permission to change this workspace's flows."
+                    : undefined
+              }
+              onClick={(event) =>
+                adding ? closePicker(false) : openFromButton(event.currentTarget)
+              }
             >
               <Plus aria-hidden="true" size={14} /> Add step
-            </Button>
-            <Appear
-              open={adding}
-              className="transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
-            >
-              <aside
-                aria-label="Steps to add"
-                className="flex max-h-[60vh] w-64 flex-col gap-3 overflow-y-auto rounded-panel border border-line bg-raised p-3 shadow-modal"
+              <span
+                aria-hidden="true"
+                className="rounded-control bg-surface px-1 text-meta text-ink-muted"
               >
-                <input
-                  aria-label="Find a step"
-                  placeholder="Find a step"
-                  value={addSearch}
-                  onChange={(event) => setAddSearch(event.target.value)}
-                  onKeyDown={(event) => {
-                    // Enter takes the first match, as a search that lists does everywhere else.
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    event.currentTarget.parentElement?.querySelector("button")?.click();
-                  }}
-                  className="h-8 rounded-control border border-line bg-structure px-3 text-ink outline-none placeholder:text-ink-subtle"
-                />
-                {onConnection ? (
-                  <p className="m-0 text-meta text-ink-muted">
-                    Goes between {onConnection.source} and {onConnection.target}.
-                  </p>
-                ) : null}
-                {[...new Set(PALETTE.map((entry) => entry.group))]
-                  // A start has nothing before it, so it is not put on a connection.
-                  .filter((group) => !(onConnection && group === "Starts"))
-                  .map((group) => {
-                    const shown = PALETTE.filter(
-                      (entry) => entry.group === group && matches(entry.label, entry.hint),
-                    );
-                    return shown.length === 0 ? null : (
-                      <div key={group} className="flex flex-col gap-0.5">
-                        <p className="m-0 text-tag text-ink-subtle uppercase">{group}</p>
-                        {shown.map((entry) => (
-                          <button
-                            key={entry.label}
-                            type="button"
-                            className="flex flex-col rounded-control px-2 py-1.5 text-left hover:bg-selected"
-                            onClick={() => {
-                              add(entry);
-                              setAdding(false);
-                            }}
-                          >
-                            <span>{entry.label}</span>
-                            {entry.hint ? (
-                              <span className="text-meta text-ink-subtle">{entry.hint}</span>
-                            ) : null}
-                          </button>
-                        ))}
-                      </div>
-                    );
-                  })}
-                {[...new Set(pickable.map((one) => one.category))].map((category) => {
-                  const shown = pickable.filter(
-                    (one) => one.category === category && matches(one.label, one.description),
-                  );
-                  return shown.length === 0 ? null : (
-                    <div key={category} className="flex flex-col gap-0.5">
-                      <p className="m-0 text-tag text-ink-subtle uppercase">{category}</p>
-                      {shown.map((one) => (
-                        <button
-                          key={one.path}
-                          type="button"
-                          className="flex flex-col rounded-control px-2 py-1.5 text-left hover:bg-selected"
-                          onClick={() => {
-                            add({
-                              base: stepNameFor(one.path),
-                              make: () => ({ type: "script", script: one.path, inputs: {} }),
-                            });
-                            setAdding(false);
-                          }}
-                        >
-                          <span className="flex items-center gap-1.5">
-                            {one.icon ? <PaletteIcon name={one.icon} /> : null}
-                            {one.label}
-                          </span>
-                          {one.description ? (
-                            <span className="truncate text-meta text-ink-subtle">
-                              {one.description}
-                            </span>
-                          ) : null}
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })}
-              </aside>
-            </Appear>
+                A
+              </span>
+            </Button>
           </div>
+          <StepPicker
+            open={adding && canAdd}
+            onClose={closePicker}
+            place={place}
+            scripts={scriptEntries}
+            scriptsState={scripts.error ? "failed" : scripts.data ? "ready" : "loading"}
+            onRetry={scripts.reload}
+            stepName={stepNameFor}
+            hasManualStart={nodes.some(
+              (one) =>
+                (one.data.node as { trigger?: { type?: string } }).trigger?.type === "manual",
+            )}
+            mayWriteScripts={mayWrite}
+            taken={scriptPaths}
+            anchor={pickerAt}
+            onPick={(step) => {
+              add(step);
+            }}
+            onNewScript={makeNewScript}
+            onDrop={(step, at) => {
+              add(step, { at: canvas?.screenToFlowPosition(at) ?? { x: 0, y: 0 } });
+              closePicker(false);
+            }}
+          />
           <ContextMenu
             className="flex min-h-0 flex-1 flex-col"
             items={menuItems()}
@@ -2805,7 +2812,7 @@ export function FlowEditor({
                 size="small"
                 variant="quiet"
                 aria-label="Undo"
-                tooltip={history.undoLabel ? `Undo: ${history.undoLabel}` : "Nothing to undo"}
+                title={history.undoLabel ? `Undo: ${history.undoLabel}` : "Nothing to undo"}
                 keys={keysOf("undo")}
                 disabled={!history.undoLabel}
                 onClick={undo}
@@ -2816,7 +2823,7 @@ export function FlowEditor({
                 size="small"
                 variant="quiet"
                 aria-label="Redo"
-                tooltip={history.redoLabel ? `Redo: ${history.redoLabel}` : "Nothing to redo"}
+                title={history.redoLabel ? `Redo: ${history.redoLabel}` : "Nothing to redo"}
                 keys={keysOf("redo")}
                 disabled={!history.redoLabel}
                 onClick={redo}
@@ -2908,7 +2915,7 @@ export function FlowEditor({
                       <Button
                         key={starter.id}
                         size="small"
-                        tooltip={starter.about}
+                        title={starter.about}
                         aria-pressed={starterId === starter.id}
                         // Once the flow is changed, starting again would lose the change.
                         disabled={dirty && starterId !== starter.id}
