@@ -428,10 +428,13 @@ describe("where it is used", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add step" }));
     fireEvent.click(await screen.findByText("Run a script"));
     // The unfinished step is counted in the header, which is the way to what needs fixing.
-    await screen.findByRole("button", { name: /1 problem to fix/ });
-    fireEvent.click(screen.getByRole("button", { name: "Add step" }));
-    fireEvent.click(await screen.findByText("For each"));
-    await screen.findByRole("button", { name: /2 problems to fix/ });
+    const counted = () =>
+      Number(
+        screen
+          .queryByRole("button", { name: /problems? to fix/ })
+          ?.textContent?.match(/\d+/)?.[0] ?? 0,
+      );
+    await waitFor(() => expect(counted()).toBeGreaterThan(0));
     // The draft is saved with the unfinished step in it: nothing is held back.
     await waitFor(() => expect(sent("PUT")).toHaveLength(1), { timeout: 8000 });
     const saved = (

@@ -180,7 +180,7 @@ export function InspectorHeader({
         aria-hidden="true"
         className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-control border border-line bg-sunken text-ink-muted"
       >
-        <Icon size={18} />
+        <Icon size={16} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {children}
