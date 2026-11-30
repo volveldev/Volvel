@@ -229,7 +229,6 @@ export function ResourceEditor({
   }>(`${root}/drafts`);
   const secrets = useLoad<{ items: { name: string }[] }>(`${root}/secrets`);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` reads the resource again
   useEffect(() => {
     let current = true;
     const jsonOf = (next: Body): Record<string, string> => ({
@@ -256,6 +255,9 @@ export function ResourceEditor({
       );
       return;
     }
+    // A new one this editor has just saved is on the screen already, with what was typed while
+    // the save was on its way: reading its draft back would put the first save over it (#207).
+    if (opened === savedAs.current && again === 0) return;
     (async () => {
       try {
         const draft = await api.get<{ body: Body; revision: number; deleted?: boolean }>(

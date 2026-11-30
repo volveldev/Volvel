@@ -14,6 +14,7 @@ import {
   keyOf,
   MAX_SOURCE_LENGTH,
   resolveKeyReferences,
+  withFieldOrder,
 } from "@volvel/manifest";
 import { CORE_NODES, coreManifest } from "@volvel/nodes";
 import { build, type Plugin, transform } from "esbuild";
@@ -373,7 +374,10 @@ export async function composeBundle(
   given: readonly BundleManifest[],
   options: ComposeOptions,
 ): Promise<Bundle> {
-  const own = given.filter((manifest) => !manifest.path.startsWith(CORE_PREFIX));
+  // A schema's fields keep the order they were written in once stored as jsonb: `x-order` says it.
+  const own = given
+    .filter((manifest) => !manifest.path.startsWith(CORE_PREFIX))
+    .map((manifest) => ({ ...manifest, body: withFieldOrder(manifest.body) }));
   const consoleManaged = [
     ...own,
     ...coreNodesFor([

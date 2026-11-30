@@ -75,6 +75,10 @@ The `key` of `concurrency` is checked against the input type, so a field that is
 
 A `pattern` in an input or output schema (and in a connector's or a flow's) runs on RE2, an engine that never backtracks: the time grows with the length of the value and never faster, whatever the pattern. A reference back to a group (`\1`) and looking ahead or behind (`(?=...)`, `(?<=...)`) are not available; a bundle that uses one is refused at upload, and says which. Digits and word characters are ASCII only, `\s` is the space, tab and line breaks, and a value of over 100,000 characters is not run through a pattern.
 
+## The order of the fields
+
+A form drawn from a schema (the run form, the publish form of an event, a flow's start by hand) shows the fields in the order the zod object lists them. The schema says it beside its properties, as `"x-order": ["clinic", "from", …]`, because a deployed body is stored in a form that does not keep the order of keys. `defineScript`, `defineEvent` and `trigger.manual` write it, and a YAML file gets it from the order of its lines when it is built. A form draws the fields `x-order` names first, then any it leaves out. If you write one yourself, it names only the schema's own properties, each once: a bundle that names another is refused at upload, with the path to it.
+
 ## At least once
 
 A run is delivered at least once, even with `retries.limit` of 0. A retry runs the whole function again, and a worker lost mid-run counts as an attempt. Write `run` so that doing it twice is safe: pass `ctx.run.idempotencyKey`, which stays the same across attempts of one run, to the systems you call.

@@ -70,6 +70,7 @@ test("every export of @volvel/sdk, @volvel/widgets and @volvel/widget-frame says
     "@volvel/widgets/frame",
     "@volvel/widgets/page",
     "@volvel/widgets/pattern",
+    "@volvel/widgets/schema-order",
     "@volvel/widget-frame",
     "@volvel/widget-frame/react",
   ]);

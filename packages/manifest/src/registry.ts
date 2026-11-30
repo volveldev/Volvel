@@ -1,3 +1,4 @@
+import { fieldOrderProblems } from "@volvel/widgets/schema-order";
 import { Ajv2020, type ErrorObject, type ValidateFunction } from "ajv/dist/2020.js";
 import { KIND_PATTERN, Manifest, StoredResource } from "./envelope.js";
 import {
@@ -171,6 +172,9 @@ export class KindRegistry {
     if (!body(value.body)) {
       return { ok: false, issues: toIssues(body.errors, "/body") };
     }
+    // The order of a schema's fields names only fields it has, each once.
+    const order = fieldOrderProblems(value.body, "/body");
+    if (order.length > 0) return { ok: false, issues: order };
     return { ok: true, value };
   }
 }

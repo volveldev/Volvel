@@ -9,6 +9,7 @@
  * - optional (a field) or maybe (a step): it may be absent;
  * - unknown (`any`): nothing is declared, so nothing can be wrong.
  */
+import { orderedProperties } from "@volvel/widgets/schema-order";
 import { tableRowSchema } from "./env-types.js";
 import type { FlowBody, FlowNode } from "./flow.js";
 import {
@@ -165,7 +166,8 @@ function fromObject(schema: JsonSchema, root: JsonSchema, depth: number): ScopeT
   const properties = isObject(schema.properties) ? schema.properties : undefined;
   const required = Array.isArray(schema.required) ? (schema.required as unknown[]) : [];
   const fields: Record<string, ScopeField> = {};
-  for (const [name, value] of Object.entries(properties ?? {})) {
+  // In the order the schema was written, which a deployed (jsonb) body keeps only in `x-order`.
+  for (const [name, value] of orderedProperties<JsonSchema>(schema)) {
     const field: ScopeField = {
       type: convert(value, root, depth + 1),
       optional: !required.includes(name),
@@ -211,6 +213,18 @@ const typesEqual = (a: ScopeType, b: ScopeType): boolean =>
   JSON.stringify(a, kinds) === JSON.stringify(b, kinds);
 
 /**
+ * One type for what several starts send as the same type. A text's values are those of all of
+ * them, and only when every one lists its own: a start that takes free text may send anything.
+ */
+function valuesOfAll(types: ScopeType[]): ScopeType {
+  const first = types[0] as ScopeType;
+  if (first.kind !== "string") return first;
+  const lists = types.map((one) => (one.kind === "string" ? one.enum : undefined));
+  if (lists.some((one) => !one)) return STRING;
+  return { kind: "string", enum: [...new Set(lists.flatMap((one) => one ?? []))] };
+}
+
+/**
  * The type of what several starts send, as the one `trigger` a node reached from all of them
  * sees. A field is certain only if every start declares it, as the same type; otherwise it is
  * optional, with `from` naming the starts that send it. A start that declares nothing sends
@@ -237,7 +251,7 @@ export function unionOfStarts(starts: readonly { name: string; type: ScopeType }
       .filter((one) => !(name in one.type.fields) && one.type.open === false)
       .map((one) => one.name);
     fields[name] = {
-      type: agree ? first.type : ANY,
+      type: agree ? valuesOfAll(declared.map((one) => one.type)) : ANY,
       optional: !agree || declared.some((one) => one.optional),
       ...(first.description ? { description: first.description } : {}),
       ...(first.sample !== undefined ? { sample: first.sample } : {}),

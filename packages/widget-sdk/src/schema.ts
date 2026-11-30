@@ -40,6 +40,7 @@ const KNOWN = new Set([
   "default",
   "examples",
   "x-volvel",
+  "x-order",
 ]);
 
 const MAX_DEPTH = 32;

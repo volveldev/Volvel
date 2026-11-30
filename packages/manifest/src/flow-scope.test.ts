@@ -171,6 +171,38 @@ describe("starts", () => {
     expect(trigger(scope)).toMatchObject({ open: { kind: "any" } });
   });
 
+  test("a text's values are those of every start, and only when each start lists them", () => {
+    const withValues = (values?: string[]): FlowNode => ({
+      type: "trigger",
+      trigger: {
+        type: "manual",
+        input: {
+          type: "object",
+          properties: { clinic: { type: "string", ...(values ? { enum: values } : {}) } },
+          required: ["clinic"],
+        },
+      },
+    });
+    const two = (a?: string[], b?: string[]): FlowBody => ({
+      nodes: { one: withValues(a), two: withValues(b), last: set() },
+      edges: [
+        { from: "one", to: "last" },
+        { from: "two", to: "last" },
+      ],
+    });
+    const clinic = (body: FlowBody) => field(trigger(scopeAt(body, "last", "values/x")), "clinic");
+    expect(clinic(two(["northside", "riverside"], ["riverside", "hilltop"]))).toMatchObject({
+      optional: false,
+      type: { kind: "string", enum: ["northside", "riverside", "hilltop"] },
+    });
+    // A start that takes free text may send anything, so the values are not known.
+    expect(clinic(two(["northside"], undefined))).toMatchObject({
+      optional: false,
+      type: { kind: "string" },
+    });
+    expect(clinic(two(undefined, ["northside"])).type).toEqual({ kind: "string" });
+  });
+
   test("a single start gives its own type", () => {
     const only: FlowBody = {
       nodes: { s: manual("a"), n: set() },
@@ -439,6 +471,25 @@ describe("Fernhill's inventory/reorder", () => {
     expect(field(steps(scope), "approve").optional).toBe(true);
     expect(scope.roots.quote?.presence).toBe("certain");
     expect(scope.roots.approve?.presence).toBe("maybe");
+  });
+
+  test("trigger.clinic takes the three clinics, from both starts", () => {
+    const low = parse(
+      readFileSync(
+        new URL("../../../examples/fernhill/platform/inventory/low.event.yaml", import.meta.url),
+        "utf8",
+      ),
+    ).body;
+    const scope = scopeAt(
+      body,
+      "place",
+      "input",
+      contractsFromManifests([{ kind: "event", path: "inventory/low", body: low }]),
+    );
+    expect(field(trigger(scope), "clinic").type).toEqual({
+      kind: "string",
+      enum: ["northside", "riverside", "hilltop"],
+    });
   });
 
   test("without contracts nothing is typed", () => {
