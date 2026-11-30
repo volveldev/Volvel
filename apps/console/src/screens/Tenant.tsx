@@ -693,7 +693,7 @@ function WorkspaceDetail({
         workspace.data.type === "dev" ? (
           <Suspense fallback={<p className="text-ink-muted">Loading the editor…</p>}>
             <DocEditor
-              key={rest}
+              key={codeEditorKey}
               root={root}
               link={`/t/${tenantId}/workspaces/${workspaceId}`}
               tenantId={tenantId}
@@ -902,7 +902,7 @@ function WorkspaceDetail({
           const [mode, kind = "", ...at] = rest.split("/");
           return isEditedKind(kind) ? (
             <ResourceEditor
-              key={rest}
+              key={codeEditorKey}
               root={root}
               link={`/t/${tenantId}/workspaces/${workspaceId}`}
               kind={kind}
