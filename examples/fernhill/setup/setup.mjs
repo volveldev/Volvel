@@ -216,6 +216,23 @@ async function addMember(body) {
     }
   }
 }
+/**
+ * An account left with no tenant loses its password, as the old tenant's people were when --reset
+ * deleted it, and adding it again keeps the account as it is. So after a reset each person who
+ * signs in gets the demo password back through a one-time link, as an operator would give one.
+ * The locums never sign in, and are left without one.
+ */
+async function givePasswordBack(id) {
+  const link = await admin.post(`/members/${id}/password-link`);
+  if (!link.url) {
+    console.error(
+      "This instance emails password links, so --reset cannot give the people back their passwords. Seed a fresh instance.",
+    );
+    process.exit(1);
+  }
+  const token = new URL(link.url).pathname.split("/").pop();
+  await client("").post(`/member-password-links/${token}`, { password: PASSWORD });
+}
 const members = {};
 for (const person of PEOPLE) {
   const created = await addMember({
@@ -245,6 +262,7 @@ for (let from = 1; from <= LOCUMS; from += 10) {
     }),
   );
 }
+if (existing) for (const id of Object.values(members)) await givePasswordBack(id);
 const managers = await admin.post(`${T}/groups`, {
   name: "Practice managers",
   description: "Decide stock orders over the threshold.",
@@ -580,6 +598,7 @@ const sam = await addMember({
   name: "Sam Reyes",
   password: PASSWORD,
 });
+if (existing) await givePasswordBack(sam.id);
 await admin.post(`${T}/bindings`, {
   principalType: "member",
   principalId: sam.id,
