@@ -123,6 +123,18 @@ export {
   type WebhookVerify,
 } from "./flow.js";
 export {
+  type CheckOptions,
+  type CheckResult,
+  type Completion,
+  checkExpression,
+  completionsAt,
+  type Diagnostic,
+  type DiagnosticCode,
+  MAX_EXPRESSION_LENGTH,
+  type ScopeKind,
+  type SourceRange,
+} from "./flow-check.js";
+export {
   APPROVAL_OUTPUT_SCHEMA,
   flowOutputSchema,
   formInputSchema,
