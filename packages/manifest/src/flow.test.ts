@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { BundleManifest } from "./bundle.js";
 import { bundleExpressions } from "./bundle-check.js";
-import { checkFlow, type FlowBody, flowExpressions } from "./flow.js";
+import { checkFlow, type FlowBody, flowExpressions, upgradeFlowBody } from "./flow.js";
 import { RESERVED_STEP_NAMES } from "./flow-scope.js";
 import { registerPlatformKinds } from "./kinds.js";
 import { KindRegistry } from "./registry.js";
@@ -69,6 +69,104 @@ describe("a wait", () => {
       { path: "/body/nodes/pause/until", expression: "trigger.when" },
     ]);
     expect(flowExpressions(flow({ seconds: 5 }) as unknown as FlowBody)).toEqual([]);
+  });
+});
+
+describe("an approval's outcomes", () => {
+  const nodes = {
+    start: manual,
+    ask: { type: "approval", title: "Ok?" },
+    yes: { type: "set", values: { a: "1" } },
+    no: { type: "set", values: { a: "2" } },
+    late: { type: "set", values: { a: "3" } },
+  };
+  const edge = (to: string, more: object = {}) => ({ from: "ask", to, ...more });
+  // Only what the edges say: a node nothing leads to is not what these tests are about.
+  const check = (edges: object[]) =>
+    checkFlow({
+      nodes,
+      edges: [{ from: "start", to: "ask" }, ...edges],
+    } as unknown as FlowBody).filter((one) => one.path.startsWith("/body/edges/"));
+
+  test("an edge out of an approval names approved, refused or timed_out", () => {
+    expect(
+      check([
+        edge("yes", { output: "approved" }),
+        edge("no", { output: "refused" }),
+        edge("late", { output: "timed_out" }),
+      ]),
+    ).toEqual([]);
+  });
+
+  test("an edge that says nothing is refused, naming the three words", () => {
+    const found = check([edge("yes")]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.path).toBe("/body/edges/1/output");
+    expect(found[0]?.message).toBe(
+      'an edge leaving the approval "ask" must say which outcome: approved, refused, timed_out',
+    );
+  });
+
+  test("a word that is not an outcome is refused, and the error path stays for real failures", () => {
+    expect(check([edge("yes", { output: "maybe" })])[0]?.message).toContain('no outcome "maybe"');
+    expect(check([edge("no", { error: true })])).toEqual([]);
+    expect(check([edge("no", { error: true, output: "refused" })])[0]?.message).toContain(
+      "not both",
+    );
+  });
+
+  test("only a branch or an approval has named outputs", () => {
+    const found = checkFlow({
+      nodes,
+      edges: [
+        { from: "start", to: "ask" },
+        { from: "yes", to: "no", output: "x" },
+      ],
+    } as unknown as FlowBody).filter((one) => one.path.startsWith("/body/edges/"));
+    expect(found[0]?.message).toContain("only a branch or an approval");
+  });
+
+  test("the upgrade labels the approved path and splits an error edge into refused and timed_out", () => {
+    const old = {
+      nodes,
+      edges: [
+        { from: "start", to: "ask" },
+        edge("yes"),
+        edge("no", { error: true }),
+        { from: "yes", to: "late", error: true },
+      ],
+    };
+    const upgraded = upgradeFlowBody(old);
+    expect(upgraded.edges).toEqual([
+      { from: "start", to: "ask" },
+      edge("yes", { output: "approved" }),
+      edge("no", { output: "refused" }),
+      edge("no", { output: "timed_out" }),
+      { from: "yes", to: "late", error: true },
+    ]);
+    expect(check(upgraded.edges.slice(1))).toEqual([]);
+    expect(old.edges).toHaveLength(4);
+  });
+
+  test("the upgrade is idempotent, and gives an approval with no error edge none", () => {
+    const old = { nodes, edges: [edge("yes")] };
+    const once = upgradeFlowBody(old);
+    expect(once.edges).toEqual([edge("yes", { output: "approved" })]);
+    expect(upgradeFlowBody(once)).toBe(once);
+    const split = upgradeFlowBody({ nodes, edges: [edge("no", { error: true })] });
+    expect(upgradeFlowBody(split)).toBe(split);
+    expect(split.edges).toEqual([
+      edge("no", { output: "refused" }),
+      edge("no", { output: "timed_out" }),
+    ]);
+    // An approval that already names an outcome is the new shape: its error edge is a real failure's.
+    const fresh = {
+      nodes,
+      edges: [edge("yes", { output: "approved" }), edge("no", { error: true })],
+    };
+    expect(upgradeFlowBody(fresh)).toBe(fresh);
+    const plain = { nodes: { start: manual }, edges: [] };
+    expect(upgradeFlowBody(plain)).toBe(plain);
   });
 });
 

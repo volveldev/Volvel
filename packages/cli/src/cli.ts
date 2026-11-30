@@ -22,6 +22,7 @@ import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { tenantExport, tenantImport } from "./tenant-move.js";
 import { writeEnvTypes } from "./types.js";
+import { describeUpgrade, upgradeRepository } from "./upgrade.js";
 import { widgetCommand } from "./widget.js";
 
 export { CliError };
@@ -328,6 +329,18 @@ async function convert(args: string[], io: Io) {
     keepReferences: values["keep-references"] === true,
   });
   for (const line of describeConvert(result)) io.out(line);
+}
+
+async function upgrade(args: string[], io: Io) {
+  const { values } = parseArgs({
+    args,
+    options: { ...directoryOption, "dry-run": { type: "boolean" as const } },
+  });
+  const result = await upgradeRepository({
+    directory: resolve(values.dir ?? "."),
+    dryRun: values["dry-run"] === true,
+  });
+  for (const line of describeUpgrade(result)) io.out(line);
 }
 
 async function schemas(args: string[], io: Io) {
@@ -1321,6 +1334,10 @@ const HANDLERS: Record<CommandName, (rest: string[], io: Io) => Promise<number>>
   },
   convert: async (rest, io) => {
     await convert(rest, io);
+    return 0;
+  },
+  upgrade: async (rest, io) => {
+    await upgrade(rest, io);
     return 0;
   },
   run: async (rest, io) => {

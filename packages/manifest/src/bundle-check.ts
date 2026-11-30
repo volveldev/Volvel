@@ -5,6 +5,7 @@ import {
   type BundleManifest,
   keyOf,
   needsFormat4,
+  needsFormat5,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
@@ -623,6 +624,13 @@ export function checkBundleAssets(
     for (const manifest of bundle.manifests.filter(needsFormat4)) {
       problems.push(
         `${manifest.path} (${manifest.kind}): a key, a title, a tool name and a source need bundle format 4. Build with a current SDK and CLI.`,
+      );
+    }
+  }
+  if (bundle.formatVersion < 5) {
+    for (const manifest of bundle.manifests.filter(needsFormat5)) {
+      problems.push(
+        `${manifest.path} (${manifest.kind}): an edge that leaves an approval by an outcome needs bundle format 5. Build with a current SDK and CLI.`,
       );
     }
   }

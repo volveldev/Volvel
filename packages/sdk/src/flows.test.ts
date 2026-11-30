@@ -125,3 +125,32 @@ describe("a flow's choice of flow, tags and layout", () => {
     expect(body.layout).toEqual({ at: { x: 0, y: 10 }, each: { x: 200, y: 10 } });
   });
 });
+
+describe("an approval's outcomes", () => {
+  test("an edge out of an approval names its outcome with `when`, and `error` stays for real failures", () => {
+    const flow = defineFlow({
+      path: "orders/decide",
+      nodes: {
+        start: trigger.manual(),
+        ask: step.approval("Approve the order", { timeoutSeconds: 3600 }),
+        yes: step.set({ a: "1" }),
+        no: step.set({ a: "2" }),
+        broken: step.fail("'The detail could not be worked out'"),
+      },
+      edges: [
+        ["start", "ask"],
+        ["ask", "yes", { when: "approved" }],
+        ["ask", "no", { when: "refused" }],
+        ["ask", "no", { when: "timed_out" }],
+        ["ask", "broken", { error: true }],
+      ],
+    });
+    expect((flow.toManifest("flow").body as { edges: object[] }).edges).toEqual([
+      { from: "start", to: "ask" },
+      { from: "ask", to: "yes", output: "approved" },
+      { from: "ask", to: "no", output: "refused" },
+      { from: "ask", to: "no", output: "timed_out" },
+      { from: "ask", to: "broken", error: true },
+    ]);
+  });
+});

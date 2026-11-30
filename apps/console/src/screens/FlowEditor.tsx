@@ -1,4 +1,5 @@
 import {
+  APPROVAL_OUTCOMES,
   checkFlow,
   FORM_RESERVED_NAMES,
   type FlowBody as ManifestFlow,
@@ -286,7 +287,7 @@ export function changedScript(
   return { script, inputs: kept, with: grants };
 }
 
-/** The handles a node offers for edges leaving it: one per case of a branch, and the error path. */
+/** The handles a node offers for edges leaving it: one per case of a branch or outcome of an approval, and the error path. */
 function outputs(node: FlowNode): { id: string; label: string }[] {
   if (node.type === "branch") {
     const cases = (node.cases as { name: string }[] | undefined) ?? [];
@@ -294,6 +295,14 @@ function outputs(node: FlowNode): { id: string; label: string }[] {
     return [
       ...cases.map((one) => ({ id: `case:${one.name}`, label: one.name })),
       { id: `case:${OTHERWISE}`, label: OTHERWISE },
+      { id: "error", label: "on error" },
+    ];
+  }
+  if (node.type === "approval") {
+    // An approval leaves by what was decided, each an edge like a branch's case. The error path
+    // is for a real failure, such as a detail that cannot be worked out.
+    return [
+      ...APPROVAL_OUTCOMES.map((outcome) => ({ id: `case:${outcome}`, label: outcome })),
       { id: "error", label: "on error" },
     ];
   }
@@ -2301,7 +2310,7 @@ export function FlowEditor({
                         label="Give up after"
                         value={node.timeoutSeconds as number | undefined}
                         required={false}
-                        hint="When nobody has decided by then, the step fails, and its error path is taken if it has one. Left empty, it waits as long as it takes."
+                        hint="When nobody has decided by then, the step leaves by timed_out, and fails if nothing is connected there. Left empty, it waits as long as it takes."
                         onChange={(timeoutSeconds) => update(chosen.id, { timeoutSeconds })}
                       />
                       <ApproversFields

@@ -942,8 +942,12 @@ export const step = {
       ? { type: "delay", seconds }
       : { type: "delay", until: seconds.until },
   /**
-   * Pauses until a person approves. Rejecting, or the timeout passing, fails the
-   * step. `approvers` names who may decide: members of these groups, or holders
+   * Pauses until a person decides. It leaves by one of three outcomes, each an edge written
+   * `[ask, next, { when: "approved" }]`, `"refused"` or `"timed_out"` (the time in
+   * `timeoutSeconds` passed with no decision). An edge out of an approval must name its
+   * outcome. An outcome with no edge fails the step, and the flow. The error path, `{ error: true }`,
+   * is for a real failure. Whoever the flow hands the decision to reads `steps.ask.output.decided_by`
+   * (`{ type, id, name }`, null for a timeout) and `comment`. `approvers` names who may decide: members of these groups, or holders
    * of these roles. Without it, anyone who may decide approvals here may.
    * It is listed in its workspace; `surface: "tenant"` lists it on the tenant's
    * page too.
@@ -995,7 +999,10 @@ export const step = {
   fail: (message: string): FlowNode => ({ type: "fail", message }),
 };
 
-/** An edge: `[from, to]`, or with an option naming a branch case or marking the error path. */
+/**
+ * An edge: `[from, to]`, or with an option naming a branch case or an approval's outcome
+ * (`approved`, `refused`, `timed_out`), or marking the error path.
+ */
 export type FlowEdge<Node extends string> =
   | [from: Node, to: Node]
   | [from: Node, to: Node, options: { when?: string; error?: boolean }];

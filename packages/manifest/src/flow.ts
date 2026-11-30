@@ -32,9 +32,12 @@ export interface FlowBody {
 export interface FlowEdge {
   from: string;
   to: string;
-  /** Leaves a branch by this case, or by "otherwise". */
+  /**
+   * Leaves a branch by this case, or by "otherwise". Leaves an approval by `approved`, `refused`
+   * or `timed_out`.
+   */
   output?: string;
-  /** The error path of `from`: taken when that step fails. */
+  /** The error path of `from`: taken when that step fails for real, and only then. */
   error?: boolean;
 }
 
@@ -198,6 +201,54 @@ export const RESPONSE_HEADERS_REFUSED: readonly string[] = [
 ];
 
 export const OTHERWISE = "otherwise";
+
+/** The ways an approval ends, each an edge out of it as a branch's case is. Decision 0009, 5. */
+export const APPROVAL_OUTCOMES = ["approved", "refused", "timed_out"] as const;
+export type ApprovalOutcome = (typeof APPROVAL_OUTCOMES)[number];
+
+/**
+ * Brings a flow written before 0.8 to the shape it has now: an edge out of an approval that says
+ * nothing is the `approved` path, and an `error` edge out of one stood for a refusal and for a
+ * timeout, so it becomes a `refused` edge and a `timed_out` edge to the same step. An approval
+ * with no error edge gets none. Pure and idempotent: a flow already upgraded comes back the same,
+ * and the argument is never changed. The one definition every place that reads an older flow uses.
+ *
+ * An approval is taken to be written the old way when none of its edges names an outcome. One
+ * that has any is already written the new way, and its `error` edge, if it has one, is for a real
+ * failure and stays. That is how a flow is told from an old one without a version to read: an
+ * approval of the new shape that has only an error edge is the one case it cannot tell apart.
+ */
+export function upgradeFlowBody<T extends { nodes?: unknown; edges?: unknown }>(body: T): T {
+  const nodes = body.nodes as Record<string, { type?: string } | null> | undefined;
+  const edges = body.edges;
+  if (!nodes || typeof nodes !== "object" || !Array.isArray(edges)) return body;
+  const named = new Set(
+    (edges as (FlowEdge | null)[]).filter((edge) => edge?.output !== undefined).map((e) => e?.from),
+  );
+  const approvals = new Set(
+    Object.entries(nodes)
+      .filter(([id, node]) => node?.type === "approval" && !named.has(id))
+      .map(([id]) => id),
+  );
+  if (approvals.size === 0) return body;
+  let changed = false;
+  const upgraded: FlowEdge[] = [];
+  for (const edge of edges as FlowEdge[]) {
+    if (!edge || !approvals.has(edge.from)) {
+      upgraded.push(edge);
+    } else if (edge.error) {
+      changed = true;
+      const { error: _error, ...rest } = edge;
+      upgraded.push({ ...rest, output: "refused" }, { ...rest, output: "timed_out" });
+    } else if (edge.output === undefined) {
+      changed = true;
+      upgraded.push({ ...edge, output: "approved" });
+    } else {
+      upgraded.push(edge);
+    }
+  }
+  return changed ? { ...body, edges: upgraded } : body;
+}
 
 /**
  * The starts of a flow that have an address of their own, a webhook or a form,
@@ -372,10 +423,17 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
       });
     }
     if (edge.output !== undefined) {
-      if (from && from.type !== "branch") {
+      if (from?.type === "approval") {
+        if (!(APPROVAL_OUTCOMES as readonly string[]).includes(edge.output)) {
+          issues.push({
+            path: `${at}/output`,
+            message: `the approval "${edge.from}" has no outcome "${edge.output}": it is ${APPROVAL_OUTCOMES.join(", ")}`,
+          });
+        }
+      } else if (from && from.type !== "branch") {
         issues.push({
           path: `${at}/output`,
-          message: `only a branch has named outputs, and "${edge.from}" is a ${from.type}`,
+          message: `only a branch or an approval has named outputs, and "${edge.from}" is a ${from.type}`,
         });
       } else if (
         from?.type === "branch" &&
@@ -392,6 +450,18 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
       issues.push({
         path: `${at}/output`,
         message: `an edge leaving the branch "${edge.from}" must say which case it follows`,
+      });
+    }
+    if (from?.type === "approval" && edge.output === undefined && !edge.error) {
+      issues.push({
+        path: `${at}/output`,
+        message: `an edge leaving the approval "${edge.from}" must say which outcome: ${APPROVAL_OUTCOMES.join(", ")}`,
+      });
+    }
+    if (from?.type === "approval" && edge.error && edge.output !== undefined) {
+      issues.push({
+        path: `${at}/error`,
+        message: `an edge leaving the approval "${edge.from}" is an outcome (${edge.output}) or the error path for a real failure, not both`,
       });
     }
     if (edge.error && from?.type === "trigger") {

@@ -34,7 +34,7 @@ import {
   hasBasis,
   setBasis,
 } from "./basis.js";
-import { loadBundle } from "./bundles.js";
+import { loadUpgradedBundle } from "./bundles.js";
 import { exportChanged } from "./code-slices.js";
 import { unfitBindings } from "./connectors.js";
 
@@ -310,7 +310,7 @@ export async function deployBundle(
       `This bundle was built for a core from ${bundle.core_min}, which this instance no longer runs: it runs ${kernel.version} and supports bundles built for ${OLDEST_SUPPORTED_BUNDLE_CORE} or later. Rebuild the bundle with a current SDK.`,
     );
   }
-  const content = await loadBundle(kernel, bundle);
+  const content = await loadUpgradedBundle(kernel, bundle);
   // A version of a widget keeps its files for good: a changed one is refused before anything is applied.
   await storeWidgetVersions(trx, workspace.tenantId, workspace.id, { id: bundle.id, content });
   const existing = await trx
@@ -366,7 +366,7 @@ export async function deployBundle(
       .where("id", "=", current.active_bundle_id)
       .executeTakeFirst();
     if (before) {
-      const loadedBefore = await loadBundle(kernel, before);
+      const loadedBefore = await loadUpgradedBundle(kernel, before);
       codeBefore = loadedBefore.code;
       const was = loadedBefore.manifests;
       for (const [manifest, row] of matchByKey(was, existing)) {

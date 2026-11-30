@@ -6,6 +6,7 @@ import {
   type BundleManifest,
   bundleDigest,
   type FlowBody,
+  formatFor,
   type SchemaContext,
   stepOutputSchema,
   validateJson,
@@ -163,7 +164,7 @@ function bundle(
       },
       [
         ["start", "gate"],
-        ["gate", "b"],
+        ["gate", "b", { output: "approved" }],
         ["b", "c"],
       ],
     ),
@@ -420,12 +421,82 @@ function bundle(
           surface: "tenant",
         },
         send: set({ sent: "trigger.id" }),
-        refused: set({ why: "steps.gate.error.message" }),
+        refused: set({
+          why: "steps.gate.output.comment",
+          by: "steps.gate.output.decided_by.name",
+          outcome: "steps.gate.output.outcome",
+        }),
+        late: set({ late: "steps.gate.output.approved" }),
       },
       [
         ["start", "gate"],
-        ["gate", "send"],
-        ["gate", "refused", { error: true }],
+        ["gate", "send", { output: "approved" }],
+        ["gate", "refused", { output: "refused" }],
+        ["gate", "late", { output: "timed_out" }],
+      ],
+    ),
+    // An approval whose refusal has no edge, with an error edge beside it: the error path is for a
+    // real failure, so a refusal ends the flow.
+    flow(
+      "unrouted-refusal",
+      {
+        start: manual,
+        gate: { type: "approval", title: "Only yes", timeoutSeconds: 3600, surface: "tenant" },
+        send: set({ sent: "true" }),
+        caught: set({ caught: "true" }),
+      },
+      [
+        ["start", "gate"],
+        ["gate", "send", { output: "approved" }],
+        ["gate", "caught", { error: true }],
+      ],
+    ),
+    // A detail that cannot be worked out is a real failure, and takes the error edge.
+    flow(
+      "broken-detail",
+      {
+        start: manual,
+        gate: { type: "approval", title: "Broken", detail: "trigger.nothing.at.all" },
+        send: set({ sent: "true" }),
+        caught: set({ caught: "steps.gate.error.message" }),
+      },
+      [
+        ["start", "gate"],
+        ["gate", "send", { output: "approved" }],
+        ["gate", "caught", { error: true }],
+      ],
+    ),
+    // In format 5 an approval with only an error edge is read as written: a refusal has no path.
+    flow(
+      "error-only",
+      {
+        start: manual,
+        gate: { type: "approval", title: "Error only", timeoutSeconds: 3600, surface: "tenant" },
+        caught: set({ caught: "true" }),
+      },
+      [
+        ["start", "gate"],
+        ["gate", "caught", { error: true }],
+      ],
+    ),
+    flow(
+      "waiting-outcome",
+      {
+        start: manual,
+        gate: { type: "approval", title: "Join", timeoutSeconds: 3600 },
+        yes: set({ yes: "true" }),
+        no: set({ no: "true" }),
+        late: set({ late: "true" }),
+        after: { type: "join" },
+      },
+      [
+        ["start", "gate"],
+        ["gate", "yes", { output: "approved" }],
+        ["gate", "no", { output: "refused" }],
+        ["gate", "late", { output: "timed_out" }],
+        ["yes", "after"],
+        ["no", "after"],
+        ["late", "after"],
       ],
     ),
     flow(
@@ -437,7 +508,7 @@ function bundle(
       },
       [
         ["start", "gate"],
-        ["gate", "send"],
+        ["gate", "send", { output: "approved" }],
       ],
     ),
     flow(
@@ -571,7 +642,7 @@ function bundle(
     ),
   ]);
   const unsigned = {
-    formatVersion: 1 as const,
+    formatVersion: formatFor(1, manifests),
     sdkVersion: "0.2.0",
     core: { min: "0.0.0", below: "99.0.0" },
     manifests,
@@ -1736,7 +1807,16 @@ describe("waiting", () => {
     const done = await finished(id);
     expect(done.state).toBe("succeeded");
     expect(done.output).toEqual({ send: { sent: "1001" } });
-    expect(step(done, "gate").output).toEqual({ approved: true, comment: "Known customer" });
+    expect(step(done, "gate")).toMatchObject({ outputName: "approved" });
+    expect(step(done, "gate").output).toEqual({
+      outcome: "approved",
+      approved: true,
+      comment: "Known customer",
+      decided_by: { type: "member", id: expect.any(String), name: expect.any(String) },
+    });
+    // The other two outcomes of the approval were not taken.
+    expect(step(done, "refused").status).toBe("skipped");
+    expect(step(done, "late").status).toBe("skipped");
     expect(await outputsHold(id)).toBeGreaterThanOrEqual(2);
     // Deciding twice is refused.
     expect(
@@ -1766,7 +1846,7 @@ describe("waiting", () => {
         },
         edges: [
           { from: "start", to: "gate" },
-          { from: "gate", to: "after" },
+          { from: "gate", to: "after", output: "approved" },
         ],
       },
     });
@@ -1786,7 +1866,7 @@ describe("waiting", () => {
     await alice.delete(`${ws()}/drafts/drafted/ask`);
   });
 
-  test("a rejection fails the step, which takes its error path", async () => {
+  test("a refusal takes the refused edge, and the flow reads the comment and who decided", async () => {
     const id = await start("approving", { id: "1002", total: 9000 });
     await until(
       () => read(id),
@@ -1798,8 +1878,247 @@ describe("waiting", () => {
     });
     const done = await finished(id);
     expect(done.status).toBe("succeeded");
-    expect(done.output).toEqual({ refused: { why: "Rejected: Over the limit" } });
+    expect(done.output).toEqual({
+      refused: { why: "Over the limit", by: expect.any(String), outcome: "refused" },
+    });
     expect(step(done, "send").status).toBe("skipped");
+    expect(step(done, "late").status).toBe("skipped");
+    // A routed refusal is a step that succeeded, by its outcome, and the lists still say rejected.
+    expect(step(done, "gate")).toMatchObject({ status: "succeeded", outputName: "refused" });
+    const decided = (await alice.get(`/tenants/${tenant}/approvals/decided`)).body.items as Any[];
+    expect(decided.find((one) => one.flowRunId === id)).toMatchObject({
+      approved: false,
+      comment: "Over the limit",
+    });
+  });
+
+  test("an approval nobody decides takes its timed_out edge", async () => {
+    const id = await start("approving", { id: "1003", total: 1 });
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    await t.db
+      .updateTable("step_run")
+      .set({ wake_at: new Date(Date.now() - 1000) })
+      .where("flow_run_id", "=", id)
+      .where("node_id", "=", "gate")
+      .execute();
+    await advanceDueFlows(t.kernel);
+    const done = await finished(id);
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "gate")).toMatchObject({
+      status: "succeeded",
+      outputName: "timed_out",
+      output: { outcome: "timed_out", approved: false, comment: null, decided_by: null },
+    });
+    expect(step(done, "late").status).toBe("succeeded");
+    expect(step(done, "send").status).toBe("skipped");
+    expect(step(done, "refused").status).toBe("skipped");
+  });
+
+  test("a join after an approval's outcomes waits for the one taken, the others being dead", async () => {
+    const id = await start("waiting-outcome");
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, {
+      decision: "reject",
+      comment: "No",
+    });
+    const done = await finished(id);
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "no").status).toBe("succeeded");
+    expect(step(done, "yes").status).toBe("skipped");
+    expect(step(done, "late").status).toBe("skipped");
+    expect(step(done, "after").status).toBe("succeeded");
+  });
+
+  test("a refusal with no refused edge fails the flow as it did, even beside an error edge", async () => {
+    const id = await start("unrouted-refusal");
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, {
+      decision: "reject",
+      comment: "Not today",
+    });
+    const done = await finished(id);
+    expect(done.status).toBe("failed");
+    expect(done.error.message).toBe('The step "gate" failed: Rejected: Not today');
+    expect(step(done, "gate")).toMatchObject({ status: "failed", outputName: "refused" });
+    expect(step(done, "caught")?.status).not.toBe("succeeded");
+    // The list of what was decided still says it was rejected.
+    const decided = (await alice.get(`/tenants/${tenant}/approvals/decided`)).body.items as Any[];
+    expect(decided.find((one) => one.flowRunId === id)).toMatchObject({ approved: false });
+  });
+
+  test("a timeout with no timed_out edge fails the flow, and takes no error edge", async () => {
+    const id = await start("unrouted-refusal");
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    await t.db
+      .updateTable("step_run")
+      .set({ wake_at: new Date(Date.now() - 1000) })
+      .where("flow_run_id", "=", id)
+      .where("node_id", "=", "gate")
+      .execute();
+    await advanceDueFlows(t.kernel);
+    const done = await finished(id);
+    expect(done.status).toBe("failed");
+    expect(done.error.message).toBe(
+      'The step "gate" failed: Nobody decided before the approval timed out.',
+    );
+    expect(step(done, "caught")?.status).not.toBe("succeeded");
+  });
+
+  test("a detail that cannot be worked out is a real failure, and takes the error edge", async () => {
+    const id = await start("broken-detail");
+    const done = await finished(id);
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "gate").status).toBe("failed");
+    expect(step(done, "caught").status).toBe("succeeded");
+    expect(step(done, "send").status).toBe("skipped");
+  });
+
+  test("a format 5 bundle is read as written: an approval with only an error edge is not upgraded", async () => {
+    const id = await start("error-only");
+    await until(
+      () => read(id),
+      (r) => step(r, "gate")?.status === "waiting",
+    );
+    const definition = (await alice.get(`${ws()}/flow-runs/${id}/definition`)).body;
+    expect(definition.edges).toEqual([
+      { from: "start", to: "gate" },
+      { from: "gate", to: "caught", error: true },
+    ]);
+    await alice.post(`${ws()}/flow-runs/${id}/approvals/gate`, {
+      decision: "reject",
+      comment: "No",
+    });
+    const done = await finished(id);
+    expect(done.status).toBe("failed");
+    expect(step(done, "caught")?.status).not.toBe("succeeded");
+  });
+
+  test("a format 4 bundle, as an older CLI built it, is read upgraded and behaves as it did", async () => {
+    const flows = [
+      flow(
+        "old-approval",
+        {
+          start: manual,
+          gate: { type: "approval", title: "Old", timeoutSeconds: 3600 },
+          send: set({ sent: "true" }),
+          caught: set({ caught: "true" }),
+        },
+        [
+          ["start", "gate"],
+          ["gate", "send"],
+          ["gate", "caught", { error: true }],
+        ],
+      ),
+      // The shape that format 5 reads as written, in format 4 stands for an old flow.
+      flow(
+        "old-error-only",
+        {
+          start: manual,
+          gate: { type: "approval", title: "Old", timeoutSeconds: 3600 },
+          caught: set({ caught: "true" }),
+        },
+        [
+          ["start", "gate"],
+          ["gate", "caught", { error: true }],
+        ],
+      ),
+    ];
+    const unsigned = {
+      formatVersion: 4 as const,
+      sdkVersion: "0.2.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests: flows,
+      code: "",
+    };
+    const old: Bundle = { ...unsigned, digest: bundleDigest(unsigned) };
+    // A bundle that says an outcome is not format 4.
+    const claims = {
+      ...unsigned,
+      manifests: [
+        flow(
+          "claims",
+          { start: manual, gate: { type: "approval", title: "X" }, a: set({ a: "1" }) },
+          [
+            ["start", "gate"],
+            ["gate", "a", { output: "approved" }],
+          ],
+        ),
+      ],
+    };
+    const refusedUpload = await alice.post(`${ws()}/bundles`, {
+      ...claims,
+      digest: bundleDigest(claims),
+    });
+    expect(refusedUpload.status).toBe(400);
+    expect(JSON.stringify(refusedUpload.body)).toContain("format 5");
+    try {
+      const stored = await alice.post(`${ws()}/bundles`, old);
+      expect(stored.status, JSON.stringify(stored.body)).toBeLessThan(300);
+      const put = await alice.post(`${ws()}/deployments`, {
+        bundleId: stored.body.id,
+        allowDelete: bundle().manifests.map((one) => one.path),
+      });
+      expect(put.status, JSON.stringify(put.body)).toBe(201);
+      const refused = await start("old-approval");
+      await until(
+        () => read(refused),
+        (r) => step(r, "gate")?.status === "waiting",
+      );
+      await alice.post(`${ws()}/flow-runs/${refused}/approvals/gate`, {
+        decision: "reject",
+        comment: "No",
+      });
+      const done = await finished(refused);
+      // The bundle holds the old shape, and the flow is read in the new one.
+      const definition = (await alice.get(`${ws()}/flow-runs/${refused}/definition`)).body;
+      expect(definition.edges).toEqual([
+        { from: "start", to: "gate" },
+        { from: "gate", to: "send", output: "approved" },
+        { from: "gate", to: "caught", output: "refused" },
+        { from: "gate", to: "caught", output: "timed_out" },
+      ]);
+      expect(done.status).toBe("succeeded");
+      expect(step(done, "caught").status).toBe("succeeded");
+      expect(step(done, "send").status).toBe("skipped");
+
+      const approved = await start("old-approval");
+      await until(
+        () => read(approved),
+        (r) => step(r, "gate")?.status === "waiting",
+      );
+      await alice.post(`${ws()}/flow-runs/${approved}/approvals/gate`, { decision: "approve" });
+      const ok = await finished(approved);
+      expect(step(ok, "send").status).toBe("succeeded");
+      expect(step(ok, "caught").status).toBe("skipped");
+
+      const errorOnly = await start("old-error-only");
+      const upgraded = (await alice.get(`${ws()}/flow-runs/${errorOnly}/definition`)).body;
+      expect(upgraded.edges).toEqual([
+        { from: "start", to: "gate" },
+        { from: "gate", to: "caught", output: "refused" },
+        { from: "gate", to: "caught", output: "timed_out" },
+      ]);
+      await alice.post(`${ws()}/flow-runs/${errorOnly}/cancel`);
+    } finally {
+      const stored = await alice.post(`${ws()}/bundles`, bundle());
+      const back = await alice.post(`${ws()}/deployments`, {
+        bundleId: stored.body.id,
+        allowDelete: ["old-approval", "old-error-only"],
+      });
+      expect(back.status, JSON.stringify(back.body)).toBe(201);
+    }
   });
 
   test("an approval nobody decides times out and fails", async () => {

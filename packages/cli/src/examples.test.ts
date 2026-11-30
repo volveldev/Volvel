@@ -68,9 +68,9 @@ describe.each(["higher-ed-devices", "fernhill"])("the %s example", (name) => {
     const built = await buildRepository({ directory: example(name) });
     expect(built.bundle.manifests.length).toBeGreaterThan(10);
     if (name === "fernhill") {
-      // Its handbook's pages each say their title, which a bundle has carried since format 4.
+      // Its handbook's pages each say their title (format 4), and its reorder flow leaves its approval by outcomes (format 5).
       // An instance old enough not to know that format knows no pages either.
-      expect(built.bundle.formatVersion).toBe(4);
+      expect(built.bundle.formatVersion).toBe(5);
       expect(
         built.bundle.manifests.filter((manifest) => manifest.kind === "doc").map((doc) => doc.path),
       ).toEqual([
@@ -94,8 +94,8 @@ describe.each(["higher-ed-devices", "fernhill"])("the %s example", (name) => {
       expect(source("handbook/front-desk/invoices")).toContain("type: explanation");
       expect(source("handbook/front-desk/checking-in/late-arrivals")).toContain("type: reference");
     } else {
-      // It says no key, title or tool name, so it still deploys to an instance from before them.
-      expect(built.bundle.formatVersion).toBeLessThan(4);
+      // It says no key, title or tool name; its review flow leaves its approval by outcomes, which is format 5.
+      expect(built.bundle.formatVersion).toBe(5);
     }
   }, 120_000);
 
