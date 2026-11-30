@@ -1,0 +1,265 @@
+/**
+ * The summary sentence at the top of a step's drawer (board 8, rule 2): what the step runs, what
+ * it takes, what it gives and where it goes, written from its settings. One pure function for
+ * every kind, so that the sentence changes as the settings do and each kind's words are tested.
+ *
+ * A sentence is a list of parts. Text is text; an expression is drawn as the same chips its field
+ * draws; a step is a step's chip; a name (a script, a flow, a field) is set in code.
+ */
+
+export type SentencePart =
+  | { text: string }
+  /** An expression, drawn as the chips its field shows at rest. */
+  | { expr: string }
+  /** A step of the flow. */
+  | { step: string }
+  /** A name in code: a script, a flow, an event, a field. */
+  | { code: string };
+
+export interface SentenceContext {
+  /** The steps the step's next leads to. */
+  next: readonly string[];
+  /** The names of what the step gives, where its output is typed as an object. */
+  gives?: readonly string[] | undefined;
+}
+
+type Settings = Record<string, unknown> & { type: string };
+
+const t = (text: string): SentencePart => ({ text });
+const str = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value : undefined;
+
+/** "a, b and c", with each item its own parts. */
+export function listed(items: SentencePart[][], last = "and"): SentencePart[] {
+  const out: SentencePart[] = [];
+  items.forEach((item, at) => {
+    if (at > 0) out.push(t(at === items.length - 1 ? ` ${last} ` : ", "));
+    out.push(...item);
+  });
+  return out;
+}
+
+const WAIT_UNITS: [number, string][] = [
+  [86400, "day"],
+  [3600, "hour"],
+  [60, "minute"],
+  [1, "second"],
+];
+
+/** A number of seconds in the largest unit it divides into: "3 days", "90 seconds". */
+export function durationWords(seconds: number): string {
+  for (const [size, unit] of WAIT_UNITS) {
+    if (seconds >= size && seconds % size === 0) {
+      const count = seconds / size;
+      return `${count} ${unit}${count === 1 ? "" : "s"}`;
+    }
+  }
+  return `${seconds} seconds`;
+}
+
+const START_WORDS: Record<string, string> = {
+  manual: "Starts the flow by hand, from the API, by an agent or from another flow",
+  schedule: "Starts the flow on a schedule",
+  webhook: "Starts the flow when a request comes to its address",
+  form: "Starts the flow when its form is sent",
+};
+
+/** What the step does, before where it goes. */
+function body(id: string, node: Settings, gives: readonly string[] | undefined): SentencePart[] {
+  const givesFields = (): SentencePart[] =>
+    gives && gives.length > 0
+      ? [t(" Gives "), ...listed(gives.map((name) => [{ code: name }])), t(".")]
+      : [];
+  switch (node.type) {
+    case "trigger": {
+      const trigger = (node.trigger ?? {}) as Record<string, unknown>;
+      const type = String(trigger.type ?? "manual");
+      if (type === "event") {
+        const event = str(trigger.event);
+        const filter = str(trigger.filter);
+        return event
+          ? [
+              t("Starts the flow when "),
+              { code: event },
+              t(" is published"),
+              ...(filter ? [t(" and "), { expr: filter }, t(" holds")] : []),
+              t("."),
+            ]
+          : [t("Starts the flow when an event, not chosen yet, is published.")];
+      }
+      if (type === "schedule") {
+        const cron = str(trigger.cron);
+        return cron
+          ? [t("Starts the flow on the schedule "), { code: cron }, t(".")]
+          : [t(`${START_WORDS.schedule}.`)];
+      }
+      return [t(`${START_WORDS[type] ?? "Starts the flow"}.`)];
+    }
+    case "script": {
+      const script = str(node.script);
+      if (!script) return [t("Runs no script yet.")];
+      const input = str(node.input);
+      const inputs = Object.values((node.inputs as Record<string, string> | undefined) ?? {})
+        .map(str)
+        .filter((one): one is string => one !== undefined);
+      return [
+        t("Runs "),
+        { code: script },
+        ...(input
+          ? [t(" with "), { expr: input }]
+          : inputs.length > 0
+            ? [t(" with "), ...listed(inputs.map((one) => [{ expr: one }]))]
+            : []),
+        t("."),
+        ...givesFields(),
+      ];
+    }
+    case "foreach": {
+      const script = str(node.script);
+      const flow = str(node.flow);
+      const flowFrom = str(node.flowFrom);
+      const items = str(node.items);
+      const atOnce = typeof node.concurrency === "number" ? node.concurrency : 1;
+      return [
+        t("Runs "),
+        ...(script
+          ? [{ code: script }]
+          : flow
+            ? [t("the flow "), { code: flow }]
+            : flowFrom
+              ? [t("the flow "), { expr: flowFrom }]
+              : node.flow !== undefined || node.flowFrom !== undefined
+                ? [t("no flow yet")]
+                : [t("no script yet")]),
+        t(" once for each item of "),
+        ...(items ? [{ expr: items }] : [t("a list not chosen yet")]),
+        t(atOnce > 1 ? `, ${atOnce} at a time.` : ", one at a time."),
+        t(" Gives a list of what each run gave."),
+      ];
+    }
+    case "subflow": {
+      const flow = str(node.flow);
+      const flowFrom = str(node.flowFrom);
+      const input = str(node.input);
+      if (!flow && !flowFrom) return [t("Runs no flow yet.")];
+      return [
+        t("Runs the flow "),
+        flow ? { code: flow } : { expr: flowFrom as string },
+        ...(input ? [t(" with "), { expr: input }] : []),
+        t(" and waits for it to end."),
+        ...givesFields(),
+      ];
+    }
+    case "set": {
+      const names = Object.keys((node.values as Record<string, string> | undefined) ?? {});
+      return names.length === 0
+        ? [t("Sets no values yet.")]
+        : [t("Sets "), ...listed(names.map((name) => [{ code: name }])), t(".")];
+    }
+    case "branch": {
+      const cases = ((node.cases as { name: string }[] | undefined) ?? []).filter(
+        (one) => one.name,
+      );
+      return cases.length === 0
+        ? [t("Goes one way or another, by cases not written yet.")]
+        : [
+            t("Goes the way of the first case that holds: "),
+            ...listed(
+              cases.map((one) => [{ code: one.name }]),
+              "or",
+            ),
+            t(", or otherwise."),
+          ];
+    }
+    case "join":
+      return [t("Waits for every path that leads into it.")];
+    case "delay": {
+      const until = str(node.until);
+      if (until) return [t("Waits until "), { expr: until }, t(".")];
+      if (typeof node.seconds === "number" && node.seconds > 0)
+        return [t(`Waits ${durationWords(node.seconds)}.`)];
+      return [t("Waits for a time not set yet.")];
+    }
+    case "approval": {
+      const title = str(node.title);
+      const approvers =
+        (node.approvers as { groups?: string[]; roles?: string[] } | undefined) ?? {};
+      const who = [...(approvers.groups ?? []), ...(approvers.roles ?? [])];
+      return [
+        t("Asks "),
+        ...(who.length > 0
+          ? listed(
+              who.map((one) => [{ code: one }]),
+              "or",
+            )
+          : [t("anyone who may decide approvals")]),
+        t(" to decide"),
+        ...(title ? [t(` on “${title}”`)] : []),
+        t("."),
+      ];
+    }
+    case "respond": {
+      const status = typeof node.status === "number" ? node.status : 200;
+      const answer = str(node.body);
+      return [
+        t(`Answers the request with ${status}`),
+        ...(answer ? [t(" and "), { expr: answer }] : []),
+        t("."),
+      ];
+    }
+    case "fail": {
+      const message = str(node.message);
+      return message
+        ? [t("Ends the run as failed, with "), { expr: message }, t(".")]
+        : [t("Ends the run as failed.")];
+    }
+    default:
+      return [t(`${id} is a step of a kind this console does not know.`)];
+  }
+}
+
+/** Where it goes on: only the next port, as the cases are said by the step's own words. */
+function then(node: Settings, next: readonly string[]): SentencePart[] {
+  if (node.type === "fail") return [];
+  if (node.type === "branch" || node.type === "approval") return [];
+  if (next.length === 0) return [t(" Then the flow ends.")];
+  return [
+    t(" Then goes to "),
+    ...listed(
+      next.map((step) => [{ step }]),
+      "and",
+    ),
+    t("."),
+  ];
+}
+
+/** The sentence for a step: what it does, what it gives, then where it goes. */
+export function stepSentence(id: string, node: Settings, context: SentenceContext): SentencePart[] {
+  return merge([...body(id, node, context.gives), ...then(node, context.next)]);
+}
+
+/** Neighbouring text parts joined, so the sentence reads (and is tested) as plain text. */
+function merge(parts: SentencePart[]): SentencePart[] {
+  const out: SentencePart[] = [];
+  for (const part of parts) {
+    const last = out.at(-1);
+    if ("text" in part && last && "text" in last) last.text += part.text;
+    else out.push("text" in part ? { text: part.text } : part);
+  }
+  return out;
+}
+
+/** The sentence as plain text, chips written as they read: for tests and for a screen reader. */
+export function sentenceText(parts: readonly SentencePart[]): string {
+  return parts
+    .map((part) =>
+      "text" in part
+        ? part.text
+        : "expr" in part
+          ? part.expr
+          : "step" in part
+            ? part.step
+            : part.code,
+    )
+    .join("");
+}

@@ -110,10 +110,11 @@ import {
 } from "./FlowCanvasParts.tsx";
 import {
   ConnectionsBody,
-  InspectorHeader,
   problemCount,
   RunsNote,
-  StepSections,
+  sectionsFor,
+  ThenNote,
+  ThenRows,
   ThisFlow,
 } from "./FlowInspector.tsx";
 import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
@@ -123,20 +124,13 @@ import { FailInput } from "./FlowStepFail.tsx";
 import { MAX_TAGS, ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
 import {
   ForeachFailsWords,
-  ForeachGivesWords,
   ForeachInput,
   ForeachRuns,
   MAX_AT_ONCE,
   runsWhat,
 } from "./FlowStepForeach.tsx";
 import { JoinArrivals } from "./FlowStepJoin.tsx";
-import {
-  ChildInput,
-  childFlowProblems,
-  GivesNote,
-  SubflowRuns,
-  useChildFlow,
-} from "./FlowStepRunFlow.tsx";
+import { ChildInput, childFlowProblems, SubflowRuns, useChildFlow } from "./FlowStepRunFlow.tsx";
 import { SetValues } from "./FlowStepSet.tsx";
 import {
   missingInputs,
@@ -159,18 +153,33 @@ import {
   wayOf,
 } from "./flow/canvasKeys.ts";
 import { FlowMiniMap, MiniMapToggle, miniMapClass, useMiniMapShown } from "./flow/FlowMiniMap.tsx";
-import { LIT } from "./flow/kindFamily.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
+import { StepDrawer } from "./flow/StepDrawer.tsx";
+import { GivesRows, givesNames } from "./flow/StepGives.tsx";
 import { StepOptionsRow, scriptLimitsOf } from "./flow/StepOptions.tsx";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { StepRun } from "./flow/StepRun.tsx";
 import { type FlowSample, sameValue, sampleOf, useFlowSamples } from "./flow/samples.ts";
 import type { StepOptionsSettings } from "./flow/stepOptionsWords.ts";
+import { stepSentence } from "./flow/stepSentence.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
+
+/**
+ * The sections of a step's drawer whose settings draw boxes of their own (cases, rows of values,
+ * a form's fields): drawn without the drawer's box, so that no box sits inside another.
+ */
+const BARE_SECTIONS: Record<string, ("runs" | "input")[]> = {
+  trigger: ["runs"],
+  branch: ["runs"],
+  join: ["runs"],
+  approval: ["runs", "input"],
+  set: ["input"],
+  respond: ["runs", "input"],
+};
 
 /** A node as the flow's manifest holds it. */
 type FlowNode = GraphNode & Record<string, unknown>;
@@ -959,6 +968,8 @@ export function FlowEditor({
   const opener = useRef<HTMLElement | null>(null);
   const mayWrite = useCan(root, "resource:write");
   const contracts = useFlowContracts(root);
+  /** A step's drawer is read, not changed: a flow drafted for removal, or a person who may not write. */
+  const readOnly = state === "removed" || !mayWrite;
   const [, setTick] = useState(0);
   const scripts = useLoad<{
     items: {
@@ -1292,11 +1303,13 @@ export function FlowEditor({
     setEdges(placed.edges);
     setSelected(id);
     touch();
-    // The focus goes to the new step's settings, where it is named and set up, not to the page.
+    // The focus goes to the new step's drawer, at the pencil of its name, not to the page.
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
         document
-          .querySelector<HTMLElement>('[aria-label="The chosen step"] :is(input, select, textarea)')
+          .querySelector<HTMLElement>(
+            '[aria-label="The chosen step"] :is([data-step-drawer] header button[aria-label^="Rename "], input, select, textarea)',
+          )
           ?.focus({ preventScroll: true }),
       ),
     );
@@ -1456,8 +1469,12 @@ export function FlowEditor({
     );
     setFromList(undefined);
   }, [loaded, fromList]);
-  const update = (id: string, change: Partial<FlowNode>) => {
-    history.record(`Change ${id}`, `${id}:${Object.keys(change).sort().join(",")}`);
+  const update = (id: string, change: Partial<FlowNode>, how?: { alone: true }) => {
+    // A switch of how an input is given is a step to undo of its own, never folded into typing.
+    history.record(
+      `Change ${id}`,
+      how?.alone ? undefined : `${id}:${Object.keys(change).sort().join(",")}`,
+    );
     setNodes((before) =>
       before.map((node) =>
         node.id === id
@@ -1973,11 +1990,18 @@ export function FlowEditor({
       requestAnimationFrame(() =>
         inspector.current
           ?.querySelector<HTMLElement>(
-            "input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]",
+            '[data-step-drawer] header button[aria-label^="Rename "], input:not([type=hidden]):not(:disabled), select:not(:disabled), textarea:not(:disabled), button[role=combobox]',
           )
           ?.focus({ preventScroll: true }),
       ),
     );
+  };
+  /** × on a step's drawer: the step is let go, and the focus goes back to it on the canvas. */
+  const closeStep = () => {
+    const id = selected;
+    setSelected(undefined);
+    setNodes((before) => before.map((one) => (one.selected ? { ...one, selected: false } : one)));
+    if (id) requestAnimationFrame(() => requestAnimationFrame(() => focusStep(id)));
   };
   /** Escape in the settings: back to the chosen step on the canvas. */
   const backToStep = () => {
@@ -2361,11 +2385,13 @@ export function FlowEditor({
   if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
 
   const node = chosen?.data.node;
+  /** The expressions' mistakes: each field underlines its own, so the drawer does not box them again. */
+  const typedMessages = new Set(flowScope.problems.map((one) => one.message));
   /** What the chosen step offers to connect: the same list the canvas draws its dots from. */
   const ports = node ? outputs(node) : [];
   /** The panel's way to say where the chosen step goes: the same connections a drag makes. */
   const connections = (
-    section: "next" | "where" | "fails",
+    section: "next" | "where" | "fails" | "also",
     describe?: Parameters<typeof ConnectionsBody>[0]["describe"],
   ) =>
     chosen && node ? (
@@ -2378,6 +2404,7 @@ export function FlowEditor({
           .filter((one) => one.id !== chosen.id && one.data.node.type !== "trigger")
           .map((one) => ({
             id: one.id,
+            type: one.data.node.type,
             kind:
               FLOW_STEPS[one.data.node.type as keyof typeof FLOW_STEPS]?.label ??
               one.data.node.type,
@@ -2683,9 +2710,7 @@ export function FlowEditor({
       <ExpressionPreview.Provider value={previewSource}>
         <FlowScopeContext.Provider value={flowScope}>
           <fieldset
-            disabled={state === "removed"}
-            // The chosen step's drawer: its kinds' colours show, chips included (#218).
-            {...(chosen && node && chosenIds().length <= 1 ? LIT : {})}
+            disabled={state === "removed" && !(chosen && node && chosenIds().length <= 1)}
             className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
           >
             {chosenIds().length > 1 ? (
@@ -2711,376 +2736,337 @@ export function FlowEditor({
                 </span>
               </section>
             ) : chosen && node ? (
-              <>
-                <InspectorHeader
-                  type={node.type}
-                  state={
-                    shown?.steps.find((one) => one.node === chosen.id && one.item === "")?.state
-                  }
-                >
-                  <NameField key={chosen.id} id={chosen.id} rename={rename} />
-                </InspectorHeader>
-                <StepSections
-                  type={node.type}
-                  ports={ports}
-                  {...(node.type === "script" && node.script
-                    ? {
-                        headings: {
-                          input: {
-                            title: `What ${String(node.script)} takes`,
-                            note: "From the script's input types",
-                          },
-                        },
+              <StepDrawer
+                kind={node.type}
+                name={chosen.id}
+                sections={sectionsFor(node.type, ports)}
+                // Where the kind's settings draw boxes of their own, the section draws none.
+                bare={BARE_SECTIONS[node.type] ?? []}
+                {...(readOnly
+                  ? {}
+                  : {
+                      onRename: (to: string) => rename(chosen.id, to),
+                      onDuplicate: () => duplicate([chosen.id]),
+                      onRemove: () => remove(chosen.id),
+                    })}
+                readOnly={readOnly}
+                // Under a sheet, the sheet has its own ×.
+                {...(docked ? { onClose: closeStep } : {})}
+                state={shown?.steps.find((one) => one.node === chosen.id && one.item === "")?.state}
+                problems={found
+                  .filter((one) => one.node === chosen.id && !one.flow)
+                  .map((one) => ({ ...one, onField: typedMessages.has(one.message) }))}
+                sentence={stepSentence(chosen.id, node, {
+                  next: edges
+                    .filter(
+                      (edge) =>
+                        edge.source === chosen.id && (edge.sourceHandle ?? "next") === "next",
+                    )
+                    .map((edge) => edge.target),
+                  gives: givesNames(stepOutputSchema(node as never, startContext)),
+                })}
+                kindOf={(step) => flowNodes[step]?.type}
+                run={
+                  shown ? (
+                    <StepRun
+                      run={shown}
+                      node={chosen.id}
+                      type={node.type}
+                      root={root}
+                      declared={
+                        (node.type === "script"
+                          ? contracts.data?.scripts.find((one) => one.path === String(node.script))
+                              ?.output
+                          : stepOutputSchema(node as never)) as Record<string, unknown> | undefined
                       }
-                    : node.type === "subflow" &&
-                        node.flowFrom === undefined &&
-                        typeof node.flow === "string" &&
-                        node.flow
-                      ? {
-                          headings: {
-                            input: {
-                              title: `What ${node.flow} takes`,
-                              note: "From its manual start",
-                            },
-                          },
+                      maySave={maySaveSample}
+                      onTestFrom={mayTest ? testFrom : undefined}
+                      onSaved={reloadSamples}
+                    />
+                  ) : null
+                }
+                runs={
+                  node.type === "trigger" ? (
+                    <StartPanel
+                      id={chosen.id}
+                      flow={path}
+                      trigger={node.trigger as StartSettings}
+                      onChange={(trigger) =>
+                        update(chosen.id, { trigger: trigger as FlowNode["trigger"] })
+                      }
+                      root={root}
+                      nodes={flowNodes}
+                      edges={flowEdges}
+                      context={startContext}
+                      contracts={contracts.data}
+                      contractsLoading={!contracts.error}
+                      eventOptions={eventOptions}
+                      webhookSources={ofKind("trigger_source", "webhook")}
+                      pollSources={ofKind("trigger_source", "poll")}
+                      secrets={secretOptions}
+                      shelf={
+                        shelves.current.get(chosen.id) ??
+                        shelves.current.set(chosen.id, new Map()).get(chosen.id) ??
+                        new Map()
+                      }
+                      unsaved={unsavedSchemas.current}
+                      isNew={addedIds.current.has(chosen.id)}
+                      onStep={choose}
+                    />
+                  ) : node.type === "script" ? (
+                    <>
+                      <ComboboxField
+                        field="script"
+                        label="Script"
+                        options={stepScripts}
+                        value={(node.script as string | undefined) || undefined}
+                        onChange={(script) => {
+                          // The inputs the new script does not take are dropped, and the panel says which.
+                          const left = changedScript(node, script ?? "", specs);
+                          const gone = Object.keys(
+                            (node.inputs as Record<string, string> | undefined) ?? {},
+                          ).filter(
+                            (name) =>
+                              !(left.inputs && name in (left.inputs as Record<string, string>)),
+                          );
+                          setDropped(
+                            gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
+                          );
+                          update(chosen.id, left);
+                        }}
+                      />
+                      <RunsNote
+                        root={root}
+                        link={link}
+                        script={(node.script as string | undefined) ?? ""}
+                        core={
+                          String(node.script).startsWith("core/")
+                            ? specs.get(String(node.script))
+                            : undefined
                         }
-                      : {})}
-                  bodies={{
-                    runs: (
-                      <>
-                        {shown ? (
-                          <StepRun
-                            run={shown}
-                            node={chosen.id}
-                            type={node.type}
+                        back={
+                          state === "new" || !pathNow.current
+                            ? undefined
+                            : { flow: pathNow.current, step: chosen.id }
+                        }
+                      />
+                    </>
+                  ) : node.type === "foreach" ? (
+                    <ForeachRuns
+                      key={chosen.id}
+                      node={node}
+                      scripts={stepScripts}
+                      flows={flowOptions}
+                      child={child}
+                      link={link}
+                      scriptNote={
+                        node.script ? (
+                          <RunsNote
                             root={root}
-                            declared={
-                              (node.type === "script"
-                                ? contracts.data?.scripts.find(
-                                    (one) => one.path === String(node.script),
-                                  )?.output
-                                : stepOutputSchema(node as never)) as
-                                | Record<string, unknown>
-                                | undefined
-                            }
-                            maySave={maySaveSample}
-                            onTestFrom={mayTest ? testFrom : undefined}
-                            onSaved={reloadSamples}
-                          />
-                        ) : null}
-                        <RunsNote
-                          type={node.type}
-                          root={root}
-                          link={link}
-                          script={
-                            node.type === "script"
-                              ? ((node.script as string | undefined) ?? "")
-                              : undefined
-                          }
-                          core={
-                            node.type === "script" && String(node.script).startsWith("core/")
-                              ? specs.get(String(node.script))
-                              : undefined
-                          }
-                          back={
-                            state === "new" || !pathNow.current
-                              ? undefined
-                              : { flow: pathNow.current, step: chosen.id }
-                          }
-                        />
-                        {node.type === "trigger" ? (
-                          <StartPanel
-                            id={chosen.id}
-                            flow={path}
-                            trigger={node.trigger as StartSettings}
-                            onChange={(trigger) =>
-                              update(chosen.id, { trigger: trigger as FlowNode["trigger"] })
-                            }
-                            root={root}
-                            nodes={flowNodes}
-                            edges={flowEdges}
-                            context={startContext}
-                            contracts={contracts.data}
-                            contractsLoading={!contracts.error}
-                            eventOptions={eventOptions}
-                            webhookSources={ofKind("trigger_source", "webhook")}
-                            pollSources={ofKind("trigger_source", "poll")}
-                            secrets={secretOptions}
-                            shelf={
-                              shelves.current.get(chosen.id) ??
-                              shelves.current.set(chosen.id, new Map()).get(chosen.id) ??
-                              new Map()
-                            }
-                            unsaved={unsavedSchemas.current}
-                            isNew={addedIds.current.has(chosen.id)}
-                            onStep={choose}
-                          />
-                        ) : null}
-                        {node.type === "script" ? (
-                          <ComboboxField
-                            field="script"
-                            label="Script"
-                            options={stepScripts}
-                            value={(node.script as string | undefined) || undefined}
-                            onChange={(script) => {
-                              // The inputs the new script does not take are dropped, and the panel says which.
-                              const left = changedScript(node, script ?? "", specs);
-                              const gone = Object.keys(
-                                (node.inputs as Record<string, string> | undefined) ?? {},
-                              ).filter(
-                                (name) =>
-                                  !(left.inputs && name in (left.inputs as Record<string, string>)),
-                              );
-                              setDropped(
-                                gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
-                              );
-                              update(chosen.id, left);
-                            }}
-                          />
-                        ) : null}
-                        {node.type === "foreach" ? (
-                          <ForeachRuns
-                            key={chosen.id}
-                            node={node}
-                            scripts={stepScripts}
-                            flows={flowOptions}
-                            child={child}
                             link={link}
-                            scriptNote={
-                              node.script ? (
-                                <RunsNote
-                                  type="foreach"
-                                  sentence={false}
-                                  root={root}
-                                  link={link}
-                                  script={String(node.script)}
-                                  core={
-                                    String(node.script).startsWith("core/")
-                                      ? specs.get(String(node.script))
-                                      : undefined
-                                  }
-                                  back={
-                                    state === "new" || !pathNow.current
-                                      ? undefined
-                                      : { flow: pathNow.current, step: chosen.id }
-                                  }
-                                />
-                              ) : null
+                            script={String(node.script)}
+                            core={
+                              String(node.script).startsWith("core/")
+                                ? specs.get(String(node.script))
+                                : undefined
                             }
-                            onChange={(change) => update(chosen.id, change)}
+                            back={
+                              state === "new" || !pathNow.current
+                                ? undefined
+                                : { flow: pathNow.current, step: chosen.id }
+                            }
                           />
-                        ) : null}
-                        {node.type === "subflow" ? (
-                          <SubflowRuns
-                            node={node}
-                            options={flowOptions}
-                            child={child}
-                            link={link}
-                            onChange={(change) => update(chosen.id, change)}
-                          />
-                        ) : null}
-                        {node.type === "respond" ? (
-                          <AnswerRunsNote
-                            starts={nodes
-                              .filter(
-                                (one) =>
-                                  (one.data.node as { trigger?: { type?: string } }).trigger
-                                    ?.type === "webhook",
-                              )
-                              .map((one) => ({
-                                id: one.id,
-                                waits:
-                                  (one.data.node as { trigger?: { respond?: string } }).trigger
-                                    ?.respond === "flow",
-                              }))}
-                            onChoose={choose}
-                          />
-                        ) : null}
-                        {node.type === "branch" ? (
-                          <CasesEditor
-                            cases={(node.cases as { name: string; when: string }[]) ?? []}
-                            took={reading?.steps.get(chosen.id)?.outputName ?? null}
-                            onChange={(cases, renamed) => {
-                              update(chosen.id, { cases });
-                              // A renamed case's connection leaves it under its new name, and a
-                              // removed case takes its connection with it, in the same step to undo.
-                              setEdges((before) => followCases(before, chosen.id, cases, renamed));
-                            }}
-                          />
-                        ) : null}
-                      </>
-                    ),
-                    input: (
-                      <>
-                        {node.type === "approval" ? (
-                          <ApprovalInput
-                            node={node}
-                            onChange={(change) => update(chosen.id, change)}
-                          />
-                        ) : null}
-                        {node.type === "foreach" ? (
-                          <ForeachInput
-                            key={chosen.id}
-                            node={node}
-                            spec={node.script ? specs.get(String(node.script)) : undefined}
-                            child={child}
-                            onChange={(change) => update(chosen.id, change)}
-                          />
-                        ) : null}
-                        {node.type === "subflow" ? (
-                          <ChildInput
-                            key={chosen.id}
-                            node={node}
-                            child={child}
-                            onChange={(input) => update(chosen.id, { input })}
-                          />
-                        ) : null}
-                        {node.type === "set" ? (
-                          <SetValues
-                            key={chosen.id}
-                            step={chosen.id}
-                            values={(node.values as Record<string, string>) ?? {}}
-                            onChange={(values) => update(chosen.id, { values })}
-                          />
-                        ) : null}
-                        {node.type === "delay" ? (
-                          <WaitInput
-                            key={chosen.id}
-                            node={node}
-                            onChange={(change) => {
-                              update(chosen.id, change);
-                              // A wait for a time cannot fail: its failure path goes, in the same step to undo.
-                              if ("until" in change && change.until === undefined)
-                                setEdges((before) =>
-                                  before.filter(
-                                    (edge) =>
-                                      !(edge.source === chosen.id && edge.sourceHandle === "error"),
-                                  ),
-                                );
-                            }}
-                          />
-                        ) : null}
-                        {node.type === "respond" ? (
-                          <AnswerInput
-                            key={chosen.id}
-                            node={node}
-                            onChange={(change) => update(chosen.id, change)}
-                          />
-                        ) : null}
-                        {node.type === "fail" ? (
-                          <FailInput
-                            message={(node.message as string | undefined) ?? ""}
-                            onChange={(message) => update(chosen.id, { message })}
-                          />
-                        ) : null}
-                        {node.type === "script" && specs.has(String(node.script)) ? (
-                          <ScriptInputs
-                            node={node}
-                            spec={specs.get(String(node.script)) as PickableNode}
-                            choices={pickChoices}
-                            dropped={dropped?.step === chosen.id ? dropped.names : undefined}
-                            onChange={(change) => update(chosen.id, change)}
-                          />
-                        ) : node.type === "script" ? (
-                          expression(
-                            "Input",
-                            "input",
-                            "An expression. trigger is what started the flow, steps.<name>.output what a step gave.",
-                          )
-                        ) : null}
-                      </>
-                    ),
-                    who:
-                      node.type === "approval" ? (
-                        <ApprovalWho
-                          root={root}
-                          node={node}
-                          onChange={(change) => update(chosen.id, change)}
-                        />
-                      ) : null,
-                    uses:
-                      (node.type === "script" || node.type === "foreach") && node.script ? (
-                        <ReachesFields
-                          root={root}
-                          script={String(node.script)}
-                          takes={specs.get(String(node.script))?.takes ?? []}
-                          value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
-                          choices={{
-                            connections: pickChoices.connection,
-                            tables: pickChoices.table,
-                            events: pickChoices.event,
-                          }}
-                          onChange={(grants) => update(chosen.id, { with: grants })}
-                        />
-                      ) : null,
-                    arrives:
-                      node.type === "join" ? (
-                        <JoinArrivals
-                          ran={reading !== undefined}
-                          arrivals={edges
-                            .filter((edge) => edge.target === chosen.id)
-                            .map((edge) => {
-                              const from = nodes.find((one) => one.id === edge.source);
-                              const handle = edge.sourceHandle ?? "next";
-                              return {
-                                from: edge.source,
-                                kind:
-                                  FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]
-                                    ?.label ?? "Step",
-                                by:
-                                  handle === "next"
-                                    ? undefined
-                                    : handle === "error"
-                                      ? "when it fails"
-                                      : handle.replace(/^case:/, ""),
-                                route: reading?.routes.get(edge.id),
-                              };
-                            })}
-                        />
-                      ) : null,
-                    next: (
-                      <>
-                        {connections("next")}
-                        {node.type === "set" ? (
-                          <GivesNote root={root} node={node} lead="It gives" />
-                        ) : null}
-                        {node.type === "foreach" ? (
-                          <>
-                            <GivesNote
-                              root={root}
-                              node={node}
-                              lead="It gives"
-                              untyped="a list; what each item gives is not declared"
-                            />
-                            <ForeachGivesWords node={node} />
-                          </>
-                        ) : null}
-                        {node.type === "subflow" ? (
-                          <GivesNote
-                            root={root}
-                            node={node}
-                            lead={`It gives what ${node.flowFrom === undefined && node.flow ? String(node.flow) : "the flow"} ends with`}
-                            untyped={
+                        ) : null
+                      }
+                      onChange={(change) => update(chosen.id, change)}
+                    />
+                  ) : node.type === "subflow" ? (
+                    <SubflowRuns
+                      node={node}
+                      options={flowOptions}
+                      child={child}
+                      link={link}
+                      onChange={(change) => update(chosen.id, change)}
+                    />
+                  ) : node.type === "respond" ? (
+                    <AnswerRunsNote
+                      starts={nodes
+                        .filter(
+                          (one) =>
+                            (one.data.node as { trigger?: { type?: string } }).trigger?.type ===
+                            "webhook",
+                        )
+                        .map((one) => ({
+                          id: one.id,
+                          waits:
+                            (one.data.node as { trigger?: { respond?: string } }).trigger
+                              ?.respond === "flow",
+                        }))}
+                      onChoose={choose}
+                    />
+                  ) : node.type === "branch" ? (
+                    <CasesEditor
+                      cases={(node.cases as { name: string; when: string }[]) ?? []}
+                      took={reading?.steps.get(chosen.id)?.outputName ?? null}
+                      onChange={(cases, renamed) => {
+                        update(chosen.id, { cases });
+                        // A renamed case's connection leaves it under its new name, and a
+                        // removed case takes its connection with it, in the same step to undo.
+                        setEdges((before) => followCases(before, chosen.id, cases, renamed));
+                      }}
+                    />
+                  ) : node.type === "approval" ? (
+                    <ApprovalWho
+                      root={root}
+                      node={node}
+                      onChange={(change) => update(chosen.id, change)}
+                    />
+                  ) : node.type === "join" ? (
+                    <JoinArrivals
+                      ran={reading !== undefined}
+                      arrivals={edges
+                        .filter((edge) => edge.target === chosen.id)
+                        .map((edge) => {
+                          const from = nodes.find((one) => one.id === edge.source);
+                          const handle = edge.sourceHandle ?? "next";
+                          return {
+                            from: edge.source,
+                            kind:
+                              FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]?.label ??
+                              "Step",
+                            by:
+                              handle === "next"
+                                ? undefined
+                                : handle === "error"
+                                  ? "when it fails"
+                                  : handle.replace(/^case:/, ""),
+                            route: reading?.routes.get(edge.id),
+                          };
+                        })}
+                    />
+                  ) : null
+                }
+                input={
+                  node.type === "approval" ? (
+                    <ApprovalInput node={node} onChange={(change) => update(chosen.id, change)} />
+                  ) : node.type === "foreach" ? (
+                    <ForeachInput
+                      key={chosen.id}
+                      node={node}
+                      spec={node.script ? specs.get(String(node.script)) : undefined}
+                      child={child}
+                      onChange={(change, how) => update(chosen.id, change, how)}
+                    />
+                  ) : node.type === "subflow" ? (
+                    <ChildInput
+                      key={chosen.id}
+                      node={node}
+                      child={child}
+                      onChange={(input, how) => update(chosen.id, { input }, how)}
+                    />
+                  ) : node.type === "set" ? (
+                    <SetValues
+                      key={chosen.id}
+                      step={chosen.id}
+                      values={(node.values as Record<string, string>) ?? {}}
+                      onChange={(values) => update(chosen.id, { values })}
+                    />
+                  ) : node.type === "delay" ? (
+                    <WaitInput
+                      key={chosen.id}
+                      node={node}
+                      onChange={(change) => {
+                        update(chosen.id, change);
+                        // A wait for a time cannot fail: its failure path goes, in the same step to undo.
+                        if ("until" in change && change.until === undefined)
+                          setEdges((before) =>
+                            before.filter(
+                              (edge) =>
+                                !(edge.source === chosen.id && edge.sourceHandle === "error"),
+                            ),
+                          );
+                      }}
+                    />
+                  ) : node.type === "respond" ? (
+                    <AnswerInput
+                      key={chosen.id}
+                      node={node}
+                      onChange={(change) => update(chosen.id, change)}
+                    />
+                  ) : node.type === "fail" ? (
+                    <FailInput
+                      message={(node.message as string | undefined) ?? ""}
+                      onChange={(message) => update(chosen.id, { message })}
+                    />
+                  ) : node.type === "script" && specs.has(String(node.script)) ? (
+                    <ScriptInputs
+                      node={node}
+                      spec={specs.get(String(node.script)) as PickableNode}
+                      choices={pickChoices}
+                      dropped={dropped?.step === chosen.id ? dropped.names : undefined}
+                      onChange={(change, how) => update(chosen.id, change, how)}
+                    />
+                  ) : node.type === "script" && node.script ? (
+                    expression(
+                      "Input",
+                      "input",
+                      "An expression. trigger is what started the flow, steps.<name>.output what a step gave.",
+                    )
+                  ) : null
+                }
+                gives={
+                  node.type === "trigger" ||
+                  node.type === "branch" ||
+                  (node.type === "script" && !node.script) ? null : (
+                    <GivesRows
+                      root={root}
+                      id={chosen.id}
+                      node={node}
+                      nodes={flowNodes}
+                      source={
+                        node.type === "script" || node.type === "foreach"
+                          ? node.flow !== undefined || node.flowFrom !== undefined
+                            ? "the flow's output schema"
+                            : "the script's return type"
+                          : node.type === "subflow"
+                            ? "the flow's output schema"
+                            : node.type === "set"
+                              ? "the values' types"
+                              : "what this kind of step always gives"
+                      }
+                      {...(node.type === "subflow"
+                        ? {
+                            untyped:
                               node.flowFrom !== undefined
-                                ? "not known: the flow is chosen by the data"
-                                : "not declared, so it is not typed. A flow declares it with its output schema"
-                            }
-                          />
-                        ) : null}
-                        {node.type === "respond" ? (
-                          <p className="m-0 text-meta text-ink-muted">
-                            It gives status and whether this was the first answer (answered).
-                          </p>
-                        ) : null}
-                        {node.type === "delay" || node.type === "join" ? (
-                          <p className="m-0 text-meta text-ink-muted">It gives nothing.</p>
-                        ) : null}
-                      </>
-                    ),
-                    where:
-                      node.type === "approval" ? (
-                        <>
-                          {connections(
+                                ? "What it gives is not known: the flow is chosen by the data."
+                                : "What the flow gives is not declared, so it is not typed. A flow declares it with its output schema.",
+                          }
+                        : {})}
+                    />
+                  )
+                }
+                reaches={
+                  (node.type === "script" || node.type === "foreach") && node.script ? (
+                    <ReachesFields
+                      summary
+                      root={root}
+                      script={String(node.script)}
+                      takes={specs.get(String(node.script))?.takes ?? []}
+                      value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
+                      choices={{
+                        connections: pickChoices.connection,
+                        tables: pickChoices.table,
+                        events: pickChoices.event,
+                      }}
+                      onChange={(grants) => update(chosen.id, { with: grants })}
+                    />
+                  ) : null
+                }
+                then={
+                  ports.length > 0 ? (
+                    <ThenRows>
+                      {node.type === "approval"
+                        ? connections(
                             "where",
                             describeOutcome(node, (handle) =>
                               edges.some(
@@ -3089,56 +3075,50 @@ export function FlowEditor({
                                   (edge.sourceHandle ?? "next") === handle,
                               ),
                             ),
-                          )}
+                          )
+                        : connections("where")}
+                      {connections("next")}
+                      {connections("fails")}
+                      {connections("also")}
+                      {node.type === "approval" ? (
+                        <ThenNote>
                           <ApprovalOutcomesNote node={node} />
-                        </>
-                      ) : (
-                        connections("where")
-                      ),
-                    fails:
-                      node.type === "approval" ? (
-                        <>
-                          {connections("fails")}
-                          <p className="m-0 text-meta text-ink-muted">{APPROVAL_FAILS_NOTE}</p>
-                        </>
-                      ) : (
-                        <>
-                          {connections("fails")}
-                          {node.type === "foreach" ? <ForeachFailsWords node={node} /> : null}
-                          {node.type === "subflow" ? (
-                            <p className="m-0 text-meta text-ink-muted">
-                              The flow it runs failing fails this step.
-                            </p>
-                          ) : null}
-                          {node.type === "delay" ? (
-                            <p className="m-0 text-meta text-ink-muted">
-                              When the expression does not give a date and time, or gives one more
-                              than 30 days away.
-                            </p>
-                          ) : null}
-                        </>
-                      ),
-                  }}
-                />
-                {node.type === "script" || node.type === "foreach" ? (
-                  <StepOptionsRow
-                    key={chosen.id}
-                    kind={node.type}
-                    name={chosen.id}
-                    node={node as StepOptionsSettings}
-                    script={scriptLimitsOf(
-                      node.script ? specs.get(String(node.script)) : undefined,
-                    )}
-                    runsScript={node.type === "script" || runsWhat(node) === "script"}
-                    onChange={(change) => update(chosen.id, change)}
-                  />
-                ) : null}
-                <div className="mt-auto">
-                  <Button variant="danger" onClick={() => remove(chosen.id)}>
-                    Remove this step
-                  </Button>
-                </div>
-              </>
+                          <p className="m-0">{APPROVAL_FAILS_NOTE}</p>
+                        </ThenNote>
+                      ) : null}
+                      {node.type === "foreach" && ports.some((port) => port.id === "error") ? (
+                        <ThenNote>
+                          <ForeachFailsWords node={node} />
+                        </ThenNote>
+                      ) : null}
+                      {node.type === "subflow" && ports.some((port) => port.id === "error") ? (
+                        <ThenNote>The flow it runs failing fails this step.</ThenNote>
+                      ) : null}
+                      {node.type === "delay" && ports.some((port) => port.id === "error") ? (
+                        <ThenNote>
+                          It fails when the expression does not give a date and time, or gives one
+                          more than 30 days away.
+                        </ThenNote>
+                      ) : null}
+                    </ThenRows>
+                  ) : null
+                }
+                options={
+                  node.type === "script" || node.type === "foreach" ? (
+                    <StepOptionsRow
+                      key={chosen.id}
+                      kind={node.type}
+                      name={chosen.id}
+                      node={node as StepOptionsSettings}
+                      script={scriptLimitsOf(
+                        node.script ? specs.get(String(node.script)) : undefined,
+                      )}
+                      runsScript={node.type === "script" || runsWhat(node) === "script"}
+                      onChange={(change) => update(chosen.id, change)}
+                    />
+                  ) : null
+                }
+              />
             ) : (
               <ThisFlow
                 root={root}
@@ -3555,39 +3535,6 @@ export function FlowEditor({
         editor
       )}
     </section>
-  );
-}
-
-function NameField({
-  id,
-  rename,
-}: {
-  id: string;
-  rename: (from: string, to: string) => string | undefined;
-}) {
-  const [text, setText] = useState(id);
-  const [error, setError] = useState<string>();
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (text === id) return;
-        // The reason is said on the field, in words that name the word and a way out.
-        setError(rename(id, text));
-      }}
-    >
-      <TextField
-        name="id"
-        label="Name"
-        value={text}
-        error={error}
-        hint="Press Enter to rename. Expressions that read this step are changed to the new name."
-        onChange={(next) => {
-          setText(next);
-          setError(undefined);
-        }}
-      />
-    </form>
   );
 }
 

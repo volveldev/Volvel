@@ -327,7 +327,11 @@ export function CelField({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-field={field ?? name}>
+    <div
+      className="flex min-w-0 flex-col gap-1"
+      data-field={field ?? name}
+      data-empty={value.trim() === "" ? "" : undefined}
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span
@@ -341,7 +345,11 @@ export function CelField({
           {meta}
         </span>
       </div>
-      {about ? <p className="m-0 break-words text-meta text-ink-muted">{about}</p> : null}
+      {about ? (
+        <p data-help="" className="m-0 break-words text-meta text-ink-muted">
+          {about}
+        </p>
+      ) : null}
       <div
         ref={box}
         data-cel-box=""
@@ -483,7 +491,11 @@ export function CelField({
         {warned ? (
           <p className="m-0 break-words text-meta text-attention">{warned.message}</p>
         ) : null}
-        {hint ? <p className="m-0 break-words text-meta text-ink-muted">{hint}</p> : null}
+        {hint ? (
+          <p data-help="" className="m-0 break-words text-meta text-ink-muted">
+            {hint}
+          </p>
+        ) : null}
         <Preview
           answer={wrong ? undefined : answer}
           condition={check.expect === "bool"}

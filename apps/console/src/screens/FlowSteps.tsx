@@ -1,10 +1,8 @@
 import { FORM_RESERVED_NAMES, type ScopeKind } from "@volvel/manifest";
 import {
-  Button,
   CheckboxField,
   ComboboxField,
   type Option,
-  SegmentedControl,
   SelectField,
   TextAreaField,
   TextField,
@@ -21,6 +19,7 @@ import {
   rowOfForm,
 } from "./FieldBuilder.tsx";
 import { DurationField, TagsField } from "./FlowStepFields.tsx";
+import { InputModeSwitch } from "./flow/inputMode.tsx";
 
 /**
  * The settings of the steps a flow is drawn from, where a step has more to
@@ -242,6 +241,25 @@ export function RowMeta({ property, required }: { property: InputProperty; requi
   );
 }
 
+/** "Fields · Expression", as board 8 draws the switch on INPUT's heading. */
+export const INPUT_MODES = [
+  { value: "fields" as const, label: "Fields" },
+  { value: "whole" as const, label: "Expression" },
+];
+
+/** Why one expression stays one: it is more than a map of fields, so splitting it would lose it. */
+export function CannotSplit() {
+  return (
+    <p
+      role="alert"
+      className="m-0 break-words rounded-control border border-attention/45 bg-attention-soft px-3 py-2 text-body-sm"
+    >
+      This expression is more than a map of fields, so it stays one expression. Field by field takes
+      a map such as <code className="font-mono text-code-sm">{"{'sku': trigger.sku}"}</code>.
+    </p>
+  );
+}
+
 /** A step's input as one box for each thing its script takes, drawn from the script's own schema. */
 export function ScriptInputs({
   node,
@@ -253,7 +271,8 @@ export function ScriptInputs({
   node: FlowNode;
   spec: PickableNode;
   choices: Record<Picked, Option[]>;
-  onChange: (change: Partial<FlowNode>) => void;
+  /** A change; `alone` for a switch of how the input is given, which is undone by itself. */
+  onChange: (change: Partial<FlowNode>, how?: { alone: true }) => void;
   /** The inputs the last change of script left behind, as the panel says. */
   dropped?: string[] | undefined;
 }) {
@@ -300,25 +319,24 @@ export function ScriptInputs({
   );
   const toFields = (fields: Record<string, string>) => {
     setLeaving(false);
-    onChange({
-      input: undefined,
-      inputs: fields,
-      with: updateGrants(spec, node.with, {}, fields),
-    });
+    onChange(
+      {
+        input: undefined,
+        inputs: fields,
+        with: updateGrants(spec, node.with, {}, fields),
+      },
+      { alone: true },
+    );
   };
   return (
     <>
-      <SegmentedControl
-        label="How the input is given"
+      <InputModeSwitch
         value={whole ? "whole" : "fields"}
-        options={[
-          { value: "fields", label: "Field by field" },
-          { value: "whole", label: "One expression" },
-        ]}
+        options={INPUT_MODES}
         onChange={(mode) => {
           if (mode === "whole") {
             setLeaving(false);
-            onChange({ input: wholeOf(inputs), inputs: undefined });
+            onChange({ input: wholeOf(inputs), inputs: undefined }, { alone: true });
             return;
           }
           const fields = fieldsOfWhole(node.input as string | undefined);
@@ -326,25 +344,7 @@ export function ScriptInputs({
           else setLeaving(true);
         }}
       />
-      {whole && leaving ? (
-        <div
-          role="alert"
-          className="flex min-w-0 flex-col gap-2 rounded-control border border-attention/45 bg-attention-soft px-3 py-2 text-body-sm"
-        >
-          <p className="m-0 break-words">
-            This expression is more than a list of fields, so going field by field would drop it and
-            leave every box empty.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button size="small" variant="secondary" onClick={() => toFields({})}>
-              Drop it and go field by field
-            </Button>
-            <Button size="small" variant="quiet" onClick={() => setLeaving(false)}>
-              Keep the expression
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      {whole && leaving ? <CannotSplit /> : null}
       {dropped && dropped.length > 0 ? (
         <p className="m-0 break-words text-meta text-ink-muted" role="status">
           Dropped, because this script does not take them:{" "}
@@ -402,7 +402,9 @@ export function ScriptInputs({
                   <RowMeta property={property} required={required.has(name)} />
                 </span>
                 {property.description ? (
-                  <p className="m-0 break-words text-meta text-ink-muted">{property.description}</p>
+                  <p data-help="" className="m-0 break-words text-meta text-ink-muted">
+                    {property.description}
+                  </p>
                 ) : null}
                 {control}
               </>,

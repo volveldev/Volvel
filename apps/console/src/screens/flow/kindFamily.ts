@@ -1,4 +1,18 @@
 import type { FlowNode } from "@volvel/manifest";
+import {
+  Braces,
+  ClipboardCheck,
+  GitBranch,
+  Hourglass,
+  type LucideIcon,
+  Merge,
+  OctagonX,
+  Repeat,
+  Reply,
+  SlidersHorizontal,
+  Workflow,
+  Zap,
+} from "lucide-react";
 
 /*
  * The colour of each kind of step, one table shared by the canvas, the step's drawer, the
@@ -90,3 +104,18 @@ export const KIND_SOFT: Record<KindFamily, string> = {
 export function kindColor(family: KindFamily): { ink: string; soft: string } {
   return { ink: `var(--vx-kind-${family})`, soft: `var(--vx-kind-${family}-soft)` };
 }
+
+/** What each kind of step is drawn with: the canvas's cards, the step's drawer and its sentence. */
+export const KIND_ICONS: Record<string, LucideIcon> = {
+  trigger: Zap,
+  script: Braces,
+  set: SlidersHorizontal,
+  branch: GitBranch,
+  foreach: Repeat,
+  join: Merge,
+  delay: Hourglass,
+  approval: ClipboardCheck,
+  subflow: Workflow,
+  respond: Reply,
+  fail: OctagonX,
+};

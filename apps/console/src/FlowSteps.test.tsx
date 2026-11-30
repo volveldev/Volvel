@@ -111,7 +111,7 @@ test("a node's input is filled in field by field, and choosing a connection hand
     with: { connections: ["mail/outbox"] },
   });
   // The whole input can be one expression instead.
-  fireEvent.click(screen.getByRole("radio", { name: "One expression" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Expression" }));
   expect(changes.at(-1)).toEqual({
     input: "{'connection': 'mail/outbox', 'subject': 'Hello'}",
     inputs: undefined,
@@ -133,7 +133,7 @@ test("going back from one expression keeps the mapping when it is a list of fiel
       onChange={(c) => changes.push(c)}
     />,
   );
-  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Fields" }));
   expect(changes.at(-1)).toEqual({
     input: undefined,
     inputs: { subject: "'Hi'", to: "trigger.to" },
@@ -150,14 +150,14 @@ test("going back from one expression keeps the mapping when it is a list of fiel
     />,
   );
   const before = changes.length;
-  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Fields" }));
+  // It says why, stays one expression, and offers no button to throw it away (owner, 0.8.1).
   expect(changes).toHaveLength(before);
-  expect(screen.getByRole("alert").textContent).toContain("more than a list of fields");
-  fireEvent.click(screen.getByRole("button", { name: "Keep the expression" }));
-  expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
-  fireEvent.click(screen.getByRole("button", { name: "Drop it and go field by field" }));
-  expect(changes.at(-1)).toMatchObject({ input: undefined, inputs: {} });
+  expect(screen.getByRole("alert").textContent).toContain("so it stays one expression");
+  expect(screen.queryByRole("button", { name: /Drop it/ })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Expression" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
 });
 
 test("a literal map is read back into its fields, and anything else is not", () => {

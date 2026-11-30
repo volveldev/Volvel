@@ -10,7 +10,7 @@ import {
   useFlip,
   useKeys,
 } from "@volvel/ui";
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { BeautifyJson } from "../kit/Beautify.tsx";
@@ -24,6 +24,7 @@ import {
   SCHEMA_KINDS,
   schemaRowOf,
 } from "./FieldBuilder.tsx";
+import { DrawerRow } from "./flow/StepDrawer.tsx";
 import { fieldsOf, problemsOf, schemaOf } from "./inputSchema.ts";
 
 /**
@@ -493,6 +494,7 @@ export function ReachesFields({
   value,
   choices,
   onChange,
+  summary = false,
 }: {
   root: string;
   script: string;
@@ -501,6 +503,8 @@ export function ReachesFields({
   value: Grants | undefined;
   choices: { connections: Option[]; tables: Option[]; events: Option[] };
   onChange: (grants: Grants | undefined) => void;
+  /** Drawn as the drawer's Reaches row, which opens to all of this. */
+  summary?: boolean;
 }) {
   const contracts = useFlowContracts(root);
   const index = useContractIndex(contracts.data);
@@ -529,7 +533,8 @@ export function ReachesFields({
     ...unique(declared?.variables).map((name) => ({ name, noun: "variable" })),
   ];
   const kinds = takes.filter((kind) => kind in TAKEN);
-  return (
+  const [open, setOpen] = useState(false);
+  const detail = (
     <div className="flex min-w-0 flex-col gap-3" data-reaches="">
       {contracts.loading && !contracts.data ? (
         <p className="m-0 text-meta text-ink-muted" role="status">
@@ -579,6 +584,40 @@ export function ReachesFields({
       })}
     </div>
   );
+  if (!summary) return detail;
+  return (
+    <DrawerRow
+      label="Reaches"
+      icon={<Lock size={14} aria-hidden />}
+      value={
+        contracts.loading && !contracts.data
+          ? "Reading…"
+          : contracts.error && !contracts.data
+            ? "Could not be read"
+            : reachedWords(reached)
+      }
+      onOpen={() => setOpen((was) => !was)}
+      expanded={open}
+    >
+      {open ? detail : null}
+    </DrawerRow>
+  );
+}
+
+/**
+ * What a step reaches, in a few words for its row: connections by name, as they are what a
+ * person recognises, and the rest counted. "supplier connection · 1 variable".
+ */
+export function reachedWords(reached: readonly { name: string; noun: string }[]): string {
+  if (reached.length === 0) return "Nothing outside the flow";
+  const named = reached.filter((one) => one.noun === "connection");
+  const counted = new Map<string, number>();
+  for (const one of reached)
+    if (one.noun !== "connection") counted.set(one.noun, (counted.get(one.noun) ?? 0) + 1);
+  return [
+    ...named.map((one) => `${one.name} connection`),
+    ...[...counted].map(([noun, count]) => `${count} ${noun}${count === 1 ? "" : "s"}`),
+  ].join(" · ");
 }
 
 // ----- What a manual start takes -----

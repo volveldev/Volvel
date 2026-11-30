@@ -124,11 +124,14 @@ afterEach(() => {
 const manual = { type: "trigger", trigger: { type: "manual" } };
 
 /** Opens the flow with a step chosen, and waits for its settings. */
-async function openAt(body: FlowBody, step: string, settings: string | RegExp) {
+/** Waits for the chosen step's drawer: its name, with the pencil to rename it. */
+const DRAWER = Symbol("the step's drawer");
+async function openAt(body: FlowBody, step: string, settings: string | RegExp | typeof DRAWER) {
   deployed = body;
   history.replaceState(null, "", `/?step=${step}`);
   show(<FlowEditor root={root} link={link} path="orders/sync" />);
-  await screen.findByText(settings);
+  if (settings === DRAWER) await screen.findByRole("button", { name: `Rename ${step}` });
+  else await screen.findByText(settings);
 }
 const lastSaved = async (): Promise<FlowBody> => {
   await waitFor(() => expect(puts.length).toBeGreaterThan(0));
@@ -136,7 +139,19 @@ const lastSaved = async (): Promise<FlowBody> => {
   return (puts.at(-1) as (typeof puts)[number]).body.body;
 };
 const rename = (label: string, index: number, to: string) => {
-  const field = screen.getAllByLabelText(label)[index] as HTMLInputElement;
+  if (label === "Name" && index === 0) {
+    // A step's name: the pencil in the drawer's header (unless a refusal kept it open), then Enter.
+    const open = screen.queryByRole("textbox", { name: "Step name" });
+    if (!open) fireEvent.click(screen.getByRole("button", { name: /^Rename / }));
+    const box = screen.getByRole("textbox", { name: "Step name" });
+    fireEvent.change(box, { target: { value: to } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    return;
+  }
+  // The other fields called Name (a case's) came after the step's own Name box, which is gone.
+  const field = screen.getAllByLabelText(label)[
+    label === "Name" ? index - 1 : index
+  ] as HTMLInputElement;
   fireEvent.change(field, { target: { value: to } });
   fireEvent.submit(field.closest("form") as HTMLFormElement);
 };
@@ -150,7 +165,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [],
       },
       "every",
-      "Press Enter to rename. Expressions that read this step are changed to the new name.",
+      DRAWER,
     );
     // The workspace's zone is known before the rename.
     await waitFor(() => expect(screen.getAllByText(/America\/New_York/).length).toBeGreaterThan(0));
@@ -185,7 +200,7 @@ describe("the flow editor, as a person uses it", () => {
         ],
       },
       "quote",
-      /Press Enter to rename/,
+      DRAWER,
     );
     rename("Name", 0, "list");
     expect(
@@ -226,14 +241,14 @@ describe("the flow editor, as a person uses it", () => {
   });
 
   test("WLK-15: the state is said once in the header, not as a pill and again as a word", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
     await screen.findByText("Deployed");
     expect(screen.getAllByText("Deployed")).toHaveLength(1);
   });
 
   test("WLK-15: a deployed flow opens where it was last arranged on its page", async () => {
     arranged = { start: { x: 777, y: 40 } };
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
     await waitFor(() => {
       const card = document.querySelector('.react-flow__node[data-id="start"]') as HTMLElement;
       expect(card.style.transform).toContain("777px");
@@ -244,7 +259,7 @@ describe("the flow editor, as a person uses it", () => {
     await openAt(
       { nodes: { hook: { type: "trigger", trigger: { type: "webhook" } } }, edges: [] },
       "hook",
-      "Press Enter to rename. Expressions that read this step are changed to the new name.",
+      DRAWER,
     );
     rename("Name", 0, "intake");
     const saved = await lastSaved();
@@ -287,6 +302,8 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
+    // What it reaches is one row, which opens to the pickers.
+    fireEvent.click(await screen.findByRole("button", { name: /^Reaches/ }));
     fireEvent.focus(await screen.findByLabelText("Tables it may read"));
     expect(await screen.findByRole("option", { name: "orders" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "console-notes" })).toBeNull();
@@ -308,6 +325,8 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
+    // What it reaches is one row, which opens to the pickers.
+    fireEvent.click(await screen.findByRole("button", { name: /^Reaches/ }));
     fireEvent.focus(await screen.findByLabelText("Tables it may read"));
     expect(await screen.findByRole("option", { name: "console-notes" })).toBeTruthy();
   });
@@ -321,7 +340,7 @@ describe("the flow editor, as a person uses it", () => {
       "fill",
       /Later steps read these as/,
     );
-    const names = () => screen.getAllByLabelText("Name").slice(1) as HTMLInputElement[];
+    const names = () => screen.getAllByLabelText("Name") as HTMLInputElement[];
     fireEvent.change(names()[1] as HTMLInputElement, { target: { value: "one" } });
     // Whatever is saved on the way, the first value is not given the second's.
     await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -447,7 +466,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [],
       },
       "start",
-      /Press Enter to rename/,
+      DRAWER,
     );
     const card = document.querySelector('.react-flow__node[data-id="orphan"]') as HTMLElement;
     expect(card.getAttribute("aria-label")).toMatch(/^orphan, script, orders\/check, 1 problem$/);
@@ -457,7 +476,7 @@ describe("the flow editor, as a person uses it", () => {
   });
 
   test("a 60 character path and a 30 character case are in a card, cut, with the whole in a title", async () => {
-    await openAt({ ...branchy, direction: "vertical" }, "start", /Press Enter to rename/);
+    await openAt({ ...branchy, direction: "vertical" }, "start", DRAWER);
     expect(document.querySelector(`[title="orders/${"a".repeat(53)}"]`)).not.toBeNull();
     expect(document.querySelector(`[title="${"x".repeat(30)}"]`)).not.toBeNull();
   });
@@ -505,7 +524,7 @@ describe("the flow editor, as a person uses it", () => {
         ],
       },
       "start",
-      /Press Enter to rename/,
+      DRAWER,
     );
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(2),
@@ -524,7 +543,7 @@ describe("the flow editor, as a person uses it", () => {
 
   test("a case's connection keeps its case name on the first half when a step is put on it", async () => {
     measuredCanvas();
-    await openAt({ ...branchy, direction: "vertical" }, "start", /Press Enter to rename/);
+    await openAt({ ...branchy, direction: "vertical" }, "start", DRAWER);
     fireEvent.click(
       await screen.findByRole("button", { name: "Add a step between route and first" }),
     );
@@ -540,7 +559,9 @@ describe("the flow editor, as a person uses it", () => {
     removed = true;
     history.replaceState(null, "", "/?step=start");
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
-    await screen.findByText(/Press Enter to rename/);
+    // A drawer that is read only: the name, with no pencil.
+    await screen.findByRole("heading", { name: "start" });
+    expect(screen.queryByRole("button", { name: /^Rename / })).toBeNull();
     await waitFor(() => expect(document.querySelectorAll(".react-flow__edge").length).toBe(3));
     expect(screen.queryAllByRole("button", { name: /^Add a step between/ })).toHaveLength(0);
   });
@@ -679,7 +700,7 @@ describe("the flow editor, as a person uses it", () => {
         ],
       },
       "start",
-      /Press Enter to rename/,
+      DRAWER,
     );
     await waitFor(() =>
       expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(2),
@@ -696,7 +717,7 @@ describe("the flow editor, as a person uses it", () => {
   });
 
   test("the picker offers no starts when it goes after a step", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
     fireEvent.click(screen.getByRole("button", { name: /^Add step/ }));
     expect(screen.queryByRole("group", { name: "Starts" })).toBeNull();
   });
@@ -726,7 +747,7 @@ describe("the flow editor, as a person uses it", () => {
       "Cases, tried in order",
     );
     // The name is typed one key at a time: "ab" on the way to "abc" is another case's name.
-    const first = screen.getAllByLabelText("Name")[1] as HTMLInputElement;
+    const first = screen.getAllByLabelText("Name")[0] as HTMLInputElement;
     fireEvent.change(first, { target: { value: "ab" } });
     fireEvent.change(first, { target: { value: "abc" } });
     const form = first.closest("form");
@@ -766,11 +787,7 @@ describe("the flow editor, as a person uses it", () => {
   });
 
   test("a For each added from the palette holds no empty script, so a flow chosen for it saves (FLW-10)", async () => {
-    await openAt(
-      { nodes: { start: manual }, edges: [] },
-      "start",
-      "Press Enter to rename. Expressions that read this step are changed to the new name.",
-    );
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     fireEvent.click(await screen.findByRole("option", { name: /^For each/ }));
     const saved = await lastSaved();
@@ -923,7 +940,10 @@ describe("the flow editor, as a person uses it", () => {
       "fill",
       /Later steps read these as/,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Remove this step" }));
+    // Remove is in the drawer's ⋯ menu, never a red button at the bottom.
+    expect(screen.queryByRole("button", { name: "Remove this step" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More for fill" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
     // No question is put: the step is gone, and the message names it and offers Undo.
     expect(screen.queryByRole("dialog")).toBeNull();
     const undo = await screen.findByText(/Removed fill\./);
@@ -949,7 +969,7 @@ describe("the flow editor, as a person uses it", () => {
       own("orders/call", "globe", "Call out"),
       own("orders/odd", "no-such-icon", "Odd one"),
     ];
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", DRAWER);
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     const iconOf = async (label: string) => {
       const row = (await screen.findByText(label)).closest("[role=option]") as HTMLElement;
@@ -1147,7 +1167,7 @@ describe("the canvas by keyboard alone (#159)", () => {
         edges: [{ from: "start", to: "first" }],
       },
       "start",
-      /Press Enter to rename/,
+      DRAWER,
     );
     await waitFor(() => expect(card("first")).not.toBeNull());
     card("start").focus();
@@ -1158,8 +1178,9 @@ describe("the canvas by keyboard alone (#159)", () => {
     await waitFor(() => expect(said()).toBe("Nothing follows first."));
 
     key(card("first"), "Enter");
+    // Enter opens the drawer at the pencil of the step's name.
     await waitFor(() =>
-      expect((document.activeElement as HTMLInputElement | null)?.value).toBe("first"),
+      expect(document.activeElement?.getAttribute("aria-label")).toBe("Rename first"),
     );
     key(document.activeElement as Element, "Escape");
     await waitFor(() => expect(document.activeElement).toBe(card("first")));

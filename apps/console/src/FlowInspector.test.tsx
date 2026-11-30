@@ -5,10 +5,10 @@ import {
   ConnectionsBody,
   problemCount,
   SECTION_ORDER,
-  StepSections,
   sectionsFor,
   ThisFlow,
 } from "./screens/FlowInspector.tsx";
+import { StepDrawer } from "./screens/flow/StepDrawer.tsx";
 import { show } from "./testing.tsx";
 
 configure({ asyncUtilTimeout: 10_000 });
@@ -27,19 +27,25 @@ afterEach(() => {
 });
 
 test("a kind uses the sections its settings and its ports give it, in one fixed order", () => {
-  expect(sectionsFor("script", OUT)).toEqual(["runs", "input", "uses", "next", "fails"]);
-  expect(sectionsFor("subflow", OUT)).toEqual(["runs", "input", "next", "fails"]);
+  // Runs → Input → Gives → Then → Options (board 8, rule 3), Reaches a row between.
+  expect(sectionsFor("script", OUT)).toEqual([
+    "runs",
+    "input",
+    "gives",
+    "reaches",
+    "next",
+    "options",
+  ]);
+  expect(sectionsFor("subflow", OUT)).toEqual(["runs", "input", "gives", "next"]);
   expect(sectionsFor("trigger", ports("next"))).toEqual(["runs", "next"]);
-  // A fail has its message and nothing after it; a join what arrives and what follows.
-  expect(sectionsFor("fail", [])).toEqual(["runs", "input"]);
-  expect(sectionsFor("join", ports("next"))).toEqual(["runs", "arrives", "next"]);
-  expect(sectionsFor("delay", ports("next"))).toEqual(["runs", "input", "next"]);
-  expect(sectionsFor("delay", ports("next", "error"))).toEqual(["runs", "input", "next", "fails"]);
-  expect(sectionsFor("set", ports("next", "error"))).toEqual(["runs", "input", "next", "fails"]);
+  // A fail has its message and nothing after it; a join what arrives (its Runs) and what follows.
+  expect(sectionsFor("fail", [])).toEqual(["input"]);
+  expect(sectionsFor("join", ports("next"))).toEqual(["runs", "next"]);
+  expect(sectionsFor("delay", ports("next"))).toEqual(["input", "next"]);
+  expect(sectionsFor("set", ports("next", "error"))).toEqual(["input", "gives", "next"]);
   expect(sectionsFor("branch", ports("case:big", "case:otherwise", "error"))).toEqual([
     "runs",
-    "where",
-    "fails",
+    "next",
   ]);
   for (const type of ["script", "foreach", "branch", "set", "approval", "respond", "join"]) {
     const sections = sectionsFor(type, ports("next", "case:a", "error"));
@@ -47,13 +53,31 @@ test("a kind uses the sections its settings and its ports give it, in one fixed 
   }
 });
 
-test("a section a kind does not use is not drawn, and the ones it does are labelled regions", () => {
+const drawer = (over: Partial<Parameters<typeof StepDrawer>[0]> = {}) => (
+  <StepDrawer
+    kind="script"
+    name="quote"
+    sections={sectionsFor("script", OUT)}
+    sentence={[{ text: "Runs " }, { code: "inventory/quote" }, { text: "." }]}
+    runs={<p>The script</p>}
+    input={<p>sku</p>}
+    then={<p>Goes on</p>}
+    onRename={() => undefined}
+    onDuplicate={() => {}}
+    onRemove={() => {}}
+    onClose={() => {}}
+    {...over}
+  />
+);
+
+test("a section with nothing, or one the kind does not use, is not drawn; the rest are labelled regions in order", () => {
   show(
-    <StepSections
-      type="trigger"
-      ports={ports("next")}
-      bodies={{ runs: <p>What starts it</p>, input: <p>never drawn</p>, next: <p>Goes on</p> }}
-    />,
+    drawer({
+      kind: "trigger",
+      sections: sectionsFor("trigger", ports("next")),
+      input: <p>never drawn</p>,
+      gives: null,
+    }),
   );
   expect(
     screen.getByRole("region", { name: "What the step is" }).getAttribute("data-section"),
@@ -61,6 +85,98 @@ test("a section a kind does not use is not drawn, and the ones it does are label
   expect(screen.getByRole("region", { name: "What follows" })).toBeTruthy();
   expect(screen.queryByText("never drawn")).toBeNull();
   expect(screen.queryByRole("region", { name: "What it takes" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "What it gives" })).toBeNull();
+  expect(screen.getByText("Or drag from a dot on the canvas.")).toBeTruthy();
+});
+
+test("the header: kind, name with a pencil to rename, ⋯ with Duplicate and Remove, and ×", async () => {
+  const rename = vi.fn((to: string) => (to === "steps" ? "steps is a reserved name." : undefined));
+  const close = vi.fn();
+  show(drawer({ onRename: rename, onClose: close }));
+  expect(screen.getByRole("heading", { name: "quote" })).toBeTruthy();
+  expect(screen.getByText("Script")).toBeTruthy();
+  expect(screen.getByText("inventory/quote").closest("[data-sentence]")).toBeTruthy();
+  // No Name box and no red button at the bottom.
+  expect(screen.queryByRole("textbox", { name: "Step name" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Remove this step/ })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename quote" }));
+  const box = screen.getByRole("textbox", { name: "Step name" });
+  fireEvent.change(box, { target: { value: "steps" } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(rename).toHaveBeenCalledWith("steps");
+  expect(screen.getByRole("alert").textContent).toBe("steps is a reserved name.");
+  // Escape gives the name back.
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(screen.queryByRole("textbox", { name: "Step name" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "quote" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Rename quote" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Step name" }), {
+    target: { value: "price" },
+  });
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Step name" }), { key: "Enter" });
+  expect(rename).toHaveBeenLastCalledWith("price");
+
+  fireEvent.click(screen.getByRole("button", { name: "Close the step's settings" }));
+  expect(close).toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "More for quote" })).toBeTruthy();
+});
+
+test("the header and the sections come in keyboard order: pencil, ⋯, ×, then the sections", () => {
+  show(drawer());
+  const order = [
+    ...document.querySelectorAll<HTMLElement>("button, [data-section], [data-sentence]"),
+  ].map(
+    (one) =>
+      one.dataset.section ??
+      one.getAttribute("aria-label") ??
+      (one.dataset.sentence !== undefined ? "sentence" : ""),
+  );
+  expect(order.slice(0, 4)).toEqual([
+    "Rename quote",
+    "More for quote",
+    "Close the step's settings",
+    "sentence",
+  ]);
+  expect(order.filter((one) => ["runs", "input", "next"].includes(one))).toEqual([
+    "runs",
+    "input",
+    "next",
+  ]);
+});
+
+test("problems sit under their section in plain words, with no buttons, and the count goes to the first", () => {
+  show(
+    drawer({
+      kind: "foreach",
+      sections: sectionsFor("foreach", OUT),
+      problems: [
+        { message: "each has no script chosen.", field: "script" },
+        { message: "each needs a list for Items.", field: "items" },
+      ],
+    }),
+  );
+  const runs = screen.getByRole("region", { name: "What the step is" });
+  const input = screen.getByRole("region", { name: "What it takes" });
+  expect(within(runs).getByText("each has no script chosen.")).toBeTruthy();
+  expect(within(input).getByText("each needs a list for Items.")).toBeTruthy();
+  for (const box of document.querySelectorAll("[data-problem]"))
+    expect(box.querySelector("button")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "2 problems on this step, go to the first" }));
+  expect(document.activeElement?.textContent).toBe("each has no script chosen.");
+});
+
+test("a read-only drawer has no pencil and no ⋯, and its settings cannot be changed; × still closes", () => {
+  const close = vi.fn();
+  show(drawer({ readOnly: true, onClose: close, runs: <input aria-label="A setting" /> }));
+  expect(screen.queryByRole("button", { name: "Rename quote" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "More for quote" })).toBeNull();
+  expect(
+    (screen.getByLabelText("A setting") as HTMLInputElement).closest("fieldset")?.disabled,
+  ).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Close the step's settings" }));
+  expect(close).toHaveBeenCalled();
 });
 
 const targets = [
@@ -142,8 +258,8 @@ test("each case has a picker of its own, and the failure path offers to stop the
   expect(connect).toHaveBeenCalledWith("case:otherwise", "a");
   fireEvent.change(screen.getByLabelText("big goes to"), { target: { value: "" } });
   expect(disconnect).toHaveBeenCalledWith("case:big");
-  const fails = screen.getByLabelText("When it fails") as HTMLSelectElement;
-  expect(within(fails).getByRole("option", { name: "Stop and mark the run failed" })).toBeTruthy();
+  const fails = screen.getByLabelText("If it fails") as HTMLSelectElement;
+  expect(within(fails).getByRole("option", { name: "Stop the run" })).toBeTruthy();
   fireEvent.change(fails, { target: { value: "a" } });
   expect(connect).toHaveBeenCalledWith("error", "a");
 });

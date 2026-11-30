@@ -118,14 +118,17 @@ for (const size of SIZES) {
       (one) => getComputedStyle(one.firstElementChild as Element).outlineStyle,
     );
     expect(ring).toBe("solid");
-    // Enter opens its settings at the first field; Escape comes back to the step.
+    // Enter opens its drawer at the pencil of its name; Escape comes back to the step.
     await page.keyboard.press("Enter");
-    const name = page.getByRole("complementary", { name: "The chosen step" }).getByLabel("Name");
-    await expect(name).toBeFocused();
+    const drawer = page.getByRole("complementary", { name: "The chosen step" });
+    const pencil = drawer.getByRole("button", { name: "Rename quote" });
+    await expect(pencil).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(card(page, "quote")).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(name).toBeFocused();
+    await expect(pencil).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(drawer.getByRole("textbox", { name: "Step name" })).toBeFocused();
     await page.keyboard.press("ControlOrMeta+a");
     await page.keyboard.type("price");
     await page.keyboard.press("Enter");
@@ -280,10 +283,11 @@ test("at 390 px a chosen step's settings are a sheet that leaves the step in sig
   // A field focused in the sheet is not under the on-screen keyboard: the viewport shrinks as one opens.
   await card(page, "quote").click();
   await expect(sheet).toHaveAttribute("data-sheet", "half");
-  await sheet.getByLabel("Name").focus();
+  await sheet.getByRole("button", { name: "Rename quote" }).click();
+  await sheet.getByLabel("Step name").focus();
   await page.setViewportSize({ width: 390, height: 500 });
   await page.waitForTimeout(300);
-  const field = await sheet.getByLabel("Name").boundingBox();
+  const field = await sheet.getByLabel("Step name").boundingBox();
   expect((field?.y ?? 0) + (field?.height ?? 0)).toBeLessThanOrEqual(500);
   expect(errors).toEqual([]);
 });
