@@ -29,7 +29,10 @@ export const SHORT_PATHS = true;
 /** What a value is. `any` is untyped: nothing about it can be wrong. Numbers are `double`, as they are at run time. */
 export type ScopeType =
   | { kind: "any" }
-  | { kind: "string" }
+  | {
+      kind: "string" /** The values the schema allows, when it lists them (a select, not free text). */;
+      enum?: string[];
+    }
   | { kind: "double" }
   | { kind: "bool" }
   | { kind: "timestamp" }
@@ -78,6 +81,14 @@ function deref(schema: JsonSchema, root: JsonSchema): JsonSchema | undefined {
   return undefined;
 }
 
+/** Text, with the values a schema lists for it. */
+function stringOf(schema: JsonSchema): ScopeType {
+  const listed = schema.enum;
+  return Array.isArray(listed) && listed.length > 0 && listed.every((v) => typeof v === "string")
+    ? { kind: "string", enum: listed as string[] }
+    : STRING;
+}
+
 function convert(schema: unknown, root: JsonSchema, depth: number): ScopeType {
   if (!isObject(schema) || depth > MAX_DEPTH) return ANY;
   const one = deref(schema, root);
@@ -93,7 +104,7 @@ function convert(schema: unknown, root: JsonSchema, depth: number): ScopeType {
   }
   switch (type) {
     case "string":
-      return STRING;
+      return stringOf(one);
     case "integer":
     case "number":
       return DOUBLE;
@@ -109,7 +120,7 @@ function convert(schema: unknown, root: JsonSchema, depth: number): ScopeType {
   if (type === undefined) {
     if (isObject(one.properties)) return fromObject(one, root, depth);
     if (Array.isArray(one.enum) && one.enum.length > 0) {
-      if (one.enum.every((value) => typeof value === "string")) return STRING;
+      if (one.enum.every((value) => typeof value === "string")) return stringOf(one);
       if (one.enum.every((value) => typeof value === "number")) return DOUBLE;
       if (one.enum.every((value) => typeof value === "boolean")) return { kind: "bool" };
     }
@@ -185,7 +196,13 @@ export function schemaToScopeType(schema: JsonSchema | undefined): ScopeType {
   }
 }
 
-const typesEqual = (a: ScopeType, b: ScopeType): boolean => JSON.stringify(a) === JSON.stringify(b);
+// The values a text may take are for the picker; two starts that send the same kind send the same type.
+const kinds = (_: string, value: unknown) =>
+  typeof value === "object" && value !== null && "enum" in value
+    ? { ...value, enum: undefined }
+    : value;
+const typesEqual = (a: ScopeType, b: ScopeType): boolean =>
+  JSON.stringify(a, kinds) === JSON.stringify(b, kinds);
 
 /**
  * The type of what several starts send, as the one `trigger` a node reached from all of them

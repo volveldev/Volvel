@@ -34,7 +34,10 @@ describe("schemaToScopeType", () => {
     expect(schemaToScopeType({ type: "number" })).toEqual({ kind: "double" });
     expect(schemaToScopeType({ type: "string" })).toEqual({ kind: "string" });
     expect(schemaToScopeType({ type: "boolean" })).toEqual({ kind: "bool" });
-    expect(schemaToScopeType({ enum: ["a", "b"] })).toEqual({ kind: "string" });
+    expect(schemaToScopeType({ enum: ["a", "b"] })).toEqual({
+      kind: "string",
+      enum: ["a", "b"],
+    });
   });
 
   test("nullable, unions and what cannot be drawn are any, and nothing throws", () => {

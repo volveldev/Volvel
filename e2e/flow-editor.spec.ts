@@ -435,3 +435,74 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
     .click()
     .catch(() => {});
 });
+
+test("Fernhill's route case is built as a sentence, and what it writes is the expression @fernhill @builder", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signInAs(page, "maya");
+  const tenants = await read(page, "/tenants");
+  const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
+  test.skip(!tenant, "No Fernhill: set up the example first.");
+  const workspaces = await read(page, `/tenants/${tenant.id}/workspaces`);
+  const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
+  test.skip(!sandbox, "Fernhill has no sandbox workspace.");
+  const W = `/tenants/${tenant.id}/workspaces/${sandbox.id}`;
+  await page.goto(
+    `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=route`,
+  );
+  const aside = page.getByRole("complementary", { name: "The chosen step" });
+  const large = aside.getByRole("group", { name: "Case large" });
+
+  // The case as the example has it reads as a sentence: a chip and "is true".
+  await expect(large.getByText("quote · needs_approval")).toBeVisible({ timeout: 20_000 });
+  await expect(large.getByLabel("Condition 1: operator")).toHaveValue("true");
+  await expect(large.getByLabel("Condition 1: value")).toHaveCount(0);
+
+  // Or: a number of the quote is over 500. A number offers its comparisons and a number box.
+  await large.getByRole("button", { name: "Add condition" }).click();
+  await large.getByRole("button", { name: /Condition 2: field/ }).click();
+  await page.keyboard.type("quote.total");
+  await page.keyboard.press("Enter");
+  const second = large.getByRole("group", { name: "Condition 2" });
+  await expect(second.getByLabel("Condition 2: operator").locator("option")).toHaveText([
+    "is",
+    "is not",
+    "is over",
+    "is under",
+    "is at least",
+    "is at most",
+    "is between",
+  ]);
+  await second.getByLabel("Condition 2: operator").selectOption({ label: "is over" });
+  await second.getByLabel("Condition 2: value").fill("500");
+  await large.getByLabel("Or", { exact: true }).check({ force: true });
+
+  // What it writes is the expression, and the draft keeps it.
+  await large.getByRole("button", { name: "Write as an expression" }).click();
+  await expect(large).toContainText("steps.quote.output.needs_approval || quote.total > 500");
+  await expect
+    .poll(
+      async () =>
+        (await read(page, `${W}/drafts/inventory/reorder`))?.body?.nodes?.route?.cases?.[0]?.when,
+      {
+        timeout: 15_000,
+      },
+    )
+    .toBe("steps.quote.output.needs_approval || quote.total > 500");
+
+  // It reads back as a sentence after a reload.
+  await page.reload();
+  await expect(aside.getByRole("group", { name: "Case large" })).toContainText("quote · total", {
+    timeout: 20_000,
+  });
+  await expect(aside.getByRole("group", { name: "Condition 2" })).toBeVisible();
+
+  // The draft is left as it was.
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page
+    .getByRole("button", { name: /Discard/ })
+    .last()
+    .click()
+    .catch(() => {});
+});

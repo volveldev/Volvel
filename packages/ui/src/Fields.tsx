@@ -469,13 +469,19 @@ export interface NumberFieldProps extends Common {
 }
 
 export function NumberField(props: NumberFieldProps) {
-  const { label, hint, error, value, onChange, ...input } = props;
+  const { label, hint, error, value, onChange, labelHidden = false, ...input } = props;
   // The typed text is kept as it is, so that "1." or "-" is not rewritten half-way through.
   // It gives way only when a value is passed in that is not the number it spells.
   const [text, setText] = useState(() => numberText(value));
   const held = "value" in props && typedNumber(text) !== value;
   return (
-    <FieldFrame label={label} {...(hint ? { hint } : {})} error={error} required={input.required}>
+    <FieldFrame
+      label={label}
+      {...(hint ? { hint } : {})}
+      error={error}
+      required={input.required}
+      labelHidden={labelHidden}
+    >
       <Field.Control
         {...input}
         type="number"

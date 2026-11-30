@@ -1,0 +1,751 @@
+import {
+  Button,
+  DateField,
+  MultiSelectField,
+  NumberField,
+  SegmentedControl,
+  SelectField,
+  TextField,
+  useKeys,
+} from "@volvel/ui";
+import { Plus, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { moveActive } from "../kit/listbox.ts";
+import {
+  type Condition,
+  chipWords,
+  instantLiteral,
+  instantOf,
+  isComplete,
+  lookup,
+  numberLiteral,
+  numberOf,
+  type Op,
+  operatorsFor,
+  type PathOption,
+  pathNames,
+  readCase,
+  type Sentence,
+  scopePaths,
+  startingValue,
+  textOf,
+  textsLiteral,
+  textsOf,
+  valueKind,
+  writeCase,
+} from "./CaseSentence.ts";
+import { CelField, useAnswer } from "./CelField.tsx";
+import { useFlowScope } from "./FlowScope.tsx";
+import { quoted } from "./FlowSteps.tsx";
+
+/**
+ * A branch case as a sentence: "When [quote · amount] [is over] [500]", and "or" / "and" for more.
+ * Every condition is built here and nowhere else (POLISH-013): the same rows can serve any other
+ * field that holds a true-or-false CEL expression, such as an event start's filter. What is
+ * written is the case's one CEL string, and only from conditions that are finished.
+ */
+
+const blank = (): Condition => ({ path: "", op: "is", value: "", to: "" });
+
+/** A path picked from what the flow offers, or typed as `name.field`: a chip at rest, a combobox when opened. */
+function PathPicker({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  options: PathOption[];
+  onChange: (path: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(value);
+  const [active, setActive] = useState(0);
+  const chip = useRef<HTMLButtonElement>(null);
+  const back = useRef(false);
+  const listId = useId();
+  const typed = text.trim();
+  const shown = useMemo(() => {
+    const wanted = typed.toLowerCase();
+    const matches = options.filter(
+      (one) => wanted === "" || one.path.toLowerCase().includes(wanted),
+    );
+    return matches.slice(0, 60);
+  }, [options, typed]);
+  // A name typed by hand is offered too, for what the scope does not list (an untyped start's field).
+  const own =
+    typed !== "" && pathNames(typed) && !options.some((one) => one.path === typed) ? typed : null;
+  const count = shown.length + (own ? 1 : 0);
+
+  useEffect(() => {
+    if (!editing && back.current) {
+      back.current = false;
+      chip.current?.focus();
+    }
+  }, [editing]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the first match is active again as the text changes
+  useEffect(() => setActive(0), [typed]);
+
+  const close = () => {
+    back.current = true;
+    setEditing(false);
+  };
+  const pick = (path: string) => {
+    if (path !== value) onChange(path);
+    close();
+  };
+  const commit = () => {
+    if (active < shown.length && shown[active] && typed !== value) return pick(shown[active].path);
+    if (own && active === shown.length) return pick(own);
+    close();
+  };
+
+  if (!editing) {
+    return (
+      <button
+        ref={chip}
+        type="button"
+        name={name}
+        aria-label={`${label}: ${value ? chipWords(value) : "choose a value"}`}
+        onClick={() => {
+          setText(value);
+          setEditing(true);
+        }}
+        className="flex min-h-9 w-full min-w-0 items-center rounded-control border border-line-control bg-field px-2 py-1 text-left text-code-sm hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        {value ? (
+          <span className="min-w-0 max-w-full break-all rounded-control bg-selected px-1.5 py-0.5 font-mono">
+            {chipWords(value)}
+          </span>
+        ) : (
+          <span className="text-ink-subtle">Choose a value</span>
+        )}
+      </button>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <input
+        // biome-ignore lint/a11y/noAutofocus: the person just pressed the chip to type here
+        autoFocus
+        name={name}
+        role="combobox"
+        aria-label={label}
+        aria-expanded
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={count > 0 ? `${listId}-${active}` : undefined}
+        value={text}
+        placeholder="quote.amount"
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => setText(event.target.value)}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (moveActive(event, { count, active, setActive, edges: false })) return;
+          if (event.key === "Enter") {
+            event.preventDefault();
+            commit();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setText(value);
+            close();
+          }
+        }}
+        className="min-h-9 w-full min-w-0 rounded-control border border-line-control bg-field px-2 py-1 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring"
+      />
+      <div
+        id={listId}
+        role="listbox"
+        aria-label={`${label}, choices`}
+        className="m-0 max-h-48 list-none overflow-y-auto rounded-control border border-line bg-surface p-1"
+      >
+        {shown.map((one, at) => (
+          // biome-ignore lint/a11y/useFocusableInteractive: the input keeps focus and points at the option
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the input's own keys choose
+          <div
+            key={one.path}
+            id={`${listId}-${at}`}
+            role="option"
+            aria-selected={at === active}
+            // The input keeps focus, so that what is typed is not lost on the way.
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => pick(one.path)}
+            className={`flex min-w-0 cursor-default flex-wrap items-baseline justify-between gap-x-2 rounded-inner px-2 py-1 ${at === active ? "bg-action-soft" : ""}`}
+          >
+            <span className="min-w-0 break-all font-mono text-code-sm">{chipWords(one.path)}</span>
+            <span className="text-meta text-ink-muted">
+              {one.words}
+              {one.optional ? ", optional" : ""}
+            </span>
+          </div>
+        ))}
+        {own ? (
+          // biome-ignore lint/a11y/useFocusableInteractive: the input keeps focus and points at the option
+          // biome-ignore lint/a11y/useKeyWithClickEvents: the input's own keys choose
+          <div
+            id={`${listId}-${shown.length}`}
+            role="option"
+            aria-selected={active === shown.length}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => pick(own)}
+            className={`min-w-0 cursor-default break-all rounded-inner px-2 py-1 text-body-sm ${active === shown.length ? "bg-action-soft" : ""}`}
+          >
+            Use <span className="font-mono">{own}</span>
+          </div>
+        ) : null}
+        {count === 0 ? (
+          <div role="presentation" className="px-2 py-1 text-body-sm text-ink-muted">
+            Nothing here yet. Type a name such as quote.amount.
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+/** A list of texts typed with commas between: held as typed, so a comma on the way is not lost. */
+function TextsField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string[];
+  onChange: (items: string[]) => void;
+}) {
+  const [text, setText] = useState(value.join(", "));
+  const held = useRef(value);
+  useEffect(() => {
+    if (JSON.stringify(held.current) !== JSON.stringify(value)) setText(value.join(", "));
+    held.current = value;
+  }, [value]);
+  return (
+    <TextField
+      name={label}
+      label={label}
+      value={text}
+      hint="Separate the values with commas."
+      onChange={(next) => {
+        setText(next);
+        const items = next
+          .split(",")
+          .map((one) => one.trim())
+          .filter(Boolean);
+        held.current = items;
+        onChange(items);
+      }}
+    />
+  );
+}
+
+/** The value of a condition, by what its operator and the value's type call for. */
+function ValueControl({
+  condition,
+  type,
+  field,
+  name,
+  label,
+  onChange,
+}: {
+  label: string;
+  condition: Condition;
+  type: Parameters<typeof valueKind>[1];
+  field: string;
+  name: string;
+  onChange: (change: Partial<Condition>) => void;
+}) {
+  let kind = valueKind(condition.op, type);
+  const { value, to } = condition;
+  // A value that is not the kind the control writes (written by hand) is shown as the expression it is.
+  if (value.trim() !== "") {
+    if (kind === "text" && textOf(value) === undefined) kind = "cel";
+    if (kind === "enum" && textOf(value) === undefined) kind = "cel";
+    if (kind === "number" && numberOf(value) === undefined) kind = "cel";
+    if ((kind === "texts" || kind === "enums") && textsOf(value) === undefined) kind = "cel";
+    if (kind === "range" && (numberOf(value) === undefined || numberOf(to) === undefined))
+      kind = "cel";
+    if (kind === "time" && value !== "now" && instantOf(value) === undefined) kind = "cel";
+  }
+  switch (kind) {
+    case "none":
+      return null;
+    case "text": {
+      const typed = textOf(value) ?? "";
+      return (
+        <div className="flex min-w-0 flex-col gap-1">
+          <TextField
+            name={`${name}-value`}
+            label={label}
+            labelHidden
+            placeholder="Value"
+            value={typed}
+            onChange={(next) => onChange({ value: next === "" ? "" : quoted(next) })}
+          />
+          {/* A long text does not fit its one-line box: it is also shown whole, wrapped. */}
+          {typed.length > 28 ? (
+            <p className="m-0 break-all text-meta text-ink-muted">{typed}</p>
+          ) : null}
+        </div>
+      );
+    }
+    case "number":
+      return (
+        <NumberField
+          name={`${name}-value`}
+          label={label}
+          labelHidden
+          placeholder="Value"
+          value={numberOf(value)}
+          onChange={(next) => onChange({ value: next === undefined ? "" : numberLiteral(next) })}
+        />
+      );
+    case "range":
+      return (
+        <div className="flex flex-wrap gap-1.5">
+          <div className="min-w-20 flex-1">
+            <NumberField
+              name={`${name}-from`}
+              label={`${label} from`}
+              labelHidden
+              placeholder="From"
+              value={numberOf(value)}
+              onChange={(next) =>
+                onChange({ value: next === undefined ? "" : numberLiteral(next) })
+              }
+            />
+          </div>
+          <div className="min-w-20 flex-1">
+            <NumberField
+              name={`${name}-to`}
+              label={`${label} to`}
+              labelHidden
+              placeholder="To"
+              value={numberOf(to)}
+              onChange={(next) => onChange({ to: next === undefined ? "" : numberLiteral(next) })}
+            />
+          </div>
+        </div>
+      );
+    case "enum": {
+      const choices = type?.kind === "string" ? (type.enum ?? []) : [];
+      const now = textOf(value) ?? "";
+      return (
+        <SelectField
+          name={`${name}-value`}
+          label={label}
+          labelHidden
+          value={now}
+          options={[
+            { value: "", label: "Choose a value" },
+            ...(now && !choices.includes(now) ? [{ value: now, label: now }] : []),
+            ...choices.map((one) => ({ value: one, label: one })),
+          ]}
+          onChange={(next) => onChange({ value: next === "" ? "" : quoted(next) })}
+        />
+      );
+    }
+    case "enums": {
+      const choices = type?.kind === "string" ? (type.enum ?? []) : [];
+      return (
+        <MultiSelectField
+          label="Values"
+          value={textsOf(value) ?? []}
+          options={choices.map((one) => ({ value: one, label: one }))}
+          onChange={(next) => onChange({ value: textsLiteral(next) })}
+        />
+      );
+    }
+    case "texts":
+      return (
+        <TextsField
+          label="Values"
+          value={textsOf(value) ?? []}
+          onChange={(items) => onChange({ value: textsLiteral(items) })}
+        />
+      );
+    case "time": {
+      const instant = instantOf(value);
+      return (
+        <div className="flex min-w-0 flex-col gap-2">
+          <SelectField
+            name={`${name}-when`}
+            label={`${label}, compared with`}
+            labelHidden
+            value={value === "now" || value === "" ? "now" : "date"}
+            options={[
+              { value: "now", label: "Now" },
+              { value: "date", label: "A date and time" },
+            ]}
+            onChange={(next) =>
+              onChange({ value: next === "now" ? "now" : instantLiteral(new Date().toISOString()) })
+            }
+          />
+          {value !== "now" && value !== "" ? (
+            <DateField
+              name={`${name}-date`}
+              label={`${label}, date and time (UTC)`}
+              labelHidden
+              withTime
+              timeZone="UTC"
+              value={instant ?? ""}
+              onChange={(next) => onChange({ value: next ? instantLiteral(next) : "" })}
+            />
+          ) : null}
+        </div>
+      );
+    }
+    default:
+      return (
+        <div className="flex min-w-0 flex-col gap-2">
+          <CelField
+            name={`${name}-value`}
+            field={field}
+            label={condition.op === "between" ? "From" : "Value"}
+            value={value}
+            preview={false}
+            placeholder="A value or an expression"
+            onChange={(next) => onChange({ value: next })}
+          />
+          {condition.op === "between" ? (
+            <CelField
+              name={`${name}-to`}
+              field={field}
+              label="To"
+              value={to}
+              preview={false}
+              placeholder="A value or an expression"
+              onChange={(next) => onChange({ to: next })}
+            />
+          ) : null}
+        </div>
+      );
+  }
+}
+
+function ConditionRow({
+  index,
+  name,
+  field,
+  condition,
+  options,
+  onChange,
+  onRemove,
+  first,
+  join,
+  removable,
+  scope,
+}: {
+  index: number;
+  name: string;
+  field: string;
+  condition: Condition;
+  options: PathOption[];
+  onChange: (next: Condition) => void;
+  onRemove: () => void;
+  first: boolean;
+  join: "and" | "or";
+  removable: boolean;
+  scope: ReturnType<typeof useFlowScope>["scope"];
+}) {
+  const found = lookup(condition.path, scope);
+  const type = found?.type;
+  const ops = operatorsFor(type, found?.optional ?? false);
+  const incomplete = !isComplete(condition, scope);
+  const set = (change: Partial<Condition>) => onChange({ ...condition, ...change });
+  const n = index + 1;
+  const hasValue = condition.path !== "" && valueKind(condition.op, type) !== "none";
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
+    <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-w-0 items-start gap-1.5">
+        <span className="w-9 shrink-0 pt-2 text-body-sm text-ink-muted">
+          {first ? "When" : join === "and" ? "and" : "or"}
+        </span>
+        <div className="min-w-0 flex-1">
+          <PathPicker
+            name={name}
+            label={`Condition ${n}: field`}
+            value={condition.path}
+            options={options}
+            onChange={(path) => {
+              const next = lookup(path, scope);
+              const allowed = operatorsFor(next?.type, next?.optional ?? false).map(
+                (one) => one.op,
+              );
+              if (allowed.includes(condition.op)) {
+                // The same operator: what was typed stays when the value is still the same kind of thing.
+                const same = valueKind(condition.op, next?.type) === valueKind(condition.op, type);
+                onChange({ ...condition, path, ...(same ? {} : { value: "", to: "" }) });
+              } else {
+                const op = (allowed[0] ?? "is") as Op;
+                onChange({ ...condition, path, op, value: startingValue(op, next?.type), to: "" });
+              }
+            }}
+          />
+        </div>
+        {removable ? (
+          <button
+            type="button"
+            aria-label={`Remove condition ${n}`}
+            title="Remove condition"
+            onClick={onRemove}
+            className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        ) : null}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-start gap-1.5 pl-10">
+        <div className="min-w-28 flex-1 basis-32">
+          <SelectField
+            name={`${name}-op`}
+            label={`Condition ${n}: operator`}
+            labelHidden
+            value={ops.some((one) => one.op === condition.op) ? condition.op : ""}
+            options={[
+              ...(ops.some((one) => one.op === condition.op)
+                ? []
+                : [{ value: "", label: "Choose how it compares" }]),
+              ...ops.map((one) => ({ value: one.op, label: one.label })),
+            ]}
+            onChange={(next) => {
+              if (!next) return;
+              const op = next as Op;
+              const same = valueKind(op, type) === valueKind(condition.op, type);
+              set({ op, ...(same ? {} : { value: startingValue(op, type), to: "" }) });
+            }}
+          />
+        </div>
+        {hasValue ? (
+          <div className="min-w-28 flex-1 basis-32">
+            <ValueControl
+              label={`Condition ${n}: value`}
+              condition={condition}
+              type={type}
+              field={field}
+              name={name}
+              onChange={set}
+            />
+          </div>
+        ) : null}
+      </div>
+      {incomplete && condition.path ? (
+        <p className="m-0 pl-10 text-meta text-ink-subtle">
+          Not finished: this condition is left out until it has a value.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The editor of one case's `when`: its sentence, or the expression when a sentence cannot say it
+ * or the person chose to write it. `when` is the case's one CEL string and is all that is saved.
+ */
+export function CaseSentenceEditor({
+  index,
+  name,
+  when,
+  onChange,
+}: {
+  index: number;
+  name: string;
+  when: string;
+  onChange: (when: string) => void;
+}) {
+  const field = `cases/${index}/when`;
+  const { scope } = useFlowScope(field);
+  const options = useMemo(() => scopePaths(scope), [scope]);
+  const [mode, setMode] = useState<"sentence" | "expression">(() =>
+    readCase(when, scope) ? "sentence" : "expression",
+  );
+  const [draft, setDraft] = useState<Sentence>(() => {
+    const read = readCase(when, scope);
+    return read && read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] };
+  });
+  const keys = useKeys(draft.conditions.length);
+  // What this editor wrote last: a `when` that is not it came from outside (undo), and is read again.
+  const written = useRef(when);
+  useEffect(() => {
+    if (when === written.current) return;
+    written.current = when;
+    const read = readCase(when, scope);
+    if (read) {
+      setDraft(read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] });
+    } else setMode("expression");
+  }, [when, scope]);
+
+  const edit = (next: Sentence) => {
+    setDraft(next);
+    const finished = writeCase({
+      ...next,
+      conditions: next.conditions.filter((one) => isComplete(one, scope)),
+    });
+    if (finished !== when) {
+      written.current = finished;
+      onChange(finished);
+    }
+  };
+  const readable = readCase(when, scope) !== null;
+  const many = draft.conditions.length > 1;
+
+  if (mode === "expression") {
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
+      <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-1.5">
+        <CelField
+          name={`when-${index}`}
+          field={field}
+          label="When"
+          expect="bool"
+          value={when}
+          onChange={(next) => {
+            written.current = next;
+            onChange(next);
+          }}
+        />
+        {readable ? (
+          <div>
+            <Button
+              size="small"
+              onClick={() => {
+                const read = readCase(when, scope);
+                if (read)
+                  setDraft(
+                    read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] },
+                  );
+                setMode("sentence");
+              }}
+            >
+              Show as a sentence
+            </Button>
+          </div>
+        ) : (
+          <p className="m-0 break-words text-meta text-ink-muted">
+            A sentence cannot say this one, so it stays an expression. Nothing is changed until you
+            edit it.
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
+    <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-2">
+      {draft.conditions.map((condition, at) => (
+        <ConditionRow
+          key={keys.keys[at]}
+          index={at}
+          name={at === 0 ? `when-${index}` : `when-${index}-${at}`}
+          field={field}
+          condition={condition}
+          options={options}
+          scope={scope}
+          first={at === 0}
+          join={draft.join}
+          removable={draft.conditions.length > 1}
+          onChange={(next) =>
+            edit({
+              ...draft,
+              conditions: draft.conditions.map((one, i) => (i === at ? next : one)),
+            })
+          }
+          onRemove={() => {
+            keys.remove(at);
+            edit({ ...draft, conditions: draft.conditions.filter((_, i) => i !== at) });
+          }}
+        />
+      ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="small"
+          onClick={() => edit({ ...draft, conditions: [...draft.conditions, blank()] })}
+        >
+          <Plus size={14} aria-hidden />
+          Add condition
+        </Button>
+        {many ? (
+          <SegmentedControl
+            size="small"
+            label="And / or"
+            value={draft.join}
+            options={[
+              { value: "and", label: "And" },
+              { value: "or", label: "Or" },
+            ]}
+            onChange={(join) => edit({ ...draft, join })}
+          />
+        ) : null}
+      </div>
+      <div>
+        <Button size="small" onClick={() => setMode("expression")}>
+          Write as an expression
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the test run says of a case: what its condition gave, and whether the run went this way.
+ * `took` is the case the step recorded as taken. With no run there is nothing to say, and nothing
+ * is claimed (POLISH-001).
+ */
+export function CaseRunNote({
+  when,
+  name,
+  took,
+}: {
+  when: string;
+  name: string;
+  /** The case the run's step left by, or undefined when the step has not run. */
+  took: string | undefined;
+}) {
+  const answer = useAnswer(when, undefined);
+  const line = "m-0 min-w-0 break-words text-meta";
+  // What the run recorded stands even when the condition cannot be worked out again.
+  const went =
+    took === name ? (
+      <p className={`${line} font-medium text-ink`} role="status">
+        Went this way in the test run.
+      </p>
+    ) : null;
+  if (!answer || (!answer.error && !("value" in answer))) return went;
+  if (answer.error) {
+    return (
+      <>
+        <p className={`${line} text-ink-muted`} role="status">
+          With the test run: not worked out. {answer.error}
+        </p>
+        {went}
+      </>
+    );
+  }
+  if (typeof answer.value !== "boolean") {
+    return (
+      <p className={`${line} text-danger`} role="status">
+        With the test run: not worked out, since a case must give true or false.
+      </p>
+    );
+  }
+  const gave = answer.value ? "true" : "false";
+  const way =
+    took === undefined
+      ? "."
+      : took === name
+        ? ", so it went this way."
+        : answer.value
+          ? ", but an earlier case held first."
+          : ", so it did not go this way.";
+  return (
+    <p className={`${line} text-ink-muted`} role="status">
+      With the test run: {gave}
+      {way}
+    </p>
+  );
+}
