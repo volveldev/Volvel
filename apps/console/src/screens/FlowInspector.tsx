@@ -353,7 +353,7 @@ export function ConnectionsBody({
         <SelectField
           key={port.id}
           name={`${port.id}-of-${id}`}
-          label={port.label}
+          label={`${port.label} goes to`}
           value={leaving(port.id)[0] ?? ""}
           options={[{ value: "", label: "End of flow" }, ...choices()]}
           onChange={(target) => (target ? onConnect(port.id, target) : onDisconnect(port.id))}

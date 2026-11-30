@@ -234,9 +234,9 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
     await aside.getByLabel(field).selectOption(target);
   };
   await pick("start", "Next", "branch");
-  await pick("branch", "yes", "set");
-  await pick("branch", "otherwise", "approve");
-  await pick("approve", "refused", "fail");
+  await pick("branch", "yes goes to", "set");
+  await pick("branch", "otherwise goes to", "approve");
+  await pick("approve", "refused goes to", "fail");
   // Each connection is named for a screen reader.
   await expect(page.getByRole("group", { name: "approve to fail, refused" })).toHaveCount(1);
 

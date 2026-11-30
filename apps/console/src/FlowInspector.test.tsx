@@ -132,10 +132,10 @@ test("each case has a picker of its own, and the failure path offers to stop the
       />
     </>,
   );
-  expect((screen.getByLabelText("big") as HTMLSelectElement).value).toBe("b");
-  fireEvent.change(screen.getByLabelText("otherwise"), { target: { value: "a" } });
+  expect((screen.getByLabelText("big goes to") as HTMLSelectElement).value).toBe("b");
+  fireEvent.change(screen.getByLabelText("otherwise goes to"), { target: { value: "a" } });
   expect(connect).toHaveBeenCalledWith("case:otherwise", "a");
-  fireEvent.change(screen.getByLabelText("big"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("big goes to"), { target: { value: "" } });
   expect(disconnect).toHaveBeenCalledWith("case:big");
   const fails = screen.getByLabelText("When it fails") as HTMLSelectElement;
   expect(within(fails).getByRole("option", { name: "Stop and mark the run failed" })).toBeTruthy();
