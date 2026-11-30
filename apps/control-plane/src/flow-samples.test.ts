@@ -11,6 +11,8 @@ let tenant: string;
 let dev: string;
 let alice: Client; // tenant admin
 let eve: Client; // a member with no part in the workspace
+let devon: Client; // a developer: builds flows (resource:write), no flow:write
+let vic: Client; // a viewer: reads everything
 
 const ws = () => `/tenants/${tenant}/workspaces/${dev}`;
 const object = (properties: Record<string, object> = {}, required: string[] = []) => ({
@@ -85,9 +87,21 @@ beforeAll(async () => {
     roleId: roles.tenant_admin,
   });
   await member("eve@acme.example");
+  for (const [email, role] of [
+    ["devon@acme.example", roles.developer],
+    ["vic@acme.example", roles.viewer],
+  ] as const) {
+    await t.admin.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: await member(email),
+      roleId: role,
+    });
+  }
   await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
   alice = await t.signIn("alice@acme.example", PASSWORD);
   eve = await t.signIn("eve@acme.example", PASSWORD);
+  devon = await t.signIn("devon@acme.example", PASSWORD);
+  vic = await t.signIn("vic@acme.example", PASSWORD);
   dev = (
     await alice.post(`/tenants/${tenant}/workspaces`, {
       slug: "main-dev",
@@ -138,6 +152,39 @@ describe("samples of a start", () => {
     });
     expect(wrong.status).toBe(409);
     expect(wrong.body.detail).toContain('started at "start"');
+  });
+
+  test("a test run keeps the sample it was started with, and a run from one of its steps too", async () => {
+    expect((await draft("samples/named", flowBody())).status).toBe(200);
+    // Two samples with the same input: the run says which one, not which input.
+    const input = { sku: "TWIN" };
+    const first = await keep({ flow: "samples/named", start: "start", name: "One", input });
+    const second = await keep({ flow: "samples/named", start: "start", name: "Two", input });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const started = await alice.post(`${ws()}/test-runs`, {
+      flow: "samples/named",
+      input,
+      sample: second.body.id,
+    });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const run = (await alice.get(`${ws()}/flow-runs/${started.body.runId}`)).body;
+    expect(run.trigger).toMatchObject({ type: "manual", draft: true, sample: second.body.id });
+    for (let i = 0; i < 100; i++) {
+      if ((await alice.get(`${ws()}/flow-runs/${started.body.runId}`)).body.status !== "running")
+        break;
+      await sleep(100);
+    }
+    const again = await alice.post(`${ws()}/test-runs`, {
+      flow: "samples/named",
+      testFrom: { flowRunId: started.body.runId, node: "done" },
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect((await alice.get(`${ws()}/flow-runs/${again.body.runId}`)).body.trigger).toMatchObject({
+      sample: second.body.id,
+    });
+    // A run given no sample names none.
+    const typed = await testRun("samples/named", input);
+    expect((await alice.get(`${ws()}/flow-runs/${typed}`)).body.trigger.sample).toBeUndefined();
   });
 
   test("one typed is checked against the start's schema, and saving twice leaves one", async () => {
@@ -246,6 +293,25 @@ describe("samples of a start", () => {
     expect(
       (await keep({ flow: "samples/many", start: "start", name: "Mine", input: {} }, eve)).status,
     ).toBe(403);
+  });
+
+  test("they are kept by whoever may change the flow's draft, and read by whoever may read it", async () => {
+    // A developer builds flows with resource:write, and keeps and deletes samples with it.
+    const kept = await keep(
+      { flow: "samples/named", start: "start", name: "Developer's", input: { sku: "D-1" } },
+      devon,
+    );
+    expect(kept.status, JSON.stringify(kept.body)).toBe(201);
+    expect((await samples("samples/named", "start", vic)).status).toBe(200);
+    // A viewer reads them, and may not keep or delete one.
+    const refused = await keep(
+      { flow: "samples/named", start: "start", name: "Viewer's", input: { sku: "V-1" } },
+      vic,
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.body.detail).toContain("resource:write");
+    expect((await vic.delete(`${ws()}/flow-samples/${kept.body.id}`)).status).toBe(403);
+    expect((await devon.delete(`${ws()}/flow-samples/${kept.body.id}`)).status).toBe(204);
   });
 
   test("a tenant export carries them, and an import brings them back", async () => {

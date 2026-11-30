@@ -1,3 +1,4 @@
+import { parse } from "@marcbachmann/cel-js";
 import type { FlowRefusal } from "../../kit/flowRefusal.ts";
 import { fieldOfPlace } from "../../kit/problemField.ts";
 import type { Problem } from "../FlowEditor.tsx";
@@ -33,7 +34,8 @@ export function refusalProblems(
 ): Problem[] {
   return flows.map((one) => {
     if (one.flow !== path) return { message: one.words, flow: one.flow };
-    const field = one.node ? fieldOfPlace(nodes, one.node, one.where) : undefined;
+    // The inspector's field, or the place itself, as the editor's own check names it.
+    const field = one.node ? (fieldOfPlace(nodes, one.node, one.where) ?? one.where) : undefined;
     const place = one.node ? placeInWords(nodes, one.node, one.where) : undefined;
     return {
       message: place ? `${one.node}, ${place}: ${one.sentence}` : one.words,
@@ -43,9 +45,43 @@ export function refusalProblems(
   });
 }
 
+/** The text of the field a place in a step names (`values/total`, `cases/0/when`), when it is text. */
+function textAt(settings: Settings | undefined, where: string): string | undefined {
+  let at: unknown = settings;
+  for (const key of where.split("/")) {
+    if (typeof at !== "object" || at === null) return undefined;
+    at = (at as Record<string, unknown>)[key];
+  }
+  return typeof at === "string" ? at : undefined;
+}
+
+/**
+ * Says of each expression the instance's evaluator refused in this flow whether it does not parse
+ * or does not type, by parsing its text as the editor has it. One in another flow, or one whose
+ * text is not at hand, stays as it is.
+ */
+export function settleKinds(
+  flows: readonly FlowRefusal[],
+  path: string | undefined,
+  nodes: Record<string, Settings | undefined>,
+): FlowRefusal[] {
+  return flows.map((one) => {
+    if (one.kind !== "expression" || one.flow !== path || !one.node || !one.where) return one;
+    const text = textAt(nodes[one.node], one.where);
+    if (text === undefined) return one;
+    try {
+      parse(text);
+      return { ...one, kind: "type" };
+    } catch {
+      return { ...one, kind: "parse" };
+    }
+  });
+}
+
 /**
  * The editor's own problems, then those a refusal named that are not among them. One the editor
- * already lists (the same step, the same sentence) is said once; a refusal's own repeats are too.
+ * already lists (the same step and field, or the same step and sentence) is said once; a
+ * refusal's own repeats are too. One mistake is one line, however many checks found it.
  */
 export function mergeProblems(found: readonly Problem[], refused: readonly Problem[]): Problem[] {
   const out = [...found];
@@ -54,7 +90,8 @@ export function mergeProblems(found: readonly Problem[], refused: readonly Probl
       (have) =>
         have.node === one.node &&
         have.flow === one.flow &&
-        (have.message === one.message ||
+        ((one.field !== undefined && have.field === one.field) ||
+          have.message === one.message ||
           (sentenceOf(one.message) !== "" && have.message.includes(sentenceOf(one.message)))),
     );
     if (!listed) out.push(one);

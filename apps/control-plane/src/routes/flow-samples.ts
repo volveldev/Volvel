@@ -61,15 +61,18 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     /**
      * The flow and start a request names, as the editor sees them: the draft when there is one
      * (a flow being built has no other form), else the deployed flow. Both are kept by key.
+     * A sample is part of authoring the flow, so it asks what a draft asks: `resource:read` to
+     * read, `resource:write` to keep or delete, at the workspace.
      */
     const resolve = async (
       params: { t: string; w: string },
       ctx: { authorize: (permission: string, target: Target) => Promise<void> },
-      permission: "flow:read" | "flow:write",
+      permission: "resource:read" | "resource:write",
       flow: string,
       start: string,
     ): Promise<Start> => {
       await findWorkspace(kernel, params.t, params.w);
+      await ctx.authorize(permission, { tenantId: params.t, workspaceId: params.w });
       const draft = await db
         .selectFrom("resource_draft")
         .select(["key", "body"])
@@ -88,11 +91,6 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .where("key", "=", draft.key)
             .executeTakeFirst()
         : (await resolveResource(db, params.w, flow, { kind: "flow" }))?.resource;
-      await ctx.authorize(permission, {
-        tenantId: params.t,
-        workspaceId: params.w,
-        ...(deployed ? { resourceId: deployed.id } : {}),
-      });
       const found = draft
         ? { key: draft.key, body: draft.body as unknown as FlowBody }
         : deployed
@@ -156,7 +154,7 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       `${base}/flow-samples`,
       {
         config: {
-          access: access.custom("Needs `flow:read` at the workspace or at the flow itself."),
+          access: access.custom("Needs `resource:read` at the workspace, as reading a draft does."),
         },
         schema: {
           summary: "The samples kept for a start of a flow, newest first",
@@ -170,7 +168,7 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }) => {
-        const start = await resolve(params, ctx, "flow:read", query.flow, query.start);
+        const start = await resolve(params, ctx, "resource:read", query.flow, query.start);
         const rows = await db
           .selectFrom("flow_sample")
           .selectAll()
@@ -193,7 +191,9 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       `${base}/flow-samples`,
       {
         config: {
-          access: access.custom("Needs `flow:write` at the workspace or at the flow itself."),
+          access: access.custom(
+            "Needs `resource:write` at the workspace, as changing a draft does.",
+          ),
         },
         schema: {
           summary: "Keep an input as a named sample of a start",
@@ -215,7 +215,7 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body }, reply) => {
-        const start = await resolve(params, ctx, "flow:write", body.flow, body.start);
+        const start = await resolve(params, ctx, "resource:write", body.flow, body.start);
         const name = body.name.trim();
         if (name.length === 0) {
           throw badRequest("Name the sample, so you can tell it from the others.", [
@@ -330,7 +330,9 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       `${base}/flow-samples/:id`,
       {
         config: {
-          access: access.custom("Needs `flow:write` at the workspace or at the flow itself."),
+          access: access.custom(
+            "Needs `resource:write` at the workspace, as changing a draft does.",
+          ),
         },
         schema: {
           summary: "Delete a sample",
@@ -342,26 +344,13 @@ export function flowSampleRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
+        await ctx.authorize("resource:write", { tenantId: params.t, workspaceId: params.w });
         const sample = await db
           .selectFrom("flow_sample")
           .select(["flow_key", "name"])
           .where("id", "=", params.id)
           .where("workspace_id", "=", params.w)
           .executeTakeFirst();
-        const flow = sample
-          ? await db
-              .selectFrom("resource")
-              .select("id")
-              .where("workspace_id", "=", params.w)
-              .where("kind", "=", "flow")
-              .where("key", "=", sample.flow_key)
-              .executeTakeFirst()
-          : undefined;
-        await ctx.authorize("flow:write", {
-          tenantId: params.t,
-          workspaceId: params.w,
-          ...(flow ? { resourceId: flow.id } : {}),
-        });
         if (!sample) throw notFound("The sample");
         await ctx.mutate(async (trx, audit) => {
           await trx

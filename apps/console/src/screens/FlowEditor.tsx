@@ -160,11 +160,11 @@ import {
 } from "./flow/canvasKeys.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
-import { mergeProblems, refusalProblems } from "./flow/refusalProblems.ts";
+import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { StepRun } from "./flow/StepRun.tsx";
-import { type FlowSample, sameValue, useFlowSamples } from "./flow/samples.ts";
+import { type FlowSample, sameValue, sampleOf, useFlowSamples } from "./flow/samples.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
 
@@ -879,10 +879,11 @@ export function FlowEditor({
   // The draft is being saved before a test starts.
   const [startingTest, setStartingTest] = useState(false);
   const [testSample, setTestSample] = useState<string>();
-  // The sample the last test was started with, by run: after a reload it is found by its input.
-  const ranWith = useRef<{ run: string; sample: string | undefined }>(undefined);
   const samplesRef = useRef<FlowSample[]>([]);
   const mayTest = useMay(root, "flow_run:write")("flow_run:write");
+  // A sample is part of authoring the flow: kept with `resource:write` at the workspace, as a draft
+  // is changed and as the server asks it.
+  const maySaveSample = useMay(root, "resource:write")("resource:write");
   useEffect(() => {
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);
@@ -2144,7 +2145,7 @@ export function FlowEditor({
   const chosenTrigger = triggerOf(testFromTrigger);
   /** Takes what a refusal names into the problems. The first that has a step is gone to from the returned `first`. */
   const takeRefusal = (errors: RefusalItem[]) => {
-    const { flows } = splitRefusal(errors);
+    const flows = settleKinds(splitRefusal(errors).flows, opened ?? path, flowNodes);
     if (flows.length === 0) return undefined;
     const problems = refusalProblems(flows, opened ?? path, flowNodes);
     setRefusal(problems);
@@ -2171,9 +2172,12 @@ export function FlowEditor({
     setStartingTest(true);
     try {
       if (dirty && !(await save())) throw new Error("The draft could not be saved. See above.");
+      // The run names the sample it was started with, unless what was sent was changed from it.
+      const sample = samplesRef.current.find((one) => one.id === testSample);
       const started = await api.post<{ runId: string }>(`${root}/test-runs`, {
         flow: path,
         input,
+        ...(sample && sameValue(sample.input, input) ? { sample: sample.id } : {}),
         ...(testFromTrigger && testFromTrigger !== manualId
           ? { triggerNode: testFromTrigger }
           : {}),
@@ -2181,10 +2185,6 @@ export function FlowEditor({
       });
       setRefusal([]);
       setTestRefusal(undefined);
-      ranWith.current = {
-        run: started.runId,
-        sample: samplesRef.current.find((one) => one.id === testSample)?.name,
-      };
       setTestRunId(started.runId);
       setEditedSinceTest(false);
     } catch (error) {
@@ -2317,16 +2317,20 @@ export function FlowEditor({
   );
 
   // The samples kept for the start being tested, and for the start the shown run began at: the
-  // banner names the sample a run was started with by finding its input among them.
+  // banner names the sample the run recorded it was started with.
   const savedPath = state === "new" ? undefined : path;
   const { samples, reload: reloadSamples } = useFlowSamples(root, savedPath, testFromTrigger);
   const { samples: ranSamples } = useFlowSamples(root, savedPath, live.run?.triggerNode);
   samplesRef.current = samples;
-  const bannerSample = !live.run
-    ? undefined
-    : ranWith.current?.run === live.run.id
-      ? ranWith.current.sample
-      : ranSamples.find((one) => sameValue(one.input, live.run?.input))?.name;
+  const bannerSample = sampleOf(live.run, ranSamples);
+  // The test form starts from the run on screen, after a reload too: its start and its sample.
+  const shownRun = live.run;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per run shown, not per read of it
+  useEffect(() => {
+    if (!shownRun) return;
+    setTestTrigger(shownRun.triggerNode);
+    setTestSample(shownRun.trigger.sample);
+  }, [shownRun?.id]);
 
   if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
 
@@ -2726,8 +2730,8 @@ export function FlowEditor({
                                 | Record<string, unknown>
                                 | undefined
                             }
-                            mayWrite={mayTest}
-                            onTestFrom={testFrom}
+                            maySave={maySaveSample}
+                            onTestFrom={mayTest ? testFrom : undefined}
                             onSaved={reloadSamples}
                           />
                         ) : null}
