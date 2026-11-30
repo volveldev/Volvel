@@ -1,0 +1,235 @@
+{
+  "about": "The spike's fixture file (issue 142). Each expression is run by the engine's own environment (cel-js, every name a dyn, optional types on) against the data in flow-check.test.ts, and checked by checkExpression against the scope described there. `engine` says whether the engine runs it or throws. `check` says what the checker must say: `clean` (no diagnostic), `warning` or `error`, with the diagnostic's `code`. The rule the test enforces: whatever the engine runs is never an error; and every `error` here is something the engine throws on.",
+  "cases": [
+    {
+      "expression": "trigger.quantity == 1",
+      "engine": "runs",
+      "check": "clean",
+      "note": "a number against a whole number: the engine runs it"
+    },
+    { "expression": "trigger.quantity != 1", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.quantity in [1, 2, 3]", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.item == null", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.quantity == null", "engine": "runs", "check": "clean" },
+    {
+      "expression": "trigger.quantity > 1",
+      "engine": "runs",
+      "check": "clean",
+      "note": "an order across number kinds runs"
+    },
+    { "expression": "trigger.quantity * 2.0 + 1.5", "engine": "runs", "check": "clean" },
+    { "expression": "int(trigger.quantity) % 2 == 1", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.item + '!'", "engine": "runs", "check": "clean" },
+    { "expression": "size(trigger.tags) > 0", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.tags.map(t, t + 'x')", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.tags.exists(t, t == 'a')", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.tags.filter(t, t != 'a').size()", "engine": "runs", "check": "clean" },
+    {
+      "expression": "trigger.item.startsWith('i') && trigger.item.size() > 0",
+      "engine": "runs",
+      "check": "clean"
+    },
+    {
+      "expression": "has(trigger.opt) && trigger.opt == 'a'",
+      "engine": "runs",
+      "check": "clean",
+      "note": "has() guards the right side"
+    },
+    { "expression": "!has(trigger.opt) || trigger.opt == 'a'", "engine": "runs", "check": "clean" },
+    { "expression": "has(trigger.opt) ? trigger.opt : 'none'", "engine": "runs", "check": "clean" },
+    {
+      "expression": "!has(trigger.opt) ? 'none' : trigger.opt",
+      "engine": "runs",
+      "check": "clean"
+    },
+    { "expression": "trigger.?opt.orValue('')", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.?nested.?a.orValue('')", "engine": "runs", "check": "clean" },
+    { "expression": "steps.quote.output.total * 2.0", "engine": "runs", "check": "clean" },
+    {
+      "expression": "quote.amount + ' due'",
+      "engine": "runs",
+      "check": "clean",
+      "note": "a step by its short name"
+    },
+    { "expression": "quote.needs_approval ? 'a' : 'b'", "engine": "runs", "check": "clean" },
+    {
+      "expression": "!(trigger.quantity > 5) || quote.needs_approval",
+      "engine": "runs",
+      "check": "clean"
+    },
+    { "expression": "trigger.nested.a + 'x'", "engine": "runs", "check": "clean" },
+    { "expression": "trigger['item'] + 'x'", "engine": "runs", "check": "clean" },
+    { "expression": "steps['quote'].output.lead_days", "engine": "runs", "check": "clean" },
+    { "expression": "string(trigger.quantity)", "engine": "runs", "check": "clean" },
+    { "expression": "cel.bind(n, trigger.quantity, n * 2.0)", "engine": "runs", "check": "clean" },
+    {
+      "expression": "timestamp('2020-01-01T00:00:00Z').getFullYear() == 2020",
+      "engine": "runs",
+      "check": "clean"
+    },
+    { "expression": "[1, 2, 3].map(i, i * 2)", "engine": "runs", "check": "clean" },
+    { "expression": "{'a': trigger.item, 'b': quote.total}", "engine": "runs", "check": "clean" },
+    { "expression": "trigger.item.matches('^i')", "engine": "runs", "check": "clean" },
+    {
+      "expression": "has(trigger.nope)",
+      "engine": "runs",
+      "check": "warning",
+      "code": "never_there",
+      "note": "false at run time, and a mistyped name"
+    },
+    {
+      "expression": "trigger.?nope.orValue('')",
+      "engine": "runs",
+      "check": "warning",
+      "code": "never_there"
+    },
+    { "expression": "quote.total + 1", "engine": "throws", "check": "error", "code": "doubles" },
+    { "expression": "1 + quote.total", "engine": "throws", "check": "error", "code": "doubles" },
+    {
+      "expression": "trigger.quantity + 1",
+      "engine": "throws",
+      "check": "error",
+      "code": "doubles"
+    },
+    {
+      "expression": "trigger.quantity % 2",
+      "engine": "throws",
+      "check": "error",
+      "code": "doubles"
+    },
+    {
+      "expression": "trigger.quantity % 2.0",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item + 1",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "quote.total + 'a'",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item * 2",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "-trigger.item",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item < 1",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item && true",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "!trigger.item",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.quantity ? 1 : 2",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.quantity in trigger.item",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "size(trigger.quantity)",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.quantity.startsWith('a')",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item.startsWith(1)",
+      "engine": "throws",
+      "check": "error",
+      "code": "type_mismatch"
+    },
+    {
+      "expression": "trigger.item.size(1)",
+      "engine": "throws",
+      "check": "error",
+      "code": "unknown_function"
+    },
+    {
+      "expression": "trigger.item.nothing()",
+      "engine": "throws",
+      "check": "error",
+      "code": "unknown_function"
+    },
+    {
+      "expression": "nothing(1)",
+      "engine": "throws",
+      "check": "error",
+      "code": "unknown_function"
+    },
+    {
+      "expression": "trigger.item.length",
+      "engine": "throws",
+      "check": "error",
+      "code": "no_field"
+    },
+    {
+      "expression": "trigger.quantity.x",
+      "engine": "throws",
+      "check": "error",
+      "code": "no_field"
+    },
+    { "expression": "trigger.nope", "engine": "throws", "check": "error", "code": "unknown_key" },
+    { "expression": "quote.totl", "engine": "throws", "check": "error", "code": "unknown_key" },
+    {
+      "expression": "steps.quote.output.totl",
+      "engine": "throws",
+      "check": "error",
+      "code": "unknown_key"
+    },
+    { "expression": "trigger.opt", "engine": "throws", "check": "error", "code": "optional_field" },
+    {
+      "expression": "trigger.opt == 'a'",
+      "engine": "throws",
+      "check": "error",
+      "code": "optional_field"
+    },
+    {
+      "expression": "trigger.?opt == 'a'",
+      "engine": "throws",
+      "check": "error",
+      "code": "optional_value"
+    },
+    { "expression": "nothing + 1", "engine": "throws", "check": "error", "code": "unknown_name" },
+    { "expression": "item", "engine": "throws", "check": "error", "code": "unknown_name" },
+    { "expression": "trigger.", "engine": "throws", "check": "error", "code": "syntax" },
+    { "expression": "1 +", "engine": "throws", "check": "error", "code": "syntax" },
+    { "expression": "(trigger.item", "engine": "throws", "check": "error", "code": "syntax" }
+  ]
+}
