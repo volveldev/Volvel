@@ -3,4 +3,4 @@
  * approvals list, a flow run's step, the page mailed to an approver) and for MCP's tool.
  */
 export const REJECTING =
-  "Rejecting fails the step: the flow takes its error path, or fails if it has none.";
+  "Rejecting takes the flow down its refused path, or fails the flow if it has none.";

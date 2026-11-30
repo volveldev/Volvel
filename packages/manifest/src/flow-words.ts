@@ -67,9 +67,9 @@ export const FLOW_STEPS: Record<FlowNode["type"], FlowStepWords> = {
   approval: {
     label: "Approval",
     description:
-      "Pauses the flow until a person with permission decides. It goes on when the decision is to approve, and takes the error path, with the reason given, when it is to reject.",
+      "Pauses the flow until a person with permission decides, or the time given runs out. It leaves by one of three outcomes, each an edge you draw from it: `approved`, `refused` and `timed_out`. An outcome with no edge ends the flow as failed. The error path is for a real failure, such as a detail that cannot be worked out.",
     output:
-      "`approved`, true or false, and the `comment` given with the decision (text, or null when none was given). `decided_by`, who decided, and `via` are there when they are known.",
+      "`outcome`, which of the three it left by; `approved`, true or false; the `comment` given with the decision (text, or null when none was given); and `decided_by`, who decided, as `{ type, id, name }`, or null when nobody did because it timed out. `via` is there when the decision was made in an app.",
   },
   subflow: {
     label: "Run a flow",

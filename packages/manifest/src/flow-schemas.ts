@@ -8,7 +8,7 @@
  */
 import { PLATFORM_EVENT_PREFIX, PLATFORM_EVENTS } from "./bundle-check.js";
 import type { FlowBody, FlowNode, FlowTrigger } from "./flow.js";
-import { OTHERWISE } from "./flow.js";
+import { APPROVAL_OUTCOMES, OTHERWISE } from "./flow.js";
 import type { FormField } from "./form.js";
 
 /** A JSON Schema. */
@@ -44,18 +44,28 @@ export const ITEM_ERROR_SCHEMA: JsonSchema = {
 };
 
 /**
- * What an approval gives, whoever decides. `decided_by` is there when the decision is known to
- * come from a person; `via` when it was made in an app.
+ * What an approval gives, whichever way it ends. `outcome` is the edge it left by. `decided_by` is
+ * who decided, `{ type, id, name }`, and null when nobody did: a timeout. `via` is there when the
+ * decision was made in an app.
  */
 export const APPROVAL_OUTPUT_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
+    outcome: { type: "string", enum: [...APPROVAL_OUTCOMES] },
     approved: { type: "boolean" },
     comment: { type: ["string", "null"] },
-    decided_by: { type: "string" },
+    decided_by: {
+      type: ["object", "null"],
+      properties: {
+        type: { type: "string", enum: ["member", "service_account"] },
+        id: { type: "string" },
+        name: { type: "string" },
+      },
+      required: ["type", "id", "name"],
+    },
     via: { type: "string" },
   },
-  required: ["approved", "comment"],
+  required: ["outcome", "approved", "comment", "decided_by"],
 };
 
 /** What a respond step gives. */

@@ -92,7 +92,7 @@ test("rejecting needs a comment", async () => {
   // The same sentence as the console's approvals say about rejecting (OPS-28).
   expect(
     screen.getByText(
-      /Rejecting fails the step: the flow takes its error path, or fails if it has none\./,
+      /Rejecting takes the flow down its refused path, or fails the flow if it has none\./,
     ),
   ).toBeTruthy();
 });

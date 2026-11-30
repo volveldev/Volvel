@@ -528,7 +528,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
     tools.push({
       name: "decide_approval",
       description:
-        "Approves or rejects a waiting approval. Approving lets the flow go on. Rejecting fails the step: the flow takes its error path, or fails if it has none. A rejection needs a comment that says why.",
+        "Approves or rejects a waiting approval. Approving lets the flow go on. Rejecting takes the flow down its refused path, or fails the flow if it has none. A rejection needs a comment that says why.",
       inputSchema: {
         type: "object",
         properties: {
