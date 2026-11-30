@@ -128,7 +128,7 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   // Undone and redone from outside the field: the step stays chosen, its settings in view.
   await page.getByRole("heading", { name: "Test the draft" }).click();
   await page.keyboard.press("ControlOrMeta+z");
-  const expression = aside.getByRole("button", { name: "Expression", exact: true });
+  const expression = aside.getByRole("button", { name: /^Expression( |$)/ });
   await expect(expression).not.toContainText("* 10");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(expression).toContainText("size(trigger.customer) * 10");
@@ -384,7 +384,7 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
     `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=place`,
   );
   const aside = page.getByRole("complementary", { name: "The chosen step" });
-  const field = aside.getByRole("button", { name: "Input", exact: true });
+  const field = aside.getByRole("button", { name: /^Input( |$)/ });
 
   // Typing the name of an earlier step and a dot lists what it returns, with each type.
   await field.click();

@@ -6,7 +6,13 @@ import type { Locator, Page } from "@playwright/test";
  * to the chips (Esc closes the suggestions first, if they are open, then the editor).
  */
 export async function writeExpression(page: Page, scope: Locator, label: string, text: string) {
-  await scope.getByRole("button", { name: label, exact: true }).click();
+  await scope
+    // The name is the label and then what the chips show.
+    .getByRole("button", {
+      name: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`),
+    })
+    .first()
+    .click();
   await page.locator("[data-cel-editor], textarea[aria-label]").first().waitFor();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type(text);

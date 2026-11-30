@@ -156,6 +156,7 @@ export function CelField({
   const back = useRef(false);
   const labelId = useId();
   const noteId = useId();
+  const chipId = useId();
   const answer = useAnswer(preview ? value : "", items);
   const samples = useMemo(() => withItem(shared?.samples, items), [shared?.samples, items]);
   const source: CelSource = useMemo(
@@ -236,7 +237,9 @@ export function CelField({
           data-cel-chips=""
           name={name}
           disabled={disabled}
-          aria-labelledby={labelId}
+          id={chipId}
+          // The label, then what the button shows (its own text), so the name holds the visible words.
+          aria-labelledby={`${labelId} ${chipId}`}
           aria-describedby={noteId}
           aria-invalid={wrong ? true : undefined}
           onClick={open}

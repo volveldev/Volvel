@@ -63,7 +63,7 @@ const settle = async () => {
 
 test("asks once typing stops, against the test run, and shows what it gives", async () => {
   render(<Field />);
-  fireEvent.click(screen.getByRole("button", { name: "Expression" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Expression/ }));
   const input = screen.getByLabelText("Expression");
   for (const text of ["s", "st", "steps.totals.output.count"]) {
     fireEvent.change(input, { target: { value: text } });
@@ -124,7 +124,7 @@ test("a long value is shortened to one line", () => {
 
 test("at rest the field shows chips; Enter opens the editor and Escape returns, keeping the text", () => {
   render(<Field start="trigger.quantity" />);
-  const chip = screen.getByRole("button", { name: "Expression" });
+  const chip = screen.getByRole("button", { name: /^Expression/ });
   expect(chip.textContent).toContain("trigger · quantity");
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(chip);
@@ -133,12 +133,12 @@ test("at rest the field shows chips; Enter opens the editor and Escape returns, 
   fireEvent.change(box, { target: { value: "trigger.quantity + 1" } });
   fireEvent.keyDown(box, { key: "Escape" });
   expect(screen.queryByRole("textbox")).toBeNull();
-  expect(screen.getByRole("button", { name: "Expression" }).textContent).toContain(
+  expect(screen.getByRole("button", { name: /^Expression/ }).textContent).toContain(
     "trigger.quantity + 1",
   );
   // Focus is back on the chips.
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expression" }));
-  fireEvent.click(screen.getByRole("button", { name: "Expression" }));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Expression/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Expression/ }));
   fireEvent.keyDown(screen.getByRole("textbox", { name: "Expression" }), { key: "Enter" });
   expect(screen.queryByRole("textbox")).toBeNull();
 });
@@ -153,7 +153,7 @@ test("Open editor shows the data you can use and what it gives", async () => {
   expect(screen.getByText("With the test run's data, this gives")).toBeTruthy();
 });
 
-test("the chips accessible name is exactly the field label, optional or not", () => {
-  render(<Field start="trigger.x" />);
-  expect(screen.getByRole("button", { name: "Expression" })).toBeTruthy();
+test("the chips' accessible name is the label and then the words shown on them", () => {
+  render(<Field start="trigger.quantity" />);
+  expect(screen.getByRole("button", { name: "Expression trigger · quantity" })).toBeTruthy();
 });
