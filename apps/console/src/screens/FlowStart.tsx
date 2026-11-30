@@ -223,6 +223,7 @@ export function StartSends({
         </p>
       ) : (
         <div className="min-w-0 overflow-x-auto rounded-control border border-line bg-surface">
+          {/* table-allowed: a matrix of starts against fields, with row headers and a note in each row, not a list of records. */}
           <table className="w-full border-collapse text-body-sm">
             <thead>
               <tr className="text-left text-meta text-ink-muted">

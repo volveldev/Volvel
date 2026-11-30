@@ -263,7 +263,7 @@ function TagList({
               aria-label={`Remove ${one} from ${label}`}
               onClick={() => onChange(value.filter((other) => other !== one))}
             >
-              <X aria-hidden="true" size={12} />
+              <X aria-hidden="true" size={14} />
             </button>
           </li>
         ))}
