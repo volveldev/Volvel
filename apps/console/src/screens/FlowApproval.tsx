@@ -1,4 +1,5 @@
 import {
+  APPROVAL_OUTCOME_WORDS,
   checkExpression,
   type FlowScope,
   schemaToScopeType,
@@ -531,11 +532,13 @@ export function ApprovalWho({
 
 // ----- Where each outcome goes -----
 
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Words for each outcome, and what the engine does when it has no connection (`#failUnrouted`). */
 export const OUTCOME_WORDS: Record<string, { label: string; none: string }> = {
-  "case:approved": { label: "Approved", none: "End of flow" },
-  "case:refused": { label: "Refused", none: "Fail the run" },
-  "case:timed_out": { label: "Gave up", none: "Fail the run" },
+  "case:approved": { label: cap(APPROVAL_OUTCOME_WORDS.approved), none: "End of flow" },
+  "case:refused": { label: cap(APPROVAL_OUTCOME_WORDS.refused), none: "Fail the run" },
+  "case:timed_out": { label: cap(APPROVAL_OUTCOME_WORDS.timed_out), none: "Fail the run" },
 };
 
 /**

@@ -1,4 +1,5 @@
 import {
+  APPROVAL_OUTCOME_WORDS,
   checkFlow,
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
@@ -285,7 +286,12 @@ const CANVAS_COLORS = {
 } as React.CSSProperties;
 
 /** An edge of the manifest as the canvas draws it, and back. */
-const toCanvasEdge = (edge: GraphEdge, index: number): Edge => ({
+const toCanvasEdge = (
+  edge: GraphEdge,
+  index: number,
+  /** The kind of the step the edge leaves: an approval's outcomes are said in words, not keys. */
+  kindOf?: (id: string) => string | undefined,
+): Edge => ({
   id: `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`,
   source: edge.from,
   target: edge.to,
@@ -293,7 +299,13 @@ const toCanvasEdge = (edge: GraphEdge, index: number): Edge => ({
   ...(edge.error
     ? { label: "on error", style: { strokeDasharray: "4 3" } }
     : edge.output
-      ? { label: edge.output }
+      ? {
+          label:
+            kindOf?.(edge.from) === "approval"
+              ? (APPROVAL_OUTCOME_WORDS[edge.output as keyof typeof APPROVAL_OUTCOME_WORDS] ??
+                edge.output)
+              : edge.output,
+        }
       : {}),
 });
 const toFlowEdge = (edge: Edge): GraphEdge => ({
@@ -1129,7 +1141,7 @@ export function FlowEditor({
       setTimeout(() => {
         restoring.current = false;
       });
-      setEdges(body.edges.map(toCanvasEdge));
+      setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
       setLoaded(true);
     },
     [setNodes, setEdges, clearHistory],
@@ -1548,7 +1560,13 @@ export function FlowEditor({
     ]);
     setEdges((before) => [
       ...before,
-      ...pasted.edges.map((edge, index) => toCanvasEdge(edge, before.length + index)),
+      ...pasted.edges.map((edge, index) =>
+        toCanvasEdge(
+          edge,
+          before.length + index,
+          (id) => pasted.steps.find((step) => step.id === id)?.node.type as string | undefined,
+        ),
+      ),
     ]);
     setSelected(pasted.steps[0]?.id);
     touch();
