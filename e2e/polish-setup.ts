@@ -128,9 +128,10 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
     `${W}/drafts/stock/check`,
     script("export default async () => ({ ok: true });\n"),
   );
-  // A flow large enough for its editor to be judged (#159): a script with a long path, a branch
-  // with two cases, an approval and its outcomes. Drawn left to right, and the same drawn top to
-  // bottom, as both are opened in the editor.
+  // A flow large enough for its editor to be judged (#159): an approval and its outcomes, a branch
+  // with two cases, a script with a long path. Drawn left to right, and the same drawn top to
+  // bottom, as both are opened in the editor. The approval comes first: the run started below must
+  // wait at it (the long script fails, and a branch on an empty input would too).
   const refunds = (direction: "horizontal" | "vertical") => ({
     kind: "flow",
     schemaVersion: 1,
@@ -150,12 +151,12 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
         done: { type: "set", values: { refunded: "true" } },
       },
       edges: [
-        { from: "start", to: "record" },
-        { from: "record", to: "route" },
-        { from: "route", to: "ask", output: "large" },
+        { from: "start", to: "ask" },
+        { from: "ask", to: "route", output: "approved" },
+        { from: "route", to: "record", output: "large" },
         { from: "route", to: "done", output: "returning" },
         { from: "route", to: "done", output: "otherwise" },
-        { from: "ask", to: "done", output: "approved" },
+        { from: "record", to: "done" },
       ],
     },
   });
