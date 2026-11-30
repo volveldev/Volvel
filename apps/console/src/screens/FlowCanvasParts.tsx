@@ -9,23 +9,7 @@ import {
   Position,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import {
-  Braces,
-  ClipboardCheck,
-  Clock,
-  GitBranch,
-  Hourglass,
-  type LucideIcon,
-  Merge,
-  OctagonX,
-  Plus,
-  Repeat,
-  Reply,
-  SlidersHorizontal,
-  TriangleAlert,
-  Workflow,
-  Zap,
-} from "lucide-react";
+import { Clock, Plus, TriangleAlert } from "lucide-react";
 import { createContext, useContext, useEffect } from "react";
 import {
   cardSize,
@@ -41,7 +25,7 @@ import {
 } from "../flowCanvas.ts";
 import { type RunState, STATE_STROKE, StatePill } from "../kit/status.tsx";
 import { outlineIcon } from "./builder/widgetIcons.ts";
-import { KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
+import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
 
 /**
  * The flow canvas's pieces: a step's card and a connection. The editor draws them, and the
@@ -128,21 +112,6 @@ export const KeyConnect = createContext<
   { source: string; port: string; target?: string | undefined } | undefined
 >(undefined);
 
-/** What each kind of step is drawn with. */
-const KIND_ICON: Record<string, LucideIcon> = {
-  trigger: Zap,
-  script: Braces,
-  set: SlidersHorizontal,
-  branch: GitBranch,
-  foreach: Repeat,
-  join: Merge,
-  delay: Hourglass,
-  approval: ClipboardCheck,
-  subflow: Workflow,
-  respond: Reply,
-  fail: OctagonX,
-};
-
 /** The sides a step's connections use, by direction. The error path takes the side that is neither in nor out. */
 const SIDES = {
   vertical: { in: Position.Top, out: Position.Bottom, error: Position.Right },
@@ -197,7 +166,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
   const onward = onwardPorts(node);
   const named = hasNamedPorts(node);
   const size = cardSize(node, direction);
-  const Icon = look?.icon ? outlineIcon(look.icon) : (KIND_ICON[node.type] ?? Clock);
+  const Icon = look?.icon ? outlineIcon(look.icon) : (KIND_ICONS[node.type] ?? Clock);
   const subtitle = subtitleOf(node, look?.label);
   // React Flow measures a node's handles once. A case renamed makes new handle ids, and a
   // direction changed moves every handle: an edge to a handle it has not measured is not drawn

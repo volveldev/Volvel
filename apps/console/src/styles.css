@@ -105,3 +105,23 @@ body,
 body.vx-cel .monaco-hover .hover-row.status-bar {
   display: none;
 }
+
+/*
+ * In a step's drawer, the help under a setting is shown only when the setting is empty, wrong,
+ * hovered or focused (board 8, rule 4). A problem and a refusal are never help: they always show.
+ */
+.vx-drawer [data-help] {
+  display: none;
+}
+.vx-drawer
+  :is([data-field-root], [data-field], [data-input], [data-row]):is(
+    :hover,
+    :focus-within,
+    [data-invalid],
+    [data-empty],
+    :has([aria-invalid="true"])
+  )
+  [data-help],
+.vx-drawer [data-field-root]:not([data-filled]) [data-help] {
+  display: block;
+}

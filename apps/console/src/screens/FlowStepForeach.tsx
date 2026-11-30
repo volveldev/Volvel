@@ -145,7 +145,7 @@ export function ForeachInput({
   /** The script it runs, when it runs one that is known. */
   spec: PickableNode | undefined;
   child: ChildState;
-  onChange: (change: Settings) => void;
+  onChange: (change: Settings, how?: { alone: true }) => void;
 }) {
   const items = (node.items as string | undefined) ?? "";
   const what = runsWhat(node);
@@ -176,28 +176,22 @@ export function ForeachInput({
           <InputBoxes
             schema={spec?.input}
             input={node.input as string | undefined}
-            onChange={(input) => onChange({ input })}
+            onChange={(input, how) => onChange({ input }, how)}
             itself
+            here
             items={items}
             whose={spec ? spec.path : "The script"}
           />
         ) : (
-          <ChildInput node={node} child={child} itself onChange={(input) => onChange({ input })} />
+          <ChildInput
+            node={node}
+            child={child}
+            itself
+            onChange={(input, how) => onChange({ input }, how)}
+          />
         )}
       </div>
     </div>
-  );
-}
-
-/** What THEN says of a For each's output, beside what it is typed as. */
-export function ForeachGivesWords({ node }: { node: Settings }) {
-  return (
-    <p className="m-0 break-words text-meta text-ink-muted">
-      A list with what each item gave, in the order of the items.
-      {node.continueOnError === true
-        ? " An item that failed is { error: { message } } in the list."
-        : ""}
-    </p>
   );
 }
 

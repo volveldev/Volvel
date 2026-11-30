@@ -168,7 +168,9 @@ describe("the inspector of a flow's steps", () => {
       "send",
       "Sends a message.",
     );
-    // A grant written in code is shown even though the workspace does not list it.
+    // What it reaches is one row; opened, a grant written in code is shown even though the
+    // workspace does not list it.
+    fireEvent.click(await screen.findByRole("button", { name: /^Reaches/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove crm/main" }));
     const saved = await lastSaved();
     expect(saved.nodes.send?.with).toEqual({ tables: ["orders"] });
@@ -528,7 +530,7 @@ describe("the inspector of a flow's steps", () => {
       "calc",
       "If it fails",
     );
-    change("When it fails", "oops");
+    change("If it fails", "oops");
     const saved = await lastSaved();
     expect(saved.edges).toContainEqual({ from: "calc", to: "oops", error: true });
   });
@@ -620,13 +622,17 @@ describe("the inspector of a flow's steps", () => {
       [...aside().querySelectorAll("[data-section]")].map((one) =>
         one.getAttribute("data-section"),
       );
-    expect(sections()).toEqual(["runs", "input", "uses", "next", "fails"]);
+    // Runs → Input → Gives → Then (board 8), with Reaches a row before Then.
+    await waitFor(() => expect(sections()).toEqual(["runs", "input", "gives", "reaches", "next"]));
     cleanup();
     history.replaceState(null, "", "/?step=route");
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
-    await waitFor(() => expect(sections()).toEqual(["runs", "where", "fails"]));
+    // A branch's cases take Runs, and where each goes is in Then.
+    await waitFor(() => expect(sections()).toEqual(["runs", "next"]));
     // Each section is a labelled region, headed in the design's words.
-    expect(within(aside()).getByRole("region", { name: "Where each outcome goes" })).toBeTruthy();
+    const then = within(aside()).getByRole("region", { name: "What follows" });
+    expect(within(then).getByRole("heading", { name: "Then" })).toBeTruthy();
+    expect(within(then).getByLabelText("big goes to")).toBeTruthy();
   });
 
   test("the header's count goes to the first problem, and on each press to the next", async () => {
@@ -648,7 +654,7 @@ describe("the inspector of a flow's steps", () => {
     const count = await screen.findByRole("button", { name: /2 problems to fix/ });
     expect(count.textContent).toContain("2 problems to fix");
     const aside = () => screen.getByRole("complementary", { name: "The chosen step" });
-    const named = () => (within(aside()).getByLabelText("Name") as HTMLInputElement).value;
+    const named = () => within(aside()).getByRole("heading", { level: 2 }).textContent;
     fireEvent.click(count);
     await waitFor(() => expect(named()).toBe("one"));
     fireEvent.click(count);
@@ -703,6 +709,13 @@ describe("the inspector of a flow's steps", () => {
       "place",
       "Places an order with VetSupply.",
     );
+    // The Reaches row says it in a few words, and opens to all of it.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Reaches/ }).textContent).toContain(
+        "vetsupply/main connection · 1 table",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Reaches/ }));
     const reaches = await waitFor(() => {
       const found = document.querySelector("[data-reaches]") as HTMLElement;
       expect(found.textContent).toContain("vetsupply/main connection");
@@ -713,10 +726,12 @@ describe("the inspector of a flow's steps", () => {
     // A script that takes no kind from the flow has no picker, only the line.
     expect(within(reaches).queryByRole("combobox")).toBeNull();
     expect(document.querySelectorAll("[data-input]")).toHaveLength(2);
-    expect(screen.getByRole("heading", { name: "What inventory/place-order takes" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Open script" }).getAttribute("href")).toContain(
-      "/scripts/edit/inventory/place-order?back=orders%2Fsync&backStep=place",
-    );
+    expect(screen.getByRole("region", { name: "What it takes" })).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Open the script inventory/place-order" })
+        .getAttribute("href"),
+    ).toContain("/scripts/edit/inventory/place-order?back=orders%2Fsync&backStep=place");
   });
 
   test("a step whose script was removed says so", async () => {
@@ -766,9 +781,8 @@ describe("the inspector of a flow's steps", () => {
     await waitFor(() =>
       expect(screen.getByLabelText(/^Items/).getAttribute("aria-invalid")).toBe("true"),
     );
-    expect(
-      screen.getByText(/An item that failed is \{ error: \{ message \} \} in the list/),
-    ).toBeTruthy();
+    // GIVES says the list holds the failed items.
+    expect(await screen.findByText(/a failed one is \{ error: \{ message \} \}/)).toBeTruthy();
     expect(screen.getByText(/Failed items are in the list, not failures of the step/)).toBeTruthy();
     expect(screen.getByRole("group", { name: "What it runs for each item" })).toBeTruthy();
     expect(screen.getByText(/is one entry of Items/)).toBeTruthy();
@@ -814,7 +828,7 @@ describe("the inspector of a flow's steps", () => {
       "run",
       "Reorders one line.",
     );
-    expect(screen.getByRole("heading", { name: "What orders/child takes" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "What it takes" })).toBeTruthy();
     const boxes = [...document.querySelectorAll("[data-input]")].map((one) =>
       one.getAttribute("data-input"),
     );
@@ -822,7 +836,9 @@ describe("the inspector of a flow's steps", () => {
     const sku = document.querySelector('[data-input="sku"]') as HTMLElement;
     expect(within(sku).getByText("required")).toBeTruthy();
     expect(within(sku).getByText("text")).toBeTruthy();
-    expect(screen.getByText(/It gives what orders\/child ends with/)).toBeTruthy();
+    // GIVES is what the flow ends with, field by field.
+    await waitFor(() => expect(document.querySelector('[data-gives="placed"]')).not.toBeNull());
+    expect(document.querySelector('[data-gives="placed"]')?.textContent).toContain("yes/no");
   });
 
   test("Run a flow of a flow with no manual start says so, and the flow's problems name it (POLISH-009)", async () => {
@@ -870,7 +886,9 @@ describe("the inspector of a flow's steps", () => {
       true,
     );
     // A wait until a moment can fail, so it has a failure path.
-    expect(screen.getByRole("region", { name: "Failure path" })).toBeTruthy();
+    expect(
+      within(screen.getByRole("region", { name: "What follows" })).getByLabelText("If it fails"),
+    ).toBeTruthy();
   });
 
   test("Answer the request: status from a list, a refused header flagged, and what will be sent (#156)", async () => {
@@ -893,7 +911,8 @@ describe("the inspector of a flow's steps", () => {
     expect(screen.getByText('A flow may not set the header "set-cookie".')).toBeTruthy();
     const preview = screen.getByRole("region", { name: "What will be sent" });
     expect(within(preview).getByText("202 Accepted")).toBeTruthy();
-    expect(screen.getByText(/It gives status and whether this was the first answer/)).toBeTruthy();
+    await waitFor(() => expect(document.querySelector("[data-gives]")).not.toBeNull());
+    expect(document.querySelector('[data-gives="status"]')).not.toBeNull();
   });
 
   test("Answer the request says it does nothing when no webhook start waits for it (#156)", async () => {
@@ -923,7 +942,7 @@ describe("the inspector of a flow's steps", () => {
       expect(screen.getByLabelText(/^Message/).getAttribute("aria-invalid")).toBe("true"),
     );
     expect(screen.queryByRole("region", { name: "What follows" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Failure path" })).toBeNull();
+    expect(screen.queryByLabelText("If it fails")).toBeNull();
   });
 
   test("Join lists the connections that lead into it (#156)", async () => {
@@ -947,7 +966,10 @@ describe("the inspector of a flow's steps", () => {
     );
     const list = screen.getByRole("list", { name: "Connections into this join" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
-    expect(screen.getByRole("region", { name: "What arrives" })).toBeTruthy();
+    // What arrives is a join's own setting, so it takes Runs.
+    expect(
+      within(screen.getByRole("region", { name: "What the step is" })).getByRole("list"),
+    ).toBeTruthy();
   });
 
   test("changing script keeps what the new one has, takes back what the old one's picks handed over", () => {

@@ -1,21 +1,7 @@
-import { FLOW_STEPS, type FlowBody, type SchemaContext } from "@volvel/manifest";
-import { SelectField, TextField } from "@volvel/ui";
-import {
-  Braces,
-  ClipboardCheck,
-  Clock,
-  FileCode2,
-  GitMerge,
-  type LucideIcon,
-  OctagonX,
-  Repeat,
-  Reply,
-  Split,
-  TriangleAlert,
-  Workflow,
-  Zap,
-} from "lucide-react";
-import { type ReactNode, useId } from "react";
+import type { FlowBody, SchemaContext } from "@volvel/manifest";
+import { TextField } from "@volvel/ui";
+import { Plus, TriangleAlert } from "lucide-react";
+import { type ReactNode, useId, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
 import { LoadState } from "../kit/LoadState.tsx";
@@ -24,98 +10,59 @@ import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import type { Problem } from "./FlowEditor.tsx";
 import { StartSends } from "./FlowStart.tsx";
-import { KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
+import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
 
 /**
- * The inspector of the flow builder: one panel, the same for every kind of step. A step's settings
- * are in sections in the design's order, and a kind draws only the sections it uses. What each
- * kind puts in a section is the body it gives; no kind draws a heading of its own.
+ * The inspector of the flow builder: when no step is chosen, the flow itself ("This flow"); when
+ * one is, its drawer (`flow/StepDrawer.tsx`), the same for every kind. What sections a kind uses
+ * is `sectionsFor`; where a step goes is `ConnectionsBody`; what it runs is `RunsNote`.
  */
 
-/** The sections of a step's panel, in the order they are drawn. */
-export const SECTION_ORDER = [
-  "runs",
-  "arrives",
-  "input",
-  "who",
-  "uses",
-  "next",
-  "where",
-  "fails",
-] as const;
+/** The sections of a step's drawer, in the order they are drawn (board 8, rule 3). */
+export const SECTION_ORDER = ["runs", "input", "gives", "reaches", "next", "options"] as const;
 export type SectionName = (typeof SECTION_ORDER)[number];
 
-/** Each section's heading, in the design's words. */
-export const SECTION_TITLES: Record<SectionName, string> = {
-  runs: "Runs",
-  arrives: "What arrives",
-  input: "Input",
-  who: "Who decides",
-  uses: "Uses",
-  next: "Then",
-  where: "Where each goes",
-  fails: "If it fails",
-};
-
-/** The sections of the steps that have settings of their own, before what their ports add. */
+/**
+ * The sections of the steps, before what their ports add. Kind-specific settings take Runs: a
+ * branch's cases, a join's arrivals, who decides an approval, a start's form or schedule.
+ */
 const OWN_SECTIONS: Record<string, readonly SectionName[]> = {
   trigger: ["runs"],
-  script: ["runs", "input", "uses"],
-  foreach: ["runs", "input", "uses"],
-  subflow: ["runs", "input"],
-  delay: ["runs", "input"],
-  approval: ["runs", "input", "who"],
-  fail: ["runs", "input"],
-  respond: ["runs", "input"],
+  script: ["runs", "input", "gives", "reaches", "options"],
+  foreach: ["runs", "input", "gives", "reaches", "options"],
+  subflow: ["runs", "input", "gives"],
+  delay: ["input"],
+  approval: ["runs", "input", "gives"],
+  fail: ["input"],
+  respond: ["runs", "input", "gives"],
   branch: ["runs"],
-  set: ["runs", "input"],
-  join: ["runs", "arrives"],
+  set: ["input", "gives"],
+  join: ["runs"],
 };
 
 /**
- * The sections a step uses, in order. The sections that say where it goes are made from its ports
- * (`outputs()` in the editor), so the canvas and the panel cannot disagree on what a step offers:
- * a branch's cases are WHERE EACH GOES, a next is THEN, and an error path is IF IT FAILS.
+ * The sections a step uses, in order. THEN is there when the step has somewhere to go: its ports
+ * (`outputs()` in the editor), so the canvas and the drawer cannot disagree on what a step offers.
  */
 export function sectionsFor(type: string, ports: readonly { id: string }[]): SectionName[] {
   const used = new Set<SectionName>(OWN_SECTIONS[type] ?? ["runs"]);
-  if (ports.some((port) => port.id.startsWith("case:"))) used.add("where");
-  if (ports.some((port) => port.id === "next")) used.add("next");
-  if (ports.some((port) => port.id === "error")) used.add("fails");
+  if (ports.length > 0) used.add("next");
   return SECTION_ORDER.filter((name) => used.has(name));
 }
-
-/**
- * What each section is called to a screen reader. The visible heading is the design's word; the
- * region is named differently so that "Input", the field, is the only thing found by that name.
- */
-export const SECTION_LABELS: Record<SectionName, string> = {
-  runs: "What the step is",
-  arrives: "What arrives",
-  input: "What it takes",
-  who: "Who may decide",
-  uses: "What it reaches",
-  next: "What follows",
-  where: "Where each outcome goes",
-  fails: "Failure path",
-};
 
 export const HEADING =
   "m-0 text-meta font-semibold uppercase tracking-wider text-ink-subtle [font-variant-caps:all-small-caps]";
 
-/** A titled group of a panel: a labelled region with a heading and a stable name to find it by. */
+/** A titled group of "This flow": a labelled region with a heading and a stable name to find it by. */
 function Group({
   name,
   title,
   label = title,
-  note,
   children,
   headingRef,
 }: {
   name: string;
   title: string;
-  /** A few words at the end of the heading's line. */
-  note?: string | undefined;
   /** The region's name for a screen reader, when it is not its heading. */
   label?: string;
   children: ReactNode;
@@ -128,208 +75,88 @@ function Group({
       aria-label={label}
       className="flex min-w-0 flex-col gap-3 border-line border-t pt-3"
     >
-      {note ? (
-        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-          <h3
-            id={id}
-            tabIndex={headingRef ? -1 : undefined}
-            className={`${HEADING} min-w-0 break-all outline-none`}
-          >
-            {title}
-          </h3>
-          <span className="text-meta text-ink-muted">{note}</span>
-        </div>
-      ) : (
-        <h3 id={id} tabIndex={headingRef ? -1 : undefined} className={`${HEADING} outline-none`}>
-          {title}
-        </h3>
-      )}
+      <h3 id={id} tabIndex={headingRef ? -1 : undefined} className={`${HEADING} outline-none`}>
+        {title}
+      </h3>
       {children}
     </section>
   );
 }
 
-/** One section of a step's panel. */
-export function InspectorSection({
-  section,
-  title = SECTION_TITLES[section],
-  note,
-  children,
-}: {
-  section: SectionName;
-  /** A kind's own words for the heading, where it has some. */
-  title?: string;
-  note?: string | undefined;
-  children: ReactNode;
-}) {
-  return (
-    <Group name={section} title={title} label={SECTION_LABELS[section]} note={note}>
-      {children}
-    </Group>
-  );
-}
+/** The icon of each kind of step: one table, `flow/kindFamily.ts`. */
+export { KIND_ICONS };
 
-/** The sections a step uses, each with the body its kind gives, in the one fixed order. */
-export function StepSections({
-  type,
-  ports,
-  bodies,
-  headings,
-}: {
-  type: string;
-  ports: readonly { id: string }[];
-  bodies: Partial<Record<SectionName, ReactNode>>;
-  /** A kind's own heading and note for a section, in place of the shared words. */
-  headings?: Partial<Record<SectionName, { title: string; note?: string }>>;
-}) {
-  return (
-    <>
-      {sectionsFor(type, ports)
-        // A section a kind uses only in some of its settings (USES of a For each that runs a flow) is left out when it has nothing.
-        .filter((name) => bodies[name] !== null && bodies[name] !== undefined)
-        .map((name) => (
-          <InspectorSection
-            key={name}
-            section={name}
-            {...(headings?.[name]
-              ? { title: headings[name].title, note: headings[name].note }
-              : {})}
-          >
-            {bodies[name]}
-          </InspectorSection>
-        ))}
-    </>
-  );
-}
-
-const KIND_ICONS: Record<string, LucideIcon> = {
-  trigger: Zap,
-  script: FileCode2,
-  subflow: Workflow,
-  foreach: Repeat,
-  branch: Split,
-  join: GitMerge,
-  set: Braces,
-  delay: Clock,
-  approval: ClipboardCheck,
-  respond: Reply,
-  fail: OctagonX,
-};
-
-/** What a step is, in a sentence or two: the start of its words, and a second sentence when the first is a few words. */
-export const sentenceOf = (type: string): string => {
-  const words = (FLOW_STEPS as Record<string, { description: string } | undefined>)[type];
-  const sentences = (words?.description.replace(/`/g, "") ?? "").split(/(?<=\.)\s/);
-  const first = sentences[0] ?? "";
-  return (first.length < 30 && sentences[1] ? `${first} ${sentences[1]}` : first).trim();
-};
-
-/** The top of a step's panel: its kind's icon and name, its name to change, and how its test went. */
-export function InspectorHeader({
-  type,
-  state,
-  children,
-}: {
-  type: string;
-  /** How the step did in the test being shown, when one ran. */
-  state?: string | undefined;
-  /** The field that names the step. */
-  children: ReactNode;
-}) {
-  const Icon = KIND_ICONS[type] ?? FileCode2;
-  const label = (FLOW_STEPS as Record<string, { label: string } | undefined>)[type]?.label ?? type;
-  return (
-    // The drawer is the chosen step's: its kind's colour shows while it is open (#218).
-    <header {...kindScope(kindFamily(type), true)} className="flex min-w-0 items-start gap-3">
-      <span
-        aria-hidden="true"
-        className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-control border border-line bg-kind-soft text-kind ${KIND_MOTION}`}
-      >
-        <Icon size={16} />
-      </span>
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        {children}
-        <p className="m-0 flex flex-wrap items-center gap-x-2 text-meta text-ink-muted">
-          <span className={`text-kind ${KIND_MOTION}`}>{label} step</span>
-          {state ? <StatePill state={state} /> : null}
-        </p>
-      </div>
-    </header>
-  );
-}
-
-/** What a step is, and for a script what it does, with a way to the script. */
+/**
+ * What a script step runs, under its picker: what the script says it does and the way to open
+ * it, on one row (board 8, §3). What a script step is, in general, is the screen's help.
+ */
 export function RunsNote({
-  type,
   root,
   link,
   script,
   back,
   core,
-  sentence = true,
 }: {
-  type: string;
   root: string;
   link: string;
-  /** Whether it starts with what the step is: off where it is said above it already. */
-  sentence?: boolean;
-  /** The path of the script the step runs, for a script step: empty when none is chosen. */
-  script?: string | undefined;
-  /** Where "Open script" brings the person back to: this flow, with this step chosen. A flow not saved yet has none. */
+  /** The path of the script the step runs: empty when none is chosen. */
+  script: string;
+  /** Where "Open" brings the person back to: this flow, with this step chosen. A flow not saved yet has none. */
   back?: { flow: string; step: string } | undefined;
   /** What the platform says of the script when it is one it comes with, not one of the workspace's. */
   core?: { description: string } | undefined;
 }) {
-  const contracts = useFlowContracts(script !== undefined ? root : null);
+  const contracts = useFlowContracts(root);
   const index = useContractIndex(contracts.data);
   const found = script ? index.script.get(script) : undefined;
   const ready = contracts.data !== undefined;
+  const description = found?.description || core?.description;
+  const words =
+    contracts.error && !ready ? (
+      <p className="m-0 text-meta text-danger" role="alert">
+        Could not read the workspace's scripts. {contracts.error.message}{" "}
+        <button
+          type="button"
+          onClick={() => void contracts.reload()}
+          className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2"
+        >
+          Try again
+        </button>
+      </p>
+    ) : ready && contracts.data?.scripts?.length === 0 ? (
+      <p className="m-0 text-meta text-ink-muted">
+        This workspace has no scripts yet.{" "}
+        <Link to={`${link}/scripts/new`} className={TEXT_LINK}>
+          Create one
+        </Link>
+      </p>
+    ) : script && ready && !found && !core && (contracts.data?.scripts?.length ?? 0) > 0 ? (
+      <p className="m-0 break-words text-meta text-danger" role="alert">
+        <span className="break-all font-mono">{script}</span> is not a script of this workspace. It
+        may have been removed. Choose another script.
+      </p>
+    ) : null;
+  if (!words && !description && !(script && found)) return null;
   return (
-    <div className="flex min-w-0 flex-col gap-1 text-meta text-ink-muted">
-      {sentence ? <p className="m-0">{sentenceOf(type)}</p> : null}
-      {script !== undefined && contracts.error && !ready ? (
-        <p className="m-0 text-danger" role="alert">
-          Could not read the workspace's scripts. {contracts.error.message}{" "}
-          <button
-            type="button"
-            onClick={() => void contracts.reload()}
-            className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2"
-          >
-            Try again
-          </button>
-        </p>
-      ) : null}
-      {script !== undefined && ready && contracts.data?.scripts?.length === 0 ? (
-        <p className="m-0">
-          This workspace has no scripts yet.{" "}
-          <Link to={`${link}/scripts/new`} className={TEXT_LINK}>
-            Create one
-          </Link>
-        </p>
-      ) : null}
-      {script &&
-      ready &&
-      !found &&
-      !core &&
-      !contracts.error &&
-      (contracts.data?.scripts?.length ?? 0) > 0 ? (
-        <p className="m-0 break-words text-danger" role="alert">
-          <span className="break-all font-mono">{script}</span> is not a script of this workspace.
-          It may have been removed. Choose another script.
-        </p>
-      ) : null}
-      {found?.description || core?.description ? (
-        <p className="m-0 break-words text-ink">{found?.description ?? core?.description}</p>
-      ) : null}
-      {script && found ? (
-        <p className="m-0">
-          <Link
-            to={`${link}/scripts/edit/${script}${back ? `?back=${encodeURIComponent(back.flow)}&backStep=${encodeURIComponent(back.step)}` : ""}`}
-            className={TEXT_LINK}
-          >
-            Open script
-          </Link>
-        </p>
+    <div className="flex min-w-0 flex-col gap-1">
+      {words}
+      {description || (script && found) ? (
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          {description ? (
+            <p className="m-0 min-w-0 break-words text-meta text-ink-muted">{description}</p>
+          ) : (
+            <span />
+          )}
+          {script && found ? (
+            <Link
+              to={`${link}/scripts/edit/${script}${back ? `?back=${encodeURIComponent(back.flow)}&backStep=${encodeURIComponent(back.step)}` : ""}`}
+              className={`shrink-0 text-meta ${TEXT_LINK}`}
+              aria-label={`Open the script ${script}`}
+            >
+              Open
+            </Link>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -340,16 +167,71 @@ export interface Target {
   id: string;
   /** The kind's label: "Script", "Branch". */
   kind: string;
+  /** Its type, as the manifest names it, for its kind's colour. */
+  type?: string | undefined;
 }
 
-const FAILS_HINT = "Same as dragging from the step's failure dot on the canvas.";
-const GOES_HINT = "Same as dragging from the case's dot on the canvas.";
-const THEN_HINT = "Same as dragging from the step's next dot on the canvas.";
+/** One row of THEN: a dot, what it is, and the step it goes to, chosen from a list. */
+function ThenRow({
+  name,
+  label,
+  tone,
+  familyOf,
+  value,
+  options,
+  onChange,
+  autoFocus,
+  onKeyDown,
+}: {
+  name: string;
+  label: string;
+  tone: "next" | "fails";
+  /** The kind of the step chosen: its dot is in that kind's colour, quiet at rest. */
+  familyOf?: (target: string) => ReturnType<typeof kindFamily>;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  autoFocus?: boolean;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLSelectElement>) => void;
+}) {
+  const id = useId();
+  return (
+    <div
+      data-then={name}
+      {...kindScope(familyOf?.(value))}
+      className="flex min-h-11 min-w-0 items-center gap-3 px-3 py-2"
+    >
+      <span
+        aria-hidden="true"
+        className={`size-2 shrink-0 rounded-full ${tone === "fails" ? "bg-danger" : `bg-kind ${KIND_MOTION}`}`}
+      />
+      <label htmlFor={id} className="min-w-0 flex-1 break-words text-body-sm text-ink">
+        {label}
+      </label>
+      <select
+        id={id}
+        name={name}
+        value={value}
+        // biome-ignore lint/a11y/noAutofocus: "Also go to" opened it, to choose in
+        autoFocus={autoFocus}
+        onKeyDown={onKeyDown}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-8 min-w-0 max-w-[60%] cursor-pointer truncate rounded-control border border-line-control bg-field px-2 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
 
 /**
- * Where a step goes, chosen from lists instead of by dragging between dots. Each choice makes or
- * removes the connection a drag would, undone as one step. Which ports exist is the editor's
- * `outputs()`, never decided here, so the panel and the canvas agree.
+ * Where a step goes, as rows of THEN (board 8, §7): Next, a case's way, If it fails, and "+ Also
+ * go to". Each choice makes or removes the connection a drag would, undone as one step. Which
+ * ports exist is the editor's `outputs()`, never decided here, so the drawer and the canvas agree.
  */
 export function ConnectionsBody({
   section,
@@ -361,7 +243,8 @@ export function ConnectionsBody({
   onDisconnect,
   describe,
 }: {
-  section: "next" | "where" | "fails";
+  /** Which rows: Next, a case's way, If it fails, or "+ Also go to" (after If it fails, as board 8 has it). */
+  section: "next" | "where" | "fails" | "also";
   id: string;
   ports: { id: string; label: string }[];
   /** Every step but a start and the step itself. */
@@ -376,41 +259,45 @@ export function ConnectionsBody({
    */
   describe?: (port: { id: string; label: string }) => { label: string; none: string } | null;
 }) {
+  const [adding, setAdding] = useState(false);
+  const also = useRef<HTMLButtonElement>(null);
   const name = (target: string) => {
     const found = targets.find((one) => one.id === target);
     return found ? `${found.id} (${found.kind})` : target;
   };
+  const familyOf = (target: string) => kindFamily(targets.find((one) => one.id === target)?.type);
   const choices = (taken: string[] = []) =>
     targets
       .filter((one) => !taken.includes(one.id))
       .map((one) => ({ value: one.id, label: `${one.id} (${one.kind})` }));
   if (section === "next") {
+    if (!ports.some((port) => port.id === "next")) return null;
     const now = leaving("next");
+    const end = { value: "", label: "End of flow" };
     return (
-      <div className="flex flex-col gap-2">
+      <>
         {now.length === 0 ? (
-          <SelectField
+          <ThenRow
             name={`next-of-${id}`}
             label="Next"
-            hint={THEN_HINT}
+            tone="next"
+            familyOf={familyOf}
             value=""
-            options={[{ value: "", label: "End of flow" }, ...choices()]}
+            options={[end, ...choices()]}
             onChange={(target) => {
               if (target) onConnect("next", target);
             }}
           />
         ) : (
           now.map((target) => (
-            <SelectField
+            <ThenRow
               key={target}
               name={now.length === 1 ? `next-of-${id}` : `next-of-${id}-${target}`}
               label={now.length === 1 ? "Next" : `Next, ${name(target)}`}
-              {...(now.length === 1 ? { hint: THEN_HINT } : {})}
+              tone="next"
+              familyOf={familyOf}
               value={target}
-              options={[
-                { value: "", label: "End of flow" },
-                ...choices(now.filter((one) => one !== target)),
-              ]}
+              options={[end, ...choices(now.filter((one) => one !== target))]}
               onChange={(next) => {
                 if (next === target) return;
                 // Changing where a step goes is one change to undo, not two.
@@ -420,53 +307,107 @@ export function ConnectionsBody({
             />
           ))
         )}
+      </>
+    );
+  }
+  if (section === "also") {
+    if (!ports.some((port) => port.id === "next")) return null;
+    const now = leaving("next");
+    return (
+      <>
         {now.length > 0 && choices(now).length > 0 ? (
-          <SelectField
-            name={`also-next-of-${id}`}
-            label="Also go to"
-            hint="The step goes on to both, at the same time."
-            value=""
-            options={[{ value: "", label: "Choose a step…" }, ...choices(now)]}
-            onChange={(target) => {
-              if (target) onConnect("next", target);
-            }}
-          />
+          adding ? (
+            <ThenRow
+              name={`also-next-of-${id}`}
+              label="Also go to"
+              tone="next"
+              familyOf={familyOf}
+              value=""
+              autoFocus
+              options={[{ value: "", label: "Choose a step…" }, ...choices(now)]}
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                setAdding(false);
+                requestAnimationFrame(() => also.current?.focus());
+              }}
+              onChange={(target) => {
+                if (!target) return;
+                setAdding(false);
+                onConnect("next", target);
+              }}
+            />
+          ) : (
+            <div className="px-3 py-2">
+              <button
+                ref={also}
+                type="button"
+                title="The step goes on to both, at the same time."
+                onClick={() => setAdding(true)}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Plus size={14} aria-hidden /> Also go to
+              </button>
+            </div>
+          )
         ) : null}
-      </div>
+      </>
     );
   }
   if (section === "fails") {
+    if (!ports.some((port) => port.id === "error")) return null;
     return (
-      <SelectField
+      <ThenRow
         name={`error-of-${id}`}
-        label="When it fails"
-        hint={FAILS_HINT}
+        label="If it fails"
+        tone="fails"
         value={leaving("error")[0] ?? ""}
-        options={[{ value: "", label: "Stop and mark the run failed" }, ...choices()]}
+        options={[{ value: "", label: "Stop the run" }, ...choices()]}
         onChange={(target) => (target ? onConnect("error", target) : onDisconnect("error"))}
       />
     );
   }
   const cases = ports.filter((port) => port.id.startsWith("case:"));
   return (
-    <div className="flex flex-col gap-3">
+    <>
       {cases.map((port) => {
         const words = describe ? describe(port) : { label: port.label, none: "End of flow" };
         if (!words) return null;
         return (
-          <SelectField
+          <ThenRow
             key={port.id}
             name={`${port.id}-of-${id}`}
             label={`${words.label} goes to`}
+            tone="next"
+            familyOf={familyOf}
             value={leaving(port.id)[0] ?? ""}
             options={[{ value: "", label: words.none }, ...choices()]}
             onChange={(target) => (target ? onConnect(port.id, target) : onDisconnect(port.id))}
           />
         );
       })}
-      <p className="m-0 text-meta text-ink-muted">{GOES_HINT}</p>
+    </>
+  );
+}
+
+/** THEN's rows in one box, with a note of the kind's under them where it has one. */
+export function ThenRows({ children }: { children: ReactNode }) {
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
+    <div
+      role="group"
+      aria-label="Where it goes"
+      className="flex min-w-0 flex-col divide-y divide-line rounded-panel border border-line"
+    >
+      {children}
     </div>
   );
+}
+
+/** A quiet line inside THEN's box, under its rows: what the kind says of where it goes. */
+export function ThenNote({ children }: { children: ReactNode }) {
+  return <div className="px-3 py-2 text-meta text-ink-muted empty:hidden">{children}</div>;
 }
 
 const PROBLEM_PLACE = "Choose the step and go to the field";

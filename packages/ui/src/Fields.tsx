@@ -45,14 +45,14 @@ function InlineFrame({
   chevron = false,
 }: Omit<Common, "hint"> & { hint: string | undefined; children: ReactNode; chevron?: boolean }) {
   return (
-    <Field.Root invalid={error !== undefined} className="flex flex-col gap-1">
+    <Field.Root invalid={error !== undefined} data-field-root="" className="flex flex-col gap-1">
       <div className="relative flex h-control items-center gap-2 rounded-control border border-line-control bg-field px-3 text-body-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus has-[[data-invalid]]:border-danger">
         <Field.Label className="shrink-0 font-normal text-ink-muted">{label}</Field.Label>
         {children}
         {chevron ? <Chevron /> : null}
       </div>
       {hint ? (
-        <Field.Description className="m-0 text-body-sm text-ink-muted">
+        <Field.Description data-help="" className="m-0 text-body-sm text-ink-muted">
           <TermText>{hint}</TermText>
         </Field.Description>
       ) : null}
@@ -126,7 +126,7 @@ export function FieldFrame({
   // A label that says "(optional)" in its words is not marked again: the console showed both.
   const says = typeof label === "string" && /\(optional\)/i.test(label);
   return (
-    <Field.Root invalid={error !== undefined} className="flex flex-col gap-1">
+    <Field.Root invalid={error !== undefined} data-field-root="" className="flex flex-col gap-1">
       <div className={labelHidden ? "sr-only" : "flex items-baseline gap-1 text-body-sm"}>
         <Field.Label className="font-medium text-ink">{label}</Field.Label>
         {beside && !labelHidden ? (
@@ -148,7 +148,7 @@ export function FieldFrame({
       </div>
       {children}
       {hint ? (
-        <Field.Description className="m-0 text-body-sm text-ink-muted">
+        <Field.Description data-help="" className="m-0 text-body-sm text-ink-muted">
           <TermText>{hint}</TermText>
         </Field.Description>
       ) : null}

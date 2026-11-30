@@ -1,11 +1,17 @@
-import { schemaToScopeType, stepOutputSchema } from "@volvel/manifest";
-import { Button, ComboboxField, MultiSelectField, type Option, SegmentedControl } from "@volvel/ui";
-import { useMemo, useState } from "react";
-import { contextFromContracts, describeType } from "../kit/celScope.ts";
+import { ComboboxField, MultiSelectField, type Option, SegmentedControl } from "@volvel/ui";
+import { useState } from "react";
 import { type FlowContracts, useFlowContracts } from "../kit/flowContracts.ts";
 import { Link, TEXT_LINK } from "../router.tsx";
 import { CelField } from "./CelField.tsx";
-import { fieldsOfWhole, kindOf, type PickableNode, RowMeta, wholeOf } from "./FlowSteps.tsx";
+import {
+  CannotSplit,
+  fieldsOfWhole,
+  kindOf,
+  type PickableNode,
+  RowMeta,
+  wholeOf,
+} from "./FlowSteps.tsx";
+import { InputModeSwitch } from "./flow/inputMode.tsx";
 
 /**
  * What Run a flow and For each share: choosing the flow (always the same one, or chosen by the
@@ -272,12 +278,16 @@ export function InputBoxes({
   itself = false,
   items,
   whose,
+  here = false,
 }: {
   schema: PickableNode["input"] | undefined;
   input: string | undefined;
-  onChange: (input: string | undefined) => void;
+  /** A change; `alone` for a switch of how the input is given, which is undone by itself. */
+  onChange: (input: string | undefined, how?: { alone: true }) => void;
   /** A For each: no input hands over the item itself. */
   itself?: boolean;
+  /** The switch is drawn here, not on INPUT's heading. */
+  here?: boolean;
   /** A For each's items, so that a box's preview takes the first. */
   items?: string | undefined;
   /** What takes the input, in words: "the script", "inventory/quote". */
@@ -313,59 +323,33 @@ export function InputBoxes({
     onChange(wholeOf(next));
   };
   const options = [
-    ...(itself ? [{ value: "itself" as const, label: "The item itself" }] : []),
-    ...(properties.length > 0 ? [{ value: "fields" as const, label: "Field by field" }] : []),
-    { value: "whole" as const, label: "One expression" },
+    ...(itself ? [{ value: "itself" as const, label: "The item" }] : []),
+    ...(properties.length > 0 ? [{ value: "fields" as const, label: "Fields" }] : []),
+    { value: "whole" as const, label: "Expression" },
   ];
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {options.length > 1 ? (
-        <SegmentedControl
-          label="How the input is given"
+        <InputModeSwitch
           value={shown}
           options={options}
+          here={here}
           onChange={(next) => {
             setLeaving(false);
             if (next === "itself") {
               setMode("itself");
-              onChange(undefined);
+              onChange(undefined, { alone: true });
             } else if (next === "whole") {
               setMode("whole");
-              onChange(input ?? (itself ? "item" : "{}"));
+              onChange(input ?? (itself ? "item" : "{}"), { alone: true });
             } else if (input === undefined || fits) {
               setMode("fields");
-              onChange(wholeOf(fields ?? {}));
+              onChange(wholeOf(fields ?? {}), { alone: true });
             } else setLeaving(true);
           }}
         />
       ) : null}
-      {leaving ? (
-        <div
-          role="alert"
-          className="flex min-w-0 flex-col gap-2 rounded-control border border-attention/45 bg-attention-soft px-3 py-2 text-body-sm"
-        >
-          <p className="m-0 break-words">
-            This expression is more than a list of fields, so going field by field would drop it and
-            leave every box empty.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="small"
-              variant="secondary"
-              onClick={() => {
-                setLeaving(false);
-                setMode("fields");
-                onChange("{}");
-              }}
-            >
-              Drop it and go field by field
-            </Button>
-            <Button size="small" variant="quiet" onClick={() => setLeaving(false)}>
-              Keep the expression
-            </Button>
-          </div>
-        </div>
-      ) : null}
+      {leaving ? <CannotSplit /> : null}
       {shown === "itself" ? (
         <p className="m-0 break-words text-meta text-ink-muted">
           Each run is given the item as it is in the list.
@@ -425,7 +409,7 @@ export function ChildInput({
 }: {
   node: Settings;
   child: ChildState;
-  onChange: (input: string | undefined) => void;
+  onChange: (input: string | undefined, how?: { alone: true }) => void;
   itself?: boolean;
 }) {
   const input = node.input as string | undefined;
@@ -455,6 +439,7 @@ export function ChildInput({
           input={input}
           onChange={onChange}
           itself
+          here
           items={items}
           whose="The flow"
         />
@@ -481,40 +466,9 @@ export function ChildInput({
       input={input}
       onChange={onChange}
       itself={itself}
+      here={itself}
       items={items}
       whose={child.path}
     />
-  );
-}
-
-/** "It gives …": the type of a step's output, from its schema and the contracts it reads. */
-export function GivesNote({
-  root,
-  node,
-  lead = "It gives",
-  untyped,
-}: {
-  root: string;
-  node: Settings;
-  lead?: string;
-  /** Said when what it gives is not declared. */
-  untyped?: string;
-}) {
-  const contracts = useFlowContracts(root);
-  const words = useMemo(() => {
-    try {
-      const schema = stepOutputSchema(node as never, contextFromContracts(contracts.data));
-      if (!schema) return undefined;
-      const type = schemaToScopeType(schema);
-      return type.kind === "any" ? undefined : describeType(type);
-    } catch {
-      return undefined;
-    }
-  }, [node, contracts.data]);
-  if (!words && !untyped) return null;
-  return (
-    <p className="m-0 break-words text-meta text-ink-muted">
-      <span className="font-medium text-ink">{lead}:</span> {words ?? untyped}
-    </p>
   );
 }

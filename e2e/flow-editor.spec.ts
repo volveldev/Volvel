@@ -140,7 +140,9 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
 
   // A step removed by mistake comes back with ⌘Z, and the draft keeps it.
   await canvas.getByText("check", { exact: true }).click();
-  await aside.getByRole("button", { name: "Remove this step" }).click();
+  // Remove is in the drawer's ⋯ menu, never a red button at the bottom.
+  await aside.getByRole("button", { name: "More for check" }).click();
+  await page.getByRole("menuitem", { name: "Remove" }).click();
   // Removing never asks (D34): the message offers Undo, and ⌘Z does the same.
   await expect(page.getByText(/^Removed check\./)).toBeVisible();
   await expect(canvas.getByText("check", { exact: true })).toHaveCount(0);
@@ -225,10 +227,13 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
       .getByRole("complementary", { name: "Steps to add" })
       .getByRole("option", { name: new RegExp(`^${label}`) })
       .click();
-    // The new step takes the focus in its Name field once it is drawn. Pressing Add step before
-    // that would be pressed on the field the focus then moves to, and the list would not open.
+    // The new step takes the focus on the pencil of its name once it is drawn. Pressing Add step
+    // before that would be pressed on what the focus then moves to, and the list would not open.
     await expect(
-      page.getByRole("complementary", { name: "The chosen step" }).getByLabel("Name").first(),
+      page
+        .getByRole("complementary", { name: "The chosen step" })
+        .getByRole("button", { name: /^Rename / })
+        .first(),
     ).toBeFocused();
   };
   await addStep("Branch");
