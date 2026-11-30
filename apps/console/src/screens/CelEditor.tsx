@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -73,6 +74,7 @@ export function CelEditor({
   const insertAt = useRef<(text: string) => void>(() => {});
   const focusIt = useRef<() => void>(() => {});
   const remark = useRef<() => void>(() => {});
+  const echoes = useRef<string[]>([]);
   const syncValue = useRef<(value: string) => void>(() => {});
   const plain = useRef<HTMLTextAreaElement>(null);
   const ready = typeof modules === "object";
@@ -82,7 +84,9 @@ export function CelEditor({
     focus: () => focusIt.current(),
   }));
 
-  useEffect(() => {
+  // A layout effect: the editor is made and takes the focus in the same commit that draws its place,
+  // so a key pressed the moment the place appears is typed in it, not into the page.
+  useLayoutEffect(() => {
     if (typeof modules !== "object" || !host.current) return;
     const { monaco: loaded, cel } = modules;
     const { monaco, applyTheme } = loaded;
@@ -156,7 +160,10 @@ export function CelEditor({
     let timer: ReturnType<typeof setTimeout> | undefined;
     const typing = created.onDidChangeModelContent(() => {
       const next = model.getValue();
-      if (next !== latest.current.value) latest.current.onChange(next);
+      // Remembered, so that this text coming back as `value` is known for what it is.
+      echoes.current.push(next);
+      if (echoes.current.length > 200) echoes.current.shift();
+      latest.current.onChange(next);
       clearTimeout(timer);
       timer = setTimeout(mark, CHECK_DELAY_MS);
     });
@@ -218,7 +225,16 @@ export function CelEditor({
   }, [modules, id, big, readOnly, autoFocus]);
 
   // What was written elsewhere (an undo, a click on a name in the list) reaches the model.
+  // Text typed here comes back as `value` a render or more later. By then the model may be several
+  // keys ahead, and setting it to the older text would drop what was typed since: so what this
+  // editor sent is not written back. Anything else is news from outside.
   useEffect(() => {
+    const at = echoes.current.indexOf(value);
+    if (at >= 0) {
+      echoes.current.splice(0, at + 1);
+      return;
+    }
+    echoes.current.length = 0;
     syncValue.current(value);
   }, [value]);
 
