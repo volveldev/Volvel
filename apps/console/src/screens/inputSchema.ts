@@ -2,7 +2,12 @@
  * A manual start's input as a form of fields, and back. A schema is a form's rows when it is an
  * object of plainly typed properties; anything else (a choice of types, a pattern, a nested
  * object) is the JSON box's alone, and `fieldsOf` says which part it could not show.
+ *
+ * The rows are in the schema's `x-order`, then any field it does not name: a deployed schema is
+ * stored as jsonb, which keeps no order of keys. The schema the rows make says their order so.
  */
+
+import { FIELD_ORDER, orderedNames } from "@volvel/widgets/schema-order";
 
 export type FieldType = "string" | "number" | "integer" | "boolean";
 
@@ -37,7 +42,7 @@ export function fieldsOf(
 ): { rows: SchemaRow[]; title?: string } | { why: string } {
   if (schema === undefined) return { rows: [] };
   const extra = Object.keys(schema).find(
-    (key) => !["type", "title", "properties", "required"].includes(key),
+    (key) => !["type", "title", "properties", "required", FIELD_ORDER].includes(key),
   );
   if (schema.title !== undefined && typeof schema.title !== "string")
     return { why: "Its title is not text." };
@@ -50,7 +55,8 @@ export function fieldsOf(
     return { why: "Its required list is not a list of names." };
   }
   const rows: SchemaRow[] = [];
-  for (const [name, property] of Object.entries(properties)) {
+  for (const name of orderedNames(schema)) {
+    const property = properties[name];
     if (!isObject(property)) return { why: `"${name}" is not an object.` };
     const key = Object.keys(property).find((one) => !KEYS.includes(one));
     if (key) return { why: `"${name}" uses ${key}.` };
@@ -135,10 +141,12 @@ export function schemaOf(
     };
   }
   const required = rows.filter((row) => row.required).map((row) => row.name.trim());
+  const order = Object.keys(properties);
   return {
     type: "object",
     ...(title ? { title } : {}),
     properties,
+    ...(order.length > 1 ? { [FIELD_ORDER]: order } : {}),
     ...(required.length > 0 ? { required } : {}),
   };
 }

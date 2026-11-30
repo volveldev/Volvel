@@ -1,3 +1,4 @@
+import { withoutFieldOrder } from "@volvel/widgets/schema-order";
 import {
   type Document,
   isMap,
@@ -179,7 +180,8 @@ function renderOne(
           ...(saysPath ? { path: manifest.path } : {}),
           ...(manifest.title !== undefined ? { title: manifest.title } : {}),
           schemaVersion: manifest.schemaVersion,
-          body: ordered(body, schema),
+          // A schema's fields are written in their order, which the file keeps: no `x-order`.
+          body: ordered(withoutFieldOrder(body), schema),
         },
         YAML_OPTIONS,
       ),

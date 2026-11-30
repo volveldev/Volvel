@@ -1,3 +1,4 @@
+import { orderedProperties } from "@volvel/widgets/schema-order";
 import { type ReactNode, useRef, useState } from "react";
 import { Button } from "./Button.tsx";
 import {
@@ -180,10 +181,9 @@ export function startValue(schema: JsonSchema, given: unknown): unknown {
   const value = given !== undefined ? given : plain.default;
   const shape = shapeOf(plain);
   if (shape === "object") {
-    const properties = plain.properties as Record<string, JsonSchema>;
     const source = isObject(value) ? value : {};
     const out: Record<string, unknown> = {};
-    for (const [name, property] of Object.entries(properties)) {
+    for (const [name, property] of orderedProperties<JsonSchema>(plain)) {
       const started = startValue(property, source[name]);
       if (started !== undefined) out[name] = started;
     }
@@ -303,12 +303,11 @@ function check(schema: JsonSchema, value: unknown, at: string, errors: Record<st
       errors[at] = "This needs fields.";
       return;
     }
-    const properties = plain.properties as Record<string, JsonSchema>;
     for (const name of (plain.required as string[] | undefined) ?? []) {
       const held = value[name];
       if (held === undefined || held === "") errors[`${at}/${segment(name)}`] = "This is required.";
     }
-    for (const [name, property] of Object.entries(properties)) {
+    for (const [name, property] of orderedProperties<JsonSchema>(plain)) {
       const pointer = `${at}/${segment(name)}`;
       if (errors[pointer]) continue;
       check(property, value[name], pointer, errors);
@@ -493,10 +492,9 @@ function Node(props: NodeProps): ReactNode {
   }
 
   if (shape === "object") {
-    const properties = plain.properties as Record<string, JsonSchema>;
     const needed = new Set((plain.required as string[] | undefined) ?? []);
     const held = isObject(value) ? value : {};
-    const fields = Object.entries(properties).map(([name, property]) => (
+    const fields = orderedProperties<JsonSchema>(plain).map(([name, property]) => (
       <Node
         key={name}
         schema={property}

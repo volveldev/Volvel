@@ -1,3 +1,12 @@
+// The order of a schema's fields, kept beside them as `x-order`: jsonb does not keep it.
+export {
+  FIELD_ORDER,
+  fieldOrderProblems,
+  orderedNames,
+  orderedProperties,
+  withFieldOrder,
+  withoutFieldOrder,
+} from "@volvel/widgets/schema-order";
 export * from "./action.js";
 export {
   APP_POLICY,

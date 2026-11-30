@@ -18,6 +18,14 @@ export type {
 } from "@volvel/widgets/page";
 
 import type { DashboardBody, InterfaceBody } from "@volvel/widgets/page";
+import { withFieldOrder } from "@volvel/widgets/schema-order";
+
+/**
+ * A zod type as JSON Schema, with each object's fields in the order of its keys written down as
+ * `x-order`: a deployed body is stored as jsonb, which does not keep the order of keys.
+ */
+const orderedJsonSchema = (schema: z.ZodType, options: { io: "input" | "output" }) =>
+  withFieldOrder(z.toJSONSchema(schema, options) as Record<string, unknown>);
 
 export type {
   Insert,
@@ -315,8 +323,8 @@ export function defineScript<Input extends z.ZodType, Output extends z.ZodType>(
         omit: ["run", "input", "output", "onFailure", "retries", ...SCRIPT_USES],
       }),
       entry,
-      input: z.toJSONSchema(options.input, { io: "input" }),
-      output: z.toJSONSchema(options.output, { io: "output" }),
+      input: orderedJsonSchema(options.input, { io: "input" }),
+      output: orderedJsonSchema(options.output, { io: "output" }),
       timeoutSeconds: options.timeoutSeconds ?? 300,
       retries: {
         limit: options.retries?.limit ?? 0,
@@ -705,7 +713,7 @@ export function defineEvent<Payload extends z.ZodType>(
   return resource("event", options, () =>
     compact({
       ...bodyOf(options),
-      payload: z.toJSONSchema(options.payload, { io: "input" }),
+      payload: orderedJsonSchema(options.payload, { io: "input" }),
     }),
   );
 }
@@ -735,7 +743,7 @@ type Target = string | { path: string };
 
 /** A schema given as a zod type, or already as JSON Schema, as JSON Schema. */
 const schemaOf = (schema: z.ZodType | Record<string, unknown>, io: "input" | "output") =>
-  schema instanceof z.ZodType ? z.toJSONSchema(schema, { io }) : schema;
+  schema instanceof z.ZodType ? orderedJsonSchema(schema, { io }) : withFieldOrder(schema);
 
 /** A node of a flow, as the manifest stores it. */
 export type FlowNode = Record<string, unknown> & { type: string };
@@ -753,7 +761,7 @@ export const trigger = {
     type: "trigger",
     trigger: compact({
       type: "manual",
-      input: options.input ? z.toJSONSchema(options.input, { io: "input" }) : undefined,
+      input: options.input ? orderedJsonSchema(options.input, { io: "input" }) : undefined,
     }),
   }),
   /**
