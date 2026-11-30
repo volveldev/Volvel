@@ -88,6 +88,12 @@ const declared = {
   },
   undo: { keys: ["Mod+Z"], label: "Undo", scope: "Editors", notInFields: true },
   redo: { keys: ["Shift+Mod+Z", "Ctrl+Y"], label: "Redo", scope: "Editors", notInFields: true },
+  beautify: {
+    keys: ["Shift+Alt+F"],
+    label: "Beautify: lay out an expression's maps and lists, or JSON, one entry per line",
+    scope: "Editors",
+    handledBy: "CelEditor and BeautifyJson",
+  },
 
   "flow.add": {
     keys: ["a"],

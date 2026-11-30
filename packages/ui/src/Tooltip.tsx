@@ -102,7 +102,12 @@ export function Tooltip({
         <Base.Positioner side={side} sideOffset={6} className="layer-popover">
           <Base.Popup className="flex max-w-xs items-center gap-2 rounded-control border border-line-strong bg-raised px-2 py-1.5 text-meta text-ink shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:opacity-0 data-[starting-style]:translate-y-1">
             <span>{label}</span>
-            {keys ? <Kbd>{keys}</Kbd> : null}
+            {/* The keys never shrink: a long label wraps beside them. */}
+            {keys ? (
+              <span className="shrink-0">
+                <Kbd>{keys}</Kbd>
+              </span>
+            ) : null}
           </Base.Popup>
         </Base.Positioner>
       </Base.Portal>

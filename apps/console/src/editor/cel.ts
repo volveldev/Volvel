@@ -8,7 +8,7 @@
  * there, a hover that says what a name is, and markers that underline what is wrong. There is no
  * code action: the editor shows, the person types.
  */
-import { EXPRESSION_FUNCTIONS, EXPRESSION_NAMES } from "@volvel/manifest";
+import { beautifyExpression, EXPRESSION_FUNCTIONS, EXPRESSION_NAMES } from "@volvel/manifest";
 import {
   type CelItemKind,
   type CelMarker,
@@ -135,6 +135,17 @@ function register() {
           };
         }),
       };
+    },
+  });
+
+  // "Beautify", and Shift+Alt+F: the maps and lists one entry per line. One edit, so one undo.
+  monaco.languages.registerDocumentFormattingEditProvider(CEL, {
+    displayName: "Beautify",
+    provideDocumentFormattingEdits(model) {
+      const text = model.getValue();
+      const result = beautifyExpression(text);
+      if (!result.ok || result.text === text) return [];
+      return [{ range: model.getFullModelRange(), text: result.text }];
     },
   });
 

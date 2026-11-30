@@ -429,4 +429,20 @@ describe("chips", () => {
       { kind: "text", text: "hi", source: "'hi'" },
     ]);
   });
+
+  test("a map or list laid out over lines shows its first entry and how many more", () => {
+    expect(chipsOf("{\n  'line': trigger.line,\n  'note': 'hi',\n  'n': 1\n}")).toEqual([
+      { kind: "key", name: "line", source: "line:" },
+      { kind: "path", root: "trigger", parts: ["line"], source: "trigger.line" },
+      { kind: "more", count: 2, source: "+ 2 more" },
+    ]);
+    expect(chipsOf("[\n  trigger.line,\n  'hi'\n]")).toEqual([
+      { kind: "path", root: "trigger", parts: ["line"], source: "trigger.line" },
+      { kind: "more", count: 1, source: "+ 1 more" },
+    ]);
+    // On one line, all of it.
+    expect(chipsOf("[trigger.line, 'hi']")).toEqual([
+      { kind: "code", source: "[trigger.line, 'hi']" },
+    ]);
+  });
 });

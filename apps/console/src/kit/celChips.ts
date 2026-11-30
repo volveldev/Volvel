@@ -18,7 +18,9 @@ export type Chip =
   | { kind: "text"; text: string; source: string }
   /** The name of a field of an object written out, before the chips of its value. */
   | { kind: "key"; name: string; source: string }
-  | { kind: "code"; source: string };
+  | { kind: "code"; source: string }
+  /** A map or list laid out over lines shows its first entry, then how many more it has: `+ 4 more`. */
+  | { kind: "more"; count: number; source: string };
 
 interface Node {
   op: string;
@@ -50,6 +52,8 @@ function pathOf(node: unknown): string[] | undefined {
   return undefined;
 }
 
+const more = (count: number): Chip => ({ kind: "more", count, source: `+ ${count} more` });
+
 /** What to draw for an expression: one chip for a path, one piece of text for a literal. */
 export function chipsOf(expression: string): Chip[] {
   const source = expression.trim();
@@ -73,10 +77,23 @@ export function chipsOf(expression: string): Chip[] {
           typeof value.end === "number",
       )
     ) {
-      return entries.flatMap(([key, value]) => [
+      const shown = entries.length > 1 && source.includes("\n") ? entries.slice(0, 1) : entries;
+      const chips: Chip[] = shown.flatMap(([key, value]) => [
         { kind: "key" as const, name: key.args as string, source: `${key.args}:` },
         ...chipsOf(source.slice(value.start, value.end)),
       ]);
+      return shown === entries ? chips : [...chips, more(entries.length - 1)];
+    }
+  }
+  // A list laid out over lines: its first item, and how many more.
+  if (isNode(ast) && ast.op === "list" && Array.isArray(ast.args) && ast.args.length > 1) {
+    const [first] = ast.args as Node[];
+    if (
+      source.includes("\n") &&
+      typeof first?.start === "number" &&
+      typeof first.end === "number"
+    ) {
+      return [...chipsOf(source.slice(first.start, first.end)), more(ast.args.length - 1)];
     }
   }
   const path = pathOf(ast);
