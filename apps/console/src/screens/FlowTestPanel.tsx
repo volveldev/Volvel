@@ -31,6 +31,7 @@ export function FlowTestPanel({
   blocked,
   run,
   error,
+  refused,
   samples = [],
   sample,
   onSample,
@@ -51,6 +52,8 @@ export function FlowTestPanel({
   blocked: string | undefined;
   run: FlowRunDetail | undefined;
   error: string | undefined;
+  /** The run was refused for what is wrong in the flow: how many, and the way to the first. They are listed in its problems. */
+  refused?: { count: string; goToFirst?: (() => void) | undefined } | undefined;
   /** The samples kept for the chosen start, to fill the form from. */
   samples?: FlowSample[];
   sample?: string | undefined;
@@ -126,6 +129,19 @@ export function FlowTestPanel({
           )}
         </div>
         <div className="flex min-w-0 flex-col gap-2">
+          {refused ? (
+            <Notice tone="danger">
+              <p className="m-0">
+                The test did not start: {refused.count} in the flow. They are under This flow,
+                Problems, each at its step and field.
+              </p>
+              {refused.goToFirst ? (
+                <Button size="small" variant="secondary" onClick={refused.goToFirst}>
+                  Go to the first
+                </Button>
+              ) : null}
+            </Notice>
+          ) : null}
           {error ? <Notice tone="danger">{error}</Notice> : null}
           {run ? (
             <>

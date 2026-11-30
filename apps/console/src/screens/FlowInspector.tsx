@@ -387,9 +387,11 @@ const namesItsStep = (problem: Problem) =>
 function ProblemsList({
   problems,
   onGo,
+  link,
 }: {
   problems: Problem[];
   onGo: (problem: Problem) => void;
+  link: string;
 }) {
   if (problems.length === 0) {
     return <p className="m-0 text-meta text-ink-muted">Nothing to fix.</p>;
@@ -403,7 +405,16 @@ function ProblemsList({
         // biome-ignore lint/suspicious/noArrayIndexKey: two steps can have the same words
         <li key={`${at}:${one.message}`} className="flex min-w-0 items-start gap-2 px-3 py-2">
           <TriangleAlert aria-hidden="true" size={14} className="mt-1 shrink-0 text-attention" />
-          {one.node ? (
+          {one.flow ? (
+            // A refusal named another flow: it is said which, with the way to it.
+            <span className="min-w-0 break-words text-body-sm">
+              In the flow{" "}
+              <Link to={`${link}/flows/edit/${one.flow}`} className={TEXT_LINK}>
+                <span className="font-mono text-code">{one.flow}</span>
+              </Link>
+              : {one.message}
+            </span>
+          ) : one.node ? (
             <button
               type="button"
               title={PROBLEM_PLACE}
@@ -521,7 +532,7 @@ export function ThisFlow({
         />
       </Group>
       <Group name="problems" title="Problems" headingRef>
-        <ProblemsList problems={problems} onGo={onGoToProblem} />
+        <ProblemsList problems={problems} onGo={onGoToProblem} link={link} />
       </Group>
       <Group name="last-runs" title="Last runs">
         <LastRuns root={root} link={link} path={path} />

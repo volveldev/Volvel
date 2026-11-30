@@ -35,6 +35,7 @@ import type { Kernel } from "../kernel/kernel.js";
 import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { listOf } from "../pagination.js";
+import { ProblemIssue } from "../problem.js";
 import { AnyObject, Id, iso, NullableId, Time, WorkspaceParams } from "./shared.js";
 
 const PathParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
@@ -1139,7 +1140,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 Type.Object({
                   code: Type.String(),
                   detail: Type.String(),
-                  errors: Type.Array(Type.Object({ path: Type.String(), message: Type.String() })),
+                  errors: Type.Array(ProblemIssue),
                 }),
                 Type.Null(),
               ]),

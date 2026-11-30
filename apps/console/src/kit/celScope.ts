@@ -9,6 +9,7 @@ import {
   scopeAtPath,
 } from "@volvel/manifest";
 import type { FlowContracts } from "./flowContracts.ts";
+import { fieldOfPlace } from "./problemField.ts";
 
 /** What the flow editor's expression fields are checked against: pure, so it is tested without a page. */
 
@@ -62,7 +63,14 @@ export function typedProblems(
     const expect = expectOf(field);
     const { diagnostics } = checkExpression(expression, scope, expect ? { expect } : {});
     const first = diagnostics.find((one) => one.severity === "error");
-    if (first) found.push({ node, field, message: `${node}: ${first.message}` });
+    if (first)
+      found.push({
+        node,
+        // The inspector's field to focus, not the manifest's address of it.
+        field:
+          fieldOfPlace(body.nodes as Record<string, Record<string, unknown>>, node, field) ?? field,
+        message: `${node}: ${first.message}`,
+      });
   }
   return found;
 }

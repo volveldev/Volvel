@@ -1,4 +1,5 @@
 import type { ErrorCode } from "@volvel/manifest";
+import type { ProblemIssue } from "../problem.js";
 
 /**
  * An error that maps directly to an HTTP problem response. Its code is one of the
@@ -7,7 +8,7 @@ import type { ErrorCode } from "@volvel/manifest";
 export class HttpError extends Error {
   readonly statusCode: number;
   readonly problemCode: ErrorCode;
-  readonly issues: { path: string; message: string }[] | undefined;
+  readonly issues: ProblemIssue[] | undefined;
   /** Headers the response carries, such as `retry-after`. */
   readonly headers: Record<string, string> | undefined;
 
@@ -15,7 +16,7 @@ export class HttpError extends Error {
     statusCode: number,
     problemCode: ErrorCode,
     detail: string,
-    issues?: { path: string; message: string }[],
+    issues?: ProblemIssue[],
     headers?: Record<string, string>,
   ) {
     super(detail);
@@ -44,7 +45,7 @@ export const guestStart = (what: "script" | "flow") =>
   );
 export const unauthenticated = (detail = "Sign in or send an API key.") =>
   new HttpError(401, "unauthenticated", detail);
-export const badRequest = (detail: string, issues?: { path: string; message: string }[]) =>
+export const badRequest = (detail: string, issues?: ProblemIssue[]) =>
   new HttpError(400, issues ? "validation_failed" : "bad_request", detail, issues);
 export const conflict = (detail: string) => new HttpError(409, "conflict", detail);
 

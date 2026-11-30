@@ -22,6 +22,7 @@ import {
 import { RequestContext } from "../kernel/http.js";
 import { resolvePrincipal } from "../kernel/principal.js";
 import { resolveResource } from "../kernel/resolve.js";
+import { ProblemIssue } from "../problem.js";
 // A Test's result is kept as the connection's health, by whichever replica sees it end.
 import "../kernel/execution/connection-health.js";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
@@ -747,7 +748,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 Type.Object({
                   code: Type.String(),
                   detail: Type.String(),
-                  errors: Type.Array(Type.Object({ path: Type.String(), message: Type.String() })),
+                  errors: Type.Array(ProblemIssue),
                 }),
                 Type.Null(),
               ]),
@@ -902,7 +903,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 Type.Object({
                   code: Type.String(),
                   detail: Type.String(),
-                  errors: Type.Array(Type.Object({ path: Type.String(), message: Type.String() })),
+                  errors: Type.Array(ProblemIssue),
                 }),
                 Type.Null(),
               ]),

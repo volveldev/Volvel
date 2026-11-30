@@ -6,6 +6,22 @@ import { type Static, Type } from "typebox";
 import { EgressRefused } from "./kernel/egress.js";
 import { busy, HttpError, readOnly } from "./kernel/errors.js";
 
+/**
+ * One thing a refusal names: a path and a sentence. A flow's type error also says, as fields, which
+ * flow, step and field, where in the expression, and the checker's sentence without the position,
+ * so a reader need not take them from the text.
+ */
+export const ProblemIssue = Type.Object({
+  path: Type.String(),
+  message: Type.String(),
+  flow: Type.Optional(Type.String()),
+  node: Type.Optional(Type.String()),
+  field: Type.Optional(Type.String()),
+  range: Type.Optional(Type.Object({ start: Type.Integer(), end: Type.Integer() })),
+  sentence: Type.Optional(Type.String()),
+});
+export type ProblemIssue = Static<typeof ProblemIssue>;
+
 /** RFC 9457 problem details, plus a stable code and the request ID. */
 export const Problem = Type.Object(
   {
@@ -17,7 +33,7 @@ export const Problem = Type.Object(
     code: Type.String({ description: "Stable machine-readable error code." }),
     requestId: Type.String(),
     errors: Type.Optional(
-      Type.Array(Type.Object({ path: Type.String(), message: Type.String() }), {
+      Type.Array(ProblemIssue, {
         description: "Present on validation errors.",
       }),
     ),
