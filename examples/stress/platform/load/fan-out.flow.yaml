@@ -19,16 +19,16 @@ body:
               maximum: 1000
               default: 1000
           additionalProperties: false
-    list:
+    make_items:
       type: script
       script: load/items
       input: "{'count': has(trigger.count) ? trigger.count : 1000}"
     each:
       type: foreach
-      items: steps.list.output.items
+      items: make_items.items
       script: load/item
       input: "{'index': item}"
       concurrency: 10
   edges:
-    - { from: start, to: list }
-    - { from: list, to: each }
+    - { from: start, to: make_items }
+    - { from: make_items, to: each }

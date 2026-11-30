@@ -16,7 +16,6 @@ import {
   checkBundleManifests,
   checkFlowTypes,
   docsRoots,
-  EXPRESSION_ROOTS,
   flowTypeProblemText,
   formatFor,
   ignoredFolder,
@@ -560,10 +559,11 @@ export function check(manifests: BundleManifest[]): string[] {
     // The instance checks pages against the product's own terms too, which a build does not know.
     ...checkWorkspaceDocs(manifests),
   ];
-  for (const { where, expression } of bundleExpressions(manifests)) {
+  for (const { where, expression, roots } of bundleExpressions(manifests)) {
     try {
-      // The names an expression reads are checked too: `input` is never one.
-      const checked = strict.check(expression);
+      // The names an expression reads are checked too: `input` is never one, and a step's own
+      // name is one only in the flow that has it.
+      const checked = strictFor(roots).check(expression);
       if (!checked.valid) throw checked.error;
       cel.parse(expression);
     } catch (error) {
@@ -601,14 +601,34 @@ export function describeBundle(bundle: Bundle): string[] {
 const strict = new Environment({
   unlistedVariablesAreDyn: false,
   homogeneousAggregateLiterals: false,
+  enableOptionalTypes: true,
 }).registerFunction("string(google.protobuf.Timestamp): string", (time: Date) =>
   time.toISOString(),
 );
-for (const name of EXPRESSION_ROOTS) strict.registerVariable(name, "dyn");
+
+/** The strict environment for one set of names, which differs by field and by flow. */
+const strictByNames = new Map<string, ReturnType<typeof strict.clone>>();
+function strictFor(names: readonly string[]) {
+  const key = [...names].sort().join(",");
+  let found = strictByNames.get(key);
+  if (!found) {
+    found = strict.clone();
+    for (const name of names) {
+      try {
+        found.registerVariable(name, "dyn");
+      } catch {
+        // A name CEL will not take is refused by the flow's own check, with its reason.
+      }
+    }
+    strictByNames.set(key, found);
+  }
+  return found;
+}
 
 const cel = new Environment({
   unlistedVariablesAreDyn: true,
   homogeneousAggregateLiterals: false,
+  enableOptionalTypes: true,
   limits: {
     maxAstNodes: 2000,
     maxDepth: 64,

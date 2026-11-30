@@ -142,8 +142,8 @@ export async function storeBundle(
         (bundle.assets ?? []).some((asset) => asset.app === app && asset.path === file),
     }),
   ];
-  for (const { where, expression } of bundleExpressions(upgraded.manifests)) {
-    await kernel.expressions.check(expression, true, workspace.tenantId).catch((error) => {
+  for (const { where, expression, roots } of bundleExpressions(upgraded.manifests)) {
+    await kernel.expressions.check(expression, roots, workspace.tenantId).catch((error) => {
       if (!(error instanceof ExpressionError)) throw error;
       problems.push(`${where} is not a valid expression: ${error.message}`);
     });

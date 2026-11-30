@@ -66,7 +66,7 @@ import {
   pasteSteps,
   readClipReport,
 } from "../flowClipboard.ts";
-import { renameInNode } from "../flowRename.ts";
+import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -249,7 +249,9 @@ const PALETTE: {
 /** The name a script's step starts with: its last word, in what a step's name may hold. */
 export function stepNameFor(path: string): string {
   const name = (path.split("/").at(-1) ?? "").toLowerCase().replace(/[^a-z0-9_]/g, "_");
-  return /^[a-z]/.test(name) ? name.slice(0, 55) : `step_${name}`.slice(0, 55);
+  const base = /^[a-z]/.test(name) ? name.slice(0, 55) : `step_${name}`.slice(0, 55);
+  // A script called `list` is a step named `list_step`: an expression keeps `list`.
+  return freeStepName(base, new Set());
 }
 
 /** What the flow kind's schema allows in a step's text. */
@@ -1183,8 +1185,7 @@ export function FlowEditor({
   const chosen = nodes.find((node) => node.id === selected);
 
   const add = (entry: { base: string; make: () => FlowNode }) => {
-    let id = entry.base;
-    for (let n = 2; nodes.some((node) => node.id === id); n++) id = `${entry.base}_${n}`;
+    const id = freeStepName(entry.base, new Set(nodes.map((node) => node.id)));
     history.record(`Add ${id}`);
     const made = entry.make();
     addedIds.current = new Set([...addedIds.current, id]);
@@ -1224,8 +1225,13 @@ export function FlowEditor({
     );
     touch();
   };
-  const rename = (from: string, to: string) => {
-    if (!NODE_ID.test(to) || nodes.some((node) => node.id === to)) return false;
+  /** Renames a step, or says why it cannot: the reason is for the field, not a silent refusal. */
+  const rename = (from: string, to: string): string | undefined => {
+    const problem = stepNameProblem(
+      to,
+      nodes.map((node) => node.id),
+    );
+    if (problem) return problem;
     history.record(`Rename ${from}`);
     // Every expression that reads the step reads it by its new name.
     let updated = 0;
@@ -1273,7 +1279,7 @@ export function FlowEditor({
     );
     setSelected(to);
     touch();
-    return true;
+    return undefined;
   };
   /** Removing a step never asks: the message says what went, and offers Undo (D34). */
   const saidRemoved = (what: string) =>
@@ -1423,11 +1429,8 @@ export function FlowEditor({
                     initial: step,
                     action: "Rename",
                   });
-                  if (to && to !== step && !rename(step, to)) {
-                    notify.error(
-                      new Error(`${to} is not a name a step can have here, or it is taken.`),
-                    );
-                  }
+                  const problem = to && to !== step ? rename(step, to) : undefined;
+                  if (problem) notify.error(new Error(problem));
                 },
               },
             ]),
@@ -2701,7 +2704,13 @@ export function FlowEditor({
   );
 }
 
-function NameField({ id, rename }: { id: string; rename: (from: string, to: string) => boolean }) {
+function NameField({
+  id,
+  rename,
+}: {
+  id: string;
+  rename: (from: string, to: string) => string | undefined;
+}) {
   const [text, setText] = useState(id);
   const [error, setError] = useState<string>();
   return (
@@ -2709,13 +2718,8 @@ function NameField({ id, rename }: { id: string; rename: (from: string, to: stri
       onSubmit={(event) => {
         event.preventDefault();
         if (text === id) return;
-        if (rename(id, text)) setError(undefined);
-        else {
-          setError(
-            "Lowercase letters, digits and underscores, starting with a letter, and not already used.",
-          );
-          notify.error(new Error("That name cannot be used."));
-        }
+        // The reason is said on the field, in words that name the word and a way out.
+        setError(rename(id, text));
       }}
     >
       <TextField
@@ -2724,7 +2728,10 @@ function NameField({ id, rename }: { id: string; rename: (from: string, to: stri
         value={text}
         error={error}
         hint="Press Enter to rename. Expressions that read this step are changed to the new name."
-        onChange={setText}
+        onChange={(next) => {
+          setText(next);
+          setError(undefined);
+        }}
       />
     </form>
   );

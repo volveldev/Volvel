@@ -18,54 +18,10 @@ import {
   stepOutputSchema,
   stepTable,
 } from "./flow-schemas.js";
+import { RESERVED_STEP_NAMES } from "./flow-words.js";
 import type { TableColumn } from "./table.js";
 
-/** The names an expression may not give a step: the roots, and what CEL itself keeps. */
-export const RESERVED_STEP_NAMES: readonly string[] = [
-  // The roots of a flow's scope; `event` is held for the future.
-  "trigger",
-  "now",
-  "item",
-  "index",
-  "event",
-  "steps",
-  // Words CEL refuses as a variable.
-  "in",
-  "null",
-  "true",
-  "false",
-  "as",
-  "if",
-  "else",
-  "for",
-  "let",
-  "var",
-  "const",
-  "function",
-  "while",
-  "loop",
-  "package",
-  "import",
-  "namespace",
-  "return",
-  "void",
-  "continue",
-  "break",
-  // CEL's built-in type and namespace names.
-  "bool",
-  "int",
-  "uint",
-  "double",
-  "string",
-  "bytes",
-  "list",
-  "map",
-  "type",
-  "optional",
-  "cel",
-  "google",
-  "dyn",
-];
+export { RESERVED_STEP_NAMES };
 
 /** Whether each certain or maybe step is also a root named after itself (`quote.amount`). Decision 0009, 3. */
 export const SHORT_PATHS = true;

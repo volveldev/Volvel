@@ -375,7 +375,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           throw error;
         };
         try {
-          await kernel.expressions.check(query.expression, false, params.t);
+          await kernel.expressions.check(query.expression, undefined, params.t);
         } catch (error) {
           return { error: said(error), flowRun: null };
         }

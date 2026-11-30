@@ -188,6 +188,16 @@ describe("what an expression gives", () => {
       late: { error: { message: expect.any(String) } },
     });
     expect(context.now).toBeInstanceOf(Date);
+    // A step that succeeded is a root of its own name, holding its output; one that failed is not.
+    expect(context.totals).toEqual({ count: 2, who: "ada" });
+    expect(context.late).toBeUndefined();
+  });
+
+  test("a short path reads the same as the long one in a preview", async () => {
+    const one = (expression: string) => value({ expression, flowRun: testRun }).then((r) => r.body);
+    expect((await one("totals.count")).value).toBe(2);
+    expect((await one("steps.totals.output.count")).value).toBe(2);
+    expect((await one("totals.?nothing.orValue('none')")).value).toBe("none");
   });
 
   test("shows what the run page shows: a masked field is masked before it is evaluated, so a test cannot guess it", async () => {
@@ -217,6 +227,10 @@ describe("what an expression gives", () => {
       "trigger.password",
       "size(trigger.apiKey)",
       "steps.keep.output.accessToken",
+      // The short form of a step's name reads the same masked value, and is refused the same.
+      "keep.accessToken",
+      "has(keep.accessToken)",
+      "size(keep.accessToken)",
       "trigger.apiKey == 'k-live-98765'",
       "trigger.apiKey.startsWith('k-')",
     ]) {
@@ -225,6 +239,7 @@ describe("what an expression gives", () => {
       expect(answer.note, expression).toMatch(cannot);
     }
     expect((await ask("steps.keep.output.plain")).body.value).toBe("ok");
+    expect((await ask("keep.plain")).body.value).toBe("ok");
     // Reading the whole of it still shows what the run page shows.
     expect((await ask("trigger")).body.value).toEqual({
       apiKey: "[redacted]",

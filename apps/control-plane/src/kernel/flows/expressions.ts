@@ -1,5 +1,4 @@
 import { Worker } from "node:worker_threads";
-import { EXPRESSION_ROOTS } from "@volvel/manifest";
 
 /** An expression that could not be parsed or evaluated. The message is meant for the flow's author. */
 export class ExpressionError extends Error {
@@ -26,6 +25,8 @@ const make = (Environment, unlisted) =>
   new Environment({
     unlistedVariablesAreDyn: unlisted,
     homogeneousAggregateLiterals: false,
+    // x.?y and optional.of(): an absent field is a value an author can give a default to.
+    enableOptionalTypes: true,
     limits: { maxAstNodes: 2000, maxDepth: 64, maxListElements: 200, maxMapEntries: 200, maxCallArguments: 16 },
   // A timestamp as text: ISO 8601 in UTC, so string(now).substring(0, 10) is today's date.
   }).registerFunction("string(google.protobuf.Timestamp): string", (time) => time.toISOString());
@@ -35,13 +36,35 @@ let matchPattern;
 const ready = Promise.all([import(workerData.library), import(workerData.pattern)]).then(([{ Environment }, patterns]) => {
   matchPattern = patterns.matchPattern;
   const environment = make(Environment, true);
-  // For a check of the names: only what a flow's expressions may read is known.
-  const strict = make(Environment, false);
-  for (const name of workerData.roots) strict.registerVariable(name, "dyn");
-  return { environment, strict };
+  // For a check of the names: only what the place of the expression may read is known, and that
+  // differs by field and by flow (the step names), so each set of names is its own environment,
+  // cloned from this one, which is cheap.
+  const base = make(Environment, false);
+  const strict = new Map();
+  const strictFor = (names) => {
+    const key = names.join(",");
+    let found = strict.get(key);
+    if (!found) {
+      found = base.clone();
+      // A name CEL will not take (a stored flow's step called list) is left out, not a failure.
+      for (const name of names) {
+        try {
+          found.registerVariable(name, "dyn");
+        } catch {}
+      }
+      if (strict.size >= 64) strict.clear();
+      strict.set(key, found);
+    }
+    return found;
+  };
+  return { environment, strictFor };
 });
 // CEL integers are 64-bit and maps are Maps. Results go back as plain JSON values.
 const plain = (value) => {
+  // An optional (trigger.?line) is its value, or null when it has none.
+  if (value !== null && typeof value === "object" && typeof value.hasValue === "function") {
+    return value.hasValue() ? plain(value.value()) : null;
+  }
   if (typeof value === "bigint") return Number(value);
   if (value instanceof Map) return Object.fromEntries([...value].map(([k, v]) => [String(k), plain(v)]));
   if (Array.isArray(value)) return value.map(plain);
@@ -75,7 +98,7 @@ parentPort.on("message", async ({ id, expression, data, parseOnly, names }) => {
   try {
     const both = await ready;
     problem = undefined;
-    const environment = parseOnly && names ? both.strict : both.environment;
+    const environment = parseOnly && names ? both.strictFor(names) : both.environment;
     // The clock starts now: not while the thread was starting, nor while this waited its turn.
     parentPort.postMessage({ id, started: true });
     const program = environment.parse(expression);
@@ -110,7 +133,7 @@ interface Waiting {
     expression: string;
     data: unknown;
     parseOnly: boolean;
-    names: boolean;
+    names: readonly string[] | false;
   };
   /** Set once the thread has started on it. */
   timer?: NodeJS.Timeout | undefined;
@@ -165,7 +188,7 @@ export class Expressions {
     if (this.#worker) return this.#worker;
     const worker = new Worker(THREAD, {
       eval: true,
-      workerData: { library: this.#library, pattern: this.#patterns, roots: EXPRESSION_ROOTS },
+      workerData: { library: this.#library, pattern: this.#patterns },
       resourceLimits: {
         maxOldGenerationSizeMb: this.#memoryMb,
         maxYoungGenerationSizeMb: 16,
@@ -279,7 +302,7 @@ export class Expressions {
     expression: string,
     data: unknown,
     parseOnly: boolean,
-    names: boolean,
+    names: readonly string[] | false,
     owner: string,
   ): Promise<unknown> {
     if (this.#closed)
@@ -310,11 +333,13 @@ export class Expressions {
   }
 
   /**
-   * Throws an ExpressionError if the expression does not parse. With `names`, also when it
-   * reads a name a flow's expression never has, such as `input`.
+   * Throws an ExpressionError if the expression does not parse. With `roots`, also when it
+   * reads a name that is not one of them (`input`, or a step the flow does not have). Which
+   * names an expression may read depends on where it is written and on the flow's step names;
+   * `bundleExpressions` gives them.
    */
-  async check(expression: string, names = false, owner = ""): Promise<void> {
-    await this.#send(expression, {}, true, names, owner);
+  async check(expression: string, roots?: readonly string[], owner = ""): Promise<void> {
+    await this.#send(expression, {}, true, roots ? [...roots].sort() : false, owner);
   }
 
   async close(): Promise<void> {
