@@ -13,7 +13,11 @@ export async function writeExpression(page: Page, scope: Locator, label: string,
     })
     .first()
     .click();
-  await page.locator("[data-cel-editor], textarea[aria-label]").first().waitFor();
+  // Typed into once the editor has the focus: its place is drawn a moment before that.
+  await page
+    .locator("[data-cel-editor] .monaco-editor.focused, textarea[aria-label]:focus")
+    .first()
+    .waitFor();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type(text);
   await page.keyboard.press("Escape");

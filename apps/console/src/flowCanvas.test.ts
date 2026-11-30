@@ -54,6 +54,13 @@ describe("the ports a step has", () => {
       "error",
     ]);
     expect(hasNamedPorts(nodes.approve)).toBe(true);
+    // The words are the panel's too, and the stored key stays `timed_out`.
+    expect(portsOf(nodes.approve).map((port) => port.label)).toEqual([
+      "approved",
+      "refused",
+      "gave up",
+      "on error",
+    ]);
   });
   test("a start has no error path, and a fail step goes nowhere", () => {
     expect(portsOf(nodes.low).map((port) => port.id)).toEqual(["next"]);
