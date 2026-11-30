@@ -198,8 +198,7 @@ function body(id: string, node: Settings, context: SentenceContext): SentencePar
           : [
               t(" "),
               {
-                gap:
-                  context.arrivals === 1 ? "Only one path comes in." : "No path comes in yet.",
+                gap: context.arrivals === 1 ? "Only one path comes in." : "No path comes in yet.",
               },
             ]),
       ];
