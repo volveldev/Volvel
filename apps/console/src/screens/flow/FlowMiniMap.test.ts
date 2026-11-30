@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { miniMapPaint, miniMapStroke } from "./FlowMiniMap.tsx";
+import { miniMapClass, miniMapPaint, miniMapStroke } from "./FlowMiniMap.tsx";
 
 const step = (id: string, type: string, selected = false) => ({
   data: { id, node: { type } as never },
@@ -24,4 +24,9 @@ test("a step with problems is outlined in danger, the chosen one outlined and th
   expect(miniMapPaint(step("meet", "join", true), problems).stroke).toBe("var(--vx-danger)");
   expect(miniMapPaint(step("price", "script", true), problems).stroke).toBe("var(--vx-ink)");
   expect(miniMapStroke(true)).toBeGreaterThan(miniMapStroke(false));
+});
+
+test("the map shows from lg up, from sm only when asked for, and never on a phone", () => {
+  expect(miniMapClass(false)).toBe("max-lg:hidden");
+  expect(miniMapClass(true)).toBe("max-sm:hidden");
 });
