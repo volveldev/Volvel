@@ -204,6 +204,12 @@ export const OTHERWISE = "otherwise";
 
 /** The ways an approval ends, each an edge out of it as a branch's case is. Decision 0009, 5. */
 export const APPROVAL_OUTCOMES = ["approved", "refused", "timed_out"] as const;
+/** What each outcome is called to a person. The stored edge `output` stays the key. */
+export const APPROVAL_OUTCOME_WORDS: Record<(typeof APPROVAL_OUTCOMES)[number], string> = {
+  approved: "approved",
+  refused: "refused",
+  timed_out: "gave up",
+};
 export type ApprovalOutcome = (typeof APPROVAL_OUTCOMES)[number];
 
 /**
