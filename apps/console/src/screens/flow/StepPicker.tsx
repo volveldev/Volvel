@@ -353,6 +353,8 @@ export function StepPicker({
                     void choose(options[active]);
                   }
                 }}
+                // The ring is drawn by the row around it, inside the panel, where it is not clipped.
+                style={{ outline: "none" }}
                 className="h-12 min-w-0 flex-1 border-0 bg-transparent text-ink outline-none placeholder:text-ink-subtle"
               />
               <button
