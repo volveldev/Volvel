@@ -3,7 +3,6 @@ import {
   Button,
   CheckboxField,
   ComboboxField,
-  NumberField,
   type Option,
   SegmentedControl,
   SelectField,
@@ -40,7 +39,7 @@ const GRANT_FIELD: Record<Picked, "connections" | "tables" | "events"> = {
   event: "events",
 };
 
-interface InputProperty {
+export interface InputProperty {
   type?: string | string[];
   format?: string;
   title?: string;
@@ -225,7 +224,7 @@ export function kindOf(property: InputProperty): ScopeKind | undefined {
 }
 
 /** What an input is and whether it is needed, beside its name. */
-function RowMeta({ property, required }: { property: InputProperty; required: boolean }) {
+export function RowMeta({ property, required }: { property: InputProperty; required: boolean }) {
   return (
     <>
       <span className="rounded-inner border border-line px-1 font-mono text-meta text-ink-muted">
@@ -861,51 +860,6 @@ export function FormDesigner({
       <p className="m-0 text-body-sm text-ink-muted">
         The form gets an address of its own once the flow is deployed. It is shown with the
         workspace's triggers.
-      </p>
-    </>
-  );
-}
-
-/** What a flow answers the request that started it with. */
-export function RespondSettings({
-  node,
-  onChange,
-  headers,
-}: {
-  node: FlowNode;
-  onChange: (change: Partial<FlowNode>) => void;
-  /** An editor for a set of named expressions. */
-  headers: (
-    values: Record<string, string>,
-    onChange: (values: Record<string, string>) => void,
-  ) => React.ReactNode;
-}) {
-  return (
-    <>
-      <NumberField
-        name="respond-status"
-        label="Status"
-        value={(node.status as number | undefined) ?? 200}
-        min={200}
-        max={599}
-        onChange={(status) =>
-          onChange({ status: status === 200 ? undefined : (status ?? undefined) })
-        }
-      />
-      <CelField
-        name="respond-body"
-        field="body"
-        label="Body"
-        value={(node.body as string | undefined) ?? ""}
-        hint="An expression. An object or a list is sent as JSON, and text as it is."
-        onChange={(body) => onChange({ body: body === "" ? undefined : body })}
-      />
-      {headers((node.headers as Record<string, string> | undefined) ?? {}, (values) =>
-        onChange({ headers: Object.keys(values).length > 0 ? values : undefined }),
-      )}
-      <p className="m-0 text-body-sm text-ink-muted">
-        This answers a webhook whose request is answered by the flow. The first Answer step to run
-        is the answer, and the flow carries on after it.
       </p>
     </>
   );

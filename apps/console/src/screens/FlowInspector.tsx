@@ -32,12 +32,22 @@ import { StartSends } from "./FlowStart.tsx";
  */
 
 /** The sections of a step's panel, in the order they are drawn. */
-export const SECTION_ORDER = ["runs", "input", "who", "uses", "next", "where", "fails"] as const;
+export const SECTION_ORDER = [
+  "runs",
+  "arrives",
+  "input",
+  "who",
+  "uses",
+  "next",
+  "where",
+  "fails",
+] as const;
 export type SectionName = (typeof SECTION_ORDER)[number];
 
 /** Each section's heading, in the design's words. */
 export const SECTION_TITLES: Record<SectionName, string> = {
   runs: "Runs",
+  arrives: "What arrives",
   input: "Input",
   who: "Who decides",
   uses: "Uses",
@@ -52,13 +62,13 @@ const OWN_SECTIONS: Record<string, readonly SectionName[]> = {
   script: ["runs", "input", "uses"],
   foreach: ["runs", "input", "uses"],
   subflow: ["runs", "input"],
-  delay: ["runs"],
+  delay: ["runs", "input"],
   approval: ["runs", "input", "who"],
-  fail: ["runs"],
-  respond: ["runs"],
+  fail: ["runs", "input"],
+  respond: ["runs", "input"],
   branch: ["runs"],
-  set: ["runs"],
-  join: [],
+  set: ["runs", "input"],
+  join: ["runs", "arrives"],
 };
 
 /**
@@ -80,6 +90,7 @@ export function sectionsFor(type: string, ports: readonly { id: string }[]): Sec
  */
 export const SECTION_LABELS: Record<SectionName, string> = {
   runs: "What the step is",
+  arrives: "What arrives",
   input: "What it takes",
   who: "Who may decide",
   uses: "What it reaches",
@@ -172,15 +183,20 @@ export function StepSections({
 }) {
   return (
     <>
-      {sectionsFor(type, ports).map((name) => (
-        <InspectorSection
-          key={name}
-          section={name}
-          {...(headings?.[name] ? { title: headings[name].title, note: headings[name].note } : {})}
-        >
-          {bodies[name]}
-        </InspectorSection>
-      ))}
+      {sectionsFor(type, ports)
+        // A section a kind uses only in some of its settings (USES of a For each that runs a flow) is left out when it has nothing.
+        .filter((name) => bodies[name] !== null && bodies[name] !== undefined)
+        .map((name) => (
+          <InspectorSection
+            key={name}
+            section={name}
+            {...(headings?.[name]
+              ? { title: headings[name].title, note: headings[name].note }
+              : {})}
+          >
+            {bodies[name]}
+          </InspectorSection>
+        ))}
     </>
   );
 }
@@ -248,10 +264,13 @@ export function RunsNote({
   script,
   back,
   core,
+  sentence = true,
 }: {
   type: string;
   root: string;
   link: string;
+  /** Whether it starts with what the step is: off where it is said above it already. */
+  sentence?: boolean;
   /** The path of the script the step runs, for a script step: empty when none is chosen. */
   script?: string | undefined;
   /** Where "Open script" brings the person back to: this flow, with this step chosen. A flow not saved yet has none. */
@@ -265,7 +284,7 @@ export function RunsNote({
   const ready = contracts.data !== undefined;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-meta text-ink-muted">
-      <p className="m-0">{sentenceOf(type)}</p>
+      {sentence ? <p className="m-0">{sentenceOf(type)}</p> : null}
       {script !== undefined && contracts.error && !ready ? (
         <p className="m-0 text-danger" role="alert">
           Could not read the workspace's scripts. {contracts.error.message}{" "}

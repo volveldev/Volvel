@@ -5,22 +5,14 @@ import {
   schemaToScopeType,
   stepOutputSchema,
 } from "@volvel/manifest";
-import {
-  Button,
-  JsonView,
-  MoveButtons,
-  SelectField,
-  TextField,
-  useFlip,
-  useKeys,
-} from "@volvel/ui";
-import { X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, JsonView, SelectField, TextField } from "@volvel/ui";
+import { useEffect, useMemo, useState } from "react";
 import { cel, isNode, type Node } from "../flowRename.ts";
 import { describeType } from "../kit/celScope.ts";
 import { CelField, useAnswer } from "./CelField.tsx";
 import { typeWords } from "./CelPreview.tsx";
 import { HEADING } from "./FlowInspector.tsx";
+import { NamedRows } from "./FlowRows.tsx";
 import { useFlowScope } from "./FlowScope.tsx";
 import { ApproversFields, DurationField } from "./FlowStepFields.tsx";
 import { detailSummary } from "./Operate.tsx";
@@ -134,7 +126,6 @@ export function detailProblems(id: string, node: Record<string, unknown>): { mes
   return found;
 }
 
-let rowNumber = 0;
 const nextLabel = (rows: readonly DetailRow[]) => {
   let label = `Field ${rows.length + 1}`;
   for (let n = rows.length + 2; rows.some((row) => row.label === label); n++) label = `Field ${n}`;
@@ -218,118 +209,44 @@ function Rows({
   onChange: (rows: DetailRow[]) => void;
   onText: () => void;
 }) {
-  const keys = useKeys(rows.length);
-  const flip = useFlip<HTMLUListElement>(keys.keys.join(" "));
-  const list = useRef<HTMLDivElement>(null);
-  const [focusLast, setFocusLast] = useState(0);
-  // After Add, the new row's label takes the focus, so that typing goes on from the button.
-  useEffect(() => {
-    if (focusLast === 0) return;
-    const inputs = list.current?.querySelectorAll<HTMLInputElement>('input[name^="label-"]');
-    const last = inputs?.[inputs.length - 1];
-    last?.focus();
-    last?.select();
-  }, [focusLast]);
-  const put = (at: number, change: Partial<DetailRow>) =>
-    onChange(rows.map((row, index) => (index === at ? { ...row, ...change } : row)));
-  const full = rows.length >= MAX_DETAIL_ROWS;
   return (
-    <div ref={list} className="flex min-w-0 flex-col gap-2">
-      {rows.length === 0 ? (
-        <p className="m-0 text-meta text-ink-muted">
-          No fields. The approver sees the title and nothing else. Add a field to show what is being
-          approved.
-        </p>
-      ) : (
-        <ul
-          ref={flip}
-          aria-label="Fields the approver sees"
-          className="m-0 flex list-none flex-col gap-2 p-0"
-        >
-          {rows.map((row, at) => {
-            const key = keys.keys[at] as string;
-            return (
-              <li key={key} data-flip-key={key} className="min-w-0">
-                <fieldset className="m-0 flex min-w-0 flex-col gap-2 rounded-control border border-line p-2">
-                  <legend className="sr-only">{`Field ${at + 1}${row.label ? `, ${row.label}` : ""}`}</legend>
-                  <div className="flex min-w-0 items-start gap-1">
-                    <div className="min-w-0 flex-1">
-                      <TextField
-                        name={`label-${key}`}
-                        label="Label"
-                        labelHidden
-                        value={row.label}
-                        error={rowProblem(rows, at)}
-                        onChange={(label) => put(at, { label })}
-                      />
-                    </div>
-                    <MoveButtons
-                      label={row.label || `field ${at + 1}`}
-                      at={at}
-                      count={rows.length}
-                      onMove={(by) => {
-                        keys.move(at, at + by);
-                        const next = [...rows];
-                        const [taken] = next.splice(at, 1);
-                        next.splice(at + by, 0, taken as DetailRow);
-                        onChange(next);
-                      }}
-                    />
-                    <Button
-                      size="small"
-                      variant="quiet"
-                      aria-label={`Remove ${row.label || `field ${at + 1}`}`}
-                      onClick={() => {
-                        keys.remove(at);
-                        onChange(rows.filter((_, index) => index !== at));
-                      }}
-                    >
-                      <X aria-hidden="true" size={14} />
-                    </Button>
-                  </div>
-                  <CelField
-                    name={`value-${key}`}
-                    field={`detail/${at}`}
-                    label="Value"
-                    required
-                    preview={false}
-                    value={row.value}
-                    placeholder="Choose what it shows"
-                    onChange={(value) => put(at, { value })}
-                  />
-                  {row.value === "" ? (
-                    <p className="m-0 text-meta text-attention">
-                      This field has no value yet. Choose what it shows, or remove it.
-                    </p>
-                  ) : null}
-                </fieldset>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="small"
-          disabled={full}
-          onClick={() => {
-            onChange([...rows, { label: nextLabel(rows), value: "" }]);
-            setFocusLast(++rowNumber);
-          }}
-        >
-          Field
-        </Button>
+    <NamedRows
+      rows={rows.map((row) => ({ name: row.label, value: row.value }))}
+      onChange={(next) => onChange(next.map((row) => ({ label: row.name, value: row.value })))}
+      listLabel="Fields the approver sees"
+      itemWord="field"
+      addLabel="Field"
+      max={MAX_DETAIL_ROWS}
+      nameLabel="Label"
+      namePrefix="label"
+      nameProblem={(list, at) =>
+        rowProblem(
+          list.map((row) => ({ label: row.name, value: row.value })),
+          at,
+        )
+      }
+      fresh={(list) => ({
+        name: nextLabel(list.map((row) => ({ label: row.name, value: row.value }))),
+        value: "",
+      })}
+      expressionOf={(_row, at) => ({
+        field: `detail/${at}`,
+        placeholder: "Choose what it shows",
+        preview: false,
+      })}
+      empty="No fields. The approver sees the title and nothing else. Add a field to show what is being approved."
+      unfinished="This field has no value yet. Choose what it shows, or remove it."
+      actions={
         <Button size="small" variant="quiet" onClick={onText}>
           Write as an expression
         </Button>
-      </div>
-      {full ? (
-        <p className="m-0 text-meta text-ink-muted">An approval shows {MAX_DETAIL_ROWS} at most.</p>
-      ) : null}
-      <p className="m-0 text-meta text-ink-muted">
-        Each field is a label and a value from the run. It replaces typing a {"{…}"} expression.
-      </p>
-    </div>
+      }
+      notes={
+        <p className="m-0 text-meta text-ink-muted">
+          Each field is a label and a value from the run. It replaces typing a {"{…}"} expression.
+        </p>
+      }
+    />
   );
 }
 

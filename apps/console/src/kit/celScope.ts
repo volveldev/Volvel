@@ -22,10 +22,22 @@ export function contextFromContracts(contracts: FlowContracts | undefined): Sche
   const events = new Map((contracts.events ?? []).map((one) => [one.name, one]));
   return {
     scriptOutput: (script) => (scripts.get(script) ?? core.get(script))?.output as JsonSchema,
-    // A flow's contract is what it gives: a body that only declares it is enough for the scope.
+    // A flow's contract is what it gives and what its one manual start takes: a body that only
+    // declares those is enough for the scope and for what a step that runs it must hand over.
     flow: (path) => {
-      const output = flows.get(path)?.output;
-      return output ? ({ nodes: {}, edges: [], output } as FlowBody) : undefined;
+      const one = flows.get(path);
+      if (!one) return undefined;
+      const manual = (one.starts ?? []).filter((start) => start === "manual").length === 1;
+      if (!one.output && !(manual && one.input)) return undefined;
+      return {
+        nodes:
+          manual && one.input
+            ? { start: { type: "trigger", trigger: { type: "manual", input: one.input } } }
+            : {},
+        edges: [],
+        // Undeclared, what it gives is untyped, as it is with no contract at all.
+        output: one.output ?? {},
+      } as FlowBody;
     },
     eventPayload: (event) => events.get(event)?.payload as JsonSchema | undefined,
     scriptInput: (script) => (scripts.get(script) ?? core.get(script))?.input as JsonSchema,

@@ -4,22 +4,17 @@ import {
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
   type FlowBody as ManifestFlow,
-  RESPONSE_HEADERS_REFUSED,
   stepOutputSchema,
 } from "@volvel/manifest";
 import {
   Appear,
   Button,
-  CheckboxField,
   ComboboxField,
   ContextMenu,
   type MenuItem,
   MoveButtons,
-  MultiSelectField,
   Notice,
-  NumberField,
   type Option,
-  SelectField,
   TextField,
   useFlip,
   useKeys,
@@ -120,15 +115,33 @@ import {
 } from "./FlowInspector.tsx";
 import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
 import { StartPanel } from "./FlowStart.tsx";
-import { DurationField, MAX_TAGS, ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
+import { AnswerInput, AnswerRunsNote } from "./FlowStepAnswer.tsx";
+import { FailInput } from "./FlowStepFail.tsx";
+import { MAX_TAGS, ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
+import {
+  ForeachFailsWords,
+  ForeachGivesWords,
+  ForeachInput,
+  ForeachRuns,
+  MAX_AT_ONCE,
+} from "./FlowStepForeach.tsx";
+import { JoinArrivals } from "./FlowStepJoin.tsx";
+import {
+  ChildInput,
+  childFlowProblems,
+  GivesNote,
+  SubflowRuns,
+  useChildFlow,
+} from "./FlowStepRunFlow.tsx";
+import { SetValues } from "./FlowStepSet.tsx";
 import {
   missingInputs,
   type PickableNode,
   type Picked,
-  RespondSettings,
   ScriptInputs,
   updateGrants,
 } from "./FlowSteps.tsx";
+import { WaitInput } from "./FlowStepWait.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
 import { makeScriptDraft } from "./flow/newScript.ts";
@@ -167,9 +180,6 @@ const MAX_EXPRESSION = 2000; // said as "2,000" in the problem below
 const MAX_APPROVAL_TITLE = MAX_TITLE;
 const MAX_CASES = 20;
 export const MAX_DESCRIPTION = 500;
-
-/** The most items a For each runs at once. */
-const MAX_AT_ONCE = 20;
 
 /**
  * What a script step becomes when it runs another script: the fields the new script
@@ -575,6 +585,8 @@ export function problemsAt(
   specs: ReadonlyMap<string, PickableNode> = new Map(),
   /** The keys of the tenant's groups of members, once read: an approval's group is checked against them. */
   groups?: ReadonlySet<string>,
+  /** The workspace's flows by path, once read: a step's flow is checked to be one that can be started. */
+  flows?: ReadonlyMap<string, { starts: string[] }>,
 ): Problem[] {
   const problems: Problem[] = [];
   const ids = Object.keys(nodes);
@@ -729,6 +741,13 @@ export function problemsAt(
     if (node.type === "subflow" && node.flowFrom === undefined && !node.flow) {
       problems.push({ message: `${id} has no flow chosen.`, node: id, field: "flow" });
     }
+    for (const found of childFlowProblems(id, node, flows)) problems.push({ ...found, node: id });
+    if (node.type === "delay" && typeof node.until === "string" && node.until.trim() === "")
+      problems.push({
+        message: `${id} needs a date and time to wait until.`,
+        node: id,
+        field: "until",
+      });
     if ((node.type === "subflow" || node.type === "foreach") && node.flowFrom !== undefined) {
       if (!node.flowFrom)
         problems.push({
@@ -1224,14 +1243,33 @@ export function FlowEditor({
     chosen: chosen?.id,
     run: live.run,
   });
+  const chosenNode = chosen?.data.node;
+  /** The flow the chosen Run a flow or For each names, as the contracts know it. */
+  const child = useChildFlow(
+    root,
+    chosenNode &&
+      (chosenNode.type === "subflow" || chosenNode.type === "foreach") &&
+      chosenNode.flowFrom === undefined &&
+      typeof chosenNode.flow === "string" &&
+      chosenNode.flow !== ""
+      ? chosenNode.flow
+      : undefined,
+  );
+  const childFlows = useMemo(
+    () =>
+      contracts.data
+        ? new Map((contracts.data.flows ?? []).map((one) => [one.path, one]))
+        : undefined,
+    [contracts.data],
+  );
   const found = useMemo(() => {
-    const own = problemsAt(flowNodes, flowEdges, specs, memberGroups);
+    const own = problemsAt(flowNodes, flowEdges, specs, memberGroups, childFlows);
     // What a deploy refuses is told here too, in the same words, so the two lists agree.
     const refused = manifestProblems(flowNodes, flowEdges, own);
     // What the typed scope shows is wrong in an expression (a name a step does not give), then what a
     // deploy or a test run refused for that is not already listed above, by step and sentence.
     return mergeProblems([...own, ...refused, ...flowScope.problems], refusal);
-  }, [flowNodes, flowEdges, specs, memberGroups, flowScope.problems, refusal]);
+  }, [flowNodes, flowEdges, specs, memberGroups, childFlows, flowScope.problems, refusal]);
 
   const add = (
     entry: { base: string; make: () => FlowNode },
@@ -2446,7 +2484,19 @@ export function FlowEditor({
                               },
                             },
                           }
-                        : {})}
+                        : node.type === "subflow" &&
+                            node.flowFrom === undefined &&
+                            typeof node.flow === "string" &&
+                            node.flow
+                          ? {
+                              headings: {
+                                input: {
+                                  title: `What ${node.flow} takes`,
+                                  note: "From its manual start",
+                                },
+                              },
+                            }
+                          : {})}
                       bodies={{
                         runs: (
                           <>
@@ -2518,7 +2568,7 @@ export function FlowEditor({
                                 onStep={choose}
                               />
                             ) : null}
-                            {node.type === "script" || node.type === "foreach" ? (
+                            {node.type === "script" ? (
                               <ComboboxField
                                 field="script"
                                 label="Script"
@@ -2526,130 +2576,79 @@ export function FlowEditor({
                                 value={(node.script as string | undefined) || undefined}
                                 onChange={(script) => {
                                   // The inputs the new script does not take are dropped, and the panel says which.
-                                  if (node.type === "script") {
-                                    const left = changedScript(node, script ?? "", specs);
-                                    const gone = Object.keys(
-                                      (node.inputs as Record<string, string> | undefined) ?? {},
-                                    ).filter(
-                                      (name) =>
-                                        !(
-                                          left.inputs &&
-                                          name in (left.inputs as Record<string, string>)
-                                        ),
-                                    );
-                                    setDropped(
-                                      gone.length > 0
-                                        ? { step: chosen.id, names: gone }
-                                        : undefined,
-                                    );
-                                  }
-                                  // A For each runs a script or a flow: choosing one clears the other.
-                                  update(chosen.id, {
-                                    ...(node.type === "script"
-                                      ? changedScript(node, script ?? "", specs)
-                                      : { script }),
-                                    ...(node.type === "foreach" && script
-                                      ? { flow: undefined, flowFrom: undefined, allow: undefined }
-                                      : {}),
-                                  });
+                                  const left = changedScript(node, script ?? "", specs);
+                                  const gone = Object.keys(
+                                    (node.inputs as Record<string, string> | undefined) ?? {},
+                                  ).filter(
+                                    (name) =>
+                                      !(
+                                        left.inputs &&
+                                        name in (left.inputs as Record<string, string>)
+                                      ),
+                                  );
+                                  setDropped(
+                                    gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
+                                  );
+                                  update(chosen.id, left);
                                 }}
                               />
                             ) : null}
-                            {node.type === "subflow" || node.type === "foreach" ? (
-                              <>
-                                <SelectField
-                                  name="which"
-                                  label="Which flow"
-                                  value={node.flowFrom === undefined ? "named" : "chosen"}
-                                  options={[
-                                    { value: "named", label: "Always the same one" },
-                                    { value: "chosen", label: "Chosen by the data, from a list" },
-                                  ]}
-                                  onChange={(which) =>
-                                    update(
-                                      chosen.id,
-                                      which === "chosen"
-                                        ? {
-                                            flow: undefined,
-                                            flowFrom: "trigger.flow",
-                                            allow: node.flow ? [node.flow as string] : [],
-                                            ...(node.type === "foreach"
-                                              ? { script: undefined }
-                                              : {}),
-                                          }
-                                        : {
-                                            flow:
-                                              (node.allow as string[] | undefined)?.[0] ??
-                                              (node.type === "foreach" ? undefined : ""),
-                                            flowFrom: undefined,
-                                            allow: undefined,
-                                          },
-                                    )
-                                  }
-                                />
-                                {node.flowFrom !== undefined ? (
-                                  <>
-                                    {expression(
-                                      "Expression that gives the flow's path",
-                                      "flowFrom",
-                                      "It must give one of the flows below, or the step fails.",
-                                      { keepEmpty: true, required: true },
-                                    )}
-                                    <MultiSelectField
-                                      label="Flows it may start"
-                                      options={flowOptions}
-                                      value={(node.allow as string[] | undefined) ?? []}
-                                      hint="Nothing outside this list is ever started, whatever the data says."
-                                      onChange={(allow) => update(chosen.id, { allow })}
+                            {node.type === "foreach" ? (
+                              <ForeachRuns
+                                key={chosen.id}
+                                node={node}
+                                scripts={stepScripts}
+                                flows={flowOptions}
+                                child={child}
+                                link={link}
+                                scriptNote={
+                                  node.script ? (
+                                    <RunsNote
+                                      type="foreach"
+                                      sentence={false}
+                                      root={root}
+                                      link={link}
+                                      script={String(node.script)}
+                                      core={
+                                        String(node.script).startsWith("core/")
+                                          ? specs.get(String(node.script))
+                                          : undefined
+                                      }
+                                      back={
+                                        state === "new" || !pathNow.current
+                                          ? undefined
+                                          : { flow: pathNow.current, step: chosen.id }
+                                      }
                                     />
-                                  </>
-                                ) : (
-                                  <ComboboxField
-                                    field="flow"
-                                    label={node.type === "foreach" ? "Or a flow" : "Flow"}
-                                    options={flowOptions}
-                                    value={(node.flow as string | undefined) || undefined}
-                                    onChange={(flow) =>
-                                      update(chosen.id, {
-                                        flow: flow ?? (node.type === "foreach" ? undefined : ""),
-                                        ...(node.type === "foreach" && flow
-                                          ? { script: undefined }
-                                          : {}),
-                                      })
-                                    }
-                                  />
-                                )}
-                              </>
-                            ) : null}
-                            {node.type === "delay" && typeof node.until === "string"
-                              ? expression("Wait until", "until")
-                              : null}
-                            {node.type === "delay" && typeof node.until !== "string" ? (
-                              <DurationField
-                                name="seconds"
-                                label="How long to wait"
-                                value={(node.seconds as number | undefined) ?? 1}
-                                onChange={(seconds) => update(chosen.id, { seconds: seconds ?? 1 })}
+                                  ) : null
+                                }
+                                onChange={(change) => update(chosen.id, change)}
                               />
                             ) : null}
-                            {node.type === "fail"
-                              ? expression("Message", "message", "An expression that gives text.", {
-                                  required: true,
-                                })
-                              : null}
-                            {node.type === "respond" ? (
-                              <RespondSettings
+                            {node.type === "subflow" ? (
+                              <SubflowRuns
                                 node={node}
+                                options={flowOptions}
+                                child={child}
+                                link={link}
                                 onChange={(change) => update(chosen.id, change)}
-                                headers={(values, onChange) => (
-                                  <ValuesEditor
-                                    legend="Headers"
-                                    add="Add a header"
-                                    headers
-                                    values={values}
-                                    onChange={onChange}
-                                  />
-                                )}
+                              />
+                            ) : null}
+                            {node.type === "respond" ? (
+                              <AnswerRunsNote
+                                starts={nodes
+                                  .filter(
+                                    (one) =>
+                                      (one.data.node as { trigger?: { type?: string } }).trigger
+                                        ?.type === "webhook",
+                                  )
+                                  .map((one) => ({
+                                    id: one.id,
+                                    waits:
+                                      (one.data.node as { trigger?: { respond?: string } }).trigger
+                                        ?.respond === "flow",
+                                  }))}
+                                onChoose={choose}
                               />
                             ) : null}
                             {node.type === "branch" ? (
@@ -2666,12 +2665,6 @@ export function FlowEditor({
                                 }}
                               />
                             ) : null}
-                            {node.type === "set" ? (
-                              <ValuesEditor
-                                values={(node.values as Record<string, string>) ?? {}}
-                                onChange={(values) => update(chosen.id, { values })}
-                              />
-                            ) : null}
                           </>
                         ),
                         input: (
@@ -2682,37 +2675,62 @@ export function FlowEditor({
                                 onChange={(change) => update(chosen.id, change)}
                               />
                             ) : null}
-                            {node.type === "foreach"
-                              ? expression("Items", "items", "An expression that gives a list.", {
-                                  required: true,
-                                })
-                              : null}
                             {node.type === "foreach" ? (
-                              <CheckboxField
-                                name="continueOnError"
-                                label="Keep going when an item fails"
-                                hint="A failed item gives { error: { message } } in the list, and the step still succeeds."
-                                checked={node.continueOnError === true}
-                                onChange={(checked) =>
-                                  update(chosen.id, { continueOnError: checked ? true : undefined })
-                                }
+                              <ForeachInput
+                                key={chosen.id}
+                                node={node}
+                                spec={node.script ? specs.get(String(node.script)) : undefined}
+                                child={child}
+                                onChange={(change) => update(chosen.id, change)}
                               />
                             ) : null}
-                            {node.type === "foreach" ? (
-                              <NumberField
-                                name="concurrency"
-                                label="How many at once (optional)"
-                                value={node.concurrency as number | undefined}
-                                min={1}
-                                max={MAX_AT_ONCE}
-                                step={1}
-                                required={false}
-                                hint={`Items run this many at a time, from 1 to ${MAX_AT_ONCE}. Left empty, one at a time.`}
-                                {...(typeof node.concurrency === "number" &&
-                                (node.concurrency < 1 || node.concurrency > MAX_AT_ONCE)
-                                  ? { error: `Choose a number from 1 to ${MAX_AT_ONCE}.` }
-                                  : {})}
-                                onChange={(concurrency) => update(chosen.id, { concurrency })}
+                            {node.type === "subflow" ? (
+                              <ChildInput
+                                key={chosen.id}
+                                node={node}
+                                child={child}
+                                onChange={(input) => update(chosen.id, { input })}
+                              />
+                            ) : null}
+                            {node.type === "set" ? (
+                              <SetValues
+                                key={chosen.id}
+                                step={chosen.id}
+                                values={(node.values as Record<string, string>) ?? {}}
+                                onChange={(values) => update(chosen.id, { values })}
+                              />
+                            ) : null}
+                            {node.type === "delay" ? (
+                              <WaitInput
+                                key={chosen.id}
+                                node={node}
+                                onChange={(change) => {
+                                  update(chosen.id, change);
+                                  // A wait for a time cannot fail: its failure path goes, in the same step to undo.
+                                  if ("until" in change && change.until === undefined)
+                                    setEdges((before) =>
+                                      before.filter(
+                                        (edge) =>
+                                          !(
+                                            edge.source === chosen.id &&
+                                            edge.sourceHandle === "error"
+                                          ),
+                                      ),
+                                    );
+                                }}
+                              />
+                            ) : null}
+                            {node.type === "respond" ? (
+                              <AnswerInput
+                                key={chosen.id}
+                                node={node}
+                                onChange={(change) => update(chosen.id, change)}
+                              />
+                            ) : null}
+                            {node.type === "fail" ? (
+                              <FailInput
+                                message={(node.message as string | undefined) ?? ""}
+                                onChange={(message) => update(chosen.id, { message })}
                               />
                             ) : null}
                             {node.type === "script" && specs.has(String(node.script)) ? (
@@ -2723,9 +2741,7 @@ export function FlowEditor({
                                 dropped={dropped?.step === chosen.id ? dropped.names : undefined}
                                 onChange={(change) => update(chosen.id, change)}
                               />
-                            ) : node.type === "script" ||
-                              node.type === "subflow" ||
-                              node.type === "foreach" ? (
+                            ) : node.type === "script" ? (
                               expression(
                                 "Input",
                                 "input",
@@ -2742,25 +2758,85 @@ export function FlowEditor({
                               onChange={(change) => update(chosen.id, change)}
                             />
                           ) : null,
-                        uses: (
+                        uses:
+                          (node.type === "script" || node.type === "foreach") && node.script ? (
+                            <ReachesFields
+                              root={root}
+                              script={String(node.script)}
+                              takes={specs.get(String(node.script))?.takes ?? []}
+                              value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
+                              choices={{
+                                connections: pickChoices.connection,
+                                tables: pickChoices.table,
+                                events: pickChoices.event,
+                              }}
+                              onChange={(grants) => update(chosen.id, { with: grants })}
+                            />
+                          ) : null,
+                        arrives:
+                          node.type === "join" ? (
+                            <JoinArrivals
+                              ran={reading !== undefined}
+                              arrivals={edges
+                                .filter((edge) => edge.target === chosen.id)
+                                .map((edge) => {
+                                  const from = nodes.find((one) => one.id === edge.source);
+                                  const handle = edge.sourceHandle ?? "next";
+                                  return {
+                                    from: edge.source,
+                                    kind:
+                                      FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]
+                                        ?.label ?? "Step",
+                                    by:
+                                      handle === "next"
+                                        ? undefined
+                                        : handle === "error"
+                                          ? "when it fails"
+                                          : handle.replace(/^case:/, ""),
+                                    route: reading?.routes.get(edge.id),
+                                  };
+                                })}
+                            />
+                          ) : null,
+                        next: (
                           <>
-                            {(node.type === "script" || node.type === "foreach") && node.script ? (
-                              <ReachesFields
+                            {connections("next")}
+                            {node.type === "set" ? (
+                              <GivesNote root={root} node={node} lead="It gives" />
+                            ) : null}
+                            {node.type === "foreach" ? (
+                              <>
+                                <GivesNote
+                                  root={root}
+                                  node={node}
+                                  lead="It gives"
+                                  untyped="a list; what each item gives is not declared"
+                                />
+                                <ForeachGivesWords node={node} />
+                              </>
+                            ) : null}
+                            {node.type === "subflow" ? (
+                              <GivesNote
                                 root={root}
-                                script={String(node.script)}
-                                takes={specs.get(String(node.script))?.takes ?? []}
-                                value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
-                                choices={{
-                                  connections: pickChoices.connection,
-                                  tables: pickChoices.table,
-                                  events: pickChoices.event,
-                                }}
-                                onChange={(grants) => update(chosen.id, { with: grants })}
+                                node={node}
+                                lead={`It gives what ${node.flowFrom === undefined && node.flow ? String(node.flow) : "the flow"} ends with`}
+                                untyped={
+                                  node.flowFrom !== undefined
+                                    ? "not known: the flow is chosen by the data"
+                                    : "not declared, so it is not typed. A flow declares it with its output schema"
+                                }
                               />
+                            ) : null}
+                            {node.type === "respond" ? (
+                              <p className="m-0 text-meta text-ink-muted">
+                                It gives status and whether this was the first answer (answered).
+                              </p>
+                            ) : null}
+                            {node.type === "delay" || node.type === "join" ? (
+                              <p className="m-0 text-meta text-ink-muted">It gives nothing.</p>
                             ) : null}
                           </>
                         ),
-                        next: connections("next"),
                         where:
                           node.type === "approval" ? (
                             <>
@@ -2786,7 +2862,21 @@ export function FlowEditor({
                               <p className="m-0 text-meta text-ink-muted">{APPROVAL_FAILS_NOTE}</p>
                             </>
                           ) : (
-                            connections("fails")
+                            <>
+                              {connections("fails")}
+                              {node.type === "foreach" ? <ForeachFailsWords node={node} /> : null}
+                              {node.type === "subflow" ? (
+                                <p className="m-0 text-meta text-ink-muted">
+                                  The flow it runs failing fails this step.
+                                </p>
+                              ) : null}
+                              {node.type === "delay" ? (
+                                <p className="m-0 text-meta text-ink-muted">
+                                  When the expression does not give a date and time, or gives one
+                                  more than 30 days away.
+                                </p>
+                              ) : null}
+                            </>
                           ),
                       }}
                     />
@@ -3328,132 +3418,4 @@ export function freeName(base: string, items: { name: string }[]): string {
   let n = items.length + 1;
   while (items.some((one) => one.name === `${base}_${n}`)) n++;
   return `${base}_${n}`;
-}
-
-interface ValueRow {
-  name: string;
-  value: string;
-}
-
-/** Why a row's name cannot be used, or nothing when it can. */
-export function valueRowProblem(
-  rows: ValueRow[],
-  at: number,
-  headers: boolean,
-): string | undefined {
-  const name = rows[at]?.name ?? "";
-  if (!name.trim()) return "A name is needed.";
-  // Header names are the same name whatever their case.
-  const same = (a: string) => (headers ? a.toLowerCase() : a);
-  if (rows.some((row, other) => other < at && same(row.name) === same(name)))
-    return `The name "${name}" is used twice. Each needs its own.`;
-  if (headers) {
-    if (!/^[A-Za-z0-9-]+$/.test(name)) return "Letters, digits and hyphens only.";
-    if (RESPONSE_HEADERS_REFUSED.includes(name.toLowerCase()))
-      return `A flow may not set the header "${name}".`;
-  }
-  return undefined;
-}
-
-/** What is saved of the rows: those whose name can be used, the first of a name winning. */
-export function rowsToValues(rows: ValueRow[], headers: boolean): Record<string, string> {
-  return Object.fromEntries(
-    rows.filter((_, at) => !valueRowProblem(rows, at, headers)).map((row) => [row.name, row.value]),
-  );
-}
-
-const sameValues = (a: Record<string, string>, b: Record<string, string>) =>
-  JSON.stringify(Object.entries(a)) === JSON.stringify(Object.entries(b));
-
-export function ValuesEditor({
-  values,
-  onChange,
-  legend = "Values",
-  add = "Add a value",
-  headers = false,
-}: {
-  values: Record<string, string>;
-  onChange: (values: Record<string, string>) => void;
-  legend?: string;
-  add?: string;
-  /** Rows are response headers: their names are checked as header names, up to 20. */
-  headers?: boolean;
-}) {
-  const most = headers ? 20 : 50;
-  const fewest = headers ? 0 : 1;
-  // Held as a list while edited, so that a name typed on the way to another is not a value lost.
-  const [rows, setRows] = useState<ValueRow[]>(() =>
-    Object.entries(values).map(([name, value]) => ({ name, value })),
-  );
-  const keys = useKeys(rows.length);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of the values is news
-  useEffect(() => {
-    // Values changed from outside, by undo, are the rows shown.
-    if (!sameValues(values, rowsToValues(rows, headers)))
-      setRows(Object.entries(values).map(([name, value]) => ({ name, value })));
-  }, [values]);
-  const edit = (next: ValueRow[]) => {
-    setRows(next);
-    onChange(rowsToValues(next, headers));
-  };
-  const seed = headers ? "x-header" : "value";
-  const taken = (name: string) => rows.some((row) => row.name === name);
-  let fresh = headers ? seed : `${seed}_${rows.length + 1}`;
-  for (let n = 2; taken(fresh); n++)
-    fresh = headers ? `${seed}-${n}` : `${seed}_${rows.length + n}`;
-  return (
-    <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-      <legend className="p-0 text-body-sm font-medium">{legend}</legend>
-      {rows.map((row, index) => (
-        <div key={keys.keys[index]} className="flex flex-col gap-1">
-          <div className="grid grid-cols-[1fr_1.4fr] gap-2">
-            <TextField
-              name={`name-${index}`}
-              label="Name"
-              value={row.name}
-              error={valueRowProblem(rows, index, headers)}
-              onChange={(name) =>
-                edit(rows.map((one, at) => (at === index ? { ...one, name } : one)))
-              }
-            />
-            <CelField
-              name={`value-${index}`}
-              field={`${headers ? "headers" : "values"}/${row.name}`}
-              label="Expression"
-              value={row.value}
-              onChange={(value) =>
-                edit(rows.map((one, at) => (at === index ? { ...one, value } : one)))
-              }
-            />
-          </div>
-          {rows.length > fewest ? (
-            <div>
-              <Button
-                size="small"
-                variant="danger"
-                onClick={() => {
-                  keys.remove(index);
-                  edit(rows.filter((_, at) => at !== index));
-                }}
-              >
-                {headers ? "Remove header" : "Remove value"}
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ))}
-      <div>
-        <Button
-          size="small"
-          disabled={rows.length >= most}
-          onClick={() => edit([...rows, { name: fresh, value: headers ? "''" : "trigger" }])}
-        >
-          {add}
-        </Button>
-        {rows.length >= most ? (
-          <p className="m-0 mt-1 text-meta text-ink-muted">A step takes {most} at most.</p>
-        ) : null}
-      </div>
-    </fieldset>
-  );
 }
