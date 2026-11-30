@@ -140,7 +140,7 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "each" }],
       },
       "each",
-      /Defaults · one at a time, stops at a failed item/,
+      /One at a time · stops at the first failure/,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Options/ }));
     fireEvent.click(await screen.findByRole("radio", { name: "4" }));
@@ -787,7 +787,85 @@ describe("the inspector of a flow's steps", () => {
     expect(await screen.findByText(/a failed one is \{ error: \{ message \} \}/)).toBeTruthy();
     expect(screen.getByText(/Failed items are in the list, not failures of the step/)).toBeTruthy();
     expect(screen.getByRole("group", { name: "What it runs for each item" })).toBeTruthy();
-    expect(screen.getByText(/is one entry of Items/)).toBeTruthy();
+    // What item and index are is an ⓘ beside "Each item gets", not a paragraph.
+    expect(screen.getByRole("button", { name: "About item and index" })).toBeTruthy();
+  });
+
+  test("For each with nothing to run: the gap is red in the sentence, the Script box is marked, and the problems are words with no buttons (board 10)", async () => {
+    await openAt(
+      {
+        nodes: { start: manual, each: { type: "foreach", items: "" } },
+        edges: [
+          { from: "start", to: "each" },
+          { from: "each", to: "after" },
+        ],
+      },
+      "each",
+      /One at a time · stops at the first failure/,
+    );
+    const drawer = document.querySelector("[data-step-drawer=foreach]") as HTMLElement;
+    // Two problems: nothing to run, and no list.
+    expect(within(drawer).getByRole("button", { name: /^2 problems on this step/ })).toBeTruthy();
+    const gap = drawer.querySelector("[data-sentence] [data-gap]") as HTMLElement;
+    expect(gap.textContent).toBe("no script yet");
+    expect(gap.className).toContain("text-danger");
+    const runs = within(drawer).getByRole("group", { name: "What it runs for each item" });
+    expect(
+      (within(runs).getByRole("radio", { name: "A script" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    expect(within(runs).queryByRole("radio", { name: /Chosen by the data/ })).toBeNull();
+    expect(screen.getByPlaceholderText("Choose a script").getAttribute("aria-invalid")).toBe(
+      "true",
+    );
+    expect(
+      within(drawer).getByText("each needs a script or a flow to run for each item."),
+    ).toBeTruthy();
+    for (const box of drawer.querySelectorAll("[data-problem]"))
+      expect(box.querySelector("button")).toBeNull();
+    expect(
+      within(drawer).getByText("Choose a script to map each item onto what it takes."),
+    ).toBeTruthy();
+  });
+
+  test("For each: A flow keeps Items and clears the script, and one Undo brings the script back", async () => {
+    contractFlows = [
+      {
+        path: "orders/child",
+        description: "",
+        starts: ["manual"],
+        input: null,
+        output: null,
+        draft: false,
+        deployed: true,
+      },
+    ];
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          each: { type: "foreach", items: "trigger.lines", script: "core/gate" },
+        },
+        edges: [{ from: "start", to: "each" }],
+      },
+      "each",
+      /One at a time · stops at the first failure/,
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "A flow" }));
+    const saved = (await lastSaved()).nodes.each as Record<string, unknown>;
+    expect(saved.items).toBe("trigger.lines");
+    expect(saved.script).toBeUndefined();
+    expect(saved.flow).toBe("");
+    // A flow is one flow, or the one each item names: the same choice as a Run a flow step's.
+    expect(screen.getByRole("group", { name: "Which flow" })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Undo" }).at(-1) as HTMLElement);
+    await waitFor(() =>
+      expect((screen.getByRole("radio", { name: "A script" }) as HTMLInputElement).checked).toBe(
+        true,
+      ),
+    );
+    const back = (await lastSaved()).nodes.each as Record<string, unknown>;
+    expect(back).toMatchObject({ items: "trigger.lines", script: "core/gate" });
+    expect(back.flow).toBeUndefined();
   });
 
   test("Run a flow: one box per field of the child's manual start, and a child with none is flagged (#156)", async () => {
