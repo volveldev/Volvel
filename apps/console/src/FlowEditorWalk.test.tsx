@@ -863,12 +863,11 @@ describe("the flow editor, as a person uses it", () => {
       "start",
       "What it asks",
     );
-    const list = screen.getByLabelText("The list, one to a line") as HTMLTextAreaElement;
-    fireEvent.change(list, { target: { value: "One\nTwo\n" } });
-    // The new line is still there after the draft was changed.
-    expect(list.value).toBe("One\nTwo\n");
-    fireEvent.change(list, { target: { value: "One\nTwo\nVery good" } });
-    expect(list.value).toBe("One\nTwo\nVery good");
+    // A value is typed and entered: a value with spaces is one value, and it is kept.
+    const list = screen.getByLabelText("Values of field 1") as HTMLInputElement;
+    fireEvent.change(list, { target: { value: "Very good" } });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(list.value).toBe("");
     const saved = await lastSaved();
     const field = (saved.nodes.start as { trigger: { fields: { options: string[] }[] } }).trigger
       .fields[0];

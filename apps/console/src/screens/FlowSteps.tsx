@@ -1,20 +1,23 @@
 import { FORM_RESERVED_NAMES } from "@volvel/manifest";
 import {
-  Button,
   CheckboxField,
   ComboboxField,
-  MoveButtons,
   NumberField,
   type Option,
   SelectField,
   TextAreaField,
   TextField,
-  useFlip,
-  useKeys,
 } from "@volvel/ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { GraphNode } from "../flowCanvas.ts";
 import { CelField } from "./CelField.tsx";
+import {
+  FieldBuilder,
+  FORM_KINDS,
+  formFieldOf,
+  NEW_BUILDER_ROW,
+  rowOfForm,
+} from "./FieldBuilder.tsx";
 import { DurationField, TagsField } from "./FlowStepFields.tsx";
 
 /**
@@ -564,14 +567,7 @@ export function WebhookSettings({
   );
 }
 
-export interface FormField {
-  name: string;
-  label: string;
-  type: string;
-  required?: boolean;
-  help?: string;
-  options?: string[];
-}
+export type FormField = import("@volvel/manifest").FormField;
 export interface FormTrigger {
   type: "form";
   title: string;
@@ -581,16 +577,6 @@ export interface FormTrigger {
   success?: string;
   access?: "anyone" | "signed_in";
 }
-
-const FIELD_TYPES: Option[] = [
-  { value: "text", label: "A line of text" },
-  { value: "textarea", label: "Several lines" },
-  { value: "email", label: "An email address" },
-  { value: "number", label: "A number" },
-  { value: "date", label: "A date" },
-  { value: "select", label: "One of a list" },
-  { value: "checkbox", label: "A checkbox" },
-];
 
 /** A name for a field made from its label: what the value is called in the flow. */
 export function fieldName(label: string, taken: readonly string[]): string {
@@ -605,44 +591,6 @@ export function fieldName(label: string, taken: readonly string[]): string {
     name = `${base}_${n}`;
   }
   return name;
-}
-
-const optionLines = (text: string) =>
-  [...new Set(text.split("\n").map((line) => line.trim()))].filter(Boolean);
-
-/**
- * A choice list, one to a line. What is typed stays as typed, so Enter and a space are
- * kept; the list the form takes is read from it on each key, and the text is tidied
- * when the field is left or when the list is changed from elsewhere (undo).
- */
-function OptionsField({
-  name,
-  options,
-  onChange,
-}: {
-  name: string;
-  options: string[];
-  onChange: (options: string[]) => void;
-}) {
-  const [text, setText] = useState(options.join("\n"));
-  useEffect(() => {
-    setText((now) =>
-      JSON.stringify(optionLines(now)) === JSON.stringify(options) ? now : options.join("\n"),
-    );
-  }, [options]);
-  return (
-    <TextAreaField
-      name={name}
-      label="The list, one to a line"
-      rows={3}
-      value={text}
-      onChange={(next) => {
-        setText(next);
-        onChange(optionLines(next));
-      }}
-      onBlur={() => setText(optionLines(text).join("\n"))}
-    />
-  );
 }
 
 /** A new form trigger, with one field to begin from. */
@@ -667,27 +615,6 @@ export function FormDesigner({
     }
     onChange({ title: "", ...next } as unknown as FormTrigger);
   };
-  const field = (index: number, change: Partial<FormField>) =>
-    put({
-      fields: trigger.fields.map((one, at) => {
-        if (at !== index) return one;
-        const next = { ...one, ...change } as Record<string, unknown>;
-        if (next.type !== "select") delete next.options;
-        else if (!Array.isArray(next.options)) next.options = ["One", "Two"];
-        for (const key of ["help", "required"]) if (!next[key]) delete next[key];
-        return next as unknown as FormField;
-      }),
-    });
-  // A field has no name of its own while it is being named: this one stays with it as it moves.
-  const names = useKeys(trigger.fields.length);
-  const asked = useFlip<HTMLFieldSetElement>(names.keys.join(" "));
-  const move = (index: number, by: number) => {
-    const fields = [...trigger.fields];
-    const [taken] = fields.splice(index, 1);
-    fields.splice(index + by, 0, taken as FormField);
-    names.move(index, index + by);
-    put({ fields });
-  };
   return (
     <>
       <TextField
@@ -704,111 +631,36 @@ export function FormDesigner({
         required={false}
         onChange={(description) => put({ description })}
       />
-      <fieldset ref={asked} className="m-0 flex flex-col gap-3 border-0 p-0">
-        <legend className="p-0 text-body-sm font-medium">What it asks</legend>
-        {trigger.fields.map((one, index) => (
-          <div
-            key={names.keys[index]}
-            data-flip-key={names.keys[index]}
-            className="flex flex-col gap-2 rounded-control border border-line bg-canvas p-2"
-          >
-            <TextField
-              name={`field-label-${index}`}
-              label="Question"
-              value={one.label}
-              onChange={(label) => field(index, { label })}
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <SelectField
-                name={`field-type-${index}`}
-                label="Answered with"
-                value={one.type}
-                options={FIELD_TYPES}
-                onChange={(type) => field(index, { type })}
-              />
-              <TextField
-                name={`field-name-${index}`}
-                label="Called, in the flow"
-                value={one.name}
-                hint={`trigger.${one.name}`}
-                error={
-                  FORM_RESERVED_NAMES.includes(one.name)
-                    ? `"${one.name}" is kept for the form itself. Choose another name.`
-                    : undefined
-                }
-                onChange={(name) =>
-                  field(index, { name: name.toLowerCase().replace(/[^a-z0-9_]/g, "_") })
-                }
-              />
-            </div>
-            {one.type === "select" ? (
-              <OptionsField
-                name={`field-options-${index}`}
-                options={one.options ?? []}
-                onChange={(options) => field(index, { options })}
-              />
-            ) : null}
-            <TextField
-              name={`field-help-${index}`}
-              label="A word of help (optional)"
-              value={one.help ?? ""}
-              required={false}
-              onChange={(help) => field(index, { help })}
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <CheckboxField
-                name={`field-required-${index}`}
-                label="Must be answered"
-                checked={one.required === true}
-                onChange={(required) => field(index, { required })}
-              />
-              <span className="flex gap-1">
-                <MoveButtons
-                  label={one.label}
-                  at={index}
-                  count={trigger.fields.length}
-                  onMove={(by) => move(index, by)}
-                />
-                <Button
-                  size="small"
-                  variant="danger"
-                  disabled={trigger.fields.length === 1}
-                  aria-label={`Remove ${one.label}`}
-                  onClick={() => {
-                    names.remove(index);
-                    put({ fields: trigger.fields.filter((_, at) => at !== index) });
-                  }}
-                >
-                  Remove
-                </Button>
-              </span>
-            </div>
-          </div>
-        ))}
-        <div>
-          <Button
-            size="small"
-            disabled={trigger.fields.length >= 30}
-            onClick={() =>
-              put({
-                fields: [
-                  ...trigger.fields,
-                  {
-                    name: fieldName(
-                      "question",
-                      trigger.fields.map((one) => one.name),
-                    ),
-                    label: "Question",
-                    type: "text",
-                  },
-                ],
-              })
-            }
-          >
-            Add a question
-          </Button>
-        </div>
-      </fieldset>
+      <FieldBuilder
+        rows={trigger.fields.map(rowOfForm)}
+        kinds={FORM_KINDS}
+        limits={false}
+        max={30}
+        minRows={1}
+        heading="What it asks"
+        problems={
+          new Map(
+            trigger.fields.flatMap((one, at): [number, string][] => {
+              const taken = trigger.fields.some((other, i) => i !== at && other.name === one.name);
+              return FORM_RESERVED_NAMES.includes(one.name)
+                ? [[at, `"${one.name}" is kept for the form itself. Choose another name.`]]
+                : taken
+                  ? [[at, "Another field has this name."]]
+                  : [];
+            }),
+          )
+        }
+        cleanName={(name) => name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}
+        fresh={(rows) => ({
+          ...NEW_BUILDER_ROW,
+          name: fieldName(
+            "question",
+            rows.map((one) => one.name),
+          ),
+          label: "Question",
+        })}
+        onChange={(rows) => put({ fields: rows.map(formFieldOf) })}
+      />
       <TextField
         name="form-submit"
         label="What the button says (optional)"

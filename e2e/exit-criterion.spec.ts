@@ -262,7 +262,7 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByRole("button", { name: "Add step" }).click();
   const panel = ada.getByRole("complementary", { name: "The chosen step" });
   await ada.locator('.react-flow__node[data-id="start"]').click();
-  await panel.getByLabel("It starts").selectOption("webhook");
+  await panel.getByRole("radio", { name: "Webhook" }).check({ force: true });
   await panel.getByLabel("Each request is checked").selectOption("verify");
   await panel.getByLabel("Header it is sent in").fill("x-shop-signature");
   await panel.getByLabel("Secret it was signed with").click();

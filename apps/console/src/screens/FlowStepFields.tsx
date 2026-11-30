@@ -1,25 +1,23 @@
 import {
-  Button,
-  CheckboxField,
   ComboboxField,
   MultiSelectField,
   NumberField,
   type Option,
   SelectField,
   TextAreaField,
-  TextField,
 } from "@volvel/ui";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { CelField } from "./CelField.tsx";
 import {
-  FIELD_TYPES,
-  type FieldType,
-  fieldsOf,
-  problemsOf,
-  type SchemaRow,
-  schemaOf,
-} from "./inputSchema.ts";
+  type BuilderRow,
+  FieldBuilder,
+  NEW_BUILDER_ROW,
+  rowOfSchema,
+  SCHEMA_KINDS,
+  schemaRowOf,
+} from "./FieldBuilder.tsx";
+import { fieldsOf, problemsOf, schemaOf } from "./inputSchema.ts";
 
 /**
  * Settings that more than one editor draws: the flow editor's inspector, the
@@ -256,7 +254,10 @@ export function EventStartFields({
   readOnly,
   onEvent,
   onFilter,
+  between,
 }: {
+  /** Drawn between the event and the filter: what the chosen event carries. */
+  between?: ReactNode;
   events: Option[];
   event: string | undefined;
   filter: string | undefined;
@@ -274,6 +275,7 @@ export function EventStartFields({
         empty="This workspace has no events yet."
         onChange={(value) => onEvent(value ?? "")}
       />
+      {between}
       <CelField
         name="filter"
         field="trigger/filter"
@@ -453,14 +455,17 @@ function problemOf(text: string): string | undefined {
 }
 
 /**
- * The JSON Schema the input of a manual start must match. It draws the Start form,
- * and the tool an agent is given. What is typed stays as typed; it is saved once it is
- * JSON that is an object, and said not to be until then.
+ * The JSON Schema the input of a manual start must match, as a builder of fields (the same rows a
+ * form start has) with the schema as JSON behind "Edit as JSON Schema". It draws the Start form,
+ * and the tool an agent is given. What is typed in the JSON stays as typed; it is saved once it is
+ * JSON that is an object, and said not to be until then. What the builder does not edit (`$schema`,
+ * a pattern) is kept, so a change made in the builder loses nothing.
  */
 export function InputSchemaField({
   value,
   onChange,
   kept,
+  heading = "What it takes, field by field",
 }: {
   value: Record<string, unknown> | undefined;
   onChange: (schema: Record<string, unknown> | undefined) => void;
@@ -469,6 +474,7 @@ export function InputSchemaField({
    * (this field is drawn again when its step is chosen again). Nothing is kept for text that is saved.
    */
   kept?: { get: () => string | undefined; set: (text: string | undefined) => void };
+  heading?: string;
 }) {
   const [text, setText] = useState(kept?.get() ?? textOf(value));
   const [problem, setProblem] = useState<string | undefined>(() => {
@@ -476,9 +482,14 @@ export function InputSchemaField({
     return unsaved === undefined ? undefined : problemOf(unsaved);
   });
   const shown = fieldsOf(value);
-  const [rows, setRows] = useState<SchemaRow[]>(() => ("rows" in shown ? shown.rows : []));
-  // The schema's own title is kept as it is: the form does not edit it.
+  const [rows, setRows] = useState<BuilderRow[]>(() =>
+    "rows" in shown ? shown.rows.map(rowOfSchema) : [],
+  );
+  // What the schema holds that the form does not edit (its title, `$schema`) is kept as it is.
   const title = "rows" in shown ? shown.title : undefined;
+  const extras = "rows" in shown ? shown.extras : {};
+  const made = (next: BuilderRow[]) => schemaOf(next.map(schemaRowOf), title, extras);
+  const problems = problemsOf(rows.map(schemaRowOf));
   // A schema changed from elsewhere (undo) is the one shown. Not when drawn: then what was kept is.
   const drawn = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `kept` is the host's, and changes each draw
@@ -491,10 +502,11 @@ export function InputSchemaField({
     const next = fieldsOf(value);
     if ("rows" in next) {
       setRows((now) =>
-        problemsOf(now).size > 0 ||
-        JSON.stringify(schemaOf(now, next.title)) === JSON.stringify(value)
+        problemsOf(now.map(schemaRowOf)).size > 0 ||
+        JSON.stringify(schemaOf(now.map(schemaRowOf), next.title, next.extras)) ===
+          JSON.stringify(value)
           ? now
-          : next.rows,
+          : next.rows.map(rowOfSchema),
       );
     }
     setText((now) => {
@@ -521,215 +533,72 @@ export function InputSchemaField({
     onChange(next.trim() === "" ? undefined : (JSON.parse(next) as Record<string, unknown>));
   };
   /** The form wrote: the JSON box shows what it made, once the rows make a schema. */
-  const write = (next: SchemaRow[]) => {
+  const write = (next: BuilderRow[]) => {
     setRows(next);
-    if (problemsOf(next).size > 0) return;
-    const schema = schemaOf(next, title);
+    if (problemsOf(next.map(schemaRowOf)).size > 0) return;
+    const schema = made(next);
     setText(textOf(schema));
     setProblem(undefined);
     kept?.set(undefined);
     onChange(schema);
   };
+  const cannot = "why" in shown ? shown.why : undefined;
+  const [json, setJson] = useState(cannot !== undefined || problem !== undefined);
   return (
-    <div className="flex flex-col gap-3">
-      <SchemaFields
-        rows={rows}
-        why={"why" in shown ? shown.why : undefined}
-        unsaved={problem !== undefined}
-        onChange={write}
-      />
-      <JsonBox
-        text={text}
-        problem={problem}
-        onChange={read}
-        onBlur={() => {
-          if (problem === undefined && text.trim() !== "") setText(textOf(value));
-        }}
-      />
-    </div>
-  );
-}
-
-const NEW_ROW: SchemaRow = {
-  name: "",
-  type: "string",
-  required: false,
-  description: "",
-  title: "",
-  min: undefined,
-  max: undefined,
-};
-
-/**
- * The fields of the input, one group each: name, type, whether it is required, a short
- * description, and the limits its type has. A schema the form cannot show says so and why.
- */
-function SchemaFields({
-  rows,
-  why,
-  unsaved,
-  onChange,
-}: {
-  rows: SchemaRow[];
-  why: string | undefined;
-  unsaved: boolean;
-  onChange: (rows: SchemaRow[]) => void;
-}) {
-  // A removed field takes the focus with it: it goes to the field that took its place, else the
-  // one before it, else Add a field, and never to the page. A field added takes it: its name.
-  const group = useRef<HTMLFieldSetElement>(null);
-  const after = useRef<number | undefined>(undefined);
-  const [left, setLeft] = useState<ReadonlySet<number>>(new Set());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs after each removal
-  useEffect(() => {
-    const at = after.current;
-    if (at === undefined) return;
-    after.current = undefined;
-    const names = group.current?.querySelectorAll<HTMLElement>('input[name$="-name"]');
-    const target = names?.[Math.min(at, (names?.length ?? 0) - 1)];
-    (target ?? group.current?.querySelector<HTMLElement>("[data-add-field]"))?.focus();
-  }, [rows]);
-  if (why !== undefined) {
-    return (
-      <p className="m-0 text-body-sm text-ink-muted" role="note">
-        The form cannot show this schema. {why} Edit the JSON below.
-      </p>
-    );
-  }
-  const all = problemsOf(rows);
-  // A field just added has no name yet: that is said once its name has been left, not before.
-  const problems = new Map([...all].filter(([at]) => rows[at]?.name.trim() !== "" || left.has(at)));
-  const change = (at: number, patch: Partial<SchemaRow>) =>
-    onChange(rows.map((row, index) => (index === at ? { ...row, ...patch } : row)));
-  return (
-    <fieldset
-      ref={group}
-      className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
-      disabled={unsaved}
-    >
-      <legend className="mb-1 p-0 text-body-sm font-medium">What it takes, field by field</legend>
-      {unsaved ? (
-        <p className="m-0 text-meta text-ink-muted">
-          The JSON below is not valid yet. The fields show the schema that is saved, and come back
-          to use when the JSON is valid.
+    <div className="flex min-w-0 flex-col gap-3">
+      {cannot !== undefined ? (
+        <p className="m-0 text-body-sm text-ink-muted" role="note">
+          The form cannot show this schema. {cannot} Edit the JSON below.
         </p>
-      ) : rows.length === 0 ? (
-        <p className="m-0 text-meta text-ink-muted">
-          No fields: any object is accepted. Add a field to say what it must hold.
-        </p>
-      ) : null}
-      {problems.size > 0 ? (
-        <p className="m-0 text-meta text-ink-muted" role="note">
-          The JSON below keeps the last schema that was saved until each field has a name of its own
-          and limits that fit.
-        </p>
-      ) : null}
-      {rows.map((row, at) => {
-        const n = at + 1;
-        const text = row.type === "string";
-        return (
-          <fieldset
-            // biome-ignore lint/suspicious/noArrayIndexKey: a row is known by its place while its name is typed
-            key={at}
-            className="m-0 flex min-w-0 flex-col gap-2 rounded-control border border-line p-3"
-            onBlur={(event) => {
-              if ((event.target as unknown as HTMLInputElement).name === `input-field-${n}-name`)
-                setLeft((before) => new Set(before).add(at));
-            }}
-          >
-            <legend className="px-1 text-meta text-ink-muted">Field {n}</legend>
-            <TextField
-              name={`input-field-${n}-name`}
-              label={`Name of field ${n}`}
-              value={row.name}
-              required
-              {...(problems.get(at) ? { error: problems.get(at) as string } : {})}
-              onChange={(name) => change(at, { name })}
-            />
-            <SelectField
-              name={`input-field-${n}-type`}
-              label={`Type of field ${n}`}
-              value={row.type}
-              options={FIELD_TYPES}
-              onChange={(type) =>
-                change(at, {
-                  type: type as FieldType,
-                  ...(type === "boolean" || (type === "string") !== text
-                    ? { min: undefined, max: undefined }
-                    : {}),
-                })
-              }
-            />
-            <CheckboxField
-              name={`input-field-${n}-required`}
-              label={`Field ${n} is required`}
-              checked={row.required}
-              onChange={(required) => change(at, { required })}
-            />
-            <TextField
-              name={`input-field-${n}-title`}
-              label={`Label of field ${n}`}
-              value={row.title}
-              required={false}
-              hint="What the Start form calls it. Left empty, it shows the name."
-              onChange={(title) => change(at, { title })}
-            />
-            <TextField
-              name={`input-field-${n}-description`}
-              label={`About field ${n}`}
-              value={row.description}
-              required={false}
-              hint="A short description, shown beside the field on the Start form."
-              onChange={(description) => change(at, { description })}
-            />
-            {row.type === "boolean" ? null : (
-              <div className="grid grid-cols-2 gap-2">
-                <NumberField
-                  name={`input-field-${n}-min`}
-                  label={`${text ? "Shortest" : "Smallest"} of field ${n}`}
-                  value={row.min}
-                  required={false}
-                  onChange={(min) => change(at, { min })}
-                />
-                <NumberField
-                  name={`input-field-${n}-max`}
-                  label={`${text ? "Longest" : "Largest"} of field ${n}`}
-                  value={row.max}
-                  required={false}
-                  onChange={(max) => change(at, { max })}
-                />
-              </div>
-            )}
-            <div>
-              <Button
-                size="small"
-                variant="quiet"
-                onClick={() => {
-                  after.current = at;
-                  setLeft(new Set());
-                  onChange(rows.filter((_, index) => index !== at));
-                }}
-                aria-label={`Remove field ${n}`}
-              >
-                Remove field
-              </Button>
-            </div>
-          </fieldset>
-        );
-      })}
-      <div>
-        <Button
-          size="small"
-          data-add-field=""
-          onClick={() => {
-            after.current = rows.length;
-            onChange([...rows, { ...NEW_ROW }]);
-          }}
+      ) : (
+        <>
+          {problem !== undefined ? (
+            <p className="m-0 text-meta text-ink-muted">
+              The JSON below is not valid yet. The fields show the schema that is saved, and come
+              back to use when the JSON is valid.
+            </p>
+          ) : null}
+          {problems.size > 0 ? (
+            <p className="m-0 text-meta text-ink-muted" role="note">
+              The JSON below keeps the last schema that was saved until each field has a name of its
+              own and limits that fit.
+            </p>
+          ) : null}
+          <FieldBuilder
+            rows={rows}
+            kinds={SCHEMA_KINDS}
+            limits
+            problems={problems}
+            heading={heading}
+            disabled={problem !== undefined}
+            empty="No fields: any object is accepted. Add a field to say what it must hold."
+            fresh={() => ({ ...NEW_BUILDER_ROW, keep: { extras: {} } })}
+            onChange={write}
+          />
+        </>
+      )}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          className="cursor-pointer border-0 bg-transparent p-0 text-body-sm text-action underline"
+          aria-expanded={json || cannot !== undefined}
+          onClick={() => setJson((now) => !now)}
+          disabled={cannot !== undefined}
         >
-          Add a field
-        </Button>
+          Edit as JSON Schema
+        </button>
       </div>
-    </fieldset>
+      <div hidden={!(json || cannot !== undefined)}>
+        <JsonBox
+          text={text}
+          problem={problem}
+          onChange={read}
+          onBlur={() => {
+            if (problem === undefined && text.trim() !== "") setText(textOf(value));
+          }}
+        />
+      </div>
+    </div>
   );
 }
 
