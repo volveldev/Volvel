@@ -300,10 +300,11 @@ export function CelField({
     setOpened(true);
   };
   const chipOf = useCallback(
-    (path: string) => {
+    (path: string, lit?: boolean) => {
       const [one] = chipsOf(path);
       return one ? (
         <ChipView
+          lit={lit === true}
           chip={one}
           wrong={false}
           kind={stepKinds.get(one.kind === "path" ? one.root : "")}
@@ -519,11 +520,14 @@ function ChipView({
   wrong,
   warned = false,
   kind,
+  lit = false,
 }: {
   chip: Chip;
   wrong: boolean;
   warned?: boolean;
   kind: string | undefined;
+  /** Its kind's colour shows: the picker's active row, which has the focus by `aria-activedescendant`. */
+  lit?: boolean;
 }) {
   // One mark for every kind of chip: an error is red, a maybe is the attention colour, both wavy.
   const mark = wrong
@@ -537,7 +541,10 @@ function ChipView({
     // is under the pointer, focused or in the chosen step's drawer; quiet otherwise (#218).
     return (
       <span
-        {...kindScope(chipFamily(chip.root, () => kind))}
+        {...kindScope(
+          chipFamily(chip.root, () => kind),
+          lit,
+        )}
         className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${mark}`}
       >
         {Icon ? (

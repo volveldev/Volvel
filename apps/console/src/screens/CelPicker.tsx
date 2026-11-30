@@ -62,7 +62,8 @@ export function CelPicker({
   /** What the panel is placed under. */
   anchor: RefObject<HTMLElement | null>;
   /** The chip of a path, as the field draws it. */
-  chipOf: (path: string) => ReactNode;
+  /** The chip of a path, as the field draws it; `lit` shows its kind's colour. */
+  chipOf: (path: string, lit?: boolean) => ReactNode;
   /** A value was chosen: the text it writes. */
   onPick: (text: string) => void;
   /** "Write an expression instead". */
@@ -330,7 +331,9 @@ export function CelPicker({
                   onClick={() => choose(choice)}
                   className={base}
                 >
-                  <span className="flex min-w-0 text-code-sm">{chipOf(choice.entry.path)}</span>
+                  <span className="flex min-w-0 text-code-sm">
+                    {chipOf(choice.entry.path, selected)}
+                  </span>
                   <span className="shrink-0 truncate text-meta text-ink-muted">
                     {choice.entry.note}
                   </span>
