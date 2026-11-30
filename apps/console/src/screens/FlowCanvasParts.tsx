@@ -172,7 +172,7 @@ export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
                 role="img"
                 aria-label={`${mark} problem${mark === 1 ? "" : "s"}`}
               >
-                <TriangleAlert size={12} aria-hidden />
+                <TriangleAlert size={14} aria-hidden />
                 {mark}
               </span>
             ) : null}
@@ -301,7 +301,7 @@ export function FlowEdge({
             title={`Add a step between ${source} and ${target}`}
             onClick={() => actions.add(id)}
           >
-            <Plus size={12} aria-hidden />
+            <Plus size={14} aria-hidden />
           </button>
         ) : null}
       </EdgeLabelRenderer>
