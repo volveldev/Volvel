@@ -181,6 +181,29 @@ function bundle(
         ["b", "c"],
       ],
     ),
+    // A step's name is a short path: `a.n` reads `steps.a.output.n`, and both forms mix.
+    flow(
+      "shortpath",
+      {
+        start: manual,
+        a: run("double", "{'n': trigger.n}"),
+        b: run("double", "{'n': a.n}"),
+        c: set({
+          short: "b.n",
+          long: "steps.b.output.n",
+          mixed: "a.n + steps.b.output.n",
+          guarded: "has(a.n) ? a.n : 0.0",
+          optional: "trigger.?line.orValue('none')",
+          bare: "trigger.?line",
+          present: "trigger.?n.orValue(0.0)",
+        }),
+      },
+      [
+        ["start", "a"],
+        ["a", "b"],
+        ["b", "c"],
+      ],
+    ),
     flow(
       "branching",
       {
@@ -775,6 +798,55 @@ describe("a bundle with a broken flow is refused at upload, with the flow, node 
     ]);
   });
 
+  test("a step called by a name an expression keeps is refused, naming the step and a way out", async () => {
+    for (const name of ["list", "trigger", "now", "item", "in"]) {
+      expect(
+        await problems(flow("bad", { start: manual, [name]: set({ x: "1" }) }, [["start", name]])),
+      ).toEqual([
+        expect.stringMatching(
+          new RegExp(`^bad \\(flow\\): /body/nodes/${name} "${name}" is .*Choose another name`),
+        ),
+      ]);
+    }
+  });
+
+  test("each place reads only its own names, and a step's name is a name only in its own flow", async () => {
+    const one = (nodes: Record<string, object>, edges: Edge[]) =>
+      problems(flow("bad", nodes, edges));
+    const named = (name: string) =>
+      expect.stringMatching(new RegExp(`is not a valid expression: .*${name}`));
+    // A short path to a step the flow does not have is an unknown name, as any other.
+    expect(await one({ start: manual, a: set({ x: "zzz.y" }) }, [["start", "a"]])).toEqual([
+      named("zzz"),
+    ]);
+    // `item` is there in a foreach's input only.
+    expect(await one({ start: manual, a: set({ x: "item.sku" }) }, [["start", "a"]])).toEqual([
+      named("item"),
+    ]);
+    // An event start's filter reads `event` only, and a start's tags read `trigger` only.
+    expect(
+      await one(
+        {
+          start: {
+            type: "trigger",
+            trigger: { type: "event", event: "orders/placed", filter: "trigger.x == 'a'" },
+          },
+          a: set({ x: "1" }),
+        },
+        [["start", "a"]],
+      ),
+    ).toEqual([named("trigger")]);
+    expect(
+      await one(
+        {
+          start: { type: "trigger", trigger: { type: "webhook", tags: ["steps.a.output.b"] } },
+          a: set({ x: "1" }),
+        },
+        [["start", "a"]],
+      ),
+    ).toEqual([named("steps")]);
+  });
+
   test("expressions that do not parse, and references to things that are not there", async () => {
     expect(
       (
@@ -878,6 +950,22 @@ describe("running a flow", () => {
     expect((await alice.get(`${ws()}/flow-runs?flow=linear`)).body.items[0].id).toBe(id);
     const audit = await alice.get(`/tenants/${tenant}/audit?action=flow_run.started`);
     expect(audit.body.items[0]).toMatchObject({ targetId: id, details: { flow: "linear" } });
+  });
+
+  test("a step's name is a short path: the short and the long form give the same, and mix", async () => {
+    const done = await finished(await start("shortpath", { n: 3 }));
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "b").input).toEqual({ n: 6 });
+    expect(step(done, "c").output).toEqual({
+      short: 12,
+      long: 12,
+      mixed: 18,
+      guarded: 6,
+      // An absent field with a default; an optional on its own is null, not {}.
+      optional: "none",
+      bare: null,
+      present: 3,
+    });
   });
 
   test("every kind of step keeps what it was given, worked out before it acted", async () => {

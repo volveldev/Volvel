@@ -288,6 +288,55 @@ describe("a repository with mistakes", () => {
     ]);
   });
 
+  describe("a step's name is a short path (decision 0009, 3)", () => {
+    const flowHead = 'import { defineFlow, step, trigger } from "@volvel/sdk";\n';
+    const build = (nodes: string, edges: string) =>
+      problems(`${flowHead}export const f = defineFlow({
+      path: "flows/short",
+      nodes: { start: trigger.manual(), ${nodes} },
+      edges: [${edges}],
+    });`);
+
+    test("quote.amount and steps.quote.output.amount both build, and `.?` too", async () => {
+      expect(
+        await build(
+          `quote: step.set({ amount: "1.0" }), b: step.set({ y: "quote.amount + steps.quote.output.amount", z: "trigger.?line.orValue('none')", w: "has(quote.amount)" })`,
+          '["start", "quote"], ["quote", "b"]',
+        ),
+      ).toEqual([]);
+    });
+
+    test("a short path to a step the flow does not have is an unknown name", async () => {
+      expect(await build(`b: step.set({ y: "nothing.amount" })`, '["start", "b"]')).toEqual([
+        expect.stringMatching(/\/body\/nodes\/b\/values\/y is not a valid expression: .*nothing/),
+      ]);
+    });
+
+    test("a step called by a word an expression keeps is refused at its path", async () => {
+      expect(await build(`list: step.set({ y: "1" })`, '["start", "list"]')).toEqual([
+        'flows/short (flow): /body/nodes/list "list" is a word CEL keeps, so a step cannot be called that. Choose another name, such as "list_step".',
+      ]);
+    });
+
+    test("each place reads its own names: an event filter, a start's tags, item outside a foreach", async () => {
+      expect(
+        await problems(`${flowHead}export const f = defineFlow({
+      path: "flows/places",
+      nodes: {
+        start: trigger.event("orders/placed", { filter: "trigger.x == 'a'" }),
+        a: step.set({ x: "item.sku" }),
+      },
+      edges: [["start", "a"]],
+    });`),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/trigger\/filter is not a valid expression: .*trigger/),
+          expect.stringMatching(/nodes\/a\/values\/x is not a valid expression: .*item/),
+        ]),
+      );
+    });
+  });
+
   test("catches a path used twice, an empty repository and code that does not compile", async () => {
     expect(
       await problems(`${head}${script()}export const c = defineConnection({ path: "jobs/a" });`),

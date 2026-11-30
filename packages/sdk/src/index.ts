@@ -869,8 +869,11 @@ const grantsOf = (grants: StepGrants | undefined) =>
 
 /**
  * The steps of a flow. Where a step takes an expression, it is CEL, and can
- * read `trigger`, `steps.<node>.output`, `now` (the current time, as a
- * timestamp), and inside a foreach, `item` and `index`. A timestamp reads as
+ * read `trigger`, a step's output by the step's name (`quote.amount`, and
+ * `steps.quote.output.amount` still works), `now` (the current time, as a
+ * timestamp), and inside a foreach, `item` and `index`. A step cannot be
+ * named `trigger`, `now`, `item`, `index`, `event`, `steps` or a word CEL
+ * keeps (`list`, `in`, `type` and the like). A timestamp reads as
  * ISO 8601 text: `string(now - duration('336h')).substring(0, 10)` is the
  * date two weeks ago.
  */

@@ -135,12 +135,85 @@ export const FLOW_STARTS: Record<FlowTrigger["type"], FlowStartWords> = {
   },
 };
 
+/** The names an expression may not give a step: the roots, and what CEL itself keeps. */
+export const RESERVED_STEP_NAMES: readonly string[] = [
+  // The roots of a flow's scope; `event` is held for the future.
+  "trigger",
+  "now",
+  "item",
+  "index",
+  "event",
+  "steps",
+  // Words CEL refuses as a variable.
+  "in",
+  "null",
+  "true",
+  "false",
+  "as",
+  "if",
+  "else",
+  "for",
+  "let",
+  "var",
+  "const",
+  "function",
+  "while",
+  "loop",
+  "package",
+  "import",
+  "namespace",
+  "return",
+  "void",
+  "continue",
+  "break",
+  // CEL's built-in type and namespace names.
+  "bool",
+  "int",
+  "uint",
+  "double",
+  "string",
+  "bytes",
+  "list",
+  "map",
+  "type",
+  "optional",
+  "cel",
+  "google",
+  "dyn",
+];
+
+/** What each root is for, in the words a refusal of a step name uses. */
+const ROOT_USES: Record<string, string> = {
+  trigger: "what started the flow",
+  now: "the time",
+  item: "the item of a For each",
+  index: "the place of that item",
+  event: "the event of an event start",
+  steps: "what the steps gave",
+};
+
+/**
+ * Why a step may not be called `name`, in words for its author, or nothing when it may. Step names
+ * are also roots of an expression (`quote.amount`), so the roots that already exist and the words
+ * CEL keeps cannot be one.
+ */
+export function reservedStepNameReason(name: string): string | undefined {
+  if (!RESERVED_STEP_NAMES.includes(name)) return undefined;
+  const way = `Choose another name, such as "${name}_step".`;
+  const use = ROOT_USES[name];
+  return use
+    ? `"${name}" is a name an expression already reads, for ${use}, so a step cannot be called that. ${way}`
+    : `"${name}" is a word CEL keeps, so a step cannot be called that. ${way}`;
+}
+
 /** A name an expression of a flow may read. */
 export interface ExpressionName {
   name: string;
   description: string;
   /** Where it is there. */
   where: string;
+  /** Not one name but a kind of name, such as the name of any step. It is not registered as a root. */
+  family?: true;
 }
 
 export const EXPRESSION_NAMES: readonly ExpressionName[] = [
@@ -174,6 +247,13 @@ export const EXPRESSION_NAMES: readonly ExpressionName[] = [
     name: "event",
     description: "The event an event start was given, with its `name` and its `payload`.",
     where: "The `filter` of an event start.",
+  },
+  {
+    name: "<step name>",
+    description:
+      "The output of a step that has succeeded, under the step's own name: `quote.amount` is `steps.quote.output.amount`. Both forms work. A step cannot be called `trigger`, `now`, `item`, `index`, `event`, `steps` or a word CEL keeps.",
+    where: "Every expression, for the steps that ran before it.",
+    family: true,
   },
 ];
 

@@ -1,4 +1,4 @@
-import { EXPRESSION_NAMES } from "./flow-words.js";
+import { EXPRESSION_NAMES, reservedStepNameReason } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 
@@ -220,7 +220,9 @@ export function addressedStarts(body: {
  * time, the item and its place in a For each, and the event an event start was given.
  * Each has its words in `EXPRESSION_NAMES`.
  */
-export const EXPRESSION_ROOTS: readonly string[] = EXPRESSION_NAMES.map((one) => one.name);
+export const EXPRESSION_ROOTS: readonly string[] = EXPRESSION_NAMES.filter(
+  (one) => !one.family,
+).map((one) => one.name);
 
 /** Every expression in a flow, with the place it was written. */
 export function flowExpressions(body: FlowBody): { path: string; expression: string }[] {
@@ -403,6 +405,9 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
   for (const [id, node] of Object.entries(body.nodes)) {
     const at = `/body/nodes/${id}`;
     const incoming = body.edges.filter((edge) => edge.to === id);
+    // A step's name is a root of every expression after it, so it cannot be one that exists.
+    const reserved = reservedStepNameReason(id);
+    if (reserved) issues.push({ path: at, message: reserved });
     if (node.type === "join" && incoming.length < 2) {
       issues.push({
         path: at,
