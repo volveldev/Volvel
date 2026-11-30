@@ -689,6 +689,39 @@ const allowedFlows = {
     "The flows `flowFrom` may choose. Each is checked like a flow named outright: it must exist, be startable, and not lead back here.",
 };
 
+/** A script or For each step's own retries and time limit, with a script's bounds. */
+const stepOptions = {
+  retries: {
+    type: "object",
+    description:
+      "How often a failed run is tried again, for this step. Left out, the script's own. What it leaves out of `delaySeconds` and `backoff` is the script's too.",
+    properties: {
+      limit: {
+        type: "integer",
+        minimum: 0,
+        maximum: 10,
+        description: "How many more times a failed run is tried. 0 tries it once.",
+      },
+      delaySeconds: {
+        type: "integer",
+        minimum: 0,
+        maximum: 3600,
+        description: "How long to wait before a try, in seconds.",
+      },
+      backoff: { type: "boolean", description: "Whether the wait doubles with each try." },
+    },
+    required: ["limit"],
+    additionalProperties: false,
+  },
+  timeoutSeconds: {
+    type: "integer",
+    minimum: 1,
+    maximum: 3600,
+    description:
+      "How long a run may take, in seconds, before it is stopped and fails, for this step. Left out, the script's own.",
+  },
+};
+
 export const flowKind: KindDefinition = {
   kind: "flow",
   schemaVersion: 1,
@@ -806,6 +839,7 @@ export const flowKind: KindDefinition = {
                   description:
                     "What the script may reach in this step, beyond what it declares itself: a connection, a table or an event, as the script says it takes.",
                 },
+                ...stepOptions,
               },
               ["script"],
             ),
@@ -900,6 +934,16 @@ export const flowKind: KindDefinition = {
                     "Whether a failed item lets the others carry on. A failed item is then `{ error: { message } }` in the output, and the step succeeds.",
                 },
                 with: grants,
+                retries: {
+                  ...stepOptions.retries,
+                  description:
+                    "For a foreach that runs a script: how often each item's failed run is tried again. Left out, the script's own.",
+                },
+                timeoutSeconds: {
+                  ...stepOptions.timeoutSeconds,
+                  description:
+                    "For a foreach that runs a script: how long each item's run may take, in seconds. Left out, the script's own.",
+                },
               },
               ["items"],
             ),

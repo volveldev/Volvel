@@ -657,6 +657,17 @@ export type FlowBody = {
         /** Events the script may reach in this step, beyond what it declares itself. */
         events?: string[];
       };
+      /** How often a failed run is tried again, for this step. Left out, the script's own. What it leaves out of `delaySeconds` and `backoff` is the script's too. */
+      retries?: {
+        /** How many more times a failed run is tried. 0 tries it once. */
+        limit: number;
+        /** How long to wait before a try, in seconds. */
+        delaySeconds?: number;
+        /** Whether the wait doubles with each try. */
+        backoff?: boolean;
+      };
+      /** How long a run may take, in seconds, before it is stopped and fails, for this step. Left out, the script's own. */
+      timeoutSeconds?: number;
     } | {
       /** Always `set`. */
       type: "set";
@@ -712,6 +723,17 @@ export type FlowBody = {
         /** Events the script may reach in this step, beyond what it declares itself. */
         events?: string[];
       };
+      /** For a foreach that runs a script: how often each item's failed run is tried again. Left out, the script's own. */
+      retries?: {
+        /** How many more times a failed run is tried. 0 tries it once. */
+        limit: number;
+        /** How long to wait before a try, in seconds. */
+        delaySeconds?: number;
+        /** Whether the wait doubles with each try. */
+        backoff?: boolean;
+      };
+      /** For a foreach that runs a script: how long each item's run may take, in seconds. Left out, the script's own. */
+      timeoutSeconds?: number;
     } | {
       /** Always `join`. */
       type: "join";

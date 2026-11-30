@@ -515,6 +515,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "resource_id",
             "bundle_id",
             "script_path",
+            "trigger_detail",
           ])
           .where("id", "=", params.id)
           .where("workspace_id", "=", params.w)
@@ -551,8 +552,11 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const ran = ranOn
           ? await runnable(kernel, ranOn, run.script_path).catch(() => undefined)
           : undefined;
+        // A step's run was held to the limit it was queued with, which its step may have set.
+        const queued = (run.trigger_detail as { limits?: { timeoutSeconds?: number } } | null)
+          ?.limits?.timeoutSeconds;
         const body = {
-          timeoutSeconds: ran?.timeoutSeconds,
+          timeoutSeconds: queued ?? ran?.timeoutSeconds,
           uses: { connections: ran?.uses.connections ?? [] },
         };
         const connections = body.uses.connections;

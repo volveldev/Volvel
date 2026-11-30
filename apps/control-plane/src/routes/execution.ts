@@ -283,6 +283,19 @@ const RunTrigger = Type.Unsafe<{
       },
       required: ["resourceId", "node", "mode"],
     },
+    limits: {
+      type: "object",
+      description:
+        "Set on a flow step's run: the retries and time limit it was queued with, and whether the step set each (`step`) or it is the script's own (`script`).",
+      properties: {
+        retries: { type: "integer" },
+        delaySeconds: { type: "integer" },
+        backoff: { type: "boolean" },
+        timeoutSeconds: { type: "integer" },
+        retriesFrom: { enum: ["step", "script"] },
+        timeoutFrom: { enum: ["step", "script"] },
+      },
+    },
   },
   required: ["type"],
 });

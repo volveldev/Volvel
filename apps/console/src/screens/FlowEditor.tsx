@@ -128,6 +128,7 @@ import {
   ForeachInput,
   ForeachRuns,
   MAX_AT_ONCE,
+  runsWhat,
 } from "./FlowStepForeach.tsx";
 import { JoinArrivals } from "./FlowStepJoin.tsx";
 import {
@@ -162,9 +163,11 @@ import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
+import { StepOptionsRow, scriptLimitsOf } from "./flow/StepOptions.tsx";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { StepRun } from "./flow/StepRun.tsx";
 import { type FlowSample, sameValue, sampleOf, useFlowSamples } from "./flow/samples.ts";
+import type { StepOptionsSettings } from "./flow/stepOptionsWords.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
 
@@ -961,6 +964,8 @@ export function FlowEditor({
       /** False for a script that is only a draft. */
       deployed?: boolean;
       inputSchema: PickableNode["input"];
+      timeoutSeconds?: number;
+      retries?: number;
       node: { label: string; icon?: string; category?: string; takes?: string[] } | null;
     }[];
   }>(`${root}/scripts`);
@@ -1039,6 +1044,8 @@ export function FlowEditor({
           description: one.description,
           takes: one.node?.takes ?? [],
           input: one.inputSchema,
+          ...(one.timeoutSeconds !== undefined ? { timeoutSeconds: one.timeoutSeconds } : {}),
+          ...(one.retries !== undefined ? { retries: one.retries } : {}),
         })),
     ],
     [core.data, scripts.data],
@@ -3106,6 +3113,19 @@ export function FlowEditor({
                       ),
                   }}
                 />
+                {node.type === "script" || node.type === "foreach" ? (
+                  <StepOptionsRow
+                    key={chosen.id}
+                    kind={node.type}
+                    name={chosen.id}
+                    node={node as StepOptionsSettings}
+                    script={scriptLimitsOf(
+                      node.script ? specs.get(String(node.script)) : undefined,
+                    )}
+                    runsScript={node.type === "script" || runsWhat(node) === "script"}
+                    onChange={(change) => update(chosen.id, change)}
+                  />
+                ) : null}
                 <div className="mt-auto">
                   <Button variant="danger" onClick={() => remove(chosen.id)}>
                     Remove this step

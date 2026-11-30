@@ -859,6 +859,16 @@ export const trigger = {
   }),
 };
 
+/**
+ * How hard a script step tries, for this step: how many retries, with what wait between, and how
+ * long a run may take, up to 10 retries and 3600 seconds. What is left out is the script's own.
+ * A flow that sets them is built as bundle format 6.
+ */
+export interface StepOptions {
+  retries?: { limit: number; delaySeconds?: number; backoff?: boolean };
+  timeoutSeconds?: number;
+}
+
 /** What a step hands the script it runs, by path or by definition. */
 export interface StepGrants {
   connections?: Target[];
@@ -890,10 +900,16 @@ export const step = {
    * Runs a script. `input` is one expression giving the script's input, or
    * `inputs` gives an expression for each field. `with` hands the script
    * connections, tables or events for this step, when the script takes them.
+   * `retries` and `timeoutSeconds` set how hard this step tries, in place of the
+   * script's own (`StepOptions`).
    */
   script: (
     script: Target,
-    options: { input?: string; inputs?: Record<string, string>; with?: StepGrants } = {},
+    options: {
+      input?: string;
+      inputs?: Record<string, string>;
+      with?: StepGrants;
+    } & StepOptions = {},
   ): FlowNode =>
     compact({
       type: "script",
@@ -901,6 +917,8 @@ export const step = {
       input: options.input,
       inputs: options.inputs,
       with: grantsOf(options.with),
+      retries: options.retries,
+      timeoutSeconds: options.timeoutSeconds,
     }) as FlowNode,
   /** Computes named values. Its output is an object of the results. */
   set: (values: Record<string, string>): FlowNode => ({ type: "set", values }),
@@ -913,6 +931,8 @@ export const step = {
    * Runs a script or a flow once per item. Its output is the list of results, in
    * order. One failed item fails the step, unless `continueOnError` is set: then
    * a failed item is `{ error: { message } }` in the list and the others carry on.
+   * For a script, `retries` and `timeoutSeconds` apply to each item's run, in place
+   * of the script's own (`StepOptions`).
    */
   foreach: (
     items: string,
@@ -921,11 +941,12 @@ export const step = {
       concurrency?: number;
       continueOnError?: boolean;
       with?: StepGrants;
-    } & (
-      | { script: Target; flow?: undefined; flowFrom?: undefined; allow?: undefined }
-      | { flow: Target; script?: undefined; flowFrom?: undefined; allow?: undefined }
-      | { flowFrom: string; allow: Target[]; script?: undefined; flow?: undefined }
-    ),
+    } & StepOptions &
+      (
+        | { script: Target; flow?: undefined; flowFrom?: undefined; allow?: undefined }
+        | { flow: Target; script?: undefined; flowFrom?: undefined; allow?: undefined }
+        | { flowFrom: string; allow: Target[]; script?: undefined; flow?: undefined }
+      ),
   ): FlowNode =>
     compact({
       type: "foreach",
@@ -938,6 +959,8 @@ export const step = {
       concurrency: options.concurrency,
       continueOnError: options.continueOnError,
       with: grantsOf(options.with),
+      retries: options.retries,
+      timeoutSeconds: options.timeoutSeconds,
     }) as FlowNode,
   /** Waits for every path that leads into it. */
   join: (): FlowNode => ({ type: "join" }),

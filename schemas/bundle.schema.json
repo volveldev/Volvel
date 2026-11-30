@@ -30,9 +30,13 @@
         {
           "type": "number",
           "const": 5
+        },
+        {
+          "type": "number",
+          "const": 6
         }
       ],
-      "description": "2 adds `assets`. 3 lets a manifest be console-managed, and then speaks for every console-managed resource of the workspace. 4 lets a manifest carry `key`, `title`, `mcp` and `source`. 5 lets a flow's edge leave an approval by an outcome (`approved`, `refused`, `timed_out`); a flow in a format 1 to 4 bundle is read as written before outcomes, and upgraded. A bundle is written in the oldest format that can carry it."
+      "description": "2 adds `assets`. 3 lets a manifest be console-managed, and then speaks for every console-managed resource of the workspace. 4 lets a manifest carry `key`, `title`, `mcp` and `source`. 5 lets a flow's edge leave an approval by an outcome (`approved`, `refused`, `timed_out`); a flow in a format 1 to 4 bundle is read as written before outcomes, and upgraded. 6 lets a flow's script and For each steps set their own `retries` and `timeoutSeconds`. A bundle is written in the oldest format that can carry it."
     },
     "sdkVersion": {
       "type": "string",

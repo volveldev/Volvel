@@ -60,6 +60,10 @@ export interface PickableNode {
   description: string;
   takes: string[];
   input: { properties?: Record<string, InputProperty>; required?: string[] };
+  /** The script's own time limit, in seconds, where it is known. */
+  timeoutSeconds?: number;
+  /** How many more times the script's failed run is tried, where it is known. */
+  retries?: number;
 }
 
 /** Text as an expression that gives it. */

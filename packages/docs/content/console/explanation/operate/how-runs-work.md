@@ -35,6 +35,8 @@ A script may say how many more times a failed run is tried: from 0 to 10, with a
 
 A script also has a time limit, from 1 to 3,600 seconds, and a memory limit, from 64 to 4,096 MB (512 unless it says). A run that exceeds either fails, and the run page gives a [diagnosis](../../reference/operate/diagnosis). A script that returns more than 10 MB of output fails with "The output is larger than 10 MB" and its size, and is not tried again.
 
+A step of a flow can set its own retries and time limit, in its **Options**, within the same bounds. They hold for that step in that flow, in place of the script's, and for each item's run of a **For each**. That matters most for the core nodes, such as **HTTP request**: nobody can edit them, they never retry, and their time limit is fixed, so a flow that calls a service that sometimes fails says on the step how hard to try. A step's run records what it was held to and whether the step or the script said so, and its page shows it, as in "3 retries, 120 s (set on the step)". Retries mean a step may do its work twice, such as send an email twice: give them to a step whose work is safe to repeat.
+
 A flow decides what a failed step means. A step that has an error path hands the failure to it, and the flow carries on. A step that has none fails the flow run.
 
 ## Canceling

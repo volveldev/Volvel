@@ -130,7 +130,7 @@ const change = (label: string, value: string) =>
   fireEvent.change(open(label), { target: { value } });
 
 describe("the inspector of a flow's steps", () => {
-  test("a For each says how many items run at once (FLW-MP1)", async () => {
+  test("a For each says how many items run at once, in its Options (FLW-MP1, #222)", async () => {
     await openAt(
       {
         nodes: {
@@ -140,10 +140,15 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "each" }],
       },
       "each",
-      "Keep going when an item fails",
+      /Defaults · one at a time, stops at a failed item/,
     );
-    change("How many at once (optional)", "5");
-    expect((await lastSaved()).nodes.each).toMatchObject({ concurrency: 5 });
+    fireEvent.click(screen.getByRole("button", { name: /^Options/ }));
+    fireEvent.click(await screen.findByRole("radio", { name: "4" }));
+    fireEvent.click(screen.getByRole("radio", { name: /Skip it and keep going/ }));
+    expect((await lastSaved()).nodes.each).toMatchObject({ concurrency: 4, continueOnError: true });
+    expect(screen.getByRole("button", { name: /^Options/ }).textContent).toContain(
+      "4 at once · keeps going past a failed item",
+    );
   });
 
   test("a step shows what it hands its script, and one can be taken away (FLW-MP3)", async () => {
@@ -756,7 +761,7 @@ describe("the inspector of a flow's steps", () => {
         ],
       },
       "each",
-      "Keep going when an item fails",
+      /keeps going past a failed item/i,
     );
     await waitFor(() =>
       expect(screen.getByLabelText(/^Items/).getAttribute("aria-invalid")).toBe("true"),

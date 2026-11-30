@@ -84,6 +84,7 @@ export const finished = { execute: async (input) => ({ got: input }) };
 export const publisher = { execute: async (input, ctx) => { await ctx.events.publish(input.event, input.payload); return { published: true }; } };
 export const leaky = { execute: async (input) => ({ echo: input.say }) };
 export const big = { execute: async () => ({ blob: "x".repeat(300 * 1024) }) };
+export const flaky = { execute: async (input, ctx) => { if (ctx.run.attempt < 3) throw new Error("Not yet, try " + ctx.run.attempt); return { tries: ctx.run.attempt }; } };
 `;
 
 function bundle(
@@ -111,6 +112,8 @@ function bundle(
       uses: { connections: [], secrets: [], variables: [], events: ["orders/placed"] },
     }),
     script("big", "big"),
+    // Fails twice, then succeeds: only a step that gives it retries sees it through.
+    script("flaky", "flaky", { timeoutSeconds: 60 }),
     script("leaky", "leaky", {
       uses: { connections: [], secrets: ["LEAK"], variables: [] },
     }),
@@ -644,6 +647,34 @@ function bundle(
         ["child", "use"],
         ["use", "note"],
       ],
+    ),
+    // The step's own retries and time limit, in place of the script's (none, 60 s).
+    flow(
+      "persistent",
+      {
+        start: manual,
+        call: { ...run("flaky"), retries: { limit: 3 }, timeoutSeconds: 120 },
+      },
+      [["start", "call"]],
+    ),
+    flow("retry-not", { start: manual, plain: run("flaky") }, [["start", "plain"]]),
+    // Each item's run is held to the step's options; a failed item is kept going past.
+    flow(
+      "persistent-each",
+      {
+        start: manual,
+        each: {
+          type: "foreach",
+          items: "trigger.fails",
+          script: "risky",
+          input: "{'fail': item}",
+          concurrency: 4,
+          continueOnError: true,
+          retries: { limit: 1, delaySeconds: 0 },
+          timeoutSeconds: 45,
+        },
+      },
+      [["start", "each"]],
     ),
     flow("quoting", { start: manual, span: set({ span: "duration(trigger.apiKey)" }) }, [
       ["start", "span"],
@@ -1244,6 +1275,72 @@ describe("running a flow", () => {
       { ok: true },
       { error: { message: "The ERP said no" } },
     ]);
+  });
+
+  test("a step's own retries and time limit replace the script's, and the run says where they came from", async () => {
+    const done = await finished(await start("persistent"), 40);
+    const failed = await finished(await start("retry-not"), 40);
+    // The step with three retries succeeds on the third try; the script's own (none) fails at once.
+    expect(step(done, "call").status).toBe("succeeded");
+    expect(step(done, "call").output).toEqual({ tries: 3 });
+    expect(step(failed, "plain").status).toBe("failed");
+    const runs = await t.db
+      .selectFrom("run")
+      .select(["id", "step_node", "max_attempts", "attempt", "trigger_detail"])
+      .where("flow_run_id", "in", [done.id, failed.id])
+      .execute();
+    const of = (node: string) => runs.find((one) => one.step_node === node) as Any;
+    expect(of("call")).toMatchObject({ max_attempts: 4, attempt: 3 });
+    expect(of("call").trigger_detail.limits).toEqual({
+      retries: 3,
+      delaySeconds: 0,
+      backoff: false,
+      timeoutSeconds: 120,
+      retriesFrom: "step",
+      timeoutFrom: "step",
+    });
+    expect(of("plain")).toMatchObject({ max_attempts: 1, attempt: 1 });
+    expect(of("plain").trigger_detail.limits).toMatchObject({
+      retries: 0,
+      timeoutSeconds: 60,
+      retriesFrom: "script",
+      timeoutFrom: "script",
+    });
+    // The run page reads the limit the run was held to, and the run says where it came from.
+    const insight = await alice.get(`${ws()}/runs/${of("call").id}/insight`);
+    expect(insight.body.timeoutSeconds).toBe(120);
+    const shown = await alice.get(`${ws()}/runs/${of("call").id}`);
+    expect(shown.body.trigger.limits).toMatchObject({ retries: 3, retriesFrom: "step" });
+  });
+
+  test("a For each's options apply to each item's run, and a failed item is kept going past", async () => {
+    const done = await finished(
+      await start("persistent-each", { fails: [false, true, false] }),
+      40,
+    );
+    expect(done.status).toBe("succeeded");
+    expect(step(done, "each").output).toEqual([
+      { ok: true },
+      { error: { message: "The ERP said no" } },
+      { ok: true },
+    ]);
+    const runs = await t.db
+      .selectFrom("run")
+      .select(["step_item", "max_attempts", "attempt", "trigger_detail"])
+      .where("flow_run_id", "=", done.id)
+      .orderBy("step_item")
+      .execute();
+    expect(runs.map((one) => one.max_attempts)).toEqual([2, 2, 2]);
+    // The failing item was tried again once, as the step said, before it was let go.
+    expect(runs.map((one) => one.attempt)).toEqual([1, 2, 1]);
+    for (const one of runs) {
+      expect((one.trigger_detail as Any).limits).toMatchObject({
+        retries: 1,
+        timeoutSeconds: 45,
+        retriesFrom: "step",
+        timeoutFrom: "step",
+      });
+    }
   });
 
   test("a manual trigger that declares its input refuses one that does not match, by hand and as a sub-flow", async () => {

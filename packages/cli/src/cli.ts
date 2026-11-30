@@ -151,15 +151,24 @@ function problemLine(code: unknown, problem: { path?: string; message: string })
     : `  - ${problem.message}`;
 }
 
-export function refusal(reply: ApiReply, doing: string): CliError {
+export function refusal(reply: ApiReply, doing: string, format?: number): CliError {
   if (reply.status === 401) {
     return new CliError("The API key was not accepted. Create a new one and run login again.");
   }
-  const problems = ((reply.body?.errors ?? []) as { path?: string; message: string }[]).map(
-    (problem) => problemLine(reply.body?.code, problem),
-  );
+  const errors = (reply.body?.errors ?? []) as { path?: string; message: string }[];
+  // An instance older than the bundle's format refuses the format field alone, once per format it
+  // knows. That is said once, by its number, in place of the schema's words.
+  const unread = format !== undefined && errors.some((one) => one.path === "/body/formatVersion");
+  const problems = errors
+    .filter((one) => !unread || one.path !== "/body/formatVersion")
+    .map((problem) => problemLine(reply.body?.code, problem));
   const detail = reply.body?.detail ?? `The instance answered ${reply.status}.`;
   const lines = [`Could not ${doing}. ${detail}`, ...problems];
+  if (unread) {
+    lines.push(
+      `  - This instance does not read bundle format ${format}: it is older than this CLI. Upgrade the instance, or build with the CLI of its version.`,
+    );
+  }
   if (reply.body?.code === "console_changed") {
     lines.push(
       "To overwrite them on purpose, deploy again with --force. That is written to the audit log.",
@@ -540,7 +549,7 @@ async function deploy(args: string[], io: Io) {
       method: "POST",
       body: bundle,
     });
-    if (tried.status >= 300) throw refusal(tried, "check the bundle");
+    if (tried.status >= 300) throw refusal(tried, "check the bundle", bundle.formatVersion);
     const allowed: string[] = values["allow-delete"] ?? [];
     const answer = await request(
       settings.url,
@@ -577,7 +586,7 @@ async function deploy(args: string[], io: Io) {
     method: "POST",
     body: bundle,
   });
-  if (uploaded.status >= 300) throw refusal(uploaded, "upload the bundle");
+  if (uploaded.status >= 300) throw refusal(uploaded, "upload the bundle", bundle.formatVersion);
   const deployed = await request(settings.url, `${base}/deployments`, settings.token, {
     method: "POST",
     body: {
@@ -1156,7 +1165,8 @@ async function runRemote(args: string[], io: Io): Promise<number> {
     method: "POST",
     body: built.bundle,
   });
-  if (uploaded.status >= 300) throw refusal(uploaded, "upload this build");
+  if (uploaded.status >= 300)
+    throw refusal(uploaded, "upload this build", built.bundle.formatVersion);
   const started = await request(settings.url, `${base}/test-runs`, settings.token, {
     method: "POST",
     body: { [kind]: path, bundleId: uploaded.body.id, input },

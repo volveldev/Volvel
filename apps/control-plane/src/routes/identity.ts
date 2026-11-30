@@ -855,6 +855,13 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   takes: Type.Array(Type.String()),
                   input: AnyObject,
                   output: AnyObject,
+                  timeoutSeconds: Type.Integer({
+                    description: "How long a run may take, unless the step sets its own.",
+                  }),
+                  retries: Type.Integer({
+                    description:
+                      "How many more times a failed run is tried: none, unless the step sets its own.",
+                  }),
                 }),
               ),
             }),
@@ -862,16 +869,20 @@ export function identityRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async () => ({
-        items: CORE_NODES.map(({ path, label, icon, description, takes, input, output }) => ({
-          path,
-          label,
-          icon,
-          category: "Core",
-          description,
-          takes,
-          input,
-          output,
-        })),
+        items: CORE_NODES.map(
+          ({ path, label, icon, description, takes, input, output, timeoutSeconds }) => ({
+            path,
+            label,
+            icon,
+            category: "Core",
+            description,
+            takes,
+            input,
+            output,
+            timeoutSeconds,
+            retries: 0,
+          }),
+        ),
       }),
     );
 

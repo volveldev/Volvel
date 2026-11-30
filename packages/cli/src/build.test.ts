@@ -972,3 +972,70 @@ describe("an approval's outcomes in a repository", () => {
     expect(readFileSync(join(dir, "src", "flows.ts"), "utf8")).toBe(code);
   });
 });
+
+describe("a step's own retries and time limit in a repository", () => {
+  const source = `
+    import { defineScript, z } from "@volvel/sdk";
+    export const check = defineScript({
+      path: "orders/check",
+      input: z.object({}),
+      output: z.object({}),
+      run: async () => ({}),
+    });
+  `;
+  const flowYaml = (options: string[]) =>
+    [
+      "schemaVersion: 1",
+      "body:",
+      "  nodes:",
+      "    start:",
+      "      type: trigger",
+      "      trigger:",
+      "        type: manual",
+      "    check:",
+      "      type: script",
+      "      script: orders/check",
+      ...options,
+      "  edges:",
+      "    - from: start",
+      "      to: check",
+      "",
+    ].join("\n");
+  const withFlow = async (text: string) => {
+    const dir = await repository(source);
+    const file = join(dir, "platform/orders/try.flow.yaml");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text);
+    return dir;
+  };
+
+  test("a flow file that sets them builds as format 6, and carries them as written", async () => {
+    const bundle = await buildBundle({
+      directory: await withFlow(
+        flowYaml(["      retries:", "        limit: 3", "      timeoutSeconds: 120"]),
+      ),
+    });
+    expect(bundle.formatVersion).toBe(6);
+    const body = bundle.manifests.find((one) => one.path === "orders/try")?.body as {
+      nodes: Record<string, object>;
+    };
+    expect(body.nodes.check).toEqual({
+      type: "script",
+      script: "orders/check",
+      retries: { limit: 3 },
+      timeoutSeconds: 120,
+    });
+  });
+
+  test("past the bounds, the build refuses with the path", async () => {
+    const found = await buildBundle({
+      directory: await withFlow(
+        flowYaml(["      retries:", "        limit: 11", "      timeoutSeconds: 4000"]),
+      ),
+    }).catch((error) => error);
+    expect(found).toBeInstanceOf(BuildError);
+    const said = (found as BuildError).problems.join("\n");
+    expect(said).toContain("/body/nodes/check/retries/limit");
+    expect(said).toContain("/body/nodes/check/timeoutSeconds");
+  });
+});
