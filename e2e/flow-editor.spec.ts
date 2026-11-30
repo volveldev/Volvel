@@ -398,7 +398,7 @@ test("a name a step does not give is underlined, says why on hover, and nothing 
 
   // Typing the name of an earlier step and a dot lists what it returns, with each type.
   await field.click();
-  await page.locator("[data-cel-editor]").waitFor();
+  await page.locator("[data-cel-editor] .monaco-editor.focused").waitFor();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("quote.");
   const option = page.getByRole("option", { name: /^amount/ });
