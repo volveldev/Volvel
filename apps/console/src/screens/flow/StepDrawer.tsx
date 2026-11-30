@@ -5,7 +5,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState 
 import { chipsOf } from "../../kit/celChips.ts";
 import { StatePill } from "../../kit/status.tsx";
 import { InputHeading } from "./inputMode.tsx";
-import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope, LIT } from "./kindFamily.ts";
+import { chipFamily, KIND_ICONS, KIND_MOTION, kindFamily, kindScope, LIT } from "./kindFamily.ts";
 import type { SentencePart } from "./stepSentence.ts";
 
 /**
@@ -554,21 +554,28 @@ export function SentenceView({
           return (
             <span
               key={key}
+              {...kindScope(kindFamily(kindOf?.(part.step)))}
               className="inline-flex items-center gap-1 rounded-inner border border-line bg-surface px-1 py-px align-baseline font-mono text-code-sm text-ink"
             >
-              <Icon size={14} aria-hidden className="text-ink-muted" />
+              <Icon size={14} aria-hidden className={`text-kind ${KIND_MOTION}`} />
               {part.step}
             </span>
           );
         }
-        return <ExpressionChips key={key} expression={part.expr} />;
+        return <ExpressionChips key={key} expression={part.expr} kindOf={kindOf} />;
       })}
     </>
   );
 }
 
 /** An expression at rest, as its field draws it: a path is a chip, a literal is text. */
-function ExpressionChips({ expression }: { expression: string }) {
+function ExpressionChips({
+  expression,
+  kindOf,
+}: {
+  expression: string;
+  kindOf?: ((step: string) => string | undefined) | undefined;
+}) {
   const chips = chipsOf(expression);
   return (
     <>
@@ -578,9 +585,11 @@ function ExpressionChips({ expression }: { expression: string }) {
           return (
             <span
               key={key}
+              {...kindScope(chipFamily(chip.root, (step) => kindOf?.(step)))}
               className="inline-flex items-center rounded-inner bg-selected px-1 py-px align-baseline font-mono text-code-sm text-ink"
             >
-              {[chip.root, ...chip.parts].join(" · ")}
+              <span className={`text-kind ${KIND_MOTION}`}>{chip.root}</span>
+              {chip.parts.map((one) => ` · ${one}`).join("")}
             </span>
           );
         if (chip.kind === "key")
