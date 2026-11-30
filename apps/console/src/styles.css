@@ -107,15 +107,22 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
 }
 
 /*
- * In a step's drawer, the help under a setting is shown only when the setting is empty, wrong,
- * hovered or focused (board 8, rule 4). A problem and a refusal are never help: they always show.
+ * In a step's drawer, the help under a setting is shown only when the setting is empty, wrong or
+ * focused (board 8, rule 4). A problem and a refusal are never help: they always show. Help that
+ * goes away does so a moment after the focus leaves, so a click on the setting below lands where
+ * it was aimed before the drawer closes the gap. Hover does not show it: the rows would move
+ * under the pointer.
  */
 .vx-drawer [data-help] {
-  display: none;
+  max-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition:
+    max-height 0s 0.4s,
+    visibility 0s 0.4s;
 }
 .vx-drawer
   :is([data-field-root], [data-field], [data-input], [data-row]):is(
-    :hover,
     :focus-within,
     [data-invalid],
     [data-empty],
@@ -123,5 +130,7 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
   )
   [data-help],
 .vx-drawer [data-field-root]:not([data-filled]) [data-help] {
-  display: block;
+  max-height: 20em;
+  visibility: visible;
+  transition: none;
 }
