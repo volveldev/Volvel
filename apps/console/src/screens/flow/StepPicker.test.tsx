@@ -142,10 +142,13 @@ test("built-in steps that could not be listed say so in their group, with Try ag
   const retry = vi.fn();
   setup({ builtIn: [], builtInState: "failed", onRetryBuiltIn: retry });
   const group = screen.getByRole("group", { name: "Built in" });
-  expect(within(group).getByRole("alert").textContent).toContain(
-    "The built-in steps could not be listed",
+  // Shown in its group, and said outside the listbox, which holds options only.
+  expect(group.textContent).toContain("The built-in steps could not be listed");
+  expect(screen.getByRole("alert").textContent).toContain("The built-in steps could not be listed");
+  expect(screen.getByRole("alert").closest("[role=listbox]")).toBeNull();
+  fireEvent.click(
+    within(group).getByRole("option", { name: /^Try again\s*:\s*List the built-in steps$/ }),
   );
-  fireEvent.click(within(group).getByRole("button", { name: "Try again" }));
   expect(retry).toHaveBeenCalled();
   expect(screen.getByRole("option", { name: /^inventory\/check-stock/ })).toBeTruthy();
   expect(screen.getByRole("option", { name: /^Approval/ })).toBeTruthy();
@@ -214,10 +217,61 @@ test("a workspace with no scripts says so and offers New script…; a failed lis
   expect(screen.getByRole("option", { name: /^New script/ })).toBeTruthy();
   cleanup();
   setup({ scripts: [], scriptsState: "failed", onRetry: retry });
+  const group = screen.getByRole("group", { name: "Your scripts" });
+  // Shown in its group, and said outside the listbox, which holds options only.
+  expect(group.textContent).toContain("Your scripts could not be listed");
   expect(screen.getByRole("alert").textContent).toContain("Your scripts could not be listed");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(screen.getByRole("alert").closest("[role=listbox]")).toBeNull();
+  fireEvent.click(
+    within(group).getByRole("option", { name: /^Try again\s*:\s*List your scripts$/ }),
+  );
   expect(retry).toHaveBeenCalled();
   expect(screen.getByRole("option", { name: /^Approval/ })).toBeTruthy();
+});
+
+test.each([
+  ["Built in", { builtIn: [], builtInState: "failed" as const }, "the built-in steps"],
+  ["Your scripts", { scripts: [], scriptsState: "failed" as const }, "your scripts"],
+])(
+  "a failed %s group's Try again is an option: the arrows reach it, Enter asks again, the search keeps the focus, and Tab still leaves",
+  (group, state, what) => {
+    const onRetry = vi.fn();
+    const onRetryBuiltIn = vi.fn();
+    const { onPick, onClose } = setup({ ...state, onRetry, onRetryBuiltIn });
+    // Nothing in the page can take the focus but the search, and the Close shown on a phone.
+    expect(screen.queryAllByRole("button").map((one) => one.getAttribute("aria-label"))).toEqual([
+      "Close",
+    ]);
+    const field = screen.getByRole("combobox", { name: "Find a step" });
+    field.focus();
+    const options = screen.getAllByRole("option");
+    const at = options.findIndex((one) => one.textContent === `Try again:List ${what}`);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(options[at]?.closest("[role=group]")?.getAttribute("aria-label")).toBe(group);
+    for (let step = 0; step < at; step += 1) fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(field.getAttribute("aria-activedescendant")).toBe(options[at]?.id);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(group === "Built in" ? onRetryBuiltIn : onRetry).toHaveBeenCalledTimes(1);
+    expect(group === "Built in" ? onRetry : onRetryBuiltIn).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    // A click asks again too, and gives the focus back to the search.
+    fireEvent.click(options[at] as HTMLElement);
+    expect(document.activeElement).toBe(field);
+    fireEvent.keyDown(field, { key: "Tab" });
+    expect(onClose).toHaveBeenCalledWith(true);
+  },
+);
+
+test("a search with a failed group keeps its Try again, and still says nothing matches", () => {
+  setup({ scripts: [], scriptsState: "failed" });
+  const field = screen.getByRole("combobox", { name: "Find a step" });
+  fireEvent.change(field, { target: { value: "zzz" } });
+  expect(
+    screen.getByText("Nothing matches “zzz”. Clear the search to see every step."),
+  ).toBeTruthy();
+  expect(screen.getByRole("option", { name: /^Try again\s*:\s*List your scripts$/ })).toBeTruthy();
 });
 
 test("a second start by hand is offered but refused, with the reason", () => {
