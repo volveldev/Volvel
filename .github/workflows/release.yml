@@ -1,8 +1,10 @@
 name: Release
 
 # A tag `v1.2.3` releases that version: the packages are staged on npm under `latest`,
-# and the image is pushed to Docker Hub. A push to main builds `1.2.3-next.<commit>`
-# under `next`, so that what is about to be released can be tried.
+# and the image is pushed to Docker Hub. It runs for a tag only (owner, 2026-11-30): a push to
+# main is tested by CI, and the release is rehearsed on the release pull request (ci.yml), so a
+# release-only fault is found before the tag. Started by hand on a branch, it builds
+# `1.2.3-next.<commit>` and stages nothing (`next` stages only with PUBLISH_NEXT).
 #
 # Nothing is published until the repository says it may: the variable RELEASE_ENABLED
 # must be `true`. Until then every run builds, checks and rehearses the release, and stops
@@ -18,14 +20,14 @@ name: Release
 #     is this repository's immutable one with `environment:release`.
 # The GitHub release is written only once the packages are staged and the image is pushed.
 #
-# Staging a `next` build for every push to main would ask the owner to approve every
-# merge, so those are off unless the variable PUBLISH_NEXT is `true`. The image of a push
-# to main is still pushed as `next` when RELEASE_ENABLED is `true`.
+# A run started by hand (workflow_dispatch) on main is a `next` build: it stages its packages
+# only when the variable PUBLISH_NEXT is `true`, since each would ask the owner to approve it,
+# and pushes its image as `next` when RELEASE_ENABLED is `true`.
 
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
