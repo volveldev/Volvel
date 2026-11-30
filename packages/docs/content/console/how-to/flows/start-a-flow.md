@@ -16,14 +16,16 @@ By the end you will have chosen what starts a flow and set it.
 ## Set a start
 
 :::steps
-1. In the editor, choose the start step. A new flow has one, named `start`. To add another, choose **On a webhook**, **On a form**, **On an event** or **On a schedule** from the add step list.
-2. In the inspector, under **It starts**, choose the kind. Settings you made for another kind are kept while the step stays open.
+1. In the editor, choose the start step. A new flow has one, named `start`. To add another, press the empty canvas so that no step is chosen, press **Add step**, and choose **On a webhook**, **On a form**, **On an event** or **On a schedule** under **Starts**.
+2. In the inspector, under **How it starts**, choose the card: **By hand**, **Event**, **Schedule**, **Webhook** or **Form**. Settings you made for another kind are kept while the step stays open.
 3. Set it:
-   - **On a webhook**: choose what **The flow is given**, how **The request is answered**, and how **Each request is checked**. For a signature, set **Signature**, **Header it is sent in** and **Secret it was signed with** (a secret of this workspace; with none, the list says "This workspace has no secrets yet."), and say **What the sender signed**. **By a trigger source of your own** is listed only when the workspace has a trigger source.
-   - **On a form**: a new form has one question, **Message**. Give a **Title of the form**, then each **Question** with its **Answered with** type, its name in the flow, and whether it **Must be answered**. Choose **Who may send it**.
-   - **On an event**: choose the **Event**. Write **Only when (optional)** to start only for some payloads, for example `event.payload.amount > 100`.
+   - **On a webhook**: choose what **The flow is given**, how **The request is answered**, and how **Each request is checked**. For a signature, set **Signature**, **Header it is sent in** and **Secret it was signed with** (a secret of this workspace; with none, the list says "This workspace has no secrets yet."), and say **What the sender signed**. Under **What the body holds**, add the fields of the body so the steps after it are checked, or tick **I do not know the shape**. **By a trigger source of your own** is listed only when the workspace has a trigger source.
+   - **On a form**: a new form has one question, **Message**. Give a **Title of the form**, then under **What it asks** press **Add a field** for each question, with its name in the flow, its label, its type and whether it is required. Choose **Who may send it**.
+   - **By hand**: under **Start form**, press **Add a field** for each thing it takes, with its **Name**, **Type** and whether it **is required**. **Preview · start** shows the form.
+   - **On an event**: choose the **Event**. **What the event carries** lists its fields. Write **Only when (optional)** to start only for some payloads, for example `event.payload.amount > 100`; completion offers the payload's fields.
    - **On a schedule**: pick a preset or write a cron line, check **Time zone**, and read the next five times shown.
-4. Press **Save draft**, then **Deploy**, **This change only**. See [Draw and deploy a flow](draw-and-deploy-a-flow).
+4. With more than one start, read **What each start sends** at the bottom of the panel: a later step can rely on a field only if every start sends it.
+5. Press **Save draft**, then **Deploy**, **This change only**. See [Draw and deploy a flow](draw-and-deploy-a-flow).
 :::
 
 ## The result
@@ -35,7 +37,7 @@ Every setting of a start is in [Ways a flow starts](../../reference/flows/starts
 ## If it does not work
 
 - **A webhook answers 401.** The code is `signature_invalid`. Its detail says "The <header> header is missing." or "The signature does not match." Check the header, the secret, **Text before it (optional)** (for example `sha256=`), whether it is **Hex** or **Base64**, and **What the sender signed**.
-- **A webhook answers 503.** A dev workspace starts with its triggers paused: the Overview says "Triggers are paused" and the answer is `workspace_paused`, "This workspace's triggers are paused, so the webhook started nothing." A webhook paused on its own, or the whole instance, answers `trigger_paused`: "This webhook is paused, so it started nothing. Try again later." Runs started by hand still work. See [Triggers](../../reference/screens/operate/triggers) to resume.
+- **A webhook answers 503.** A dev workspace starts with its triggers paused: the Overview says "Triggers are paused" and the answer is `workspace_paused`, "This workspace's triggers are paused, so the webhook started nothing." A webhook paused on its own answers `trigger_paused`: "This webhook is paused, so it started nothing. Try again later." With every trigger of the instance paused, the code is the same and the words say so. Runs started by hand still work. See [Triggers](../../reference/screens/operate/triggers) to resume.
 - **A webhook that waits for the flow answers 202 with an `x-flow-run` header.** The flow had said nothing after 25 seconds. The run goes on.
 - **A form's question is flagged.** `website`, `key` and `return` are reserved names. Rename it.
 - **The editor will not take a webhook's answer setting.** "By the flow, with an Answer step" needs an **Answer the request** step the start reaches.

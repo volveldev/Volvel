@@ -1,6 +1,6 @@
 ---
 title: Test a flow
-description: Run a flow's draft from the editor, read what each step did, and test again from one step without repeating the ones before it.
+description: "Run a flow's draft from the editor with a sample, decide its approvals as yourself, read what each step got and gave, and run again from one step."
 subjects: [flows]
 ---
 
@@ -11,7 +11,7 @@ By the end you will have run a draft without deploying it and read each step's r
 ## Before you start
 
 - A flow open in the editor, in a dev workspace.
-- You have `run:write` and `flow_run:write`. If a draft script is among what the test builds, you need `code:write` too. See the [permissions reference](../../../administer/reference/permissions).
+- You have `flow_run:write`. If a draft script is among what the test builds, you need `code:write` too. Saving a sample needs `flow:write`. See the [permissions reference](../../../administer/reference/permissions).
 
 :::alert[A test is a real run]{type=warning}
 A test runs the flow's scripts for real, with their connections, and an **Approval** step mails its approvers with the subject "[Test] Approval needed". Nothing is deployed, but nothing is pretended.
@@ -20,22 +20,29 @@ A test runs the flow's scripts for real, with their connections, and an **Approv
 ## Run a test
 
 :::steps
-1. In the editor, press **Test**. A panel, "Test the draft", opens under the canvas.
+1. In the editor, press **Test**. A panel, "Test the draft", opens. Unsaved changes are saved first.
 2. If the flow has more than one start, choose one in **Start from**. The input is what that start would receive.
-3. Leave **Build with all drafts** off to build with this flow's draft and the drafts it uses. Turn it on only to try every draft of the workspace together; another draft that does not build then stops the test.
-4. Fill in the input, if the form asks for any (**As JSON** switches the form to a JSON box), and press **Run a test**. Each step's state shows on the graph and in the panel as it goes.
-5. Choose a step on the graph, or in the panel. The inspector shows **Last test**: its state, when it **Started**, how long it **Took**, its error, its output, with a **Copy** button, and its log.
-6. To run again from a step, choose it and press **Test from <step>**. It keeps what the steps before it did, and runs that step and what follows on the draft as it is now.
-7. After an edit, press **Run again** for a fresh test. The panel says "The flow changed since this test." until you do.
+3. In **Use a sample**, choose a sample kept for that start, such as "Amoxicillin low" for Fernhill's `inventory/reorder`, and the form fills in. Or leave **Type the input** and fill in the form (**JSON** switches the form to a JSON box).
+4. Leave **Build with all drafts** off to build with this flow's draft and the drafts it uses. Turn it on only to try every draft of the workspace together; another draft that does not build then stops the test.
+5. Press **Run a test**. A banner over the canvas says where the run is, and each step shows its state as it goes. The connections the run takes are drawn strong, the others fade. The run is in the address, so a reload shows it again.
+6. If the run waits at an approval, the banner says "The test run is waiting at *step*". Press **Approve as me**, or **Refuse as me** and give a reason. You need not be an approver: only the person who started the test may decide it, and the run records that it was decided from a test.
+7. Click a step on the canvas. Under **Runs** the inspector shows its state, how long it took, which way it went on, its error, **It got** and **It gave** with each field's kind and value, and its **Log**.
+8. To run again from a step, choose it and press **Run from this step again**. It keeps what the steps before it did in this run, and runs that step and what follows on the draft as it is now.
+9. To keep what the start was given for later, press **Save as a sample**, give it a **Name** and press **Save the sample**. The suggestions and previews in the editor then use it.
+10. After an edit, the banner says "The flow changed since this test." Press **Run again** for a fresh test. **Stop** cancels a test that is still going.
 :::
 
 ## The result
 
-The panel shows the test's state, the state of each step, and **Open the run**, which opens the run on [Runs](../../reference/screens/operate/runs). Expression fields now show a "Gives …" line worked out against this test.
+The banner says "The test run succeeded" or where it failed, with **Open the run**, which opens the run on [Runs](../../reference/screens/operate/runs). Expression fields now preview their value with this test's data.
 
 ## If it does not work
 
+- **"The test did not start: N type errors in the flow."** An expression of the flow cannot work. Press **Go to the first**, and see [Fix a flow the editor marks](fix-a-flow-the-editor-marks).
+- **"Add a trigger: a test starts where the flow would."** The flow has no start. Add one.
 - **The panel names why it cannot run.** It says what is missing, such as a permission.
 - **The test stops before it starts, naming another draft.** **Build with all drafts** is on. Turn it off.
-- **"The last test did not reach this step."** The flow took another path.
-- **A step you want to retry is not offered.** **Test from** is not offered on the start, or on a step that is still running.
+- **"The test run did not reach *step*: the path it took went another way."** The flow took another path.
+- **Run from this step again is not offered.** Not on the start, or on a step that is still running.
+- **Approve as me is not there, or is refused.** You lack `flow_run:write`, or someone else started the test: only the person who started it may decide it as themselves.
+- **Save as a sample is refused.** It needs `flow:write`, and a start keeps at most 20 samples: delete one first.

@@ -1,17 +1,18 @@
 # Fact-check record: console/how-to/flows/ask-a-person-to-approve
 
-Code as of branch `phase-31-write-the-docs`, 2026-11-23. Written by the page's writer. Checked by: second agent, 2026-11-23.
+Code as of commit `339944c6` (main, 2026-11-30), with the branch `docs/flows-0-8` of issue #160. Written by the page's writer for 0.8; the walk is on the throwaway instance `http://localhost:8271` seeded by `examples/fernhill/setup/setup.mjs` from this branch. This record replaces the one written for phase 31.
 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
-| Labels and sequence as the console words them (see the screen records) | FlowEditor.tsx, DeployMenu.tsx, FlowTestPanel.tsx, Operate.tsx:1095-1190, RunPage.tsx:700-895, CancelOlder.tsx, RetryOnVersion.tsx | second agent, 2026-11-23 | checked: labels matched against the console source |
+| Add an approval from the picker; it is named approve and connected | `apps/console/src/screens/flow/stepKinds.ts`; `apps/console/src/screens/FlowEditor.tsx:1274-1334` | second agent, 2026-11-30 | holds |
+| Approval fields and outcome pickers | `apps/console/src/screens/FlowApproval.tsx:376-511` | second agent, 2026-11-30 | holds |
+| Gave up goes to appears once Gives up after is set | `apps/console/src/screens/FlowApproval.tsx:455-475` | second agent, 2026-11-30 | holds |
+| Approve as me / Refuse as me in a test | `apps/console/src/screens/flow/RunBanner.tsx:117-210` | second agent, 2026-11-30 | holds |
+| Approvals screen words Approve / Reject and toasts | `apps/console/src/screens/Operate.tsx:1088-1166`; `apps/console/src/kit/approvals.ts:5-6` | second agent, 2026-11-30 | holds |
+| Failed run words Rejected: and Nobody decided… | `apps/control-plane/src/kernel/flows/engine.ts:645-664` | second agent, 2026-11-30 | holds |
+| Went on by `refused` | `apps/console/src/screens/flow/StepRun.tsx:225-229` | second agent, 2026-11-30 | holds |
+| Link works until 48 hours or Gives up after; at most 50 mailed | `apps/control-plane/src/kernel/flows/approval-links.ts:20,92-97`; `apps/control-plane/src/kernel/flows/approvers.ts:248` | second agent, 2026-11-30 | corrected: the label is Gives up after, not Give up after |
 
-## Second check, 2026-11-23
+## Second check (2026-11-30)
 
-Checked by: second agent, 2026-11-23. Every label and quoted string was searched for in `apps/console/src` and the manifest source by script; the ones below were read in the code or run on the instance (http://localhost:8091, own workspace `flows-check` and own flows `flows-…`).
-
-- Mail subject is `Approval needed: <title>`, with `[Test] ` in front for a test: apps/control-plane/src/kernel/flows/approval-links.ts:134. Page said "[Test] Approval needed": corrected. Confirmed in the captured mail on the instance.
-- Console toast uses curly quotes around the title: apps/console/src/screens/Operate.tsx:1168; confirmed on the instance (dialog "Approve “…”?", "Note (optional)").
-- Mailed link: works once, 48 hours (LINK_HOURS, approval-links.ts:20) or until `Give up after`, whichever is first (approval-links.ts:92-97); at most 50 mailed (approvers.ts:248). Page "Comment (needed to reject)", "Approved. Thank you, <name>.", "Nothing to decide here": ApproveLink.tsx:91,141. Added a how-to section. Ran on the instance: opened the link signed out at 390 px, pressed Approve, the run succeeded with approved true and comment null; the second visit said "Nothing to decide here".
-- "You may not decide this: it waits for the Billing group." seen on the run page for a member outside the group; added to If it does not work.
-- Title 200 characters, Give up after 30 days (2592000): packages/manifest/src/kinds.ts:907,917.
+Checked every label, quoted string, limit and permission on the page against `FlowApproval.tsx`, `FlowStepFields.tsx` (`DurationField`, `ApproversFields`), `FlowInspector.tsx`, `flow/stepKinds.ts`, `flow/RunBanner.tsx`, `Operate.tsx`, `ApproveLink.tsx`, `Flows.tsx`, `approval-links.ts` (`LINK_HOURS` 48), `approvers.ts` (`MAX_ASKED` 50), `flow-schemas.ts` (`APPROVAL_OUTPUT_SCHEMA`) and `engine.ts` (`#failUnrouted`). Corrected: the link's limit named the field **Give up after**; its label is **Gives up after**.

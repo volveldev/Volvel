@@ -6,7 +6,7 @@ subjects: [flows, extensions]
 
 ## Use a script as a flow step
 
-By the end a script of your own will be a step in the flow editor's **Add step** list, with a form drawn from its input, and a flow will hand it a table.
+By the end a script of your own will be a step in the flow editor's add-step picker, with a form drawn from its input, and a flow will hand it a table.
 
 ## Before you start
 
@@ -82,16 +82,16 @@ The table `visits` is a file of the repository too, `platform/visits.table.yaml`
 ## Use it in a flow
 
 :::steps
-1. Open a flow in the flow editor and press **Add step**. The list is grouped: **Starts**, **Steps** and **Logic** (the flow's own), the steps that come with Volvel under **Core**, then the workspace's steps under their **Group** (or **This workspace's**), then every other script under **Scripts**, by path.
+1. Open a flow in the flow editor, choose the step it should follow, and press **Add step** or :kbd[A]. The picker lists **Your scripts** first: the workspace's scripts by their name or path, a script that is only a draft, then the steps that come with Volvel. Then the kinds of step, under **Flow**, **Logic** and **Starts**. Type part of the script's name to find it.
 2. Choose the step. Its form is drawn from the script's input. A field uses the schema's `title`, `description`, `enum` and `default`. A field marked `"x-pick"` offers the workspace's tables, connections or events. In a flow made in the console, the table list holds every table of the workspace, and marks one that is only a draft "A draft, not yet deployed." In a flow that the repository owns, it holds only the tables the repository defines, and no drafts.
-3. **Its input** is **Field by field**, or **As one expression** that gives the whole input at once.
+3. Its **Input**, headed "What *script* takes", is **Field by field**, one box for each field with its type, or **One expression** that gives the whole input at once. A box of the wrong kind is underlined, and a deploy refuses it.
 :::
 
 A step hands the script exactly what you pick in its fields and nothing else. The script may reach that table, connection or event and no other.
 
 ## The result
 
-The script is in the **Add step** list under its name and icon. A flow that uses it runs the script, with the input the step gave and the table the step handed it.
+The script is in the picker under **Your scripts**, by its name. A flow that uses it runs the script, with the input the step gave and the table the step handed it.
 
 A bundle carries only the core steps a flow uses.
 
