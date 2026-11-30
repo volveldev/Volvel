@@ -1,11 +1,16 @@
 import {
+  Button,
   ComboboxField,
+  MoveButtons,
   MultiSelectField,
   NumberField,
   type Option,
   SelectField,
   TextAreaField,
+  useFlip,
+  useKeys,
 } from "@volvel/ui";
+import { X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
@@ -123,58 +128,6 @@ export function DurationField({
   );
 }
 
-// ----- Expressions, one to a line -----
-
-const lines = (text: string) => text.split("\n").map((line) => line.trim());
-const kept = (text: string) => lines(text).filter(Boolean);
-
-/**
- * Several expressions, one to a line. What is typed stays as typed; the list is
- * read from it on each key, and the text is tidied when the field is left or the
- * list is changed from elsewhere (undo).
- */
-function ExpressionLines({
-  name,
-  label,
-  hint,
-  value,
-  readOnly,
-  onChange,
-  error,
-}: {
-  name: string;
-  label: string;
-  hint: string;
-  value: string[];
-  readOnly?: boolean | undefined;
-  onChange: (value: string[]) => void;
-  error?: string | undefined;
-}) {
-  const [text, setText] = useState(value.join("\n"));
-  useEffect(() => {
-    setText((now) =>
-      JSON.stringify(kept(now)) === JSON.stringify(value) ? now : value.join("\n"),
-    );
-  }, [value]);
-  return (
-    <TextAreaField
-      name={name}
-      label={label}
-      rows={3}
-      value={text}
-      required={false}
-      disabled={readOnly === true}
-      hint={hint}
-      {...(error ? { error } : {})}
-      onChange={(next) => {
-        setText(next);
-        onChange(kept(next));
-      }}
-      onBlur={() => setText(kept(text).join("\n"))}
-    />
-  );
-}
-
 /** What a start is set to, whatever its kind. */
 export type StartSettings = { type: string } & Record<string, unknown>;
 
@@ -205,10 +158,16 @@ export function switchStart(
 /** The most tags a start may give a run. */
 export const MAX_TAGS = 10;
 
+/** The rows of a tag list as they are saved: the blank ones are not, as a tag cannot be empty. */
+const savedTags = (rows: string[]) => rows.map((one) => one.trim()).filter(Boolean);
+const sameList = (a: string[], b: string[]) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
- * The tags each run of a start carries, worked out from what the start was given.
- * Shared by the starts of a flow (webhook, schedule, event) and the trigger and
- * schedule kinds, which write the same `tags`.
+ * The tags each run of a start carries, worked out from what the start was given: one
+ * expression to a row, each with completion and its underline, added, moved and removed like
+ * the rows of an approval's detail. Shared by the starts of a flow (webhook, schedule, event)
+ * and the trigger and schedule kinds, which write the same `tags`. A row being written is kept
+ * while it is blank; what is saved is the rows that have an expression.
  */
 export function TagsField({
   value,
@@ -223,20 +182,142 @@ export function TagsField({
   given?: string;
 }) {
   const tags = value ?? [];
+  const [rows, setRows] = useState<string[]>(tags);
+  // A list changed from elsewhere (undo, another start's tags) replaces the rows; one that is
+  // what the rows already save keeps them, blank rows included.
+  useEffect(() => {
+    setRows((now) => (sameList(savedTags(now), value ?? []) ? now : (value ?? [])));
+  }, [value]);
+  const keys = useKeys(rows.length);
+  const flip = useFlip<HTMLUListElement>(keys.keys.join(" "));
+  const list = useRef<HTMLFieldSetElement>(null);
+  /**
+   * Where the focus goes once the rows are drawn again: after Add or Remove, the expression at
+   * `at`; after a move, which redraws the row elsewhere, its move button (the other one at an end).
+   */
+  const [focusAt, setFocusAt] = useState<{ at: number; moved?: "up" | "down" } | undefined>();
+  useEffect(() => {
+    if (!focusAt) return;
+    if (focusAt.moved) {
+      const button = (way: string) =>
+        list.current?.querySelector<HTMLButtonElement>(
+          `button[aria-label="Move tag ${focusAt.at + 1} ${way}"]`,
+        );
+      const same = button(focusAt.moved);
+      (same && !same.disabled ? same : button(focusAt.moved === "up" ? "down" : "up"))?.focus();
+      return;
+    }
+    const chips = list.current?.querySelectorAll<HTMLElement>("[data-cel-chips]");
+    const target = chips?.[Math.min(focusAt.at, (chips?.length ?? 1) - 1)];
+    (target ?? list.current?.querySelector<HTMLElement>("[data-add-tag]"))?.focus();
+  }, [focusAt]);
+  const put = (next: string[]) => {
+    setRows(next);
+    const saved = savedTags(next);
+    onChange(saved.length > 0 ? saved : undefined);
+  };
+  const full = rows.length >= MAX_TAGS;
+  const disabled = readOnly === true;
+  // Each row's place among those saved: what `trigger/tags/<n>` and its problems name.
+  let savedAt = 0;
+  const places = rows.map((row) => (row.trim() ? savedAt++ : undefined));
   return (
-    <ExpressionLines
-      name="tags"
-      label="Tags for each run (optional)"
-      value={tags}
-      readOnly={readOnly}
-      hint={`One expression to a line, over trigger, ${given}. Each gives a tag for the run, such as 'order:' + string(trigger.id), and you can search runs by it. A tag is up to 64 characters of a-z, 0-9 and _.:-; one that fails is left out. Up to ${MAX_TAGS}.`}
-      error={
-        tags.length > MAX_TAGS
-          ? `A start may give ${MAX_TAGS} tags at most. Remove ${tags.length - MAX_TAGS}.`
-          : undefined
-      }
-      onChange={(next) => onChange(next.length > 0 ? next : undefined)}
-    />
+    <fieldset ref={list} className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="mb-1 p-0 text-body-sm font-medium">Tags for each run (optional)</legend>
+      {rows.length === 0 ? (
+        <p className="m-0 text-meta text-ink-muted">
+          No tags. Runs of this start can still be found by their start and status.
+        </p>
+      ) : (
+        <ul ref={flip} aria-label="Tags" className="m-0 flex list-none flex-col gap-2 p-0">
+          {rows.map((row, at) => {
+            const key = keys.keys[at] as string;
+            const place = places[at];
+            const field = `trigger/tags/${place ?? at}`;
+            const name = `Tag ${at + 1}`;
+            return (
+              <li key={key} data-flip-key={key} className="min-w-0">
+                <div className="flex min-w-0 items-start gap-1">
+                  <div className="min-w-0 flex-1">
+                    <CelField
+                      name={place === undefined ? `tag-${key}` : field}
+                      field={field}
+                      label={name}
+                      value={row}
+                      required={false}
+                      disabled={disabled}
+                      placeholder="Write a tag, such as 'vip'"
+                      onChange={(text) =>
+                        put(rows.map((one, index) => (index === at ? text : one)))
+                      }
+                    />
+                  </div>
+                  <div className="mt-8 flex h-10 shrink-0 items-center gap-1 pt-1">
+                    <MoveButtons
+                      label={name.toLowerCase()}
+                      at={at}
+                      count={rows.length}
+                      disabled={disabled}
+                      onMove={(by) => {
+                        keys.move(at, at + by);
+                        const next = [...rows];
+                        const [taken] = next.splice(at, 1);
+                        next.splice(at + by, 0, taken as string);
+                        put(next);
+                        setFocusAt({ at: at + by, moved: by < 0 ? "up" : "down" });
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant="quiet"
+                      aria-label={`Remove ${name.toLowerCase()}`}
+                      disabled={disabled}
+                      onClick={() => {
+                        keys.remove(at);
+                        put(rows.filter((_, index) => index !== at));
+                        setFocusAt({ at });
+                      }}
+                    >
+                      <X aria-hidden="true" size={14} />
+                    </Button>
+                  </div>
+                </div>
+                {row.trim() === "" ? (
+                  <p className="m-0 mt-1 text-meta text-ink-muted">
+                    Not saved until it has an expression.
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div>
+        <Button
+          size="small"
+          data-add-tag=""
+          disabled={disabled || full}
+          onClick={() => {
+            put([...rows, ""]);
+            setFocusAt({ at: rows.length });
+          }}
+        >
+          Add a tag
+        </Button>
+      </div>
+      {tags.length > MAX_TAGS ? (
+        <p className="m-0 text-meta text-danger" role="status">
+          A start may give {MAX_TAGS} tags at most. Remove {tags.length - MAX_TAGS}.
+        </p>
+      ) : full ? (
+        <p className="m-0 text-meta text-ink-muted">A start gives {MAX_TAGS} tags at most.</p>
+      ) : null}
+      <p className="m-0 text-meta text-ink-muted">
+        Each is an expression over trigger, {given}, and gives a tag for the run, such as 'order:' +
+        string(trigger.id). You can search runs by it. A tag is up to 64 characters of a-z, 0-9 and
+        _.:-; one that fails is left out.
+      </p>
+    </fieldset>
   );
 }
 

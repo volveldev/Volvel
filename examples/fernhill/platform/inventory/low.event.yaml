@@ -9,6 +9,10 @@ body:
         type: string
       clinic:
         type: string
+        enum:
+          - northside
+          - riverside
+          - hilltop
       sku:
         type: string
       item:

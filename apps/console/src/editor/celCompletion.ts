@@ -51,6 +51,8 @@ function chainBefore(text: string, end: number): string {
 }
 
 const BUCKET: Record<CelItemKind, string> = {
+  // A field's allowed values come first where they are offered: they are what is meant there.
+  value: "0",
   start: "0",
   field: "1",
   step: "2",
@@ -71,13 +73,18 @@ const preferred = (one: Completion, source: CelSource) =>
 /** What can be written at `offset`, each with its type and, where one is known, a sample. */
 export function celItems(text: string, offset: number, source: CelSource): CelItem[] {
   const found = completionsAt(text, offset, source.scope);
-  return found.map((one) => {
+  return found.map((one, at) => {
     const dotted = text[one.replace.start] === ".";
     const receiver = dotted ? chainBefore(text, one.replace.start) : "";
-    const plain = one.kind === "function" || one.kind === "keyword";
+    const plain = one.kind === "function" || one.kind === "keyword" || one.kind === "value";
     const path = plain ? "" : receiver ? `${receiver}.${one.label}` : one.label;
     const sample = one.sample ?? (path ? valueAtPath(path, source.samples) : undefined);
-    const type = one.kind === "function" ? (one.signature ?? "") : describeType(one.type);
+    const type =
+      one.kind === "function"
+        ? (one.signature ?? "")
+        : one.kind === "value"
+          ? `a value of ${one.source ?? "the field"}`
+          : describeType(one.type);
     const lines = [one.description];
     if (sample !== undefined) lines.push(`sample: ${sampleText(sample, 200)}`);
     else if (path) lines.push("types only, no sample yet");
@@ -89,7 +96,8 @@ export function celItems(text: string, offset: number, source: CelSource): CelIt
       ...(sample !== undefined ? { sample: sampleText(sample, 28) } : {}),
       insertText: one.insert,
       range: one.replace,
-      sortText: `${preferred(one, source) ? "!" : BUCKET[one.kind]}${one.label}`,
+      // Values keep the order their schema lists them in; names are in the order of the alphabet.
+      sortText: `${preferred(one, source) ? "!" : BUCKET[one.kind]}${one.kind === "value" ? String(at).padStart(4, "0") : one.label}`,
     };
   });
 }

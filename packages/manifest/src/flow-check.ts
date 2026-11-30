@@ -53,7 +53,8 @@ export type DiagnosticCode =
   | "optional_value"
   | "unknown_function"
   | "wrong_result"
-  | "never_there";
+  | "never_there"
+  | "not_a_value";
 
 /** What a value is: the kinds of a scope's types. */
 export type ScopeKind = ScopeType["kind"];
@@ -78,7 +79,7 @@ export interface CheckResult {
 /** What a position may complete to. */
 export interface Completion {
   label: string;
-  kind: "field" | "step" | "start" | "function" | "keyword";
+  kind: "field" | "step" | "start" | "function" | "keyword" | "value";
   /** What it is, when known. For a function, what it gives. */
   type: ScopeType | undefined;
   description: string;
@@ -92,6 +93,8 @@ export interface Completion {
   optional?: boolean;
   /** How it is written, for a function. */
   signature?: string;
+  /** For a value: the field whose schema lists it (`trigger.clinic`). */
+  source?: string;
 }
 
 /** The longest expression a flow takes (the control plane's limit). */
@@ -678,6 +681,24 @@ class Walk {
 
   // -- operators ------------------------------------------------------------------------------
 
+  /**
+   * A text literal compared with a value whose schema lists the values it takes, and is not one of
+   * them. A warning, never an error: the engine runs it, it is just never equal (decision 0009, 3).
+   */
+  private allowedValue(side: unknown, ty: Ty, other: unknown) {
+    if (ty.kind !== "string" || !ty.enum || ty.enum.length === 0) return;
+    if (!isNode(other) || other.op !== "value" || typeof other.args !== "string") return;
+    if (ty.enum.includes(other.args)) return;
+    const path = pathOf(side);
+    const name = path === undefined ? this.text(side) : (path.split(".").pop() as string);
+    this.add(
+      other.range,
+      "warning",
+      "not_a_value",
+      `${name} is one of ${list(ty.enum).replace(/ and ([^,]*)$/, " or $1")}, so it is never "${other.args}"`,
+    );
+  }
+
   private binary(node: Node, env: Env): Ty {
     const [left, right] = node.args as [unknown, unknown];
     const op = node.op;
@@ -697,6 +718,8 @@ class Walk {
       return BOOL;
     }
     if (op === "==" || op === "!=") {
+      this.allowedValue(left, l, right);
+      this.allowedValue(right, r, left);
       if ((l.kind === "optional") !== (r.kind === "optional")) {
         const which = l.kind === "optional" ? left : right;
         this.add(
@@ -709,6 +732,9 @@ class Walk {
       return BOOL;
     }
     if (op === "in") {
+      if (isNode(right) && right.op === "list") {
+        for (const item of right.args as unknown[]) this.allowedValue(left, l, item);
+      }
       if (r.kind === "string" || isNumber(r) || r.kind === "bool" || r.kind === "timestamp") {
         this.add(
           isNode(right) ? right.range : node.range,
@@ -1328,6 +1354,63 @@ function functionCompletion(name: string, group: Overload[], replace: SourceRang
   };
 }
 
+const QUOTED = `(?:'(?:[^'\\\\]|\\\\.)*'|"(?:[^"\\\\]|\\\\.)*")`;
+const AFTER_COMPARISON = /(==|!=)\s*$/;
+const IN_LIST_ITEMS = new RegExp(`\\bin\\s*\\[((?:\\s*${QUOTED}\\s*,)*)\\s*$`);
+
+/**
+ * The values a text field allows, where one is written: on the right of `==` or `!=`, and as an
+ * item of `in [...]`, when the other side is a field whose schema lists them. Quoted, with the
+ * text the author has begun (a word, or an open quote) as what they replace.
+ */
+function valuesAt(expression: string, text: string, scope: FlowScope): Completion[] {
+  const quoted = inString(text);
+  const partial = quoted
+    ? (text.match(/(['"])(?:[^'"\\]|\\.)*$/)?.[0] ?? "")
+    : ((text.match(WORD)?.[0] ?? "") as string);
+  const head = text.slice(0, text.length - partial.length);
+  let end: number;
+  let taken: string[] = [];
+  const comparison = head.match(AFTER_COMPARISON);
+  const items = comparison ? null : head.match(IN_LIST_ITEMS);
+  if (comparison) end = head.length - comparison[0].length;
+  else if (items) {
+    end = head.length - items[0].length;
+    taken = [...(items[1] ?? "").matchAll(new RegExp(QUOTED, "g"))].map((one) =>
+      one[0].slice(1, -1),
+    );
+  } else return [];
+  while (end > 0 && /\s/.test(head[end - 1] as string)) end--;
+  const receiver = receiverBefore(head, end);
+  if (!receiver) return [];
+  const parsed = parseExpression(receiver.text);
+  if ("error" in parsed) return [];
+  let ty: Ty;
+  try {
+    ty = new Walk(receiver.text, scope).infer(parsed.ast, emptyEnv());
+  } catch {
+    return [];
+  }
+  if (ty.kind === "optional") ty = ty.item;
+  if (ty.kind !== "string" || !ty.enum) return [];
+  const quote = quoted ? (partial[0] as string) : "'";
+  const begun = (quoted ? partial.slice(1) : partial).toLowerCase();
+  // An editor that closes quotes has put one after the cursor: it is part of what is replaced.
+  const closing = quoted && expression[text.length] === quote ? 1 : 0;
+  const replace: SourceRange = { start: head.length, end: text.length + closing };
+  return ty.enum
+    .filter((value) => value.toLowerCase().startsWith(begun) && !taken.includes(value))
+    .map((value) => ({
+      label: value,
+      kind: "value" as const,
+      type: { kind: "string" } as ScopeType,
+      description: `One of the values ${receiver.text} takes`,
+      source: receiver.text,
+      insert: `${quote}${value.replaceAll("\\", "\\\\").replaceAll(quote, `\\${quote}`)}${quote}`,
+      replace,
+    }));
+}
+
 /**
  * What can be written at `offset` of `expression`: after a dot, the fields of what comes before
  * it (or, after a value of a known type, its functions); at the start of a word, the names in
@@ -1336,12 +1419,13 @@ function functionCompletion(name: string, group: Overload[], replace: SourceRang
  */
 export function completionsAt(expression: string, offset: number, scope: FlowScope): Completion[] {
   const text = expression.slice(0, Math.max(0, Math.min(offset, expression.length)));
-  if (inString(text)) return [];
+  const values = valuesAt(expression, text, scope);
+  if (inString(text)) return values;
   const word = (text.match(WORD)?.[0] ?? "") as string;
   const wordStart = text.length - word.length;
   const prefix = word.toLowerCase();
   const matches = (name: string) => name.toLowerCase().startsWith(prefix);
-  const out: Completion[] = [];
+  const out: Completion[] = [...values];
 
   const before = text.slice(0, wordStart);
   const optionalDot = before.endsWith(".?");
