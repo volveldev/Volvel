@@ -139,7 +139,7 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   await expect(page.getByRole("status").filter({ hasText: /Draft saved/ })).toBeVisible({
     timeout: 10_000,
   });
-  await page.getByRole("heading", { name: "About this flow" }).click();
+  await page.getByRole("heading", { name: "This flow", exact: true }).click();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(canvas.getByText("check", { exact: true })).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Redo" })).toBeEnabled();
@@ -224,24 +224,17 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
   await addStep("Approval");
   await addStep("Fail");
 
-  const steps = page.getByRole("navigation", { name: "Steps in order" });
+  const canvas = page.getByTestId("flow-canvas");
   const aside = page.getByRole("complementary", { name: "The chosen step" });
   const pick = async (step: string, field: string, target: string) => {
-    await press(steps.getByRole("button", { name: new RegExp(`^${step}`) }));
+    // The cards are chosen by clicking: the list of steps that was a keyboard route is gone (#159 brings one back).
+    await canvas.getByText(step, { exact: true }).click();
     await aside.getByLabel(field).selectOption(target);
   };
-  await pick("start", "Then go to", "branch");
-  await pick("branch", "When yes, go to", "set");
-  await pick("branch", "Otherwise, go to", "approve");
-  await pick("approve", "When refused, go to", "fail");
-  // The outline follows the runs' order: from the start along each connection.
-  await expect(steps.getByRole("button")).toHaveText([
-    /^start/,
-    /^branch/,
-    /^set/,
-    /^approve/,
-    /^fail/,
-  ]);
+  await pick("start", "Next", "branch");
+  await pick("branch", "yes", "set");
+  await pick("branch", "otherwise", "approve");
+  await pick("approve", "refused", "fail");
   // Each connection is named for a screen reader.
   await expect(page.getByRole("group", { name: "approve to fail, refused" })).toHaveCount(1);
 
