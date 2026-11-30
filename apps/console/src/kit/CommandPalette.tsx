@@ -43,6 +43,7 @@ import {
   useSingleKeys,
 } from "./keys.ts";
 import { useDelayed } from "./LoadState.tsx";
+import { moveActive } from "./listbox.ts";
 import { objectHref } from "./objects.tsx";
 import { SCOPES, SHORTCUTS, type ShortcutId } from "./shortcuts.ts";
 import { Truncate } from "./Truncate.tsx";
@@ -780,13 +781,10 @@ export function CommandPalette({
                 setActive(0);
               }}
               onKeyDown={(event) => {
-                if (event.key === "ArrowDown") {
-                  event.preventDefault();
-                  setActive((at) => Math.min(at + 1, ordered.length - 1));
-                } else if (event.key === "ArrowUp") {
-                  event.preventDefault();
-                  setActive((at) => Math.max(at - 1, 0));
-                } else if (event.key === "Enter") {
+                if (moveActive(event, { count: ordered.length, active, setActive, edges: false })) {
+                  return;
+                }
+                if (event.key === "Enter") {
                   event.preventDefault();
                   const chosen = ordered[active];
                   if (!chosen) return;

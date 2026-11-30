@@ -257,8 +257,8 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByRole("button", { name: "Add step" }).click();
   const palette = ada.getByRole("complementary", { name: "Steps to add" });
   // The steps that come with the platform are there to pick.
-  await expect(palette.getByRole("button", { name: /^Send email/ })).toBeVisible();
-  await expect(palette.getByRole("button", { name: /^Write a row/ })).toBeVisible();
+  await expect(palette.getByRole("option", { name: /^Send email/ })).toBeVisible();
+  await expect(palette.getByRole("option", { name: /^Write a row/ })).toBeVisible();
   await ada.getByRole("button", { name: "Add step" }).click();
   const panel = ada.getByRole("complementary", { name: "The chosen step" });
   await ada.locator('.react-flow__node[data-id="start"]').click();
@@ -268,7 +268,7 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await panel.getByLabel("Secret it was signed with").click();
   await ada.getByRole("option", { name: "SHOP_SIGNING" }).click();
   await ada.getByRole("button", { name: "Add step" }).click();
-  await palette.getByRole("button", { name: /^Run a flow/ }).click();
+  await palette.getByRole("option", { name: /^Run a flow/ }).click();
   await panel.getByLabel("Which flow").selectOption("chosen");
   await writeExpression(
     ada,

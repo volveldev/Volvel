@@ -216,11 +216,10 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
   await page.getByLabel("Path").fill("orders/route");
   const addStep = async (label: string) => {
     await press(page.getByRole("button", { name: "Add step" }));
-    await press(
-      page
-        .getByRole("complementary", { name: "Steps to add" })
-        .getByRole("button", { name: new RegExp(`^${label}`) }),
-    );
+    await page
+      .getByRole("complementary", { name: "Steps to add" })
+      .getByRole("option", { name: new RegExp(`^${label}`) })
+      .click();
   };
   await addStep("Branch");
   await addStep("Set values");
