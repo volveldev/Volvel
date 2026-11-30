@@ -351,7 +351,7 @@ test("a new trigger asked for as a form opens with a form to fill in, and saves"
   history.replaceState(history.state, "", `${location.pathname}?type=form`);
   show(<ResourceEditor root={root} link={link} kind="trigger" path={undefined} editable />);
   expect(await screen.findByLabelText("Title of the form")).toHaveProperty("value", "Tell us");
-  expect(screen.getByLabelText("Question")).toHaveProperty("value", "Message");
+  expect(screen.getByLabelText("Label of field 1")).toHaveProperty("value", "Message");
   fireEvent.change(screen.getByLabelText("Path of the new trigger"), {
     target: { value: "forms/contact" },
   });

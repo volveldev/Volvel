@@ -1,4 +1,4 @@
-import { FLOW_STEPS } from "@volvel/manifest";
+import { FLOW_STEPS, type FlowBody, type SchemaContext } from "@volvel/manifest";
 import { SelectField, TextField } from "@volvel/ui";
 import {
   Braces,
@@ -23,6 +23,7 @@ import { StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import type { Problem } from "./FlowEditor.tsx";
+import { StartSends } from "./FlowStart.tsx";
 
 /**
  * The inspector of the flow builder: one panel, the same for every kind of step. A step's settings
@@ -569,9 +570,16 @@ export function ThisFlow({
   onDescription,
   problems,
   onGoToProblem,
+  starts,
 }: {
   root: string;
   link: string;
+  /** What each start sends: drawn when the flow has two or more starts. */
+  starts?: {
+    body: Pick<FlowBody, "nodes" | "edges">;
+    context: SchemaContext;
+    onStep: (step: string) => void;
+  };
   /** The path of a flow that is saved, nothing for a new one. */
   path: string | undefined;
   description: string;
@@ -605,6 +613,10 @@ export function ThisFlow({
       <Group name="problems" title="Problems" headingRef>
         <ProblemsList problems={problems} onGo={onGoToProblem} link={link} />
       </Group>
+      {starts &&
+      Object.values(starts.body.nodes).filter((one) => one.type === "trigger").length > 1 ? (
+        <StartSends body={starts.body} context={starts.context} onStep={starts.onStep} />
+      ) : null}
       <Group name="last-runs" title="Last runs">
         <LastRuns root={root} link={link} path={path} />
       </Group>

@@ -37,11 +37,11 @@ import {
   useNodesState,
   type Viewport,
 } from "@xyflow/react";
+import { contextFromContracts } from "../kit/celScope.ts";
 import { ago } from "../kit/format.ts";
 import { useGroupKeys } from "../kit/inspector/groupChoices.tsx";
 import { glide } from "../kit/motion.ts";
 import { takeOverNotice } from "../kit/ownership.ts";
-import { listenChoices } from "../kit/platformEvents.ts";
 import "@xyflow/react/dist/style.css";
 import { Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -119,27 +119,15 @@ import {
   ThisFlow,
 } from "./FlowInspector.tsx";
 import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
-
+import { StartPanel } from "./FlowStart.tsx";
+import { DurationField, MAX_TAGS, ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
 import {
-  DurationField,
-  EventStartFields,
-  InputSchemaField,
-  MAX_TAGS,
-  ReachesFields,
-  type StartSettings,
-  switchStart,
-  TagsField,
-} from "./FlowStepFields.tsx";
-import {
-  FormDesigner,
   missingInputs,
-  newForm,
   type PickableNode,
   type Picked,
   RespondSettings,
   ScriptInputs,
   updateGrants,
-  WebhookSettings,
 } from "./FlowSteps.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
@@ -151,7 +139,6 @@ import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx"
 import { StepRun } from "./flow/StepRun.tsx";
 import { type FlowSample, sameValue, useFlowSamples } from "./flow/samples.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
-import { WhenFields } from "./ScheduleForm.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
 
 /** A node as the flow's manifest holds it. */
@@ -1226,6 +1213,7 @@ export function FlowEditor({
     [keyed.loaded, keyed.groups],
   );
   const chosen = nodes.find((node) => node.id === selected);
+  const startContext = useMemo(() => contextFromContracts(contracts.data), [contracts.data]);
   // The names each expression may use, and what the last run held under them: read once here.
   const flowScope = useFlowScopeSource({
     root,
@@ -2503,168 +2491,32 @@ export function FlowEditor({
                               }
                             />
                             {node.type === "trigger" ? (
-                              <>
-                                <SelectField
-                                  name="trigger"
-                                  label="It starts"
-                                  value={(node.trigger as { type: string }).type}
-                                  options={[
-                                    { value: "manual", label: "By hand, or from another flow" },
-                                    { value: "schedule", label: "On a schedule" },
-                                    { value: "event", label: "When an event is published" },
-                                    { value: "webhook", label: "When its address is called" },
-                                    { value: "form", label: "When someone fills in its form" },
-                                  ]}
-                                  onChange={(type) => {
-                                    // What the start was set to returns if it is changed back.
-                                    const shelf = shelves.current.get(chosen.id) ?? new Map();
-                                    shelves.current.set(chosen.id, shelf);
-                                    update(chosen.id, {
-                                      trigger: switchStart(
-                                        shelf,
-                                        node.trigger as StartSettings,
-                                        type,
-                                        () =>
-                                          type === "schedule"
-                                            ? { type, cron: "0 8 * * *" }
-                                            : type === "event"
-                                              ? { type, event: "" }
-                                              : type === "form"
-                                                ? (newForm() as unknown as StartSettings)
-                                                : { type },
-                                      ) as FlowNode["trigger"],
-                                    });
-                                  }}
-                                />
-                                {(node.trigger as { type: string }).type === "manual" ? (
-                                  <InputSchemaField
-                                    value={
-                                      (node.trigger as { input?: Record<string, unknown> }).input
-                                    }
-                                    kept={{
-                                      get: () => unsavedSchemas.current.get(chosen.id),
-                                      set: (text) =>
-                                        text === undefined
-                                          ? unsavedSchemas.current.delete(chosen.id)
-                                          : unsavedSchemas.current.set(chosen.id, text),
-                                    }}
-                                    onChange={(input) => {
-                                      const { input: _was, ...rest } = node.trigger as {
-                                        input?: unknown;
-                                      };
-                                      update(chosen.id, {
-                                        trigger: (input
-                                          ? { ...rest, input }
-                                          : rest) as FlowNode["trigger"],
-                                      });
-                                    }}
-                                  />
-                                ) : null}
-                                {(node.trigger as { type: string }).type === "webhook" ? (
-                                  <WebhookSettings
-                                    trigger={
-                                      node.trigger as Parameters<
-                                        typeof WebhookSettings
-                                      >[0]["trigger"]
-                                    }
-                                    sources={ofKind("trigger_source", "webhook")}
-                                    secrets={secretOptions}
-                                    onChange={(trigger) => update(chosen.id, { trigger })}
-                                  />
-                                ) : null}
-                                {(node.trigger as { type: string }).type === "form" ? (
-                                  <FormDesigner
-                                    trigger={
-                                      node.trigger as Parameters<typeof FormDesigner>[0]["trigger"]
-                                    }
-                                    onChange={(trigger) => update(chosen.id, { trigger })}
-                                  />
-                                ) : null}
-                                {(node.trigger as { type: string }).type === "schedule" ? (
-                                  <WhenFields
-                                    root={root}
-                                    value={
-                                      node.trigger as {
-                                        cron?: string;
-                                        timezone?: string;
-                                        overlap?: "allow" | "skip";
-                                      }
-                                    }
-                                    readOnly={false}
-                                    // One added from the palette is new; one that came with the flow, or was pasted, keeps its zone.
-                                    fresh={addedIds.current.has(chosen.id)}
-                                    overlapDefault="skip"
-                                    change={(next) => {
-                                      const merged: Record<string, unknown> = {
-                                        ...(node.trigger as object),
-                                        ...next,
-                                      };
-                                      for (const key of Object.keys(merged)) {
-                                        if (merged[key] === undefined) delete merged[key];
-                                      }
-                                      update(chosen.id, { trigger: merged as FlowNode["trigger"] });
-                                    }}
-                                  />
-                                ) : null}
-                                {(node.trigger as { type: string }).type === "schedule" &&
-                                (ofKind("trigger_source", "poll").length > 0 ||
-                                  (node.trigger as { source?: string }).source) ? (
-                                  <ComboboxField
-                                    label="Trigger source (optional)"
-                                    options={ofKind("trigger_source", "poll")}
-                                    value={
-                                      (node.trigger as { source?: string }).source || undefined
-                                    }
-                                    hint="Each tick runs it, and the flow starts once for each thing it finds."
-                                    onChange={(source) => {
-                                      const { source: _was, ...rest } = node.trigger as {
-                                        source?: string;
-                                      };
-                                      update(chosen.id, {
-                                        trigger: source ? { ...rest, source } : rest,
-                                      });
-                                    }}
-                                  />
-                                ) : null}
-                                {(node.trigger as { type: string }).type === "event" ? (
-                                  <>
-                                    <EventStartFields
-                                      events={listenChoices(eventOptions)}
-                                      event={(node.trigger as { event?: string }).event}
-                                      filter={(node.trigger as { filter?: string }).filter}
-                                      onEvent={(event) =>
-                                        update(chosen.id, {
-                                          trigger: { ...(node.trigger as object), event },
-                                        })
-                                      }
-                                      onFilter={(filter) => {
-                                        const { filter: _was, ...rest } = node.trigger as {
-                                          filter?: string;
-                                        };
-                                        update(chosen.id, {
-                                          trigger: (filter === undefined
-                                            ? rest
-                                            : { ...rest, filter }) as FlowNode["trigger"],
-                                        });
-                                      }}
-                                    />
-                                    <TagsField
-                                      value={(node.trigger as { tags?: string[] }).tags}
-                                      given="the event's payload"
-                                      onChange={(tags) => {
-                                        const { tags: _was, ...rest } = node.trigger as {
-                                          tags?: string[];
-                                        };
-                                        update(chosen.id, {
-                                          trigger: (tags
-                                            ? { ...rest, tags }
-                                            : rest) as FlowNode["trigger"],
-                                        });
-                                      }}
-                                    />
-                                  </>
-                                ) : null}
-                              </>
+                              <StartPanel
+                                id={chosen.id}
+                                flow={path}
+                                trigger={node.trigger as StartSettings}
+                                onChange={(trigger) =>
+                                  update(chosen.id, { trigger: trigger as FlowNode["trigger"] })
+                                }
+                                root={root}
+                                nodes={flowNodes}
+                                edges={flowEdges}
+                                context={startContext}
+                                contracts={contracts.data}
+                                contractsLoading={!contracts.error}
+                                eventOptions={eventOptions}
+                                webhookSources={ofKind("trigger_source", "webhook")}
+                                pollSources={ofKind("trigger_source", "poll")}
+                                secrets={secretOptions}
+                                shelf={
+                                  shelves.current.get(chosen.id) ??
+                                  shelves.current.set(chosen.id, new Map()).get(chosen.id) ??
+                                  new Map()
+                                }
+                                unsaved={unsavedSchemas.current}
+                                isNew={addedIds.current.has(chosen.id)}
+                                onStep={choose}
+                              />
                             ) : null}
                             {node.type === "script" || node.type === "foreach" ? (
                               <ComboboxField
@@ -2958,6 +2810,11 @@ export function FlowEditor({
                     }}
                     problems={found}
                     onGoToProblem={goToProblem}
+                    starts={{
+                      body: { nodes: flowNodes, edges: flowEdges } as never,
+                      context: startContext,
+                      onStep: choose,
+                    }}
                   />
                 )}
               </fieldset>

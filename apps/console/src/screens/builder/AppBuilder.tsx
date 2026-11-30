@@ -135,6 +135,10 @@ export function AppBuilder({
   const hasNoDraft = listedHere?.draft === false;
   useEffect(() => {
     if (!known || readOnly) return;
+    // Once the app is open it is not read again. The builder's own first save makes a draft, and
+    // the list read again after it then says there is one: reading that draft here would put the
+    // page back as it was saved, over every change made while the save was on its way (#201).
+    if (latest.current) return;
     if (hasNoDraft) {
       setNoDraft(true);
       return;

@@ -437,9 +437,9 @@ describe("the inspector of a flow's steps", () => {
       "start",
       /What it takes, as JSON Schema/,
     );
-    change("It starts", "event");
-    await screen.findByLabelText(/^Event/);
-    change("It starts", "manual");
+    fireEvent.click(screen.getByRole("radio", { name: "Event" }));
+    await screen.findByText("Only when (optional)");
+    fireEvent.click(screen.getByRole("radio", { name: "By hand" }));
     await screen.findByText(/What it takes, as JSON Schema/);
     const saved = await lastSaved();
     expect(saved.nodes.start?.trigger).toEqual({ type: "manual", input });
@@ -615,7 +615,7 @@ describe("the inspector of a flow's steps", () => {
         ],
       },
       "start",
-      /It starts/,
+      /Also used when an agent/,
     );
     const count = await screen.findByRole("button", { name: /2 problems to fix/ });
     expect(count.textContent).toContain("2 problems to fix");
