@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { autoLayout, type GraphNode } from "./flowCanvas.ts";
 import { FlowEditor } from "./screens/FlowEditor.tsx";
 import { show } from "./testing.tsx";
 
@@ -385,8 +386,19 @@ describe("the flow editor, as a person uses it", () => {
     );
   });
 
-  test("the toggle draws the flow the other way, saves it, and one Undo takes it back", async () => {
+  test("the toggle draws the flow the other way, tidies it for that way, and one Undo takes both back", async () => {
+    // Laid out by hand: every step on one line, wherever the person put it.
+    arranged = {
+      start: { x: 5, y: 7 },
+      route: { x: 400, y: 7 },
+      first: { x: 800, y: 7 },
+      second: { x: 1200, y: 7 },
+    };
     await openAt(branchy, "route", /Cases, tried in order/);
+    const at = (id: string) =>
+      (document.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement).style.transform;
+    const byHand = Object.fromEntries(Object.keys(arranged).map((id) => [id, at(id)]));
+    expect(byHand.route).toContain("400px,7px");
     fireEvent.click(screen.getByRole("button", { name: "Top to bottom" }));
     await waitFor(() =>
       expect(sides().find((one) => one.step === "route" && one.id === "target")?.side).toBe("top"),
@@ -395,13 +407,35 @@ describe("the flow editor, as a person uses it", () => {
     expect(sides().find((one) => one.step === "route" && one.id === "case:large")?.side).toBe(
       "bottom",
     );
-    expect((await lastSaved()).direction).toBe("vertical");
+    // Every step is laid out top to bottom, as "Tidy up" would.
+    const tidied = autoLayout(
+      branchy.nodes as Record<string, GraphNode>,
+      branchy.edges,
+      "vertical",
+    );
+    for (const [id, place] of Object.entries(tidied)) {
+      expect(at(id)).toContain(`${place.x}px,${place.y}px`);
+    }
+    const route = tidied.route as { y: number };
+    expect((tidied.start as { y: number }).y).toBeLessThan(route.y);
+    expect((tidied.first as { y: number }).y).toBeGreaterThan(route.y);
+    const saved = await lastSaved();
+    expect(saved.direction).toBe("vertical");
+    expect((saved as { layout?: Record<string, unknown> }).layout?.route).toEqual(tidied.route);
+    expect(screen.getByRole("button", { name: "Undo" }).getAttribute("title")).toBe(
+      "Undo: Change direction",
+    );
+    // One Undo: the old direction, and every step where the person had it.
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() =>
       expect(sides().find((one) => one.step === "route" && one.id === "target")?.side).toBe("left"),
     );
     expect(screen.getByRole("button", { name: "Left to right" }).getAttribute("aria-pressed")).toBe(
       "true",
+    );
+    for (const id of Object.keys(byHand)) expect(at(id)).toBe(byHand[id]);
+    expect(screen.getByRole("button", { name: "Undo" }).getAttribute("title")).toBe(
+      "Nothing to undo",
     );
   });
 

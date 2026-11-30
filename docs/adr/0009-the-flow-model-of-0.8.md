@@ -52,6 +52,7 @@ In short:
 6. **Direction.**
    - `body.direction` is `vertical` or `horizontal`. New flows are vertical. A flow without the field reads as horizontal, so its saved `layout` still looks right.
    - It is a view setting, like `layout`. It changes nothing about how a flow runs. Connection points follow it, and tidy up lays out either.
+   - **Choosing a direction in the editor tidies the flow for it** (owner, 2026-11-30, 0.8.1, #217). This replaces 0.8.0's "the steps are left where they were". The change of direction and the new positions are one history entry, so one Undo brings back both. **Tidy up** stays, for tidying without changing direction. The read-only canvas draws the saved positions.
    - **Handles are not placed dynamically.** Choosing for each edge the side that is nearest conflicts with the labelled ports of a branch's cases and an approval's outcomes, which must sit along one side in a fixed order, so that a label always names the same port. It also conflicts with tidy up, which has to be repeatable: the same flow must give the same picture, and a side chosen by where nodes happen to be would move when a node is dragged.
 7. **One renderer.** The read-only `FlowGraph` and the run graph are replaced by the editor's canvas in read-only mode. Direction, node cards and ports are defined once (POLISH-013).
 8. **No fix dialog.**

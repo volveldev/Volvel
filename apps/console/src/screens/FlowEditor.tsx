@@ -225,6 +225,8 @@ const outputs = (node: FlowNode) => portsOf(node);
 /** The whole flow in view, but never smaller than text can be read at: a long flow is panned, not shrunk. */
 // Padding is a share of the canvas (xyflow 13 reads a bare number as pixels): 10% is what 0.25 was.
 export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
+/** How long steps take to glide to their places after a tidy: `motion-slow` (tokens.css). */
+const TIDY_MS = 240;
 /**
  * Whether a flow of this size fits a canvas of that size whole, at a zoom text can be read at.
  * It is the arithmetic of `fitView` with `FIT`'s padding (a share of the canvas on each side).
@@ -846,7 +848,7 @@ export function FlowEditor({
   const [direction, setDirection] = useState<FlowDirection>(NEW_FLOW_DIRECTION);
   // The connection a step is being added to, while the list of steps is open for it.
   const [between, setBetween] = useState<string>();
-  // Steps move by gliding for a moment after "Tidy up", not by a jump.
+  // Steps move by gliding for a moment after a tidy (and a change of direction), not by a jump.
   const [gliding, setGliding] = useState(false);
   const look = useLook();
   // The chosen step is in the address: a reload, or a link, opens the flow on it.
@@ -1858,14 +1860,31 @@ export function FlowEditor({
     );
   };
   /**
-   * Draws the flow the other way. Where the steps are is left as the person had it: only the
-   * sides the connections use change, and "Tidy up" lays the steps out for the new way on request.
+   * Lays every step out for `way`, the same as "Tidy up": the steps glide to their places (at once
+   * under reduced motion) and the view fits the flow. The caller records the history entry.
+   */
+  const tidy = (way: FlowDirection) => {
+    const positions = autoLayout(flowNodes, flowEdges, way);
+    if (glide(TIDY_MS) > 0) {
+      setGliding(true);
+      setTimeout(() => setGliding(false), TIDY_MS + 60);
+    }
+    setNodes((before) =>
+      before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
+    );
+    touch();
+    // Fitted as the next render draws it: in the direction just chosen, with the new places.
+    setTimeout(() => fitFlowRef.current(glide(200)), 30);
+  };
+  /**
+   * Draws the flow the other way and tidies it for that way (#217), as one history entry: one Undo
+   * brings back the old direction and every step where it was.
    */
   const changeDirection = (next: FlowDirection) => {
     if (next === direction) return;
     history.record("Change direction");
     setDirection(next);
-    touch();
+    tidy(next);
   };
   /** Chooses a step from outside the canvas, and brings it into view. */
   const choose = (id: string) => {
@@ -3227,17 +3246,7 @@ export function FlowEditor({
         disabled={state === "removed"}
         onClick={() => {
           history.record("Tidy up");
-          const positions = autoLayout(flowNodes, flowEdges, direction);
-          // The steps glide to their places, and do not jump (not at all under reduced motion).
-          if (glide(200) > 0) {
-            setGliding(true);
-            setTimeout(() => setGliding(false), 260);
-          }
-          setNodes((before) =>
-            before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
-          );
-          touch();
-          setTimeout(() => fitFlow(glide(200)), 30);
+          tidy(direction);
         }}
       >
         Tidy up
