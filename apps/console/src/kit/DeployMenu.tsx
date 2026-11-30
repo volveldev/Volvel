@@ -4,6 +4,7 @@ import { useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
+import { splitRefusal } from "./flowRefusal.ts";
 import { RefusalList } from "./RefusalList.tsx";
 
 interface WorkspaceRef {
@@ -40,12 +41,21 @@ export function DeployMenu({
   path,
   disabled = false,
   onDeployed,
+  onRefused,
 }: {
   root: string;
   link: string;
   path: string;
   disabled?: boolean;
   onDeployed: () => void;
+  /**
+   * An editor that lists a flow's problems takes the refusal's entries about flows (a type error
+   * in a step's field) into them, and says how many and how to go to the first. What it does not
+   * take is shown as for any other screen.
+   */
+  onRefused?: (
+    errors: { path: string; message: string }[],
+  ) => { count: string; goToFirst?: () => void } | undefined;
 }) {
   const [busy, setBusy] = useState(false);
   const target = usePromotesTo(root);
@@ -60,6 +70,19 @@ export function DeployMenu({
         refusal: { detail: string; errors: { path: string; message: string }[] } | null;
       }>(`${root}/changes/preview?paths=${encodeURIComponent(path)}`);
       if (!preview.possible) {
+        const errors = preview.refusal?.errors ?? [];
+        const taken = onRefused?.(splitRefusal(errors).flows.length > 0 ? errors : []);
+        if (taken) {
+          const rest = splitRefusal(errors).rest;
+          if (rest.length === 0) {
+            notify.error(new Error(`Not deployed: ${taken.count}.`), {
+              ...(taken.goToFirst
+                ? { action: { label: "Go to the first", onClick: taken.goToFirst } }
+                : {}),
+            });
+            return;
+          }
+        }
         // What it names is a list, each with where to set it up: one line of toast cannot hold it.
         const review = await ask.confirm({
           title: `${path} cannot be deployed alone`,

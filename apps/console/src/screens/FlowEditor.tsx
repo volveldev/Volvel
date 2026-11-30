@@ -71,6 +71,7 @@ import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
+import { refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -133,6 +134,7 @@ import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
+import { mergeProblems, refusalProblems } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { StepRun } from "./flow/StepRun.tsx";
@@ -504,6 +506,8 @@ export interface Problem {
   node?: string;
   /** The inspector field it is about: `script`, `title`, `inputs/<name>`… */
   field?: string;
+  /** A flow other than this one that a refusal named: it is said, with a link to it. */
+  flow?: string;
 }
 
 /**
@@ -901,6 +905,9 @@ export function FlowEditor({
   const [editedSinceTest, setEditedSinceTest] = useState(false);
   const live = useFlowRunLive(root, testRunId);
   const [problem, setProblem] = useState<string>();
+  // What the last refused deploy or test run named in this flow, until the next change to it.
+  const [refusal, setRefusal] = useState<Problem[]>([]);
+  const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
   const [pathTaken, setPathTaken] = useState<string>();
   // The path this editor saved a new flow as. Opening it again would reload what is on screen.
   const savedAs = useRef<string>(undefined);
@@ -1065,6 +1072,8 @@ export function FlowEditor({
   const touch = () => {
     draft.edit(null);
     setEditedSinceTest(true);
+    setRefusal((before) => (before.length > 0 ? [] : before));
+    setTestRefusal(undefined);
   };
   // What is undone is the graph and the description: never what is selected.
   const history = useHistory(
@@ -1192,8 +1201,9 @@ export function FlowEditor({
     const own = problemsAt(flowNodes, flowEdges, specs, memberGroups);
     // What a deploy refuses is told here too, in the same words, so the two lists agree.
     const refused = manifestProblems(flowNodes, flowEdges, own);
-    return [...own, ...refused];
-  }, [flowNodes, flowEdges, specs, memberGroups]);
+    // What a deploy or a test run refused for, from the checks of the server: those not already listed.
+    return mergeProblems([...own, ...refused], refusal);
+  }, [flowNodes, flowEdges, specs, memberGroups, refusal]);
   const chosen = nodes.find((node) => node.id === selected);
 
   const add = (
@@ -1741,11 +1751,13 @@ export function FlowEditor({
       requestAnimationFrame(() => {
         const panel = inspector.current;
         if (!panel) return;
+        // The field itself first: `input` is the expression, not `input-mode` that begins the same.
         const field =
           (problem.field &&
-            panel.querySelector<HTMLElement>(
-              `[name="${problem.field}"], [name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
-            )) ||
+            (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
+              panel.querySelector<HTMLElement>(
+                `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
+              ))) ||
           panel.querySelector<HTMLElement>(
             "input:not([type=hidden]), select, textarea, button[role=combobox]",
           );
@@ -1874,6 +1886,30 @@ export function FlowEditor({
       ? testTrigger
       : (manualId ?? triggerNodes[0]?.id);
   const chosenTrigger = triggerOf(testFromTrigger);
+  /** Takes what a refusal names into the problems. The first that has a step is gone to from the returned `first`. */
+  const takeRefusal = (errors: { path: string; message: string }[]) => {
+    const { flows } = splitRefusal(errors);
+    if (flows.length === 0) return undefined;
+    const problems = refusalProblems(flows, opened ?? path, flowNodes);
+    setRefusal(problems);
+    const placed = problems.find((one) => one.node);
+    return {
+      count: refusedCount(flows),
+      ...(placed ? { goToFirst: () => goToProblem(placed) } : {}),
+    };
+  };
+  /** A test run that was refused for the flow's own faults: said by the panel, and listed. */
+  const refuseTest = (error: unknown): boolean => {
+    const refused = error as ApiError;
+    if (refused.status !== 400 || !Array.isArray(refused.fields)) return false;
+    const taken = takeRefusal(refused.fields);
+    if (!taken) return false;
+    setTestRefusal({
+      count: taken.count,
+      ...(taken.goToFirst ? { goToFirst: taken.goToFirst } : {}),
+    });
+    return true;
+  };
   // Errors are the form's to show, by field. The test runs what is saved, so a change is saved first.
   const runTest = async (input: unknown) => {
     setStartingTest(true);
@@ -1887,12 +1923,17 @@ export function FlowEditor({
           : {}),
         ...(testAll ? { withAllDrafts: true } : {}),
       });
+      setRefusal([]);
+      setTestRefusal(undefined);
       ranWith.current = {
         run: started.runId,
         sample: samplesRef.current.find((one) => one.id === testSample)?.name,
       };
       setTestRunId(started.runId);
       setEditedSinceTest(false);
+    } catch (error) {
+      // A refusal for what is wrong in the flow is told in its problems, where each goes to its field.
+      if (!refuseTest(error)) throw error;
     } finally {
       setStartingTest(false);
     }
@@ -1911,7 +1952,8 @@ export function FlowEditor({
       setEditedSinceTest(false);
       setTesting(true);
     } catch (error) {
-      notify.error(error);
+      if (refuseTest(error)) setTesting(true);
+      else notify.error(error);
     }
   };
   const testBlocked =
@@ -2999,6 +3041,7 @@ export function FlowEditor({
                   path={path}
                   disabled={busy}
                   onDeployed={() => setState("deployed")}
+                  onRefused={takeRefusal}
                 />
               ) : null}
             </>
@@ -3095,6 +3138,7 @@ export function FlowEditor({
               blocked={testBlocked}
               run={live.run}
               error={live.error}
+              refused={testRefusal}
               samples={samples}
               sample={testSample}
               onSample={setTestSample}
