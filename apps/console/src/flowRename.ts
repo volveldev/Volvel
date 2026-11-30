@@ -140,7 +140,80 @@ export function renameInExpression(
   return { expression: out, count: found.length };
 }
 
+/**
+ * Where a field of the start is read in one expression: `trigger.<from>` and `trigger['<from>']`,
+ * found by parsing, as a step is, and not where a macro binds `trigger` for itself.
+ */
+function fieldPlaces(expression: string, from: string): { start: number; end: number }[] {
+  let ast: unknown;
+  try {
+    ast = cel.parse(expression).ast;
+  } catch {
+    return [];
+  }
+  const found: { start: number; end: number }[] = [];
+  const isTrigger = (node: unknown, bound: ReadonlySet<string>) =>
+    isNode(node) && node.op === "id" && node.args === "trigger" && !bound.has("trigger");
+  const walk = (value: unknown, bound: ReadonlySet<string>) => {
+    if (Array.isArray(value)) {
+      for (const one of value) walk(one, bound);
+      return;
+    }
+    if (!isNode(value) || value.op === "id") return;
+    const args = value.args as unknown[];
+    if (value.op === "." || value.op === ".?") {
+      const [target, field] = args as [unknown, string];
+      if (isTrigger(target, bound) && field === from) {
+        found.push({ start: value.range.end - from.length, end: value.range.end });
+        return;
+      }
+    } else if (value.op === "[]" || value.op === "[?]") {
+      const [target, key] = args as [unknown, unknown];
+      if (isTrigger(target, bound) && isNode(key) && key.op === "value" && key.args === from) {
+        found.push({ start: key.range.start + 1, end: key.range.end - 1 });
+        return;
+      }
+    } else if (value.op === "rcall") {
+      const [method, receiver, macroArgs] = args as [string, unknown, unknown[]];
+      walk(receiver, bound);
+      const count = BINDERS[method] ?? 0;
+      const names = (macroArgs ?? [])
+        .slice(0, count)
+        .map((one) => (isNode(one) && one.op === "id" ? (one.args as string) : undefined))
+        .filter((name): name is string => name !== undefined);
+      if (count > 0 && names.length === count) {
+        walk((macroArgs ?? []).slice(count), new Set([...bound, ...names]));
+      } else walk(macroArgs, bound);
+      return;
+    }
+    walk(value.args, bound);
+  };
+  walk(ast, new Set());
+  return found;
+}
+
+/** The expression with every read of the start's field `from` reading `to` instead, and how many there were. */
+export function renameFieldInExpression(
+  expression: string,
+  from: string,
+  to: string,
+): { expression: string; count: number } {
+  const found = fieldPlaces(expression, from).sort((a, b) => b.start - a.start);
+  let out = expression;
+  for (const place of found) out = out.slice(0, place.start) + to + out.slice(place.end);
+  return { expression: out, count: found.length };
+}
+
 type Expressions = Record<string, unknown>;
+
+/** A node's expressions with a field of the start renamed: what `renameInNode` does for a step. */
+export function renameFieldInNode<T extends Expressions>(
+  node: T,
+  from: string,
+  to: string,
+): { node: T; count: number } {
+  return renameInNode(node, from, to, renameFieldInExpression);
+}
 
 /**
  * A node's expressions renamed: every field the flow's language reads as an
@@ -150,11 +223,12 @@ export function renameInNode<T extends Expressions>(
   node: T,
   from: string,
   to: string,
+  rename: typeof renameInExpression = renameInExpression,
 ): { node: T; count: number } {
   let count = 0;
   const one = (value: unknown) => {
     if (typeof value !== "string") return value;
-    const renamed = renameInExpression(value, from, to);
+    const renamed = rename(value, from, to);
     count += renamed.count;
     return renamed.expression;
   };

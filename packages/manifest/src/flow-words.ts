@@ -607,3 +607,20 @@ export const EXPRESSION_OPERATORS = [
     description: "An item of a list by its place, a field of a map by its name.",
   },
 ] as const;
+
+/**
+ * The table a text of a start's input is a row id of: `{ "type": "string", "x-row-of": "inventory" }`.
+ * An annotation of the schema, not a type the engine checks: the console offers the table's rows to
+ * pick from, the scope types the field as that table's row id, and a deploy refuses a table that is
+ * not there.
+ */
+export const ROW_OF = "x-row-of";
+
+/** The table a schema says its text is a row id of, or nothing. */
+export function rowTableOf(schema: unknown): string | undefined {
+  const table =
+    typeof schema === "object" && schema !== null && !Array.isArray(schema)
+      ? (schema as Record<string, unknown>)[ROW_OF]
+      : undefined;
+  return typeof table === "string" && table !== "" ? table : undefined;
+}

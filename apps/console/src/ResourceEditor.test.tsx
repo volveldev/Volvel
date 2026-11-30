@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ResourceEditor, resourceProblems } from "./screens/ResourceEditor.tsx";
 import { show } from "./testing.tsx";
@@ -154,14 +154,15 @@ test("a path that is not one is refused here, and nothing is sent", async () => 
 
 test("a schedule from the repository opens with its settings, and saving takes it over", async () => {
   show(<ResourceEditor root={root} link={link} kind="schedule" path="orders/nightly" editable />);
-  expect(((await screen.findByLabelText("When, as a cron line")) as HTMLInputElement).value).toBe(
-    "0 2 * * *",
-  );
+  // Daily at 02:00, with the cron line kept for reference.
+  expect(await screen.findByRole("button", { name: /^As cron 0 2 \* \* \*/ })).toBeTruthy();
+  expect((screen.getByRole("radio", { name: "Daily" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getByText(/defined in code, in the tenant's repository/)).toBeTruthy();
   // The input is a form drawn from the script's schema.
   expect(((await screen.findByLabelText("Full")) as HTMLInputElement).checked).toBe(true);
-  // The next times are shown.
-  expect((await screen.findAllByRole("listitem")).length).toBe(5);
+  // The next three times are shown.
+  const runs = await screen.findByRole("region", { name: "Next runs" });
+  await waitFor(() => expect(within(runs).getAllByRole("listitem").length).toBe(3));
   // A source for schedules is offered because the workspace has one.
   expect(screen.getByText("Trigger source (optional)")).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Turned on"));
@@ -183,7 +184,7 @@ test("a trigger source that is only a draft is offered where a polling source is
 
 test("a schedule the repository's code defines is moved to a file as it is, by a draft that takes it over", async () => {
   show(<ResourceEditor root={root} link={link} kind="schedule" path="orders/nightly" editable />);
-  await screen.findByLabelText("When, as a cron line");
+  await screen.findByRole("button", { name: /^As cron 0 2/ });
   // It says the file it becomes, and what to do in the code afterwards.
   expect(screen.getByText("orders/nightly.schedule.yaml")).toBeTruthy();
   expect(
@@ -214,14 +215,15 @@ test("a schedule can start a flow, with input drawn from its manual trigger, and
   await screen.findByText(/The input does not fit what it starts/);
   expect(saved()).toBeUndefined();
   fireEvent.input(sku, { target: { value: "A-1" } });
-  fireEvent.input(screen.getByLabelText("When, as a cron line"), {
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+  fireEvent.input(screen.getByLabelText("As cron"), {
     target: { value: "nonsense" },
   });
   // Said under the times, and among what stops it being saved.
   expect(
     (await screen.findAllByText(/"nonsense" is not a usable cron expression/)).length,
   ).toBeGreaterThan(0);
-  fireEvent.input(screen.getByLabelText("When, as a cron line"), {
+  fireEvent.input(screen.getByLabelText("As cron"), {
     target: { value: "0 3 * * *" },
   });
   await waitFor(() =>
@@ -301,7 +303,10 @@ test("a production workspace shows a resource and offers no way to change it", a
   );
   await screen.findByText(/This is a production workspace/);
   expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull();
-  expect((screen.getByLabelText("When, as a cron line") as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByRole("button", { name: /^As cron/ }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+  expect((screen.getByRole("radio", { name: "Custom" }) as HTMLInputElement).disabled).toBe(true);
 });
 
 test("a data source is declared with a path and a purpose, and saved as a draft (QSD-MP1)", async () => {
@@ -351,7 +356,7 @@ test("a new trigger asked for as a form opens with a form to fill in, and saves"
   history.replaceState(history.state, "", `${location.pathname}?type=form`);
   show(<ResourceEditor root={root} link={link} kind="trigger" path={undefined} editable />);
   expect(await screen.findByLabelText("Title of the form")).toHaveProperty("value", "Tell us");
-  expect(screen.getByLabelText("Label of field 1")).toHaveProperty("value", "Message");
+  expect(screen.getByRole("button", { name: /^Message, required, long text/ })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Path of the new trigger"), {
     target: { value: "forms/contact" },
   });

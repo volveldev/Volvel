@@ -19,6 +19,7 @@ import { CelField } from "./CelField.tsx";
 import {
   type BuilderRow,
   FieldBuilder,
+  type FieldsChange,
   NEW_BUILDER_ROW,
   rowOfSchema,
   SCHEMA_KINDS,
@@ -649,9 +650,20 @@ export function InputSchemaField({
   onChange,
   kept,
   heading = "What it takes, field by field",
+  tables,
+  renames = false,
+  readAs,
+  note,
 }: {
   value: Record<string, unknown> | undefined;
-  onChange: (schema: Record<string, unknown> | undefined) => void;
+  /** With `renamed` when a field was renamed: the host may rewrite what reads it. */
+  onChange: (schema: Record<string, unknown> | undefined, change?: FieldsChange) => void;
+  /** The workspace's tables, for a field that is a row of one; undefined while read. */
+  tables?: Option[] | undefined;
+  /** The host rewrites the steps that read a renamed field. */
+  renames?: boolean;
+  readAs?: (name: string) => string;
+  note?: string;
   /**
    * Where the text that is not a schema yet is kept while another step is open, by the host
    * (this field is drawn again when its step is chosen again). Nothing is kept for text that is saved.
@@ -665,6 +677,8 @@ export function InputSchemaField({
     return unsaved === undefined ? undefined : problemOf(unsaved);
   });
   const shown = fieldsOf(value);
+  const cannot = "why" in shown ? shown.why : undefined;
+  const [json, setJson] = useState(cannot !== undefined || problem !== undefined);
   const [rows, setRows] = useState<BuilderRow[]>(() =>
     "rows" in shown ? shown.rows.map(rowOfSchema) : [],
   );
@@ -716,17 +730,26 @@ export function InputSchemaField({
     onChange(next.trim() === "" ? undefined : (JSON.parse(next) as Record<string, unknown>));
   };
   /** The form wrote: the JSON box shows what it made, once the rows make a schema. */
-  const write = (next: BuilderRow[]) => {
+  const write = (next: BuilderRow[], change?: FieldsChange) => {
     setRows(next);
     if (problemsOf(next.map(schemaRowOf)).size > 0) return;
     const schema = made(next);
     setText(textOf(schema));
     setProblem(undefined);
     kept?.set(undefined);
-    onChange(schema);
+    onChange(schema, change);
   };
-  const cannot = "why" in shown ? shown.why : undefined;
-  const [json, setJson] = useState(cannot !== undefined || problem !== undefined);
+  const jsonToggle = (
+    <button
+      type="button"
+      className="cursor-pointer border-0 bg-transparent p-0 text-body-sm text-action underline"
+      aria-expanded={json || cannot !== undefined}
+      onClick={() => setJson((now) => !now)}
+      disabled={cannot !== undefined}
+    >
+      JSON Schema
+    </button>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {cannot !== undefined ? (
@@ -754,23 +777,18 @@ export function InputSchemaField({
             problems={problems}
             heading={heading}
             disabled={problem !== undefined}
-            empty="No fields: any object is accepted. Add a field to say what it must hold."
+            empty="No fields yet: any object is accepted."
             fresh={() => ({ ...NEW_BUILDER_ROW, keep: { extras: {} } })}
             onChange={write}
+            tables={tables}
+            renames={renames}
+            {...(readAs ? { readAs } : {})}
+            {...(note ? { note } : {})}
+            aside={jsonToggle}
           />
         </>
       )}
-      <div className="flex justify-end">
-        <button
-          type="button"
-          className="cursor-pointer border-0 bg-transparent p-0 text-body-sm text-action underline"
-          aria-expanded={json || cannot !== undefined}
-          onClick={() => setJson((now) => !now)}
-          disabled={cannot !== undefined}
-        >
-          Edit as JSON Schema
-        </button>
-      </div>
+      {cannot !== undefined ? <div className="flex justify-end">{jsonToggle}</div> : null}
       <div hidden={!(json || cannot !== undefined)}>
         <JsonBox
           text={text}

@@ -72,6 +72,51 @@ describe("what a manifest refers to", () => {
   });
 });
 
+describe("a by-hand start's field that is a row of a table", () => {
+  const flow = (table: string): BundleManifest => ({
+    kind: "flow",
+    schemaVersion: 1,
+    path: "inventory/reorder",
+    ownership: "code",
+    body: {
+      nodes: {
+        by_hand: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: {
+              type: "object",
+              properties: {
+                line: { type: "string", "x-row-of": table },
+                lines: { type: "array", items: { type: "string", "x-row-of": table } },
+              },
+            },
+          },
+        },
+      },
+      edges: [],
+    },
+  });
+  const inventory: BundleManifest = {
+    kind: "table",
+    schemaVersion: 1,
+    path: "inventory",
+    ownership: "code",
+    body: { columns: { sku: { type: "text" } } },
+  };
+
+  test("names a table of the repository", () => {
+    expect(checkBundleManifests([flow("inventory"), inventory])).toEqual([]);
+  });
+
+  test("a table that is not there is refused, alone and in a list", () => {
+    expect(checkBundleManifests([flow("stock_lines"), inventory])).toEqual([
+      'inventory/reorder (flow): /body/nodes/by_hand/trigger/input/properties/line/x-row-of refers to "stock_lines", which is not a table in this repository.',
+      'inventory/reorder (flow): /body/nodes/by_hand/trigger/input/properties/lines/items/x-row-of refers to "stock_lines", which is not a table in this repository.',
+    ]);
+  });
+});
+
 describe("what a trigger source names", () => {
   test("a connection or variable that is not in the repository is caught, as for a script", () => {
     const source: BundleManifest = {

@@ -27,7 +27,7 @@ import { Apps } from "./Apps.tsx";
 import { AuditTable } from "./Audit.tsx";
 import type { CodeKind } from "./Authoring.tsx";
 import { Branding } from "./Branding.tsx";
-import { Sources, SourceView, Tables, TableView } from "./Data.tsx";
+import { Sources, SourceView, Tables, TableView, WorkspaceRowPicker } from "./Data.tsx";
 import { Domains } from "./Domains.tsx";
 import { EndUsers } from "./EndUsers.tsx";
 import { TenantExport, WorkspaceSettings } from "./Environments.tsx";
@@ -593,7 +593,16 @@ const WORKSPACE_TABS = new Set([
   "variables",
 ]);
 
-function WorkspaceDetail({
+/** A workspace's screens, where every form that asks for a row of a table offers its rows. */
+function WorkspaceDetail(props: Parameters<typeof WorkspaceScreens>[0]) {
+  return (
+    <WorkspaceRowPicker root={`${props.base}/workspaces/${props.workspaceId}`}>
+      <WorkspaceScreens {...props} />
+    </WorkspaceRowPicker>
+  );
+}
+
+function WorkspaceScreens({
   base,
   tenantId,
   workspaceId,

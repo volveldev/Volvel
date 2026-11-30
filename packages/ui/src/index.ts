@@ -107,8 +107,10 @@ export {
   checkValue,
   cleaned as cleanedValue,
   type JsonSchema,
+  type RowFieldProps,
   SchemaForm,
   type SchemaFormProps,
+  SchemaRowField,
   startValue,
 } from "./SchemaForm.tsx";
 export { SideSheet, type SideSheetProps } from "./SideSheet.tsx";

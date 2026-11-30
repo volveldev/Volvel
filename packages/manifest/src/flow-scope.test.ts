@@ -40,6 +40,18 @@ describe("schemaToScopeType", () => {
     });
   });
 
+  test("a text with x-row-of is the row id of that table", () => {
+    expect(schemaToScopeType({ type: "string", "x-row-of": "inventory" })).toEqual({
+      kind: "string",
+      rowOf: "inventory",
+    });
+    expect(
+      schemaToScopeType({ type: "array", items: { type: "string", "x-row-of": "inventory" } }),
+    ).toEqual({ kind: "list", item: { kind: "string", rowOf: "inventory" } });
+    // Empty, or not text: not a table.
+    expect(schemaToScopeType({ type: "string", "x-row-of": "" })).toEqual({ kind: "string" });
+  });
+
   test("nullable, unions and what cannot be drawn are any, and nothing throws", () => {
     const any = { kind: "any" };
     expect(schemaToScopeType({ type: ["string", "null"] })).toEqual(any);
@@ -201,6 +213,38 @@ describe("starts", () => {
       type: { kind: "string" },
     });
     expect(clinic(two(undefined, ["northside"])).type).toEqual({ kind: "string" });
+  });
+
+  test("a field that is a row of a table is typed as that table's row id, and two starts agree on it", () => {
+    const rowOf = (table?: string): FlowNode => ({
+      type: "trigger",
+      trigger: {
+        type: "manual",
+        input: {
+          type: "object",
+          properties: { line: { type: "string", ...(table ? { "x-row-of": table } : {}) } },
+          required: ["line"],
+        },
+      },
+    });
+    const two = (a?: string, b?: string): FlowBody => ({
+      nodes: { one: rowOf(a), two: rowOf(b), last: set() },
+      edges: [
+        { from: "one", to: "last" },
+        { from: "two", to: "last" },
+      ],
+    });
+    const line = (body: FlowBody) => field(trigger(scopeAt(body, "last", "values/x")), "line");
+    expect(line(two("inventory", "inventory"))).toMatchObject({
+      optional: false,
+      type: { kind: "string", rowOf: "inventory" },
+    });
+    // Text from one start and a row id from the other is text, sent by both.
+    expect(line(two("inventory", undefined))).toMatchObject({
+      optional: false,
+      type: { kind: "string" },
+    });
+    expect(line(two("inventory", undefined)).type).not.toHaveProperty("rowOf");
   });
 
   test("a single start gives its own type", () => {

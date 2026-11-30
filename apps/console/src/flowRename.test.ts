@@ -1,6 +1,39 @@
 import { expect, test } from "vitest";
 import { pasteSteps } from "./flowClipboard.ts";
-import { freeStepName, renameInExpression, renameInNode, stepNameProblem } from "./flowRename.ts";
+import {
+  freeStepName,
+  renameFieldInExpression,
+  renameFieldInNode,
+  renameInExpression,
+  renameInNode,
+  stepNameProblem,
+} from "./flowRename.ts";
+
+test("renaming a field of the start rewrites trigger.<name> and trigger['<name>'], and nothing else", () => {
+  expect(
+    renameFieldInExpression(
+      "trigger.line + trigger['line'] + has(trigger.line) + 'trigger.line' + trigger.lines + quote.line",
+      "line",
+      "stock",
+    ),
+  ).toEqual({
+    expression:
+      "trigger.stock + trigger['stock'] + has(trigger.stock) + 'trigger.line' + trigger.lines + quote.line",
+    count: 3,
+  });
+  // A macro that binds `trigger` for itself reads its own.
+  expect(
+    renameFieldInExpression("xs.map(trigger, trigger.line) + [trigger.line]", "line", "stock")
+      .expression,
+  ).toBe("xs.map(trigger, trigger.line) + [trigger.stock]");
+  const { node, count } = renameFieldInNode(
+    { type: "script", script: "inventory/place-order", inputs: { line: "trigger.line" } },
+    "line",
+    "stock",
+  );
+  expect(node.inputs).toEqual({ line: "trigger.stock" });
+  expect(count).toBe(1);
+});
 
 const rename = (expression: string, from = "quote", to = "price") =>
   renameInExpression(expression, from, to);

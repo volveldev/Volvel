@@ -129,13 +129,42 @@ test("each other kind has its sentence", () => {
 
 test("a start says what starts the flow", () => {
   expect(say({ type: "trigger", trigger: { type: "manual" } }, ["quote"])).toBe(
-    "Starts the flow by hand, from the API, by an agent or from another flow. Then goes to quote.",
+    "Starts when someone presses Start, or when an agent, the API or another flow starts it. Then goes to quote.",
+  );
+  expect(
+    say(
+      {
+        type: "trigger",
+        trigger: {
+          type: "manual",
+          input: {
+            type: "object",
+            properties: { sku: { type: "string" }, line: { type: "string" } },
+          },
+        },
+      },
+      ["quote"],
+    ),
+  ).toBe(
+    "Starts when someone presses Start, or when an agent, the API or another flow starts it. Asks for 2 fields. Then goes to quote.",
   );
   expect(say({ type: "trigger", trigger: { type: "event", event: "inventory/low" } })).toBe(
     "Starts the flow when inventory/low is published. Then the flow ends.",
   );
   expect(say({ type: "trigger", trigger: { type: "schedule", cron: "0 9 * * 1" } })).toBe(
-    "Starts the flow on the schedule 0 9 * * 1. Then the flow ends.",
+    "Starts on Mondays at 09:00, UTC time. Then the flow ends.",
+  );
+  expect(
+    say(
+      {
+        type: "trigger",
+        trigger: { type: "schedule", cron: "0 8 * * 1-5", timezone: "America/Denver" },
+      },
+      ["quote"],
+    ),
+  ).toBe("Starts every weekday at 08:00, Denver time. Then goes to quote.");
+  expect(say({ type: "trigger", trigger: { type: "schedule", cron: "0 0 1 * *" } })).toBe(
+    "Starts the flow on the schedule 0 0 1 * *. Then the flow ends.",
   );
 });
 

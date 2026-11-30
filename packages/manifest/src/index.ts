@@ -170,6 +170,8 @@ export {
   flowUpstream,
   OPEN_OBJECT,
   RESERVED_STEP_NAMES,
+  ROW_OF,
+  rowTableOf,
   type ScopeField,
   type ScopeOptions,
   type ScopeRoot,

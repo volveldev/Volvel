@@ -72,8 +72,9 @@ const deployedByHand = {
 test("a deployed schema, its keys scrambled, shows in its x-order in the field builder and the preview", () => {
   expect(Object.keys(deployedByHand.properties)).not.toEqual(BY_HAND_ORDER);
   const { container } = render(<InputSchemaField value={deployedByHand} onChange={() => {}} />);
-  const names = [...container.querySelectorAll<HTMLInputElement>('input[name$="-name"]')].map(
-    (one) => one.value,
+  // Each row says how later steps read it: trigger · line.
+  const names = [...container.querySelectorAll<HTMLElement>("[data-read-as]")].map((one) =>
+    one.textContent?.replace("trigger · ", ""),
   );
   expect(names).toEqual(BY_HAND_ORDER);
   cleanup();
@@ -273,4 +274,106 @@ test("This flow draws what each start sends for two starts, and not for one", ()
   const one = fixture();
   drawn({ nodes: { low: one.nodes.low }, edges: [] } as unknown as FlowBody);
   expect(screen.queryByRole("region", { name: "What each start sends" })).toBeNull();
+});
+
+/** The by_hand schema with its stock line a row of `inventory`, a list, and labels. */
+const rowsOf = {
+  type: "object",
+  properties: {
+    line: { type: "string", title: "Stock line", "x-row-of": "inventory", format: "uuid" },
+    clinic: { type: "string", title: "Clinic", enum: ["northside", "riverside", "hilltop"] },
+    sku: { type: "string", title: "SKU" },
+    skus: { type: "array", items: { type: "string" } },
+  },
+  required: ["line", "clinic"],
+};
+
+test("a row of a table and a list are fields of their own kinds, and a round trip keeps them", () => {
+  const shown = fieldsOf(rowsOf);
+  if (!("rows" in shown)) throw new Error(shown.why);
+  const rows = shown.rows.map(rowOfSchema);
+  expect(rows.map((one) => one.kind)).toEqual(["rowOf", "pick", "text", "list"]);
+  expect(rows[0]?.table).toBe("inventory");
+  expect(rows[3]?.item).toBe("string");
+  expect(schemaOf(rows.map(schemaRowOf), shown.title, shown.extras)).toEqual({
+    ...rowsOf,
+    "x-order": ["line", "clinic", "sku", "skus"],
+  });
+  // Row of changed to Text: the table and the row id's format go with it.
+  const text = schemaRowOf({ ...(rows[0] as (typeof rows)[number]), kind: "text" });
+  expect(text).toMatchObject({ type: "string", format: undefined });
+  expect(text.rowOf).toBeUndefined();
+  // A list of something the form does not offer is the JSON box's.
+  expect(
+    fieldsOf({ type: "object", properties: { a: { type: "array", items: { type: "object" } } } }),
+  ).toEqual({ why: '"a" is a list the form does not offer.' });
+});
+
+test("the start form is a list of rows: chip, kind and what follows; Alt+Down moves a row and writes the order", () => {
+  const seen: Record<string, unknown>[] = [];
+  render(
+    <InputSchemaField
+      value={rowsOf}
+      tables={[{ value: "inventory", label: "inventory" }]}
+      onChange={(schema) => seen.push(schema as Record<string, unknown>)}
+    />,
+  );
+  const line = screen.getByRole("button", { name: /^Stock line, required, row id/ });
+  expect(line.textContent).toContain("trigger · line");
+  expect(line.textContent).toContain("a row of inventory");
+  expect(screen.getByRole("button", { name: /^Clinic, required, pick one/ }).textContent).toContain(
+    "northside, riverside, hilltop",
+  );
+  expect(screen.getByRole("button", { name: /^skus, list/ }).textContent).toContain(
+    "a list of text",
+  );
+  const clinic = screen.getByRole("button", { name: /^Clinic/ });
+  fireEvent.keyDown(clinic, { key: "ArrowDown", altKey: true });
+  expect(seen.at(-1)?.["x-order"]).toEqual(["line", "sku", "clinic", "skus"]);
+  // No fields yet says so, with + Field under it.
+  cleanup();
+  render(<InputSchemaField value={undefined} onChange={() => {}} />);
+  expect(screen.getByText(/No fields yet/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Field" })).toBeTruthy();
+});
+
+test("a field's editor: the kind is chosen from tiles and the question after it follows; Row of offers the tables, or says there are none", async () => {
+  const seen: Record<string, unknown>[] = [];
+  render(
+    <InputSchemaField
+      value={rowsOf}
+      tables={[]}
+      renames
+      onChange={(schema) => seen.push(schema as Record<string, unknown>)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /^Stock line/ }));
+  expect(
+    await screen.findByText(/Read as trigger · line\. Renaming updates every step/),
+  ).toBeTruthy();
+  expect((screen.getByRole("radio", { name: "Row of" }) as HTMLInputElement).checked).toBe(true);
+  // This workspace has no tables: the table it names is kept, and said not to be here.
+  expect(screen.getByLabelText("Row of which table")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Text" }));
+  expect(screen.queryByLabelText("Row of which table")).toBeNull();
+  const last = seen.at(-1) as { properties: Record<string, unknown> };
+  expect(last.properties.line).toEqual({ type: "string", title: "Stock line" });
+  // Back to Row of, the table it had is kept.
+  fireEvent.click(screen.getByRole("radio", { name: "Row of" }));
+  expect((screen.getByLabelText("Row of which table") as HTMLSelectElement).value).toBe(
+    "inventory",
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Pick one" }));
+  expect(screen.getByLabelText("Choices")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Number" }));
+  expect(screen.getByLabelText("Smallest")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "List" }));
+  expect(screen.getByLabelText("A list of")).toBeTruthy();
+  // The tiles are one choice, by the arrow keys too: a radio group.
+  expect(screen.getAllByRole("radio").length).toBe(9);
+  // A field that was never a row of a table, in a workspace with none, is told where to make one.
+  fireEvent.click(screen.getByRole("button", { name: "Close the field's editor" }));
+  fireEvent.click(screen.getByRole("button", { name: /^SKU/ }));
+  fireEvent.click(await screen.findByRole("radio", { name: "Row of" }));
+  expect(screen.getByText("This workspace has no tables. Make one in Data.")).toBeTruthy();
 });

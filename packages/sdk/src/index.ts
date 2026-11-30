@@ -750,6 +750,15 @@ export type FlowNode = Record<string, unknown> & { type: string };
 
 const keyed = (key: string | undefined) => (key ? { key } : {});
 
+/**
+ * A field of a by-hand start's `input` that is the id of a row of `table`:
+ * `trigger.manual({ input: z.object({ line: rowOf("inventory") }) })`. The
+ * console offers that table's rows to pick from, later steps read the field as
+ * the table's row id, and a deploy refuses a table that is not there. It is
+ * written into the schema as `"x-row-of": "<table>"`, as a YAML flow says it.
+ */
+export const rowOf = (table: string) => z.string().meta({ "x-row-of": table });
+
 /** The entry points of a flow. A flow may have several, each leading into its own part of the graph. */
 export const trigger = {
   /**

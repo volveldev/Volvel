@@ -31,6 +31,8 @@ export interface SentenceContext {
   arrivals?: number | undefined;
 }
 
+import { timeWords } from "../scheduleWords.ts";
+
 type Settings = Record<string, unknown> & { type: string };
 
 const t = (text: string): SentencePart => ({ text });
@@ -66,7 +68,7 @@ export function durationWords(seconds: number): string {
 }
 
 const START_WORDS: Record<string, string> = {
-  manual: "Starts the flow by hand, from the API, by an agent or from another flow",
+  manual: "Starts when someone presses Start, or when an agent, the API or another flow starts it",
   schedule: "Starts the flow on a schedule",
   webhook: "Starts the flow when a request comes to its address",
   form: "Starts the flow when its form is sent",
@@ -98,9 +100,23 @@ function body(id: string, node: Settings, context: SentenceContext): SentencePar
       }
       if (type === "schedule") {
         const cron = str(trigger.cron);
+        const words = cron ? timeWords(cron) : undefined;
+        const zone = str(trigger.timezone);
+        // "America/Denver" is "Denver time"; a zone of no city is said as it is.
+        const city = zone?.includes("/") ? zone.split("/").pop()?.replace(/_/g, " ") : zone;
+        if (words) return [t(`Starts ${words}, ${city ?? "UTC"} time.`)];
         return cron
           ? [t("Starts the flow on the schedule "), { code: cron }, t(".")]
           : [t(`${START_WORDS.schedule}.`)];
+      }
+      if (type === "manual") {
+        const input = trigger.input as { properties?: Record<string, unknown> } | undefined;
+        const count = Object.keys(input?.properties ?? {}).length;
+        return [
+          t(
+            `${START_WORDS.manual}.${count > 0 ? ` Asks for ${count} field${count === 1 ? "" : "s"}.` : ""}`,
+          ),
+        ];
       }
       return [t(`${START_WORDS[type] ?? "Starts the flow"}.`)];
     }

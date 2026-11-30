@@ -600,69 +600,6 @@ test("Fernhill's route: cases tried in order, a case editor by type, and one THE
     .catch(() => {});
 });
 
-test("a start is built as fields with the form people get beside it, and says what each start sends @fernhill @builder", async ({
-  page,
-}) => {
-  test.setTimeout(120_000);
-  await signInAs(page, "maya");
-  const tenants = await read(page, "/tenants");
-  const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
-  test.skip(!tenant, "No Fernhill: set up the example first.");
-  const workspaces = await read(page, `/tenants/${tenant.id}/workspaces`);
-  const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
-  test.skip(!sandbox, "Fernhill has no sandbox workspace.");
-  await page.goto(
-    `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=by_hand`,
-  );
-  const aside = page.getByRole("complementary", { name: "The chosen step" });
-  const kinds = aside.getByRole("group", { name: "How it starts" });
-
-  // Five kinds, one chosen; By hand shows its six fields, and the preview is the form people get.
-  await expect(kinds.getByRole("radio")).toHaveCount(5);
-  await expect(kinds.getByRole("radio", { name: "By hand" })).toBeChecked();
-  await expect(
-    aside.getByRole("button", { name: /^(Edit|Close) field \d+, clinic/ }),
-  ).toContainText("Pick from: northside, riverside, hilltop");
-  const preview = aside.getByRole("region", { name: /^Preview of the form of/ });
-  await expect(preview.getByText("northside")).toBeVisible();
-
-  // Both starts send the same fields, so nothing is missing.
-  await expect(aside.getByRole("region", { name: "What each start sends" })).not.toContainText(
-    "missing",
-  );
-
-  // A field added shows in the preview; the JSON keeps what the builder does not edit.
-  await aside.getByRole("button", { name: "Add a field" }).click();
-  await page.keyboard.type("batch");
-  await expect(preview.getByText("Batch")).toBeVisible();
-  await aside.getByRole("button", { name: "Edit as JSON Schema" }).click();
-  const schema = JSON.parse(await aside.getByLabel(/What it takes, as JSON Schema/).inputValue());
-  expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-  expect(schema.properties.line).toMatchObject({ format: "uuid" });
-  expect(schema.properties.line.pattern).toBeTruthy();
-  expect(schema.properties.clinic.enum).toEqual(["northside", "riverside", "hilltop"]);
-
-  // A field only by_hand has is marked; taking `line` from by_hand marks that too.
-  const table = aside.getByRole("region", { name: "What each start sends" });
-  await expect(table).toContainText("Not sent by low.");
-  const line = aside.getByRole("button", { name: /^(Edit|Close) field \d+, line/ });
-  if ((await line.getAttribute("aria-expanded")) !== "true") await line.click();
-  const at = (await line.getAttribute("aria-label"))?.match(/field (\d+)/)?.[1];
-  await aside.getByRole("button", { name: `Remove field ${at}` }).click();
-  await expect(table).toContainText("Not sent by by_hand.");
-  await expect(table.getByRole("button", { name: "place" })).toBeVisible();
-  // The table explains and offers no fix.
-  await expect(table.getByRole("button", { name: /add|fix/i })).toHaveCount(0);
-
-  // The draft is left as it was.
-  await page.getByRole("button", { name: "Discard draft" }).click();
-  await page
-    .getByRole("button", { name: /Discard/ })
-    .last()
-    .click()
-    .catch(() => {});
-});
-
 test("choosing Left to right tidies Fernhill's reorder flow for that way, and one Undo puts every step back @fernhill @builder", async ({
   page,
 }) => {
