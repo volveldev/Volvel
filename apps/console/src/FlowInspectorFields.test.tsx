@@ -355,9 +355,9 @@ describe("the inspector of a flow's steps", () => {
         ],
       },
       "calc",
-      /Where it goes next/,
+      "If it fails",
     );
-    change("On failure, go to", "oops");
+    change("When it fails", "oops");
     const saved = await lastSaved();
     expect(saved.edges).toContainEqual({ from: "calc", to: "oops", error: true });
   });
@@ -428,6 +428,62 @@ describe("the inspector of a flow's steps", () => {
     fireEvent.click(await screen.findByRole("option", { name: /Gate/ }));
     const saved = await lastSaved();
     expect(saved.nodes.send).toEqual({ type: "script", script: "core/gate", inputs: {} });
+  });
+
+  test("a step's panel draws the sections its kind uses, in the design's order", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          calc: { type: "script", script: "core/gate", inputs: {} },
+          route: { type: "branch", cases: [{ name: "big", when: "trigger.n > 1" }] },
+        },
+        edges: [
+          { from: "start", to: "calc" },
+          { from: "calc", to: "route" },
+        ],
+      },
+      "calc",
+      "Lets a few through.",
+    );
+    const aside = () => screen.getByRole("complementary", { name: "The chosen step" });
+    const sections = () =>
+      [...aside().querySelectorAll("[data-section]")].map((one) =>
+        one.getAttribute("data-section"),
+      );
+    expect(sections()).toEqual(["runs", "input", "uses", "next", "fails"]);
+    cleanup();
+    history.replaceState(null, "", "/?step=route");
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    await waitFor(() => expect(sections()).toEqual(["runs", "where", "fails"]));
+    // Each section is a labelled region, headed in the design's words.
+    expect(within(aside()).getByRole("region", { name: "Where each outcome goes" })).toBeTruthy();
+  });
+
+  test("the header's count goes to the first problem, and on each press to the next", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          one: { type: "script", script: "" },
+          two: { type: "script", script: "" },
+        },
+        edges: [
+          { from: "start", to: "one" },
+          { from: "one", to: "two" },
+        ],
+      },
+      "start",
+      /It starts/,
+    );
+    const count = await screen.findByRole("button", { name: /2 problems to fix/ });
+    expect(count.textContent).toContain("2 problems to fix");
+    const aside = () => screen.getByRole("complementary", { name: "The chosen step" });
+    const named = () => (within(aside()).getByLabelText("Name") as HTMLInputElement).value;
+    fireEvent.click(count);
+    await waitFor(() => expect(named()).toBe("one"));
+    fireEvent.click(count);
+    await waitFor(() => expect(named()).toBe("two"));
   });
 
   test("changing script keeps what the new one has, takes back what the old one's picks handed over", () => {
