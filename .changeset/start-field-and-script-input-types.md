@@ -12,5 +12,5 @@
   schema, are still only a warning.
 - **A script input of the wrong type is now refused.** An input given as text where the script
   declares a number (`total: 'abc'`, in `inputs` or inside a whole `input` map) is an error, and
-  so is a whole `input` map that leaves out a key the script requires. A key the script does not
+  so is a whole `input` map that leaves out a key the script, or the sub-flow you call, requires. A key the script does not
   take is a warning. An input the script does not type is never refused.

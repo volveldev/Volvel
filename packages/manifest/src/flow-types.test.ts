@@ -225,6 +225,45 @@ describe("checkFlowTypes", () => {
     expect(found[0]?.message).toContain('by_hand does not send "line": only low does');
   });
 
+  test("a sub-flow's input map is read against the child's manual input, as a script's is", () => {
+    const child = flow(
+      {
+        start: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: {
+              type: "object",
+              properties: { sku: { type: "string" }, quantity: { type: "integer" } },
+              required: ["sku", "quantity"],
+            },
+          },
+        },
+      },
+      [],
+      "flows/child",
+    );
+    const parent = (kind: string, input: string) =>
+      flow(
+        {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          call:
+            kind === "subflow"
+              ? { type: "subflow", flow: "flows/child", input }
+              : { type: "foreach", items: "[1]", flow: "flows/child", input },
+        },
+        [{ from: "start", to: "call" }],
+      );
+    for (const kind of ["subflow", "foreach"]) {
+      const bad = checkFlowTypes([child, parent(kind, "{'sku': 'a'}")]);
+      expect(bad).toHaveLength(1);
+      expect(bad[0]?.path).toBe("/body/nodes/call/input");
+      expect(bad[0]?.message).toContain('"quantity" is required');
+      expect(checkFlowTypes([child, parent(kind, "{'sku': 'a', 'quantity': 2}")])).toEqual([]);
+      expect(checkFlowTypes([child, parent(kind, "dyn({'sku': 'a'})")])).toEqual([]);
+    }
+  });
+
   test("only limits the flows checked", () => {
     const manifests = [
       quote({ amount: { type: "string" } }),

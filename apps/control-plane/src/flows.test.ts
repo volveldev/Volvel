@@ -283,7 +283,7 @@ function bundle(
     ),
     flow(
       "calls-typed",
-      { start: manual, child: { type: "subflow", flow: "typed", input: "{'sku': 'A'}" } },
+      { start: manual, child: { type: "subflow", flow: "typed", input: "dyn({'sku': 'A'})" } },
       [["start", "child"]],
     ),
     flow(
@@ -911,6 +911,21 @@ describe("a bundle with a broken flow is refused at upload, with the flow, node 
         )
       ).status,
     ).toBeLessThan(300);
+  });
+
+  test("a sub-flow's input written as a map that lacks a key the child requires is refused, naming the step and key (typegate)", async () => {
+    const found = await problems(
+      flow(
+        "typegate-child",
+        { start: manual, child: { type: "subflow", flow: "typed", input: "{'sku': 'A'}" } },
+        [["start", "child"]],
+      ),
+    );
+    expect(found).toEqual([
+      expect.stringMatching(
+        /^typegate-child \(flow\): \/body\/nodes\/child\/input "quantity" is required here and not given/,
+      ),
+    ]);
   });
 
   test("a step called by a name an expression keeps is refused, naming the step and a way out", async () => {

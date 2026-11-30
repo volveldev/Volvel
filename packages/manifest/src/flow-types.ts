@@ -46,12 +46,23 @@ function inputKind(schema: JsonSchema | undefined): ScopeKind | undefined {
     : undefined;
 }
 
+/** The input schema of the one manual start of a flow, when it has one. */
+function manualInput(child: FlowBody | undefined): JsonSchema | undefined {
+  const starts = Object.values(child?.nodes ?? {}).filter(
+    (node) => node.type === "trigger" && node.trigger.type === "manual",
+  );
+  const only = starts.length === 1 ? starts[0] : undefined;
+  return only?.type === "trigger" && only.trigger.type === "manual"
+    ? only.trigger.input
+    : undefined;
+}
+
 /**
  * What an expression field of a step must give, by its place in the step (`flowExpressions`' own
  * paths). The one function the deploy check and the editor both read, so they cannot disagree:
  * - a branch's `when` and an event's filter: true or false; a foreach's `items`: a list; a header: text;
  * - a script's `inputs/<name>`: the kind of that input in the script's schema, when it is plain;
- * - a script's whole `input`, written as a map: the keys of its schema.
+ * - a script's, sub-flow's or foreach flow's whole `input`, written as a map: the keys of its schema.
  * Anything untyped or `any` asks for nothing, so it is never an error.
  */
 export function expectationOf(
@@ -78,6 +89,15 @@ export function expectationOf(
       const shape = schemaToScopeType(context.scriptInput?.(node.script));
       return shape.kind === "object" ? { shape } : {};
     }
+  }
+  // A sub-flow, or a foreach that runs a flow, is given what the child's one manual start takes.
+  if (
+    (node?.type === "subflow" || node?.type === "foreach") &&
+    field === "input" &&
+    node.flow !== undefined
+  ) {
+    const shape = schemaToScopeType(manualInput(context.flow?.(node.flow)));
+    return shape.kind === "object" ? { shape } : {};
   }
   return {};
 }
