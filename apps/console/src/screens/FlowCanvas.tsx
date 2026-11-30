@@ -303,7 +303,7 @@ export function FlowCanvas({
   return (
     <div
       style={{ height }}
-      className="overflow-hidden rounded-control border border-line bg-sunken vx-no-handles"
+      className="overflow-hidden rounded-control bg-sunken vx-no-handles"
       data-testid="flow-canvas"
       data-readonly={onMove ? undefined : ""}
     >
