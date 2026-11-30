@@ -80,6 +80,7 @@ interface Option {
 
 const ACCENT: Record<(typeof PICKER_GROUPS)[number], string> = {
   "Your scripts": "text-action",
+  "Built in": "text-action",
   Flow: "text-attention",
   Logic: "text-ink",
   Starts: "text-success",
@@ -92,7 +93,8 @@ const scriptStep = (entry: ScriptEntry, stepName: (path: string) => string): Pic
 
 /**
  * The add-step picker (board 6): one list of what can be put on a flow, opened by Add step, the
- * key A, or a connection's +. Your scripts come first, then the kinds of step; the search field
+ * key A, or a connection's +. Your scripts come first, then the steps Volvel has built in, listed in
+ * full whatever the number of scripts, then the kinds of step; the search field
  * has the focus and the arrow keys walk the tiles, which are in reading order across both
  * columns. On a phone it is a sheet from the bottom, in one column. Tiles are drawn from the
  * kit's tokens only, so they read in light and dark.
@@ -104,6 +106,9 @@ export function StepPicker({
   scripts,
   scriptsState,
   onRetry,
+  builtIn,
+  builtInState,
+  onRetryBuiltIn,
   stepName,
   hasManualStart,
   mayWriteScripts,
@@ -120,6 +125,10 @@ export function StepPicker({
   scripts: ScriptEntry[];
   scriptsState: "loading" | "failed" | "ready";
   onRetry: () => void;
+  /** The steps Volvel has built in (GET /core-nodes): HTTP request, Send email, and the rest. */
+  builtIn: ScriptEntry[];
+  builtInState: "loading" | "failed" | "ready";
+  onRetryBuiltIn: () => void;
   /** The name a script's step starts from. */
   stepName: (path: string) => string;
   /** The flow already has a start by hand: another is refused. */
@@ -191,6 +200,20 @@ export function StepPicker({
         pick: () => "new",
       });
     }
+    // The built-in steps are few, and what a flow reaches for most: always listed in full.
+    for (const entry of builtIn) {
+      const hint = entry.description ?? "";
+      if (!fits(entry.label, entry.path, hint)) continue;
+      found.push({
+        key: `built-in:${entry.path}`,
+        group: "Built in",
+        title: entry.label,
+        hint,
+        Icon: entry.icon ? outlineIcon(entry.icon) : Braces,
+        accent: ACCENT["Built in"],
+        pick: () => scriptStep(entry, stepName),
+      });
+    }
     for (const kind of STEP_KINDS) {
       // A start has nothing before it: it is offered where nothing is chosen.
       if (kind.group === "Starts" && afterStep) continue;
@@ -198,7 +221,7 @@ export function StepPicker({
       found.push(kindOption(kind, hasManualStart));
     }
     return found;
-  }, [query, scripts, afterStep, mayWriteScripts, hasManualStart, stepName]);
+  }, [query, scripts, builtIn, afterStep, mayWriteScripts, hasManualStart, stepName]);
 
   // The active tile stays in range, and in view.
   useEffect(() => {
@@ -313,7 +336,12 @@ export function StepPicker({
   const groups = PICKER_GROUPS.map((group) => ({
     group,
     members: options.filter((one) => one.group === group),
-  })).filter((one) => one.members.length > 0 || (one.group === "Your scripts" && !wording));
+  })).filter(
+    (one) =>
+      one.members.length > 0 ||
+      (!wording &&
+        (one.group === "Your scripts" || (one.group === "Built in" && builtInState !== "ready"))),
+  );
   let index = -1;
 
   return (
@@ -410,6 +438,26 @@ export function StepPicker({
                       </div>
                       {group === "Your scripts" && scriptsState === "loading" ? (
                         <p className="m-0 px-1 text-meta text-ink-muted">Loading your scripts…</p>
+                      ) : null}
+                      {group === "Built in" && builtInState === "loading" ? (
+                        <p className="m-0 px-1 text-meta text-ink-muted">
+                          Loading the built-in steps…
+                        </p>
+                      ) : null}
+                      {group === "Built in" && builtInState === "failed" ? (
+                        <p
+                          role="alert"
+                          className="m-0 flex flex-wrap items-center gap-x-3 rounded-control bg-danger-soft px-2 py-1 text-meta text-danger"
+                        >
+                          The built-in steps could not be listed.
+                          <button
+                            type="button"
+                            className="min-h-11 font-medium underline sm:min-h-0"
+                            onClick={onRetryBuiltIn}
+                          >
+                            Try again
+                          </button>
+                        </p>
                       ) : null}
                       {group === "Your scripts" &&
                       scriptsState === "ready" &&

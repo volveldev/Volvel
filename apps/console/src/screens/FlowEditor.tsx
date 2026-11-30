@@ -1342,15 +1342,8 @@ export function FlowEditor({
       )?.target,
     };
   })();
-  /** The scripts the picker lists: the workspace's, then drafts, then the platform's own. */
+  /** The scripts the picker lists: the workspace's, then drafts. Built-in steps are apart. */
   const scriptEntries = useMemo<ScriptEntry[]>(() => {
-    const entry = (one: PickableNode, draft = false): ScriptEntry => ({
-      path: one.path,
-      label: one.label,
-      ...(one.description ? { description: one.description } : {}),
-      ...(one.icon ? { icon: one.icon } : {}),
-      ...(draft ? { draft } : {}),
-    });
     const own = pickable.filter((one) => !one.path.startsWith("core/"));
     const listed = new Set(pickable.map((one) => one.path));
     const draftsOnly: ScriptEntry[] = [
@@ -1363,13 +1356,17 @@ export function FlowEditor({
     ]
       .filter((one, at, all) => !listed.has(one) && all.indexOf(one) === at)
       .map((one) => ({ path: one, label: one, draft: true }));
-    return [
-      ...own.map((one) => entry(one)),
-      ...draftsOnly,
-      ...pickable.filter((one) => one.path.startsWith("core/")).map((one) => entry(one)),
-    ];
+    return [...own.map(pickerEntry), ...draftsOnly];
   }, [pickable, scripts.data, drafts.data]);
-  const scriptPaths = useMemo(() => new Set(scriptEntries.map((one) => one.path)), [scriptEntries]);
+  /** The steps Volvel has built in, which the picker lists in a group of their own. */
+  const builtInEntries = useMemo<ScriptEntry[]>(
+    () => (core.data?.items ?? []).map(pickerEntry),
+    [core.data],
+  );
+  const scriptPaths = useMemo(
+    () => new Set([...scriptEntries, ...builtInEntries].map((one) => one.path)),
+    [scriptEntries, builtInEntries],
+  );
   /** What the step in front of a new one gives, as the input schema of a script made for it. */
   const inputFor = (after: string | undefined): Record<string, unknown> => {
     const nothing = { type: "object", properties: {} };
@@ -2460,6 +2457,9 @@ export function FlowEditor({
         scripts={scriptEntries}
         scriptsState={scripts.error ? "failed" : scripts.data ? "ready" : "loading"}
         onRetry={scripts.reload}
+        builtIn={builtInEntries}
+        builtInState={core.error ? "failed" : core.data ? "ready" : "loading"}
+        onRetryBuiltIn={core.reload}
         stepName={stepNameFor}
         hasManualStart={nodes.some(
           (one) => (one.data.node as { trigger?: { type?: string } }).trigger?.type === "manual",
@@ -3735,3 +3735,11 @@ export function freeName(base: string, items: { name: string }[]): string {
   while (items.some((one) => one.name === `${base}_${n}`)) n++;
   return `${base}_${n}`;
 }
+
+/** A script as the add-step picker lists it. */
+const pickerEntry = (one: PickableNode): ScriptEntry => ({
+  path: one.path,
+  label: one.label,
+  ...(one.description ? { description: one.description } : {}),
+  ...(one.icon ? { icon: one.icon } : {}),
+});
