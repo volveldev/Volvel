@@ -451,9 +451,16 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* The keyboard's focus ring: how thick it is, and how far outside its control it is drawn. A
+ * canvas stands its corner controls in by both (the console's styles). Not a brand's to change. */
+:root {
+  --vx-focus-width: 2px;
+  --vx-focus-offset: 2px;
+}
+
 :focus-visible {
-  outline: 2px solid var(--vx-focus);
-  outline-offset: 2px;
+  outline: var(--vx-focus-width) solid var(--vx-focus);
+  outline-offset: var(--vx-focus-offset);
 }
 
 @media (prefers-reduced-motion: reduce) {
