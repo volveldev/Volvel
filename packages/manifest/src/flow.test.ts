@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
+import type { BundleManifest } from "./bundle.js";
+import { bundleExpressions } from "./bundle-check.js";
 import { checkFlow, type FlowBody, flowExpressions, upgradeFlowBody } from "./flow.js";
+import { RESERVED_STEP_NAMES } from "./flow-scope.js";
 import { registerPlatformKinds } from "./kinds.js";
 import { KindRegistry } from "./registry.js";
 
@@ -164,5 +167,68 @@ describe("an approval's outcomes", () => {
     expect(upgradeFlowBody(fresh)).toBe(fresh);
     const plain = { nodes: { start: manual }, edges: [] };
     expect(upgradeFlowBody(plain)).toBe(plain);
+  });
+});
+
+describe("short paths: a step's name is a root of every expression after it", () => {
+  const named = (name: string) =>
+    checkFlow({
+      nodes: { start: manual, [name]: { type: "set", values: { x: "1" } } },
+      edges: [{ from: "start", to: name }],
+    } as unknown as FlowBody);
+
+  test("a step cannot be called a root or a word CEL keeps, and the issue is at the step", () => {
+    for (const name of RESERVED_STEP_NAMES) {
+      const found = named(name);
+      expect(found, name).toHaveLength(1);
+      expect(found[0]?.path).toBe(`/body/nodes/${name}`);
+      expect(found[0]?.message, name).toContain(`"${name}"`);
+      expect(found[0]?.message, name).toContain("Choose another name");
+    }
+    expect(named("list")[0]?.message).toBe(
+      '"list" is a word CEL keeps, so a step cannot be called that. Choose another name, such as "list_step".',
+    );
+    expect(named("quote")).toEqual([]);
+  });
+
+  test("the six names the owner reserved are among them", () => {
+    for (const name of ["trigger", "now", "item", "index", "event", "steps"]) {
+      expect(RESERVED_STEP_NAMES).toContain(name);
+    }
+  });
+
+  test("each expression comes with the names it may read", () => {
+    const body = {
+      nodes: {
+        start: manual,
+        quote: { type: "set", values: { total: "1.0" } },
+        each: { type: "foreach", items: "trigger.rows", script: "x", input: "{'a': item}" },
+        later: { type: "set", values: { y: "quote.total" } },
+      },
+      edges: [
+        { from: "start", to: "quote" },
+        { from: "quote", to: "each" },
+        { from: "each", to: "later" },
+      ],
+    };
+    const found = bundleExpressions([
+      {
+        kind: "flow",
+        schemaVersion: 1,
+        path: "f",
+        workspace: "acme",
+        ownership: "code",
+        body,
+      } as unknown as BundleManifest,
+    ]);
+    const roots = (where: string) => found.find((one) => one.where.endsWith(where))?.roots;
+    expect(roots("/body/nodes/later/values/y")).toEqual(
+      expect.arrayContaining(["trigger", "steps", "now", "quote", "each"]),
+    );
+    expect(roots("/body/nodes/later/values/y")).not.toContain("item");
+    expect(roots("/body/nodes/each/input")).toEqual(
+      expect.arrayContaining(["item", "index", "quote"]),
+    );
+    expect(roots("/body/nodes/each/items")).not.toContain("item");
   });
 });

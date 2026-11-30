@@ -180,6 +180,7 @@ export {
   FLOW_STEPS,
   type FlowStartWords,
   type FlowStepWords,
+  reservedStepNameReason,
 } from "./flow-words.js";
 export {
   checkForm,

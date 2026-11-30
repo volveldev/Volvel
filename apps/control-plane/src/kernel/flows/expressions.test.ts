@@ -86,6 +86,38 @@ describe("wiring data between steps", () => {
   });
 });
 
+describe("optional access and the names a place may read", () => {
+  test("x.?y works, and an optional is its value or null, never {}", async () => {
+    expect(await evaluate("trigger.order.?id.orValue('none')")).toBe("1001");
+    expect(await evaluate("trigger.order.?line.orValue('none')")).toBe("none");
+    expect(await evaluate("trigger.order.?id")).toBe("1001");
+    expect(await evaluate("trigger.order.?line")).toBeNull();
+    expect(await evaluate("[trigger.order.?line, trigger.order.?id]")).toEqual([null, "1001"]);
+    expect(await evaluate("trigger.order.?line.hasValue()")).toBe(false);
+  });
+
+  test("a check with names accepts only those names, in each place", async () => {
+    const ok = (expression: string, names: string[]) =>
+      expressions.check(expression, names).then(
+        () => "ok",
+        (error) => error.message,
+      );
+    // A step's own name is a root only where the flow has it.
+    expect(await ok("quote.amount > 1.0", ["trigger", "steps", "now", "quote"])).toBe("ok");
+    expect(await ok("quote.amount > 1.0", ["trigger", "steps", "now"])).toMatch(/quote/);
+    // The roots differ by field: an event filter reads `event` only, tags read `trigger` only.
+    expect(await ok("event.name == 'a'", ["event"])).toBe("ok");
+    expect(await ok("trigger.x == 'a'", ["event"])).toMatch(/trigger/);
+    expect(await ok("steps.a.output.b == 'x'", ["trigger"])).toMatch(/steps/);
+    expect(await ok("item.sku", ["trigger", "steps", "now"])).toMatch(/item/);
+    expect(await ok("item.sku", ["trigger", "steps", "now", "item", "index"])).toBe("ok");
+    // Optional access and the timestamp conversion are known to the strict check as well.
+    expect(await ok("trigger.?line.orValue(string(now))", ["trigger", "now"])).toBe("ok");
+    // A name CEL will not take is left out, and does not break the others.
+    expect(await ok("quote.x", ["trigger", "list", "quote"])).toBe("ok");
+  });
+});
+
 describe("containment", () => {
   test("nothing outside the data can be reached", async () => {
     for (const expression of [

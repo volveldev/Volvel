@@ -5,6 +5,7 @@
  * for both, so a preview never says something the run would not.
  */
 import type { StepStatus } from "@volvel/db";
+import { RESERVED_STEP_NAMES } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 
 /** The part of a step's row an expression's context is made from. */
@@ -79,18 +80,27 @@ export async function buildContext(
 ): Promise<Record<string, unknown>> {
   const all = [...steps];
   const context: Record<string, unknown> = {};
+  // A step that succeeded is also a root named after itself: `quote.amount` reads
+  // `steps.quote.output.amount`. One that failed has none, and a name the roots keep is never one
+  // (a flow stored before those were refused still runs, reading its steps the long way).
+  const short: Record<string, unknown> = {};
   for (const step of all) {
     if (step.item_key !== "") continue;
-    if (step.status === "succeeded") context[step.node_id] = { output: await outputOf(step) };
-    else if (step.status === "failed")
+    if (step.status === "succeeded") {
+      const output = await outputOf(step);
+      context[step.node_id] = { output };
+      if (!RESERVED_STEP_NAMES.includes(step.node_id)) short[step.node_id] = output;
+    } else if (step.status === "failed")
       context[step.node_id] = { error: step.error ?? { message: "" } };
   }
   const trigger = all.find((step) => step.node_id === triggerNode && step.item_key === "");
   return {
+    ...short,
     trigger: trigger ? await outputOf(trigger) : {},
     steps: context,
     // The time the expression is worked out, as a CEL timestamp.
     now: new Date(),
+    // After the short roots, so `item` and `index` of a For each are never a step's.
     ...extra,
   };
 }
