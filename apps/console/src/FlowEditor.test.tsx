@@ -1,5 +1,5 @@
 import type { Edge } from "@xyflow/react";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import {
   carryName,
   FIT,
@@ -7,6 +7,7 @@ import {
   fitsWhole,
   followCases,
   insertAfter,
+  insertBetween,
   keepsAddress,
   problemsAt,
   problemsOf,
@@ -113,6 +114,147 @@ test("a branch added in the middle takes the connection on its first case (FLW-0
     ["branch", "second", "case:yes"],
     ["first", "branch", "next"],
   ]);
+});
+
+const down = (id: string, y = 0, x = 0) => ({ id, position: { x, y } });
+
+test("drawn top to bottom, a new step goes below the one it follows and takes over where it went", () => {
+  const placed = insertAfter(
+    [down("first"), down("second", 300)],
+    [edge("first", "second")],
+    "first",
+    "added",
+    { type: "set", values: {} } as never,
+    "vertical",
+  );
+  expect(placed.position.x).toBe(0);
+  expect(placed.position.y).toBeGreaterThan(0);
+  expect(placed.edges.map((one) => [one.source, one.target])).toEqual([
+    ["added", "second"],
+    ["first", "added"],
+  ]);
+});
+
+test("a step is put clear of another, across the flow when drawn top to bottom, down it when drawn left to right", () => {
+  const nodes = [down("first"), down("taken", 150)];
+  const below = insertAfter(nodes, [], "first", "added", undefined, "vertical").position;
+  expect(below.y).toBe(150);
+  expect(below.x).toBeGreaterThan(200);
+  const right = insertAfter(
+    [at("first"), { id: "taken", position: { x: 280, y: 0 } }],
+    [],
+    "first",
+    "added",
+    undefined,
+    "horizontal",
+  ).position;
+  expect(right.x).toBe(280);
+  expect(right.y).toBeGreaterThan(80);
+});
+
+test("with nothing to follow, a step goes past everything along the flow, unjoined", () => {
+  const nodes = [down("first"), down("second", 150)];
+  const placed = insertAfter(nodes, [], undefined, "added", undefined, "vertical");
+  expect(placed.position.y).toBe(300);
+  expect(placed.edges).toEqual([]);
+  expect(insertAfter([at("first"), at("second", 280)], [], undefined, "added").position.x).toBe(
+    560,
+  );
+});
+
+describe("a step put on a connection", () => {
+  test.each([
+    ["horizontal", [at("first"), at("second", 560)]],
+    ["vertical", [down("first"), down("second", 300)]],
+  ] as const)(
+    "drawn %s it ends the connection, and a new one leaves it for where that went",
+    (direction, nodes) => {
+      const placed = insertBetween(
+        [...nodes],
+        [edge("first", "second")],
+        "first->second",
+        "added",
+        { type: "set", values: {} } as never,
+        direction,
+      );
+      expect(
+        placed?.edges.map((one) => [one.id, one.source, one.target, one.sourceHandle]),
+      ).toEqual([
+        ["first->second", "first", "added", "next"],
+        ["added->second", "added", "second", "next"],
+      ]);
+      // Between the two ends along the flow, and nothing moved, as there was room.
+      const along = (point: { x: number; y: number }) =>
+        direction === "vertical" ? point.y : point.x;
+      expect(along(placed?.position as never)).toBeGreaterThan(0);
+      expect(along(placed?.position as never)).toBeLessThan(along(nodes[1]?.position as never));
+      expect(placed?.moved).toEqual({});
+    },
+  );
+  test("a branch case's connection keeps its case name on the first half", () => {
+    const placed = insertBetween(
+      [at("route"), at("next", 560)],
+      [edge("route", "next", "case:large")],
+      "route->next",
+      "added",
+      { type: "set", values: {} } as never,
+    );
+    expect(placed?.edges.map((one) => [one.source, one.target, one.sourceHandle])).toEqual([
+      ["route", "added", "case:large"],
+      ["added", "next", "next"],
+    ]);
+  });
+  test("a branch put on a connection goes on by its first case", () => {
+    const placed = insertBetween(
+      [at("first"), at("second", 560)],
+      [edge("first", "second")],
+      "first->second",
+      "route",
+      { type: "branch", cases: [{ name: "yes", when: "true" }] } as never,
+    );
+    expect(placed?.edges.at(-1)).toMatchObject({
+      source: "route",
+      target: "second",
+      sourceHandle: "case:yes",
+      label: "yes",
+    });
+  });
+  test("a fail step put on a connection leaves nothing after it", () => {
+    const placed = insertBetween(
+      [at("first"), at("second", 560)],
+      [edge("first", "second")],
+      "first->second",
+      "stop",
+      { type: "fail", message: "'x'" } as never,
+    );
+    expect(placed?.edges.map((one) => [one.source, one.target])).toEqual([["first", "stop"]]);
+  });
+  test("where the ends are too near, everything after the old end moves along to make room", () => {
+    const placed = insertBetween(
+      [down("first"), down("second", 150), down("third", 300), down("aside", 0, 400)],
+      [edge("first", "second"), edge("second", "third")],
+      "first->second",
+      "added",
+      { type: "set", values: {} } as never,
+      "vertical",
+    );
+    expect(placed?.moved).toEqual({ second: { x: 0, y: 300 }, third: { x: 0, y: 450 } });
+    expect(placed?.position.y).toBe(150);
+  });
+  test("a connection that is not there puts nothing", () => {
+    expect(
+      insertBetween([at("first")], [], "gone", "added", { type: "set", values: {} } as never),
+    ).toBeUndefined();
+  });
+});
+
+test("the step a flow reads from is the first along the way it is drawn", () => {
+  const steps = [
+    { id: "right", position: { x: 300, y: 0 } },
+    { id: "below", position: { x: 0, y: 300 } },
+  ];
+  expect(firstStepOf(steps, [], "horizontal")).toBe("below");
+  expect(firstStepOf(steps, [], "vertical")).toBe("right");
 });
 
 test("a fail step added in the middle leaves nothing connected after it (FLW-07)", () => {

@@ -37,11 +37,14 @@ let scripts: unknown[] = [];
 /** Where the flow was arranged on its page. */
 let arranged: Record<string, { x: number; y: number }> | undefined;
 let clash = false;
+/** Whether the flow's draft removes it. */
+let removed = false;
 /** What `GET resources` lists, and who owns the flow being opened. */
 let listed: unknown[] = [];
 let owner: "ui" | "code" = "ui";
 
 interface FlowBody {
+  direction?: "vertical" | "horizontal";
   nodes: Record<string, Record<string, unknown>>;
   edges: { from: string; to: string; output?: string; error?: boolean }[];
 }
@@ -82,6 +85,7 @@ beforeEach(() => {
   scripts = [];
   arranged = undefined;
   clash = false;
+  removed = false;
   listed = [];
   owner = "ui";
   history.replaceState(null, "", "/");
@@ -97,6 +101,8 @@ beforeEach(() => {
       return send(200, { revision: puts.length });
     }
     if (method !== "GET") return send(204, null);
+    if (path === `${api}/drafts/orders/sync` && removed)
+      return send(200, { deleted: true, revision: 1, body: { nodes: {}, edges: [] } });
     if (path === `${api}/drafts/orders/sync`) return send(404, { code: "not_found", detail: "" });
     if (path === `${api}/flows/orders/sync`) return send(200, { layout: arranged });
     if (path === `${api}/resources/orders/sync`)
@@ -110,6 +116,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -278,6 +285,187 @@ describe("the flow editor, as a person uses it", () => {
     fireEvent.change(names()[1] as HTMLInputElement, { target: { value: "three" } });
     const saved = await lastSaved();
     expect(saved.nodes.fill?.values).toEqual({ one: "1", three: "2" });
+  });
+
+  /** Which side of its card each connection point of the canvas is on. */
+  const sides = () =>
+    [...document.querySelectorAll(".react-flow__handle")].map((handle) => ({
+      step: handle.closest(".react-flow__node")?.getAttribute("data-id"),
+      id: handle.getAttribute("data-handleid") ?? "target",
+      side: /react-flow__handle-(top|bottom|left|right)/.exec(handle.className)?.[1],
+    }));
+  const branchy: FlowBody = {
+    nodes: {
+      start: manual,
+      route: {
+        type: "branch",
+        cases: [
+          { name: "large", when: "true" },
+          { name: "x".repeat(30), when: "true" },
+        ],
+      },
+      first: { type: "set", values: { a: "1" } },
+      second: { type: "script", script: `orders/${"a".repeat(53)}` },
+    },
+    edges: [
+      { from: "start", to: "route" },
+      { from: "route", to: "first", output: "large" },
+      { from: "route", to: "second", output: "otherwise" },
+    ],
+  };
+
+  test("a vertical flow has its in points at the top, its out points at the bottom, and a branch's ports named along the bottom", async () => {
+    await openAt({ ...branchy, direction: "vertical" }, "route", /Cases, tried in order/);
+    const route = sides().filter((one) => one.step === "route");
+    expect(route.find((one) => one.id === "target")?.side).toBe("top");
+    expect(route.filter((one) => one.id.startsWith("case:")).map((one) => one.side)).toEqual([
+      "bottom",
+      "bottom",
+      "bottom",
+    ]);
+    // The error path takes the side that is neither in nor out.
+    expect(route.find((one) => one.id === "error")?.side).toBe("right");
+    expect(screen.getAllByTitle("large").length).toBeGreaterThan(0);
+  });
+
+  test("a flow with no direction is horizontal, and its saved positions are as they were", async () => {
+    arranged = { start: { x: 5, y: 7 }, route: { x: 400, y: 7 } };
+    await openAt(branchy, "route", /Cases, tried in order/);
+    const route = sides().filter((one) => one.step === "route");
+    expect(route.find((one) => one.id === "target")?.side).toBe("left");
+    expect(route.find((one) => one.id === "case:large")?.side).toBe("right");
+    expect(route.find((one) => one.id === "error")?.side).toBe("bottom");
+    const place = document.querySelector('.react-flow__node[data-id="route"]') as HTMLElement;
+    expect(place.style.transform).toContain("400px,7px");
+    expect(screen.getByRole("button", { name: "Left to right" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  test("the toggle draws the flow the other way, saves it, and one Undo takes it back", async () => {
+    await openAt(branchy, "route", /Cases, tried in order/);
+    fireEvent.click(screen.getByRole("button", { name: "Top to bottom" }));
+    await waitFor(() =>
+      expect(sides().find((one) => one.step === "route" && one.id === "target")?.side).toBe("top"),
+    );
+    // The connections are still on their ports.
+    expect(sides().find((one) => one.step === "route" && one.id === "case:large")?.side).toBe(
+      "bottom",
+    );
+    expect((await lastSaved()).direction).toBe("vertical");
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(sides().find((one) => one.step === "route" && one.id === "target")?.side).toBe("left"),
+    );
+    expect(screen.getByRole("button", { name: "Left to right" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  test("a card is a step's icon, name and what it does, and says when it has a problem", async () => {
+    await openAt(
+      {
+        direction: "vertical",
+        nodes: { start: manual, orphan: { type: "script", script: "orders/check" } },
+        edges: [],
+      },
+      "start",
+      /Press Enter to rename/,
+    );
+    const card = document.querySelector('.react-flow__node[data-id="orphan"]') as HTMLElement;
+    expect(card.getAttribute("aria-label")).toMatch(/^Script orphan, orders\/check, 1 problem$/);
+    expect(card.querySelector('[aria-label="1 problem"]')).not.toBeNull();
+    // A long path and a long case are cut with their whole in a title.
+    expect(card.querySelector('[title="orders/check"]')).not.toBeNull();
+  });
+
+  test("a 60 character path and a 30 character case are in a card, cut, with the whole in a title", async () => {
+    await openAt({ ...branchy, direction: "vertical" }, "start", /Press Enter to rename/);
+    expect(document.querySelector(`[title="orders/${"a".repeat(53)}"]`)).not.toBeNull();
+    expect(document.querySelector(`[title="${"x".repeat(30)}"]`)).not.toBeNull();
+  });
+
+  /** A canvas with room: happy-dom measures nothing, and a connection is drawn only between measured steps. */
+  const measuredCanvas = () => {
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(232);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly call: ResizeObserverCallback) {}
+        observe(target: Element) {
+          setTimeout(() => {
+            this.call(
+              [
+                {
+                  target,
+                  contentRect: { width: 232, height: 60 },
+                } as unknown as ResizeObserverEntry,
+              ],
+              this as unknown as ResizeObserver,
+            );
+          }, 20);
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  };
+
+  test("a + on every connection adds a step between its two ends, and the connection is two after", async () => {
+    measuredCanvas();
+    await openAt(
+      {
+        direction: "vertical",
+        nodes: {
+          start: manual,
+          first: { type: "set", values: { a: "1" } },
+          second: { type: "join" },
+        },
+        edges: [
+          { from: "start", to: "first" },
+          { from: "first", to: "second" },
+        ],
+      },
+      "start",
+      /Press Enter to rename/,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add a step between first and second" }));
+    expect((await screen.findByText(/Goes between first and second/)).textContent).toContain(
+      "first and second",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Set values/ }));
+    const saved = await lastSaved();
+    expect(saved.edges).toContainEqual({ from: "first", to: "set" });
+    expect(saved.edges).toContainEqual({ from: "set", to: "second" });
+    expect(saved.edges).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: /^Add a step between/ })).toHaveLength(3);
+  });
+
+  test("a case's connection keeps its case name on the first half when a step is put on it", async () => {
+    measuredCanvas();
+    await openAt({ ...branchy, direction: "vertical" }, "start", /Press Enter to rename/);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add a step between route and first" }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^Set values/ }));
+    const saved = await lastSaved();
+    expect(saved.edges).toContainEqual({ from: "route", to: "set", output: "large" });
+    expect(saved.edges).toContainEqual({ from: "set", to: "first" });
+  });
+
+  test("a flow drafted for removal has no +", async () => {
+    measuredCanvas();
+    deployed = { ...branchy, direction: "vertical" };
+    removed = true;
+    history.replaceState(null, "", "/?step=start");
+    show(<FlowEditor root={root} link={link} path="orders/sync" />);
+    await screen.findByText(/Press Enter to rename/);
+    await waitFor(() => expect(document.querySelectorAll(".react-flow__edge").length).toBe(3));
+    expect(screen.queryAllByRole("button", { name: /^Add a step between/ })).toHaveLength(0);
   });
 
   test("a Branch added in the middle of a flow takes the connection on its first case (FLW-07)", async () => {
