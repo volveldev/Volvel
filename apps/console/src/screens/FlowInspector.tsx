@@ -1,6 +1,6 @@
 import type { FlowBody, SchemaContext } from "@volvel/manifest";
 import { TextField } from "@volvel/ui";
-import { Plus, TriangleAlert } from "lucide-react";
+import { type LucideIcon, Plus, TriangleAlert } from "lucide-react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
@@ -37,7 +37,7 @@ const OWN_SECTIONS: Record<string, readonly SectionName[]> = {
   respond: ["runs", "input", "gives"],
   branch: ["runs"],
   set: ["input", "gives"],
-  join: ["runs"],
+  join: ["runs", "gives"],
 };
 
 /**
@@ -171,12 +171,14 @@ export interface Target {
   type?: string | undefined;
 }
 
-/** One row of THEN: a dot, what it is, and the step it goes to, chosen from a list. */
+/** One row of THEN: a dot, what it is, and the step it goes to, chosen from a list, with that step's kind icon. */
 function ThenRow({
   name,
   label,
+  said,
   tone,
   familyOf,
+  iconOf,
   value,
   options,
   onChange,
@@ -185,9 +187,13 @@ function ThenRow({
 }: {
   name: string;
   label: string;
+  /** Read after the label by a screen reader only: " goes to" after a case's name. */
+  said?: string;
   tone: "next" | "fails";
   /** The kind of the step chosen: its dot is in that kind's colour, quiet at rest. */
   familyOf?: (target: string) => ReturnType<typeof kindFamily>;
+  /** The kind icon of the step chosen, drawn in the picker before its name. */
+  iconOf?: (target: string) => LucideIcon | undefined;
   value: string;
   options: { value: string; label: string }[];
   onChange: (value: string) => void;
@@ -195,6 +201,7 @@ function ThenRow({
   onKeyDown?: (event: React.KeyboardEvent<HTMLSelectElement>) => void;
 }) {
   const id = useId();
+  const Icon = value ? iconOf?.(value) : undefined;
   return (
     <div
       data-then={name}
@@ -207,23 +214,33 @@ function ThenRow({
       />
       <label htmlFor={id} className="min-w-0 flex-1 break-words text-body-sm text-ink">
         {label}
+        {said ? <span className="sr-only">{said}</span> : null}
       </label>
-      <select
-        id={id}
-        name={name}
-        value={value}
-        // biome-ignore lint/a11y/noAutofocus: "Also go to" opened it, to choose in
-        autoFocus={autoFocus}
-        onKeyDown={onKeyDown}
-        onChange={(event) => onChange(event.target.value)}
-        className="h-8 min-w-0 max-w-[60%] cursor-pointer truncate rounded-control border border-line-control bg-field px-2 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60"
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+      <span className="relative inline-flex min-w-0 max-w-[60%]">
+        {Icon ? (
+          <Icon
+            size={14}
+            aria-hidden
+            className={`pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-kind ${KIND_MOTION}`}
+          />
+        ) : null}
+        <select
+          id={id}
+          name={name}
+          value={value}
+          // biome-ignore lint/a11y/noAutofocus: "Also go to" opened it, to choose in
+          autoFocus={autoFocus}
+          onKeyDown={onKeyDown}
+          onChange={(event) => onChange(event.target.value)}
+          className={`h-8 max-w-full min-w-0 cursor-pointer truncate rounded-control border border-line-control bg-field px-2 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${Icon ? "pl-8" : ""}`}
+        >
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </span>
     </div>
   );
 }
@@ -266,6 +283,8 @@ export function ConnectionsBody({
     return found ? `${found.id} (${found.kind})` : target;
   };
   const familyOf = (target: string) => kindFamily(targets.find((one) => one.id === target)?.type);
+  const iconOf = (target: string) =>
+    KIND_ICONS[targets.find((one) => one.id === target)?.type ?? ""];
   const choices = (taken: string[] = []) =>
     targets
       .filter((one) => !taken.includes(one.id))
@@ -282,6 +301,7 @@ export function ConnectionsBody({
             label="Next"
             tone="next"
             familyOf={familyOf}
+            iconOf={iconOf}
             value=""
             options={[end, ...choices()]}
             onChange={(target) => {
@@ -296,6 +316,7 @@ export function ConnectionsBody({
               label={now.length === 1 ? "Next" : `Next, ${name(target)}`}
               tone="next"
               familyOf={familyOf}
+              iconOf={iconOf}
               value={target}
               options={[end, ...choices(now.filter((one) => one !== target))]}
               onChange={(next) => {
@@ -322,6 +343,7 @@ export function ConnectionsBody({
               label="Also go to"
               tone="next"
               familyOf={familyOf}
+              iconOf={iconOf}
               value=""
               autoFocus
               options={[{ value: "", label: "Choose a step…" }, ...choices(now)]}
@@ -362,6 +384,7 @@ export function ConnectionsBody({
         name={`error-of-${id}`}
         label="If it fails"
         tone="fails"
+        iconOf={iconOf}
         value={leaving("error")[0] ?? ""}
         options={[{ value: "", label: "Stop the run" }, ...choices()]}
         onChange={(target) => (target ? onConnect("error", target) : onDisconnect("error"))}
@@ -378,9 +401,11 @@ export function ConnectionsBody({
           <ThenRow
             key={port.id}
             name={`${port.id}-of-${id}`}
-            label={`${words.label} goes to`}
+            label={words.label}
+            said=" goes to"
             tone="next"
             familyOf={familyOf}
+            iconOf={iconOf}
             value={leaving(port.id)[0] ?? ""}
             options={[{ value: "", label: words.none }, ...choices()]}
             onChange={(target) => (target ? onConnect(port.id, target) : onDisconnect(port.id))}

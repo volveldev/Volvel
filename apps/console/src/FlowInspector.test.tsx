@@ -38,9 +38,9 @@ test("a kind uses the sections its settings and its ports give it, in one fixed 
   ]);
   expect(sectionsFor("subflow", OUT)).toEqual(["runs", "input", "gives", "next"]);
   expect(sectionsFor("trigger", ports("next"))).toEqual(["runs", "next"]);
-  // A fail has its message and nothing after it; a join what arrives (its Runs) and what follows.
+  // A fail has its message and nothing after it; a join what arrives (its Runs), what each gave, and what follows.
   expect(sectionsFor("fail", [])).toEqual(["input"]);
-  expect(sectionsFor("join", ports("next"))).toEqual(["runs", "next"]);
+  expect(sectionsFor("join", ports("next"))).toEqual(["runs", "gives", "next"]);
   expect(sectionsFor("delay", ports("next"))).toEqual(["input", "next"]);
   expect(sectionsFor("set", ports("next", "error"))).toEqual(["input", "gives", "next"]);
   expect(sectionsFor("branch", ports("case:big", "case:otherwise", "error"))).toEqual([

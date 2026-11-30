@@ -363,7 +363,12 @@ test("steps are duplicated, copied into another flow, and a renamed case keeps i
   // ----- A renamed case keeps its connection -----
   await canvas.getByText("size", { exact: true }).click();
   const settings = page.getByRole("complementary", { name: "The chosen step" });
-  const name = settings.getByRole("group", { name: "Cases, tried in order" }).getByLabel("Name");
+  // A case is edited from its row, in a popover beside the drawer.
+  await settings
+    .getByRole("list", { name: "Cases, tried in order" })
+    .getByRole("button", { name: /^large\b/ })
+    .click();
+  const name = page.getByRole("textbox", { name: "Name", exact: true });
   await name.fill("huge");
   // A case is renamed on Enter or when the field is left, not on each key (FLW).
   await name.press("Enter");
@@ -502,10 +507,10 @@ test("an approval's three outcomes are wired from its panel, drawn with their wo
     .catch(() => {});
 });
 
-test("Fernhill's route case is built as a sentence, and what it writes is the expression @fernhill @builder", async ({
+test("Fernhill's route: cases tried in order, a case editor by type, and one THEN row per way out @fernhill @builder", async ({
   page,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   await signInAs(page, "maya");
   const tenants = await read(page, "/tenants");
   const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
@@ -514,55 +519,77 @@ test("Fernhill's route case is built as a sentence, and what it writes is the ex
   const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
   test.skip(!sandbox, "Fernhill has no sandbox workspace.");
   const W = `/tenants/${tenant.id}/workspaces/${sandbox.id}`;
+  const cases = async () =>
+    ((await read(page, `${W}/drafts/inventory/reorder`))?.body?.nodes?.route?.cases ?? []) as {
+      name: string;
+      when: string;
+    }[];
   await page.goto(
     `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=route`,
   );
   const aside = page.getByRole("complementary", { name: "The chosen step" });
-  const large = aside.getByRole("group", { name: "Case large" });
 
-  // The case as the example has it reads as a sentence: a chip and "is true".
-  await expect(large.getByText("quote · needs_approval")).toBeVisible({ timeout: 20_000 });
-  await expect(large.getByLabel("Condition 1: operator")).toHaveValue("true");
-  await expect(large.getByLabel("Condition 1: value")).toHaveCount(0);
+  // The sentence names where each way goes, and the case's condition.
+  const sentence = aside.locator("[data-sentence]");
+  await expect(sentence).toHaveText(
+    "Goes to approve when quote · needs_approval is true, otherwise to place.",
+    { timeout: 20_000 },
+  );
+  // CASES, TRIED IN ORDER: large, 1st.
+  const list = aside.getByRole("list", { name: "Cases, tried in order" });
+  const large = list.getByRole("button", { name: /^large\b/ });
+  await expect(large).toContainText("1st");
+  // THEN: one row per way out, each a picker of where it goes.
+  const then = aside.getByRole("group", { name: "Where it goes" });
+  await expect(then.getByLabel("large goes to")).toHaveValue("approve");
+  await expect(then.getByLabel("otherwise goes to")).toHaveValue("place");
+  await expect(then.getByLabel("If it fails")).toHaveValue("");
+  await expect(then.getByLabel("If it fails").locator("option:checked")).toHaveText("Stop the run");
+  await expect(
+    aside.getByText("One row per way out. Same as dragging from its dot."),
+  ).toBeVisible();
 
-  // Or: a number of the quote is over 500. A number offers its comparisons and a number box.
-  await large.getByRole("button", { name: "Add condition" }).click();
-  await large.getByRole("button", { name: /Condition 2: field/ }).click();
-  await page.keyboard.type("quote.total");
-  await page.keyboard.press("Enter");
-  const second = large.getByRole("group", { name: "Condition 2" });
-  await expect(second.getByLabel("Condition 2: operator").locator("option")).toHaveText([
-    "is",
-    "is not",
-    "is over",
-    "is under",
-    "is at least",
-    "is at most",
-    "is between",
-  ]);
-  await second.getByLabel("Condition 2: operator").selectOption({ label: "is over" });
-  await second.getByLabel("Condition 2: value").fill("500");
-  await large.getByLabel("Or", { exact: true }).check({ force: true });
-
-  // What it writes is the expression, and the draft keeps it.
-  await large.getByRole("button", { name: "Write as an expression" }).click();
-  await expect(large).toContainText("quote.needs_approval || quote.total > 500");
+  // The case's editor: a yes/no value offers is true and is false, and is true is chosen.
+  await large.click();
+  const editor = page.getByRole("group", { name: "Case large" });
+  await expect(editor.getByText("yes/no", { exact: true })).toBeVisible();
+  await expect(editor.getByLabel("is true")).toBeChecked();
+  await editor.getByText("is false", { exact: true }).click();
   await expect
-    .poll(
-      async () =>
-        (await read(page, `${W}/drafts/inventory/reorder`))?.body?.nodes?.route?.cases?.[0]?.when,
-      {
-        timeout: 15_000,
-      },
-    )
-    .toBe("quote.needs_approval || quote.total > 500");
+    .poll(async () => (await cases())[0]?.when, { timeout: 15_000 })
+    .toBe("!quote.needs_approval");
+  await expect(sentence).toContainText("quote · needs_approval is false");
+  // The card on the canvas says it too.
+  const canvas = page.locator(".react-flow");
+  await expect(canvas.getByText("needs_approval is false", { exact: true })).toBeVisible();
+  // Esc closes the editor, back on the row.
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(large).toBeFocused();
 
-  // It reads back as a sentence after a reload.
-  await page.reload();
-  await expect(aside.getByRole("group", { name: "Case large" })).toContainText("quote · total", {
-    timeout: 20_000,
-  });
-  await expect(aside.getByRole("group", { name: "Condition 2" })).toBeVisible();
+  // A second case, moved above large by Alt+Up: the order is saved, and the sentence follows.
+  await aside.getByRole("button", { name: "Case", exact: true }).click();
+  await expect(page.getByRole("group", { name: "Case case_2" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const second = list.getByRole("button", { name: /^case_2\b/ });
+  await expect(second).toContainText("2nd");
+  await second.focus();
+  await page.keyboard.press("Alt+ArrowUp");
+  await expect
+    .poll(async () => (await cases()).map((one) => one.name), { timeout: 15_000 })
+    .toEqual(["case_2", "large"]);
+  await expect(list.getByRole("button", { name: /^case_2\b/ })).toContainText("1st");
+  await expect(sentence).toContainText("to the end of the flow when case_2 holds, not written yet");
+  // By the handle too: large is dragged back above case_2.
+  const handle = list.locator("li").nth(1).locator("[data-handle]");
+  const box = await list.locator("li").first().boundingBox();
+  await handle.hover();
+  await page.mouse.down();
+  if (box) await page.mouse.move(box.x + 10, box.y + 2, { steps: 8 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await cases()).map((one) => one.name), { timeout: 15_000 })
+    .toEqual(["large", "case_2"]);
 
   // The draft is left as it was.
   await page.getByRole("button", { name: "Discard draft" }).click();

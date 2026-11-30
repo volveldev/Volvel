@@ -3,10 +3,14 @@ import { join } from "node:path";
 import type { FlowScope, ScopeType } from "@volvel/manifest";
 import { expect, test } from "vitest";
 import {
+  branchSubtitle,
+  caseParts,
   chipWords,
   instantLiteral,
   numberOf,
+  operatorHelp,
   operatorsFor,
+  ordinal,
   pathNames,
   readCase,
   type Sentence,
@@ -14,9 +18,11 @@ import {
   textOf,
   textsLiteral,
   textsOf,
+  typeTag,
   valueKind,
   writeCase,
 } from "./CaseSentence.ts";
+import { sentenceText } from "./flow/stepSentence.ts";
 
 const string: ScopeType = { kind: "string" };
 const double: ScopeType = { kind: "double" };
@@ -158,8 +164,8 @@ test("operators follow the type", () => {
   expect(labels(double)).toEqual([
     "is",
     "is not",
-    "is over",
-    "is under",
+    "is more than",
+    "is less than",
     "is at least",
     "is at most",
     "is between",
@@ -169,7 +175,7 @@ test("operators follow the type", () => {
   expect(labels(string, true)).toEqual(expect.arrayContaining(["is set", "is not set"]));
   expect(labels({ kind: "list", item: string })).toEqual(["is empty", "has items", "contains"]);
   expect(labels({ kind: "timestamp" })).toEqual(["is before", "is after"]);
-  expect(labels(undefined)).toEqual(expect.arrayContaining(["is over", "is true", "is set"]));
+  expect(labels(undefined)).toEqual(expect.arrayContaining(["is more than", "is true", "is set"]));
 });
 
 test("the value control follows the type", () => {
@@ -200,4 +206,50 @@ test("the paths on offer are the scope's fields, as short paths", () => {
   expect(paths).toContain("quote.amount");
   expect(paths).not.toContain("now");
   expect(paths.some((one) => one.startsWith("steps"))).toBe(false);
+});
+
+test("the operators by type, as the case editor offers them: yes/no, numbers, text", () => {
+  const labels = (type: ScopeType) => operatorsFor(type, false).map((one) => one.label);
+  expect(labels(bool)).toEqual(["is true", "is false"]);
+  expect(labels(double)).toEqual(expect.arrayContaining(["is more than", "is between"]));
+  expect(labels(string)).toEqual(expect.arrayContaining(["is", "contains", "starts with"]));
+  expect(typeTag(bool)).toBe("yes/no");
+  expect(typeTag(double)).toBe("number");
+  expect(typeTag({ kind: "string", enum: ["a"] })).toBe("choice");
+  expect(typeTag(undefined)).toBeUndefined();
+  expect(operatorHelp(bool)).toBe(
+    "A yes/no value only offers true or false. A number would offer is more than, is between, and so on.",
+  );
+});
+
+test("a case reads as words for its row and the drawer's sentence", () => {
+  const words = (when: string) => sentenceText(caseParts(when));
+  expect(words("quote.needs_approval")).toBe("quote.needs_approval is true");
+  expect(words("!quote.needs_approval")).toBe("quote.needs_approval is false");
+  expect(words("quote.amount > 500 || quote.rush")).toBe(
+    "quote.amount is more than 500 or quote.rush is true",
+  );
+  expect(words("quote.amount >= 1 && quote.amount <= 9")).toBe("quote.amount is between 1 and 9");
+  expect(words("")).toBe("");
+  expect(words("a && (b || c)")).toBe("a && (b || c) holds");
+});
+
+test("places read as ordinals, and a branch's card says its one condition", () => {
+  expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 101].map(ordinal)).toEqual([
+    "1st",
+    "2nd",
+    "3rd",
+    "4th",
+    "11th",
+    "12th",
+    "13th",
+    "21st",
+    "22nd",
+    "101st",
+  ]);
+  expect(branchSubtitle([{ when: "quote.needs_approval" }])).toBe("needs_approval is true");
+  expect(branchSubtitle([{ when: "!quote.needs_approval" }])).toBe("needs_approval is false");
+  expect(branchSubtitle([{ when: "trigger.tier == 'gold'" }])).toBe("tier is gold");
+  expect(branchSubtitle([{ when: "a" }, { when: "b" }])).toBe("2 cases");
+  expect(branchSubtitle([])).toBe("No cases yet");
 });

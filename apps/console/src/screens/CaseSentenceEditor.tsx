@@ -1,5 +1,4 @@
 import {
-  Button,
   DateField,
   MultiSelectField,
   SegmentedControl,
@@ -20,6 +19,7 @@ import {
   numberLiteral,
   numberOf,
   type Op,
+  operatorHelp,
   operatorsFor,
   type PathOption,
   pathNames,
@@ -30,6 +30,7 @@ import {
   textOf,
   textsLiteral,
   textsOf,
+  typeTag,
   valueKind,
   writeCase,
 } from "./CaseSentence.ts";
@@ -39,7 +40,7 @@ import { quoted } from "./FlowSteps.tsx";
 import { chipFamily, KIND_MOTION, kindScope } from "./flow/kindFamily.ts";
 
 /**
- * A branch case as a sentence: "When [quote · amount] [is over] [500]", and "or" / "and" for more.
+ * A branch case as a sentence: "When [quote · amount] [is more than] [500]", and "or" / "and" for more.
  * Every condition is built here and nowhere else (POLISH-013): the same rows can serve any other
  * field that holds a true-or-false CEL expression, such as an event start's filter. What is
  * written is the case's one CEL string, and only from conditions that are finished.
@@ -534,6 +535,14 @@ function ValueControl({
   }
 }
 
+/** "+ And", "+ Or": dashed, as the drawer's other ways to add are. */
+const ADD =
+  "inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring";
+
+/** A link-like button: "Write as an expression", "Show as a sentence". */
+const LINKISH =
+  "cursor-pointer self-start bg-transparent p-0 text-body-sm text-ink underline underline-offset-2 hover:text-action focus-visible:outline-2 focus-visible:outline-ring";
+
 function ConditionRow({
   index,
   name,
@@ -565,16 +574,23 @@ function ConditionRow({
   const incomplete = !isComplete(condition, scope);
   const set = (change: Partial<Condition>) => onChange({ ...condition, ...change });
   const n = index + 1;
+  const tag = condition.path ? typeTag(type) : undefined;
   const hasValue = condition.path !== "" && valueKind(condition.op, type) !== "none";
   const wide =
     hasValue && ["cel", "enums", "texts", "time", "range"].includes(valueKind(condition.op, type));
+  // A yes/no value is true or false: two halves, as the design draws them, not a list.
+  const yesNo = ops.length === 2 && ops[0]?.op === "true" && ops[1]?.op === "false";
+  const chooseOp = (next: string) => {
+    if (!next) return;
+    const op = next as Op;
+    const same = valueKind(op, type) === valueKind(condition.op, type);
+    set({ op, ...(same ? {} : { value: startingValue(op, type), to: "" }) });
+  };
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
-    <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-1">
+    <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-2">
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="w-9 shrink-0 text-xs text-ink-muted">
-          {first ? "When" : join === "and" ? "and" : "or"}
-        </span>
+        {first ? null : <span className="shrink-0 text-xs text-ink-muted">{join}</span>}
         <div className="min-w-0 max-w-full flex-[0_1_auto]">
           <PathPicker
             name={name}
@@ -597,34 +613,10 @@ function ConditionRow({
             }}
           />
         </div>
-        <CompactSelect
-          name={`${name}-op`}
-          label={`Condition ${n}: operator`}
-          value={ops.some((one) => one.op === condition.op) ? condition.op : ""}
-          options={[
-            ...(ops.some((one) => one.op === condition.op)
-              ? []
-              : [{ value: "", label: "Choose how it compares" }]),
-            ...ops.map((one) => ({ value: one.op, label: one.label })),
-          ]}
-          onChange={(next) => {
-            if (!next) return;
-            const op = next as Op;
-            const same = valueKind(op, type) === valueKind(condition.op, type);
-            set({ op, ...(same ? {} : { value: startingValue(op, type), to: "" }) });
-          }}
-        />
-        {hasValue && !wide ? (
-          <div className="flex min-w-0 max-w-full flex-col">
-            <ValueControl
-              label={`Condition ${n}: value`}
-              condition={condition}
-              type={type}
-              field={field}
-              name={name}
-              onChange={set}
-            />
-          </div>
+        {tag ? (
+          <span className="shrink-0 rounded-inner border border-line px-1 font-mono text-meta text-ink-muted">
+            {tag}
+          </span>
         ) : null}
         {removable ? (
           <button
@@ -632,14 +624,54 @@ function ConditionRow({
             aria-label={`Remove condition ${n}`}
             title="Remove condition"
             onClick={onRemove}
-            className="inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+            className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X size={14} aria-hidden />
           </button>
         ) : null}
       </div>
+      {condition.path === "" ? null : yesNo ? (
+        <div className="flex min-w-0 [&>fieldset]:flex [&>fieldset]:w-full [&_label]:flex-1">
+          <SegmentedControl
+            label={`Condition ${n}: operator`}
+            value={condition.op === "false" ? "false" : "true"}
+            options={[
+              { value: "true", label: "is true" },
+              { value: "false", label: "is false" },
+            ]}
+            onChange={chooseOp}
+          />
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <CompactSelect
+            name={`${name}-op`}
+            label={`Condition ${n}: operator`}
+            value={ops.some((one) => one.op === condition.op) ? condition.op : ""}
+            options={[
+              ...(ops.some((one) => one.op === condition.op)
+                ? []
+                : [{ value: "", label: "Choose how it compares" }]),
+              ...ops.map((one) => ({ value: one.op, label: one.label })),
+            ]}
+            onChange={chooseOp}
+          />
+          {hasValue && !wide ? (
+            <div className="flex min-w-0 max-w-full flex-col">
+              <ValueControl
+                label={`Condition ${n}: value`}
+                condition={condition}
+                type={type}
+                field={field}
+                name={name}
+                onChange={set}
+              />
+            </div>
+          ) : null}
+        </div>
+      )}
       {wide ? (
-        <div className="min-w-0 pl-10">
+        <div className="min-w-0">
           <ValueControl
             label={`Condition ${n}: value`}
             condition={condition}
@@ -651,27 +683,34 @@ function ConditionRow({
         </div>
       ) : null}
       {incomplete && condition.path ? (
-        <p className="m-0 pl-10 text-meta text-ink-subtle">
-          Not finished: this condition is left out until it has a value.
+        <p className="m-0 text-meta text-ink-subtle">
+          Not finished: left out until it has a value.
         </p>
       ) : null}
     </div>
   );
 }
 
+const blankSentence = (): Sentence => ({ join: "and", conditions: [blank()] });
+
 /**
- * The editor of one case's `when`: its sentence, or the expression when a sentence cannot say it
- * or the person chose to write it. `when` is the case's one CEL string and is all that is saved.
+ * The editor of one case's `when` (board 11, "Editing a case"): "Goes this way when", each
+ * condition a value chip with its type and an operator that fits the type, "+ And" and "+ Or",
+ * what the last test run said, and "Write as an expression" for anything a sentence cannot say.
+ * `when` is the case's one CEL string and is all that is saved.
  */
 export function CaseSentenceEditor({
   index,
   name,
   when,
+  took,
   onChange,
 }: {
   index: number;
   name: string;
   when: string;
+  /** The case the test run left the branch by, or undefined when there is no run or it did not reach it. */
+  took?: string | undefined;
   onChange: (when: string) => void;
 }) {
   const field = `cases/${index}/when`;
@@ -682,19 +721,29 @@ export function CaseSentenceEditor({
   );
   const [draft, setDraft] = useState<Sentence>(() => {
     const read = readCase(when, scope);
-    return read && read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] };
+    return read && read.conditions.length > 0 ? read : blankSentence();
   });
   const keys = useKeys(draft.conditions.length);
+  const label = useId();
+  const writeLink = useRef<HTMLButtonElement>(null);
+  const sentenceLink = useRef<HTMLButtonElement>(null);
+  const moved = useRef<"sentence" | "expression" | undefined>(undefined);
   // What this editor wrote last: a `when` that is not it came from outside (undo), and is read again.
   const written = useRef(when);
   useEffect(() => {
     if (when === written.current) return;
     written.current = when;
     const read = readCase(when, scope);
-    if (read) {
-      setDraft(read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] });
-    } else setMode("expression");
+    if (read) setDraft(read.conditions.length > 0 ? read : blankSentence());
+    else setMode("expression");
   }, [when, scope]);
+  // The link that changes the view keeps the focus on the way back, so the keyboard is not lost.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the view changes
+  useEffect(() => {
+    if (moved.current === "sentence") writeLink.current?.focus();
+    if (moved.current === "expression") sentenceLink.current?.focus();
+    moved.current = undefined;
+  }, [mode]);
 
   const edit = (next: Sentence) => {
     setDraft(next);
@@ -709,15 +758,18 @@ export function CaseSentenceEditor({
   };
   const readable = readCase(when, scope) !== null;
   const many = draft.conditions.length > 1;
+  const first = draft.conditions[0];
+  const typeOfFirst = first ? lookup(first.path, scope)?.type : undefined;
+  const note = <CaseRunNote when={when} name={name} took={took} />;
 
   if (mode === "expression") {
     return (
       // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
-      <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-1.5">
+      <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-3">
         <CelField
           name={`when-${index}`}
           field={field}
-          label="When"
+          label="Goes this way when"
           expect="bool"
           value={when}
           onChange={(next) => {
@@ -725,66 +777,86 @@ export function CaseSentenceEditor({
             onChange(next);
           }}
         />
+        {note}
         {readable ? (
-          <div>
-            <Button
-              size="small"
-              onClick={() => {
-                const read = readCase(when, scope);
-                if (read)
-                  setDraft(
-                    read.conditions.length > 0 ? read : { join: "and", conditions: [blank()] },
-                  );
-                setMode("sentence");
-              }}
-            >
-              Show as a sentence
-            </Button>
-          </div>
+          <button
+            ref={sentenceLink}
+            type="button"
+            className={LINKISH}
+            onClick={() => {
+              const read = readCase(when, scope);
+              if (read) setDraft(read.conditions.length > 0 ? read : blankSentence());
+              moved.current = "sentence";
+              setMode("sentence");
+            }}
+          >
+            Show as a sentence
+          </button>
         ) : (
           <p className="m-0 break-words text-meta text-ink-muted">
-            A sentence cannot say this one, so it stays an expression. Nothing is changed until you
-            edit it.
+            A sentence cannot say this one, so it stays an expression.
           </p>
         )}
       </div>
     );
   }
+  const add = (join: "and" | "or") => edit({ join, conditions: [...draft.conditions, blank()] });
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
-    <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-2">
-      {draft.conditions.map((condition, at) => (
-        <ConditionRow
-          key={keys.keys[at]}
-          index={at}
-          name={at === 0 ? `when-${index}` : `when-${index}-${at}`}
-          field={field}
-          condition={condition}
-          options={options}
-          scope={scope}
-          first={at === 0}
-          join={draft.join}
-          removable={draft.conditions.length > 1}
-          onChange={(next) =>
-            edit({
-              ...draft,
-              conditions: draft.conditions.map((one, i) => (i === at ? next : one)),
-            })
-          }
-          onRemove={() => {
-            keys.remove(at);
-            edit({ ...draft, conditions: draft.conditions.filter((_, i) => i !== at) });
-          }}
-        />
-      ))}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          size="small"
-          onClick={() => edit({ ...draft, conditions: [...draft.conditions, blank()] })}
+    <div role="group" aria-label={`Case ${name}`} className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <span id={label} className="text-body-sm font-medium text-ink">
+          Goes this way when
+        </span>
+        {/* biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do */}
+        <div
+          role="group"
+          aria-labelledby={label}
+          // The help under it is shown while a condition has the focus (the drawer's rule).
+          data-field=""
+          className="flex min-w-0 flex-col gap-3 rounded-panel border border-line bg-sunken p-3"
         >
-          <Plus size={14} aria-hidden />
-          Add condition
-        </Button>
+          {draft.conditions.map((condition, at) => (
+            <ConditionRow
+              key={keys.keys[at]}
+              index={at}
+              name={at === 0 ? `when-${index}` : `when-${index}-${at}`}
+              field={field}
+              condition={condition}
+              options={options}
+              scope={scope}
+              first={at === 0}
+              join={draft.join}
+              removable={draft.conditions.length > 1}
+              onChange={(next) =>
+                edit({
+                  ...draft,
+                  conditions: draft.conditions.map((one, i) => (i === at ? next : one)),
+                })
+              }
+              onRemove={() => {
+                keys.remove(at);
+                edit({ ...draft, conditions: draft.conditions.filter((_, i) => i !== at) });
+              }}
+            />
+          ))}
+          <p data-help="" className="m-0 text-meta text-ink-muted">
+            {operatorHelp(typeOfFirst)}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {/* With two or more, all are joined one way: the other is chosen beside them. */}
+        {!many || draft.join === "and" ? (
+          <button type="button" className={ADD} onClick={() => add("and")}>
+            <Plus size={14} aria-hidden /> And
+          </button>
+        ) : null}
+        {!many || draft.join === "or" ? (
+          <button type="button" className={ADD} onClick={() => add("or")}>
+            <Plus size={14} aria-hidden /> Or
+          </button>
+        ) : null}
         {many ? (
           <SegmentedControl
             size="small"
@@ -798,19 +870,26 @@ export function CaseSentenceEditor({
           />
         ) : null}
       </div>
-      <div>
-        <Button size="small" onClick={() => setMode("expression")}>
-          Write as an expression
-        </Button>
-      </div>
+      {note}
+      <button
+        ref={writeLink}
+        type="button"
+        className={LINKISH}
+        onClick={() => {
+          moved.current = "expression";
+          setMode("expression");
+        }}
+      >
+        Write as an expression
+      </button>
     </div>
   );
 }
 
 /**
- * What the test run says of a case: what its condition gave, and whether the run went this way.
- * `took` is the case the step recorded as taken. With no run there is nothing to say, and nothing
- * is claimed (POLISH-001).
+ * The test run's line in a case's editor: what the condition gave, and whether the run went this
+ * way, in the success colour when it did. `took` is the case the step recorded as taken. With no
+ * run there is nothing to say, and nothing is claimed (POLISH-001).
  */
 export function CaseRunNote({
   when,
@@ -824,43 +903,42 @@ export function CaseRunNote({
 }) {
   const answer = useAnswer(when, undefined);
   const line = "m-0 min-w-0 break-words text-meta";
-  // What the run recorded stands even when the condition cannot be worked out again.
-  const went =
-    took === name ? (
-      <p className={`${line} font-medium text-ink`} role="status">
-        Went this way in the test run.
+  const went = took === name;
+  if (!answer || (!answer.error && !("value" in answer))) {
+    // What the run recorded stands even when the condition cannot be worked out again.
+    return went ? (
+      <p className={`${line} text-success`} role="status">
+        Test run: the run went this way.
       </p>
     ) : null;
-  if (!answer || (!answer.error && !("value" in answer))) return went;
+  }
   if (answer.error) {
     return (
-      <>
-        <p className={`${line} text-ink-muted`} role="status">
-          With the test run: not worked out. {answer.error}
-        </p>
-        {went}
-      </>
+      <p className={`${line} ${went ? "text-success" : "text-ink-muted"}`} role="status">
+        Test run: not worked out. {answer.error}
+        {went ? " The run went this way." : ""}
+      </p>
     );
   }
   if (typeof answer.value !== "boolean") {
     return (
       <p className={`${line} text-danger`} role="status">
-        With the test run: not worked out, since a case must give true or false.
+        Test run: not worked out, since a case must give true or false.
       </p>
     );
   }
   const gave = answer.value ? "true" : "false";
   const way =
     took === undefined
-      ? "."
-      : took === name
-        ? ", so it went this way."
+      ? ", but the run did not reach this step"
+      : went
+        ? ", so the run went this way"
         : answer.value
-          ? ", but an earlier case held first."
-          : ", so it did not go this way.";
+          ? ", but an earlier case held first, so the run did not go this way"
+          : ", so the run did not go this way";
   return (
-    <p className={`${line} text-ink-muted`} role="status">
-      With the test run: {gave}
+    <p className={`${line} ${went ? "text-success" : "text-ink-muted"}`} role="status">
+      Test run: {gave}
       {way}
     </p>
   );

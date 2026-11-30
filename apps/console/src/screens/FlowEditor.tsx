@@ -11,13 +11,10 @@ import {
   ComboboxField,
   ContextMenu,
   type MenuItem,
-  MoveButtons,
   Notice,
   type Option,
   Popover,
   TextField,
-  useFlip,
-  useKeys,
 } from "@volvel/ui";
 import {
   addEdge,
@@ -82,7 +79,6 @@ import { SplitPane } from "../kit/SplitPane.tsx";
 import { StatePill, stateLabel } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
-import { CaseRunNote, CaseSentenceEditor } from "./CaseSentenceEditor.tsx";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
 import {
   APPROVAL_FAILS_NOTE,
@@ -129,7 +125,7 @@ import {
   MAX_AT_ONCE,
   runsWhat,
 } from "./FlowStepForeach.tsx";
-import { JoinArrivals } from "./FlowStepJoin.tsx";
+import { type Arrival, JOIN_PROBLEM, JoinArrivals, JoinGives } from "./FlowStepJoin.tsx";
 import { ChildInput, childFlowProblems, SubflowRuns, useChildFlow } from "./FlowStepRunFlow.tsx";
 import { SetValues } from "./FlowStepSet.tsx";
 import {
@@ -142,6 +138,7 @@ import {
 import { WaitInput } from "./FlowStepWait.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
+import { CasesEditor } from "./flow/BranchCases.tsx";
 import { drawnEdges, lookOf, toCanvasEdge, toFlowEdge } from "./flow/canvasEdges.ts";
 import {
   type Connecting,
@@ -172,6 +169,12 @@ import { FLOW_STARTERS } from "./starters.ts";
  * The sections of a step's drawer whose settings draw boxes of their own (cases, rows of values,
  * a form's fields): drawn without the drawer's box, so that no box sits inside another.
  */
+/** Headings in the kind's words, where the design gives them: a branch's cases, what a join waits for. */
+const DRAWER_TITLES_OF: Record<string, { runs: string }> = {
+  branch: { runs: "Cases, tried in order" },
+  join: { runs: "Waits for" },
+};
+
 const BARE_SECTIONS: Record<string, ("runs" | "input")[]> = {
   trigger: ["runs"],
   branch: ["runs"],
@@ -599,6 +602,9 @@ export function problemsAt(
     }
     if (node.type !== "trigger" && !reached.has(id))
       problems.push({ message: `Nothing leads to ${id}.`, node: id });
+    // With none, "Nothing leads to" says it; with one, the join waits for nothing.
+    if (node.type === "join" && edges.filter((edge) => edge.to === id).length === 1)
+      problems.push({ message: JOIN_PROBLEM, node: id });
     if (node.type === "script" && !node.script)
       problems.push({ message: `${id} has no script chosen.`, node: id, field: "script" });
     const spec = node.type === "script" ? specs.get(String(node.script)) : undefined;
@@ -2423,6 +2429,26 @@ export function FlowEditor({
         onDisconnect={(handle, target) => disconnect(chosen.id, handle, target)}
       />
     ) : null;
+  /** What comes into a join: each connection, with the step it comes from and what the run did. */
+  const arrivals = (id: string): Arrival[] =>
+    edges
+      .filter((edge) => edge.target === id)
+      .map((edge) => {
+        const from = nodes.find((one) => one.id === edge.source);
+        const handle = edge.sourceHandle ?? "next";
+        return {
+          from: edge.source,
+          type: from?.data.node.type,
+          kind: FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]?.label ?? "Step",
+          by:
+            handle === "next"
+              ? undefined
+              : handle === "error"
+                ? "when it fails"
+                : handle.replace(/^case:/, ""),
+          route: reading?.routes.get(edge.id),
+        };
+      });
   const expression = (
     label: string,
     key: string,
@@ -2742,6 +2768,12 @@ export function FlowEditor({
                 sections={sectionsFor(node.type, ports)}
                 // Where the kind's settings draw boxes of their own, the section draws none.
                 bare={BARE_SECTIONS[node.type] ?? []}
+                titles={DRAWER_TITLES_OF[node.type]}
+                thenHint={
+                  node.type === "branch"
+                    ? "One row per way out. Same as dragging from its dot."
+                    : undefined
+                }
                 {...(readOnly
                   ? {}
                   : {
@@ -2764,6 +2796,11 @@ export function FlowEditor({
                     )
                     .map((edge) => edge.target),
                   gives: givesNames(stepOutputSchema(node as never, startContext)),
+                  ways: (handle) =>
+                    edges
+                      .filter((edge) => edge.source === chosen.id && edge.sourceHandle === handle)
+                      .map((edge) => edge.target),
+                  arrivals: edges.filter((edge) => edge.target === chosen.id).length,
                 })}
                 kindOf={(step) => flowNodes[step]?.type}
                 run={
@@ -2916,6 +2953,12 @@ export function FlowEditor({
                     <CasesEditor
                       cases={(node.cases as { name: string; when: string }[]) ?? []}
                       took={reading?.steps.get(chosen.id)?.outputName ?? null}
+                      targetOf={(handle) => {
+                        const to = edges.find(
+                          (edge) => edge.source === chosen.id && edge.sourceHandle === handle,
+                        )?.target;
+                        return to ? flowNodes[to]?.type : undefined;
+                      }}
                       onChange={(cases, renamed) => {
                         update(chosen.id, { cases });
                         // A renamed case's connection leaves it under its new name, and a
@@ -2930,28 +2973,7 @@ export function FlowEditor({
                       onChange={(change) => update(chosen.id, change)}
                     />
                   ) : node.type === "join" ? (
-                    <JoinArrivals
-                      ran={reading !== undefined}
-                      arrivals={edges
-                        .filter((edge) => edge.target === chosen.id)
-                        .map((edge) => {
-                          const from = nodes.find((one) => one.id === edge.source);
-                          const handle = edge.sourceHandle ?? "next";
-                          return {
-                            from: edge.source,
-                            kind:
-                              FLOW_STEPS[from?.data.node.type as keyof typeof FLOW_STEPS]?.label ??
-                              "Step",
-                            by:
-                              handle === "next"
-                                ? undefined
-                                : handle === "error"
-                                  ? "when it fails"
-                                  : handle.replace(/^case:/, ""),
-                            route: reading?.routes.get(edge.id),
-                          };
-                        })}
-                    />
+                    <JoinArrivals ran={reading !== undefined} arrivals={arrivals(chosen.id)} />
                   ) : null
                 }
                 input={
@@ -3023,9 +3045,11 @@ export function FlowEditor({
                   ) : null
                 }
                 gives={
-                  node.type === "trigger" ||
-                  node.type === "branch" ||
-                  (node.type === "script" && !node.script) ? null : (
+                  node.type === "join" ? (
+                    <JoinGives root={root} arrivals={arrivals(chosen.id)} nodes={flowNodes} />
+                  ) : node.type === "trigger" ||
+                    node.type === "branch" ||
+                    (node.type === "script" && !node.script) ? null : (
                     <GivesRows
                       root={root}
                       id={chosen.id}
@@ -3548,14 +3572,6 @@ export function FlowEditor({
   );
 }
 
-/** A list with one item moved from one place to another. */
-const moved = <T,>(items: T[], from: number, to: number): T[] => {
-  const next = [...items];
-  const [item] = next.splice(from, 1);
-  next.splice(to, 0, item as T);
-  return next;
-};
-
 /** The steps in the order a run reaches them: from the start, along each connection, then the rest. */
 export function stepOrder(
   ids: string[],
@@ -3571,162 +3587,6 @@ export function stepOrder(
     for (const edge of edges) if (edge.source === id) queue.push(edge.target);
   }
   return [...order, ...ids.filter((id) => !order.includes(id))];
-}
-
-/** A case's name, changed when Enter is pressed or the field is left, not while it is typed. */
-function CaseName({
-  index,
-  name,
-  taken,
-  onRename,
-}: {
-  index: number;
-  name: string;
-  /** The names the other cases have. */
-  taken: string[];
-  onRename: (name: string) => void;
-}) {
-  const [text, setText] = useState(name);
-  const [error, setError] = useState<string>();
-  // A name changed from outside, by undo, is the one shown.
-  useEffect(() => {
-    setText(name);
-    setError(undefined);
-  }, [name]);
-  const commit = () => {
-    if (text === name) return setError(undefined);
-    if (!text.trim()) return setError("A case needs a name.");
-    if (text === OTHERWISE)
-      return setError(
-        `"${OTHERWISE}" is the way out when no case holds, so a case cannot be called that. Choose another name.`,
-      );
-    if (taken.includes(text))
-      return setError(`The name "${text}" is already used. Each case needs its own.`);
-    setError(undefined);
-    onRename(text);
-  };
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        commit();
-      }}
-      onBlur={commit}
-    >
-      <TextField
-        name={`case-${index}`}
-        label="Name"
-        value={text}
-        error={error}
-        hint="Press Enter to change it. The connection from this case follows."
-        onChange={setText}
-      />
-    </form>
-  );
-}
-
-export function CasesEditor({
-  cases,
-  onChange,
-  took = null,
-}: {
-  cases: { name: string; when: string }[];
-  /** The case the test run left this step by (`otherwise` included), or null when it has not run. */
-  took?: string | null;
-  /** With `renamed` when a case's name changed, so its connection follows it. */
-  onChange: (
-    cases: { name: string; when: string }[],
-    renamed?: { from: string; to: string },
-  ) => void;
-}) {
-  // A case has no identity but its place while its name is typed: this stays with it as it moves.
-  const names = useKeys(cases.length);
-  const tried = useFlip<HTMLFieldSetElement>(names.keys.join(" "));
-  return (
-    <fieldset ref={tried} className="m-0 flex flex-col gap-2 border-0 p-0">
-      <legend className="p-0 text-body-sm font-medium">Cases, tried in order</legend>
-      {cases.map((one, index) => (
-        <div
-          key={names.keys[index]}
-          data-flip-key={names.keys[index]}
-          className="flex flex-col gap-1 rounded-control border border-line p-2"
-        >
-          <CaseName
-            index={index}
-            name={one.name}
-            taken={cases.filter((_, at) => at !== index).map((each) => each.name)}
-            onRename={(name) =>
-              onChange(
-                cases.map((each, at) => (at === index ? { ...each, name } : each)),
-                { from: one.name, to: name },
-              )
-            }
-          />
-          <CaseSentenceEditor
-            index={index}
-            name={one.name}
-            when={one.when}
-            onChange={(when) =>
-              onChange(cases.map((each, at) => (at === index ? { ...each, when } : each)))
-            }
-          />
-          <CaseRunNote when={one.when} name={one.name} took={took === null ? undefined : took} />
-          <div className="flex flex-wrap gap-1">
-            <MoveButtons
-              label={one.name || "this case"}
-              at={index}
-              count={cases.length}
-              onMove={(by) => {
-                names.move(index, index + by);
-                onChange(moved(cases, index, index + by));
-              }}
-            />
-            {cases.length > 1 ? (
-              <Button
-                size="small"
-                variant="danger"
-                onClick={() => {
-                  names.remove(index);
-                  onChange(cases.filter((_, at) => at !== index));
-                }}
-              >
-                Remove case
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      ))}
-      <div>
-        <Button
-          size="small"
-          onClick={() => onChange([...cases, { name: freeName("case", cases), when: "" }])}
-        >
-          Add a case
-        </Button>
-      </div>
-      <div className="flex min-w-0 flex-col gap-1 rounded-control border border-dashed border-line p-2">
-        <span className="text-body-sm font-medium">Case: {OTHERWISE}</span>
-        <p className="m-0 text-meta text-ink-muted">
-          {cases.length === 0
-            ? "There are no cases yet, so every run leaves by otherwise."
-            : "When no case holds."}
-        </p>
-        {took === OTHERWISE ? (
-          <p className="m-0 text-meta font-medium text-ink">Went this way in the test run.</p>
-        ) : null}
-      </div>
-      <p className="m-0 text-meta text-ink-muted">
-        Removing a case removes its connection. Where each one goes is under “Where each goes”.
-      </p>
-    </fieldset>
-  );
-}
-
-/** `base_1`, `base_2`… the first not already a name in `items`. */
-export function freeName(base: string, items: { name: string }[]): string {
-  let n = items.length + 1;
-  while (items.some((one) => one.name === `${base}_${n}`)) n++;
-  return `${base}_${n}`;
 }
 
 /** A script as the add-step picker lists it. */

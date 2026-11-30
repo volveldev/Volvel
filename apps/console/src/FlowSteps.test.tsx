@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { portsOf } from "./flowCanvas.ts";
-import { CasesEditor, problemsOf } from "./screens/FlowEditor.tsx";
+import { problemsOf } from "./screens/FlowEditor.tsx";
 import { resultWords } from "./screens/FlowRows.tsx";
 import {
   AnswerInput,
@@ -14,7 +14,7 @@ import {
 } from "./screens/FlowStepAnswer.tsx";
 import { FailInput } from "./screens/FlowStepFail.tsx";
 import { runsWhat, switchRuns } from "./screens/FlowStepForeach.tsx";
-import { JoinArrivals } from "./screens/FlowStepJoin.tsx";
+import { JOIN_PROBLEM, JoinArrivals } from "./screens/FlowStepJoin.tsx";
 import { childFlowProblems } from "./screens/FlowStepRunFlow.tsx";
 import { readAs, SetValues, setNameProblem, valueName } from "./screens/FlowStepSet.tsx";
 import {
@@ -33,6 +33,7 @@ import {
   wholeOf,
 } from "./screens/FlowSteps.tsx";
 import { momentNote, untilExpression, untilLiteral, WaitInput } from "./screens/FlowStepWait.tsx";
+import { CasesEditor } from "./screens/flow/BranchCases.tsx";
 
 afterEach(cleanup);
 
@@ -527,7 +528,7 @@ test("a result's type is said in a word, and a list from the run by its length",
   expect(resultWords({ kind: "list", item: { kind: "double" } })).toBe("list of number");
 });
 
-test("Join lists what arrives and what the run did with each, and says when it waits for nothing (#156)", () => {
+test("Join lists what arrives and what the run did with each, and how to go on at the first (#156)", () => {
   const { unmount } = render(
     <JoinArrivals
       ran
@@ -538,13 +539,41 @@ test("Join lists what arrives and what the run did with each, and says when it w
       ]}
     />,
   );
-  const list = screen.getByRole("list", { name: "Connections into this join" });
+  const list = screen.getByRole("list", { name: "Paths it waits for" });
   expect(within(list).getByText(/taken in this run/)).toBeTruthy();
   expect(within(list).getByText(/skipped in this run/)).toBeTruthy();
   expect(within(list).getByText(/still open in this run/)).toBeTruthy();
   unmount();
-  render(<JoinArrivals ran={false} arrivals={[{ from: "only", kind: "Script" }]} />);
-  expect(screen.getByText(/waits for nothing/)).toBeTruthy();
+  render(
+    <JoinArrivals ran={false} arrivals={[{ from: "each", kind: "For each", type: "foreach" }]} />,
+  );
+  expect(within(screen.getByRole("list")).getByText("connected")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "To go on as soon as one path arrives, connect the paths straight to the next step.",
+    ),
+  ).toBeTruthy();
+  // There is no "first to arrive" mode, and no button to fix anything.
+  expect(screen.queryByText(/first to arrive/i)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+test("a join with one path is a problem, in the drawer's words; with none, nothing leads to it", () => {
+  const nodes = {
+    start: { type: "trigger", trigger: { type: "manual" } },
+    each: { type: "foreach", items: "[1]", script: "a/b" },
+    join: { type: "join" },
+  } as never;
+  expect(
+    problemsOf(nodes, [
+      { from: "start", to: "each" },
+      { from: "each", to: "join" },
+    ] as never),
+  ).toContain(JOIN_PROBLEM);
+  expect(JOIN_PROBLEM).toBe("A join needs two or more paths. With one, it does nothing.");
+  const none = problemsOf(nodes, [{ from: "start", to: "each" }] as never);
+  expect(none).toContain("Nothing leads to join.");
+  expect(none).not.toContain(JOIN_PROBLEM);
 });
 
 test("Fail says nothing can follow it, and shows where its message will be read", () => {
@@ -560,7 +589,8 @@ test("a case is renamed when Enter is pressed, not on each key, and a taken name
     { name: "ab", when: "true" },
   ];
   render(<CasesEditor cases={cases} onChange={onChange} />);
-  const name = screen.getAllByLabelText("Name")[0] as HTMLInputElement;
+  fireEvent.click(screen.getByRole("button", { name: /^a\b/ }));
+  const name = screen.getByLabelText("Name") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "b" } });
   fireEvent.change(name, { target: { value: "ab" } });
   expect(onChange).not.toHaveBeenCalled();
@@ -576,7 +606,8 @@ test("a case is renamed when Enter is pressed, not on each key, and a taken name
 test("WLK-15: a case called otherwise is refused for what it is, not as already used", () => {
   const onChange = vi.fn();
   render(<CasesEditor cases={[{ name: "a", when: "true" }]} onChange={onChange} />);
-  const name = screen.getAllByLabelText("Name")[0] as HTMLInputElement;
+  fireEvent.click(screen.getByRole("button", { name: /^a\b/ }));
+  const name = screen.getByLabelText("Name") as HTMLInputElement;
   fireEvent.change(name, { target: { value: "otherwise" } });
   fireEvent.submit(name.closest("form") as HTMLFormElement);
   expect(onChange).not.toHaveBeenCalled();

@@ -7,6 +7,8 @@
  * draws; a step is a step's chip; a name (a script, a flow, a field) is set in code.
  */
 
+import { caseParts } from "../CaseSentence.ts";
+
 export type SentencePart =
   | { text: string }
   /** An expression, drawn as the chips its field shows at rest. */
@@ -23,6 +25,10 @@ export interface SentenceContext {
   next: readonly string[];
   /** The names of what the step gives, where its output is typed as an object. */
   gives?: readonly string[] | undefined;
+  /** A branch's ways out: the steps each case (`case:<name>`) leads to. */
+  ways?: ((handle: string) => readonly string[]) | undefined;
+  /** How many connections come into the step: a join with fewer than two says so. */
+  arrivals?: number | undefined;
 }
 
 type Settings = Record<string, unknown> & { type: string };
@@ -67,7 +73,8 @@ const START_WORDS: Record<string, string> = {
 };
 
 /** What the step does, before where it goes. */
-function body(id: string, node: Settings, gives: readonly string[] | undefined): SentencePart[] {
+function body(id: string, node: Settings, context: SentenceContext): SentencePart[] {
+  const { gives, ways } = context;
   const givesFields = (): SentencePart[] =>
     gives && gives.length > 0
       ? [t(" Gives "), ...listed(gives.map((name) => [{ code: name }])), t(".")]
@@ -159,22 +166,42 @@ function body(id: string, node: Settings, gives: readonly string[] | undefined):
         : [t("Sets "), ...listed(names.map((name) => [{ code: name }])), t(".")];
     }
     case "branch": {
-      const cases = ((node.cases as { name: string }[] | undefined) ?? []).filter(
+      const cases = ((node.cases as { name: string; when?: string }[] | undefined) ?? []).filter(
         (one) => one.name,
       );
-      return cases.length === 0
-        ? [t("Goes one way or another, by cases not written yet.")]
-        : [
-            t("Goes the way of the first case that holds: "),
-            ...listed(
-              cases.map((one) => [{ code: one.name }]),
-              "or",
-            ),
-            t(", or otherwise."),
-          ];
+      const to = (handle: string): SentencePart[] => {
+        const steps = ways?.(handle) ?? [];
+        return steps.length === 0
+          ? [t("to the end of the flow")]
+          : [t("to "), ...listed(steps.map((step) => [{ step }]))];
+      };
+      if (cases.length === 0)
+        return [t("Has no cases yet, so every run goes "), ...to("case:otherwise"), t(".")];
+      const out: SentencePart[] = [t("Goes ")];
+      cases.forEach((one, at) => {
+        if (at > 0) out.push(t(", "));
+        const said = caseParts(one.when ?? "");
+        out.push(
+          ...to(`case:${one.name}`),
+          ...(said.length > 0
+            ? [t(" when "), ...said]
+            : [t(" when "), { code: one.name }, t(" holds, not written yet")]),
+        );
+      });
+      return [...out, t(", otherwise "), ...to("case:otherwise"), t(".")];
     }
     case "join":
-      return [t("Waits for every path that leads into it.")];
+      return [
+        t("Waits for every path into it, then goes on with what each gave."),
+        ...(context.arrivals === undefined || context.arrivals >= 2
+          ? []
+          : [
+              t(" "),
+              {
+                gap: context.arrivals === 1 ? "Only one path comes in." : "No path comes in yet.",
+              },
+            ]),
+      ];
     case "delay": {
       const until = str(node.until);
       if (until) return [t("Waits until "), { expr: until }, t(".")];
@@ -223,7 +250,8 @@ function body(id: string, node: Settings, gives: readonly string[] | undefined):
 /** Where it goes on: only the next port, as the cases are said by the step's own words. */
 function then(node: Settings, next: readonly string[]): SentencePart[] {
   if (node.type === "fail") return [];
-  if (node.type === "branch" || node.type === "approval") return [];
+  // A branch says its ways out in its own words, and a join says that it goes on.
+  if (node.type === "branch" || node.type === "approval" || node.type === "join") return [];
   if (next.length === 0) return [t(" Then the flow ends.")];
   return [
     t(" Then goes to "),
@@ -237,7 +265,7 @@ function then(node: Settings, next: readonly string[]): SentencePart[] {
 
 /** The sentence for a step: what it does, what it gives, then where it goes. */
 export function stepSentence(id: string, node: Settings, context: SentenceContext): SentencePart[] {
-  return merge([...body(id, node, context.gives), ...then(node, context.next)]);
+  return merge([...body(id, node, context), ...then(node, context.next)]);
 }
 
 /** Neighbouring text parts joined, so the sentence reads (and is tested) as plain text. */

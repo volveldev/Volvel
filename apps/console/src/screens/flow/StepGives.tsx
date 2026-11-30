@@ -134,7 +134,7 @@ export function GivesRows({
   );
 }
 
-function GivesRow({
+export function GivesRow({
   name,
   type,
   sample,

@@ -72,21 +72,39 @@ test("each other kind has its sentence", () => {
   expect(say({ type: "set", values: { total: "quote.amount", note: "'x'" } }, ["next_one"])).toBe(
     "Sets total and note. Then goes to next_one.",
   );
+  const ways: Record<string, string[]> = {
+    "case:large": ["approve"],
+    "case:otherwise": ["place"],
+  };
+  const branch = (node: Record<string, unknown>) =>
+    sentenceText(
+      stepSentence("route", { type: "branch", ...node }, { next: [], ways: (h) => ways[h] ?? [] }),
+    );
+  expect(branch({ cases: [{ name: "large", when: "quote.needs_approval" }] })).toBe(
+    "Goes to approve when quote.needs_approval is true, otherwise to place.",
+  );
   expect(
-    say({
-      type: "branch",
+    branch({
       cases: [
-        { name: "large", when: "quote.needs_approval" },
-        { name: "rush", when: "trigger.rush" },
+        { name: "large", when: "!quote.needs_approval" },
+        { name: "rush", when: "" },
       ],
     }),
-  ).toBe("Goes the way of the first case that holds: large or rush, or otherwise.");
-  expect(say({ type: "branch", cases: [] })).toBe(
-    "Goes one way or another, by cases not written yet.",
+  ).toBe(
+    "Goes to approve when quote.needs_approval is false, to the end of the flow when rush holds, not written yet, otherwise to place.",
   );
-  expect(say({ type: "join" }, ["after"])).toBe(
-    "Waits for every path that leads into it. Then goes to after.",
+  expect(branch({ cases: [] })).toBe("Has no cases yet, so every run goes to place.");
+  // A join goes on by itself, and says in red when fewer than two paths come in.
+  const join = (arrivals: number) =>
+    stepSentence("join", { type: "join" }, { next: ["after"], arrivals });
+  expect(sentenceText(join(2))).toBe(
+    "Waits for every path into it, then goes on with what each gave.",
   );
+  expect(join(1).at(-1)).toEqual({ gap: "Only one path comes in." });
+  expect(sentenceText(join(1))).toBe(
+    "Waits for every path into it, then goes on with what each gave. Only one path comes in.",
+  );
+  expect(join(0).at(-1)).toEqual({ gap: "No path comes in yet." });
   expect(say({ type: "delay", seconds: 3 * 86400 })).toBe("Waits 3 days. Then the flow ends.");
   expect(say({ type: "delay", until: "trigger.when" })).toBe(
     "Waits until trigger.when. Then the flow ends.",
