@@ -191,6 +191,8 @@ export function CelField({
     [known, value, source.scope, kind],
   );
   const wrong = checked?.diagnostics.find((one) => one.severity === "error");
+  // What is only maybe wrong (an optional field, a start that does not send it) is said too, quieter, and never stops a deploy.
+  const warned = wrong ? undefined : checked?.diagnostics.find((one) => one.severity === "warning");
   const chips = useMemo(() => chipsOf(value), [value]);
   const stepKinds = useMemo(
     () => new Map((shared?.steps ?? []).map((one) => [one.id, one.kind])),
@@ -286,6 +288,7 @@ export function CelField({
                 key={`${at}:${one.source}`}
                 chip={one}
                 wrong={wrong !== undefined}
+                warned={warned !== undefined}
                 kind={stepKinds.get(one.kind === "path" ? one.root : "")}
               />
             ))
@@ -297,6 +300,9 @@ export function CelField({
           <p className="m-0 break-words text-meta text-danger" role="status">
             {wrong.message}
           </p>
+        ) : null}
+        {warned ? (
+          <p className="m-0 break-words text-meta text-attention">{warned.message}</p>
         ) : null}
         {hint ? <p className="m-0 break-words text-meta text-ink-muted">{hint}</p> : null}
         <Preview
@@ -329,12 +335,22 @@ export function CelField({
   );
 }
 
-function ChipView({ chip, wrong, kind }: { chip: Chip; wrong: boolean; kind: string | undefined }) {
+function ChipView({
+  chip,
+  wrong,
+  warned = false,
+  kind,
+}: {
+  chip: Chip;
+  wrong: boolean;
+  warned?: boolean;
+  kind: string | undefined;
+}) {
   if (chip.kind === "path") {
     const Icon = kind ? (KIND_ICONS[kind] ?? Braces) : chip.root === "trigger" ? Play : undefined;
     return (
       <span
-        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : ""}`}
+        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
       >
         {Icon ? <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" /> : null}
         <span className="min-w-0 break-words">{[chip.root, ...chip.parts].join(" · ")}</span>
@@ -347,7 +363,7 @@ function ChipView({ chip, wrong, kind }: { chip: Chip; wrong: boolean; kind: str
   if (chip.kind === "text") return <span className="break-words">{chip.text}</span>;
   return (
     <span
-      className={`min-w-0 break-words font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : ""}`}
+      className={`min-w-0 break-words font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
     >
       {chip.source}
     </span>

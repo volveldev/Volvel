@@ -339,7 +339,7 @@ export function ScriptInputs({
       ) : null}
       {dropped && dropped.length > 0 ? (
         <p className="m-0 break-words text-meta text-ink-muted" role="status">
-          This script does not take, so dropped:{" "}
+          Dropped, because this script does not take them:{" "}
           <span className="font-mono">{dropped.join(", ")}</span>.
         </p>
       ) : null}
