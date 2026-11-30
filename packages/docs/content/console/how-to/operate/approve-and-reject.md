@@ -47,7 +47,7 @@ The approval leaves **Waiting for you** and appears under **Decided** with **App
 - **The mailed link says "Nothing to decide here".** It was used, someone decided, or it ran out: "This link has been used, the approval was decided, or it ran out." Open **Approvals** in the console.
 - **"Say why it is rejected: whoever asked reads it."** A rejection needs a comment.
 - **Nothing was mailed.** The instance has no mail configured, or you are not among those who may decide. The approval waits in the console.
-- **The flow failed after a reject or a time out.** The step had no path for that outcome. Connect **When refused, go to** and **When timed_out, go to** in the flow editor.
+- **The flow failed after a reject or a time out.** The step had no path for that outcome. Choose a step in **Refused goes to** and **Gave up goes to** in the flow editor.
 
 ## Related
 

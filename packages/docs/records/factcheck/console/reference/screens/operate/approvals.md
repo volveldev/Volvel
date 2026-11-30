@@ -31,3 +31,20 @@ Checked by: second agent, 2026-11-23. Method: every label and quoted text search
 | Batch: 2 rows checked, "Approve 2 decisions?" with the titles and "Note (optional), kept with each decision"; both decided with one note. | run | holds as run |
 | Waiting for others (signed in as Devi Shah, who is not in the group): the row with "the Practice managers group" and Open the run, no buttons; Waiting for you is empty with "Nothing is waiting for you". | run | holds as run |
 | A step with a 5 second limit failed the flow with "Nobody decided before the approval timed out." and is not in Decided. | run | holds as run |
+
+## 0.8 (issue #160)
+
+Code as of commit `339944c6`. The parts of the page changed for 0.8, by the writer, walked on a throwaway Fernhill instance (`http://localhost:8271`).
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Approval step fields in the editor: What is being approved, Shows the approver / Detail to show, Who may decide, Gives up after (optional) and its hints, Listed in | `apps/console/src/screens/FlowApproval.tsx:167-448`; `apps/console/src/screens/FlowStepFields.tsx:90`, `:425-458`; `packages/manifest/src/kinds.ts:930-955` | second agent, 2026-11-30 | holds |
+| Outcome pickers Approved / Refused / Gave up goes to | `apps/console/src/screens/FlowApproval.tsx:462-466`; `apps/console/src/screens/FlowInspector.tsx:55`, `:458` | second agent, 2026-11-30 | corrected: source lines (FlowApproval.tsx:455-459 is the start of another function) |
+| Screen words Approve, Reject, REJECTING sentence, Declined | `apps/console/src/screens/Operate.tsx:1088-1272`; `apps/console/src/kit/approvals.ts:5-6`; `apps/console/src/kit/status.tsx:85` | second agent, 2026-11-30 | holds |
+| Timed-out approvals are not in Decided | `apps/control-plane/src/routes/flows.ts:1675` | second agent, 2026-11-30 | holds |
+
+Only the paragraph on the step's fields changed for 0.8; the rest stands as checked in phase 31.
+
+## Second check (2026-11-30)
+
+The second agent checked the 0.8 rows against the code at `339944c6`: each label of the approval step (**What is being approved** with its 200-character limit, **Shows the approver**, **Detail to show**, **Who may decide** with **Groups** and **Roles** and up to 20 of each, **Gives up after (optional)** with both hints and the 2,592,000-second maximum, **Listed in** and its two choices), the section **Where each goes** and its three "goes to" pickers, the screen's words, and that a timed-out approval is not in **Decided** (it has no `decided_by`). All hold, and the anchor `steps#approval-details` exists. The sources of the field and outcome rows were completed or corrected; the page was not changed.

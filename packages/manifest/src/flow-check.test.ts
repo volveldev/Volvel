@@ -952,6 +952,9 @@ describe("every flow in examples/ gives no error", () => {
   });
 });
 
+// Fernhill's own `inventory/reorder` has no type mistake: `inventory/quote` returns `total` as well
+// as `amount`, and both starts send `line`. The seed is correct, so the checker is shown on copies
+// of it that are changed here (decision 0009, Consequences; issue #160).
 describe("a copy of Fernhill's reorder flow whose quote has no total", () => {
   const file = new URL(
     "../../../examples/fernhill/platform/inventory/reorder.flow.yaml",
@@ -979,13 +982,11 @@ describe("a copy of Fernhill's reorder flow whose quote has no total", () => {
     }
   });
 
-  test("the error is at `total` of steps.quote.output.total, naming what the step returns", () => {
-    const wrong = flowExpressions(body).filter((one) =>
-      one.expression.includes("steps.quote.output.total"),
-    );
+  test("the error is at `total` of quote.total, naming what the step returns", () => {
+    const wrong = flowExpressions(body).filter((one) => one.expression.includes("quote.total"));
     expect(wrong.map((one) => one.path)).toEqual([
-      "/body/nodes/place/input",
-      "/body/nodes/refused/input",
+      "/body/nodes/place/inputs/total",
+      "/body/nodes/refused/inputs/total",
     ]);
     for (const { path, expression } of wrong) {
       const scope = scopeAtPath(body, path, copy) as FlowScope;
@@ -993,12 +994,70 @@ describe("a copy of Fernhill's reorder flow whose quote has no total", () => {
       expect(found, path).toHaveLength(1);
       const [one] = found as [Diagnostic];
       expect(textOf(expression, one.range)).toBe("total");
-      expect(one.range.start).toBe(
-        expression.indexOf("steps.quote.output.total") + "steps.quote.output.".length,
-      );
+      expect(one.range.start).toBe(expression.indexOf("quote.total") + "quote.".length);
       expect(one.message).toBe(
         'quote returns unit_price, amount, needs_approval and lead_days; it has no "total"',
       );
     }
+  });
+});
+
+describe("a copy of Fernhill's reorder flow whose by_hand start does not send line", () => {
+  const file = new URL(
+    "../../../examples/fernhill/platform/inventory/reorder.flow.yaml",
+    import.meta.url,
+  );
+  const events = new URL(
+    "../../../examples/fernhill/platform/inventory/low.event.yaml",
+    import.meta.url,
+  );
+  const body = parse(readFileSync(file, "utf8")).body as FlowBody;
+  const low = parse(readFileSync(events, "utf8")).body.payload;
+  const typed: SchemaContext = {
+    ...context,
+    eventPayload: (name) => (name === "inventory/low" ? low : undefined),
+  };
+  const byHand = body.nodes.by_hand as Extract<FlowNode, { type: "trigger" }>;
+  const input = (byHand.trigger as unknown as { input: { properties: object; required: string[] } })
+    .input;
+  const lacking: FlowBody = {
+    ...body,
+    nodes: {
+      ...body.nodes,
+      by_hand: {
+        ...byHand,
+        trigger: {
+          ...byHand.trigger,
+          input: {
+            ...input,
+            properties: Object.fromEntries(
+              Object.entries(input.properties).filter(([name]) => name !== "line"),
+            ),
+            required: input.required.filter((name) => name !== "line"),
+          },
+        },
+      } as FlowNode,
+    },
+  };
+
+  test("the unedited flow, with both starts typed, gives no error", () => {
+    for (const { path, expression } of flowExpressions(body)) {
+      const scope = scopeAtPath(body, path, typed) as FlowScope;
+      expect(
+        errors(checkExpression(expression, scope).diagnostics),
+        `${path}: ${expression}`,
+      ).toEqual([]);
+    }
+  });
+
+  test("place's trigger.line is refused, naming the start that does not send it", () => {
+    const path = "/body/nodes/place/inputs/line";
+    const expression = flowExpressions(lacking).find((one) => one.path === path)?.expression ?? "";
+    const scope = scopeAtPath(lacking, path, typed) as FlowScope;
+    const found = errors(checkExpression(expression, scope).diagnostics);
+    expect(found).toHaveLength(1);
+    const [one] = found as [Diagnostic];
+    expect(textOf(expression, one.range)).toContain("line");
+    expect(one.message).toContain('by_hand does not send "line": only low does');
   });
 });

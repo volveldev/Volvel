@@ -405,6 +405,31 @@ if (seeded.status !== "succeeded")
 console.log("  ", JSON.stringify(seeded.output.counts));
 await run(D, "setup/seed-demo", { clientsPerClinic: 6, pastDays: 56 });
 
+// The flow builder's walk subject is the sandbox's inventory/reorder. A sample for its event start
+// gives completion values and a test run something to start from on the first look.
+step("A sample for the sandbox's reorder flow: Amoxicillin low");
+{
+  const lines = await admin.get(
+    `${D}/rows/inventory?filter=${encodeURIComponent(JSON.stringify({ column: "sku", value: "MED-AMOX" }))}&limit=10`,
+  );
+  const line = lines.items.find((row) => row.clinic === "northside") ?? lines.items[0];
+  if (line) {
+    await admin.post(`${D}/flow-samples`, {
+      flow: "inventory/reorder",
+      start: "low",
+      name: "Amoxicillin low",
+      input: {
+        line: line.id,
+        clinic: line.clinic,
+        sku: line.sku,
+        item: line.item,
+        on_hand: 3,
+        quantity: line.reorder_qty,
+      },
+    });
+  }
+}
+
 step("Giving three clients a portal account");
 const rows = async (base, table, filter) =>
   (

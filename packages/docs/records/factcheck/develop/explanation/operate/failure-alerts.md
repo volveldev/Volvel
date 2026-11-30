@@ -31,3 +31,17 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build (a7 merged), throwaway instance http://localhost:8722 (database a7r34, Fernhill seeded), lane CLI `packages/cli/dist/bin.js`. `pnpm docs:check` passes. The trigger file validates and builds with a script at the path it names.
+
+## 0.8 (issue #160)
+
+Code as of commit `339944c6`. The parts of the page changed for 0.8, by the writer, walked on a throwaway Fernhill instance (`http://localhost:8271`).
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A refused or gave-up approval with a path is an outcome, not a failure, so not alerted | `apps/control-plane/src/kernel/flows/engine.ts:616-627`, `:646-664`, `:517-527`; `.changeset/approval-outcomes.md` | second agent, 2026-11-30 | holds |
+
+Only the list of what is not alerted changed for 0.8; the rest stands as checked in phase 31.
+
+## Second check (2026-11-30)
+
+The second agent checked the 0.8 row against the code at `339944c6`: a refused or gave-up approval with an edge for that outcome succeeds and the run goes on, so the run does not finish `failed`, and the alert is sent only for a top-level run that finished `failed` (`afterFlowRun`, engine.ts:517-527). It holds. The source now names the alert's line too; the page was not changed.

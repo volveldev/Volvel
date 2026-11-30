@@ -19,3 +19,18 @@ Checked by: second agent, 2026-11-23. Every label and quoted text of the page wa
 | Several at once: "N selected", Approve, one note kept with each. | run | holds as run |
 | Waiting for others for a member outside the group; "Decided" says "decided from the mail". | run | holds as run |
 | A flow with no error path fails when rejected, and when the step times out ("Nobody decided before the approval timed out."). | run | holds as run |
+
+## 0.8 (issue #160)
+
+Code as of commit `339944c6`. The parts of the page changed for 0.8, by the writer, walked on a throwaway Fernhill instance (`http://localhost:8271`).
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Approve / Reject words and toasts on the Approvals screen | `apps/console/src/screens/Operate.tsx:1088-1166`; `apps/console/src/kit/approvals.ts:5-6` | second agent, 2026-11-30 | holds |
+| An outcome with no step fails the flow; choose Refused goes to and Gave up goes to | `apps/console/src/screens/FlowApproval.tsx:462-466`, `:497-500`; `apps/console/src/screens/FlowInspector.tsx:458`; `apps/control-plane/src/kernel/flows/engine.ts:646-664` | second agent, 2026-11-30 | corrected: source lines (the outcome words are at FlowApproval.tsx:462-466, the "goes to" label at FlowInspector.tsx:458) |
+
+Only the last item of If it does not work changed for 0.8; the rest stands as checked in phase 31.
+
+## Second check (2026-11-30)
+
+The second agent checked the two 0.8 rows against the code at `339944c6`: the Approve and Reject words and toasts, the `REJECTING` sentence, the **Refused goes to** and **Gave up goes to** labels (built from `APPROVAL_OUTCOME_WORDS` in `packages/manifest/src/flow.ts:208-212`), and that an outcome with no step fails the run (`#failUnrouted`). Both hold. Only the source of the second row was corrected; the page was not changed.

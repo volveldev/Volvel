@@ -1,27 +1,20 @@
-# Run log: console/how-to/flows/ask-a-person-to-approve
+# Run log: console/how-to/flows/ask-a-person-to-approve (0.8)
 
-- Instance: the walk instance, `http://localhost:8091`, Fernhill seeded. Code at branch `phase-31-write-the-docs`, 2026-11-23. Signed in as Maya Brooks (`maya.brooks@fernhill.example`), tenant admin, workspace Sandbox, headless Chromium through Playwright, 1440 x 900, light. Flows were named `flows-…`. Scripts are in `/home/gplascencia/.local/share/volvel-walk/flows31/`.
+- Instance `http://localhost:8271`, a throwaway instance on its own database, seeded by `examples/fernhill/setup/setup.mjs` from the branch `docs/flows-0-8` (main at `339944c6` plus this issue's changes), 2026-11-30. Playwright, Chromium.
+- Maya Brooks and Rowan Ellis, Fernhill Sandbox, 1440 x 900 light, flows `tut-approve` and `howto/approve3`.
+- This log replaces the phase 31 log.
 
-## Steps as followed
-1. New flow `flows-approve/discount`, chose `start`, **Add step**, `Approval`, Enter: step `approve`. Fields: **What is being approved**, **Detail to show**, **Give up after (optional)** (**Amount**, **Unit**), **Who may decide** (**Groups**, **Roles**), **Where it waits**, **Where it goes next** with **On failure, go to**.
-2. Title "Discount for a Fernhill client". **Save draft**, **Deploy**, **This change only**.
-3. On the flow's page **Start flow**, then **Start flow** in the dialog: the run opened, "Waiting for approval: Discount for a Fernhill client", "You may decide this.", **Approve**, **Reject**.
-4. **Approvals** (Operate): chips **Waiting for you** 1, **Waiting for others**, **Decided**. Chose the row, **Reject**: dialog "Reject “Discount for a Fernhill client”?" with "Why is it rejected?". Reason "Too large", **Reject**. Toast: "Rejected “Discount for a Fernhill client”. Rejecting fails the step: the flow takes its error path, or fails if it has none." The run: **Failed**, "Failed at approve: Rejected: Too large".
+## Seen
 
-## What the page got wrong, corrected
-- It did not say to press **Add step**, or that the step is named `approve`.
-- **Give up after** has **Amount** and **Unit**.
-- The screen's chips and the run page's own **Approve** and **Reject** were not described.
-Not reached: **Approve** (only Reject was pressed), the mailed link, a bulk decision, a group or role picked, and an error path.
+1. Picker from a chosen step: `Approval`, :kbd[Enter]: `approve`, connected, ports **approved**, **refused**, **gave up**.
+2-3. **What is being approved**; **Shows the approver** with **Field**, **Label**, **Value**; **The approver sees** preview with disabled **Approve** and **Refuse…** and "Preview".
+4. **Who may decide**: **Groups**, **Roles**.
+5. **Gives up after (optional)** empty: no **Gave up goes to**; set to 2 days: "Then the step takes the timed out way. Where that goes is chosen below." and **Gave up goes to** appears ("Fail the run").
+6. **Listed in**: This workspace / This workspace and the tenant.
+7. **Where each goes**: **Approved goes to** "End of flow", **Refused goes to** "Fail the run", **Gave up goes to** "Fail the run"; note "Once decided, the flow carries on by the step chosen for that outcome. An outcome with no step ends the flow: approved ends it well, refused and gave up end it as failed."; "It gives: outcome (text), approved (true or false), comment (any value), decided_by (any value), via (text, when there is one)."
+8. **If it fails**: "Only a real failure comes here, …".
+9. Test with **Approve as me** and **Refuse as me** (see the tutorial's log). Deciding on the Approvals screen as Rowan: **Approve**, **Reject**, dialogs as written.
 
-## Second check, 2026-11-23 (second agent)
+## Not run
 
-On the walk instance, Maya Brooks, in a workspace of my own: Fernhill tenant, dev workspace `flows-check` (created with triggers running, so the shared Sandbox's paused triggers were not touched). Flows `flows-approve/mail`, `flows-hook/signed`, `flows-form/intake`, `flows-sched/tick`. Scripts in `/home/gplascencia/.local/share/volvel-walk/flows31/` (`h2.mjs` to `h15.mjs`, `w1.mjs`, `w2.mjs`).
-
-Done now, as written:
-- **Who may decide**: **Groups** lists `billing` and `practice-managers`; chose Billing. Started the flow: the run said "Waiting for approval: Mail link check" and "You may not decide this: it waits for the Billing group." (Maya is not in it).
-- The mail was captured (`mail-31`): subject "Approval needed: Mail link check", to a Billing member, with the link and "The link is yours. It works once, until <48 hours on>, or until someone decides. Opening it decides nothing: you choose on the page."
-- The link, opened signed out at 390 px: the page shows the title, the flow, "Comment (needed to reject)", **Approve**, **Reject**, "Asked of <name>". **Approve** (one press, no comment): "Approved. Thank you, <name>." "The flow carries on." and **Open the run**. The run **Succeeded**, `approved` true, `comment` null. The same link again: "Nothing to decide here".
-- **Approve** from the Approvals screen as Maya (on `flows-approve/discount`): dialog "Approve “Discount for a Fernhill client”?" with "Note (optional)", **Approve**.
-Corrected: the test mail subject is "[Test] Approval needed: <title>"; the toasts use curly quotes; added a section for deciding by mail; added the "You may not decide this" case.
-Not run: a bulk decision, a role chosen, **Give up after** elapsing, an error path.
+Deciding from the mail (unchanged from phase 31), a real timeout.

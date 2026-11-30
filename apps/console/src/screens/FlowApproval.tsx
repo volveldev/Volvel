@@ -158,7 +158,11 @@ export function ApprovalFields({
   detail: string | undefined;
   onChange: (detail: string | undefined) => void;
 }) {
-  const read = useMemo(() => readDetail(detail), [detail]);
+  const parsed = useMemo(() => readDetail(detail), [detail]);
+  // The rows as last written here. While a value is being typed (`trigger.`) the map does not
+  // parse, and the rows are still the rows: they stay rows until the detail is something else.
+  const [written, setWritten] = useState<DetailRow[] | null>(null);
+  const read = parsed ?? (written !== null && writeDetail(written) === detail ? written : null);
   // A map written by hand can be turned into an expression, and back while it is one still.
   const [asText, setAsText] = useState(read === null);
   useEffect(() => {
@@ -194,7 +198,10 @@ export function ApprovalFields({
   return (
     <Rows
       rows={read}
-      onChange={(rows) => onChange(writeDetail(rows))}
+      onChange={(rows) => {
+        setWritten(rows);
+        onChange(writeDetail(rows));
+      }}
       onText={() => setAsText(true)}
     />
   );

@@ -916,7 +916,7 @@ export const flowKind: KindDefinition = {
                 until: {
                   ...expression,
                   description:
-                    "An expression that gives the moment to wake at, a timestamp. Give this or `seconds`.",
+                    "An expression that gives the moment to wake at, a timestamp or text that is one. Give this or `seconds`.",
                 },
               },
               [],
@@ -938,7 +938,8 @@ export const flowKind: KindDefinition = {
                   type: "integer",
                   minimum: 1,
                   maximum: 2592000,
-                  description: "How long the approval waits, in seconds, before it fails.",
+                  description:
+                    "How long the approval waits for a decision, in seconds. Then it leaves by `timed_out`.",
                 },
                 approvers: {
                   type: "object",
