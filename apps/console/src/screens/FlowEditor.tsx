@@ -7,6 +7,7 @@ import {
   stepOutputSchema,
 } from "@volvel/manifest";
 import {
+  Appear,
   Button,
   CheckboxField,
   ComboboxField,
@@ -64,7 +65,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
-import { useCan } from "../kit/Can.tsx";
+import { useCan, useMay } from "../kit/Can.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -86,11 +87,14 @@ import {
   CanvasDirection,
   type CanvasNode,
   cardName,
+  EDGE_NOT_TAKEN,
+  EDGE_TAKEN,
   EdgeActions,
   edgeTypes,
   NodeLooks,
   NodeProblems,
   NodeRuns,
+  NodeUnreached,
   nodeTypes,
   subtitleOf,
 } from "./FlowCanvasParts.tsx";
@@ -126,9 +130,13 @@ import {
   WebhookSettings,
 } from "./FlowSteps.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
-import { FlowTestPanel, LastTest, stepsOf, took } from "./FlowTestPanel.tsx";
+import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
 import { makeScriptDraft } from "./flow/newScript.ts";
+import { RunBanner } from "./flow/RunBanner.tsx";
+import { readRun } from "./flow/runState.ts";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
+import { StepRun } from "./flow/StepRun.tsx";
+import { type FlowSample, sameValue, useFlowSamples } from "./flow/samples.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { WhenFields } from "./ScheduleForm.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
@@ -832,6 +840,9 @@ function pasteText(text: string, paste: (clip: Clip) => void) {
 }
 
 /** A flow drawn on a canvas. Saving makes a draft, deployed from the Releases screen. */
+/** No node is unreached when no run is shown. */
+const NO_NODES: ReadonlySet<string> = new Set();
+
 export function FlowEditor({
   root,
   link,
@@ -867,8 +878,21 @@ export function FlowEditor({
   );
   const [loaded, setLoaded] = useState(false);
   const [starterId, setStarterId] = useState("blank");
-  const [testing, setTesting] = useState(false);
-  const [testRunId, setTestRunId] = useState<string>();
+  // The test run shown is in the address (`?run=`), so a reload, Back and a pasted link show it again.
+  const [runParam, setRunParam] = useUrlParam("run");
+  const [testing, setTesting] = useState(runParam !== undefined);
+  const [testRunId, setTestRunId] = useState<string | undefined>(runParam);
+  // The draft is being saved before a test starts.
+  const [startingTest, setStartingTest] = useState(false);
+  const [testSample, setTestSample] = useState<string>();
+  // The sample the last test was started with, by run: after a reload it is found by its input.
+  const ranWith = useRef<{ run: string; sample: string | undefined }>(undefined);
+  const samplesRef = useRef<FlowSample[]>([]);
+  const mayTest = useMay(root, "flow_run:write")("flow_run:write");
+  useEffect(() => {
+    const wanted = testing ? testRunId : undefined;
+    if (wanted !== runParam) setRunParam(wanted);
+  }, [testing, testRunId, runParam, setRunParam]);
   /** The steps added here from the palette: a schedule among them takes the workspace's zone. */
   const addedIds = useRef(new Set<string>());
   const shelves = useRef(new Map<string, Map<string, StartSettings>>());
@@ -1852,15 +1876,26 @@ export function FlowEditor({
   const chosenTrigger = triggerOf(testFromTrigger);
   // Errors are the form's to show, by field. The test runs what is saved, so a change is saved first.
   const runTest = async (input: unknown) => {
-    if (dirty && !(await save())) throw new Error("The draft could not be saved. See above.");
-    const started = await api.post<{ runId: string }>(`${root}/test-runs`, {
-      flow: path,
-      input,
-      ...(testFromTrigger && testFromTrigger !== manualId ? { triggerNode: testFromTrigger } : {}),
-      ...(testAll ? { withAllDrafts: true } : {}),
-    });
-    setTestRunId(started.runId);
-    setEditedSinceTest(false);
+    setStartingTest(true);
+    try {
+      if (dirty && !(await save())) throw new Error("The draft could not be saved. See above.");
+      const started = await api.post<{ runId: string }>(`${root}/test-runs`, {
+        flow: path,
+        input,
+        ...(testFromTrigger && testFromTrigger !== manualId
+          ? { triggerNode: testFromTrigger }
+          : {}),
+        ...(testAll ? { withAllDrafts: true } : {}),
+      });
+      ranWith.current = {
+        run: started.runId,
+        sample: samplesRef.current.find((one) => one.id === testSample)?.name,
+      };
+      setTestRunId(started.runId);
+      setEditedSinceTest(false);
+    } finally {
+      setStartingTest(false);
+    }
   };
   /** Tests again from one step, keeping what came before it in the last test. */
   const testFrom = async (node: string) => {
@@ -1893,40 +1928,55 @@ export function FlowEditor({
     if (state !== "repository") void save();
   });
   const shown = testing ? live.run : undefined;
+  // What the run did at each node, and which connections it went down, as the run recorded it.
+  const reading = useMemo(
+    () =>
+      shown
+        ? readRun(
+            shown,
+            nodes.map((one) => one.id),
+            edges,
+          )
+        : undefined,
+    [shown, nodes, edges],
+  );
   const nodeRuns = useMemo(
     () =>
       new Map(
-        (shown ? stepsOf(shown) : []).map((step) => [
-          step.node,
+        [...(reading?.steps ?? [])].map(([id, step]) => [
+          id,
           { state: step.state, ...(took(step) ? { took: took(step) as string } : {}) },
         ]),
       ),
-    [shown],
+    [reading],
   );
-  // The edges the test went down are drawn strong. Only how they are drawn: never saved.
+  // The connections the test went down are drawn strong, the others it did not take dashed and
+  // muted (one style for every canvas). Only how they are drawn: never saved.
   const drawnEdges = useMemo(
     () =>
-      (shown
+      (reading
         ? edges.map((edge) => {
-            const from = nodeRuns.get(edge.source);
-            const to = nodeRuns.get(edge.target);
-            const taken =
-              from &&
-              to &&
-              to.state !== "skipped" &&
-              (edge.sourceHandle === "error" ? from.state === "failed" : from.state !== "failed");
-            return taken
-              ? { ...edge, style: { ...edge.style, stroke: "var(--vx-action)", strokeWidth: 2.5 } }
-              : edge;
+            const route = reading.routes.get(edge.id);
+            return route === "taken"
+              ? { ...edge, style: { ...edge.style, ...EDGE_TAKEN } }
+              : route === "dead"
+                ? { ...edge, style: { ...edge.style, ...EDGE_NOT_TAKEN } }
+                : edge;
           })
         : edges
       ).map((edge) => ({
         ...edge,
         type: "flow",
         // A connection is named for screen readers by where it goes, and why.
-        ariaLabel: `${edge.source} to ${edge.target}${edge.label ? `, ${String(edge.label)}` : ""}`,
+        ariaLabel: `${edge.source} to ${edge.target}${edge.label ? `, ${String(edge.label)}` : ""}${
+          reading?.routes.get(edge.id) === "taken"
+            ? ", taken in this run"
+            : reading?.routes.get(edge.id) === "dead"
+              ? ", not taken"
+              : ""
+        }`,
       })),
-    [edges, shown, nodeRuns],
+    [edges, reading],
   );
   // What is wrong with each step, for its card; the card and its accessible name say so.
   const problemsByNode = useMemo(() => {
@@ -1971,6 +2021,18 @@ export function FlowEditor({
     }),
     [root, testRunId, state, path, live.run],
   );
+
+  // The samples kept for the start being tested, and for the start the shown run began at: the
+  // banner names the sample a run was started with by finding its input among them.
+  const savedPath = state === "new" ? undefined : path;
+  const { samples, reload: reloadSamples } = useFlowSamples(root, savedPath, testFromTrigger);
+  const { samples: ranSamples } = useFlowSamples(root, savedPath, live.run?.triggerNode);
+  samplesRef.current = samples;
+  const bannerSample = !live.run
+    ? undefined
+    : ranWith.current?.run === live.run.id
+      ? ranWith.current.sample
+      : ranSamples.find((one) => sameValue(one.input, live.run?.input))?.name;
 
   if (!loaded) return problem ? <Notice tone="danger">{problem}</Notice> : <Loading />;
 
@@ -2130,85 +2192,117 @@ export function FlowEditor({
           >
             <div
               ref={canvasBox}
-              className={`min-h-0 flex-1 bg-sunken ${gliding ? "vx-gliding" : ""}`}
+              className={`flex min-h-0 flex-1 flex-col bg-sunken ${gliding ? "vx-gliding" : ""}`}
               data-testid="flow-canvas"
             >
-              <CanvasDirection.Provider value={direction}>
-                <NodeLooks.Provider value={looks}>
-                  <NodeProblems.Provider value={problemsByNode}>
-                    <EdgeActions.Provider value={edgeActions}>
-                      <NodeRuns.Provider value={nodeRuns}>
-                        <ReactFlow
-                          nodes={shownNodes}
-                          edges={drawnEdges}
-                          nodeTypes={nodeTypes}
-                          edgeTypes={edgeTypes}
-                          onNodesChange={(changeset) => {
-                            const changes = changeset.toArray();
-                            const gone = changes.filter((change) => change.type === "remove");
-                            if (gone.length > 0) history.record("Remove a step");
-                            onNodesChange(changeset);
-                            if (gone.length > 0)
-                              saidRemoved(
-                                gone.length === 1
-                                  ? (gone[0] as { id: string }).id
-                                  : plural(gone.length),
-                              );
-                            if (
-                              changes.some(
-                                (change) => change.type === "position" || change.type === "remove",
-                              )
-                            )
-                              touch();
-                          }}
-                          onEdgesChange={(changeset) => {
-                            const removes = changeset
-                              .toArray()
-                              .some((change) => change.type === "remove");
-                            if (removes) history.record("Remove a connection");
-                            onEdgesChange(changeset);
-                            if (removes) touch();
-                          }}
-                          onConnect={connect}
-                          // A flow drafted for removal is read, not changed.
-                          nodesDraggable={state !== "removed"}
-                          nodesConnectable={state !== "removed"}
-                          edgesReconnectable={state !== "removed"}
-                          deleteKeyCode={state === "removed" ? null : "Backspace"}
-                          // A drag is one step to undo, however far it went.
-                          onNodeDragStart={() => history.record("Move a step")}
-                          onSelectionDragStart={() => history.record("Move steps")}
-                          onSelectionChange={({ nodes: picked }) => {
-                            if (restoring.current && picked.length === 0) return;
-                            setSelected(picked[0]?.id);
-                          }}
-                          onInit={setCanvas}
-                          // Where the canvas was left, this session, or the whole flow in view.
-                          {...(kept ? { defaultViewport: kept } : {})}
-                          fitViewOptions={FIT}
-                          onMoveEnd={(_, viewport) => keepViewport(viewport)}
-                          maxZoom={1.5}
-                          minZoom={0.2}
-                          proOptions={{ hideAttribution: false }}
-                          // The canvas takes its colors from the kit's tokens, and its own light and dark
-                          // from the console's look, not the system's (which xyflow 13 would follow).
-                          style={CANVAS_COLORS}
-                          forceColorMode={look}
-                          // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
-                          tabIndex={0}
-                          aria-label="The flow"
-                          className="focus-visible:outline-offset-[-2px]"
-                        >
-                          <Background />
-                          <Controls onFitView={() => fitFlow(glide(200))} />
-                          {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
-                          {testing ? null : <MiniMap pannable zoomable className="max-sm:hidden" />}
-                        </ReactFlow>
-                      </NodeRuns.Provider>
-                    </EdgeActions.Provider>
-                  </NodeProblems.Provider>
-                </NodeLooks.Provider>
-              </CanvasDirection.Provider>
+              <Appear
+                open={
+                  testing && (live.run !== undefined || startingTest || live.error !== undefined)
+                }
+                className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+              >
+                <RunBanner
+                  root={root}
+                  link={link}
+                  run={live.run}
+                  error={live.error}
+                  reconnecting={live.reconnecting}
+                  saving={startingTest}
+                  changed={editedSinceTest && live.run !== undefined}
+                  sample={bannerSample}
+                  mayRun={mayTest}
+                  onClose={() => setTesting(false)}
+                  onRunAgain={() =>
+                    document
+                      .querySelector<HTMLFormElement>("[data-test-form] form")
+                      ?.requestSubmit()
+                  }
+                  onChanged={live.refresh}
+                />
+              </Appear>
+              <div className="relative min-h-0 flex-1">
+                <CanvasDirection.Provider value={direction}>
+                  <NodeLooks.Provider value={looks}>
+                    <NodeProblems.Provider value={problemsByNode}>
+                      <EdgeActions.Provider value={edgeActions}>
+                        <NodeRuns.Provider value={nodeRuns}>
+                          <NodeUnreached.Provider value={reading?.notReached ?? NO_NODES}>
+                            <ReactFlow
+                              nodes={shownNodes}
+                              edges={drawnEdges}
+                              nodeTypes={nodeTypes}
+                              edgeTypes={edgeTypes}
+                              onNodesChange={(changeset) => {
+                                const changes = changeset.toArray();
+                                const gone = changes.filter((change) => change.type === "remove");
+                                if (gone.length > 0) history.record("Remove a step");
+                                onNodesChange(changeset);
+                                if (gone.length > 0)
+                                  saidRemoved(
+                                    gone.length === 1
+                                      ? (gone[0] as { id: string }).id
+                                      : plural(gone.length),
+                                  );
+                                if (
+                                  changes.some(
+                                    (change) =>
+                                      change.type === "position" || change.type === "remove",
+                                  )
+                                )
+                                  touch();
+                              }}
+                              onEdgesChange={(changeset) => {
+                                const removes = changeset
+                                  .toArray()
+                                  .some((change) => change.type === "remove");
+                                if (removes) history.record("Remove a connection");
+                                onEdgesChange(changeset);
+                                if (removes) touch();
+                              }}
+                              onConnect={connect}
+                              // A flow drafted for removal is read, not changed.
+                              nodesDraggable={state !== "removed"}
+                              nodesConnectable={state !== "removed"}
+                              edgesReconnectable={state !== "removed"}
+                              deleteKeyCode={state === "removed" ? null : "Backspace"}
+                              // A drag is one step to undo, however far it went.
+                              onNodeDragStart={() => history.record("Move a step")}
+                              onSelectionDragStart={() => history.record("Move steps")}
+                              onSelectionChange={({ nodes: picked }) => {
+                                if (restoring.current && picked.length === 0) return;
+                                setSelected(picked[0]?.id);
+                              }}
+                              onInit={setCanvas}
+                              // Where the canvas was left, this session, or the whole flow in view.
+                              {...(kept ? { defaultViewport: kept } : {})}
+                              fitViewOptions={FIT}
+                              onMoveEnd={(_, viewport) => keepViewport(viewport)}
+                              maxZoom={1.5}
+                              minZoom={0.2}
+                              proOptions={{ hideAttribution: false }}
+                              // The canvas takes its colors from the kit's tokens, and its own light and dark
+                              // from the console's look, not the system's (which xyflow 13 would follow).
+                              style={CANVAS_COLORS}
+                              forceColorMode={look}
+                              // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
+                              tabIndex={0}
+                              aria-label="The flow"
+                              className="focus-visible:outline-offset-[-2px]"
+                            >
+                              <Background />
+                              <Controls onFitView={() => fitFlow(glide(200))} />
+                              {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
+                              {testing ? null : (
+                                <MiniMap pannable zoomable className="max-sm:hidden" />
+                              )}
+                            </ReactFlow>
+                          </NodeUnreached.Provider>
+                        </NodeRuns.Provider>
+                      </EdgeActions.Provider>
+                    </NodeProblems.Provider>
+                  </NodeLooks.Provider>
+                </CanvasDirection.Provider>
+              </div>
             </div>
           </ContextMenu>
         </div>
@@ -2256,15 +2350,32 @@ export function FlowEditor({
                   >
                     <NameField key={chosen.id} id={chosen.id} rename={rename} />
                   </InspectorHeader>
-                  {shown ? (
-                    <LastTest run={shown} node={chosen.id} root={root} onTestFrom={testFrom} />
-                  ) : null}
                   <StepSections
                     type={node.type}
                     ports={ports}
                     bodies={{
                       runs: (
                         <>
+                          {shown ? (
+                            <StepRun
+                              run={shown}
+                              node={chosen.id}
+                              type={node.type}
+                              root={root}
+                              declared={
+                                (node.type === "script"
+                                  ? contracts.data?.scripts.find(
+                                      (one) => one.path === String(node.script),
+                                    )?.output
+                                  : stepOutputSchema(node as never)) as
+                                  | Record<string, unknown>
+                                  | undefined
+                              }
+                              mayWrite={mayTest}
+                              onTestFrom={testFrom}
+                              onSaved={reloadSamples}
+                            />
+                          ) : null}
                           <RunsNote
                             type={node.type}
                             root={root}
@@ -2971,7 +3082,6 @@ export function FlowEditor({
           first={editor}
           second={
             <FlowTestPanel
-              link={link}
               path={path}
               schema={
                 chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined
@@ -2985,7 +3095,9 @@ export function FlowEditor({
               blocked={testBlocked}
               run={live.run}
               error={live.error}
-              changed={editedSinceTest && live.run !== undefined}
+              samples={samples}
+              sample={testSample}
+              onSample={setTestSample}
               onRun={runTest}
               withAll={testAll}
               onWithAll={setTestAll}

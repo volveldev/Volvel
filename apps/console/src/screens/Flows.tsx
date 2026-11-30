@@ -992,6 +992,7 @@ export function FlowRunView({
                         layout={(drawn.data ?? flow.data)?.layout ?? {}}
                         direction={directionOf((drawn.data ?? flow.data)?.direction)}
                         statuses={statuses}
+                        run={run}
                         selected={selected}
                         onSelect={setSelected}
                       />

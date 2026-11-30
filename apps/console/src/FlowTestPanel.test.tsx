@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { FlowRunDetail } from "./screens/Flows.tsx";
-import { FlowTestPanel, LastTest, stepsOf, took } from "./screens/FlowTestPanel.tsx";
+import { FlowTestPanel, stepsOf, took } from "./screens/FlowTestPanel.tsx";
 import { show } from "./testing.tsx";
 
 afterEach(() => {
@@ -66,13 +66,11 @@ test("input is asked for by the manual trigger's schema, and the run's steps are
   const chosen: string[] = [];
   const { rerender } = show(
     <FlowTestPanel
-      link="/t/t1/workspaces/w1"
       path="orders/intake"
       schema={{ type: "object", properties: { customer: { type: "string", title: "Customer" } } }}
       blocked={undefined}
       run={undefined}
       error={undefined}
-      changed={false}
       onRun={async (input) => {
         ran.push(input);
       }}
@@ -86,22 +84,16 @@ test("input is asked for by the manual trigger's schema, and the run's steps are
 
   rerender(
     <FlowTestPanel
-      link="/t/t1/workspaces/w1"
       path="orders/intake"
       schema={undefined}
       blocked={undefined}
       run={run}
       error={undefined}
-      changed
       onRun={async () => {}}
       onChoose={(node) => chosen.push(node)}
       onClose={() => {}}
     />,
   );
-  expect(screen.getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
-    "/t/t1/workspaces/w1/runs/fr1",
-  );
-  expect(screen.getByText("The flow changed since this test.")).toBeTruthy();
   expect(screen.getByText('The step "late" failed: no such key')).toBeTruthy();
   const listed = screen.getByRole("list", { name: "Steps of the test" });
   expect(listed.textContent).toMatch(/start.*totals.*250 ms.*late.*1\.5 s/);
@@ -113,13 +105,11 @@ test("input is asked for by the manual trigger's schema, and the run's steps are
 test("a test that cannot be run says why, and runs nothing", () => {
   show(
     <FlowTestPanel
-      link="/t/t1/workspaces/w1"
       path="orders/intake"
       schema={undefined}
       blocked="A test starts at a manual trigger."
       run={undefined}
       error={undefined}
-      changed={false}
       onRun={async () => {}}
       onChoose={() => {}}
       onClose={() => {}}
@@ -129,30 +119,15 @@ test("a test that cannot be run says why, and runs nothing", () => {
   expect(screen.queryByRole("button", { name: "Run a test" })).toBeNull();
 });
 
-test("a chosen step's last test shows its output by its shape, its error, or that it was not reached", () => {
-  show(<LastTest run={run} node="totals" />);
-  // A list of records is a table.
-  expect(screen.getByRole("table")).toBeTruthy();
-  expect(screen.getByText("250 ms")).toBeTruthy();
-  cleanup();
-  show(<LastTest run={run} node="late" />);
-  expect(screen.getByText("no such key: nope")).toBeTruthy();
-  cleanup();
-  show(<LastTest run={run} node="never" />);
-  expect(screen.getByText("The last test did not reach this step.")).toBeTruthy();
-});
-
 test("a test builds with the flow's own drafts, and with all drafts only when chosen (D32)", () => {
   const chosen: boolean[] = [];
   show(
     <FlowTestPanel
-      link="/t/t1/workspaces/w1"
       path="orders/intake"
       schema={undefined}
       blocked={undefined}
       run={undefined}
       error={undefined}
-      changed={false}
       onRun={async () => {}}
       withAll={false}
       onWithAll={(all) => chosen.push(all)}

@@ -109,15 +109,20 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   await expect(steps.getByRole("button", { name: /^check/ })).toContainText("Succeeded", {
     timeout: 30_000,
   });
-  await expect(canvas.getByText("Succeeded")).toHaveCount(3);
+  await expect(canvas.getByText("Succeeded", { exact: true })).toHaveCount(3);
+  await expect(page.getByRole("region", { name: "Test run status" })).toContainText(
+    "The test run succeeded",
+  );
+  // The run is in the address, so a reload shows it again (POLISH-006).
+  expect(page.url()).toContain("run=");
   expect(page.url()).toContain("/flows/edit/orders/count");
 
   // A step's output, beside its settings; and what an expression gives against the test.
-  await steps.getByRole("button", { name: /^totals/ }).click();
+  await canvas.getByText("totals", { exact: true }).click();
   const aside = page.getByRole("complementary", { name: "The chosen step" });
-  const last = aside.getByRole("region", { name: "Last test" });
+  const last = aside.getByRole("region", { name: "This run" });
   await expect(last).toContainText("Succeeded");
-  await expect(last).toContainText('"count"');
+  await expect(last.getByRole("region", { name: "It gave" })).toContainText("count");
   await expect(aside.getByText("Gives 3", { exact: true })).toBeVisible();
   await aside.getByLabel("Expression").fill("size(trigger.customr)");
   await expect(aside.getByText(/customr/).last()).toBeVisible();
@@ -131,7 +136,7 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   await expect(aside.getByLabel("Expression")).toHaveValue("size(trigger.customer) * 10");
 
   // A step removed by mistake comes back with ⌘Z, and the draft keeps it.
-  await steps.getByRole("button", { name: /^check/ }).click();
+  await canvas.getByText("check", { exact: true }).click();
   await aside.getByRole("button", { name: "Remove this step" }).click();
   // Removing never asks (D34): the message offers Undo, and ⌘Z does the same.
   await expect(page.getByText(/^Removed check\./)).toBeVisible();
