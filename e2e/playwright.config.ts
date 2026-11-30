@@ -17,13 +17,28 @@ const here = dirname(fileURLToPath(import.meta.url));
  * name, so a new spec is never left out. Without E2E_GROUP, everything runs.
  *
  * Only c seeds Fernhill, so its specs, and the copies they run on, stay in c and set its floor.
- * Specs that make a tenant of their own can go anywhere: b takes the heaviest of them, so that c
- * is not left with half the suite (measured on main: c took 15 to 20 minutes while b took 4).
+ * Specs that make a tenant of their own go to a and b, split by how long they took: left in c,
+ * they held every worker while Fernhill's copies were ready and waiting (measured on main: c took
+ * 13 to 20 minutes while b took 4). c is Fernhill, the specs that run alone, and whatever new spec
+ * a and b do not name.
  * A spec that walks Fernhill for any of its tests stays in c, and the check below refuses one
  * listed in a or b.
  */
 const GROUPS: Record<string, string[]> = {
-  a: ["polish-measures.spec.ts", "redesign.spec.ts"],
+  a: [
+    "polish-measures.spec.ts",
+    "redesign.spec.ts",
+    "tenant-apps.spec.ts",
+    "panes.spec.ts",
+    "run-logs.spec.ts",
+    "views.spec.ts",
+    "batch.spec.ts",
+    "rename.spec.ts",
+    "compare.spec.ts",
+    "approval-mail.spec.ts",
+    "create-guard.spec.ts",
+    "widget-dev.spec.ts",
+  ],
   b: [
     "polish-layout.spec.ts",
     "polish-behaviour.spec.ts",
@@ -36,6 +51,15 @@ const GROUPS: Record<string, string[]> = {
     "widget-frame.spec.ts",
     "dashboards.spec.ts",
     "drawer.spec.ts",
+    "release.spec.ts",
+    "paging.spec.ts",
+    "lifecycle.spec.ts",
+    "first-run.spec.ts",
+    "import-passwords.spec.ts",
+    "editor-save.spec.ts",
+    "feedback.spec.ts",
+    "wide.spec.ts",
+    "columns.spec.ts",
   ],
 };
 // A renamed or removed spec would silently drop out of its group: say so instead.
@@ -85,6 +109,9 @@ const fernhill = files.filter(
 );
 const feedback = DOCS_FEEDBACK.flatMap((name) => files.filter((file) => nameOf(file) === name));
 const alone = files.filter((file) => ALONE.includes(nameOf(file)));
+/** Fernhill's longest file, started before the rest (projects() says why). */
+const lead = fernhill.filter((file) => file === "phase-28.spec.ts");
+const copies = Math.max(1, Number(process.env.E2E_FERNHILL_COPIES ?? 3));
 const parallel = files.filter(
   (file) => !fernhill.includes(file) && !alone.includes(file) && !feedback.includes(file),
 );
@@ -160,11 +187,27 @@ function projects() {
               testMatch: "fernhill-copies.setup.ts",
               dependencies: ["setup"],
             },
+            // The longest Fernhill file goes first, on a copy of its own: the files of one
+            // project are taken in the order of their names, and it would otherwise start last
+            // and end the run alone (measured: 4 minutes, from 8 to 12 of group c's 13).
+            ...(lead.length > 0 && copies > 1
+              ? [
+                  {
+                    name: "fernhill-lead",
+                    ...only(lead),
+                    dependencies: ["setup", "fernhill-copies"],
+                    workers: 1,
+                  },
+                ]
+              : []),
             {
               name: "fernhill",
-              ...only([...fernhill, ...feedback]),
+              ...only(
+                [...fernhill, ...feedback].filter((file) => copies === 1 || !lead.includes(file)),
+              ),
               dependencies: ["setup", "fernhill-copies"],
-              workers: Number(process.env.E2E_FERNHILL_COPIES ?? 3),
+              // With a lead, one copy is its own and the rest are this project's.
+              workers: lead.length > 0 && copies > 1 ? copies - 1 : copies,
             },
           ]
         : []),
