@@ -269,11 +269,11 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByRole("option", { name: "SHOP_SIGNING" }).click();
   await ada.getByRole("button", { name: "Add step" }).click();
   await palette.getByRole("option", { name: /^Run a flow/ }).click();
-  await panel.getByLabel("Which flow").selectOption("chosen");
+  await panel.getByText("Chosen by the data, from a list", { exact: true }).click();
   await writeExpression(
     ada,
     panel,
-    "Expression that gives the flow's path",
+    "The flow's path",
     "trigger.total > 100.0 ? 'orders/large' : 'orders/small'",
   );
   // The box keeps the cursor after a choice, so the second is typed straight after the first.

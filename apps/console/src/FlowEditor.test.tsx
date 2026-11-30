@@ -11,11 +11,11 @@ import {
   keepsAddress,
   problemsAt,
   problemsOf,
-  rowsToValues,
   stepNameFor,
   stepOrder,
-  valueRowProblem,
 } from "./screens/FlowEditor.tsx";
+import { headerProblem } from "./screens/FlowStepAnswer.tsx";
+import { setNameProblem } from "./screens/FlowStepSet.tsx";
 
 test("a flow with nothing wrong has no problems", () => {
   expect(
@@ -344,11 +344,11 @@ test("rows with a taken or bad name are flagged and not saved over another value
     { name: "one", value: "1" },
     { name: "one", value: "2" },
   ];
-  expect(valueRowProblem(rows, 1, false)).toMatch(/used twice/);
-  expect(rowsToValues(rows, false)).toEqual({ one: "1" });
-  expect(valueRowProblem([{ name: "Set-Cookie", value: "''" }], 0, true)).toMatch(/may not set/);
-  expect(valueRowProblem([{ name: "value_1", value: "''" }], 0, true)).toMatch(/hyphens/);
-  expect(valueRowProblem([{ name: "x-header", value: "''" }], 0, true)).toBeUndefined();
+  expect(setNameProblem(rows, 1)).toMatch(/used twice/);
+  expect(setNameProblem(rows, 0)).toBeUndefined();
+  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/may not set/);
+  expect(headerProblem([{ name: "value_1", value: "''" }], 0)).toMatch(/hyphens/);
+  expect(headerProblem([{ name: "x-header", value: "''" }], 0)).toBeUndefined();
 });
 
 test("a webhook or form start with no key keeps its address by taking its old name as its key (FLW-04)", () => {
@@ -386,10 +386,9 @@ test("WLK-15: header names that differ only in case are one name, and only the f
     { name: "X-One", value: "1" },
     { name: "x-one", value: "2" },
   ];
-  expect(valueRowProblem(rows, 1, true)).toMatch(/used twice/);
-  expect(rowsToValues(rows, true)).toEqual({ "X-One": "1" });
+  expect(headerProblem(rows, 1)).toMatch(/set twice/);
   // Other values are named exactly as typed.
-  expect(valueRowProblem(rows, 1, false)).toBeUndefined();
+  expect(setNameProblem(rows, 1)).toBeUndefined();
 });
 
 test("an approval that asks a group the tenant no longer has is said, once the groups are known", () => {

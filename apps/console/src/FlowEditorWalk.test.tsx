@@ -318,7 +318,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "fill" }],
       },
       "fill",
-      "Values",
+      /Later steps read these as/,
     );
     const names = () => screen.getAllByLabelText("Name").slice(1) as HTMLInputElement[];
     fireEvent.change(names()[1] as HTMLInputElement, { target: { value: "one" } });
@@ -525,7 +525,7 @@ describe("the flow editor, as a person uses it", () => {
         ],
       },
       "first",
-      "Values",
+      /Later steps read these as/,
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     fireEvent.click(await screen.findByRole("option", { name: /^Branch/ }));
@@ -545,7 +545,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "first" }],
       },
       "first",
-      "Values",
+      /Later steps read these as/,
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     fireEvent.click(await screen.findByRole("option", { name: /^Branch/ }));
@@ -563,7 +563,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "first" }],
       },
       "first",
-      "Values",
+      /Later steps read these as/,
     );
     fireEvent.click(screen.getByRole("button", { name: /Add step/ }));
     const find = await screen.findByLabelText("Find a step");
@@ -597,7 +597,7 @@ describe("the flow editor, as a person uses it", () => {
         ],
       },
       "first",
-      "Values",
+      /Later steps read these as/,
     );
     fireEvent.keyDown(document.body, { key: "a" });
     const find = await screen.findByRole("combobox", { name: "Find a step" });
@@ -759,10 +759,13 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "each" }],
       },
       "each",
-      "Expression that gives the flow's path",
+      "The flow's path",
     );
     expect(screen.queryByText(/needs a script or a flow to run for each item/)).toBeNull();
-    expect((screen.getByLabelText("Which flow") as HTMLSelectElement).value).toBe("chosen");
+    expect(
+      (screen.getByRole("radio", { name: "Chosen by the data, from a list" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
   });
 
   test("clearing the expression of a flow chosen by the data keeps it chosen by the data (FLW-21)", async () => {
@@ -775,15 +778,18 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "sub" }],
       },
       "sub",
-      "Expression that gives the flow's path",
+      "The flow's path",
     );
-    fireEvent.click(screen.getByLabelText("Expression that gives the flow's path"));
-    fireEvent.change(screen.getByLabelText("Expression that gives the flow's path"), {
+    fireEvent.click(screen.getByLabelText("The flow's path"));
+    fireEvent.change(screen.getByLabelText("The flow's path"), {
       target: { value: "" },
     });
     // The field stays, and the draft says it is unfinished, as it was before the last key.
-    expect(screen.getByLabelText("Expression that gives the flow's path")).toBeTruthy();
-    expect((screen.getByLabelText("Which flow") as HTMLSelectElement).value).toBe("chosen");
+    expect(screen.getByLabelText("The flow's path")).toBeTruthy();
+    expect(
+      (screen.getByRole("radio", { name: "Chosen by the data, from a list" }) as HTMLInputElement)
+        .checked,
+    ).toBe(true);
     const saved = await lastSaved();
     expect(saved.nodes.sub).toMatchObject({ flowFrom: "", allow: ["a/child"] });
   });
@@ -815,7 +821,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "stop" }],
       },
       "stop",
-      "An expression that gives text.",
+      "Text in quotes, or an expression that gives text.",
     );
     // A needed field is not marked optional.
     expect(screen.getByLabelText(/^Message/)).toBeTruthy();
@@ -881,7 +887,7 @@ describe("the flow editor, as a person uses it", () => {
         edges: [{ from: "start", to: "fill" }],
       },
       "fill",
-      "Values",
+      /Later steps read these as/,
     );
     fireEvent.click(screen.getByRole("button", { name: "Remove this step" }));
     // No question is put: the step is gone, and the message names it and offers Undo.

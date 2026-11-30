@@ -252,6 +252,45 @@ describe("problems of a flow", () => {
     // The branch's case gives a number where true or false is needed.
     expect(found).toContainEqual(expect.objectContaining({ node: "route", field: "when-0" }));
   });
+  test("a For each's item is one entry of its list, and is offered only in what each item is handed (#156)", () => {
+    const each = { scope: scopeFor("each", "input"), samples };
+    expect(celItems("item.", 5, each).map((one) => one.label)).toContain("sku");
+    const outside = celItems("it", 2, { scope: scopeFor("later", "input"), samples });
+    expect(outside.map((one) => one.label)).not.toContain("item");
+    expect(scopeFor("each", "items").roots.item).toBeUndefined();
+  });
+  test("what a flow that runs another flow hands it is checked against that flow's manual start (#156)", () => {
+    const withChild = {
+      ...contracts,
+      flows: [
+        {
+          path: "orders/child",
+          description: "",
+          starts: ["manual"],
+          input: {
+            type: "object",
+            properties: { sku: { type: "string" } },
+            required: ["sku"],
+          },
+          output: null,
+          draft: false,
+          deployed: true,
+        },
+      ],
+    } as unknown as FlowContracts;
+    const runs = {
+      nodes: {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        run: { type: "subflow", flow: "orders/child", input: "{'other': 1}" },
+      },
+      edges: [{ from: "start", to: "run" }],
+    } as unknown as FlowBody;
+    expect(typedProblems(runs, contextFromContracts(withChild))).toContainEqual(
+      expect.objectContaining({ node: "run", field: "input" }),
+    );
+    (runs.nodes.run as { input?: string }).input = "{'sku': 'A-1'}";
+    expect(typedProblems(runs, contextFromContracts(withChild))).toEqual([]);
+  });
   test("with no contracts nothing is typed, so nothing is wrong", () => {
     expect(typedProblems(body, contextFromContracts(undefined))).toEqual([]);
   });

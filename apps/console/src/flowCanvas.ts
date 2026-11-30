@@ -97,6 +97,9 @@ const NAMED_PORTS: Record<string, (node: GraphNode) => Port[]> = {
 const ENDS = new Set(["fail"]);
 /** The kinds that cannot fail in a way an error path would take. */
 const NO_ERROR_PATH = new Set(["trigger", "join", "delay"]);
+/** A wait until a moment fails when its expression does not give one, so it has an error path; a wait for a time cannot fail. */
+const canFail = (node: GraphNode) =>
+  !NO_ERROR_PATH.has(node.type) || (node.type === "delay" && typeof node.until === "string");
 
 export const ERROR_PORT: Port = { id: "error", label: "on error" };
 
@@ -105,7 +108,7 @@ export function portsOf(node: GraphNode): Port[] {
   if (ENDS.has(node.type)) return [];
   const out = NAMED_PORTS[node.type]?.(node) ?? [{ id: "next", label: "" }];
   // A condition that cannot be worked out fails a branch step, so it has an error path too.
-  return NO_ERROR_PATH.has(node.type) ? out : [...out, ERROR_PORT];
+  return canFail(node) ? [...out, ERROR_PORT] : out;
 }
 /** The ports a step goes on by, not counting the error path. */
 export const onwardPorts = (node: GraphNode): Port[] =>

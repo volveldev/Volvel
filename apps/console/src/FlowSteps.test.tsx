@@ -1,7 +1,22 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { CasesEditor, problemsOf, ValuesEditor } from "./screens/FlowEditor.tsx";
+import { portsOf } from "./flowCanvas.ts";
+import { CasesEditor, problemsOf } from "./screens/FlowEditor.tsx";
+import { resultWords } from "./screens/FlowRows.tsx";
+import {
+  AnswerInput,
+  answerLength,
+  COMMON_HEADERS,
+  headerProblem,
+  MAX_ANSWER_LENGTH,
+  statusOf,
+} from "./screens/FlowStepAnswer.tsx";
+import { FailInput } from "./screens/FlowStepFail.tsx";
+import { runsWhat, switchRuns } from "./screens/FlowStepForeach.tsx";
+import { JoinArrivals } from "./screens/FlowStepJoin.tsx";
+import { childFlowProblems } from "./screens/FlowStepRunFlow.tsx";
+import { readAs, SetValues, setNameProblem, valueName } from "./screens/FlowStepSet.tsx";
 import {
   FormDesigner,
   fieldName,
@@ -17,6 +32,7 @@ import {
   WebhookSettings,
   wholeOf,
 } from "./screens/FlowSteps.tsx";
+import { momentNote, untilExpression, untilLiteral, WaitInput } from "./screens/FlowStepWait.tsx";
 
 afterEach(cleanup);
 
@@ -351,7 +367,7 @@ test("fields become the one expression that gives the same input (FLW-05)", () =
 
 test("typing a name another value has keeps both, and Add and Remove work (FLW-06)", () => {
   const saved: Record<string, string>[] = [];
-  render(<ValuesEditor values={{ one: "1", two: "2" }} onChange={(v) => saved.push(v)} />);
+  render(<SetValues step="calc" values={{ one: "1", two: "2" }} onChange={(v) => saved.push(v)} />);
   fireEvent.change(screen.getAllByLabelText("Name")[1] as HTMLElement, {
     target: { value: "one" },
   });
@@ -361,25 +377,180 @@ test("typing a name another value has keeps both, and Add and Remove work (FLW-0
     target: { value: "three" },
   });
   expect(saved.at(-1)).toEqual({ one: "1", three: "2" });
-  fireEvent.click(screen.getByText("Add a value"));
-  expect(Object.keys(saved.at(-1) ?? {})).toHaveLength(3);
-  fireEvent.click(screen.getAllByText("Remove value")[0] as HTMLElement);
-  expect(saved.at(-1)).toEqual({ three: "2", value_3: "trigger" });
+  fireEvent.click(screen.getByRole("button", { name: "Value" }));
+  expect(saved.at(-1)).toEqual({ one: "1", three: "2", value_3: "" });
+  expect(screen.getByText(/This value has no expression yet/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove one" }));
+  expect(saved.at(-1)).toEqual({ three: "2", value_3: "" });
 });
 
-test("Add a header seeds a header name and an expression that gives text (FLW-06)", () => {
+test("a value's name is a word an expression reads, and an old one that is not is explained (#156)", () => {
+  const saved: Record<string, string>[] = [];
+  render(<SetValues step="calc" values={{ "my-total": "1" }} onChange={(v) => saved.push(v)} />);
+  // Kept as it was, and said how a later step reads it.
+  expect(screen.getByText(/is not a plain name/).textContent).toContain("calc['my-total']");
+  expect(screen.getByText(/Later steps read these as/).textContent).toContain("calc.<name>");
+  // Typing makes it one: lowercase, anything else an underscore.
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My Total-2" } });
+  expect(saved.at(-1)).toEqual({ my_total_2: "1" });
+  expect(valueName("Grand-Total")).toBe("grand_total");
+  expect(readAs("calc", "total")).toBe("calc.total");
+  expect(setNameProblem([{ name: "", value: "1" }], 0)).toMatch(/name is needed/);
+});
+
+test("the rows of Set, an answer's headers and an approval are one list: labelled, moved and removed (POLISH-002)", () => {
   const saved: Record<string, string>[] = [];
   render(
-    <ValuesEditor
-      headers
-      legend="Headers"
-      add="Add a header"
-      values={{}}
-      onChange={(v) => saved.push(v)}
+    <SetValues step="calc" values={{ a: "1", b: "2", c: "3" }} onChange={(v) => saved.push(v)} />,
+  );
+  const list = screen.getByRole("list", { name: "Values" });
+  expect(within(list).getAllByRole("group")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", { name: "Move c up" }));
+  expect(Object.keys(saved.at(-1) ?? {})).toEqual(["a", "c", "b"]);
+});
+
+test("Add puts the cursor in the new row's name, and Remove in the row that takes its place (POLISH-007)", async () => {
+  render(<SetValues step="calc" values={{ a: "1", b: "2" }} onChange={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "Value" }));
+  await waitFor(() =>
+    expect((document.activeElement as HTMLInputElement | null)?.value).toBe("value_3"),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+  await waitFor(() => expect((document.activeElement as HTMLInputElement | null)?.value).toBe("b"));
+});
+
+test("Header seeds a usual header name with no value yet, and a refused one is said (FLW-06)", () => {
+  const saved: Record<string, unknown>[] = [];
+  render(<AnswerInput node={{ type: "respond" }} onChange={(change) => saved.push(change)} />);
+  expect(screen.getByText(/No headers/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Header" }));
+  expect(saved.at(-1)).toEqual({ headers: { "content-type": "" } });
+  expect(headerProblem([{ name: "Set-Cookie", value: "''" }], 0)).toMatch(/may not set/);
+  expect(COMMON_HEADERS).not.toContain("set-cookie");
+});
+
+test("an answer's status is one of the usual ones, or any typed from 200 to 599 (POLISH-011)", () => {
+  expect(statusOf("418")).toBe(418);
+  expect(statusOf("199")).toBeUndefined();
+  expect(statusOf("600")).toBeUndefined();
+  expect(statusOf("2xx")).toBeUndefined();
+  render(<AnswerInput node={{ type: "respond", status: 201 }} onChange={() => {}} />);
+  expect((screen.getByLabelText("Status") as HTMLInputElement).value).toBe("201 Created");
+  const preview = screen.getByRole("region", { name: "What will be sent" });
+  expect(within(preview).getByText("201 Created")).toBeTruthy();
+  expect(within(preview).getByText("No body.")).toBeTruthy();
+});
+
+test("an answer's size is measured as the engine measures it, against 256 KB", () => {
+  expect(answerLength(200, {}, "hi")).toBe(
+    JSON.stringify({ status: 200, headers: {}, body: "hi" }).length,
+  );
+  expect(answerLength(200, {}, "x".repeat(MAX_ANSWER_LENGTH))).toBeGreaterThan(MAX_ANSWER_LENGTH);
+});
+
+test("a picked moment is written as a timestamp, and read back only when it is exactly that (#156)", () => {
+  const written = untilExpression("2026-12-01T09:00:00.000Z");
+  expect(written).toBe("timestamp('2026-12-01T09:00:00Z')");
+  expect(untilLiteral(written)).toBe("2026-12-01T09:00:00.000Z");
+  expect(untilLiteral("timestamp('2026-12-01T09:00:00Z') + duration('1h')")).toBeUndefined();
+  expect(untilLiteral("trigger.due")).toBeUndefined();
+  expect(untilLiteral("")).toBeUndefined();
+  const now = Date.parse("2026-11-29T00:00:00Z");
+  expect(momentNote("2026-11-01T00:00:00Z", now)?.text).toMatch(/will not wait/);
+  expect(momentNote("2027-03-01T00:00:00Z", now)?.text).toMatch(/more than 30 days/);
+  expect(momentNote("2026-12-01T00:00:00Z", now)).toBeUndefined();
+});
+
+test("a wait for a time cannot fail, and a wait until a moment can (#156)", () => {
+  expect(portsOf({ type: "delay", seconds: 60 }).map((one) => one.id)).toEqual(["next"]);
+  expect(portsOf({ type: "delay", until: "trigger.due" }).map((one) => one.id)).toEqual([
+    "next",
+    "error",
+  ]);
+  expect(portsOf({ type: "fail", message: "'no'" })).toEqual([]);
+});
+
+test("Wait switches between a time and a date", () => {
+  const saved: Record<string, unknown>[] = [];
+  render(<WaitInput node={{ type: "delay", seconds: 120 }} onChange={(c) => saved.push(c)} />);
+  fireEvent.click(screen.getByRole("radio", { name: "Until a date" }));
+  expect(saved.at(-1)).toEqual({ seconds: undefined, until: "" });
+});
+
+test("a For each runs a script, a flow, or a flow the item chooses, and switching clears the other (#156)", () => {
+  expect(runsWhat({ type: "foreach", script: "a/b" })).toBe("script");
+  expect(runsWhat({ type: "foreach", flow: "" })).toBe("flow");
+  expect(runsWhat({ type: "foreach", flowFrom: "item.flow" })).toBe("chosen");
+  expect(switchRuns({ type: "foreach", script: "a/b" }, "flow")).toMatchObject({
+    script: undefined,
+    with: undefined,
+    flow: "",
+  });
+  expect(switchRuns({ type: "foreach", flow: "orders/one" }, "chosen")).toMatchObject({
+    flow: undefined,
+    flowFrom: "item.flow",
+    allow: ["orders/one"],
+  });
+});
+
+test("a flow that cannot be started from another flow is a problem, naming it (POLISH-009)", () => {
+  const flows = new Map([
+    ["orders/one", { starts: ["manual"] }],
+    ["orders/hook", { starts: ["webhook"] }],
+  ]);
+  expect(childFlowProblems("run", { type: "subflow", flow: "orders/one" }, flows)).toEqual([]);
+  expect(
+    childFlowProblems("run", { type: "subflow", flow: "orders/hook" }, flows)[0]?.message,
+  ).toBe(
+    "run runs orders/hook, which has no manual start, so it cannot be started from another flow.",
+  );
+  expect(
+    childFlowProblems("run", { type: "subflow", flow: "orders/gone" }, flows)[0]?.message,
+  ).toMatch(/not a flow of this workspace/);
+  expect(
+    childFlowProblems(
+      "each",
+      { type: "foreach", flowFrom: "item.flow", allow: ["orders/one", "orders/hook"] },
+      flows,
+    ).map((one) => one.field),
+  ).toEqual(["allow"]);
+  // Before the flows are read, nothing is said.
+  expect(childFlowProblems("run", { type: "subflow", flow: "orders/gone" }, undefined)).toEqual([]);
+});
+
+test("a result's type is said in a word, and a list from the run by its length", () => {
+  expect(resultWords({ kind: "double" })).toBe("number");
+  expect(resultWords({ kind: "string" })).toBe("text");
+  expect(resultWords({ kind: "any" })).toBe("unknown");
+  expect(resultWords(undefined)).toBe("unknown");
+  expect(resultWords({ kind: "list", item: { kind: "double" } }, [1, 2, 3])).toBe("list of 3");
+  expect(resultWords({ kind: "list", item: { kind: "double" } })).toBe("list of number");
+});
+
+test("Join lists what arrives and what the run did with each, and says when it waits for nothing (#156)", () => {
+  const { unmount } = render(
+    <JoinArrivals
+      ran
+      arrivals={[
+        { from: "left", kind: "Script", route: "taken" },
+        { from: "right", kind: "Branch", by: "big", route: "dead" },
+        { from: "late", kind: "Wait" },
+      ]}
     />,
   );
-  fireEvent.click(screen.getByText("Add a header"));
-  expect(saved.at(-1)).toEqual({ "x-header": "''" });
+  const list = screen.getByRole("list", { name: "Connections into this join" });
+  expect(within(list).getByText(/taken in this run/)).toBeTruthy();
+  expect(within(list).getByText(/skipped in this run/)).toBeTruthy();
+  expect(within(list).getByText(/still open in this run/)).toBeTruthy();
+  unmount();
+  render(<JoinArrivals ran={false} arrivals={[{ from: "only", kind: "Script" }]} />);
+  expect(screen.getByText(/waits for nothing/)).toBeTruthy();
+});
+
+test("Fail says nothing can follow it, and shows where its message will be read", () => {
+  render(<FailInput message="'Out of stock'" onChange={() => {}} />);
+  expect(screen.getByText(/Nothing can follow this step/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "What Operate shows" })).toBeTruthy();
 });
 
 test("a case is renamed when Enter is pressed, not on each key, and a taken name is refused (FLW-08)", () => {

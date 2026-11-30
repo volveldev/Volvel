@@ -20,6 +20,7 @@ let deployed: FlowBody;
 let asked: string[];
 let scripts: unknown[] = [];
 let contractScripts: unknown[] = [];
+let contractFlows: unknown[] = [];
 
 interface FlowBody {
   nodes: Record<string, Record<string, unknown>>;
@@ -60,6 +61,7 @@ beforeEach(() => {
   asked = [];
   scripts = [];
   contractScripts = [];
+  contractFlows = [];
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -77,7 +79,8 @@ beforeEach(() => {
       return send(200, { ownership: "ui", body: deployed });
     if (path === api) return send(200, { timeZone: "UTC" });
     if (path === `${api}/scripts`) return send(200, { items: scripts });
-    if (path === `${api}/flow-contracts`) return send(200, { scripts: contractScripts });
+    if (path === `${api}/flow-contracts`)
+      return send(200, { scripts: contractScripts, flows: contractFlows });
     if (path === "/api/v1/core-nodes") return send(200, { items: [sendEmail, gate] });
     if (path === "/api/v1/tenants/t1/groups")
       return send(200, {
@@ -700,6 +703,226 @@ describe("the inspector of a flow's steps", () => {
       "gone",
       /is not a script of this workspace|This workspace has no scripts yet/,
     );
+  });
+
+  test("Set values: each row says what it gives, and a name that is not a word is explained (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          calc: { type: "set", values: { total: "1 + 2", "my-total": "'a'" } },
+        },
+        edges: [{ from: "start", to: "calc" }],
+      },
+      "calc",
+      /Later steps read these as/,
+    );
+    const list = screen.getByRole("list", { name: "Values" });
+    await waitFor(() => expect(within(list).getByText("number")).toBeTruthy());
+    expect(within(list).getByText("text")).toBeTruthy();
+    expect(within(list).getByText(/is not a plain name/).textContent).toContain("calc['my-total']");
+  });
+
+  test("For each: Items must give a list, and a number is marked; keep going says the list holds errors (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          each: { type: "foreach", items: "3", script: "jobs/one", continueOnError: true },
+        },
+        edges: [
+          { from: "start", to: "each" },
+          { from: "each", to: "after" },
+        ],
+      },
+      "each",
+      "Keep going when an item fails",
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Items/).getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(
+      screen.getByText(/An item that failed is \{ error: \{ message \} \} in the list/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Failed items are in the list, not failures of the step/)).toBeTruthy();
+    expect(screen.getByRole("group", { name: "What it runs for each item" })).toBeTruthy();
+    expect(screen.getByText(/is one entry of Items/)).toBeTruthy();
+  });
+
+  test("Run a flow: one box per field of the child's manual start, and a child with none is flagged (#156)", async () => {
+    contractFlows = [
+      {
+        path: "orders/child",
+        description: "Reorders one line.",
+        starts: ["manual"],
+        input: {
+          type: "object",
+          properties: { sku: { type: "string" }, qty: { type: "number" } },
+          required: ["sku"],
+        },
+        output: { type: "object", properties: { placed: { type: "boolean" } } },
+        draft: false,
+        deployed: true,
+      },
+      {
+        path: "orders/hooked",
+        description: "",
+        starts: ["webhook"],
+        input: null,
+        output: null,
+        draft: false,
+        deployed: true,
+      },
+    ];
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          run: { type: "subflow", flow: "orders/child" },
+          other: { type: "subflow", flow: "orders/hooked" },
+        },
+        edges: [
+          { from: "start", to: "run" },
+          { from: "start", to: "other" },
+        ],
+      },
+      "run",
+      "Reorders one line.",
+    );
+    expect(screen.getByRole("heading", { name: "What orders/child takes" })).toBeTruthy();
+    const boxes = [...document.querySelectorAll("[data-input]")].map((one) =>
+      one.getAttribute("data-input"),
+    );
+    expect(boxes).toEqual(["sku", "qty"]);
+    const sku = document.querySelector('[data-input="sku"]') as HTMLElement;
+    expect(within(sku).getByText("required")).toBeTruthy();
+    expect(within(sku).getByText("text")).toBeTruthy();
+    expect(screen.getByText(/It gives what orders\/child ends with/)).toBeTruthy();
+  });
+
+  test("Run a flow of a flow with no manual start says so, and the flow's problems name it (POLISH-009)", async () => {
+    contractFlows = [
+      {
+        path: "orders/hooked",
+        description: "",
+        starts: ["webhook"],
+        input: null,
+        output: null,
+        draft: false,
+        deployed: true,
+      },
+    ];
+    await openAt(
+      {
+        nodes: { start: manual, other: { type: "subflow", flow: "orders/hooked" } },
+        edges: [{ from: "start", to: "other" }],
+      },
+      "other",
+      /has no manual start, so it cannot be started from another flow. Add/,
+    );
+    expect(await screen.findByRole("button", { name: /1 problem to fix/ })).toBeTruthy();
+  });
+
+  test("Wait until a date: a past moment and a value that is not a moment are each said (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          hold: { type: "delay", until: "timestamp('2020-01-01T00:00:00Z')" },
+          late: { type: "delay", until: "1" },
+          rest: { type: "delay", seconds: 60 },
+        },
+        edges: [
+          { from: "start", to: "hold" },
+          { from: "start", to: "late" },
+          { from: "start", to: "rest" },
+        ],
+      },
+      "hold",
+      /the flow will not wait/,
+    );
+    expect((screen.getByRole("radio", { name: "Until a date" }) as HTMLInputElement).checked).toBe(
+      true,
+    );
+    // A wait until a moment can fail, so it has a failure path.
+    expect(screen.getByRole("region", { name: "Failure path" })).toBeTruthy();
+  });
+
+  test("Answer the request: status from a list, a refused header flagged, and what will be sent (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: { type: "trigger", trigger: { type: "webhook", respond: "flow" } },
+          reply: {
+            type: "respond",
+            status: 202,
+            headers: { "set-cookie": "'a'", "x-id": "'1'" },
+            body: "{'ok': true}",
+          },
+        },
+        edges: [{ from: "start", to: "reply" }],
+      },
+      "reply",
+      /What will be sent/,
+    );
+    expect(screen.getByText('A flow may not set the header "set-cookie".')).toBeTruthy();
+    const preview = screen.getByRole("region", { name: "What will be sent" });
+    expect(within(preview).getByText("202 Accepted")).toBeTruthy();
+    expect(screen.getByText(/It gives status and whether this was the first answer/)).toBeTruthy();
+  });
+
+  test("Answer the request says it does nothing when no webhook start waits for it (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: { type: "trigger", trigger: { type: "webhook" } },
+          reply: { type: "respond" },
+        },
+        edges: [{ from: "start", to: "reply" }],
+      },
+      "reply",
+      /No webhook start of this flow waits for its answer/,
+    );
+  });
+
+  test("Fail: the message must give text, and nothing can leave it (#156)", async () => {
+    await openAt(
+      {
+        nodes: { start: manual, stop: { type: "fail", message: "42" } },
+        edges: [{ from: "start", to: "stop" }],
+      },
+      "stop",
+      /Nothing can follow this step/,
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText(/^Message/).getAttribute("aria-invalid")).toBe("true"),
+    );
+    expect(screen.queryByRole("region", { name: "What follows" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Failure path" })).toBeNull();
+  });
+
+  test("Join lists the connections that lead into it (#156)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          a: { type: "delay", seconds: 1 },
+          b: { type: "delay", seconds: 2 },
+          meet: { type: "join" },
+        },
+        edges: [
+          { from: "start", to: "a" },
+          { from: "start", to: "b" },
+          { from: "a", to: "meet" },
+          { from: "b", to: "meet" },
+        ],
+      },
+      "meet",
+      /It waits until every path that can still arrive has/,
+    );
+    const list = screen.getByRole("list", { name: "Connections into this join" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("region", { name: "What arrives" })).toBeTruthy();
   });
 
   test("changing script keeps what the new one has, takes back what the old one's picks handed over", () => {

@@ -30,7 +30,12 @@ test("a kind uses the sections its settings and its ports give it, in one fixed 
   expect(sectionsFor("script", OUT)).toEqual(["runs", "input", "uses", "next", "fails"]);
   expect(sectionsFor("subflow", OUT)).toEqual(["runs", "input", "next", "fails"]);
   expect(sectionsFor("trigger", ports("next"))).toEqual(["runs", "next"]);
-  expect(sectionsFor("fail", [])).toEqual(["runs"]);
+  // A fail has its message and nothing after it; a join what arrives and what follows.
+  expect(sectionsFor("fail", [])).toEqual(["runs", "input"]);
+  expect(sectionsFor("join", ports("next"))).toEqual(["runs", "arrives", "next"]);
+  expect(sectionsFor("delay", ports("next"))).toEqual(["runs", "input", "next"]);
+  expect(sectionsFor("delay", ports("next", "error"))).toEqual(["runs", "input", "next", "fails"]);
+  expect(sectionsFor("set", ports("next", "error"))).toEqual(["runs", "input", "next", "fails"]);
   expect(sectionsFor("branch", ports("case:big", "case:otherwise", "error"))).toEqual([
     "runs",
     "where",

@@ -126,14 +126,14 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   await expect(last).toContainText("Succeeded");
   await expect(last.getByRole("region", { name: "It gave" })).toContainText("count");
   await expect(aside.getByText("Gives 3", { exact: true })).toBeVisible();
-  await writeExpression(page, aside, "Expression", "size(trigger.customr)");
+  await writeExpression(page, aside, "Worked out from", "size(trigger.customr)");
   await expect(aside.getByText(/customr/).last()).toBeVisible();
-  await writeExpression(page, aside, "Expression", "size(trigger.customer) * 10");
+  await writeExpression(page, aside, "Worked out from", "size(trigger.customer) * 10");
   await expect(aside.getByText("Gives 30", { exact: true })).toBeVisible();
   // Undone and redone from outside the field: the step stays chosen, its settings in view.
   await page.getByRole("heading", { name: "Test the draft" }).click();
   await page.keyboard.press("ControlOrMeta+z");
-  const expression = aside.getByRole("button", { name: /^Expression( |$)/ });
+  const expression = aside.getByRole("button", { name: /^Worked out from( |$)/ });
   await expect(expression).not.toContainText("* 10");
   await page.keyboard.press("ControlOrMeta+Shift+z");
   await expect(expression).toContainText("size(trigger.customer) * 10");
