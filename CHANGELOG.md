@@ -4,6 +4,335 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.8.0, released 2026-11-30
+
+### For operators
+
+- **An approval leaves by what was decided.** It has three ways out, `approved`, `refused` and
+  `timed_out`, each a connection you draw from it, as a branch has its cases. A refusal or a timeout
+  is no longer a failure: the step succeeds, and the flow carries on down the connection for it.
+  An outcome with no connection still ends the flow as failed, with the same words as before
+  ("Rejected: …", "Nobody decided before the approval timed out."). The error connection is now only
+  for a real failure, such as a detail that cannot be worked out, and a refusal or a timeout never takes it.
+- **A flow that follows an approval can read who decided.** `steps.<name>.output.decided_by` is
+  `{ type, id, name }`, and null when the approval timed out. The output also says `outcome`.
+- **Upgrading rewrites the flows you have stored.** An approval's connection that said nothing becomes
+  `approved`. Its error connection, which used to catch a refusal and a timeout alike, becomes two
+  connections to the same step, `refused` and `timed_out`, so a flow behaves as it did. An approval
+  with no error connection gets none. A flow that relied on that error connection to catch a detail
+  that could not be worked out loses that path: connect its error path again. Decided approvals in
+  the history are listed as approved, refused or timed out as before. A run that is waiting for a
+  decision when you upgrade still continues. Bundles uploaded by an older CLI are accepted and upgraded
+  the same way.
+
+- **An approval step lists what the approver sees as fields.** Instead of typing a `{'clinic': trigger.clinic}` expression, you add rows of a label and a value, move them, and remove them. Fernhill's `approve` step opens as five rows. A detail you wrote by hand, or computed with a call, is left alone and shown as an expression, with a note that its fields are not listed.
+- **The step shows the approval as the approver will see it.** After a test run, or with a saved sample, "The approver sees" shows the title, the line the queue shows and the detail the open approval shows, with the run's real values, drawn the way Operate draws them. With no run it shows each label and the kind of value, and says to run a test.
+- **Who decides, how long to wait and where it is listed have their own place.** "Gives up after" says that the step then takes the gave up way, and "never" when it is empty. "Listed in" says "This workspace" or "This workspace and the tenant".
+- **Each outcome says where it goes.** Approved, Refused and Gave up each have a list of steps to choose from, and the panel says what happens when none is chosen: approved ends the flow, refused and gave up fail the run. Gave up is shown only when the step gives up. "If it fails" is for real failures, such as the fields not working out.
+
+- **A branch step's cases read as sentences.** Opening a branch in the flow editor shows each case as
+  "When quote · needs_approval is true", with "And / or" for more conditions. Each condition is a
+  value you pick from what the flow offers, an operator that fits its type (a number is over, under,
+  at least, at most or between; a yes/no is true or false; a text starts with, ends with or is one
+  of; a value that may be missing is set or not set), and a value that follows the type: a number
+  box, or a select for a field that lists its values. A case is still one expression, so flows
+  written in YAML or code open as before. One a sentence cannot say, such as `a && (b || c)`, stays
+  an expression and is not rewritten. "Write as an expression" opens the expression editor for any
+  case.
+- **A test run says which way a branch went.** Under each case, the panel says what it gave in the
+  test run ("With the test run: true, so it went this way") and marks the case the run took. With
+  no run, nothing is said.
+- **A new case starts empty** and is listed in the flow's problems until it has a condition, where
+  it used to start as `true`.
+
+- **Expressions in the flow editor are written in a code editor that knows the flow.** A field shows chips at rest (`trigger · quantity`). Click it, or press Enter on it, and it opens in place with colour for the language, a list of what the step can use as you type (each name with its type and, after a test run, a real value), and a wavy line under a name that is wrong. Hover the line for why, for example that a step has no `price` and what it does return. Nothing offers to fix it for you; you type. Esc goes back to the chips and keeps the text.
+- **"Open editor" opens the expression at full size.** Beside it, "Data you can use here" lists the start and each earlier step with types and values; click one to write its path at the cursor. Under it, "With the test run's data, this gives" shows the result, and whether the field can use it.
+- **A mistake in an expression is counted in the header and listed with the other problems.** Pressing it opens the step and the field. A value of unknown type is never marked.
+- **A start's filter is written the same way.** An event start's "Only when" now completes `event.name` and `event.payload`, and offers neither `trigger` nor `steps`.
+
+- **A deploy, an upload and a test run answer 400 for a flow with a certain type error**, one
+  `{ path, message }` for each, with the same text `volvel build` prints. Nothing is deployed and
+  no run starts. A flow that is deployed already is never stopped.
+
+- Nothing to do for this change. The flow pages of the documentation served at `/docs` describe the
+  0.8 builder, and the help a person opens from the flow editor is its page.
+
+- **A flow looks the same wherever you meet it.** The flow's page and a run's Graph tab draw the
+  flow as the editor does: in the flow's own direction, with the same step cards, named ways on and
+  `on error` connections. On a run, each card shows how the step went, a step the run did not reach
+  says "Not reached", and the connections the run went down are drawn strong while the others fade.
+  On the flow's page, steps can still be arranged by dragging, or by focusing one, pressing Enter
+  and using the arrow keys. Scrolling over the graph scrolls the page.
+
+- **A step's settings in the flow builder are in sections.** Whatever the kind of step, its panel reads in the same order: Runs, Input, Uses, then Then (or Where each goes, for a branch) and If it fails. A kind shows only the sections it has. Where a step goes next, and where it goes when it fails, are chosen from lists of steps, with "End of flow" and "Stop and mark the run failed" as choices, and each choice draws the same connection as dragging between the dots.
+- **With nothing chosen, the panel is "This flow".** It shows what the flow does, everything that needs fixing, and its last four runs with a link to all of them. The list of steps that sat above the settings is gone: choose a step on the canvas.
+- **"3 problems to fix" is a button.** It chooses the step of the first problem and puts the cursor in the field it is about; pressing it again goes to the next one. The list of problems above the canvas is gone, and the same list is in "This flow".
+
+- **A step's name is a short path in an expression.** `quote.amount` reads what `steps.quote.output.amount` reads, and both work in the same flow, so no flow changes. A step that failed has no short path, and is still read as `steps.<name>.error.message`.
+- **Some step names are refused, with the reason.** A step cannot be called `trigger`, `now`, `item`, `index`, `event` or `steps`, nor a word CEL keeps (`list`, `in`, `map`, `type`, `string`, `null` and the like). Saving or deploying a flow with one names the step, and `volvel build` does the same. A flow that is already deployed with such a name keeps running as it is, and is refused the next time it is saved or deployed: rename the step, and the expressions that read it, first. The stress example's `list` step is now `make_items`.
+- **Each place checks the names it may read.** An event start's filter reads `event` only, a start's tags read `trigger` only, and `item` and `index` are there only in a For each's `input` and `flowFrom`. A deploy or a build refuses one that reads another name, which would have failed when the flow ran.
+- **`x.?y` works in an expression when the flow runs.** `trigger.?line.orValue('none')` gives `none` when `line` is absent, and a bare `trigger.?line` gives `null`.
+
+- **Platform events have payload schemas.** The events Volvel publishes itself
+  (`platform/run-failed`, `platform/row-changed` and the rest) each have a JSON Schema, which the
+  console and the checks use to say what a flow can read. A payload that does not match is logged
+  as a warning and still delivered.
+
+- **Every step of a flow run keeps what it was given.** A set, branch, join, delay, approval,
+  respond or fail step now stores the input its expressions came to, before it acts, so a step
+  that fails still shows the part that was worked out. The run page shows it as the step's input.
+  A large input goes to storage like an output does, and counts in the run's storage. Runs made
+  before this show what they showed before. A migration adds the columns.
+- **Samples of a flow's start are kept in the database** and travel with a tenant export and
+  import. A start keeps at most 20, and they go with the flow when it is deleted.
+- **A test run's approval can be decided by the person who started it**, and the approvals lists
+  say it was decided in a test run, not in the console.
+
+- **`…/flow-samples` asks `resource:read` and `resource:write` at the workspace** instead of
+  `flow:read` and `flow:write`. A role that held `flow:write` alone, without `resource:write`, can
+  no longer keep samples; the built-in roles that build flows hold `resource:write`.
+
+### For tenant developers
+
+- **One picker adds a step, wherever you start it.** Press `A` with a step chosen, press **Add
+  step**, or press the `+` on a connection. The picker says where the step will go ("Goes between
+  `quote` and `route`; it gets `quote`'s output."), lists your own scripts first (a script that
+  is only a draft too, marked as one), then the kinds of step: Flow, Logic and Starts. Type to
+  find one, move with the arrow keys, press Enter to add it, and Esc to close it and come back
+  to where you were. On a phone it is a sheet from the bottom.
+- **Start a script from the picker.** **New script…** asks for a path, makes a draft whose input
+  is what the step receives from the step before it, adds the step with each field already read
+  from that step, and says how to open the script, with a link back to the flow.
+- **Put a script on a flow from where scripts are listed.** **Add to a flow…**, on the Scripts
+  list and on a script's own page, opens the flow you choose with a step for the script after its
+  last step. You can also drag a tile from the picker onto the canvas to put a step where you let
+  go.
+
+- **Say which outcome each connection out of an approval is.** In a flow file, `output: approved`,
+  `output: refused` or `output: timed_out`. In code, `["ask", "next", { when: "approved" }]`. `volvel build`
+  and a deploy refuse a connection that says nothing, naming it and the three words.
+- **`volvel upgrade [--dry-run]` rewrites your flow files** the way an upgrade rewrites stored flows,
+  keeping their comments and the order of the file. A flow written in code with `defineFlow` is not rewritten:
+  the command lists each connection to write by hand, by file and line. `--dry-run` lists and changes nothing.
+- A flow that read `steps.<name>.error.message` for a refused approval now reads `steps.<name>.output.comment`.
+
+- A flow's `detail` is still one CEL map. A field without a value yet is written as empty text (`'Reason': ''`) so that the map still holds it, and the editor lists it as a problem until it has a value.
+
+- **A flow whose expressions are certainly wrong is refused before it runs.** `volvel build`, a
+  deploy and a test run from the builder check every expression of a flow against what its steps
+  and starts give, and refuse it, naming the flow, the step, the field, what is wrong and where in
+  the expression (`at 14-19`). What may now be refused:
+  - a key a step does not return (`steps.quote.output.total` when `inventory/quote` gives
+    `amount`): the message says what it does return;
+  - text added to a number, or a number to a whole number: write `1.0` for a number, or wrap one
+    side in `int()` or `string()`;
+  - a branch's `when` or an event start's `filter` that does not give true or false, a foreach
+    `items` that is not a list, a wait's `until` that is not text or a moment, a response header
+    that is not text.
+- A read that works when the value is there is only a warning in the editor, and never refuses
+  anything: an optional field read without a guard (write `.?name`, or check `has(...)` first), and
+  a step that may not have run (after a branch rejoins).
+- **A value whose type is not known is never refused.** A script with no declared `output`, a step
+  that gives `any`, and an object whose keys are not declared are read as you like. A script whose
+  output schema lists no properties declares nothing, and is read as untyped too. A flow with one
+  start, no branch, approval or error path gives every one of its last steps to a flow that calls
+  it as a sub-flow, so `steps.child.output.c.result` needs no guard there.
+- A flow already deployed keeps running; only a new deploy that contains it is refused. A test run
+  is refused for the flow that is run and the drafts in it, not for another flow's latent error.
+  The examples (Fernhill, Acme, stress, higher-ed devices) build without changes.
+
+- **The expression editor offers a field's allowed values.** When a field's schema lists the
+  values it takes (an `enum` in a start's input, an event's payload or a script's output), typing
+  `trigger.clinic == ` offers `'northside'`, `'riverside'` and `'hilltop'`, and so do `!=` and the
+  items of `in [`. A text that is not one of them, such as `trigger.clinic == 'eastside'`, is
+  underlined as a warning ("clinic is one of northside, riverside or hilltop, so it is never
+  "eastside""). It is not an error: the flow still saves and deploys. Where several starts send a
+  field, its values are offered only when every start lists them.
+- **A start's tags are one expression to a row.** Each tag of a webhook, schedule or event start
+  (and of the trigger and schedule kinds) has its own expression editor, with completion and its
+  underline. **Add a tag** adds one, and each row has buttons to move it up or down and to remove
+  it. A row left empty is not saved.
+- Fernhill's `inventory/low` event now lists the three clinics for `clinic`.
+
+- **The flow pages say how 0.8 builds a flow.** The flow editor's page (the one F1 opens in
+  the editor) covers the direction, the add-step picker, the inspector's sections, the expression
+  editor, problems and test runs. The pages on steps, starts and expressions say what each step
+  gives, the short paths and reserved names, and what a deploy may refuse and what it never does.
+  Two pages are new: the how-to **Fix a flow the editor marks** and the explanation **How the
+  editor checks a flow**. The tutorial **Your first approval flow** is rewritten for the new editor.
+- **Typing a field's value an approval shows no longer turns the fields into one expression.** A
+  value half typed, such as `trigger.`, used to make the whole detail an expression and close the
+  box being typed in. The fields now stay fields until the value is finished.
+- **Fernhill's `inventory/reorder` is written as 0.8 writes a flow**: drawn top to bottom, read by
+  short paths (`quote.total`), with one input for each field of a script, and its approval's three
+  outcomes. Setting Fernhill up keeps a sample, "Amoxicillin low", for its event start, so a test
+  run and the editor's suggestions have data from the first look.
+- The descriptions of an approval and a wait in the generated reference are corrected: `approved`
+  with no connection ends that path well, and only `refused` and `timed_out` with none fail the
+  flow; `timeoutSeconds` ends by `timed_out` rather than failing; a wait's `until` may give text
+  that is a date as well as a moment.
+
+- **The flow builder works on a phone.** Below a laptop's width, a step's settings open in a sheet
+  over the bottom of the canvas, and the canvas moves so the step stays in sight above it. Drag the
+  sheet up for the whole height. Drag it down, press its ×, or press Esc to close it. It stays above
+  the on-screen keyboard. On a phone the header keeps **Test**, **Undo**, **Redo**, **Save draft**
+  and **Deploy**. The rest is under **⋯**, with **This flow**. A flow drawn top to bottom opens as
+  wide as the screen, and a step is never too small to tap.
+- **The flow builder works by keyboard alone.** The arrow keys move along the flow, back, or across
+  to the next case. Enter opens a step's settings, and Esc comes back to the step. Press **C** to
+  connect a step: the arrows choose the way out and then the step, and Enter connects them. Delete
+  removes a step, and the focus goes to the step before it. A screen reader hears each move, and the
+  Keyboard help lists the new keys.
+- **A branch's condition fits on one line.** The field, the operator and the value are sized to
+  their words, and a value outside the field's list is never cut short.
+- **An input box underlines what Problems lists.** A wrong shape or kind in a script's input is
+  underlined in the box itself. Every box shows the checker's warnings as well as its errors, when
+  you are not typing in it too.
+
+- **The flow canvas is drawn the way the flow runs.** A new flow is drawn top to bottom: a step's in point is at its top, its out points at its bottom, and a branch's cases are named along the bottom. A flow that does not say which way it is drawn stays left to right, with its steps where they were. "Top to bottom" and "Left to right" in the editor's header change the way, and Undo takes it back. The choice is saved in the flow's `direction`. "Tidy up" lays the steps out for the way chosen, and moving the steps is left to you until you press it.
+- **A + on every connection adds a step between its two ends.** The connection becomes two, and a branch case's connection keeps the case's name on the first half.
+- **Each step is a card** with an icon for what it is, its name, what it does, and "1 problem" when the editor finds something wrong with it. Long script paths and case names are cut, with the whole in a tooltip.
+- **The canvas follows the console's light or dark**, whatever the system is set to. Before, it was always drawn light.
+
+- **The flow editor can ask for what a workspace offers in one read.** `GET /workspaces/:w/flow-contracts` gives the scripts with their input and output schemas, the events (the workspace's own and Volvel's) with payload schemas, the flows with their manual start's input, the tables with columns, the core nodes that could be added, the connections by name, and the groups and roles an approval may name. Scripts and the rest that are only drafts are in it, marked `draft`.
+- **A script's list says what it gives and what it reaches.** `GET /workspaces/:w/scripts` now returns each script's `output` schema, and in `uses` the events, connection groups and data sources it declares.
+- **The events Volvel publishes are served with their schemas.** `GET /platform-events` lists each with its payload as a JSON Schema.
+
+- **A flow can say which way it is drawn.** `direction: vertical` or `direction: horizontal` is a new optional field of a flow, in YAML and in `defineFlow`. It changes nothing about how the flow runs; a flow without it is drawn left to right as before.
+- **A Wait can last until a moment.** Besides `seconds`, a Wait takes `until`, an expression that gives a timestamp: `until: "now + duration('2h')"`, or `step.delay({ until: "…" })` in code. A moment already past does not wait, and a moment more than 30 days away fails the step, like `seconds`. Give `seconds` or `until`, not both. Nothing that is deployed changes.
+
+- **A test run shows what happened where it happened.** In the flow builder, a banner over the
+  canvas says what the test run is doing ("The test run is waiting at `approve`, started by `low`
+  with the sample 'Amoxicillin low'") and offers **Approve as me**, **Refuse as me** and **Stop**.
+  Every step shows its state, the connections the run went down are drawn strong, and the rest are
+  dashed, with **not reached** on the steps it did not get to.
+- **A step shows what it got and what it gave.** Choose a step to read its input and output as
+  rows with their types, its log, and to **Run from this step again** or **Save as a sample**.
+  A sample is the input a test started with, kept for its start; the test panel's **Use a sample**
+  fills the form from one.
+- **The test run is in the address.** A reload, Back or a pasted link shows the same run and the
+  same chosen step.
+
+- **Every other kind of step has the same panel as script, branch and approval.** Set values, For each, Run a flow, Wait, Answer the request, Fail and Join are laid out in the same sections (Runs, Input, Uses, Then, If it fails), each expression is the chip box with completion and underlines, and Then says what the step gives.
+- **Set values lists its values as rows, each with what it gives.** A row is a name, the expression it is worked out from, and a tag such as "number", "text" or "list of 3". Rows can be added, moved and removed, and the cursor follows. Names are typed as lowercase words with underscores, since a later step reads them as `<step>.<name>`. A name kept from before that is not a word, such as `my-total`, is left as it is and the panel says how to read it (`calc['my-total']`).
+- **For each says what it runs and what each item gets.** A script, a flow, or a flow the item chooses from a list. Items must give a list, and a test run says how many items it held, or that the list was empty. Each item gets the item itself, the script's or the flow's fields one box each, with `item` and `index` in scope, or one expression. With "Keep going when an item fails", Then and If it fails say that a failed item is `{ error: { message } }` in the list, not a failure of the step.
+- **Run a flow shows one box for each field the other flow's manual start takes.** Each box has its type and whether it is required, read from the flow, drafts included. A flow with no manual start, one that was removed, and one whose fields could not be read are each said, and a flow that cannot be started this way is in the flow's problems. Then says what the other flow ends with, from its output schema, or that it does not declare one.
+- **Wait waits for a time or until a date.** "Until a date" has a date and time picker that writes `timestamp('…')`, an expression box for anything else (`trigger.due`, `now + duration('2h')`), and says when the moment has passed (the flow will not wait), is more than 30 days away, or is not a date at all. A wait until a date can fail, so it has a failure path to wire.
+- **Answer the request has a status list, header names from a list, and a preview of what is sent.** Any status from 200 to 599 can be typed. A header the server keeps for itself is flagged. "What will be sent" shows the status line, the headers and the body from the test run, with its size against the 256 KB an answer may be. The step says when no webhook start waits for its answer, and which start to change.
+- **Fail's message must give text,** and the panel shows the message as Operate will. Nothing can follow it.
+- **Join lists the connections that lead into it,** and after a test run whether each was taken, skipped or is still open. A join with one way in says that it waits for nothing.
+
+- **A deploy or a test run that is refused for a type error in a flow lists it in the builder, where you fix it.** Deploying from the builder says "Not deployed: 2 type errors" with a link to the first. A test run says it did not start, and why. Each error is under This flow, Problems and in the header's count, names the step and the field with what the step gives, and choosing it opens the step and puts the cursor in the field. An error the builder already shows is not listed twice, and one in another flow says which flow, with a link to it. The list clears when you change the flow, and is made again by the next deploy or test.
+- A refusal of a flow's type error now also carries `flow`, `node`, `field`, `range` and `sentence` on each entry of `errors`, beside `path` and `message`, which are unchanged.
+
+- **A form's fields stay in the order you wrote them, after a deploy too.** A flow's by-hand
+  start, a script's input and an event's payload used to come back in another order once
+  deployed (`sku, item, line, clinic, …` for `line, clinic, sku, item, …`), in the form you fill
+  to run them, in the field builder and in the publish form. An object schema now carries its
+  order beside its properties, as `"x-order": ["line", "clinic", …]`, and every form draws its
+  fields in that order, then any field it does not name.
+- **You do not write `x-order` yourself.** `defineScript`, `defineEvent` and `trigger.manual`
+  write it from the order of the zod object's keys, the field builder from the order of its rows,
+  and a YAML file gets it when it is built, from the order of its lines. A file the console writes
+  or `volvel pull` brings down has its fields in their order and no `x-order`. If you write one,
+  it names only the schema's own properties, each once; a deploy that names another is refused
+  with its path.
+- **Redeploy to put old forms back in order.** What was deployed before keeps drawing as it did
+  until it is deployed again.
+
+- **A script step shows one box for each thing its script takes.** Each box names the input, its type, whether it is required, and what the script says it is for. A wrong name or a number where text is wanted is underlined, and completion offers a field of the same name first. "Field by field" and "One expression" are a switch, and going back keeps your mapping or tells you what would be lost.
+- **One line says what a script step reaches.** It is read from what the script declares, in place of the three lists of connections, tables and events. A picker appears only for a kind the script asks to be handed. "Open script" brings you back to the flow with the same step chosen.
+
+- **A flow that reads a field one of its starts never sends is now refused.** If a start that
+  declares its input (a by-hand start with a schema, say) does not have `line`, and a step reads
+  `trigger.line` without checking `has(trigger.line)`, the deploy, a test run and `volvel build`
+  say so: "by_hand does not send "line": only low does". Add the field to that start's schema,
+  or guard the read. A field the starts all send but one calls optional, and a start with no
+  schema, are still only a warning.
+- **A script input of the wrong type is now refused.** An input given as text where the script
+  declares a number (`total: 'abc'`, in `inputs` or inside a whole `input` map) is an error, and
+  so is a whole `input` map that leaves out a key the script, or the sub-flow you call, requires. A key the script does not
+  take is a warning. An input the script does not type is never refused.
+
+- **A start is chosen from five cards.** **By hand**, **Event**, **Schedule**, **Webhook** and
+  **Form** sit side by side under **How it starts**, and the arrow keys move between them.
+  Changing the kind and changing it back brings back what the start held, and its connections
+  stay.
+- **What a start takes is built field by field, beside the form people will get.** A manual start
+  and a form start now share one builder: label, name (shown as `trigger.name`), type (text,
+  number, whole number, yes or no, date, email, pick from a list), required, a word of help, and
+  limits. A pick takes its values as a list. Under it, **Preview** draws the form that **Start**
+  and **Test** will show, from the same schema. **Edit as JSON Schema** stays, and the two stay in
+  step. A schema from your repository that uses `enum`, `format`, `pattern` or `$schema` now shows
+  as fields, and a change in the builder keeps everything it does not edit.
+- **An event start shows what the event carries.** Choosing an event lists the fields of its
+  payload with their types, and the filter is checked against them: `event.payload.` completes
+  them. An event that declares no fields says so.
+- **A webhook can declare what its body holds**, with the same builder, or say that you do not
+  know the shape, which leaves it untyped.
+- **A flow with more than one start says what each sends.** **What each start sends** marks a
+  field that one start does not send, names that start and the steps that read the field, and
+  explains that later steps can rely on a field only if every start sends it. It offers no fix:
+  you add the field to the start.
+- A required field that is one of a few choices now shows its asterisk like any other field, in
+  every form drawn from a schema.
+
+- **Write `quote.amount` instead of `steps.quote.output.amount`.** The editor writes the short form, and the long form still works. Renaming a step in the editor rewrites both forms, and a pasted step that would take a reserved name is given another, with what reads it following.
+- **Step names that an expression keeps are refused.** `defineFlow` and the YAML refuse a node called `trigger`, `now`, `item`, `index`, `event`, `steps` or a CEL word such as `list`, at its path, with a name to use instead (`list_step`). A macro can still bind its own name: in `steps.list.map(quote, quote.sku)` the `quote` is the macro's.
+
+- **A flow can say what it ends with, and a webhook what it takes.** A flow takes an optional
+  `output`, a JSON Schema (or a zod type in `defineFlow`) for the object a run ends with, keyed by
+  the names of its last steps. A step that runs the flow as a sub-flow reads exactly that. A
+  webhook start takes an optional `body` schema for the request body; with `input: request` it
+  describes `trigger.body`. Neither refuses a request or a run: they tell the console and the
+  checks what a step gives. `volvel build` refuses one that is not a valid JSON Schema, and names
+  its field.
+- **Every kind of step and start now has a schema for what it gives**, which later builds use for
+  completion and checks. The Branch step's reference page no longer says it gives nothing: it
+  gives `case`, the name of the case taken or `otherwise`.
+
+- **The test run's banner always appears.** After **Run a test**, the banner over the flow's
+  canvas could stay away even though the run had finished, taking **Approve as me**, **Stop**,
+  **Run again** and the run's result with it. It now stays up from the moment the test starts,
+  saying "Reading the test run…" until the run's first state comes back. Panels that slide in
+  elsewhere in the console (the help dock, the add-step list) had the same fault and are fixed
+  with it. With reduced motion turned on, they appear and go without moving.
+
+- **`POST …/flow-runs/:id/approvals/:node/test-decision`** decides an approval of your own test
+  run as yourself, without being on the approver list. It needs `flow_run:write` and that you
+  started the run. A run of the deployed flow answers 409, and a test run someone else started
+  answers 403. A decision made this way has `via: "test"`, and its audit entry has `test: true`.
+- **`GET`, `POST` and `DELETE …/flow-samples`** list, keep and delete named samples of a start.
+  Keep one from a run (`flowRunId`) or typed (`input`); it is checked against the start's schema
+  and kept with secret-looking values masked. A name already used answers 409 naming the old one,
+  so saving twice leaves one. The audit log has two new actions, `flow.sample_saved` and
+  `flow.sample_deleted`.
+
+- **A test run names the sample it was started with**, even when two samples hold the same input,
+  and after a reload. A run from one of its steps keeps the same sample. A test run started from a
+  sample records it as `trigger.sample` (the sample's id); `POST …/test-runs` takes `sample`.
+- **Run again starts from the run on screen.** After a reload, or with no sample chosen, the test
+  form is filled with the input of the run shown, from the start it ran at, so **Run again** runs
+  the same thing again.
+- **A refused deploy or test counts each mistake once, and says what kind it is.** An expression
+  that the check finds wrong and the instance's evaluator refuses is one line in Problems, not two,
+  and the message says "1 type error" or "1 expression that does not parse" rather than "1 error".
+- **Samples need what building the flow needs.** Keeping or deleting a sample needs
+  `resource:write` in the workspace, and reading them `resource:read`, as a flow's draft does
+  (it was `flow:write` and `flow:read`). So a developer who builds flows can keep samples.
+  Someone without it sees **Save as a sample** switched off, with what it needs.
+
+- **The app builder keeps what you change while it saves an app for the first time.** On an
+  app with no draft yet, a change made just after the first save (a second widget's phone
+  setting, say) could be put back as it was a moment later, and its choice shown unchosen. The
+  builder no longer reads the draft back over what you are editing.
+
+- **A new resource or documentation page keeps what you type while its first save is on its
+  way.** Saving a new variable, trigger, schedule or other resource, or a new page, takes the
+  editor to its own address. The editor was drawn again there and read the draft back, so what
+  you typed in the moment before the save answered was put back as the save had it. The editor
+  that saved it now stays, as the script and flow editors already did.
+
 ## 0.7.0, released 2026-11-29
 
 ### For operators
