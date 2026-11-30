@@ -1757,6 +1757,16 @@ export function FlowEditor({
     fittedFor.current = { path };
     fitFlowRef.current();
   }, [canvas, kept, path]);
+  // A way in with a step chosen (a reload, a link, a problem, a run) shows that step, not only the
+  // start of the flow: it is brought into sight, above the sheet under one (POLISH-006).
+  const shownFor = useRef<string | undefined>(undefined);
+  const showChosenRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!canvas || !loaded || shownFor.current === path) return;
+    shownFor.current = path;
+    const timer = setTimeout(() => showChosenRef.current(), 120);
+    return () => clearTimeout(timer);
+  }, [canvas, loaded, path]);
   const connect = (connection: Connection, replacing?: string) => {
     if (connection.source === connection.target) return;
     history.record("Connect steps");
@@ -1915,6 +1925,12 @@ export function FlowEditor({
       { zoom, duration: glide(200) },
     );
   };
+  showChosenRef.current = () => {
+    const id = selected;
+    if (!id || !outOfSight(id)) return;
+    if (docked) canvas?.fitView({ nodes: [{ id }], maxZoom: 1, padding: "19%" });
+    else reveal(id, 0);
+  };
   /** Puts the focus on a step's card, and the card in view when it was not. */
   const focusStep = (id: string) => {
     const card = stepElement(id);
@@ -1983,6 +1999,12 @@ export function FlowEditor({
     const card = target.closest<HTMLElement>(".react-flow__node");
     const onPane = target.classList.contains("react-flow");
     if (!card && !onPane) return;
+    // Under a sheet, Escape on the canvas puts the sheet away too, and the canvas has the screen.
+    if (event.key === "Escape" && !docked && sheet !== "closed") {
+      event.preventDefault();
+      setSheet("closed");
+      return;
+    }
     const id = card?.dataset.id;
     if (event.shiftKey) return;
     const way = wayOf(event.key, direction);
@@ -3092,6 +3114,40 @@ export function FlowEditor({
       </ExpressionPreview.Provider>
     </aside>
   );
+  // The test run's form and steps: under the canvas on a laptop, in the sheet on a phone or a tablet.
+  const testPanel = (
+    <FlowTestPanel
+      path={path}
+      schema={chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined}
+      triggers={triggerNodes.map((one) => ({
+        node: one.id,
+        label: `${one.id} (${(one.data.node as { trigger?: { type?: string } }).trigger?.type ?? "trigger"})`,
+      }))}
+      trigger={testFromTrigger}
+      onTrigger={setTestTrigger}
+      blocked={testBlocked}
+      run={live.run}
+      error={live.error}
+      refused={testRefusal}
+      samples={samples}
+      sample={testSample}
+      onSample={setTestSample}
+      onRun={runTest}
+      withAll={testAll}
+      onWithAll={setTestAll}
+      onChoose={(id) => {
+        if (!docked) return choose(id);
+        setSelected(id);
+        setNodes((before) => before.map((one) => ({ ...one, selected: one.id === id })));
+      }}
+      onClose={() => {
+        setTesting(false);
+        if (!docked) setSheet("closed");
+      }}
+    />
+  );
+  /** On a narrow screen the sheet holds the test run while one is open and no step is chosen. */
+  const sheetHoldsTest = !docked && testing && !chosen && chosenIds().length <= 1;
   // Side by side on a laptop; below it the canvas has the frame, and the settings are a sheet over its foot.
   const editor = docked ? (
     <SplitPane
@@ -3118,6 +3174,8 @@ export function FlowEditor({
             `${plural(chosenIds().length)} chosen`
           ) : chosen ? (
             <span className="font-mono">{chosen.id}</span>
+          ) : sheetHoldsTest ? (
+            "The test run"
           ) : (
             "This flow"
           )
@@ -3132,7 +3190,7 @@ export function FlowEditor({
           });
         }}
       >
-        {inspectorPane}
+        {sheetHoldsTest ? testPanel : inspectorPane}
       </BottomSheet>
     </div>
   );
@@ -3319,7 +3377,25 @@ export function FlowEditor({
               >
                 <Redo2 aria-hidden="true" size={14} />
               </Button>
-              <Button size="small" aria-pressed={testing} onClick={() => setTesting((on) => !on)}>
+              <Button
+                size="small"
+                aria-pressed={testing}
+                onClick={() => {
+                  if (docked) return setTesting((on) => !on);
+                  // On a phone the test run is in the sheet: Test opens it there, and closes it from there.
+                  if (testing && sheetHoldsTest && sheet !== "closed") {
+                    setTesting(false);
+                    setSheet("closed");
+                    return;
+                  }
+                  setTesting(true);
+                  setSelected(undefined);
+                  setNodes((before) =>
+                    before.map((one) => (one.selected ? { ...one, selected: false } : one)),
+                  );
+                  setSheet("half");
+                }}
+              >
                 <Play aria-hidden="true" size={14} /> Test
               </Button>
               {opened && state === "removed" ? (
@@ -3333,14 +3409,16 @@ export function FlowEditor({
                   onDone={() => setAgain((n) => n + 1)}
                 />
               ) : null}
-              <Button
-                size="small"
-                variant={state === "draft" && !dirty ? "secondary" : "primary"}
-                disabled={busy || state === "removed" || (!dirty && state !== "new")}
-                onClick={() => void save()}
-              >
-                Save draft
-              </Button>
+              {!roomy && state === "draft" && !dirty && path ? null : (
+                <Button
+                  size="small"
+                  variant={state === "draft" && !dirty ? "secondary" : "primary"}
+                  disabled={busy || state === "removed" || (!dirty && state !== "new")}
+                  onClick={() => void save()}
+                >
+                  Save draft
+                </Button>
+              )}
               {state === "draft" && !dirty && path ? (
                 <DeployMenu
                   root={root}
@@ -3419,7 +3497,7 @@ export function FlowEditor({
           {problem ? <Notice tone="danger">{problem}</Notice> : null}
         </div>
       ) : null}
-      {testing ? (
+      {testing && docked ? (
         <SplitPane
           id="flow-test"
           orientation="vertical"
@@ -3430,35 +3508,7 @@ export function FlowEditor({
           minSecond={140}
           paneLabels={{ first: "the canvas", second: "the test run" }}
           first={editor}
-          second={
-            <FlowTestPanel
-              path={path}
-              schema={
-                chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined
-              }
-              triggers={triggerNodes.map((one) => ({
-                node: one.id,
-                label: `${one.id} (${(one.data.node as { trigger?: { type?: string } }).trigger?.type ?? "trigger"})`,
-              }))}
-              trigger={testFromTrigger}
-              onTrigger={setTestTrigger}
-              blocked={testBlocked}
-              run={live.run}
-              error={live.error}
-              refused={testRefusal}
-              samples={samples}
-              sample={testSample}
-              onSample={setTestSample}
-              onRun={runTest}
-              withAll={testAll}
-              onWithAll={setTestAll}
-              onChoose={(id) => {
-                setSelected(id);
-                setNodes((before) => before.map((one) => ({ ...one, selected: one.id === id })));
-              }}
-              onClose={() => setTesting(false)}
-            />
-          }
+          second={testPanel}
         />
       ) : (
         editor

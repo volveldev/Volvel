@@ -331,6 +331,7 @@ export function FlowEdge({
   style,
   markerEnd,
   interactionWidth,
+  sourceHandleId,
 }: EdgeProps) {
   const actions = useContext(EdgeActions);
   const [path, midX, midY] = getBezierPath({
@@ -341,7 +342,10 @@ export function FlowEdge({
     targetY,
     targetPosition,
   });
-  const words = typeof label === "string" ? label : "";
+  // A case's or an outcome's connection leaves a dot named on the card, as the boards draw it: the
+  // word is not drawn again on the line, where it fell on the card's own (its name stays for a
+  // screen reader). The error path's dot has no name on the card, so its line says "on error".
+  const words = typeof label === "string" && !sourceHandleId?.startsWith("case:") ? label : "";
   // The `+` is on the middle of the connection. A word on it is drawn above the middle when the
   // connection runs sideways, and beside it when it runs down, so the two never cover one another.
   // The error path leaves by the side that is neither in nor out and loops back to its target, so
@@ -369,7 +373,8 @@ export function FlowEdge({
         {words ? (
           <div
             className="nodrag nopan pointer-events-none absolute max-w-[120px] truncate rounded-control bg-surface px-1 text-meta text-ink"
-            style={{ transform: wordAt }}
+            // Over the connection, also when a chosen step lifts its connections above the rest.
+            style={{ transform: wordAt, zIndex: 1001 }}
             title={words}
           >
             {words}

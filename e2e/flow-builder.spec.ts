@@ -233,6 +233,8 @@ for (const size of SIZES) {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: "Approve as me" }).click();
     await expect(banner).toContainText("The test run succeeded", { timeout: 60_000 });
+    // On a phone the test run is in the sheet: it is put away to reach the step under it.
+    if (size.width < 640) await page.getByRole("button", { name: "Close the settings" }).click();
     await card(page, "quote").click();
     const aside = page.getByRole("complementary", { name: "The chosen step" });
     await expect(aside.getByRole("region", { name: "It got" })).toContainText("sku");
