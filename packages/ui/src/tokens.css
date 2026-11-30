@@ -161,6 +161,21 @@
   --color-ring: var(--vx-ring);
   --color-track: var(--vx-track);
   --color-scrim: var(--vx-scrim);
+  /* A step's kind: `kind` is quiet at rest and its family's when lit; the others always are. */
+  --color-kind: var(--vx-kind-ink);
+  --color-kind-soft: var(--vx-kind-soft);
+  --color-kind-start: var(--vx-kind-start);
+  --color-kind-start-soft: var(--vx-kind-start-soft);
+  --color-kind-script: var(--vx-kind-script);
+  --color-kind-script-soft: var(--vx-kind-script-soft);
+  --color-kind-logic: var(--vx-kind-logic);
+  --color-kind-logic-soft: var(--vx-kind-logic-soft);
+  --color-kind-wait: var(--vx-kind-wait);
+  --color-kind-wait-soft: var(--vx-kind-wait-soft);
+  --color-kind-flow: var(--vx-kind-flow);
+  --color-kind-flow-soft: var(--vx-kind-flow-soft);
+  --color-kind-fail: var(--vx-kind-fail);
+  --color-kind-fail-soft: var(--vx-kind-fail-soft);
   /* Tags, chips, menu items, grid cells, inline code: a step inside a control. */
   --radius-inner: calc(var(--vx-radius-control) - 2px);
   --radius-control: var(--vx-radius-control);
@@ -212,6 +227,101 @@ html[data-theme="dark"] {
   --vx-scrim: rgb(4 7 11 / 0.7);
   --vx-hover: color-mix(in srgb, #94a3b8 8%, transparent);
   --vx-ring: color-mix(in srgb, var(--vx-action) 50%, transparent);
+}
+
+/*
+ * The kinds of a flow's step, by family (#218): starts green, scripts blue, logic (branch, join,
+ * for each, set values) violet, waiting (approval, wait) amber, another flow or an answer to the
+ * request indigo, a failure red. Each has an ink for its icon, word and dot (4.5:1 or more on
+ * every surface, contrast.test.ts) and a soft fill for its icon's chip. They are not brand: a
+ * theme does not set them.
+ *
+ * Colour is quiet at rest. An element marked `data-vx-kind="<family>"` gives what is inside it
+ * `--vx-kind-ink` (`text-kind`, `bg-kind` for a dot) and `--vx-kind-soft` (`bg-kind-soft`): the
+ * neutral ink and fill at rest, its family's while the pointer is on it, while it or something in
+ * it has the keyboard's focus, while its parent has it (a canvas node's wrapper), and while it or
+ * something round it is marked `data-vx-lit` (the chosen step, its drawer). Where a kind is
+ * always coloured (the picker, the minimap) the family's own colours are used: `text-kind-script`,
+ * `bg-kind-script-soft`, `var(--vx-kind-script)`.
+ */
+html {
+  --vx-kind-start: #1b6e45;
+  --vx-kind-start-soft: #e1f3e9;
+  --vx-kind-script: #0b6b88;
+  --vx-kind-script-soft: #dcf0f7;
+  --vx-kind-logic: #6b46c1;
+  --vx-kind-logic-soft: #efeafd;
+  --vx-kind-wait: #9a4707;
+  --vx-kind-wait-soft: #fdf0dc;
+  --vx-kind-flow: #2f55c4;
+  --vx-kind-flow-soft: #e6ecfb;
+  --vx-kind-fail: #b3261e;
+  --vx-kind-fail-soft: #fbe9e7;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --vx-kind-start: #4fd1a5;
+    --vx-kind-start-soft: #162829;
+    --vx-kind-script: #5cc2e6;
+    --vx-kind-script-soft: #172731;
+    --vx-kind-logic: #b39dff;
+    --vx-kind-logic-soft: #222234;
+    --vx-kind-wait: #f0a541;
+    --vx-kind-wait-soft: #2a2318;
+    --vx-kind-flow: #8fb0ff;
+    --vx-kind-flow-soft: #1a2238;
+    --vx-kind-fail: #ff8a8d;
+    --vx-kind-fail-soft: #2e1a1e;
+  }
+}
+html[data-theme="dark"] {
+  --vx-kind-start: #4fd1a5;
+  --vx-kind-start-soft: #162829;
+  --vx-kind-script: #5cc2e6;
+  --vx-kind-script-soft: #172731;
+  --vx-kind-logic: #b39dff;
+  --vx-kind-logic-soft: #222234;
+  --vx-kind-wait: #f0a541;
+  --vx-kind-wait-soft: #2a2318;
+  --vx-kind-flow: #8fb0ff;
+  --vx-kind-flow-soft: #1a2238;
+  --vx-kind-fail: #ff8a8d;
+  --vx-kind-fail-soft: #2e1a1e;
+}
+
+[data-vx-kind] {
+  --vx-kind-ink: var(--vx-ink-muted);
+  --vx-kind-soft: var(--vx-sunken);
+}
+[data-vx-kind="start"] {
+  --vx-kind-on: var(--vx-kind-start);
+  --vx-kind-on-soft: var(--vx-kind-start-soft);
+}
+[data-vx-kind="script"] {
+  --vx-kind-on: var(--vx-kind-script);
+  --vx-kind-on-soft: var(--vx-kind-script-soft);
+}
+[data-vx-kind="logic"] {
+  --vx-kind-on: var(--vx-kind-logic);
+  --vx-kind-on-soft: var(--vx-kind-logic-soft);
+}
+[data-vx-kind="wait"] {
+  --vx-kind-on: var(--vx-kind-wait);
+  --vx-kind-on-soft: var(--vx-kind-wait-soft);
+}
+[data-vx-kind="flow"] {
+  --vx-kind-on: var(--vx-kind-flow);
+  --vx-kind-on-soft: var(--vx-kind-flow-soft);
+}
+[data-vx-kind="fail"] {
+  --vx-kind-on: var(--vx-kind-fail);
+  --vx-kind-on-soft: var(--vx-kind-fail-soft);
+}
+[data-vx-kind]:is(:hover, :focus-visible, :has(:focus-visible), [data-vx-lit]),
+:focus-visible > [data-vx-kind],
+[data-vx-lit] [data-vx-kind] {
+  --vx-kind-ink: var(--vx-kind-on);
+  --vx-kind-soft: var(--vx-kind-on-soft);
 }
 
 /*

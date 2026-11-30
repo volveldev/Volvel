@@ -70,6 +70,49 @@ describe.each([
   }
 });
 
+/** The step-kind colours for one scheme (#218), which sit beside the brand's, not in its blocks. */
+function kinds(block: "light" | "dark"): Record<string, string> {
+  const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
+  const body =
+    block === "light"
+      ? (/\nhtml \{(\s*--vx-kind-[^}]*)\}/.exec(css)?.[1] ?? "")
+      : (/\nhtml\[data-theme="dark"\] \{(\s*--vx-kind-[^}]*)\}/.exec(css)?.[1] ?? "");
+  return Object.fromEntries(
+    [...body.matchAll(/--vx-kind-([a-z-]+):\s*(#[0-9a-f]{3,6});/gi)].map((m) => [m[1], m[2]]),
+  ) as Record<string, string>;
+}
+
+describe.each([
+  ["light", ["raised", "surface", "sunken", "canvas", "selected"]],
+  ["dark", ["raised", "surface", "sunken", "canvas", "selected"]],
+] as const)("a step kind's colour in the %s theme", (scheme, grounds) => {
+  const values = tokens(scheme);
+  const kind = kinds(scheme);
+  const families = ["start", "script", "logic", "wait", "flow", "fail"];
+  test("every family has an ink and a soft", () => {
+    expect(Object.keys(kind).sort()).toEqual(
+      families.flatMap((one) => [one, `${one}-soft`]).sort(),
+    );
+  });
+  test.each(families)("%s reads on every surface and on its own soft", (family) => {
+    for (const ground of [...grounds.map((one) => values[one] as string), kind[`${family}-soft`]]) {
+      const ratio = contrastRatio(kind[family] as string, ground as string) as number;
+      expect({ family, ground, ratio: Number(ratio.toFixed(2)) }).toEqual({
+        family,
+        ground,
+        ratio: expect.toSatisfy((r: number) => r >= CONTRAST_NEEDED.text),
+      });
+    }
+  });
+  test("the dark values are written the same for the system's dark and a chosen dark", () => {
+    if (scheme === "light") return;
+    const css = readFileSync(new URL("./tokens.css", import.meta.url), "utf8");
+    const system = /html:not\(\[data-theme="light"\]\) \{(\s*--vx-kind-[^}]*)\}/.exec(css)?.[1];
+    const chosen = /\nhtml\[data-theme="dark"\] \{(\s*--vx-kind-[^}]*)\}/.exec(css)?.[1];
+    expect(system?.replace(/\s+/g, " ").trim()).toBe(chosen?.replace(/\s+/g, " ").trim());
+  });
+});
+
 describe("text on a colour its author chose", () => {
   test("black or white, whichever reads better, always reaches what text needs", async () => {
     const { readableOn } = await import("./Badge.tsx");

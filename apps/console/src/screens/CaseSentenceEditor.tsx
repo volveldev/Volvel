@@ -8,7 +8,7 @@ import {
   useKeys,
 } from "@volvel/ui";
 import { ChevronDown, Plus, X } from "lucide-react";
-import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { moveActive } from "../kit/listbox.ts";
 import {
   type Condition,
@@ -34,8 +34,9 @@ import {
   writeCase,
 } from "./CaseSentence.ts";
 import { CelField, useAnswer } from "./CelField.tsx";
-import { useFlowScope } from "./FlowScope.tsx";
+import { FlowScopeContext, useFlowScope } from "./FlowScope.tsx";
 import { quoted } from "./FlowSteps.tsx";
+import { chipFamily, KIND_MOTION, kindScope } from "./flow/kindFamily.ts";
 
 /**
  * A branch case as a sentence: "When [quote · amount] [is over] [500]", and "or" / "and" for more.
@@ -150,6 +151,8 @@ function PathPicker({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
   const [active, setActive] = useState(0);
+  const steps = useContext(FlowScopeContext)?.steps;
+  const typeOf = (step: string) => steps?.find((one) => one.id === step)?.kind;
   const chip = useRef<HTMLButtonElement>(null);
   const back = useRef(false);
   const listId = useId();
@@ -190,6 +193,8 @@ function PathPicker({
   };
 
   if (!editing) {
+    const words = value ? chipWords(value) : "";
+    const root = words.split(" · ")[0] ?? "";
     return (
       <button
         ref={chip}
@@ -203,8 +208,13 @@ function PathPicker({
         className="flex min-h-7 w-auto max-w-full min-w-0 items-center rounded-control border border-line-control bg-field px-1 py-0.5 text-left text-xs hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
       >
         {value ? (
-          <span className="min-w-0 max-w-full rounded-control bg-selected [overflow-wrap:anywhere] px-1.5 font-mono">
-            {chipWords(value)}
+          // Coloured as CelField's chips are: by where the value comes from, quiet at rest.
+          <span
+            {...kindScope(chipFamily(root, typeOf))}
+            className="min-w-0 max-w-full rounded-control bg-selected [overflow-wrap:anywhere] px-1.5 font-mono"
+          >
+            <span className={`text-kind ${KIND_MOTION}`}>{root}</span>
+            {words.slice(root.length)}
           </span>
         ) : (
           <span className="text-ink-subtle">Choose a value</span>
