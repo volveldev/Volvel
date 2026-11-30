@@ -154,6 +154,48 @@ describe("the flow editor, as a person uses it", () => {
     ).toBeUndefined();
   });
 
+  test("a name an expression keeps is refused on the field, saying why, and renaming rewrites both forms of a reference", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          quote: { type: "set", values: { amount: "1.0" } },
+          use: {
+            type: "set",
+            values: {
+              a: "quote.amount",
+              b: "steps.quote.output.amount",
+              c: "steps['quote'].output.amount",
+              d: "has(quote.amount)",
+              e: "'quote.amount'",
+            },
+          },
+        },
+        edges: [
+          { from: "start", to: "quote" },
+          { from: "quote", to: "use" },
+        ],
+      },
+      "quote",
+      /Press Enter to rename/,
+    );
+    rename("Name", 0, "list");
+    expect(
+      await screen.findByText(/"list" is a word CEL keeps, so a step cannot be called that/),
+    ).toBeTruthy();
+    expect(screen.getByText(/Choose another name, such as "list_step"/)).toBeTruthy();
+    rename("Name", 0, "price");
+    const saved = await lastSaved();
+    expect(Object.keys(saved.nodes)).toContain("price");
+    expect((saved.nodes.use as { values: Record<string, string> }).values).toEqual({
+      a: "price.amount",
+      b: "steps.price.output.amount",
+      c: "steps['price'].output.amount",
+      d: "has(price.amount)",
+      e: "'quote.amount'",
+    });
+  });
+
   test("WLK-15: a renamed case has its handle measured again, so its edge stays drawn", async () => {
     await openAt(
       {
