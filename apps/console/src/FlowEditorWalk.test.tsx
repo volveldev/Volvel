@@ -660,12 +660,8 @@ describe("the flow editor, as a person uses it", () => {
     );
   });
 
-  test("a flow's picker offers no starts after a step, and a start by hand once there is one is refused", async () => {
-    await openAt(
-      { nodes: { start: manual }, edges: [] },
-      "start",
-      /Press Enter to rename/,
-    );
+  test("the picker offers no starts when it goes after a step", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", /Press Enter to rename/);
     fireEvent.click(screen.getByRole("button", { name: /^Add step/ }));
     expect(screen.queryByRole("group", { name: "Starts" })).toBeNull();
   });
