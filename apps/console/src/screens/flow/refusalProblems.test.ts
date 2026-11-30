@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { refusedCount, splitRefusal } from "../../kit/flowRefusal.ts";
-import { fieldOfRefusal, mergeProblems, refusalProblems } from "./refusalProblems.ts";
+import { mergeProblems, refusalProblems } from "./refusalProblems.ts";
 
 const checker = (flow: string, where: string, sentence: string) => ({
   path: `${flow} (flow)`,
@@ -50,16 +50,6 @@ describe("a refusal read as the flow's problems", () => {
     expect(refusalProblems(flows, "orders/handle", nodes)).toEqual([
       { message: "a, input: wrong", flow: "other/flow" },
     ]);
-  });
-
-  test("the field of each place the checker names", () => {
-    const all = { s: { values: { a: "", b: "" }, headers: { x: "" } } };
-    expect(fieldOfRefusal(all, "s", "values/b")).toBe("value-1");
-    expect(fieldOfRefusal(all, "s", "headers/x")).toBe("value-0");
-    expect(fieldOfRefusal(all, "s", "inputs/to")).toBe("input-to");
-    expect(fieldOfRefusal(all, "s", "cases/2/when")).toBe("when-2");
-    expect(fieldOfRefusal(all, "s", "items")).toBe("items");
-    expect(fieldOfRefusal(all, "s", undefined)).toBeUndefined();
   });
 
   test("a problem the editor already lists is not listed twice, nor a repeat of the refusal", () => {

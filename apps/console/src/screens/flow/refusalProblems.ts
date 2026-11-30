@@ -1,30 +1,8 @@
 import type { FlowRefusal } from "../../kit/flowRefusal.ts";
+import { fieldOfPlace } from "../../kit/problemField.ts";
 import type { Problem } from "../FlowEditor.tsx";
 
-/** The step's own settings, to find the position of a value among its rows. */
 type Settings = Record<string, unknown>;
-
-/**
- * The inspector field a refusal's place is drawn as, to put the cursor in it: the checker names
- * `values/total` and the field is the row's expression, `value-0`.
- */
-export function fieldOfRefusal(
-  nodes: Record<string, Settings | undefined>,
-  node: string,
-  where: string | undefined,
-): string | undefined {
-  if (!where) return undefined;
-  const [key = "", name, rest] = where.split("/");
-  if (key === "values" || key === "headers") {
-    const keys = Object.keys((nodes[node]?.[key] as Settings | undefined) ?? {});
-    const at = name === undefined ? -1 : keys.indexOf(name);
-    return at >= 0 ? `value-${at}` : undefined;
-  }
-  if (key === "inputs") return name === undefined ? "inputs" : `input-${name}`;
-  if (key === "cases" && name !== undefined && rest === "when") return `when-${name}`;
-  if (key === "body") return "respond-body";
-  return key;
-}
 
 /** The place in a step as a person names it: the row, the case, the input, not the manifest's address. */
 function placeInWords(
@@ -55,7 +33,7 @@ export function refusalProblems(
 ): Problem[] {
   return flows.map((one) => {
     if (one.flow !== path) return { message: one.words, flow: one.flow };
-    const field = one.node ? fieldOfRefusal(nodes, one.node, one.where) : undefined;
+    const field = one.node ? fieldOfPlace(nodes, one.node, one.where) : undefined;
     const place = one.node ? placeInWords(nodes, one.node, one.where) : undefined;
     return {
       message: place ? `${one.node}, ${place}: ${one.sentence}` : one.words,

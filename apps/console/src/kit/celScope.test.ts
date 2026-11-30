@@ -206,9 +206,9 @@ describe("problems of a flow", () => {
       },
     } as unknown as FlowBody;
     const found = typedProblems(wrong, context);
-    expect(found).toContainEqual(expect.objectContaining({ node: "later", field: "inputs/x" }));
+    expect(found).toContainEqual(expect.objectContaining({ node: "later", field: "input-x" }));
     // The branch's case gives a number where true or false is needed.
-    expect(found).toContainEqual(expect.objectContaining({ node: "route", field: "cases/0/when" }));
+    expect(found).toContainEqual(expect.objectContaining({ node: "route", field: "when-0" }));
   });
   test("with no contracts nothing is typed, so nothing is wrong", () => {
     expect(typedProblems(body, contextFromContracts(undefined))).toEqual([]);
