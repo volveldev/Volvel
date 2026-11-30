@@ -11,7 +11,7 @@ By the end you will have run a draft without deploying it and read each step's r
 ## Before you start
 
 - A flow open in the editor, in a dev workspace.
-- You have `flow_run:write`. If a draft script is among what the test builds, you need `code:write` too. Saving a sample needs `flow:write`. See the [permissions reference](../../../administer/reference/permissions).
+- You have `flow_run:write`. If a draft script is among what the test builds, you need `code:write` too. Saving a sample needs `resource:write`, as changing the draft does. See the [permissions reference](../../../administer/reference/permissions).
 
 :::alert[A test is a real run]{type=warning}
 A test runs the flow's scripts for real, with their connections, and an **Approval** step mails its approvers with the subject "[Test] Approval needed". Nothing is deployed, but nothing is pretended.
@@ -45,4 +45,4 @@ The banner says "The test run succeeded" or where it failed, with **Open the run
 - **"The test run did not reach *step*: the path it took went another way."** The flow took another path.
 - **Run from this step again is not offered.** Not on the start, or on a step that is still running.
 - **Approve as me is not there, or is refused.** You lack `flow_run:write`, or someone else started the test: only the person who started it may decide it as themselves.
-- **Save as a sample is refused.** It needs `flow:write`, and a start keeps at most 20 samples: delete one first.
+- **Save as a sample is off or refused.** It needs `resource:write`, as changing the draft does, and a start keeps at most 20 samples: delete one first.

@@ -352,19 +352,17 @@ test("someone who may not change the flow is told why they cannot save a sample"
   const button = screen.getByRole("button", { name: "Save as a sample" }) as HTMLButtonElement;
   expect(button.disabled).toBe(true);
   const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
-  expect(why?.textContent).toMatch(/needs flow:write on inventory\/reorder/);
+  expect(why?.textContent).toMatch(/needs resource:write in this workspace/);
 });
 
-test("the editor asks flow:write of the flow before it offers to save a sample, as the server does", async () => {
+test("the editor asks resource:write of the workspace before it offers to save a sample, as the server does", async () => {
   const asked: string[] = [];
   vi.stubGlobal("fetch", async (address: string) => {
     if (address.includes("/allowed?")) asked.push(decodeURIComponent(address.split("?")[1] ?? ""));
     return new Response(JSON.stringify({ items: [], allowed: [] }), { status: 200 });
   });
   show(<FlowEditor root={root} link={link} path="orders/count" />);
-  await waitFor(() =>
-    expect(asked).toContain("permissions=flow:write&kind=flow&path=orders/count"),
-  );
+  await waitFor(() => expect(asked).toContain("permissions=resource:write"));
 });
 
 test("a value kept elsewhere says so, a handled error says the flow went on, a step never reached says why", () => {

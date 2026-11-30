@@ -169,7 +169,7 @@ export function StepRun({
   root: string;
   /** What the step is declared to give, to say where a value is not that. */
   declared?: Record<string, unknown> | undefined;
-  /** Whether this person may keep a sample: `flow:write`, as the server asks, a sample being part of the flow's authoring. */
+  /** Whether this person may keep a sample: `resource:write`, as the server asks, a sample being part of authoring the flow. */
   maySave?: boolean;
   onTestFrom?: ((node: string) => Promise<void>) | undefined;
   onSaved?: (() => void) | undefined;
@@ -295,8 +295,9 @@ export function StepRun({
       </div>
       {maySave ? null : (
         <p id={whyNot} className="m-0 text-meta text-ink-muted">
-          Keeping a sample changes the flow: it needs{" "}
-          <code className="font-mono text-code">flow:write</code> on {run.flow}. {askForAccess()}
+          Keeping a sample is part of building the flow: it needs{" "}
+          <code className="font-mono text-code">resource:write</code> in this workspace, as changing
+          a draft does. {askForAccess()}
         </p>
       )}
       <p className="m-0 text-meta text-ink-subtle">

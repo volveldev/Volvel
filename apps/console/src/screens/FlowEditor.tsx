@@ -61,7 +61,7 @@ import {
   readClipReport,
 } from "../flowClipboard.ts";
 import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
-import { useCan, useMay, useMayOn } from "../kit/Can.tsx";
+import { useCan, useMay } from "../kit/Can.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -923,12 +923,9 @@ export function FlowEditor({
   const [testSample, setTestSample] = useState<string>();
   const samplesRef = useRef<FlowSample[]>([]);
   const mayTest = useMay(root, "flow_run:write")("flow_run:write");
-  // A sample is part of the flow's authoring: kept with `flow:write`, as the server asks it.
-  const maySaveSample = useMayOn(
-    root,
-    opened ? { kind: "flow", path: opened } : undefined,
-    "flow:write",
-  )("flow:write");
+  // A sample is part of authoring the flow: kept with `resource:write` at the workspace, as a draft
+  // is changed and as the server asks it.
+  const maySaveSample = useMay(root, "resource:write")("resource:write");
   useEffect(() => {
     const wanted = testing ? testRunId : undefined;
     if (wanted !== runParam) setRunParam(wanted);

@@ -13,5 +13,13 @@
 - **A refused deploy or test counts each mistake once, and says what kind it is.** An expression
   that the check finds wrong and the instance's evaluator refuses is one line in Problems, not two,
   and the message says "1 type error" or "1 expression that does not parse" rather than "1 error".
-- **Save as a sample asks for `flow:write`,** as the server always did: a sample is part of the
-  flow's authoring. Someone without it sees the button switched off, with what it needs.
+- **Samples need what building the flow needs.** Keeping or deleting a sample needs
+  `resource:write` in the workspace, and reading them `resource:read`, as a flow's draft does
+  (it was `flow:write` and `flow:read`). So a developer who builds flows can keep samples.
+  Someone without it sees **Save as a sample** switched off, with what it needs.
+
+### For operators
+
+- **`…/flow-samples` asks `resource:read` and `resource:write` at the workspace** instead of
+  `flow:read` and `flow:write`. A role that held `flow:write` alone, without `resource:write`, can
+  no longer keep samples; the built-in roles that build flows hold `resource:write`.
