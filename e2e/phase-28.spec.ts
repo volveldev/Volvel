@@ -2003,24 +2003,20 @@ test("POLISH-005: on a phone each widget is automatic or set by hand (hide, full
   await setNarrow("Gamma", "Keep");
   await setNarrow("Delta", "Keep");
   await setNarrow("Rows", "Stack below");
+  // Each is saved: the builder saves a moment after the last change, so the first one saved is
+  // not a sign that the rest are (#201).
+  const narrowOf = async () => {
+    const page = await draftPage("phone", "blank");
+    return Object.fromEntries(
+      ["alpha", "beta", "gamma", "delta", "rows"].map((id) => [
+        id,
+        page?.widgets.find((one: Wid) => one.id === id)?.layout?.narrow,
+      ]),
+    );
+  };
   await expect
-    .poll(
-      async () =>
-        (await draftWidget("phone", "blank", (one) => one.id === "alpha"))?.layout?.narrow,
-    )
-    .toBe("hide");
-  expect((await draftWidget("phone", "blank", (one) => one.id === "beta")).layout.narrow).toBe(
-    "full",
-  );
-  expect((await draftWidget("phone", "blank", (one) => one.id === "gamma")).layout.narrow).toBe(
-    "keep",
-  );
-  expect((await draftWidget("phone", "blank", (one) => one.id === "delta")).layout.narrow).toBe(
-    "keep",
-  );
-  expect((await draftWidget("phone", "blank", (one) => one.id === "rows")).layout.narrow).toBe(
-    "stack",
-  );
+    .poll(narrowOf)
+    .toEqual({ alpha: "hide", beta: "full", gamma: "keep", delta: "keep", rows: "stack" });
   // The inspector's segments are all reachable: none is clipped off the edge of the pane.
   await outline().getByRole("button", { name: "Alpha", exact: true }).click();
   await owner.getByRole("button", { name: "More about Alpha" }).click();
