@@ -623,7 +623,9 @@ describe("the inspector of a flow's steps", () => {
         one.getAttribute("data-section"),
       );
     // Runs → Input → Gives → Then (board 8), with Reaches a row before Then.
-    await waitFor(() => expect(sections()).toEqual(["runs", "input", "gives", "reaches", "next"]));
+    await waitFor(() =>
+      expect(sections()).toEqual(["runs", "input", "gives", "reaches", "next", "options"]),
+    );
     cleanup();
     history.replaceState(null, "", "/?step=route");
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
