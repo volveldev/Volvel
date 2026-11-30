@@ -73,6 +73,8 @@ export interface ComboboxFieldProps extends Common {
   /** The chosen option's value, or nothing. */
   value: string | undefined;
   onChange: (value: string | undefined) => void;
+  /** What the field is called, as `data-field`, so a screen can find it to put the cursor in it. */
+  field?: string;
   /**
    * Called with what is typed, for a list the server searches: `options` are
    * then shown as given, without being narrowed here.
@@ -89,6 +91,7 @@ export function ComboboxField({
   value,
   onChange,
   onSearch,
+  field,
   placeholder,
   disabled,
   required,
@@ -109,7 +112,7 @@ export function ComboboxField({
         {...(disabled ? { disabled: true } : {})}
         {...(required ? { required: true } : {})}
       >
-        <div className={box}>
+        <div className={box} {...(field ? { "data-field": field } : {})}>
           <Base.Input className={input} {...(placeholder ? { placeholder } : {})} />
           <Base.Clear aria-label="Clear" className="px-1 text-ink-muted hover:text-ink">
             <X aria-hidden="true" size={14} />
