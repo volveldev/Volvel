@@ -171,7 +171,7 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "gate" }],
       },
       "gate",
-      "Where it waits",
+      "Listed in",
     );
     expect((screen.getByLabelText("Amount") as HTMLInputElement).value).toBe("2");
     expect((screen.getByLabelText("Unit") as HTMLSelectElement).value).toBe("3600");
@@ -205,7 +205,7 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "gate" }],
       },
       "gate",
-      "Where it waits",
+      "Listed in",
     );
     expect(screen.getByText(/Only a member of one of these groups/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Remove finance" }));
@@ -219,7 +219,7 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "gate" }],
       },
       "gate",
-      "Where it waits",
+      "Listed in",
     );
     fireEvent.focus(await screen.findByLabelText("Roles"));
     const names = (await screen.findAllByRole("option")).map((one) => one.textContent);
@@ -235,9 +235,97 @@ describe("the inspector of a flow's steps", () => {
         edges: [{ from: "start", to: "gate" }],
       },
       "gate",
-      "Where it waits",
+      "Listed in",
     );
     expect(screen.getByText(/Anyone who holds the approval permission may decide/)).toBeTruthy();
+  });
+
+  const FERNHILL_DETAIL =
+    "{'clinic': trigger.clinic, 'item': trigger.item, 'quantity': trigger.quantity, 'total': steps.quote.output.amount, 'on_hand': trigger.on_hand}";
+  const approvalFlow = (gate: Record<string, unknown>): FlowBody => ({
+    nodes: {
+      start: manual,
+      gate: { type: "approval", title: "Approve a stock order", ...gate },
+      after: { type: "set", values: { x: "1" } },
+    },
+    edges: [{ from: "start", to: "gate" }],
+  });
+
+  test("an approval's detail is a list of fields, and Field adds one (FLW-approval-rows)", async () => {
+    await openAt(approvalFlow({ detail: FERNHILL_DETAIL }), "gate", "Listed in");
+    const list = screen.getByRole("list", { name: "Fields the approver sees" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+    expect((within(list).getAllByLabelText("Label")[0] as HTMLInputElement).value).toBe("clinic");
+    // A value is chips at rest, not {...} text.
+    expect(within(list).getAllByLabelText("Value")[0]?.hasAttribute("data-cel-chips")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    // The new row is unfinished until it has a value, and is said to be.
+    expect(await screen.findByText(/This field has no value yet/)).toBeTruthy();
+    expect((await lastSaved()).nodes.gate?.detail).toBe(
+      `${FERNHILL_DETAIL.slice(0, -1)}, 'Field 6': ''}`,
+    );
+  });
+
+  test("a row can be moved and removed, and each says which (FLW-approval-rows)", async () => {
+    await openAt(approvalFlow({ detail: "{'a': trigger.a, 'b': trigger.b}" }), "gate", "Listed in");
+    fireEvent.click(screen.getByRole("button", { name: "Move b up" }));
+    expect((await lastSaved()).nodes.gate?.detail).toBe("{'b': trigger.b, 'a': trigger.a}");
+    fireEvent.click(screen.getByRole("button", { name: "Remove a" }));
+    await waitFor(async () =>
+      expect((await lastSaved()).nodes.gate?.detail).toBe("{'b': trigger.b}"),
+    );
+  });
+
+  test("a detail written as an expression is left alone and shown as one (FLW-approval-rows)", async () => {
+    await openAt(approvalFlow({ detail: "trigger.summary" }), "gate", "Listed in");
+    expect(screen.queryByRole("list", { name: "Fields the approver sees" })).toBeNull();
+    expect(screen.getByText(/its fields are not listed here/)).toBeTruthy();
+    expect(screen.getByLabelText("Detail to show").textContent).toContain("summary");
+  });
+
+  test("the preview shows each label and its kind, and never values it does not have (FLW-approval-preview)", async () => {
+    await openAt(approvalFlow({ detail: "{'Clinic': trigger.clinic}" }), "gate", "Listed in");
+    const preview = screen.getByRole("region", { name: "What the approver sees" });
+    expect(within(preview).getByText("Approve a stock order")).toBeTruthy();
+    expect(within(preview).getByText("Clinic")).toBeTruthy();
+    expect(within(preview).getByText(/Run a test to see real values/)).toBeTruthy();
+    // The buttons are the approver's, drawn and not active.
+    expect(
+      (within(preview).getByRole("button", { name: /Approve \(preview/ }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+  });
+
+  test("the gave up outcome is there when the step gives up, and says why not when it does not (FLW-approval-outcomes)", async () => {
+    await openAt(approvalFlow({ timeoutSeconds: 259200 }), "gate", "Listed in");
+    expect(screen.getByLabelText("Gave up goes to")).toBeTruthy();
+    expect(screen.getByLabelText("Refused goes to")).toBeTruthy();
+    expect(screen.getByLabelText("Approved goes to")).toBeTruthy();
+    cleanup();
+    await openAt(approvalFlow({}), "gate", "Listed in");
+    expect(screen.queryByLabelText("Gave up goes to")).toBeNull();
+    expect(screen.getByText(/Gave up is not used: it waits as long as it takes/)).toBeTruthy();
+    expect(screen.getByText(/Never: it waits as long as it takes/)).toBeTruthy();
+  });
+
+  test("each outcome is wired from its list, as a drag from its dot (FLW-approval-outcomes)", async () => {
+    await openAt(approvalFlow({ timeoutSeconds: 60 }), "gate", "Listed in");
+    for (const [label, output] of [
+      ["Approved goes to", "approved"],
+      ["Refused goes to", "refused"],
+      ["Gave up goes to", "timed_out"],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "after" } });
+      await waitFor(async () =>
+        expect((await lastSaved()).edges).toContainEqual({ from: "gate", to: "after", output }),
+      );
+    }
+  });
+
+  test("a failure is not a decision: IF IT FAILS says so, and no error edge is shown as an outcome (FLW-approval-outcomes)", async () => {
+    await openAt(approvalFlow({}), "gate", "Listed in");
+    expect(screen.getByText(/A refusal or giving up is not a failure/)).toBeTruthy();
+    expect(screen.getAllByLabelText(/goes to$/)).toHaveLength(2);
   });
 
   test("an event start has its filter, which is not worked out against a run (FLW-MP6)", async () => {
