@@ -190,7 +190,7 @@ function bundle(
         small_path: set({ kind: "'small'" }),
         together: { type: "join" },
         done: set({
-          kind: "has(steps.large_path) ? steps.large_path.output.kind : steps.small_path.output.kind",
+          kind: "has(steps.large_path) ? steps.large_path.output.kind : (has(steps.small_path) ? steps.small_path.output.kind : '')",
         }),
       },
       [
@@ -514,10 +514,29 @@ function bundle(
       ],
     ),
     // Two ends, each under the inline limit and together over it: this flow's own output is stored.
-    flow("wide", { start: manual, a: set({ x: "trigger.blob" }), b: set({ y: "trigger.blob" }) }, [
-      ["start", "a"],
-      ["start", "b"],
-    ]),
+    // It says its output is an object of any keys: a too-large one is read as `{ stored, note }`.
+    {
+      ...flow(
+        "wide",
+        { start: manual, a: set({ x: "trigger.blob" }), b: set({ y: "trigger.blob" }) },
+        [
+          ["start", "a"],
+          ["start", "b"],
+        ],
+      ),
+      body: {
+        output: { type: "object" },
+        nodes: {
+          start: manual,
+          a: set({ x: "trigger.blob" }),
+          b: set({ y: "trigger.blob" }),
+        },
+        edges: [
+          { from: "start", to: "a" },
+          { from: "start", to: "b" },
+        ],
+      },
+    },
     flow(
       "wide-parent",
       {
@@ -696,7 +715,10 @@ beforeAll(async () => {
   });
   await alice.patch(ws(), { failureAlert: { notify: "chat" } });
   expect((await alice.put(`${ws()}/secrets/LEAK`, { value: LEAK_VALUE })).status).toBe(204);
-  expect((await deploy(bundle())).status).toBe(201);
+  {
+    const r = await deploy(bundle());
+    expect(r.status, JSON.stringify(r.body?.errors)).toBe(201);
+  }
 
   const credential = await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "flows" });
   worker = new Worker({ url, token: credential.body.token, claimWaitSeconds: 1, concurrency: 6 });
@@ -773,6 +795,28 @@ describe("a bundle with a broken flow is refused at upload, with the flow, node 
     ).toEqual([
       expect.stringMatching(/^bad-hook \(trigger\): \/body\/tags\/0 is not a valid expression: /),
     ]);
+  });
+
+  test("a definite type error in an expression refuses the bundle, naming the flow, step and field (typegate)", async () => {
+    const found = await problems(
+      flow("typegate", { start: manual, a: set({ x: "steps.ghost.output.n" }) }, [["start", "a"]]),
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^typegate \(flow\): \/body\/nodes\/a\/values\/x .*\(at \d+-\d+\)$/);
+    // A value that is not known is never refused, and a number is a number with 1.0.
+    expect(
+      (
+        await alice.post(
+          `${ws()}/bundles`,
+          bundle("typegate-ok", (m) => [
+            ...m,
+            flow("typegate-ok", { start: manual, a: set({ x: "trigger.anything + 1.0" }) }, [
+              ["start", "a"],
+            ]),
+          ]),
+        )
+      ).status,
+    ).toBeLessThan(300);
   });
 
   test("expressions that do not parse, and references to things that are not there", async () => {
@@ -1664,6 +1708,31 @@ describe("waiting", () => {
       details: { node: "gate", title: "Approve the order", comment: "Known customer" },
     });
     expect((await alice.get(`${ws()}/approvals`)).body.items).toEqual([]);
+  });
+
+  test("a test run is refused for a definite type error in the flow run, not for one in another draft's flow (typegate)", async () => {
+    const draft = (name: string, expression: string, revision?: number) =>
+      alice.put(`${ws()}/drafts/drafted/${name}`, {
+        kind: "flow",
+        schemaVersion: 1,
+        ...(revision ? { revision } : {}),
+        body: {
+          nodes: { start: manual, a: set({ x: expression }) },
+          edges: [{ from: "start", to: "a" }],
+        },
+      });
+    const first = await draft("typegate-bad", "steps.ghost.output.n");
+    expect(first.status).toBe(200);
+    expect((await draft("typegate-good", "'a' + 'b'")).status).toBe(200);
+    const refused = await alice.post(`${ws()}/test-runs`, { flow: "drafted/typegate-bad" });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(JSON.stringify(refused.body.errors)).toContain("/body/nodes/a/values/x");
+    // Fixing the draft starts it.
+    expect((await draft("typegate-bad", "'a' + 'b'", first.body.revision)).status).toBe(200);
+    const started = await alice.post(`${ws()}/test-runs`, { flow: "drafted/typegate-bad" });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    await alice.delete(`${ws()}/drafts/drafted/typegate-bad`);
+    await alice.delete(`${ws()}/drafts/drafted/typegate-good`);
   });
 
   test("the person who started a test run approves its approval as themselves", async () => {

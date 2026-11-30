@@ -122,7 +122,17 @@ export function flowOutputSchema(
     const node = body.nodes[id] as FlowNode;
     properties[id] = stepOutputSchemaIn(node, context, seen) ?? {};
   }
-  return { type: "object", properties };
+  // In a flow with one start, no choice and no error path, every last step runs: each is there.
+  const nodes = Object.values(body.nodes);
+  const straight =
+    nodes.filter((node) => node.type === "trigger").length === 1 &&
+    !nodes.some((node) => node.type === "branch" || node.type === "approval") &&
+    !body.edges.some((edge) => edge.error || edge.output !== undefined);
+  return {
+    type: "object",
+    properties,
+    ...(straight ? { required: Object.keys(properties) } : {}),
+  };
 }
 
 function childOutput(

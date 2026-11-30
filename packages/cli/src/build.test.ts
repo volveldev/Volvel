@@ -288,6 +288,29 @@ describe("a repository with mistakes", () => {
     ]);
   });
 
+  test("refuses a flow that reads a key its step does not return, and builds it once the key is back", async () => {
+    const source = (
+      output: string,
+    ) => `import { defineFlow, defineScript, step, trigger, z } from "@volvel/sdk";
+export const quote = defineScript({ path: "inventory/quote", input: z.object({}), output: z.object({ ${output} }), async run() { return { ${output.split(":")[0]}: 1 }; } });
+export const place = defineScript({ path: "inventory/place", input: z.object({}), output: z.object({}), async run() { return {}; } });
+export const f = defineFlow({
+  path: "flows/typed",
+  nodes: {
+    start: trigger.manual(),
+    quote: step.script("inventory/quote", { input: "{}" }),
+    place: step.script("inventory/place", { input: "{'total': steps.quote.output.total}" }),
+  },
+  edges: [["start", "quote"], ["quote", "place"]],
+});`;
+    expect(await problems(source("amount: z.number()"))).toEqual([
+      expect.stringMatching(
+        /^flows\/typed \(flow\): \/body\/nodes\/place\/input .*total.*amount.*\(at \d+-\d+\)$/,
+      ),
+    ]);
+    expect(await problems(source("total: z.number()"))).toEqual([]);
+  });
+
   test("catches a path used twice, an empty repository and code that does not compile", async () => {
     expect(
       await problems(`${head}${script()}export const c = defineConnection({ path: "jobs/a" });`),

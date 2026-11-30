@@ -210,8 +210,9 @@ function fromObject(schema: JsonSchema, root: JsonSchema, depth: number): ScopeT
   if (extra === false) open = false;
   else if (isObject(extra)) open = convert(extra, root, depth + 1);
   else if (extra === true) open = ANY;
-  // Absent: a fixed list of properties is closed, so a mistyped key is caught. With none, any key.
-  else open = properties ? false : ANY;
+  // Absent: a fixed list of properties is closed, so a mistyped key is caught. With none listed (or an
+  // empty list, which declares nothing), any key.
+  else open = properties && Object.keys(properties).length > 0 ? false : ANY;
   return { kind: "object", fields, open };
 }
 
@@ -306,11 +307,15 @@ type Upstream = Map<string, Reached>;
  * edge, so it always returns.
  */
 function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstream> {
-  const incoming = new Map<string, { from: string; error: boolean }[]>();
+  const incoming = new Map<string, { from: string; error: boolean; output: boolean }[]>();
   for (const id of Object.keys(body.nodes)) incoming.set(id, []);
   for (const edge of body.edges) {
     if (!(edge.from in body.nodes) || !(edge.to in body.nodes)) continue;
-    incoming.get(edge.to)?.push({ from: edge.from, error: edge.error === true });
+    incoming.get(edge.to)?.push({
+      from: edge.from,
+      error: edge.error === true,
+      output: edge.output !== undefined,
+    });
   }
   const done = new Map<string, Upstream>();
   const visiting = new Set<string>();
@@ -321,6 +326,8 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
     visiting.add(id);
     const cutsBefore = cuts;
     const arrivals: Upstream[] = [];
+    // The arrivals no choice lies on: a join waits for all of them, so what ran on one of them ran.
+    const sure = new Set<Upstream>();
     for (const edge of incoming.get(id) ?? []) {
       if (visiting.has(edge.from)) {
         cuts++;
@@ -338,6 +345,12 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
         outcomes: new Set<Outcome>([edge.error ? "error" : "ok"]),
       });
       arrivals.push(before);
+      const from = body.nodes[edge.from];
+      const chosen = [...before].some(([name, reached]) => {
+        const type = body.nodes[name]?.type;
+        return type === "branch" || type === "approval" || reached.outcomes.has("error");
+      });
+      if (!edge.error && !edge.output && !chosen && from?.type !== "branch") sure.add(before);
     }
     visiting.delete(id);
     const merged: Upstream = new Map();
@@ -349,7 +362,10 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
       }
     }
     for (const [name, reached] of merged) {
-      reached.every = arrivals.every((arrival) => arrival.get(name)?.every === true);
+      reached.every =
+        (body.nodes[id]?.type === "join" &&
+          arrivals.some((arrival) => sure.has(arrival) && arrival.get(name)?.every === true)) ||
+        arrivals.every((arrival) => arrival.get(name)?.every === true);
     }
     // A node whose walk met a cycle is not cached: its answer depends on where the walk entered.
     if (cuts === cutsBefore) done.set(id, merged);
@@ -360,12 +376,22 @@ function upstreamOf(body: Pick<FlowBody, "nodes" | "edges">): Map<string, Upstre
   return all;
 }
 
+/** What ran before each node of a flow. Valid for the body it was made from, until it changes. */
+export type FlowUpstream = Map<string, Upstream>;
+
+export const flowUpstream = (body: Pick<FlowBody, "nodes" | "edges">): FlowUpstream =>
+  upstreamOf(body);
+
 /** The starts that can reach a node (a start reaches itself), in the order the flow lists them. */
-export function startsReaching(body: Pick<FlowBody, "nodes" | "edges">, nodeId: string): string[] {
+export function startsReaching(
+  body: Pick<FlowBody, "nodes" | "edges">,
+  nodeId: string,
+  known?: FlowUpstream,
+): string[] {
   const node = body.nodes[nodeId];
   if (!node) return [];
   if (node.type === "trigger") return [nodeId];
-  const upstream = upstreamOf(body).get(nodeId);
+  const upstream = (known ?? upstreamOf(body)).get(nodeId);
   return Object.keys(body.nodes).filter(
     (id) => body.nodes[id]?.type === "trigger" && upstream?.has(id),
   );
@@ -384,6 +410,8 @@ export interface ScopeOptions {
    * (the checker, with CEL). By default `items` is read as a path into the scope.
    */
   itemOf?: (items: string, scope: FlowScope) => ScopeType | undefined;
+  /** What `flowUpstream(body)` gave, to read many fields of one unchanged flow without redoing it. */
+  upstream?: FlowUpstream;
 }
 
 /** Reads `a.b.c` or `steps.a.output.b` against a scope: the type it names, or nothing. */
@@ -437,8 +465,8 @@ export function scopeAt(
     return { roots, absent: [] };
   }
 
-  const upstream = upstreamOf(body).get(nodeId) ?? new Map<string, Reached>();
-  const starts = startsReaching(body, nodeId);
+  const upstream = (options.upstream ?? upstreamOf(body)).get(nodeId) ?? new Map<string, Reached>();
+  const starts = startsReaching(body, nodeId, options.upstream);
   roots.trigger = certain(unionOfStarts(starts.map((id) => ({ name: id, type: startType(id) }))));
   roots.now = certain({ kind: "timestamp" });
 

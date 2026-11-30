@@ -149,7 +149,9 @@ export {
   type ContractManifest,
   contractsFromManifests,
   type FlowScope,
+  type FlowUpstream,
   flowOutputType,
+  flowUpstream,
   OPEN_OBJECT,
   RESERVED_STEP_NAMES,
   type ScopeField,
@@ -163,6 +165,12 @@ export {
   startsReaching,
   unionOfStarts,
 } from "./flow-scope.js";
+export {
+  checkFlowBodyTypes,
+  checkFlowTypes,
+  type FlowTypeProblem,
+  flowTypeProblemText,
+} from "./flow-types.js";
 export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,

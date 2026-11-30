@@ -7,6 +7,8 @@ import {
   bundleExpressions,
   checkBundleAssets,
   checkBundleManifests,
+  checkFlowTypes,
+  flowTypeProblemText,
   validateJson,
 } from "@volvel/manifest";
 import { lockAppFiles, missingAssets, touchAssets } from "../apps/assets.js";
@@ -62,6 +64,12 @@ export async function storeBundle(
   input: unknown,
   /** `compose` and `preview` are bundles the control plane made itself. */
   origin: "upload" | "compose" | "preview" = "upload",
+  /**
+   * The flows whose definite type errors refuse the bundle. A deploy or an upload enforces every
+   * flow. A preview enforces none unless it names them: a test of one flow is not stopped by a
+   * latent error in another.
+   */
+  enforceFlows?: ReadonlySet<string>,
 ) {
   const issues = validateJson(Bundle, input, "/body", true);
   if (issues.length > 0) throw badRequest("That is not a bundle.", issues);
@@ -94,6 +102,17 @@ export async function storeBundle(
       if (!(error instanceof ExpressionError)) throw error;
       problems.push(`${where} is not a valid expression: ${error.message}`);
     });
+  }
+  // Then the definite type errors, from the function `volvel build` calls too. The whole bundle
+  // is read for contracts: changing a script's output can break a flow that was not touched.
+  const enforced = enforceFlows ?? (origin === "preview" ? new Set<string>() : undefined);
+  if (!enforced || enforced.size > 0) {
+    // An expression that did not parse is already said above.
+    const said = new Set(problems.map((one) => one.split(" is not a valid expression")[0]));
+    for (const problem of checkFlowTypes(bundle.manifests, enforced ? { only: enforced } : {})) {
+      if (!said.has(`${problem.flow} (flow): ${problem.path}`))
+        problems.push(flowTypeProblemText(problem));
+    }
   }
   if (problems.length > 0) {
     throw badRequest(
