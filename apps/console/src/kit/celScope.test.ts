@@ -296,5 +296,12 @@ describe("chips", () => {
     expect(chipsOf("quote.amount > 100")).toEqual([{ kind: "code", source: "quote.amount > 100" }]);
     expect(chipsOf("quote.")).toEqual([{ kind: "code", source: "quote." }]);
     expect(chipsOf("   ")).toEqual([]);
+    // An object written out reads as each of its names with the chips of its value.
+    expect(chipsOf("{'line': trigger.line, 'note': 'hi'}")).toEqual([
+      { kind: "key", name: "line", source: "line:" },
+      { kind: "path", root: "trigger", parts: ["line"], source: "trigger.line" },
+      { kind: "key", name: "note", source: "note:" },
+      { kind: "text", text: "hi", source: "'hi'" },
+    ]);
   });
 });

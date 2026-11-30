@@ -36,6 +36,10 @@ export interface CelItem {
 export interface CelSource {
   scope: FlowScope;
   samples?: SampleData | undefined;
+  /** A name the field is for (an input's): a field of that name is offered first. */
+  prefer?: string | undefined;
+  /** The kind of value the field takes: a field of the preferred name of another known kind is not preferred. */
+  preferKind?: ScopeKind | undefined;
 }
 
 const CHAIN =
@@ -53,6 +57,16 @@ const BUCKET: Record<CelItemKind, string> = {
   keyword: "8",
   function: "9",
 };
+
+/** Whether a field is the one the editor's field is named for, and a value it can take. */
+const preferred = (one: Completion, source: CelSource) =>
+  one.kind === "field" &&
+  source.prefer === one.label &&
+  (!source.preferKind ||
+    source.preferKind === "any" ||
+    !one.type ||
+    one.type.kind === "any" ||
+    one.type.kind === source.preferKind);
 
 /** What can be written at `offset`, each with its type and, where one is known, a sample. */
 export function celItems(text: string, offset: number, source: CelSource): CelItem[] {
@@ -75,7 +89,7 @@ export function celItems(text: string, offset: number, source: CelSource): CelIt
       ...(sample !== undefined ? { sample: sampleText(sample, 28) } : {}),
       insertText: one.insert,
       range: one.replace,
-      sortText: `${BUCKET[one.kind]}${one.label}`,
+      sortText: `${preferred(one, source) ? "!" : BUCKET[one.kind]}${one.label}`,
     };
   });
 }
