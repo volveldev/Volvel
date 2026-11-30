@@ -827,6 +827,79 @@ describe("the inspector of a flow's steps", () => {
     ).toBeTruthy();
   });
 
+  test("Script with no script: the gap is red in the sentence, the Script box is marked, and the problem is said once, as a For each's", async () => {
+    await openAt(
+      {
+        nodes: { start: manual, one: { type: "script", script: "" } },
+        edges: [{ from: "start", to: "one" }],
+      },
+      "one",
+      "one has no script chosen.",
+    );
+    const drawer = document.querySelector("[data-step-drawer=script]") as HTMLElement;
+    const gap = drawer.querySelector("[data-sentence] [data-gap]") as HTMLElement;
+    expect(gap.textContent).toBe("no script yet");
+    expect(gap.className).toContain("text-danger");
+    expect(drawer.querySelector("[data-sentence]")?.textContent).toMatch(/^Runs no script yet\./);
+    expect(
+      within(drawer).getByPlaceholderText("Choose a script").getAttribute("aria-invalid"),
+    ).toBe("true");
+    // The box is marked without words: the problem is said once, boxed under RUNS.
+    expect(within(drawer).getAllByText("one has no script chosen.")).toHaveLength(1);
+    for (const problem of drawer.querySelectorAll("[data-problem]"))
+      expect(problem.querySelector("button")).toBeNull();
+  });
+
+  for (const [kind, step, node] of [
+    ["Script", "one", { type: "script", script: "" }],
+    ["For each", "each", { type: "foreach", items: "trigger.lines" }],
+  ] as const)
+    test(`${kind}: while the scripts are read RUNS says so, and when they could not be it says that with Try again`, async () => {
+      let failing = true;
+      let answer: (() => void) | undefined;
+      const passOn = fetch;
+      vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+        if ((init.method ?? "GET") === "GET" && address.split("?")[0] === `${api}/scripts`) {
+          asked.push(`GET ${address}`);
+          // The answer waits until the test lets it go, so the reading is seen.
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+          return failing
+            ? new Response(JSON.stringify({ status: 500, detail: "The store is down." }), {
+                status: 500,
+              })
+            : new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        return passOn(address, init);
+      });
+      deployed = { nodes: { start: manual, [step]: node }, edges: [{ from: "start", to: step }] };
+      history.replaceState(null, "", `/?step=${step}`);
+      show(<FlowEditor root={root} link={link} path="orders/sync" />);
+      const runs = async () => {
+        const drawer = await waitFor(() => {
+          const found = document.querySelector(`[data-step-drawer=${node.type}]`);
+          if (!found) throw new Error("no drawer yet");
+          return found as HTMLElement;
+        });
+        return drawer;
+      };
+      expect(await within(await runs()).findByText("Reading the scripts…")).toBeTruthy();
+      answer?.();
+      const failed = await within(await runs()).findByText(/^The scripts could not be read\./);
+      // Said once, in RUNS, with the way to try again.
+      expect(within(await runs()).getAllByText(/The scripts could not be read/)).toHaveLength(1);
+      const reads = () => asked.filter((one) => one.startsWith(`GET ${api}/scripts`)).length;
+      const before = reads();
+      failing = false;
+      fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(reads()).toBe(before + 1));
+      answer?.();
+      await waitFor(() =>
+        expect(within(document.body).queryByText(/The scripts could not be read/)).toBeNull(),
+      );
+    });
+
   test("For each: A flow keeps Items and clears the script, and one Undo brings the script back", async () => {
     contractFlows = [
       {

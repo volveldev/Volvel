@@ -8,7 +8,6 @@ import {
 import {
   Appear,
   Button,
-  ComboboxField,
   ContextMenu,
   type MenuItem,
   MoveButtons,
@@ -157,6 +156,7 @@ import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
+import { ScriptChoice, scriptsStateOf } from "./flow/ScriptChoice.tsx";
 import { StepDrawer } from "./flow/StepDrawer.tsx";
 import { GivesRows, givesNames } from "./flow/StepGives.tsx";
 import { StepOptionsRow, scriptLimitsOf } from "./flow/StepOptions.tsx";
@@ -2814,55 +2814,47 @@ export function FlowEditor({
                       onStep={choose}
                     />
                   ) : node.type === "script" ? (
-                    <>
-                      <ComboboxField
-                        field="script"
-                        label="Script"
-                        options={stepScripts}
-                        value={(node.script as string | undefined) || undefined}
-                        onChange={(script) => {
-                          // The inputs the new script does not take are dropped, and the panel says which.
-                          const left = changedScript(node, script ?? "", specs);
-                          const gone = Object.keys(
-                            (node.inputs as Record<string, string> | undefined) ?? {},
-                          ).filter(
-                            (name) =>
-                              !(left.inputs && name in (left.inputs as Record<string, string>)),
-                          );
-                          setDropped(
-                            gone.length > 0 ? { step: chosen.id, names: gone } : undefined,
-                          );
-                          update(chosen.id, left);
-                        }}
-                      />
-                      <RunsNote
-                        root={root}
-                        link={link}
-                        script={(node.script as string | undefined) ?? ""}
-                        core={
-                          String(node.script).startsWith("core/")
-                            ? specs.get(String(node.script))
-                            : undefined
-                        }
-                        back={
-                          state === "new" || !pathNow.current
-                            ? undefined
-                            : { flow: pathNow.current, step: chosen.id }
-                        }
-                      />
-                    </>
+                    <ScriptChoice
+                      scripts={stepScripts}
+                      value={node.script as string | undefined}
+                      state={scriptsStateOf(scripts)}
+                      onRetry={() => void scripts.reload()}
+                      onChange={(script) => {
+                        // The inputs the new script does not take are dropped, and the panel says which.
+                        const left = changedScript(node, script ?? "", specs);
+                        const gone = Object.keys(
+                          (node.inputs as Record<string, string> | undefined) ?? {},
+                        ).filter(
+                          (name) =>
+                            !(left.inputs && name in (left.inputs as Record<string, string>)),
+                        );
+                        setDropped(gone.length > 0 ? { step: chosen.id, names: gone } : undefined);
+                        update(chosen.id, left);
+                      }}
+                      note={
+                        <RunsNote
+                          root={root}
+                          link={link}
+                          script={(node.script as string | undefined) ?? ""}
+                          core={
+                            String(node.script).startsWith("core/")
+                              ? specs.get(String(node.script))
+                              : undefined
+                          }
+                          back={
+                            state === "new" || !pathNow.current
+                              ? undefined
+                              : { flow: pathNow.current, step: chosen.id }
+                          }
+                        />
+                      }
+                    />
                   ) : node.type === "foreach" ? (
                     <ForeachRuns
                       key={chosen.id}
                       node={node}
                       scripts={stepScripts}
-                      scriptsState={
-                        scripts.data
-                          ? undefined
-                          : scripts.error
-                            ? { failed: scripts.error.message }
-                            : { loading: true }
-                      }
+                      scriptsState={scriptsStateOf(scripts)}
                       onRetryScripts={() => void scripts.reload()}
                       flows={flowOptions}
                       child={child}

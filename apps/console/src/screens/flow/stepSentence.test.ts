@@ -23,6 +23,10 @@ test("a script step says what it runs, with what, what it gives and where it goe
     "Runs inventory/quote with trigger.sku and trigger.quantity. Gives amount, needs_approval and supplier. Then goes to route.",
   );
   expect(say({ type: "script", script: "" })).toBe("Runs no script yet. Then the flow ends.");
+  // What is not set yet is a gap, drawn in red, as a For each's is.
+  expect(stepSentence("quote", { type: "script", script: "" }, { next: [] })).toContainEqual({
+    gap: "no script yet",
+  });
   expect(say({ type: "script", script: "a/b", input: "{'x': trigger.x}" }, ["c", "d"])).toBe(
     "Runs a/b with {'x': trigger.x}. Then goes to c and d.",
   );
