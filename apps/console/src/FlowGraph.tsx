@@ -1,19 +1,16 @@
-import dagre from "@dagrejs/dagre";
 import { Panel } from "@volvel/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  autoLayout,
+  describe,
+  type GraphEdge,
+  type GraphNode,
+  KIND,
+  type Positions,
+} from "./flowCanvas.ts";
 import { type RunState, STATE_STROKE, stateLabel } from "./kit/status.tsx";
 
-export interface GraphNode {
-  type: string;
-  [field: string]: unknown;
-}
-export interface GraphEdge {
-  from: string;
-  to: string;
-  output?: string;
-  error?: boolean;
-}
-export type Positions = Record<string, { x: number; y: number }>;
+export { autoLayout, describe, type GraphEdge, type GraphNode, type Positions };
 
 /** How far an arrow key moves a step, by key. */
 const NUDGE: Record<string, [number, number]> = {
@@ -75,71 +72,6 @@ function useTypeScale(): number {
   return scale;
 }
 
-/** What each kind of node is called on the canvas. */
-const KIND: Record<string, string> = {
-  trigger: "Trigger",
-  script: "Script",
-  set: "Set values",
-  branch: "Branch",
-  foreach: "For each",
-  join: "Join",
-  delay: "Delay",
-  approval: "Approval",
-  subflow: "Sub-flow",
-  respond: "Answer",
-  fail: "Fail",
-};
-
-export function describe(node: GraphNode): string {
-  if (node.type === "trigger") {
-    const trigger = node.trigger as { type: string; cron?: string; event?: string; title?: string };
-    if (trigger.type === "form") return `Form: ${trigger.title ?? ""}`;
-    return (
-      trigger.cron ?? trigger.event ?? `${trigger.type[0]?.toUpperCase()}${trigger.type.slice(1)}`
-    );
-  }
-  if (typeof node.script === "string") return node.script;
-  if (typeof node.flow === "string") return node.flow;
-  if (Array.isArray(node.allow)) return `One of ${node.allow.length}, chosen by the data`;
-  if (node.type === "delay")
-    return typeof node.until === "string" ? `until ${node.until}` : `${node.seconds} s`;
-  if (node.type === "approval") return String(node.title);
-  if (node.type === "respond") return `Answers ${node.status ?? 200}`;
-  return "";
-}
-
-/** A status changes a node's outline, never its fill, so the label stays readable. */
-/** Lays the graph out left to right. Used for every node that has no saved position. */
-export function autoLayout(nodes: Record<string, GraphNode>, edges: GraphEdge[]): Positions {
-  const graph = new dagre.graphlib.Graph();
-  // The words on the connections (a case's name, "on error") sit between two steps and need room.
-  const longest = Math.max(
-    0,
-    ...edges.map((edge) => (edge.error ? "on error" : (edge.output ?? "")).length),
-  );
-  const ranksep = Math.max(64, longest * 8 + 40);
-  graph.setGraph({ rankdir: "LR", nodesep: 28, ranksep, marginx: 16, marginy: 16 });
-  graph.setDefaultEdgeLabel(() => ({}));
-  for (const id of Object.keys(nodes).sort())
-    graph.setNode(id, { width: widthOf(id, nodes[id] as GraphNode), height: HEIGHT });
-  for (const edge of edges) {
-    if (nodes[edge.from] && nodes[edge.to]) graph.setEdge(edge.from, edge.to);
-  }
-  dagre.layout(graph);
-  return Object.fromEntries(
-    Object.keys(nodes).map((id) => {
-      const placed = graph.node(id);
-      return [
-        id,
-        {
-          x: Math.round(placed.x - widthOf(id, nodes[id] as GraphNode) / 2),
-          y: Math.round(placed.y - HEIGHT / 2),
-        },
-      ];
-    }),
-  );
-}
-
 export interface FlowGraphProps {
   nodes: Record<string, GraphNode>;
   edges: GraphEdge[];
@@ -163,7 +95,14 @@ export function FlowGraph({
   onSelect,
   onMove,
 }: FlowGraphProps) {
-  const automatic = useMemo(() => autoLayout(nodes, edges), [nodes, edges]);
+  const automatic = useMemo(
+    () =>
+      autoLayout(nodes, edges, "horizontal", (id, node) => ({
+        width: widthOf(id, node),
+        height: HEIGHT,
+      })),
+    [nodes, edges],
+  );
   const [moved, setMoved] = useState<Positions>({});
   const positions: Positions = { ...automatic, ...layout, ...moved };
   const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null);

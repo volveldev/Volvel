@@ -38,6 +38,24 @@ body,
   border-radius: 9999px;
 }
 
+/* A step's card shows where the keyboard is, in both themes. */
+.react-flow__node:focus-visible {
+  outline: none;
+}
+.react-flow__node:focus-visible > div {
+  outline: 2px solid var(--vx-focus);
+  outline-offset: 2px;
+}
+/* "Tidy up" moves the steps by gliding, and not at all when the reader asks for less motion. */
+.vx-gliding .react-flow__node {
+  transition: transform 200ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vx-gliding .react-flow__node {
+    transition: none;
+  }
+}
+
 /* The documentation editor: what its preview follows, and what is said beside a folded top of a page. */
 .vx-following {
   outline: 1px dashed var(--vx-action);
