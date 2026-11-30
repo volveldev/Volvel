@@ -210,6 +210,7 @@ export {
   type FormTrigger,
   readFormAnswer,
 } from "./form.js";
+export { BEAUTIFY_WIDTH, type Beautified, beautifyExpression, beautifyJson } from "./format.js";
 export * from "./groups.js";
 export {
   appKind,

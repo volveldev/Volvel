@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
+import { BeautifyJson } from "../kit/Beautify.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -366,18 +367,24 @@ export function ResourceEditor({
 
   autosave.current = save;
 
-  const jsonField = (name: string, label: string, hint: string, rows = 6) => (
-    <TextAreaField
-      name={name}
-      label={label}
-      rows={rows}
-      value={json[name] ?? ""}
-      required={false}
-      disabled={readOnly}
-      hint={hint}
-      onChange={(value) => edit({ json: { ...(draft.value()?.json ?? json), [name]: value } })}
-    />
-  );
+  const jsonField = (name: string, label: string, hint: string, rows = 6) => {
+    const onChange = (value: string) =>
+      edit({ json: { ...(draft.value()?.json ?? json), [name]: value } });
+    return (
+      <BeautifyJson value={json[name] ?? ""} onChange={onChange} disabled={readOnly}>
+        <TextAreaField
+          name={name}
+          label={label}
+          rows={rows}
+          value={json[name] ?? ""}
+          required={false}
+          disabled={readOnly}
+          hint={hint}
+          onChange={onChange}
+        />
+      </BeautifyJson>
+    );
+  };
   const description = (
     <TextField
       name="description"

@@ -1,4 +1,4 @@
-import type { CheckOptions } from "@volvel/manifest";
+import { beautifyExpression, type CheckOptions } from "@volvel/manifest";
 import {
   type MutableRefObject,
   useCallback,
@@ -22,6 +22,8 @@ export interface CelEditorHandle {
   /** Writes `text` at the cursor, or over what is selected. */
   insert: (text: string) => void;
   focus: () => void;
+  /** Lays out its maps and lists ("Beautify"), as one change that one undo takes back. */
+  beautify: () => void;
 }
 
 /**
@@ -74,6 +76,7 @@ export function CelEditor({
   latest.current = { value, onChange, source, check, onCommit, onCancel, onBlur, label };
   const insertAt = useRef<(text: string) => void>(() => {});
   const focusIt = useRef<() => void>(() => {});
+  const beautifyIt = useRef<() => void>(() => {});
   const remark = useRef<() => void>(() => {});
   const echoes = useRef<string[]>([]);
   const syncValue = useRef<(value: string) => void>(() => {});
@@ -83,6 +86,7 @@ export function CelEditor({
   useImperativeHandle(handle ?? { current: null }, () => ({
     insert: (text) => insertAt.current(text),
     focus: () => focusIt.current(),
+    beautify: () => beautifyIt.current(),
   }));
 
   // A layout effect: the editor is made and takes the focus in the same commit that draws its place,
@@ -188,6 +192,20 @@ export function CelEditor({
       created.focus();
     };
     focusIt.current = () => created.focus();
+    beautifyIt.current = () => {
+      const text = model.getValue();
+      const result = beautifyExpression(text);
+      if (result.ok && result.text !== text) {
+        created.pushUndoStop();
+        created.executeEdits("beautify", [{ range: model.getFullModelRange(), text: result.text }]);
+        created.pushUndoStop();
+      }
+      created.focus();
+    };
+    // Shift+Alt+F everywhere, as the console's shortcut list says: Monaco's own format key is another on Linux.
+    created.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () =>
+      beautifyIt.current(),
+    );
     let leaving: ReturnType<typeof setTimeout> | undefined;
     const blurred = created.onDidBlurEditorWidget(() => {
       clearTimeout(leaving);
@@ -216,6 +234,7 @@ export function CelEditor({
       unscope();
       insertAt.current = () => {};
       focusIt.current = () => {};
+      beautifyIt.current = () => {};
       remark.current = () => {};
       syncValue.current = () => {};
       created.dispose();
@@ -260,6 +279,11 @@ export function CelEditor({
   if (!ready) {
     insertAt.current = insertPlain;
     focusIt.current = () => plain.current?.focus();
+    beautifyIt.current = () => {
+      const result = beautifyExpression(latest.current.value);
+      if (result.ok) latest.current.onChange(result.text);
+      plain.current?.focus();
+    };
   }
 
   if (!ready) {

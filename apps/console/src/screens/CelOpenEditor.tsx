@@ -1,8 +1,14 @@
-import type { CheckOptions, ScopeKind, ScopeType } from "@volvel/manifest";
+import {
+  beautifyExpression,
+  type CheckOptions,
+  type ScopeKind,
+  type ScopeType,
+} from "@volvel/manifest";
 import { Dialog } from "@volvel/ui";
 import { ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { CelSource } from "../editor/celCompletion.ts";
+import { BeautifyButton, beautifyRefusal } from "../kit/Beautify.tsx";
 import { describeType, sampleText, valueAtPath } from "../kit/celScope.ts";
 import { CelEditor, type CelEditorHandle } from "./CelEditor.tsx";
 import { type Answer, Preview } from "./CelPreview.tsx";
@@ -174,6 +180,10 @@ export function CelOpenEditor({
   const wanted = words.trim().toLowerCase();
   const shown = wanted ? search(entries, wanted) : entries;
   const from = source.samples?.from;
+  const refusal = useMemo(
+    () => beautifyRefusal(value, beautifyExpression(value), "expression"),
+    [value],
+  );
   return (
     <Dialog
       open={open}
@@ -185,6 +195,9 @@ export function CelOpenEditor({
     >
       <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+          <div className="flex shrink-0 items-center justify-end gap-2">
+            <BeautifyButton refusal={refusal} onBeautify={() => handle.current?.beautify()} />
+          </div>
           <div className="min-h-48 flex-1">
             <CelEditor
               big

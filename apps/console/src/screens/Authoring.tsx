@@ -16,6 +16,7 @@ import { failureText, takenText } from "../ask.tsx";
 import { CodeEditor, type Marker } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { InputForm, withoutMasked } from "../InputDialog.tsx";
+import { BeautifyJson } from "../kit/Beautify.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
@@ -759,20 +760,22 @@ export function ScriptEditor({
           />
         </div>
       ) : about.schema ? (
-        <TextAreaField
-          name="schema"
-          label={about.schema.label}
-          value={schemaText}
-          rows={kind === "connector" ? 14 : 7}
-          disabled={readOnly}
-          hint={
-            kind === "script"
-              ? `${about.schema.hint} Export an input schema made with z from the code, and it is read from there instead.`
-              : about.schema.hint
-          }
-          error={fieldError(`/body/${about.schema.field}`)}
-          onChange={changeSchema}
-        />
+        <BeautifyJson value={schemaText} onChange={changeSchema} disabled={readOnly}>
+          <TextAreaField
+            name="schema"
+            label={about.schema.label}
+            value={schemaText}
+            rows={kind === "connector" ? 14 : 7}
+            disabled={readOnly}
+            hint={
+              kind === "script"
+                ? `${about.schema.hint} Export an input schema made with z from the code, and it is read from there instead.`
+                : about.schema.hint
+            }
+            error={fieldError(`/body/${about.schema.field}`)}
+            onChange={changeSchema}
+          />
+        </BeautifyJson>
       ) : null}
       {kind === "script" && schemaReading.waiting ? (
         <p className="m-0 text-body-sm text-ink-muted" role="status">
