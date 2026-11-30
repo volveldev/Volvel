@@ -28,16 +28,11 @@ import {
   type Connection,
   Controls,
   type Edge,
-  Handle,
   MiniMap,
-  type Node,
-  type NodeProps,
-  Position,
   ReactFlow,
   type ReactFlowInstance,
   useEdgesState,
   useNodesState,
-  useUpdateNodeInternals,
   type Viewport,
 } from "@xyflow/react";
 import { ago } from "../kit/format.ts";
@@ -47,18 +42,20 @@ import { takeOverNotice } from "../kit/ownership.ts";
 import { listenChoices } from "../kit/platformEvents.ts";
 import "@xyflow/react/dist/style.css";
 import { Play, Plus, Redo2, TriangleAlert, Undo2 } from "lucide-react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
-import { autoLayout, describe, type GraphEdge, type GraphNode } from "../FlowGraph.tsx";
+import {
+  autoLayout,
+  directionOf,
+  type FlowDirection,
+  firstOf,
+  type GraphEdge,
+  type GraphNode,
+  NEW_FLOW_DIRECTION,
+  OTHERWISE,
+  portsOf,
+} from "../flowCanvas.ts";
 import {
   type Clip,
   type ClipStep,
@@ -79,10 +76,23 @@ import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { inWords } from "../kit/refusalWords.ts";
 import { retryAfter } from "../kit/retry.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { type RunState, STATE_STROKE, StatePill, Tag } from "../kit/status.tsx";
+import { StatePill } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
+import { useLook } from "../theme.ts";
 import { outlineIcon } from "./builder/widgetIcons.ts";
 import { ExpressionField, ExpressionPreview } from "./ExpressionField.tsx";
+import {
+  CanvasDirection,
+  type CanvasNode,
+  cardName,
+  EdgeActions,
+  edgeTypes,
+  NodeLooks,
+  NodeProblems,
+  NodeRuns,
+  nodeTypes,
+  subtitleOf,
+} from "./FlowCanvasParts.tsx";
 import {
   ApproversFields,
   DurationField,
@@ -115,11 +125,11 @@ import { FLOW_STARTERS } from "./starters.ts";
 type FlowNode = GraphNode & Record<string, unknown>;
 interface FlowBody {
   description?: string;
+  direction?: FlowDirection;
   nodes: Record<string, FlowNode>;
   edges: GraphEdge[];
   layout?: Record<string, { x: number; y: number }>;
 }
-type CanvasNode = Node<{ id: string; node: FlowNode }>;
 
 /** A step's icon in the palette, from the kit's set; a name the set lacks is a puzzle piece. */
 function PaletteIcon({ name }: { name: string }) {
@@ -127,7 +137,6 @@ function PaletteIcon({ name }: { name: string }) {
   return <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" />;
 }
 
-const OTHERWISE = "otherwise";
 const NODE_ID = /^[a-z][a-z0-9_]*$/;
 const PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
 
@@ -287,94 +296,9 @@ export function changedScript(
   return { script, inputs: kept, with: grants };
 }
 
-/** The handles a node offers for edges leaving it: one per case of a branch or outcome of an approval, and the error path. */
-function outputs(node: FlowNode): { id: string; label: string }[] {
-  if (node.type === "branch") {
-    const cases = (node.cases as { name: string }[] | undefined) ?? [];
-    // A condition that cannot be worked out fails the step, so a branch has an error path too.
-    return [
-      ...cases.map((one) => ({ id: `case:${one.name}`, label: one.name })),
-      { id: `case:${OTHERWISE}`, label: OTHERWISE },
-      { id: "error", label: "on error" },
-    ];
-  }
-  if (node.type === "approval") {
-    // An approval leaves by what was decided, each an edge like a branch's case. The error path
-    // is for a real failure, such as a detail that cannot be worked out.
-    return [
-      ...APPROVAL_OUTCOMES.map((outcome) => ({ id: `case:${outcome}`, label: outcome })),
-      { id: "error", label: "on error" },
-    ];
-  }
-  if (node.type === "fail") return [];
-  if (node.type === "trigger" || node.type === "join" || node.type === "delay") {
-    return [{ id: "next", label: "" }];
-  }
-  return [
-    { id: "next", label: "" },
-    { id: "error", label: "on error" },
-  ];
-}
+/** The ports of a step for connections leaving it, from the canvas's port model. */
+const outputs = (node: FlowNode) => portsOf(node);
 
-/** The names of the scripts that are nodes, by path, for the cards on the canvas. */
-const NodeNames = createContext<ReadonlyMap<string, string>>(new Map());
-/** What each node did in the test being shown, by node. */
-export const NodeRuns = createContext<ReadonlyMap<string, { state: RunState; took?: string }>>(
-  new Map(),
-);
-
-function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
-  const { id, node } = data;
-  const out = outputs(node);
-  const sides = out.filter((one) => one.id !== "error");
-  const named = useContext(NodeNames).get(String(node.script ?? ""));
-  const ran = useContext(NodeRuns).get(id);
-  // React Flow measures a node's handles once. A case renamed makes new handle ids, and an edge
-  // to a handle it has not measured is not drawn until a reload.
-  const updateInternals = useUpdateNodeInternals();
-  const handleIds = out.map((handle) => handle.id).join("\u0000");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the ids are the trigger
-  useEffect(() => {
-    updateInternals(id);
-  }, [id, handleIds, updateInternals]);
-  return (
-    <div
-      className={`w-52 rounded-control border bg-surface px-3 py-2 [.dragging_&]:shadow-drag ${
-        selected ? "border-action ring-2 ring-action/30" : "border-line"
-      } ${ran ? "border-2" : ""} ${node.type === "trigger" ? "rounded-full px-5" : ""}`}
-      style={ran && !selected ? { borderColor: STATE_STROKE[ran.state] } : undefined}
-    >
-      {node.type === "trigger" ? null : <Handle type="target" position={Position.Left} />}
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate font-mono text-code font-semibold">{id}</span>
-        <Tag>{node.type}</Tag>
-      </div>
-      <div className="truncate text-meta text-ink-muted">{named ?? describe(node)}</div>
-      {ran ? (
-        <div className="mt-1 text-meta">
-          <StatePill state={ran.state} detail={ran.took} />
-        </div>
-      ) : null}
-      {out.map((handle) => (
-        <Handle
-          key={handle.id}
-          id={handle.id}
-          type="source"
-          position={handle.id === "error" ? Position.Bottom : Position.Right}
-          style={
-            handle.id === "error"
-              ? { background: "var(--vx-danger)" }
-              : sides.length > 1
-                ? { top: `${((sides.indexOf(handle) + 1) / (sides.length + 1)) * 100}%` }
-                : {}
-          }
-          title={handle.label || "next"}
-        />
-      ))}
-    </div>
-  );
-}
-const nodeTypes = { flow: FlowNodeCard };
 /** The whole flow in view, but never smaller than text can be read at: a long flow is panned, not shrunk. */
 // Padding is a share of the canvas (xyflow 13 reads a bare number as pixels): 10% is what 0.25 was.
 export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
@@ -393,17 +317,15 @@ export function fitsWhole(
     FIT.minZoom
   );
 }
-/** The step a flow reads from: the one with nothing leading to it that is furthest left, then highest. */
-export function firstStepOf(
+/**
+ * The step a flow reads from: the one with nothing leading to it that is furthest left, then
+ * highest, or, drawn top to bottom, highest, then furthest left.
+ */
+export const firstStepOf = (
   steps: { id: string; position: { x: number; y: number } }[],
   edges: { target: string }[],
-): string | undefined {
-  const entered = new Set(edges.map((edge) => edge.target));
-  const starts = steps.filter((step) => !entered.has(step.id));
-  return [...(starts.length > 0 ? starts : steps)].sort(
-    (a, b) => a.position.x - b.position.x || a.position.y - b.position.y,
-  )[0]?.id;
-}
+  direction?: FlowDirection,
+): string | undefined => firstOf(steps, edges, direction);
 /** "1 step", "3 steps". */
 const plural = (count: number) => `${count} step${count === 1 ? "" : "s"}`;
 
@@ -436,6 +358,22 @@ const CANVAS_COLORS = {
   "--xy-controls-button-color": "var(--vx-ink)",
   "--xy-controls-button-border-color": "var(--vx-line)",
   "--xy-attribution-background-color": "transparent",
+  // Every other default of the library is a light-dark() pair that follows the system. These
+  // are all the console's, so the canvas is dark when the console is, whatever the system is.
+  "--xy-node-background-color": "var(--vx-raised)",
+  "--xy-node-color": "var(--vx-ink)",
+  "--xy-node-border": "1px solid var(--vx-line)",
+  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
+  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
+  "--xy-node-group-background-color": "transparent",
+  "--xy-selection-background-color": "color-mix(in srgb, var(--vx-action) 8%, transparent)",
+  "--xy-selection-border": "1px dotted var(--vx-action)",
+  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
+  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
+  "--xy-controls-button-color-hover": "var(--vx-ink)",
+  "--xy-minimap-mask-stroke-color": "var(--vx-line-strong)",
+  "--xy-minimap-node-stroke-color": "var(--vx-line-strong)",
+  "--xy-resize-background-color": "var(--vx-action)",
 } as React.CSSProperties;
 
 /** An edge of the manifest as the canvas draws it, and back. */
@@ -457,40 +395,89 @@ const toFlowEdge = (edge: Edge): GraphEdge => ({
   ...(edge.sourceHandle?.startsWith("case:") ? { output: edge.sourceHandle.slice(5) } : {}),
 });
 
+/** How far apart two steps one after the other are placed, and how near is too near, by direction. */
+const SPACING = {
+  vertical: { along: 150, nearAlong: 100, nearAcross: 240, step: 272 },
+  horizontal: { along: 280, nearAlong: 200, nearAcross: 90, step: 120 },
+} as const;
+
+type Placed = { id: string; position: { x: number; y: number } };
+const alongOf = (point: { x: number; y: number }, direction: FlowDirection) =>
+  direction === "vertical" ? point.y : point.x;
+const acrossOf = (point: { x: number; y: number }, direction: FlowDirection) =>
+  direction === "vertical" ? point.x : point.y;
+const pointAt = (along: number, across: number, direction: FlowDirection) =>
+  direction === "vertical" ? { x: across, y: along } : { x: along, y: across };
+
+/** Moves `position` across the flow until no step in `others` is too near it. */
+function clearOf(
+  position: { x: number; y: number },
+  others: Placed[],
+  direction: FlowDirection,
+): { x: number; y: number } {
+  const space = SPACING[direction];
+  let across = acrossOf(position, direction);
+  const along = alongOf(position, direction);
+  while (
+    others.some(
+      (node) =>
+        Math.abs(alongOf(node.position, direction) - along) < space.nearAlong &&
+        Math.abs(acrossOf(node.position, direction) - across) < space.nearAcross,
+    )
+  ) {
+    across += space.step;
+  }
+  return pointAt(along, across, direction);
+}
+
+/** Where a connection goes on from a step just made: its first way on, if it has one. */
+const onwardOf = (made?: FlowNode): string | undefined =>
+  made ? outputs(made).find((output) => output.id !== "error")?.id : "next";
+
 /**
  * Where a new step goes, and the edges once it is in: after the step `after`,
- * to its right and clear of any other, joined to it and taking over where it
- * went next. With nothing to follow, to the right of everything, unjoined.
+ * below it when the flow is drawn top to bottom and to its right otherwise, clear
+ * of any other, joined to it and taking over where it went next. With nothing to
+ * follow, past everything, unjoined.
  */
 export function insertAfter(
-  nodes: { id: string; position: { x: number; y: number } }[],
+  nodes: Placed[],
   edges: Edge[],
   after: string | undefined,
   id: string,
   /** The new step, which says where a connection onward leaves it. */
   made?: FlowNode,
+  direction: FlowDirection = "horizontal",
 ): { position: { x: number; y: number }; edges: Edge[] } {
+  const space = SPACING[direction];
   const from = nodes.find((node) => node.id === after);
-  const last = nodes.reduce<(typeof nodes)[number] | undefined>(
-    (furthest, node) => (!furthest || node.position.x > furthest.position.x ? node : furthest),
+  const last = nodes.reduce<Placed | undefined>(
+    (furthest, node) =>
+      !furthest || alongOf(node.position, direction) > alongOf(furthest.position, direction)
+        ? node
+        : furthest,
     undefined,
   );
-  const position = from
-    ? { x: from.position.x + 280, y: from.position.y }
-    : { x: (last?.position.x ?? -280) + 280, y: last?.position.y ?? 0 };
-  while (
-    nodes.some(
-      (node) =>
-        Math.abs(node.position.x - position.x) < 200 && Math.abs(node.position.y - position.y) < 90,
-    )
-  ) {
-    position.y += 120;
-  }
+  const position = clearOf(
+    from
+      ? pointAt(
+          alongOf(from.position, direction) + space.along,
+          acrossOf(from.position, direction),
+          direction,
+        )
+      : pointAt(
+          (last ? alongOf(last.position, direction) : -space.along) + space.along,
+          last ? acrossOf(last.position, direction) : 0,
+          direction,
+        ),
+    nodes,
+    direction,
+  );
   if (!from) return { position, edges };
   const onward = (edge: Edge) =>
     edge.source === from.id && (edge.sourceHandle ?? "next") === "next";
   // Where the new step goes on: its "next", the first case of a branch, or nowhere (a fail step).
-  const leaves = made ? outputs(made).find((output) => output.id !== "error")?.id : "next";
+  const leaves = onwardOf(made);
   const handed = (edge: Edge): Edge[] => {
     if (!onward(edge)) return [edge];
     if (!leaves) return [];
@@ -502,6 +489,80 @@ export function insertAfter(
     edges: [
       ...edges.flatMap(handed),
       { id: `${from.id}->${id}`, source: from.id, target: id, sourceHandle: "next" },
+    ],
+  };
+}
+
+/**
+ * A new step put on a connection: the connection now ends at it, and a new one leaves it for
+ * where the old one went, by its first way on. The step goes between the two ends along the
+ * flow; where they are too near for it, everything from the old end on is moved along to make
+ * room, so no step lies on another.
+ */
+export function insertBetween(
+  nodes: Placed[],
+  edges: Edge[],
+  edgeId: string,
+  id: string,
+  made: FlowNode,
+  direction: FlowDirection = "horizontal",
+):
+  | {
+      position: { x: number; y: number };
+      edges: Edge[];
+      moved: Record<string, { x: number; y: number }>;
+    }
+  | undefined {
+  const edge = edges.find((one) => one.id === edgeId);
+  const from = nodes.find((node) => node.id === edge?.source);
+  const to = nodes.find((node) => node.id === edge?.target);
+  if (!edge || !from || !to) return undefined;
+  const space = SPACING[direction];
+  const along = alongOf(from.position, direction) + space.along;
+  // Everything that follows the old end, itself included, moves along by what is missing.
+  const shift = Math.max(0, along + space.along - alongOf(to.position, direction));
+  const after = new Set<string>();
+  if (shift > 0) {
+    const queue = [to.id];
+    while (queue.length > 0) {
+      const next = queue.pop() as string;
+      if (after.has(next) || next === from.id) continue;
+      after.add(next);
+      for (const onward of edges) if (onward.source === next) queue.push(onward.target);
+    }
+  }
+  const moved = Object.fromEntries(
+    nodes
+      .filter((node) => after.has(node.id))
+      .map((node) => [
+        node.id,
+        pointAt(
+          alongOf(node.position, direction) + shift,
+          acrossOf(node.position, direction),
+          direction,
+        ),
+      ]),
+  );
+  const across = Math.round(
+    (acrossOf(from.position, direction) + acrossOf(to.position, direction)) / 2,
+  );
+  const position = clearOf(
+    pointAt(along, across, direction),
+    nodes
+      .filter((node) => node.id !== from.id)
+      .map((node) => ({ id: node.id, position: moved[node.id] ?? node.position })),
+    direction,
+  );
+  const leaves = onwardOf(made);
+  const label = leaves?.startsWith("case:") ? { label: leaves.slice(5) } : {};
+  return {
+    position,
+    moved,
+    edges: [
+      ...edges.map((one) => (one.id === edge.id ? { ...one, target: id } : one)),
+      ...(leaves
+        ? [{ id: `${id}->${to.id}`, source: id, target: to.id, sourceHandle: leaves, ...label }]
+        : []),
     ],
   };
 }
@@ -894,6 +955,13 @@ export function FlowEditor({
   const [description, setDescription] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+  // Which way the flow is drawn: saved with it, and undone with it.
+  const [direction, setDirection] = useState<FlowDirection>(NEW_FLOW_DIRECTION);
+  // The connection a step is being added to, while the list of steps is open for it.
+  const [between, setBetween] = useState<string>();
+  // Steps move by gliding for a moment after "Tidy up", not by a jump.
+  const [gliding, setGliding] = useState(false);
+  const look = useLook();
   // The chosen step is in the address: a reload, or a link, opens the flow on it.
   const [selected, setSelected] = useUrlParam("step");
   // Until the flow is drawn with that step chosen, the canvas's own "nothing chosen" is not news.
@@ -1060,7 +1128,16 @@ export function FlowEditor({
       ...scriptOptions.filter((one) => !listed.has(one.value)),
     ];
   }, [pickable, scriptOptions]);
-  const names = useMemo(() => new Map(pickable.map((one) => [one.path, one.label])), [pickable]);
+  const looks = useMemo(
+    () =>
+      new Map(
+        pickable.map((one) => [
+          one.path,
+          { label: one.label, ...(one.icon ? { icon: one.icon } : {}) },
+        ]),
+      ),
+    [pickable],
+  );
 
   /** A change to the graph: saved a moment later, and no longer what the last test ran. */
   const touch = () => {
@@ -1073,8 +1150,10 @@ export function FlowEditor({
       nodes: nodes.map(({ selected: _s, dragging: _d, measured: _m, ...rest }) => rest),
       edges: edges.map(({ selected: _s, ...rest }) => rest),
       description,
+      direction,
     }),
     (back) => {
+      setDirection(back.direction);
       // The chosen step stays chosen, when it is still there.
       const kept = back.nodes.some((one) => one.id === selected) ? selected : undefined;
       setNodes(back.nodes.map((one) => ({ ...one, selected: one.id === kept })) as CanvasNode[]);
@@ -1092,7 +1171,14 @@ export function FlowEditor({
   const open = useCallback(
     (body: FlowBody) => {
       clearHistory();
-      const positions = { ...autoLayout(body.nodes, body.edges), ...(body.layout ?? {}) };
+      // A flow that does not say which way it is drawn is horizontal, so its saved positions look right.
+      const shown = directionOf(body.direction);
+      const positions = {
+        ...autoLayout(body.nodes, body.edges, shown),
+        ...(body.layout ?? {}),
+      };
+      setDirection(shown);
+      setBetween(undefined);
       addedIds.current = new Set();
       setDescription(body.description ?? "");
       const chosenInAddress = new URLSearchParams(location.search).get("step");
@@ -1117,7 +1203,11 @@ export function FlowEditor({
   useEffect(() => {
     let current = true;
     if (!opened) {
-      open({ nodes: { start: { type: "trigger", trigger: { type: "manual" } } }, edges: [] });
+      open({
+        direction: NEW_FLOW_DIRECTION,
+        nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
+        edges: [],
+      });
       return;
     }
     if (opened === savedAs.current && again === 0) return;
@@ -1198,11 +1288,20 @@ export function FlowEditor({
       made.type !== "trigger" &&
       before !== undefined &&
       outputs(before).some((output) => output.id === "next");
-    const placed = insertAfter(nodes, edges, joinable ? selected : undefined, id, made);
+    // Put on a connection, it goes between the two ends the connection had.
+    const onEdge = between ? insertBetween(nodes, edges, between, id, made, direction) : undefined;
+    const placed =
+      onEdge ?? insertAfter(nodes, edges, joinable ? selected : undefined, id, made, direction);
+    const moved = onEdge?.moved ?? {};
     const at = placed.position;
+    setBetween(undefined);
     setNodes((before) => [
       // The new step is the chosen one, on the canvas as in the panel beside it.
-      ...before.map((node) => ({ ...node, selected: false })),
+      ...before.map((node) => ({
+        ...node,
+        selected: false,
+        ...(moved[node.id] ? { position: moved[node.id] as { x: number; y: number } } : {}),
+      })),
       { id, type: "flow", selected: true, position: at, data: { id, node: made } },
     ]);
     setEdges(placed.edges);
@@ -1466,7 +1565,7 @@ export function FlowEditor({
   const fitFlow = (duration = 0) => {
     if (!canvas) return;
     const box = canvasBox.current?.getBoundingClientRect();
-    const first = firstStepOf(canvas.getNodes(), canvas.getEdges());
+    const first = firstStepOf(canvas.getNodes(), canvas.getEdges(), direction);
     const bounds = canvas.getNodesBounds(canvas.getNodes());
     if (box && first && !fitsWhole(bounds, box)) {
       void canvas.fitView({
@@ -1554,6 +1653,16 @@ export function FlowEditor({
       }),
     );
   };
+  /**
+   * Draws the flow the other way. Where the steps are is left as the person had it: only the
+   * sides the connections use change, and "Tidy up" lays the steps out for the new way on request.
+   */
+  const changeDirection = (next: FlowDirection) => {
+    if (next === direction) return;
+    history.record("Change direction");
+    setDirection(next);
+    touch();
+  };
   /** Chooses a step from outside the canvas, and brings it into view. */
   const choose = (id: string) => {
     setSelected(id);
@@ -1566,6 +1675,7 @@ export function FlowEditor({
   };
 
   toSend.current = () => ({
+    direction,
     ...(description ? { description } : {}),
     nodes: flowNodes,
     edges: flowEdges,
@@ -1715,10 +1825,44 @@ export function FlowEditor({
         : edges
       ).map((edge) => ({
         ...edge,
+        type: "flow",
         // A connection is named for screen readers by where it goes, and why.
         ariaLabel: `${edge.source} to ${edge.target}${edge.label ? `, ${String(edge.label)}` : ""}`,
       })),
     [edges, shown, nodeRuns],
+  );
+  // What is wrong with each step, for its card; the card and its accessible name say so.
+  const problemsByNode = useMemo(() => {
+    const byNode = new Map<string, string[]>();
+    for (const one of found) {
+      if (one.node) byNode.set(one.node, [...(byNode.get(one.node) ?? []), one.message]);
+    }
+    return byNode;
+  }, [found]);
+  const shownNodes = useMemo(
+    () =>
+      nodes.map((one) => ({
+        ...one,
+        ariaLabel: cardName(
+          one.id,
+          one.data.node,
+          subtitleOf(one.data.node, looks.get(String(one.data.node.script ?? ""))?.label),
+          problemsByNode.get(one.id) ?? [],
+        ),
+      })),
+    [nodes, looks, problemsByNode],
+  );
+  // The `+` on a connection opens the list of steps to add, for that connection.
+  const edgeActions = useMemo(
+    () => ({
+      canAdd: !testing && state !== "removed",
+      add: (edge: string) => {
+        setBetween(edge);
+        setAddSearch("");
+        setAdding(true);
+      },
+    }),
+    [testing, state],
   );
   const previewSource = useMemo(
     () => ({
@@ -1760,6 +1904,7 @@ export function FlowEditor({
       />
     ) : null;
 
+  const onConnection = between ? edges.find((edge) => edge.id === between) : undefined;
   const wanted = addSearch.trim().toLowerCase();
   const matches = (label: string, hint?: string) =>
     !wanted || label.toLowerCase().includes(wanted) || (hint ?? "").toLowerCase().includes(wanted);
@@ -1804,7 +1949,10 @@ export function FlowEditor({
               size="small"
               aria-expanded={adding}
               disabled={state === "removed"}
-              onClick={() => setAdding((open) => !open)}
+              onClick={() => {
+                setBetween(undefined);
+                setAdding((open) => !open);
+              }}
             >
               <Plus aria-hidden="true" size={14} /> Add step
             </Button>
@@ -1829,32 +1977,40 @@ export function FlowEditor({
                   }}
                   className="h-8 rounded-control border border-line bg-structure px-3 text-ink outline-none placeholder:text-ink-subtle"
                 />
-                {[...new Set(PALETTE.map((entry) => entry.group))].map((group) => {
-                  const shown = PALETTE.filter(
-                    (entry) => entry.group === group && matches(entry.label, entry.hint),
-                  );
-                  return shown.length === 0 ? null : (
-                    <div key={group} className="flex flex-col gap-0.5">
-                      <p className="m-0 text-tag text-ink-subtle uppercase">{group}</p>
-                      {shown.map((entry) => (
-                        <button
-                          key={entry.label}
-                          type="button"
-                          className="flex flex-col rounded-control px-2 py-1.5 text-left hover:bg-selected"
-                          onClick={() => {
-                            add(entry);
-                            setAdding(false);
-                          }}
-                        >
-                          <span>{entry.label}</span>
-                          {entry.hint ? (
-                            <span className="text-meta text-ink-subtle">{entry.hint}</span>
-                          ) : null}
-                        </button>
-                      ))}
-                    </div>
-                  );
-                })}
+                {onConnection ? (
+                  <p className="m-0 text-meta text-ink-muted">
+                    Goes between {onConnection.source} and {onConnection.target}.
+                  </p>
+                ) : null}
+                {[...new Set(PALETTE.map((entry) => entry.group))]
+                  // A start has nothing before it, so it is not put on a connection.
+                  .filter((group) => !(onConnection && group === "Starts"))
+                  .map((group) => {
+                    const shown = PALETTE.filter(
+                      (entry) => entry.group === group && matches(entry.label, entry.hint),
+                    );
+                    return shown.length === 0 ? null : (
+                      <div key={group} className="flex flex-col gap-0.5">
+                        <p className="m-0 text-tag text-ink-subtle uppercase">{group}</p>
+                        {shown.map((entry) => (
+                          <button
+                            key={entry.label}
+                            type="button"
+                            className="flex flex-col rounded-control px-2 py-1.5 text-left hover:bg-selected"
+                            onClick={() => {
+                              add(entry);
+                              setAdding(false);
+                            }}
+                          >
+                            <span>{entry.label}</span>
+                            {entry.hint ? (
+                              <span className="text-meta text-ink-subtle">{entry.hint}</span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
                 {[...new Set(pickable.map((one) => one.category))].map((category) => {
                   const shown = pickable.filter(
                     (one) => one.category === category && matches(one.label, one.description),
@@ -1899,74 +2055,87 @@ export function FlowEditor({
               setMenuOn(target?.closest<HTMLElement>(".react-flow__node")?.dataset.id ?? undefined)
             }
           >
-            <div ref={canvasBox} className="min-h-0 flex-1 bg-sunken" data-testid="flow-canvas">
-              <NodeNames.Provider value={names}>
-                <NodeRuns.Provider value={nodeRuns}>
-                  <ReactFlow
-                    nodes={nodes}
-                    edges={drawnEdges}
-                    nodeTypes={nodeTypes}
-                    onNodesChange={(changeset) => {
-                      const changes = changeset.toArray();
-                      const gone = changes.filter((change) => change.type === "remove");
-                      if (gone.length > 0) history.record("Remove a step");
-                      onNodesChange(changeset);
-                      if (gone.length > 0)
-                        saidRemoved(
-                          gone.length === 1 ? (gone[0] as { id: string }).id : plural(gone.length),
-                        );
-                      if (
-                        changes.some(
-                          (change) => change.type === "position" || change.type === "remove",
-                        )
-                      )
-                        touch();
-                    }}
-                    onEdgesChange={(changeset) => {
-                      const removes = changeset
-                        .toArray()
-                        .some((change) => change.type === "remove");
-                      if (removes) history.record("Remove a connection");
-                      onEdgesChange(changeset);
-                      if (removes) touch();
-                    }}
-                    onConnect={connect}
-                    // A flow drafted for removal is read, not changed.
-                    nodesDraggable={state !== "removed"}
-                    nodesConnectable={state !== "removed"}
-                    edgesReconnectable={state !== "removed"}
-                    deleteKeyCode={state === "removed" ? null : "Backspace"}
-                    // A drag is one step to undo, however far it went.
-                    onNodeDragStart={() => history.record("Move a step")}
-                    onSelectionDragStart={() => history.record("Move steps")}
-                    onSelectionChange={({ nodes: picked }) => {
-                      if (restoring.current && picked.length === 0) return;
-                      setSelected(picked[0]?.id);
-                    }}
-                    onInit={setCanvas}
-                    // Where the canvas was left, this session, or the whole flow in view.
-                    {...(kept ? { defaultViewport: kept } : {})}
-                    fitViewOptions={FIT}
-                    onMoveEnd={(_, viewport) => keepViewport(viewport)}
-                    maxZoom={1.5}
-                    minZoom={0.2}
-                    proOptions={{ hideAttribution: false }}
-                    // The canvas takes its colors from the kit's tokens, so it follows the console's
-                    // theme, not the system's (xyflow 13 would follow the system's).
-                    style={CANVAS_COLORS}
-                    forceColorMode="light"
-                    // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
-                    tabIndex={0}
-                    aria-label="The flow"
-                    className="focus-visible:outline-offset-[-2px]"
-                  >
-                    <Background />
-                    <Controls onFitView={() => fitFlow(glide(200))} />
-                    {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
-                    {testing ? null : <MiniMap pannable zoomable className="max-sm:hidden" />}
-                  </ReactFlow>
-                </NodeRuns.Provider>
-              </NodeNames.Provider>
+            <div
+              ref={canvasBox}
+              className={`min-h-0 flex-1 bg-sunken ${gliding ? "vx-gliding" : ""}`}
+              data-testid="flow-canvas"
+            >
+              <CanvasDirection.Provider value={direction}>
+                <NodeLooks.Provider value={looks}>
+                  <NodeProblems.Provider value={problemsByNode}>
+                    <EdgeActions.Provider value={edgeActions}>
+                      <NodeRuns.Provider value={nodeRuns}>
+                        <ReactFlow
+                          nodes={shownNodes}
+                          edges={drawnEdges}
+                          nodeTypes={nodeTypes}
+                          edgeTypes={edgeTypes}
+                          onNodesChange={(changeset) => {
+                            const changes = changeset.toArray();
+                            const gone = changes.filter((change) => change.type === "remove");
+                            if (gone.length > 0) history.record("Remove a step");
+                            onNodesChange(changeset);
+                            if (gone.length > 0)
+                              saidRemoved(
+                                gone.length === 1
+                                  ? (gone[0] as { id: string }).id
+                                  : plural(gone.length),
+                              );
+                            if (
+                              changes.some(
+                                (change) => change.type === "position" || change.type === "remove",
+                              )
+                            )
+                              touch();
+                          }}
+                          onEdgesChange={(changeset) => {
+                            const removes = changeset
+                              .toArray()
+                              .some((change) => change.type === "remove");
+                            if (removes) history.record("Remove a connection");
+                            onEdgesChange(changeset);
+                            if (removes) touch();
+                          }}
+                          onConnect={connect}
+                          // A flow drafted for removal is read, not changed.
+                          nodesDraggable={state !== "removed"}
+                          nodesConnectable={state !== "removed"}
+                          edgesReconnectable={state !== "removed"}
+                          deleteKeyCode={state === "removed" ? null : "Backspace"}
+                          // A drag is one step to undo, however far it went.
+                          onNodeDragStart={() => history.record("Move a step")}
+                          onSelectionDragStart={() => history.record("Move steps")}
+                          onSelectionChange={({ nodes: picked }) => {
+                            if (restoring.current && picked.length === 0) return;
+                            setSelected(picked[0]?.id);
+                          }}
+                          onInit={setCanvas}
+                          // Where the canvas was left, this session, or the whole flow in view.
+                          {...(kept ? { defaultViewport: kept } : {})}
+                          fitViewOptions={FIT}
+                          onMoveEnd={(_, viewport) => keepViewport(viewport)}
+                          maxZoom={1.5}
+                          minZoom={0.2}
+                          proOptions={{ hideAttribution: false }}
+                          // The canvas takes its colors from the kit's tokens, and its own light and dark
+                          // from the console's look, not the system's (which xyflow 13 would follow).
+                          style={CANVAS_COLORS}
+                          forceColorMode={look}
+                          // The canvas can be focused, so its menu (fit, paste, select all) is open to the keyboard.
+                          tabIndex={0}
+                          aria-label="The flow"
+                          className="focus-visible:outline-offset-[-2px]"
+                        >
+                          <Background />
+                          <Controls onFitView={() => fitFlow(glide(200))} />
+                          {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
+                          {testing ? null : <MiniMap pannable zoomable className="max-sm:hidden" />}
+                        </ReactFlow>
+                      </NodeRuns.Provider>
+                    </EdgeActions.Provider>
+                  </NodeProblems.Provider>
+                </NodeLooks.Provider>
+              </CanvasDirection.Provider>
             </div>
           </ContextMenu>
         </div>
@@ -2472,16 +2641,44 @@ export function FlowEditor({
           }
           actions={
             <>
+              <fieldset
+                aria-label="Which way the flow is drawn"
+                className="m-0 flex gap-1 border-0 p-0"
+              >
+                {(
+                  [
+                    ["vertical", "Top to bottom"],
+                    ["horizontal", "Left to right"],
+                  ] as const
+                ).map(([one, words]) => (
+                  <Button
+                    key={one}
+                    size="small"
+                    variant={direction === one ? "secondary" : "quiet"}
+                    aria-pressed={direction === one}
+                    disabled={state === "removed"}
+                    onClick={() => changeDirection(one)}
+                  >
+                    {words}
+                  </Button>
+                ))}
+              </fieldset>
               <Button
                 size="small"
                 disabled={state === "removed"}
                 onClick={() => {
                   history.record("Tidy up");
-                  const positions = autoLayout(flowNodes, flowEdges);
+                  const positions = autoLayout(flowNodes, flowEdges, direction);
+                  // The steps glide to their places, and do not jump (not at all under reduced motion).
+                  if (glide(200) > 0) {
+                    setGliding(true);
+                    setTimeout(() => setGliding(false), 260);
+                  }
                   setNodes((before) =>
                     before.map((one) => ({ ...one, position: positions[one.id] ?? one.position })),
                   );
                   touch();
+                  setTimeout(() => fitFlow(glide(200)), 30);
                 }}
               >
                 Tidy up
@@ -2599,7 +2796,10 @@ export function FlowEditor({
                         disabled={dirty && starterId !== starter.id}
                         onClick={() => {
                           setStarterId(starter.id);
-                          open(starter.body as unknown as ManifestFlow);
+                          open({
+                            ...(starter.body as unknown as ManifestFlow),
+                            direction: NEW_FLOW_DIRECTION,
+                          });
                         }}
                       >
                         {starter.label}
