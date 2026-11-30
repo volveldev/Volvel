@@ -41,6 +41,7 @@ export function CelEditor({
   big = false,
   readOnly = false,
   autoFocus = true,
+  inset = false,
   onCommit,
   onCancel,
   onBlur,
@@ -59,6 +60,8 @@ export function CelEditor({
   big?: boolean;
   readOnly?: boolean;
   autoFocus?: boolean;
+  /** Drawn inside a box that has the border and the focus ring: the expression field's (#220). */
+  inset?: boolean;
   /** Enter, in the single-line editor. */
   onCommit?: (() => void) | undefined;
   /** Escape. */
@@ -311,7 +314,7 @@ export function CelEditor({
             onCancel?.();
           }
         }}
-        className={`block w-full resize-none rounded-control border border-line-control bg-field px-3 py-2 font-mono text-code text-ink outline-none focus:border-action focus-visible:ring-2 focus-visible:ring-ring ${big ? "h-full min-h-48" : ""}`}
+        className={`block w-full resize-none px-3 py-2 font-mono text-code text-ink outline-none ${inset ? "rounded-control border-0 bg-transparent" : "rounded-control border border-line-control bg-field focus:border-action focus-visible:ring-2 focus-visible:ring-ring"} ${big ? "h-full min-h-48" : ""}`}
       />
     );
   }
@@ -322,7 +325,7 @@ export function CelEditor({
       // `nokey`: the canvas listens for Space (to pan) and Backspace on the whole page, and passes over a text box. Monaco's input is not one, so it is named here.
       aria-describedby={describedBy}
       style={big ? undefined : { height: px ?? 36 }}
-      className={`nokey min-w-0 overflow-hidden rounded-control border border-line-control bg-sunken focus-within:border-action focus-within:ring-2 focus-within:ring-ring ${big ? "size-full min-h-48" : ""}`}
+      className={`nokey min-w-0 overflow-hidden rounded-control ${inset ? "" : "border border-line-control bg-sunken focus-within:border-action focus-within:ring-2 focus-within:ring-ring"} ${big ? "size-full min-h-48" : ""}`}
     />
   );
 }
