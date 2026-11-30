@@ -117,7 +117,7 @@ function PathPicker({
         className="flex min-h-9 w-full min-w-0 items-center rounded-control border border-line-control bg-field px-2 py-1 text-left text-code-sm hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
       >
         {value ? (
-          <span className="min-w-0 max-w-full break-all rounded-control bg-selected px-1.5 py-0.5 font-mono">
+          <span className="min-w-0 max-w-full rounded-control bg-selected [overflow-wrap:anywhere] px-1.5 py-0.5 font-mono">
             {chipWords(value)}
           </span>
         ) : (
@@ -459,14 +459,16 @@ function ConditionRow({
   const set = (change: Partial<Condition>) => onChange({ ...condition, ...change });
   const n = index + 1;
   const hasValue = condition.path !== "" && valueKind(condition.op, type) !== "none";
+  const wide =
+    hasValue && ["cel", "enums", "texts", "time", "range"].includes(valueKind(condition.op, type));
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
-    <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-1.5">
-      <div className="flex min-w-0 items-start gap-1.5">
+    <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-wrap items-start gap-1.5">
         <span className="w-9 shrink-0 pt-2 text-body-sm text-ink-muted">
           {first ? "When" : join === "and" ? "and" : "or"}
         </span>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 max-w-full flex-[0_1_auto]">
           <PathPicker
             name={name}
             label={`Condition ${n}: field`}
@@ -488,20 +490,7 @@ function ConditionRow({
             }}
           />
         </div>
-        {removable ? (
-          <button
-            type="button"
-            aria-label={`Remove condition ${n}`}
-            title="Remove condition"
-            onClick={onRemove}
-            className="inline-flex size-9 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <X size={14} aria-hidden />
-          </button>
-        ) : null}
-      </div>
-      <div className="flex min-w-0 flex-wrap items-start gap-1.5 pl-10">
-        <div className="min-w-28 flex-1 basis-32">
+        <div className="min-w-0 w-24 flex-none">
           <SelectField
             name={`${name}-op`}
             label={`Condition ${n}: operator`}
@@ -521,8 +510,8 @@ function ConditionRow({
             }}
           />
         </div>
-        {hasValue ? (
-          <div className="min-w-28 flex-1 basis-32">
+        {hasValue && !wide ? (
+          <div className="min-w-0 w-20 flex-none">
             <ValueControl
               label={`Condition ${n}: value`}
               condition={condition}
@@ -533,7 +522,30 @@ function ConditionRow({
             />
           </div>
         ) : null}
+        {removable ? (
+          <button
+            type="button"
+            aria-label={`Remove condition ${n}`}
+            title="Remove condition"
+            onClick={onRemove}
+            className="inline-flex size-7 shrink-0 items-center justify-center self-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <X size={14} aria-hidden />
+          </button>
+        ) : null}
       </div>
+      {wide ? (
+        <div className="min-w-0 pl-10">
+          <ValueControl
+            label={`Condition ${n}: value`}
+            condition={condition}
+            type={type}
+            field={field}
+            name={name}
+            onChange={set}
+          />
+        </div>
+      ) : null}
       {incomplete && condition.path ? (
         <p className="m-0 pl-10 text-meta text-ink-subtle">
           Not finished: this condition is left out until it has a value.
