@@ -24,8 +24,8 @@ const edges = [
   { from: "quote", to: "route" },
   { from: "route", to: "approve", output: "large" },
   { from: "route", to: "place", output: "otherwise" },
-  { from: "approve", to: "place" },
-  { from: "approve", to: "refused", error: true },
+  { from: "approve", to: "place", output: "approved" },
+  { from: "approve", to: "refused", output: "refused" },
 ];
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -45,6 +45,15 @@ describe("the ports a step has", () => {
   test("a plain step has the one way on, and the error path", () => {
     expect(portsOf(nodes.quote).map((port) => port.id)).toEqual(["next", "error"]);
     expect(hasNamedPorts(nodes.quote)).toBe(false);
+  });
+  test("an approval has a named port per outcome, then the error path", () => {
+    expect(portsOf(nodes.approve).map((port) => port.id)).toEqual([
+      "case:approved",
+      "case:refused",
+      "case:timed_out",
+      "error",
+    ]);
+    expect(hasNamedPorts(nodes.approve)).toBe(true);
   });
   test("a start has no error path, and a fail step goes nowhere", () => {
     expect(portsOf(nodes.low).map((port) => port.id)).toEqual(["next"]);
@@ -114,13 +123,12 @@ describe("autoLayout by direction", () => {
       (horizontal.other as { y: number }).y,
     );
   });
-  test("a branch whose other way skips a step keeps its ports' order (no crossing)", () => {
-    // `large` is the first port: what it leads to is first across the flow, and the connection
-    // that skips a rank by `otherwise` is after it.
+  test("an approval's outcomes lead where its ports are, in order (no crossing)", () => {
+    // `approved` is before `refused`: what it leads to is first across the flow.
     const vertical = boxes("vertical");
-    expect((vertical.approve as Box).x).toBeLessThan((vertical.place as Box).x);
+    expect((vertical.place as Box).x).toBeLessThan((vertical.refused as Box).x);
     const horizontal = boxes("horizontal");
-    expect((horizontal.approve as Box).y).toBeLessThan((horizontal.place as Box).y);
+    expect((horizontal.place as Box).y).toBeLessThan((horizontal.refused as Box).y);
   });
   test("a flow with no direction is laid out left to right", () => {
     expect(autoLayout(nodes, edges)).toEqual(autoLayout(nodes, edges, "horizontal"));

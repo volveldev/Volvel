@@ -1,4 +1,5 @@
 import dagre from "@dagrejs/dagre";
+import { APPROVAL_OUTCOMES } from "@volvel/manifest";
 
 /**
  * What the flow canvas draws, apart from React: how a step is described, which ports it has,
@@ -84,6 +85,9 @@ const NAMED_PORTS: Record<string, (node: GraphNode) => Port[]> = {
     })),
     { id: `case:${OTHERWISE}`, label: OTHERWISE },
   ],
+  // An approval leaves by what was decided, each an edge like a branch's case; the error path
+  // is for a real failure.
+  approval: () => APPROVAL_OUTCOMES.map((outcome) => ({ id: `case:${outcome}`, label: outcome })),
 };
 /** The kinds that go on to nothing after. */
 const ENDS = new Set(["fail"]);

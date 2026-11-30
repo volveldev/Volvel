@@ -219,6 +219,28 @@ describe("a step put on a connection", () => {
       label: "yes",
     });
   });
+  test("an approval put on a connection goes on by its first outcome, and a connection from an outcome keeps its name", () => {
+    const put = insertBetween(
+      [at("first"), at("second", 560)],
+      [edge("first", "second")],
+      "first->second",
+      "ask",
+      { type: "approval", title: "'Ok?'" } as never,
+    );
+    expect(put?.edges.at(-1)).toMatchObject({
+      source: "ask",
+      sourceHandle: "case:approved",
+      label: "approved",
+    });
+    const on = insertBetween(
+      [at("ask"), at("second", 560)],
+      [edge("ask", "second", "case:refused")],
+      "ask->second",
+      "added",
+      { type: "set", values: {} } as never,
+    );
+    expect(on?.edges[0]).toMatchObject({ sourceHandle: "case:refused", target: "added" });
+  });
   test("a fail step put on a connection leaves nothing after it", () => {
     const placed = insertBetween(
       [at("first"), at("second", 560)],

@@ -87,6 +87,10 @@ body:
       output: otherwise
     - from: approve
       to: place
+      output: approved
     - from: approve
       to: refused
-      error: true
+      output: refused
+    - from: approve
+      to: refused
+      output: timed_out

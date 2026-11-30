@@ -1,4 +1,5 @@
 import {
+  APPROVAL_OUTCOMES,
   checkFlow,
   FORM_RESERVED_NAMES,
   type FlowBody as ManifestFlow,
@@ -2475,7 +2476,7 @@ export function FlowEditor({
                         label="Give up after"
                         value={node.timeoutSeconds as number | undefined}
                         required={false}
-                        hint="When nobody has decided by then, the step fails, and its error path is taken if it has one. Left empty, it waits as long as it takes."
+                        hint="When nobody has decided by then, the step leaves by timed_out, and fails if nothing is connected there. Left empty, it waits as long as it takes."
                         onChange={(timeoutSeconds) => update(chosen.id, { timeoutSeconds })}
                       />
                       <ApproversFields

@@ -15,7 +15,7 @@ The screen is reached from **Operate**, then **Approvals**. F1 (**Help for this 
 
 ## Controls
 
-The description reads "Flows in this workspace that paused for a person's decision, the longest waiting first. Approving lets the flow go on. Rejecting fails the step: the flow takes its error path, or fails if it has none."
+The description reads "Flows in this workspace that paused for a person's decision, the longest waiting first. Approving lets the flow go on. Rejecting takes the flow down its refused path, or fails the flow if it has none."
 
 ### The three chips
 
@@ -37,7 +37,7 @@ The chip is kept in the address as `?show=` (`waiting`, `others` or `decided`).
 | Buttons | **Approve** and **Reject**. |
 
 - **Approve** asks "Approve “*title*”?" with **Note (optional)**, then says "Approved “*title*”. The flow goes on." with **Open the run**.
-- **Reject** asks "Reject “*title*”?" with **Why is it rejected?**, which is required: **Reject** stays disabled until a reason is typed. It then says "Rejected “*title*”. Rejecting fails the step: the flow takes its error path, or fails if it has none." The server refuses a rejection without a reason on every route.
+- **Reject** asks "Reject “*title*”?" with **Why is it rejected?**, which is required: **Reject** stays disabled until a reason is typed. It then says "Rejected “*title*”. Rejecting takes the flow down its refused path, or fails the flow if it has none." The server refuses a rejection without a reason on every route.
 - Check rows for a batch: the bar says "N selected" with **Approve**, **Reject** and **Clear**. One note or reason is kept with every decision: "Note (optional), kept with each decision" or "Why are they rejected? Kept with each decision." The console sends decisions in slices of 100 and, when some fail, says how many were done and not done with a retry. A note or reason is up to 2,000 characters.
 - Choosing a row opens its inspector (`?item=`): **Waiting since**, **Times out** (when the step has a time limit), **Who decides**, **Step**, **What it asks about** (the step's detail as JSON), **Open the run's graph**, and **Approve** and **Reject**. The command palette has **Approve…** and **Reject…** under **This approval**.
 
@@ -62,7 +62,7 @@ An empty view says "Nothing decided yet".
 
 A person may decide a step when they hold `approval:write` in the workspace and, if the step names approvers, belong to one of them: a member of one of its groups, or a holder of one of its roles. A step that names none is open to anyone with the permission. Nothing stops the person who started the flow from approving it, and a service account can decide only steps that name no approvers.
 
-An approval step's fields in the flow editor are **What is being approved** (up to 200 characters), **Detail to show**, **Give up after** ("When nobody has decided by then, the step fails, and its error path is taken if it has one. Left empty, it waits as long as it takes."; up to 2,592,000 seconds, 30 days), **Who may decide** (**Groups**, named by key so renaming one does not change who may decide, and **Roles**, up to 20 of each; empty means anyone with the permission) and **Where it waits** (**This workspace** or **This workspace and the tenant**). Groups and roles are looked up when the wait begins; membership is checked again when someone decides.
+An approval step's fields in the flow editor are **What is being approved** (up to 200 characters), **Detail to show**, **Give up after** ("When nobody has decided by then, the step leaves by timed_out, and fails if nothing is connected there. Left empty, it waits as long as it takes."; up to 2,592,000 seconds, 30 days), **Who may decide** (**Groups**, named by key so renaming one does not change who may decide, and **Roles**, up to 20 of each; empty means anyone with the permission) and **Where it waits** (**This workspace** or **This workspace and the tenant**). Groups and roles are looked up when the wait begins; membership is checked again when someone decides.
 
 The console has no delegation, no escalation and no reminders for an approval, and no setting that stops a requester approving their own request.
 
