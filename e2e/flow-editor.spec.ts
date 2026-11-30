@@ -630,3 +630,109 @@ test("a start is built as fields with the form people get beside it, and says wh
     .click()
     .catch(() => {});
 });
+
+test("choosing Left to right tidies Fernhill's reorder flow for that way, and one Undo puts every step back @fernhill @builder", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signInAs(page, "maya");
+  const tenants = await read(page, "/tenants");
+  const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
+  test.skip(!tenant, "No Fernhill: set up the example first.");
+  const workspaces = await read(page, `/tenants/${tenant.id}/workspaces`);
+  const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
+  test.skip(!sandbox, "Fernhill has no sandbox workspace.");
+  // From the deployed flow, as Fernhill has it, and not from a draft left by an earlier try.
+  await call(
+    page,
+    "DELETE",
+    `/tenants/${tenant.id}/workspaces/${sandbox.id}/drafts/inventory/reorder`,
+  ).catch(() => {});
+  await page.goto(`/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder`);
+  const cards = page.locator(".react-flow__node");
+  await cards.first().waitFor();
+  const vertical = page.getByRole("button", { name: "Top to bottom" });
+  const horizontal = page.getByRole("button", { name: "Left to right" });
+  await expect(vertical).toHaveAttribute("aria-pressed", "true");
+
+  // Where each step is on the flow's own page (not on the screen, which moves as the view fits).
+  const places = () =>
+    cards.evaluateAll((all) =>
+      Object.fromEntries(all.map((one) => [one.dataset.id, (one as HTMLElement).style.transform])),
+    );
+  const before = await places();
+
+  const switched = async (press: () => Promise<void>) => {
+    await press();
+    await expect(horizontal).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(places).not.toEqual(before);
+    // Once the glide and the fit are over: laid out left to right, no two steps overlap, all in view.
+    await page.waitForTimeout(600);
+    const boxes = await cards.evaluateAll((all) =>
+      all.map((one) => {
+        const box = one.getBoundingClientRect();
+        return { id: one.dataset.id, x: box.x, y: box.y, w: box.width, h: box.height };
+      }),
+    );
+    const starts = boxes.filter((box) => box.id === "low" || box.id === "by_hand");
+    const quote = boxes.find((box) => box.id === "quote");
+    expect(starts).toHaveLength(2);
+    for (const start of starts) expect(start.x + start.w).toBeLessThanOrEqual(quote?.x ?? 0);
+    for (const box of boxes)
+      if (!["low", "by_hand", "quote"].includes(box.id ?? ""))
+        expect(box.x).toBeGreaterThan(quote?.x ?? 0);
+    for (const a of boxes)
+      for (const b of boxes)
+        if (a !== b)
+          expect(
+            a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y,
+            `${a.id} and ${b.id} overlap`,
+          ).toBe(true);
+    // The view is fitted as "Fit the flow in view" fits it: all of the flow, centred; or, when that
+    // would shrink the cards past reading, the flow from its first step at the canvas's left.
+    const fit = await page.evaluate(() => {
+      const pane = (document.querySelector(".react-flow") as HTMLElement).getBoundingClientRect();
+      const all = [...document.querySelectorAll<HTMLElement>(".react-flow__node")].map((one) => ({
+        id: one.dataset.id,
+        box: one.getBoundingClientRect(),
+      }));
+      const left = Math.min(...all.map((one) => one.box.left));
+      const right = Math.max(...all.map((one) => one.box.right));
+      const top = Math.min(...all.map((one) => one.box.top));
+      const bottom = Math.max(...all.map((one) => one.box.bottom));
+      const starts = all.filter((one) => one.id === "low" || one.id === "by_hand");
+      return {
+        off: Math.abs((left + right) / 2 - (pane.left + pane.right) / 2),
+        inside:
+          left >= pane.left && right <= pane.right && top >= pane.top && bottom <= pane.bottom,
+        first: Math.min(...starts.map((one) => one.box.left)) - pane.left,
+      };
+    });
+    if (fit.inside) expect(fit.off).toBeLessThan(48);
+    else expect(fit.first >= 0 && fit.first < 48, `the first step is ${fit.first}px in`).toBe(true);
+    await expect(page.getByRole("button", { name: "Undo" })).toHaveAttribute(
+      "title",
+      "Undo: Change direction",
+    );
+    // One Undo: the flow is vertical again, with every step where it was.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(vertical).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(places).toEqual(before);
+  };
+
+  // By pointer, and then by keyboard.
+  await switched(() => horizontal.click());
+  await expect(page.getByRole("button", { name: "Discard draft" })).toBeVisible();
+  await switched(async () => {
+    await horizontal.focus();
+    await page.keyboard.press("Space");
+  });
+
+  // The draft is left as it was.
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page
+    .getByRole("button", { name: /Discard/ })
+    .last()
+    .click()
+    .catch(() => {});
+});

@@ -75,9 +75,10 @@ body,
   opacity: 0;
   pointer-events: none;
 }
-/* "Tidy up" moves the steps by gliding, and not at all when the reader asks for less motion. */
+/* A tidy (and a change of direction) moves the steps by gliding, over `motion-slow`, and not at
+ * all when the reader asks for less motion. */
 .vx-gliding .react-flow__node {
-  transition: transform 200ms ease;
+  transition: transform 240ms var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   .vx-gliding .react-flow__node {

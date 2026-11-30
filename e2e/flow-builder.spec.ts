@@ -181,8 +181,8 @@ for (const size of SIZES) {
     browser,
   }) => {
     const { page, errors } = await open(browser, size, "direction");
+    // Choosing the direction tidies the flow for it (#217): no "Tidy up" after it.
     await (await headerAction(page, "Left to right")).click();
-    await (await headerAction(page, "Tidy up")).click();
     await page.keyboard.press("Escape");
     await page.keyboard.press("ControlOrMeta+s");
     await expect(page.getByText(/^Draft saved/)).toBeVisible();
