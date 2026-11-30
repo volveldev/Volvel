@@ -11,6 +11,7 @@ import {
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
+import { useContractIndex, useFlowContracts } from "../kit/flowContracts.ts";
 import { CelField } from "./CelField.tsx";
 import {
   FIELD_TYPES,
@@ -390,20 +391,36 @@ export interface Grants {
   events?: string[];
 }
 
+const TAKEN: Record<string, { field: keyof Grants; label: string; noun: string }> = {
+  connection: { field: "connections", label: "Connections it may use", noun: "connections" },
+  table: { field: "tables", label: "Tables it may read", noun: "tables" },
+  event: { field: "events", label: "Events it may publish", noun: "events" },
+};
+
 /**
- * What a step hands the script it runs, beyond what the script declares for itself:
- * the connections it may use, the tables it may read and the events it may publish.
- * Picks made in a script's own fields add to these; what is written here stays.
+ * What a script step reaches, in one line: what the script declares for itself (read from its
+ * contract) and what the step hands it. Only a script that asks to be handed more (`takes`) gets
+ * a picker, one for each kind it lists. Picks made in a script's own fields add to these.
  */
-export function GrantsFields({
+export function ReachesFields({
+  root,
+  script,
+  takes,
   value,
   choices,
   onChange,
 }: {
+  root: string;
+  script: string;
+  /** The kinds the script lets the flow choose: a connection, a table, an event. */
+  takes: readonly string[];
   value: Grants | undefined;
   choices: { connections: Option[]; tables: Option[]; events: Option[] };
   onChange: (grants: Grants | undefined) => void;
 }) {
+  const contracts = useFlowContracts(root);
+  const index = useContractIndex(contracts.data);
+  const declared = index.script.get(script)?.uses;
   const current = value ?? {};
   const put = (field: keyof Grants, next: string[]) => {
     const merged: Grants = { ...current, [field]: next };
@@ -412,26 +429,71 @@ export function GrantsFields({
     }
     onChange(Object.keys(merged).length > 0 ? merged : undefined);
   };
-  const one = (field: keyof Grants, label: string, noun: string, options: Option[]) => (
-    <MultiSelectField
-      label={label}
-      options={withCurrent(options, current[field] ?? [])}
-      value={current[field] ?? []}
-      empty={`This workspace has no ${noun} yet.`}
-      onChange={(next) => put(field, next)}
-    />
-  );
+  const unique = (...lists: (readonly string[] | undefined)[]) => [
+    ...new Set(lists.flatMap((list) => list ?? [])),
+  ];
+  const reached: { name: string; noun: string }[] = [
+    ...unique(declared?.connections, current.connections).map((name) => ({
+      name,
+      noun: "connection",
+    })),
+    ...unique(declared?.connectionGroups).map((name) => ({ name, noun: "connection group" })),
+    ...unique(declared?.tables, current.tables).map((name) => ({ name, noun: "table" })),
+    ...unique(declared?.events, current.events).map((name) => ({ name, noun: "event" })),
+    ...unique(declared?.sources).map((name) => ({ name, noun: "source" })),
+    ...unique(declared?.secrets).map((name) => ({ name, noun: "secret" })),
+    ...unique(declared?.variables).map((name) => ({ name, noun: "variable" })),
+  ];
+  const kinds = takes.filter((kind) => kind in TAKEN);
   return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0">
-      <legend className="mb-1 p-0 text-body-sm font-medium">What the script may reach</legend>
+    <div className="flex min-w-0 flex-col gap-3" data-reaches="">
+      {contracts.loading && !contracts.data ? (
+        <p className="m-0 text-meta text-ink-muted" role="status">
+          Reading what the script declares…
+        </p>
+      ) : contracts.error && !contracts.data ? (
+        <p className="m-0 text-meta text-danger" role="alert">
+          Could not read what the script declares. {contracts.error.message}{" "}
+          <button
+            type="button"
+            onClick={() => void contracts.reload()}
+            className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2"
+          >
+            Try again
+          </button>
+        </p>
+      ) : reached.length === 0 ? (
+        <p className="m-0 text-body-sm text-ink">Reaches nothing outside the flow.</p>
+      ) : (
+        <p className="m-0 break-words text-body-sm text-ink">
+          {reached.map((one, at) => (
+            <span key={`${one.noun}:${one.name}`}>
+              {at > 0 ? <span className="text-ink-subtle"> · </span> : null}
+              <span className="break-words font-mono text-code">{one.name}</span> {one.noun}
+            </span>
+          ))}
+        </p>
+      )}
       <p className="m-0 text-meta text-ink-muted">
-        The script reaches only what it declares or what is listed here. A connection chosen in a
-        field above is listed for you.
+        {kinds.length > 0
+          ? "Read from what the script declares. Add more only if it needs them."
+          : "Read from what the script declares. It reaches nothing else."}
       </p>
-      {one("connections", "Connections", "connections", choices.connections)}
-      {one("tables", "Tables", "tables", choices.tables)}
-      {one("events", "Events it may publish", "events", choices.events)}
-    </fieldset>
+      {kinds.map((kind) => {
+        const one = TAKEN[kind] as (typeof TAKEN)[string];
+        const field = one.field as "connections" | "tables" | "events";
+        return (
+          <MultiSelectField
+            key={kind}
+            label={one.label}
+            options={withCurrent(choices[field], current[field] ?? [])}
+            value={current[field] ?? []}
+            empty={`This workspace has no ${one.noun} yet.`}
+            onChange={(next) => put(field, next)}
+          />
+        );
+      })}
+    </div>
   );
 }
 

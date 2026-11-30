@@ -16,6 +16,8 @@ interface Common {
   /** Shown under the control. Says what is expected, not what went wrong. */
   hint?: string | undefined;
   error?: string | undefined;
+  /** The label is read, not shown: the field sits under a heading that names it. */
+  labelHidden?: boolean;
   options: readonly Option[];
   placeholder?: string;
   disabled?: boolean;
@@ -95,11 +97,18 @@ export function ComboboxField({
   placeholder,
   disabled,
   required,
+  labelHidden,
   empty = "Nothing matches.",
 }: ComboboxFieldProps) {
   const chosen = options.find((option) => option.value === value) ?? null;
   return (
-    <FieldFrame label={label} {...(hint ? { hint } : {})} error={error} required={required}>
+    <FieldFrame
+      label={label}
+      {...(hint ? { hint } : {})}
+      error={error}
+      required={required}
+      {...(labelHidden ? { labelHidden } : {})}
+    >
       <Base.Root
         items={options}
         value={chosen}
