@@ -589,7 +589,9 @@ function ExpressionChips({
               className="inline-flex items-center rounded-inner bg-selected px-1 py-px align-baseline font-mono text-code-sm text-ink"
             >
               <span className={`text-kind ${KIND_MOTION}`}>{chip.root}</span>
-              {chip.parts.map((one) => ` · ${one}`).join("")}
+              <span className="whitespace-pre">
+                {chip.parts.map((one) => ` · ${one}`).join("")}
+              </span>
             </span>
           );
         if (chip.kind === "key")
