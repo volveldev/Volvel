@@ -158,6 +158,7 @@ import {
   stepToward,
   wayOf,
 } from "./flow/canvasKeys.ts";
+import { LIT } from "./flow/kindFamily.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems, settleKinds } from "./flow/refusalProblems.ts";
@@ -2672,6 +2673,8 @@ export function FlowEditor({
         <FlowScopeContext.Provider value={flowScope}>
           <fieldset
             disabled={state === "removed"}
+            // The chosen step's drawer: its kinds' colours show, chips included (#218).
+            {...(chosen && node && chosenIds().length <= 1 ? LIT : {})}
             className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
           >
             {chosenIds().length > 1 ? (

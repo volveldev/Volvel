@@ -38,6 +38,7 @@ import { type Chip, chipsOf } from "../kit/celChips.ts";
 import { CelEditor } from "./CelEditor.tsx";
 import { CelOpenEditor } from "./CelOpenEditor.tsx";
 import { type Answer, Preview } from "./CelPreview.tsx";
+import { chipFamily, KIND_MOTION, kindScope } from "./flow/kindFamily.ts";
 
 export { type Answer, shortJson } from "./CelPreview.tsx";
 
@@ -374,12 +375,20 @@ function ChipView({
       : "";
   if (chip.kind === "path") {
     const Icon = kind ? (KIND_ICONS[kind] ?? Braces) : chip.root === "trigger" ? Play : undefined;
+    // Where the value comes from is in its colour (the start's, or the step's kind) while the chip
+    // is under the pointer, focused or in the chosen step's drawer; quiet otherwise (#218).
     return (
       <span
+        {...kindScope(chipFamily(chip.root, () => kind))}
         className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${mark}`}
       >
-        {Icon ? <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" /> : null}
-        <span className="min-w-0 break-words">{[chip.root, ...chip.parts].join(" · ")}</span>
+        {Icon ? (
+          <Icon size={14} aria-hidden className={`shrink-0 text-kind ${KIND_MOTION}`} />
+        ) : null}
+        <span className="min-w-0 break-words">
+          <span className={`text-kind ${KIND_MOTION}`}>{chip.root}</span>
+          {chip.parts.map((part) => ` · ${part}`).join("")}
+        </span>
       </span>
     );
   }

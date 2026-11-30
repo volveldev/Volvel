@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { GraphNode } from "../../flowCanvas.ts";
 import { newForm } from "../FlowSteps.tsx";
+import { type KindFamily, kindFamily } from "./kindFamily.ts";
 
 /** A step as the flow's manifest holds it. */
 export type StepMade = GraphNode & Record<string, unknown>;
@@ -27,6 +28,12 @@ export type StepMade = GraphNode & Record<string, unknown>;
  */
 export const PICKER_GROUPS = ["Your scripts", "Built in", "Flow", "Logic", "Starts"] as const;
 export type PickerGroup = (typeof PICKER_GROUPS)[number];
+
+export * from "./kindFamily.ts";
+
+/** The family of a kind the picker offers: the one of the step it makes. */
+export const familyOfKind = (kind: Pick<StepKind, "make">): KindFamily | undefined =>
+  kindFamily(String(kind.make().type));
 
 /** A kind of step that can be put on the canvas, apart from a script. */
 export interface StepKind {

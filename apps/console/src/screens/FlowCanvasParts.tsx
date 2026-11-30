@@ -41,6 +41,7 @@ import {
 } from "../flowCanvas.ts";
 import { type RunState, STATE_STROKE, StatePill } from "../kit/status.tsx";
 import { outlineIcon } from "./builder/widgetIcons.ts";
+import { KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
 
 /**
  * The flow canvas's pieces: a step's card and a connection. The editor draws them, and the
@@ -208,8 +209,12 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
     updateInternals(id);
   }, [id, handleKey, updateInternals]);
   const mark = problems.length;
+  // Its kind's colour is quiet at rest and shows under the pointer, with the keyboard's focus
+  // (on the node's wrapper, its parent) and while it is chosen (#218): its icon and the line that
+  // says what it is.
   return (
     <div
+      {...kindScope(kindFamily(node.type), selected)}
       className={`relative flex rounded-control border bg-raised text-ink [.dragging_&]:shadow-drag ${
         vertical ? "flex-col" : "flex-row"
       } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${ran?.state === "running" ? "animate-pulse motion-reduce:animate-none" : ""} ${
@@ -225,7 +230,9 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
         <Handle type="target" position={side.in} isConnectable={isConnectable} />
       )}
       <div className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2">
-        <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-sunken text-ink-muted">
+        <span
+          className={`mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-kind-soft text-kind ${KIND_MOTION}`}
+        >
           <Icon size={14} aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
@@ -245,7 +252,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
               </span>
             ) : null}
           </div>
-          <div className="truncate text-meta text-ink-muted" title={subtitle}>
+          <div className={`truncate text-meta text-kind ${KIND_MOTION}`} title={subtitle}>
             {subtitle}
           </div>
           {ran ? (

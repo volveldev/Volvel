@@ -12,7 +12,14 @@ import {
 } from "react";
 import { moveActive } from "../../kit/listbox.ts";
 import { outlineIcon } from "../builder/widgetIcons.ts";
-import { PICKER_GROUPS, STEP_KINDS, type StepKind, type StepMade } from "./stepKinds.ts";
+import {
+  familyOfKind,
+  KIND_INK,
+  PICKER_GROUPS,
+  STEP_KINDS,
+  type StepKind,
+  type StepMade,
+} from "./stepKinds.ts";
 
 /** A script the workspace has, deployed or only drafted. */
 export interface ScriptEntry {
@@ -78,13 +85,8 @@ interface Option {
   pick: () => PickedStep | "new";
 }
 
-const ACCENT: Record<(typeof PICKER_GROUPS)[number], string> = {
-  "Your scripts": "text-action",
-  "Built in": "text-action",
-  Flow: "text-attention",
-  Logic: "text-ink",
-  Starts: "text-success",
-};
+/** The picker is a menu, not the canvas: its icons are always in their kind's colour. Built-in steps are scripts. */
+const SCRIPT_ACCENT = KIND_INK.script;
 
 const scriptStep = (entry: ScriptEntry, stepName: (path: string) => string): PickedStep => ({
   base: stepName(entry.path),
@@ -184,7 +186,7 @@ export function StepPicker({
         title: entry.label,
         hint,
         Icon: entry.icon ? outlineIcon(entry.icon) : Braces,
-        accent: ACCENT["Your scripts"],
+        accent: SCRIPT_ACCENT,
         pick: () => scriptStep(entry, stepName),
       });
     }
@@ -210,7 +212,7 @@ export function StepPicker({
         title: entry.label,
         hint,
         Icon: entry.icon ? outlineIcon(entry.icon) : Braces,
-        accent: ACCENT["Built in"],
+        accent: SCRIPT_ACCENT,
         pick: () => scriptStep(entry, stepName),
       });
     }
@@ -604,7 +606,7 @@ const kindOption = (kind: StepKind, hasManualStart: boolean): Option => ({
   title: kind.label,
   hint: kind.hint,
   Icon: kind.icon,
-  accent: ACCENT[kind.group],
+  accent: KIND_INK[familyOfKind(kind) ?? "script"],
   ...(kind.base === "start" && hasManualStart
     ? { unavailable: "The flow already starts by hand." }
     : {}),

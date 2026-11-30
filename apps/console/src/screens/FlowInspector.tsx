@@ -24,6 +24,7 @@ import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import type { Problem } from "./FlowEditor.tsx";
 import { StartSends } from "./FlowStart.tsx";
+import { KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
 
 /**
  * The inspector of the flow builder: one panel, the same for every kind of step. A step's settings
@@ -238,17 +239,18 @@ export function InspectorHeader({
   const Icon = KIND_ICONS[type] ?? FileCode2;
   const label = (FLOW_STEPS as Record<string, { label: string } | undefined>)[type]?.label ?? type;
   return (
-    <header className="flex min-w-0 items-start gap-3">
+    // The drawer is the chosen step's: its kind's colour shows while it is open (#218).
+    <header {...kindScope(kindFamily(type), true)} className="flex min-w-0 items-start gap-3">
       <span
         aria-hidden="true"
-        className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-control border border-line bg-sunken text-ink-muted"
+        className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-control border border-line bg-kind-soft text-kind ${KIND_MOTION}`}
       >
         <Icon size={16} />
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         {children}
         <p className="m-0 flex flex-wrap items-center gap-x-2 text-meta text-ink-muted">
-          <span>{label} step</span>
+          <span className={`text-kind ${KIND_MOTION}`}>{label} step</span>
           {state ? <StatePill state={state} /> : null}
         </p>
       </div>
