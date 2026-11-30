@@ -253,7 +253,7 @@ export function TagsField({
                       }
                     />
                   </div>
-                  <div className="mt-9 flex h-9 shrink-0 items-center gap-1">
+                  <div className="mt-8 flex h-10 shrink-0 items-center gap-1 pt-1">
                     <MoveButtons
                       label={name.toLowerCase()}
                       at={at}
