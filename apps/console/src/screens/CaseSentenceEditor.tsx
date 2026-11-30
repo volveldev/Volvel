@@ -2,14 +2,13 @@ import {
   Button,
   DateField,
   MultiSelectField,
-  NumberField,
   SegmentedControl,
   SelectField,
   TextField,
   useKeys,
 } from "@volvel/ui";
-import { Plus, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronDown, Plus, X } from "lucide-react";
+import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 import { moveActive } from "../kit/listbox.ts";
 import {
   type Condition,
@@ -46,6 +45,88 @@ import { quoted } from "./FlowSteps.tsx";
  */
 
 const blank = (): Condition => ({ path: "", op: "is", value: "", to: "" });
+
+/**
+ * The compact controls of a sentence (POLISH-013: one place for every condition row). Each is as
+ * wide as its own text, never fixed, so a condition sits on one line in a ~400 px inspector and
+ * wraps whole controls, never cutting a value, in a narrower one.
+ */
+const compactBox =
+  "h-7 min-w-0 max-w-full rounded-control border border-line-control bg-field px-2 text-xs text-ink placeholder:text-ink-muted/70 hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring";
+
+/** The width a text needs: its length in characters, with room for padding (and a chevron). */
+export function fitWidth(text: string, min: number, extra: string): CSSProperties {
+  return { width: `calc(${Math.max(text.length, min)}ch + ${extra})` };
+}
+
+function CompactSelect({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}) {
+  const shown = options.find((one) => one.value === value)?.label ?? "";
+  return (
+    <span className="relative inline-flex min-w-0 max-w-full">
+      <select
+        name={name}
+        aria-label={label}
+        value={value}
+        style={fitWidth(shown, 4, "2rem")}
+        onChange={(event) => onChange(event.currentTarget.value)}
+        className={`${compactBox} appearance-none pr-6`}
+      >
+        {options.map((one) => (
+          <option key={one.value} value={one.value}>
+            {one.label}
+          </option>
+        ))}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        size={12}
+        className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-ink-muted"
+      />
+    </span>
+  );
+}
+
+function CompactInput({
+  name,
+  label,
+  value,
+  type = "text",
+  placeholder,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: string;
+  type?: "text" | "number";
+  placeholder: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <input
+      name={name}
+      type={type}
+      aria-label={label}
+      value={value}
+      placeholder={placeholder}
+      autoComplete="off"
+      style={fitWidth(value || placeholder, type === "number" ? 4 : 6, "1.25rem")}
+      onChange={(event) => onChange(event.currentTarget.value)}
+      className={`${compactBox} ${type === "number" ? "text-right" : ""}`}
+    />
+  );
+}
 
 /** A path picked from what the flow offers, or typed as `name.field`: a chip at rest, a combobox when opened. */
 function PathPicker({
@@ -114,10 +195,10 @@ function PathPicker({
           setText(value);
           setEditing(true);
         }}
-        className="flex min-h-9 w-full min-w-0 items-center rounded-control border border-line-control bg-field px-2 py-1 text-left text-code-sm hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-h-7 w-auto max-w-full min-w-0 items-center rounded-control border border-line-control bg-field px-1 py-0.5 text-left text-xs hover:border-line-strong focus-visible:outline-2 focus-visible:outline-ring"
       >
         {value ? (
-          <span className="min-w-0 max-w-full rounded-control bg-selected [overflow-wrap:anywhere] px-1.5 py-0.5 font-mono">
+          <span className="min-w-0 max-w-full rounded-control bg-selected [overflow-wrap:anywhere] px-1.5 font-mono">
             {chipWords(value)}
           </span>
         ) : (
@@ -278,10 +359,9 @@ function ValueControl({
       const typed = textOf(value) ?? "";
       return (
         <div className="flex min-w-0 flex-col gap-1">
-          <TextField
+          <CompactInput
             name={`${name}-value`}
             label={label}
-            labelHidden
             placeholder="Value"
             value={typed}
             onChange={(next) => onChange({ value: next === "" ? "" : quoted(next) })}
@@ -295,50 +375,62 @@ function ValueControl({
     }
     case "number":
       return (
-        <NumberField
+        <CompactInput
           name={`${name}-value`}
+          type="number"
           label={label}
-          labelHidden
           placeholder="Value"
-          value={numberOf(value)}
-          onChange={(next) => onChange({ value: next === undefined ? "" : numberLiteral(next) })}
+          value={numberOf(value) === undefined ? "" : String(numberOf(value))}
+          onChange={(next) =>
+            onChange({
+              value:
+                next.trim() === "" || Number.isNaN(Number(next)) ? "" : numberLiteral(Number(next)),
+            })
+          }
         />
       );
     case "range":
       return (
         <div className="flex flex-wrap gap-1.5">
-          <div className="min-w-20 flex-1">
-            <NumberField
-              name={`${name}-from`}
-              label={`${label} from`}
-              labelHidden
-              placeholder="From"
-              value={numberOf(value)}
-              onChange={(next) =>
-                onChange({ value: next === undefined ? "" : numberLiteral(next) })
-              }
-            />
-          </div>
-          <div className="min-w-20 flex-1">
-            <NumberField
-              name={`${name}-to`}
-              label={`${label} to`}
-              labelHidden
-              placeholder="To"
-              value={numberOf(to)}
-              onChange={(next) => onChange({ to: next === undefined ? "" : numberLiteral(next) })}
-            />
-          </div>
+          <CompactInput
+            name={`${name}-from`}
+            type="number"
+            label={`${label} from`}
+            placeholder="From"
+            value={numberOf(value) === undefined ? "" : String(numberOf(value))}
+            onChange={(next) =>
+              onChange({
+                value:
+                  next.trim() === "" || Number.isNaN(Number(next))
+                    ? ""
+                    : numberLiteral(Number(next)),
+              })
+            }
+          />
+          <CompactInput
+            name={`${name}-to`}
+            type="number"
+            label={`${label} to`}
+            placeholder="To"
+            value={numberOf(to) === undefined ? "" : String(numberOf(to))}
+            onChange={(next) =>
+              onChange({
+                to:
+                  next.trim() === "" || Number.isNaN(Number(next))
+                    ? ""
+                    : numberLiteral(Number(next)),
+              })
+            }
+          />
         </div>
       );
     case "enum": {
       const choices = type?.kind === "string" ? (type.enum ?? []) : [];
       const now = textOf(value) ?? "";
       return (
-        <SelectField
+        <CompactSelect
           name={`${name}-value`}
           label={label}
-          labelHidden
           value={now}
           options={[
             { value: "", label: "Choose a value" },
@@ -464,8 +556,8 @@ function ConditionRow({
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset's own box would not stack as the rows do
     <div role="group" aria-label={`Condition ${n}`} className="flex min-w-0 flex-col gap-1">
-      <div className="flex min-w-0 flex-wrap items-start gap-1.5">
-        <span className="w-9 shrink-0 pt-2 text-body-sm text-ink-muted">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <span className="w-9 shrink-0 text-xs text-ink-muted">
           {first ? "When" : join === "and" ? "and" : "or"}
         </span>
         <div className="min-w-0 max-w-full flex-[0_1_auto]">
@@ -490,28 +582,25 @@ function ConditionRow({
             }}
           />
         </div>
-        <div className="min-w-0 w-24 flex-none">
-          <SelectField
-            name={`${name}-op`}
-            label={`Condition ${n}: operator`}
-            labelHidden
-            value={ops.some((one) => one.op === condition.op) ? condition.op : ""}
-            options={[
-              ...(ops.some((one) => one.op === condition.op)
-                ? []
-                : [{ value: "", label: "Choose how it compares" }]),
-              ...ops.map((one) => ({ value: one.op, label: one.label })),
-            ]}
-            onChange={(next) => {
-              if (!next) return;
-              const op = next as Op;
-              const same = valueKind(op, type) === valueKind(condition.op, type);
-              set({ op, ...(same ? {} : { value: startingValue(op, type), to: "" }) });
-            }}
-          />
-        </div>
+        <CompactSelect
+          name={`${name}-op`}
+          label={`Condition ${n}: operator`}
+          value={ops.some((one) => one.op === condition.op) ? condition.op : ""}
+          options={[
+            ...(ops.some((one) => one.op === condition.op)
+              ? []
+              : [{ value: "", label: "Choose how it compares" }]),
+            ...ops.map((one) => ({ value: one.op, label: one.label })),
+          ]}
+          onChange={(next) => {
+            if (!next) return;
+            const op = next as Op;
+            const same = valueKind(op, type) === valueKind(condition.op, type);
+            set({ op, ...(same ? {} : { value: startingValue(op, type), to: "" }) });
+          }}
+        />
         {hasValue && !wide ? (
-          <div className="min-w-0 w-20 flex-none">
+          <div className="flex min-w-0 max-w-full flex-col">
             <ValueControl
               label={`Condition ${n}: value`}
               condition={condition}
@@ -528,7 +617,7 @@ function ConditionRow({
             aria-label={`Remove condition ${n}`}
             title="Remove condition"
             onClick={onRemove}
-            className="inline-flex size-7 shrink-0 items-center justify-center self-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
           >
             <X size={14} aria-hidden />
           </button>

@@ -142,6 +142,27 @@ test("an enum offers its values as a select", () => {
   expect(value.value).toBe("gold");
 });
 
+test("a value outside the field's values is sized to its text and never cut", () => {
+  render(<Editor start={[{ name: "t", when: "quote.tier == 'eastside'" }]} />);
+  const group = screen.getByRole("group", { name: "Case t" });
+  const value = within(group).getByLabelText("Condition 1: value") as HTMLSelectElement;
+  expect([...value.options].map((one) => one.value)).toContain("eastside");
+  expect(value.value).toBe("eastside");
+  expect(value.style.width).toContain("calc(8ch");
+  const operator = within(group).getByLabelText("Condition 1: operator") as HTMLSelectElement;
+  expect(operator.style.width).toMatch(/^calc\(\d+ch/);
+});
+
+test("a typed value's box grows with what is typed", () => {
+  render(<Editor start={[{ name: "t", when: "quote.amount > 500" }]} />);
+  const value = screen.getByLabelText("Condition 1: value") as HTMLInputElement;
+  expect(value.style.width).toContain("calc(4ch");
+  fireEvent.change(value, { target: { value: "1234567" } });
+  expect((screen.getByLabelText("Condition 1: value") as HTMLInputElement).style.width).toContain(
+    "calc(7ch",
+  );
+});
+
 test("a case from the sentence view can be written as an expression and read back", () => {
   render(<Editor start={[{ name: "t", when: "quote.amount > 500" }]} />);
   const group = screen.getByRole("group", { name: "Case t" });
