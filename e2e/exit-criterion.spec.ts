@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { writeExpression } from "./expression.ts";
 import { GitServer } from "./git-server.ts";
 import { signInWithPassword } from "./sign-in.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
@@ -269,16 +270,19 @@ test("she writes a script and a flow of core nodes in the console, and deploys t
   await ada.getByRole("button", { name: "Add step" }).click();
   await palette.getByRole("option", { name: /^Run a flow/ }).click();
   await panel.getByLabel("Which flow").selectOption("chosen");
-  await panel
-    .getByLabel("Expression that gives the flow's path")
-    .fill("trigger.total > 100.0 ? 'orders/large' : 'orders/small'");
+  await writeExpression(
+    ada,
+    panel,
+    "Expression that gives the flow's path",
+    "trigger.total > 100.0 ? 'orders/large' : 'orders/small'",
+  );
   // The box keeps the cursor after a choice, so the second is typed straight after the first.
   await panel.getByRole("combobox", { name: /Flows it may start/ }).click();
   for (const one of ["orders/large", "orders/small"]) {
     await ada.keyboard.type(one);
     await ada.getByRole("option", { name: one }).first().click();
   }
-  await panel.getByLabel("Input", { exact: true }).fill("trigger");
+  await writeExpression(ada, panel, "Input", "trigger");
   await ada.getByRole("button", { name: "Tidy up" }).click();
   const from = await ada
     .locator('.react-flow__node[data-id="start"] .react-flow__handle.source')

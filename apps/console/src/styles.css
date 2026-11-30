@@ -71,3 +71,12 @@ body,
   color: var(--vx-ink-subtle);
   font-style: italic;
 }
+
+/*
+ * An expression field has no quick fix: the squiggle and its message say what is wrong, and the
+ * person types. While one is on the page, Monaco's hover leaves out its "No quick fixes available"
+ * line, which would promise what is not built.
+ */
+body.vx-cel .monaco-hover .hover-row.status-bar {
+  display: none;
+}
