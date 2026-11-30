@@ -91,7 +91,7 @@ function places(
     const args = value.args as unknown[];
     if (value.op === "id") {
       // The short path: the step's own name, unless a macro around it binds that name.
-      if (args === from && !bound.has(from)) {
+      if ((value.args as unknown) === from && !bound.has(from)) {
         found.push({ start: value.range.start, end: value.range.end, quoted: false });
       }
       return;
