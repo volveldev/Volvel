@@ -14,7 +14,7 @@ import {
 } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import type { GraphNode } from "../flowCanvas.ts";
-import { ExpressionField } from "./ExpressionField.tsx";
+import { CelField } from "./CelField.tsx";
 import { DurationField, TagsField } from "./FlowStepFields.tsx";
 
 /**
@@ -208,10 +208,10 @@ export function NodeInputs({
         }
       />
       {whole ? (
-        <ExpressionField
+        <CelField
           name="input"
+          field="input"
           label="Input"
-          rows={3}
           value={(node.input as string | undefined) ?? ""}
           hint="An expression that gives the whole input. What the step may reach stays as it was chosen field by field."
           onChange={(input) => onChange({ input })}
@@ -279,11 +279,11 @@ export function NodeInputs({
           }
           const text = property.type === "string";
           const field = (
-            <ExpressionField
+            <CelField
               key={name}
               name={`input-${name}`}
+              field={`inputs/${name}`}
               label={label}
-              rows={text ? 1 : 2}
               value={inputs[name] ?? ""}
               placeholder={text ? "'text', or trigger.field" : "An expression"}
               hint={[
@@ -870,10 +870,10 @@ export function RespondSettings({
           onChange({ status: status === 200 ? undefined : (status ?? undefined) })
         }
       />
-      <ExpressionField
+      <CelField
         name="respond-body"
+        field="body"
         label="Body"
-        rows={3}
         value={(node.body as string | undefined) ?? ""}
         hint="An expression. An object or a list is sent as JSON, and text as it is."
         onChange={(body) => onChange({ body: body === "" ? undefined : body })}

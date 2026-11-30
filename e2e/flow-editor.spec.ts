@@ -1,4 +1,6 @@
 import { signInAs } from "./as.ts";
+import { writeExpression } from "./expression.ts";
+import { fernhillTenant } from "./fernhill.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -124,16 +126,17 @@ test("a draft flow is tested, read, previewed and undone without leaving its edi
   await expect(last).toContainText("Succeeded");
   await expect(last.getByRole("region", { name: "It gave" })).toContainText("count");
   await expect(aside.getByText("Gives 3", { exact: true })).toBeVisible();
-  await aside.getByLabel("Expression").fill("size(trigger.customr)");
+  await writeExpression(page, aside, "Expression", "size(trigger.customr)");
   await expect(aside.getByText(/customr/).last()).toBeVisible();
-  await aside.getByLabel("Expression").fill("size(trigger.customer) * 10");
+  await writeExpression(page, aside, "Expression", "size(trigger.customer) * 10");
   await expect(aside.getByText("Gives 30", { exact: true })).toBeVisible();
   // Undone and redone from outside the field: the step stays chosen, its settings in view.
   await page.getByRole("heading", { name: "Test the draft" }).click();
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(aside.getByLabel("Expression")).not.toHaveValue("size(trigger.customer) * 10");
+  const expression = aside.getByRole("button", { name: /^Expression( |$)/ });
+  await expect(expression).not.toContainText("* 10");
   await page.keyboard.press("ControlOrMeta+Shift+z");
-  await expect(aside.getByLabel("Expression")).toHaveValue("size(trigger.customer) * 10");
+  await expect(expression).toContainText("size(trigger.customer) * 10");
 
   // A step removed by mistake comes back with ⌘Z, and the draft keeps it.
   await canvas.getByText("check", { exact: true }).click();
@@ -222,6 +225,11 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
       .getByRole("complementary", { name: "Steps to add" })
       .getByRole("option", { name: new RegExp(`^${label}`) })
       .click();
+    // The new step takes the focus in its Name field once it is drawn. Pressing Add step before
+    // that would be pressed on the field the focus then moves to, and the list would not open.
+    await expect(
+      page.getByRole("complementary", { name: "The chosen step" }).getByLabel("Name").first(),
+    ).toBeFocused();
   };
   await addStep("Branch");
   await addStep("Set values");
@@ -365,4 +373,65 @@ test("steps are duplicated, copied into another flow, and a renamed case keeps i
   await call(page, "POST", `/tenants/${tenant.id}/deletion`, { confirm: tenant.slug }).catch(
     () => {},
   );
+});
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+const read = (page: Page, path: string): Promise<any> =>
+  page.evaluate(async (path) => (await fetch(`/api/v1${path}`)).json(), path);
+
+test("a name a step does not give is underlined, says why on hover, and nothing offers a fix @fernhill @builder", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  await signInAs(page, "maya");
+  const tenants = await read(page, "/tenants");
+  const tenant = tenants.items.find((one: { slug: string }) => one.slug === fernhillTenant());
+  test.skip(!tenant, "No Fernhill: set up the example first.");
+  const workspaces = await read(page, `/tenants/${tenant.id}/workspaces`);
+  const sandbox = workspaces.items.find((one: { slug: string }) => one.slug === "sandbox");
+  test.skip(!sandbox, "Fernhill has no sandbox workspace.");
+  await page.goto(
+    `/t/${tenant.id}/workspaces/${sandbox.id}/flows/edit/inventory/reorder?step=place`,
+  );
+  const aside = page.getByRole("complementary", { name: "The chosen step" });
+  const field = aside.getByRole("button", { name: /^Input( |$)/ });
+
+  // Typing the name of an earlier step and a dot lists what it returns, with each type.
+  await field.click();
+  await page.locator("[data-cel-editor]").waitFor();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("quote.");
+  const option = page.getByRole("option", { name: /^amount/ });
+  await expect(option).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("option", { name: /^needs_approval/ })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("[data-cel-editor] .view-lines")).toContainText("quote.amount");
+
+  // A name the step does not return is underlined; hovering says what it does return.
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("quote.price");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".squiggly-error")).toHaveCount(1, { timeout: 10_000 });
+  await page.locator("[data-cel-editor] .view-line span", { hasText: "price" }).last().hover();
+  const hover = page.locator(".monaco-hover:not(.hidden)").first();
+  await expect(hover).toContainText('it has no "price"', { timeout: 10_000 });
+  await expect(hover).toContainText("unit_price");
+  // The editor shows and the person types: no fix is offered, not as a button and not as a list.
+  await expect(page.getByRole("button", { name: /quick fix|use .* instead/i })).toHaveCount(0);
+  await expect(hover).not.toContainText("Quick Fix", { useInnerText: true });
+  await expect(hover).not.toContainText("No quick fixes", { useInnerText: true });
+
+  // Esc goes back to the chips with the text kept, and the mistake is said at rest.
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-cel-editor]")).toHaveCount(0);
+  await expect(field).toContainText("quote · price");
+  await expect(aside.getByText(/it has no "price"/)).toBeVisible();
+
+  // The draft is left as it was.
+  await page.getByRole("button", { name: "Discard draft" }).click();
+  await page
+    .getByRole("button", { name: /Discard/ })
+    .last()
+    .click()
+    .catch(() => {});
 });
