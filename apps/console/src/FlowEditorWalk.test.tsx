@@ -214,7 +214,8 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
-    fireEvent.change(await screen.findByLabelText("Subject"), { target: { value: "'Hello'" } });
+    fireEvent.click(await screen.findByLabelText("Subject"));
+    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
     const saved = await lastSaved();
     expect(saved.nodes.send).toMatchObject({ inputs: { subject: "'Hello'" }, with: grants });
   });
@@ -453,6 +454,7 @@ describe("the flow editor, as a person uses it", () => {
       "sub",
       "Expression that gives the flow's path",
     );
+    fireEvent.click(screen.getByLabelText("Expression that gives the flow's path"));
     fireEvent.change(screen.getByLabelText("Expression that gives the flow's path"), {
       target: { value: "" },
     });
@@ -476,9 +478,8 @@ describe("the flow editor, as a person uses it", () => {
       "Lets a few through.",
     );
     // An expression in a yes/no field is shown as the expression it is, not as "Not set".
-    expect((screen.getByLabelText(/^Flag/) as HTMLInputElement | HTMLTextAreaElement).value).toBe(
-      "trigger.flag",
-    );
+    expect(screen.getByLabelText(/^Flag/).textContent).toContain("trigger · flag");
+    fireEvent.click(screen.getByLabelText(/^Level/));
     fireEvent.change(screen.getByLabelText(/^Level/), { target: { value: "2" } });
     const saved = await lastSaved();
     expect((saved.nodes.pass as { inputs: Record<string, string> }).inputs.level).toBe("2");
@@ -493,7 +494,9 @@ describe("the flow editor, as a person uses it", () => {
       "stop",
       "An expression that gives text.",
     );
-    expect((screen.getByLabelText(/^Message/) as HTMLTextAreaElement).required).toBe(true);
+    // A needed field is not marked optional.
+    expect(screen.getByLabelText(/^Message/)).toBeTruthy();
+    expect(screen.queryByText(/^Message \(optional\)/)).toBeNull();
   });
 
   test("a question named for the form itself is flagged as it is typed (FLW-18)", async () => {

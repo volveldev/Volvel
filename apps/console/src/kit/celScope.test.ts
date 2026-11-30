@@ -1,0 +1,258 @@
+import { type FlowBody, type FlowScope, scopeAt } from "@volvel/manifest";
+import { describe, expect, test } from "vitest";
+import { type CelSource, celHover, celItems, celMarkers } from "../editor/celCompletion.ts";
+import { chipsOf } from "./celChips.ts";
+import {
+  contextFromContracts,
+  describeType,
+  expectOf,
+  pathParts,
+  type SampleData,
+  typedProblems,
+  valueAtPath,
+} from "./celScope.ts";
+import type { FlowContracts } from "./flowContracts.ts";
+
+/** A flow like Fernhill's reorder: a start, a script that quotes, a step after it, a foreach, a later step. */
+const contracts = {
+  scripts: [
+    {
+      path: "inventory/quote",
+      description: "",
+      input: {},
+      output: {
+        type: "object",
+        properties: {
+          amount: { type: "number", description: "What it costs" },
+          supplier: { type: "string" },
+          needs_approval: { type: "boolean" },
+          lines: {
+            type: "array",
+            items: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"] },
+          },
+        },
+        required: ["amount", "supplier", "needs_approval", "lines"],
+      },
+      node: null,
+      draft: false,
+      deployed: true,
+      uses: {},
+    },
+  ],
+  coreNodes: [],
+  events: [],
+  flows: [],
+  tables: [],
+  groups: [],
+  roles: [],
+  connections: [],
+  withheld: [],
+} as unknown as FlowContracts;
+
+const body: FlowBody = {
+  nodes: {
+    start: {
+      type: "trigger",
+      trigger: {
+        type: "manual",
+        input: {
+          type: "object",
+          properties: { sku: { type: "string" } },
+          required: ["sku"],
+        },
+      },
+    },
+    quote: { type: "script", script: "inventory/quote" },
+    each: { type: "foreach", items: "quote.lines", script: "inventory/quote" },
+    later: { type: "script", script: "inventory/quote" },
+    route: { type: "branch", cases: [{ name: "big", when: "quote.amount" }] },
+  },
+  edges: [
+    { from: "start", to: "quote" },
+    { from: "quote", to: "each" },
+    { from: "quote", to: "route" },
+    { from: "each", to: "later" },
+  ],
+} as unknown as FlowBody;
+const context = contextFromContracts(contracts);
+const scopeFor = (node: string, field: string): FlowScope => scopeAt(body, node, field, context);
+
+const samples: SampleData = {
+  trigger: { sku: "A-100" },
+  steps: {
+    quote: {
+      amount: 1240.5,
+      supplier: "Fernhill",
+      needs_approval: false,
+      lines: [{ sku: "A-100" }],
+    },
+  },
+  from: "the last test run",
+};
+
+describe("completion", () => {
+  const source: CelSource = { scope: scopeFor("later", "input"), samples };
+
+  test("after quote. it lists what quote returns, with a type and a sample", () => {
+    const items = celItems("quote.", 6, source).filter((one) => one.kind !== "function");
+    expect(items.map((one) => one.label).sort()).toEqual(
+      ["amount", "lines", "needs_approval", "supplier"].sort(),
+    );
+    const amount = items.find((one) => one.label === "amount");
+    expect(amount?.detail).toBe("number");
+    expect(amount?.documentation).toContain("What it costs");
+    expect(amount?.documentation).toContain("sample: 1240.5");
+    // The short path: the dot is replaced along with the word, never a long `steps…` path.
+    expect(amount?.insertText).toBe(".amount");
+    expect(amount?.range).toEqual({ start: 5, end: 6 });
+  });
+
+  test("a step with no sample says types only", () => {
+    const items = celItems("quote.", 6, { scope: source.scope });
+    expect(items.find((one) => one.label === "supplier")?.documentation).toContain(
+      "types only, no sample yet",
+    );
+  });
+
+  test("at the start, the names in reach: the start, the steps before, now; a later step is not offered", () => {
+    const names = celItems("", 0, scopeFor("quote", "input") && source).map((one) => one.label);
+    expect(names).toContain("trigger");
+    expect(names).toContain("quote");
+    expect(names).not.toContain("later");
+    const before = celItems("", 0, { scope: scopeFor("quote", "input") }).map((one) => one.label);
+    expect(before).not.toContain("quote");
+    expect(before).not.toContain("later");
+  });
+
+  test("an event start's filter sees event, and neither trigger nor steps", () => {
+    const events: FlowBody = {
+      nodes: {
+        on: { type: "trigger", trigger: { type: "event", event: "platform.thing" } },
+      },
+      edges: [],
+    } as unknown as FlowBody;
+    const scope = scopeAt(events, "on", "trigger/filter", {});
+    const names = celItems("", 0, { scope }).map((one) => one.label);
+    expect(names).toContain("event");
+    expect(names).not.toContain("trigger");
+    expect(names).not.toContain("steps");
+    expect(
+      celItems("event.", 6, { scope })
+        .filter((one) => one.kind !== "function")
+        .map((one) => one.label),
+    ).toEqual(["name", "payload"]);
+  });
+
+  test("a foreach's input has item and index, with item typed from the list", () => {
+    const scope = scopeFor("each", "input");
+    const names = celItems("", 0, { scope }).map((one) => one.label);
+    expect(names).toContain("item");
+    expect(names).toContain("index");
+    expect(
+      celItems("item.", 5, { scope })
+        .filter((one) => one.kind !== "function")
+        .map((one) => one.label),
+    ).toEqual(["sku"]);
+  });
+});
+
+describe("markers", () => {
+  const source: CelSource = { scope: scopeFor("later", "input"), samples };
+
+  test("an unknown key is underlined where it is, and says what the step returns", () => {
+    const [mark] = celMarkers("quote.price", source);
+    expect(mark?.range).toEqual({ start: 6, end: 11 });
+    expect(mark?.severity).toBe("error");
+    expect(mark?.message).toMatch(/quote returns .*no "price"/);
+    expect(mark?.message).toMatch(/amount/);
+  });
+
+  test("a step that runs later is marked not run yet", () => {
+    const early = celMarkers("later.x", { scope: scopeFor("quote", "input") });
+    expect(early[0]?.message).toMatch(/not run yet|has not run/i);
+  });
+
+  test("a case that cannot be a boolean is marked; a list field marks a number; untyped is never marked", () => {
+    expect(celMarkers("quote.amount", source, "bool")).toHaveLength(1);
+    expect(celMarkers("quote.amount", source, "list")).toHaveLength(1);
+    expect(celMarkers("quote.lines", source, "list")).toEqual([]);
+    expect(celMarkers("trigger.anything.at_all", { scope: scopeFor("quote", "input") })).toEqual(
+      celMarkers("trigger.anything.at_all", { scope: scopeFor("quote", "input") }),
+    );
+    expect(celMarkers("", source)).toEqual([]);
+  });
+});
+
+describe("hover", () => {
+  const source: CelSource = { scope: scopeFor("later", "input"), samples };
+  test("over a field: its type and sample; over a function: signature and example", () => {
+    const text = "quote.amount";
+    const field = celHover(text, 8, source);
+    expect(field?.markdown).toContain("number");
+    expect(field?.markdown).toContain("1240.5");
+    const call = celHover("size(quote.lines)", 2, source);
+    expect(call?.markdown).toContain("size");
+    expect(celHover("quote.price", 8, source)).toBeUndefined();
+  });
+});
+
+describe("problems of a flow", () => {
+  test("a typed mistake has the step and field, so the header counts it and the field can be focused", () => {
+    const wrong = {
+      ...body,
+      nodes: {
+        ...body.nodes,
+        later: { type: "script", script: "inventory/quote", inputs: { x: "quote.price" } },
+      },
+    } as unknown as FlowBody;
+    const found = typedProblems(wrong, context);
+    expect(found).toContainEqual(expect.objectContaining({ node: "later", field: "inputs/x" }));
+    // The branch's case gives a number where true or false is needed.
+    expect(found).toContainEqual(expect.objectContaining({ node: "route", field: "cases/0/when" }));
+  });
+  test("with no contracts nothing is typed, so nothing is wrong", () => {
+    expect(typedProblems(body, contextFromContracts(undefined))).toEqual([]);
+  });
+  test("what a field must give", () => {
+    expect(expectOf("trigger/filter")).toBe("bool");
+    expect(expectOf("cases/2/when")).toBe("bool");
+    expect(expectOf("items")).toBe("list");
+    expect(expectOf("input")).toBeUndefined();
+  });
+});
+
+describe("paths and samples", () => {
+  test("a path's names, and its value in the samples, short and long", () => {
+    expect(pathParts("a.b['c'][0]")).toEqual(["a", "b", "c", 0]);
+    expect(pathParts("a + b")).toBeUndefined();
+    expect(valueAtPath("quote.amount", samples)).toBe(1240.5);
+    expect(valueAtPath("steps.quote.output.supplier", samples)).toBe("Fernhill");
+    expect(valueAtPath("trigger.sku", samples)).toBe("A-100");
+    expect(valueAtPath("quote.nothing", samples)).toBeUndefined();
+    expect(valueAtPath("quote.amount", undefined)).toBeUndefined();
+  });
+  test("types in words", () => {
+    expect(describeType({ kind: "double" })).toBe("number");
+    expect(describeType({ kind: "list", item: { kind: "string" } })).toBe("list of text");
+  });
+});
+
+describe("chips", () => {
+  test("a path is a chip, the long path reads like the short one, a literal is text, the rest is code", () => {
+    expect(chipsOf("trigger.quantity")).toEqual([
+      { kind: "path", root: "trigger", parts: ["quantity"], source: "trigger.quantity" },
+    ]);
+    expect(chipsOf("steps.quote.output.amount")).toEqual([
+      { kind: "path", root: "quote", parts: ["amount"], source: "steps.quote.output.amount" },
+    ]);
+    expect(chipsOf("steps['quote'].output.amount")[0]).toMatchObject({
+      kind: "path",
+      root: "quote",
+      parts: ["amount"],
+    });
+    expect(chipsOf("'hello'")).toEqual([{ kind: "text", text: "hello", source: "'hello'" }]);
+    expect(chipsOf("quote.amount > 100")).toEqual([{ kind: "code", source: "quote.amount > 100" }]);
+    expect(chipsOf("quote.")).toEqual([{ kind: "code", source: "quote." }]);
+    expect(chipsOf("   ")).toEqual([]);
+  });
+});

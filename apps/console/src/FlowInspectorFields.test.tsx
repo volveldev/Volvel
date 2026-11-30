@@ -112,8 +112,14 @@ const lastSaved = async (): Promise<FlowBody> => {
   await new Promise((resolve) => setTimeout(resolve, 1500));
   return (puts.at(-1) as (typeof puts)[number]).body.body;
 };
+/** An expression field shows chips until it is opened: opening it is what a person does first. */
+const open = (label: string) => {
+  const field = screen.getByLabelText(label);
+  if (field.hasAttribute("data-cel-chips")) fireEvent.click(field);
+  return screen.getByLabelText(label);
+};
 const change = (label: string, value: string) =>
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.change(open(label), { target: { value } });
 
 describe("the inspector of a flow's steps", () => {
   test("a For each says how many items run at once (FLW-MP1)", async () => {
@@ -394,9 +400,7 @@ describe("the inspector of a flow's steps", () => {
       "Sends a message.",
     );
     // An expression that is not a chosen connection is shown as the expression it is.
-    expect((screen.getByLabelText("Mail connection") as HTMLTextAreaElement).value).toBe(
-      "trigger.connection",
-    );
+    expect(screen.getByLabelText("Mail connection").textContent).toContain("trigger · connection");
     expect(
       (screen.getByRole("checkbox", { name: "Use an expression" }) as HTMLInputElement).checked,
     ).toBe(true);

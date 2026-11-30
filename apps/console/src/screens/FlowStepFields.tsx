@@ -11,6 +11,7 @@ import {
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { useLoad } from "../api.ts";
+import { CelField } from "./CelField.tsx";
 import {
   FIELD_TYPES,
   type FieldType,
@@ -273,10 +274,12 @@ export function EventStartFields({
         empty="This workspace has no events yet."
         onChange={(value) => onEvent(value ?? "")}
       />
-      <TextAreaField
+      <CelField
         name="filter"
-        label="Only when (optional)"
-        rows={2}
+        field="trigger/filter"
+        label="Only when"
+        expect="bool"
+        preview={false}
         value={filter ?? ""}
         required={false}
         disabled={readOnly === true}

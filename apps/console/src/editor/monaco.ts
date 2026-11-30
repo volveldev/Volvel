@@ -90,6 +90,13 @@ monaco.typescript.typescriptDefaults.addExtraLib(
   "file:///node_modules/zod/package.json",
 );
 
+/** A token's color as Monaco's rules want it: six hex digits, no hash. Anything else is a neutral grey. */
+function hex(color: string): string {
+  const short = color.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i);
+  if (short) return `${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`;
+  return color.match(/^#([0-9a-f]{6})/i)?.[1] ?? "808080";
+}
+
 /** The editor's colors, read from the kit's tokens so that it follows the theme and a tenant's branding. */
 export function applyTheme() {
   const style = getComputedStyle(document.documentElement);
@@ -98,7 +105,15 @@ export function applyTheme() {
   monaco.editor.defineTheme("vx", {
     base: dark ? "vs-dark" : "vs",
     inherit: true,
-    rules: [],
+    // The CEL language's token classes, from the kit's tokens, so light and dark follow the theme.
+    rules: [
+      { token: "string.cel", foreground: hex(token("success")) },
+      { token: "number.cel", foreground: hex(token("attention")) },
+      { token: "keyword.cel", foreground: hex(token("ink-muted")), fontStyle: "bold" },
+      { token: "function.cel", foreground: hex(token("action")) },
+      { token: "root.cel", foreground: hex(token("ink")), fontStyle: "bold" },
+      { token: "operator.cel", foreground: hex(token("ink-muted")) },
+    ],
     colors: {
       "editor.background": token("sunken"),
       "editor.foreground": token("ink"),

@@ -2,12 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import {
-  ExpressionField,
-  ExpressionPreview,
-  PREVIEW_DELAY_MS,
-  shortJson,
-} from "./screens/ExpressionField.tsx";
+import { CelField, ExpressionPreview, PREVIEW_DELAY_MS, shortJson } from "./screens/CelField.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 let asked: URLSearchParams[];
@@ -48,7 +43,7 @@ function Field({
     <ExpressionPreview.Provider
       value={{ root, flowRun: noRun ? undefined : "r1", flow: "orders/intake", version: "1" }}
     >
-      <ExpressionField
+      <CelField
         name="x"
         label="Expression"
         value={value}
@@ -68,6 +63,7 @@ const settle = async () => {
 
 test("asks once typing stops, against the test run, and shows what it gives", async () => {
   render(<Field />);
+  fireEvent.click(screen.getByRole("button", { name: "Expression" }));
   const input = screen.getByLabelText("Expression");
   for (const text of ["s", "st", "steps.totals.output.count"]) {
     fireEvent.change(input, { target: { value: text } });
@@ -124,4 +120,35 @@ test("a long value is shortened to one line", () => {
   expect(shortJson({ a: 1 })).toBe('{"a":1}');
   expect(shortJson("x".repeat(500))).toHaveLength(160);
   expect(shortJson(undefined)).toBe("null");
+});
+
+test("at rest the field shows chips; Enter opens the editor and Escape returns, keeping the text", () => {
+  render(<Field start="trigger.quantity" />);
+  const chip = screen.getByRole("button", { name: "Expression" });
+  expect(chip.textContent).toContain("trigger · quantity");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(chip);
+  const box = screen.getByRole("textbox", { name: "Expression" }) as HTMLTextAreaElement;
+  expect(box.value).toBe("trigger.quantity");
+  fireEvent.change(box, { target: { value: "trigger.quantity + 1" } });
+  fireEvent.keyDown(box, { key: "Escape" });
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByRole("button", { name: "Expression" }).textContent).toContain(
+    "trigger.quantity + 1",
+  );
+  // Focus is back on the chips.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Expression" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expression" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Expression" }), { key: "Enter" });
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+test("Open editor shows the data you can use and what it gives", async () => {
+  render(<Field start="trigger.x" />);
+  fireEvent.click(screen.getByRole("button", { name: "Open editor for Expression" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(screen.getByText("Data you can use here")).toBeTruthy();
+  expect(screen.getByText("With the test run's data, this gives")).toBeTruthy();
 });

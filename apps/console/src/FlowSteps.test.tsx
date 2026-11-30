@@ -63,6 +63,7 @@ test("a node's input is filled in field by field, and choosing a connection hand
   );
   expect(screen.getByText("Sends a message through an SMTP connection.")).toBeTruthy();
   expect(screen.getByLabelText("Message (optional)")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Subject"));
   fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
   expect(changes.at(-1)).toEqual({ inputs: { subject: "'Hello'" }, with: undefined });
 
@@ -194,6 +195,7 @@ test("editing one field keeps the grants written in code (FLW-05)", () => {
   render(
     <NodeInputs node={node} spec={sendEmail} choices={choices} onChange={(c) => changes.push(c)} />,
   );
+  fireEvent.click(screen.getByLabelText("Subject"));
   fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
   expect(changes.at(-1)).toEqual({ inputs: { subject: "'Hello'" }, with: written });
 });

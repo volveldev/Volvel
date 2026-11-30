@@ -1,0 +1,133 @@
+import {
+  type Completion,
+  checkExpression,
+  completionsAt,
+  EXPRESSION_FUNCTIONS,
+  type FlowScope,
+  type ScopeKind,
+  type SourceRange,
+} from "@volvel/manifest";
+import { describeType, type SampleData, sampleText, valueAtPath } from "../kit/celScope.ts";
+
+/**
+ * What the CEL editor shows, worked out without Monaco so that it is tested as a function: the
+ * completions at a place, the hover over a name, and the markers of an expression. The Monaco
+ * side (`cel.ts`) only maps these to its own shapes.
+ */
+
+export type CelItemKind = Completion["kind"];
+
+export interface CelItem {
+  label: string;
+  kind: CelItemKind;
+  /** The type, in words, with "optional" when it may be absent. */
+  detail: string;
+  /** The description, and the sample under it. */
+  documentation: string;
+  /** The sample as a short line, drawn at the end of the row; none when there is no sample. */
+  sample?: string;
+  insertText: string;
+  /** The range the text replaces, as offsets. */
+  range: SourceRange;
+  sortText: string;
+}
+
+/** What an editor knows about the field it is in: the names in reach and what they held on the last run. */
+export interface CelSource {
+  scope: FlowScope;
+  samples?: SampleData | undefined;
+}
+
+const CHAIN =
+  /[A-Za-z_][A-Za-z0-9_]*(?:\.\??[A-Za-z_][A-Za-z0-9_]*|\[\??(?:'[^']*'|"[^"]*"|[0-9]+)\])*$/;
+
+/** The path the cursor is reading: what stands before `end` as a plain chain, or "". */
+function chainBefore(text: string, end: number): string {
+  return text.slice(0, end).match(CHAIN)?.[0] ?? "";
+}
+
+const BUCKET: Record<CelItemKind, string> = {
+  start: "0",
+  field: "1",
+  step: "2",
+  keyword: "8",
+  function: "9",
+};
+
+/** What can be written at `offset`, each with its type and, where one is known, a sample. */
+export function celItems(text: string, offset: number, source: CelSource): CelItem[] {
+  const found = completionsAt(text, offset, source.scope);
+  return found.map((one) => {
+    const dotted = text[one.replace.start] === ".";
+    const receiver = dotted ? chainBefore(text, one.replace.start) : "";
+    const plain = one.kind === "function" || one.kind === "keyword";
+    const path = plain ? "" : receiver ? `${receiver}.${one.label}` : one.label;
+    const sample = one.sample ?? (path ? valueAtPath(path, source.samples) : undefined);
+    const type = one.kind === "function" ? (one.signature ?? "") : describeType(one.type);
+    const lines = [one.description];
+    if (sample !== undefined) lines.push(`sample: ${sampleText(sample, 200)}`);
+    else if (path) lines.push("types only, no sample yet");
+    return {
+      label: one.label,
+      kind: one.kind,
+      detail: one.optional ? `${type}, optional` : type,
+      documentation: lines.filter(Boolean).join("\n\n"),
+      ...(sample !== undefined ? { sample: sampleText(sample, 28) } : {}),
+      insertText: one.insert,
+      range: one.replace,
+      sortText: `${BUCKET[one.kind]}${one.label}`,
+    };
+  });
+}
+
+/** What hovering at `offset` says, or undefined when there is nothing to say. Markdown. */
+export function celHover(
+  text: string,
+  offset: number,
+  source: CelSource,
+): { range: SourceRange; markdown: string } | undefined {
+  const behind = (/[A-Za-z0-9_]*$/.exec(text.slice(0, offset))?.[0] ?? "").length;
+  const ahead = (/^[A-Za-z0-9_]*/.exec(text.slice(offset))?.[0] ?? "").length;
+  const start = offset - behind;
+  const end = offset + ahead;
+  const word = text.slice(start, end);
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(word)) return undefined;
+  const range = { start, end };
+  const dot =
+    text[start - 1] === "." ? start - 1 : text.slice(start - 2, start) === ".?" ? start - 2 : -1;
+  const head = dot >= 0 ? chainBefore(text, dot) : "";
+  // A function: written with parentheses, or after a value that is not in the scope.
+  const words = EXPRESSION_FUNCTIONS.find((one) => one.name === word);
+  if (words && (text[end] === "(" || (dot >= 0 && !head))) {
+    return {
+      range,
+      markdown: `\`${words.signature}\`\n\n${words.description}\n\nExample: \`${words.example}\``,
+    };
+  }
+  const path = head ? `${head}.${word}` : word;
+  const type = checkExpression(path, source.scope).type;
+  if (!type) return undefined;
+  const lines = [`**${word}**: ${describeType(type)}`];
+  const sample = valueAtPath(path, source.samples);
+  if (sample !== undefined) lines.push(`sample: \`${sampleText(sample, 200)}\``);
+  return { range, markdown: lines.join("\n\n") };
+}
+
+export interface CelMarker {
+  range: SourceRange;
+  severity: "error" | "warning";
+  message: string;
+}
+
+/** The wavy underlines of an expression, as offsets. Untyped values never have one. */
+export function celMarkers(text: string, source: CelSource, expect?: ScopeKind): CelMarker[] {
+  const { diagnostics } = checkExpression(text, source.scope, expect ? { expect } : {});
+  return diagnostics.map((one) => ({
+    range:
+      one.range.end > one.range.start
+        ? one.range
+        : { start: one.range.start, end: Math.min(text.length, one.range.start + 1) },
+    severity: one.severity,
+    message: one.message,
+  }));
+}
