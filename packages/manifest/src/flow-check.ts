@@ -446,7 +446,7 @@ class Walk {
       ) {
         this.add(
           node.range,
-          "error",
+          "warning",
           "maybe_step",
           `${name} did not run on every path that leads here, so it may not be there. Check has(steps.${name}) first, or write steps.?${name}`,
         );
@@ -531,7 +531,17 @@ class Walk {
       // untyped start (the object is open) may send it.
       const unsure = found.from !== undefined && ty.open !== false;
       if (found.optional && !chain && !guarded && !unsure) {
-        this.add(range, "error", "optional_field", this.optionalMessage(target, field, found));
+        // A step that may not have run, or that took its error path, is a warning: a path that
+        // reaches the read may always have it. A field a typed start never sends is an error.
+        const target_ = pathOf(target);
+        const stepRead =
+          target_ === "steps" || (target_ !== undefined && /^steps\.[^.]+$/.test(target_));
+        this.add(
+          range,
+          stepRead ? "warning" : "error",
+          "optional_field",
+          this.optionalMessage(target, field, found),
+        );
       }
       return wrap(asTy(found.type));
     }
@@ -544,7 +554,7 @@ class Walk {
       if (field === "output" && "error" in ty.fields) {
         this.add(
           range,
-          chain || guarded ? "warning" : "error",
+          "warning",
           "step_error_path",
           `steps.${step}.output is not there on the error path; use steps.${step}.error.message`,
         );

@@ -12,13 +12,13 @@
     `amount`): the message says what it does return;
   - a start field that is optional, or a field a step may not give, read without a guard. Write
     `.?name`, or check `has(...)` first;
-  - a step read where it may not have run (after a branch, or on only one of the ways to here).
-    Check `has(steps.name)` first. After a join of parallel steps, every one of them has run;
   - text added to a number, or a number to a whole number: write `1.0` for a number, or wrap one
     side in `int()` or `string()`;
   - a branch's `when` or an event start's `filter` that does not give true or false, a foreach
     `items` that is not a list, a wait's `until` that is not text or a moment, a response header
     that is not text.
+- A step that may not have run (after a branch rejoins) is shown as a warning in the editor, and
+  never refuses anything.
 - **A value whose type is not known is never refused.** A script with no declared `output`, a step
   that gives `any`, and an object whose keys are not declared are read as you like. A script whose
   output schema lists no properties declares nothing, and is read as untyped too. A flow with one

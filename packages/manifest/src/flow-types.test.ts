@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { checkExpression } from "./flow-check.js";
+import { scopeAt } from "./flow-scope.js";
 import { checkFlowTypes, flowTypeProblemText } from "./flow-types.js";
 
 const quote = (properties: Record<string, unknown>) => ({
@@ -90,6 +92,36 @@ describe("checkFlowTypes", () => {
       ],
     );
     expect(checkFlowTypes([quote({}), parallel])).toEqual([]);
+  });
+
+  test("a step that only maybe ran is a warning, never a refusal", () => {
+    const body = {
+      nodes: {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        size: { type: "branch", cases: [{ name: "large", when: "true" }] },
+        large_path: { type: "set", values: { kind: "'large'" } },
+        small_path: { type: "set", values: { kind: "'small'" } },
+        together: { type: "join" },
+        done: {
+          type: "set",
+          values: {
+            kind: "has(steps.large_path) ? steps.large_path.output.kind : steps.small_path.output.kind",
+          },
+        },
+      },
+      edges: [
+        { from: "start", to: "size" },
+        { from: "size", to: "large_path", output: "large" },
+        { from: "size", to: "small_path", output: "otherwise" },
+        { from: "large_path", to: "together" },
+        { from: "small_path", to: "together" },
+        { from: "together", to: "done" },
+      ],
+    };
+    expect(checkFlowTypes([flow(body.nodes, body.edges)])).toEqual([]);
+    const scope = scopeAt(body as never, "done", "values/kind");
+    const found = checkExpression(body.nodes.done.values.kind, scope).diagnostics;
+    expect(found.map((one) => one.severity)).toEqual(["warning"]);
   });
 
   test("only limits the flows checked", () => {

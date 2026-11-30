@@ -190,7 +190,7 @@ function bundle(
         small_path: set({ kind: "'small'" }),
         together: { type: "join" },
         done: set({
-          kind: "has(steps.large_path) ? steps.large_path.output.kind : (has(steps.small_path) ? steps.small_path.output.kind : '')",
+          kind: "has(steps.large_path) ? steps.large_path.output.kind : steps.small_path.output.kind",
         }),
       },
       [

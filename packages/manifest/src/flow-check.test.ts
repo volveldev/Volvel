@@ -325,10 +325,10 @@ describe("each message names the step, the field and what exists", () => {
     ]);
   });
 
-  test("the unreachable branches of the table (a step ran on some ways) are errors, not hints", () => {
+  test("the unreachable branches of the table (a step ran on some ways) are warnings: a path that reaches it may always have it", () => {
     expect(
       only("steps.approve.output.total", scopeAt(branched, "place", "values/y", context)).severity,
-    ).toBe("error");
+    ).toBe("warning");
   });
 });
 
