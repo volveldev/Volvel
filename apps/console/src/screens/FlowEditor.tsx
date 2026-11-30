@@ -25,7 +25,6 @@ import {
   type Connection,
   Controls,
   type Edge,
-  MiniMap,
   ReactFlow,
   type ReactFlowInstance,
   useEdgesState,
@@ -159,6 +158,7 @@ import {
   stepToward,
   wayOf,
 } from "./flow/canvasKeys.ts";
+import { FlowMiniMap } from "./flow/FlowMiniMap.tsx";
 import { LIT } from "./flow/kindFamily.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
@@ -2637,9 +2637,7 @@ export function FlowEditor({
                             <Background />
                             <Controls onFitView={() => fitFlow(glide(200))} />
                             {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
-                            {testing ? null : (
-                              <MiniMap pannable zoomable className="max-sm:hidden" />
-                            )}
+                            {testing ? null : <FlowMiniMap className="max-sm:hidden" />}
                           </ReactFlow>
                         </NodeUnreached.Provider>
                       </NodeRuns.Provider>

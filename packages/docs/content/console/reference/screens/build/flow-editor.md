@@ -79,7 +79,7 @@ Changing the direction is one **Undo**. Press **Tidy up** after it to lay the st
 | Connection points | Drag from one to another step to connect them. A step leaves by **next**, or by one point for each case of a **Branch** (and **otherwise**), or each outcome of an **Approval**: **approved**, **refused** and **gave up**. The labels are on the step, in a fixed order; a connection's name is read out to a screen reader. |
 | The red point | The error path, "on error". Its connection is dashed. It is on every step that can fail: not on a start, a **Join**, a **Wait** for a time, or a **Fail**. A **Wait** until a date has one. |
 | Zoom | From 0.2 to 1.5. The zoom buttons, **Fit view**, and the lock are at the bottom left. A flow opens fitted in view. One too large for the screen opens from its first step: drawn top to bottom, as wide as the screen; drawn left to right, at its left. A step is never drawn under 44 pixels high, so it can be tapped. |
-| Minimap | Hidden under 640 pixels wide and while the test panel is open. |
+| Minimap | Each step in its kind's color, a step with problems outlined in red, the chosen step outlined thicker. Hidden under 640 pixels wide and while the test panel is open. |
 | Selecting | Click a step to choose it; its name is in the address (`?step=`). :kbd[Ctrl] or :kbd[⌘] click, or hold :kbd[Shift] and drag a box, to choose several steps. |
 
 The viewport is kept for each flow for the browser session.
