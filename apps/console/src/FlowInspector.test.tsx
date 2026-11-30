@@ -50,10 +50,12 @@ test("a section a kind does not use is not drawn, and the ones it does are label
       bodies={{ runs: <p>What starts it</p>, input: <p>never drawn</p>, next: <p>Goes on</p> }}
     />,
   );
-  expect(screen.getByRole("region", { name: "Runs" }).getAttribute("data-section")).toBe("runs");
-  expect(screen.getByRole("region", { name: "Then" })).toBeTruthy();
+  expect(
+    screen.getByRole("region", { name: "What the step is" }).getAttribute("data-section"),
+  ).toBe("runs");
+  expect(screen.getByRole("region", { name: "What follows" })).toBeTruthy();
   expect(screen.queryByText("never drawn")).toBeNull();
-  expect(screen.queryByRole("region", { name: "Input" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "What it takes" })).toBeNull();
 });
 
 const targets = [

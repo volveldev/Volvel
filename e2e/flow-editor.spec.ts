@@ -228,6 +228,8 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
   const aside = page.getByRole("complementary", { name: "The chosen step" });
   const pick = async (step: string, field: string, target: string) => {
     // The cards are chosen by clicking: the list of steps that was a keyboard route is gone (#159 brings one back).
+    // Fitted first: the canvas was left on the step that was added last.
+    await page.getByRole("button", { name: /fit view/i }).click();
     await canvas.getByText(step, { exact: true }).click();
     await aside.getByLabel(field).selectOption(target);
   };

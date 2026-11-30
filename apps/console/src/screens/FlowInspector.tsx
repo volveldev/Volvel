@@ -72,6 +72,19 @@ export function sectionsFor(type: string, ports: readonly { id: string }[]): Sec
   return SECTION_ORDER.filter((name) => used.has(name));
 }
 
+/**
+ * What each section is called to a screen reader. The visible heading is the design's word; the
+ * region is named differently so that "Input", the field, is the only thing found by that name.
+ */
+export const SECTION_LABELS: Record<SectionName, string> = {
+  runs: "What the step is",
+  input: "What it takes",
+  uses: "What it reaches",
+  next: "What follows",
+  where: "Where each outcome goes",
+  fails: "Failure path",
+};
+
 const HEADING =
   "m-0 text-meta font-semibold uppercase tracking-wider text-ink-subtle [font-variant-caps:all-small-caps]";
 
@@ -79,11 +92,14 @@ const HEADING =
 function Group({
   name,
   title,
+  label = title,
   children,
   headingRef,
 }: {
   name: string;
   title: string;
+  /** The region's name for a screen reader, when it is not its heading. */
+  label?: string;
   children: ReactNode;
   headingRef?: boolean;
 }) {
@@ -91,7 +107,7 @@ function Group({
   return (
     <section
       data-section={name}
-      aria-labelledby={id}
+      aria-label={label}
       className="flex min-w-0 flex-col gap-3 border-line border-t pt-3"
     >
       <h3 id={id} tabIndex={headingRef ? -1 : undefined} className={`${HEADING} outline-none`}>
@@ -111,7 +127,7 @@ export function InspectorSection({
   children: ReactNode;
 }) {
   return (
-    <Group name={section} title={SECTION_TITLES[section]}>
+    <Group name={section} title={SECTION_TITLES[section]} label={SECTION_LABELS[section]}>
       {children}
     </Group>
   );

@@ -457,7 +457,7 @@ describe("the inspector of a flow's steps", () => {
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
     await waitFor(() => expect(sections()).toEqual(["runs", "where", "fails"]));
     // Each section is a labelled region, headed in the design's words.
-    expect(within(aside()).getByRole("region", { name: "Where each goes" })).toBeTruthy();
+    expect(within(aside()).getByRole("region", { name: "Where each outcome goes" })).toBeTruthy();
   });
 
   test("the header's count goes to the first problem, and on each press to the next", async () => {
