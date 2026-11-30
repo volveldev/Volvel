@@ -31,7 +31,9 @@ test("every function the reference lists gives what its example says", async () 
 });
 
 test("the names an expression may read are the ones the evaluator is told, each with its words", () => {
-  expect(EXPRESSION_ROOTS).toEqual(EXPRESSION_NAMES.map((one) => one.name));
+  expect(EXPRESSION_ROOTS).toEqual(
+    EXPRESSION_NAMES.filter((one) => !one.family).map((one) => one.name),
+  );
   for (const one of EXPRESSION_NAMES) expect(one.description, one.name).toMatch(/\.$/);
 });
 

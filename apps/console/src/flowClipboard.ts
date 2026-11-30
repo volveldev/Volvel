@@ -1,4 +1,4 @@
-import { renameInNode } from "./flowRename.ts";
+import { freeStepName, renameInNode, STEP_NAME } from "./flowRename.ts";
 
 /**
  * Steps copied from a flow, and pasted into the same flow or another (phase
@@ -37,8 +37,6 @@ export function copySteps(steps: ClipStep[], edges: ClipEdge[], chosen: Set<stri
   };
 }
 
-/** A step's name, as the flow's schema takes it. */
-const STEP_NAME = /^[a-z][a-z0-9_]*$/;
 /** The kinds of step a flow has. */
 const STEP_TYPES = new Set([
   "trigger",
@@ -103,10 +101,12 @@ export function readClip(text: string): Clip | undefined {
   return readClipReport(text).clip;
 }
 
-/** A step name not yet taken: the name itself, or with `_2`, `_3` and on. */
+/**
+ * A step name not yet taken, and not one an expression keeps: the name itself, or with `_2`, `_3`
+ * and on. A pasted step called `list` becomes `list_step`, and what reads it follows.
+ */
 function free(base: string, taken: Set<string>): string {
-  let id = base;
-  for (let n = 2; taken.has(id); n++) id = `${base}_${n}`;
+  const id = freeStepName(base, taken);
   taken.add(id);
   return id;
 }
