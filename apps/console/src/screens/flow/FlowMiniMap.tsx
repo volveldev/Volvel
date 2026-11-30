@@ -1,5 +1,6 @@
-import { MiniMap, type MiniMapNodeProps } from "@xyflow/react";
-import { useCallback, useContext } from "react";
+import { ControlButton, MiniMap, type MiniMapNodeProps } from "@xyflow/react";
+import { Map as MapIcon } from "lucide-react";
+import { useCallback, useContext, useState } from "react";
 import { type CanvasNode, NodeProblems } from "../FlowCanvasParts.tsx";
 import { kindColor, kindFamily } from "./kindFamily.ts";
 
@@ -8,6 +9,11 @@ import { kindColor, kindFamily } from "./kindFamily.ts";
  * rest), so the shape of a large flow shows at a glance. A step with problems is outlined in
  * danger, the chosen step with a thicker outline. The colours are the kit's tokens, painted as
  * `var()`s from a style, so the map follows light and dark the moment the look changes.
+ *
+ * The map shows from `lg` up. Below that (a tablet) it would sit over the steps in the canvas's
+ * corner, and a flow there is usually wider than the canvas and panned, so no fit padding can keep
+ * that corner clear: it is hidden, and a button on the zoom controls shows it. On a phone there is
+ * no map and no button.
  */
 
 /** A step's colours on the minimap: its kind's ink, outlined in danger when it has problems. */
@@ -78,5 +84,57 @@ export function FlowMiniMap({ className }: { className?: string }) {
       nodeComponent={MapStep}
       {...(className ? { className } : {})}
     />
+  );
+}
+
+/** Where the choice to show the map below `lg` is kept, for this browser: a convenience only. */
+const SHOWN_KEY = "vx-flow-minimap";
+
+/** Whether the map is shown below `lg`, as this browser last left it, and the way to change it. */
+export function useMiniMapShown(): [boolean, (shown: boolean) => void] {
+  const [shown, setShown] = useState(() => {
+    try {
+      return localStorage.getItem(SHOWN_KEY) === "shown";
+    } catch {
+      return false;
+    }
+  });
+  const change = useCallback((next: boolean) => {
+    setShown(next);
+    try {
+      if (next) localStorage.setItem(SHOWN_KEY, "shown");
+      else localStorage.removeItem(SHOWN_KEY);
+    } catch {
+      // Not kept: the map is shown or hidden for this visit only.
+    }
+  }, []);
+  return [shown, change];
+}
+
+/** The map's classes: from `lg` up always shown, from `sm` when asked for, never on a phone. */
+export const miniMapClass = (shown: boolean): string => (shown ? "max-sm:hidden" : "max-lg:hidden");
+
+/** The button on the zoom controls that shows or hides the map, from `sm` to `lg` only. */
+export function MiniMapToggle({
+  shown,
+  onChange,
+}: {
+  shown: boolean;
+  onChange: (shown: boolean) => void;
+}) {
+  return (
+    <ControlButton
+      // Important: xyflow's own layer sets its buttons' display, after the console's utilities.
+      className="max-sm:hidden! lg:hidden!"
+      onClick={() => onChange(!shown)}
+      aria-label="Map of the flow"
+      aria-pressed={shown}
+      title={shown ? "Hide the map" : "Show the map"}
+      // Pressed, it reads as on: sunk, its icon in the action colour.
+      {...(shown ? { style: { background: "var(--vx-sunken)", color: "var(--vx-action)" } } : {})}
+    >
+      {/* xyflow fills its buttons' icons; this one is drawn in strokes. */}
+      <MapIcon aria-hidden style={{ fill: "none" }} />
+    </ControlButton>
   );
 }

@@ -158,7 +158,7 @@ import {
   stepToward,
   wayOf,
 } from "./flow/canvasKeys.ts";
-import { FlowMiniMap } from "./flow/FlowMiniMap.tsx";
+import { FlowMiniMap, MiniMapToggle, miniMapClass, useMiniMapShown } from "./flow/FlowMiniMap.tsx";
 import { LIT } from "./flow/kindFamily.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
@@ -881,6 +881,8 @@ export function FlowEditor({
   // The test run shown is in the address (`?run=`), so a reload, Back and a pasted link show it again.
   const [runParam, setRunParam] = useUrlParam("run");
   const [testing, setTesting] = useState(runParam !== undefined);
+  // Below `lg` the minimap is shown only when asked for: there it would cover steps.
+  const [mapShown, setMapShown] = useMiniMapShown();
   const [testRunId, setTestRunId] = useState<string | undefined>(runParam);
   // The draft is being saved before a test starts.
   const [startingTest, setStartingTest] = useState(false);
@@ -2635,9 +2637,13 @@ export function FlowEditor({
                             className="focus-visible:outline-offset-[-2px]"
                           >
                             <Background />
-                            <Controls onFitView={() => fitFlow(glide(200))} />
+                            <Controls onFitView={() => fitFlow(glide(200))}>
+                              {testing ? null : (
+                                <MiniMapToggle shown={mapShown} onChange={setMapShown} />
+                              )}
+                            </Controls>
                             {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
-                            {testing ? null : <FlowMiniMap className="max-sm:hidden" />}
+                            {testing ? null : <FlowMiniMap className={miniMapClass(mapShown)} />}
                           </ReactFlow>
                         </NodeUnreached.Provider>
                       </NodeRuns.Provider>
