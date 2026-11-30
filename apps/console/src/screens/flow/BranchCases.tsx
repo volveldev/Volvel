@@ -1,4 +1,4 @@
-import { Button, Dialog, Popover, TextField, useSortable } from "@volvel/ui";
+import { Button, Dialog, Popover, TextField, useKeys, useSortable } from "@volvel/ui";
 import { GripVertical, Plus, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { OTHERWISE } from "../../flowCanvas.ts";
@@ -21,6 +21,9 @@ export interface Case {
   name: string;
   when: string;
 }
+
+/** How long an editor takes to leave (`motion-base`), before the case it edited is removed. */
+const LEAVE_MS = 200;
 
 /** `base_1`, `base_2`… the first not already a name in `items`. */
 export function freeName(base: string, items: { name: string }[]): string {
@@ -109,16 +112,34 @@ export function CasesEditor({
   /** The kind of step a case (`case:<name>`) leads to, for its dot. */
   targetOf?: ((handle: string) => string | undefined) | undefined;
 }) {
+  // A case has no identity but its place while its name is typed: this stays with it as it
+  // moves, so a rename keeps its row and its open editor.
+  const keys = useKeys(cases.length);
   const [open, setOpen] = useState<string | null>(null);
+  /** A case just added: its editor opens once its row is drawn, so it is seen to open. */
+  const [opening, setOpening] = useState<number | null>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const shared = useContext(FlowScopeContext);
   const kindOf = (step: string) => shared?.steps.find((one) => one.id === step)?.kind;
   const sort = useSortable({
-    ids: cases.map((one) => one.name),
-    nameOf: (id) => `the case ${id}`,
-    onReorder: (ids) =>
-      onChange(ids.map((id) => cases.find((one) => one.name === id) as Case).filter(Boolean)),
+    ids: keys.keys,
+    nameOf: (key) => `the case ${cases[keys.keys.indexOf(key)]?.name ?? ""}`,
+    onReorder: (ids, moved) => {
+      const order = ids.map((key) => cases[keys.keys.indexOf(key)] as Case);
+      keys.move(keys.keys.indexOf(moved), ids.indexOf(moved));
+      onChange(order);
+    },
   });
+  useEffect(() => {
+    if (opening === null) return;
+    const key = keys.keys[opening];
+    if (!key) return;
+    const frame = requestAnimationFrame(() => {
+      setOpening(null);
+      setOpen(key);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [opening, keys.keys]);
   const draggable = cases.length > 1;
   const ran = took === null ? undefined : took;
   return (
@@ -131,19 +152,20 @@ export function CasesEditor({
         >
           {cases.map((one, index) => {
             const said = caseParts(one.when);
+            const key = keys.keys[index] as string;
             return (
               <li
-                key={one.name}
-                {...sort.row(one.name)}
+                key={key}
+                {...sort.row(key)}
                 onKeyDown={(event) => {
-                  if (draggable) sort.rowKeyDown(event, one.name);
+                  if (draggable) sort.rowKeyDown(event, key);
                 }}
                 className="group flex min-w-0 items-stretch bg-surface first:rounded-t-panel"
               >
                 {draggable ? (
                   <button
                     type="button"
-                    {...sort.handle(one.name)}
+                    {...sort.handle(key)}
                     // For the pointer: the row itself is the keyboard's, and Alt+↑/↓ on it moves it.
                     aria-hidden="true"
                     tabIndex={-1}
@@ -155,8 +177,8 @@ export function CasesEditor({
                   <span className="w-3 shrink-0" />
                 )}
                 <CaseEditorOpener
-                  open={open === one.name}
-                  onOpen={(now) => setOpen(now ? one.name : null)}
+                  open={open === key}
+                  onOpen={(now) => setOpen(now ? key : null)}
                   title={`Case · ${one.name}`}
                   row={
                     <>
@@ -194,7 +216,6 @@ export function CasesEditor({
                     name={one.name}
                     taken={cases.filter((_, at) => at !== index).map((each) => each.name)}
                     onRename={(name) => {
-                      setOpen(name);
                       onChange(
                         cases.map((each, at) => (at === index ? { ...each, name } : each)),
                         { from: one.name, to: name },
@@ -215,10 +236,14 @@ export function CasesEditor({
                       size="small"
                       variant="danger"
                       onClick={() => {
+                        // The editor is seen to close, and then its case goes.
                         setOpen(null);
-                        onChange(cases.filter((_, at) => at !== index));
-                        // The row is gone: the focus goes to "+ Case", beside where it was.
-                        requestAnimationFrame(() => addButton.current?.focus());
+                        setTimeout(() => {
+                          keys.remove(index);
+                          onChange(cases.filter((_, at) => at !== index));
+                          // The row is gone: the focus goes to "+ Case", beside where it was.
+                          requestAnimationFrame(() => addButton.current?.focus());
+                        }, LEAVE_MS);
                       }}
                     >
                       Remove case
@@ -235,9 +260,8 @@ export function CasesEditor({
           ref={addButton}
           type="button"
           onClick={() => {
-            const name = freeName("case", cases);
-            onChange([...cases, { name, when: "" }]);
-            setOpen(name);
+            onChange([...cases, { name: freeName("case", cases), when: "" }]);
+            setOpening(cases.length);
           }}
           className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border border-line-strong border-dashed bg-transparent px-3 text-body-sm text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-ring"
         >

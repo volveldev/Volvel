@@ -552,7 +552,7 @@ test("Fernhill's route: cases tried in order, a case editor by type, and one THE
   // The case's editor: a yes/no value offers is true and is false, and is true is chosen.
   await large.click();
   const editor = page.getByRole("group", { name: "Case large" });
-  await expect(editor.getByText("yes/no")).toBeVisible();
+  await expect(editor.getByText("yes/no", { exact: true })).toBeVisible();
   await expect(editor.getByLabel("is true")).toBeChecked();
   await editor.getByText("is false", { exact: true }).click();
   await expect
@@ -561,7 +561,7 @@ test("Fernhill's route: cases tried in order, a case editor by type, and one THE
   await expect(sentence).toContainText("quote · needs_approval is false");
   // The card on the canvas says it too.
   const canvas = page.locator(".react-flow");
-  await expect(canvas.getByText("When needs_approval is false")).toBeVisible();
+  await expect(canvas.getByText("needs_approval is false", { exact: true })).toBeVisible();
   // Esc closes the editor, back on the row.
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);

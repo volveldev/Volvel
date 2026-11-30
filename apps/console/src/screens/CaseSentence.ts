@@ -7,7 +7,7 @@ import type { SentencePart } from "./flow/stepSentence.ts";
 const quoted = (text: string) => `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
 
 /**
- * A branch case read as a sentence: "quote · needs_approval is true or quote · amount is over 500".
+ * A branch case read as a sentence: "quote · needs_approval is true or quote · amount is more than 500".
  * The sentence is a view of the case's one CEL string, never a form of its own: `readCase` takes
  * only what `writeCase` writes back to the same expression, and anything else is `null`, so the
  * case stays an expression and nothing is lost. Pure, so it is tested without a page.
@@ -695,7 +695,7 @@ export function branchSubtitle(cases: readonly { when: string }[]): string {
   if (one && pathNames(one.path)) {
     const last = pathNames(one.path)?.at(-1) ?? one.path;
     const value = one.value.trim() === "" ? "" : ` ${textOf(one.value) ?? one.value}`;
-    return `When ${last} ${LABELS[one.op]}${value}`;
+    return `${last} ${LABELS[one.op]}${value}`;
   }
   return cases.length === 1 ? "1 case" : `${cases.length} cases`;
 }

@@ -232,7 +232,7 @@ function ThenRow({
           autoFocus={autoFocus}
           onKeyDown={onKeyDown}
           onChange={(event) => onChange(event.target.value)}
-          className={`h-8 w-full min-w-0 cursor-pointer truncate rounded-control border border-line-control bg-field px-2 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${Icon ? "pl-8" : ""}`}
+          className={`h-8 max-w-full min-w-0 cursor-pointer truncate rounded-control border border-line-control bg-field px-2 font-mono text-code-sm text-ink focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60 ${Icon ? "pl-8" : ""}`}
         >
           {options.map((option) => (
             <option key={option.value} value={option.value}>

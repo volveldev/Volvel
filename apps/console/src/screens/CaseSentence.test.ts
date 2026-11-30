@@ -247,9 +247,9 @@ test("places read as ordinals, and a branch's card says its one condition", () =
     "22nd",
     "101st",
   ]);
-  expect(branchSubtitle([{ when: "quote.needs_approval" }])).toBe("When needs_approval is true");
-  expect(branchSubtitle([{ when: "!quote.needs_approval" }])).toBe("When needs_approval is false");
-  expect(branchSubtitle([{ when: "trigger.tier == 'gold'" }])).toBe("When tier is gold");
+  expect(branchSubtitle([{ when: "quote.needs_approval" }])).toBe("needs_approval is true");
+  expect(branchSubtitle([{ when: "!quote.needs_approval" }])).toBe("needs_approval is false");
+  expect(branchSubtitle([{ when: "trigger.tier == 'gold'" }])).toBe("tier is gold");
   expect(branchSubtitle([{ when: "a" }, { when: "b" }])).toBe("2 cases");
   expect(branchSubtitle([])).toBe("No cases yet");
 });

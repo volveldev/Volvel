@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { FlowScope } from "@volvel/manifest";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -190,13 +190,13 @@ test("a case from the sentence view can be written as an expression and read bac
   expect(within(group).getByLabelText("Condition 1: operator")).toBeTruthy();
 });
 
-test("a new case is empty and says so, and 'otherwise' is drawn last", () => {
+test("a new case is empty and says so, and 'otherwise' is drawn last", async () => {
   const spy = vi.fn();
   render(<Editor start={[{ name: "a", when: "quote.needs_approval" }]} onChange={spy} />);
   fireEvent.click(screen.getByRole("button", { name: "Case" }));
   expect(last(spy).at(-1)?.when).toBe("");
   // The new case's editor opens on its own, and its row says it has no condition yet.
-  expect(screen.getByRole("group", { name: "Case case_2" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Case case_2" })).toBeTruthy();
   expect(screen.getByText("Choose a value")).toBeTruthy();
   expect(screen.getByText("No condition yet.")).toBeTruthy();
   expect(screen.getByText("when no case holds")).toBeTruthy();
@@ -253,12 +253,12 @@ test("a yes/no case switched to is false writes the negation, and the row's sent
   expect(row.textContent).toContain("is false");
 });
 
-test("a branch with no cases says every run leaves by otherwise, and a case can be removed", () => {
+test("a branch with no cases says every run leaves by otherwise, and a case can be removed", async () => {
   const spy = vi.fn();
   render(<Editor start={[{ name: "a", when: "quote.needs_approval" }]} onChange={spy} />);
   openCase("a");
   fireEvent.click(screen.getByRole("button", { name: "Remove case" }));
-  expect(last(spy)).toEqual([]);
+  await waitFor(() => expect(last(spy)).toEqual([]));
   expect(screen.queryByRole("list", { name: "Cases, tried in order" })).toBeNull();
   expect(screen.getByText(/every run goes this way/)).toBeTruthy();
 });
