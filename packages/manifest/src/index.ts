@@ -172,6 +172,7 @@ export {
 export {
   checkFlowBodyTypes,
   checkFlowTypes,
+  expectationOf,
   type FlowTypeProblem,
   flowTypeProblemText,
 } from "./flow-types.js";

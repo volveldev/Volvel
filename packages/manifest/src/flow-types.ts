@@ -5,18 +5,20 @@
  * unknown type is never an error.
  */
 
-import { type FlowBody, flowExpressions } from "./flow.js";
+import { type FlowBody, type FlowNode, flowExpressions } from "./flow.js";
 import {
+  type CheckOptions,
   checkExpression,
   type Diagnostic,
   type ScopeKind,
   type SourceRange,
 } from "./flow-check.js";
-import type { SchemaContext } from "./flow-schemas.js";
+import type { JsonSchema, SchemaContext } from "./flow-schemas.js";
 import {
   type ContractManifest,
   contractsFromManifests,
   flowUpstream,
+  schemaToScopeType,
   scopeAtPath,
 } from "./flow-scope.js";
 
@@ -33,12 +35,51 @@ export interface FlowTypeProblem {
   message: string;
 }
 
-/** The kind a field must give, when it must give one. */
-function expectedKind(field: string): ScopeKind | undefined {
-  if (field === "trigger/filter" || /^cases\/\d+\/when$/.test(field)) return "bool";
-  if (field === "items") return "list";
-  if (field.startsWith("headers/")) return "string";
-  return undefined;
+/** The kind a script input of this schema must be, when it is plain: text, a number, true or false. */
+function inputKind(schema: JsonSchema | undefined): ScopeKind | undefined {
+  if (!schema) return undefined;
+  // A text with a format (a date, a moment) may be given as a moment: that is not a mismatch.
+  if (typeof schema.format === "string") return undefined;
+  const type = schemaToScopeType(schema);
+  return type.kind === "string" || type.kind === "double" || type.kind === "bool"
+    ? type.kind
+    : undefined;
+}
+
+/**
+ * What an expression field of a step must give, by its place in the step (`flowExpressions`' own
+ * paths). The one function the deploy check and the editor both read, so they cannot disagree:
+ * - a branch's `when` and an event's filter: true or false; a foreach's `items`: a list; a header: text;
+ * - a script's `inputs/<name>`: the kind of that input in the script's schema, when it is plain;
+ * - a script's whole `input`, written as a map: the keys of its schema.
+ * Anything untyped or `any` asks for nothing, so it is never an error.
+ */
+export function expectationOf(
+  node: FlowNode | undefined,
+  field: string,
+  context: SchemaContext = {},
+): CheckOptions {
+  if (field === "trigger/filter" || /^cases\/\d+\/when$/.test(field)) return { expect: "bool" };
+  if (field === "items") return { expect: "list" };
+  if (field.startsWith("headers/")) return { expect: "string" };
+  if (node?.type === "script") {
+    if (field.startsWith("inputs/")) {
+      const name = field.slice("inputs/".length);
+      const schema = context.scriptInput?.(node.script);
+      const properties = schema?.properties;
+      const one =
+        typeof properties === "object" && properties !== null
+          ? ((properties as Record<string, unknown>)[name] as JsonSchema | undefined)
+          : undefined;
+      const expect = inputKind(one);
+      return expect ? { expect } : {};
+    }
+    if (field === "input") {
+      const shape = schemaToScopeType(context.scriptInput?.(node.script));
+      return shape.kind === "object" ? { shape } : {};
+    }
+  }
+  return {};
 }
 
 /** Most expressions checked in one flow: the schema allows 200 nodes, each with a handful. */
@@ -55,8 +96,8 @@ export function checkFlowBodyTypes(
     const scope = scopeAtPath(body, path, context, { upstream });
     if (!scope) continue;
     const field = path.replace(/^\/body\/nodes\/[^/]+\//, "");
-    const expect = expectedKind(field);
-    const result = checkExpression(expression, scope, expect ? { expect } : {});
+    const node = body.nodes[path.split("/")[3] as string];
+    const result = checkExpression(expression, scope, expectationOf(node, field, context));
     const errors: Diagnostic[] = result.diagnostics.filter((one) => one.severity === "error");
     // A wait gives text or a moment; the checker takes one kind.
     if (

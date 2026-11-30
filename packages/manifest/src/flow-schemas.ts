@@ -23,6 +23,8 @@ export interface SchemaContext {
    * core node that is typed by what the step chooses (see `stepTable`).
    */
   scriptOutput?: (script: string, step: StepOf<"script">) => JsonSchema | undefined;
+  /** The schema of what a script takes, by its path. Without it, its inputs are untyped. */
+  scriptInput?: (script: string) => JsonSchema | undefined;
   /** The body of a flow of the workspace, by its path. */
   flow?: (path: string) => FlowBody | undefined;
   /** The payload schema of an event of the workspace, by its name. Platform events are known here. */
