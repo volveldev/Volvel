@@ -14,7 +14,9 @@ export type SentencePart =
   /** A step of the flow. */
   | { step: string }
   /** A name in code: a script, a flow, an event, a field. */
-  | { code: string };
+  | { code: string }
+  /** What is not set yet, said in red where it would go: "no script yet" (board 10). */
+  | { gap: string };
 
 export interface SentenceContext {
   /** The steps the step's next leads to. */
@@ -129,10 +131,10 @@ function body(id: string, node: Settings, gives: readonly string[] | undefined):
             : flowFrom
               ? [t("the flow "), { expr: flowFrom }]
               : node.flow !== undefined || node.flowFrom !== undefined
-                ? [t("no flow yet")]
-                : [t("no script yet")]),
+                ? [{ gap: "no flow yet" }]
+                : [{ gap: "no script yet" }]),
         t(" once for each item of "),
-        ...(items ? [{ expr: items }] : [t("a list not chosen yet")]),
+        ...(items ? [{ expr: items }] : [{ gap: "a list not chosen yet" }]),
         t(atOnce > 1 ? `, ${atOnce} at a time.` : ", one at a time."),
         t(" Gives a list of what each run gave."),
       ];
@@ -259,7 +261,9 @@ export function sentenceText(parts: readonly SentencePart[]): string {
           ? part.expr
           : "step" in part
             ? part.step
-            : part.code,
+            : "gap" in part
+              ? part.gap
+              : part.code,
     )
     .join("");
 }

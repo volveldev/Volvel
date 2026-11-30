@@ -282,7 +282,7 @@ export function CelPicker({
                 {query.trim()
                   ? `No ${words.plural.toLowerCase()} match "${query.trim()}".`
                   : sorted
-                    ? `No ${words.plural.toLowerCase()} are in reach of this step.`
+                    ? `Nothing here is ${words.one} yet. Write an expression instead.`
                     : "Nothing is in reach of this step yet."}
               </p>
             ) : null}

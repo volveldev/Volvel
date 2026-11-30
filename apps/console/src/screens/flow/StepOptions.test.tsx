@@ -21,12 +21,10 @@ describe("the Options row's words", () => {
       "Defaults · 2 retries, 45 s limit",
     );
     expect(summary("script", {}, undefined)).toBe("Defaults · the script's own retries and limit");
-    expect(summary("foreach", {}, script)).toBe(
-      "Defaults · one at a time, stops at a failed item, no retries, 5 min limit",
-    );
-    // A For each that runs a flow has no retries or limit of its own.
+    // A For each says how its items go, as board 10 does, and nothing of the script's own.
+    expect(summary("foreach", {}, script)).toBe("One at a time · stops at the first failure");
     expect(summary("foreach", {}, undefined, false)).toBe(
-      "Defaults · one at a time, stops at a failed item",
+      "One at a time · stops at the first failure",
     );
   });
 
@@ -39,6 +37,13 @@ describe("the Options row's words", () => {
     );
     expect(summary("foreach", { concurrency: 4, continueOnError: true }, script)).toBe(
       "4 at once · keeps going past a failed item",
+    );
+    expect(summary("foreach", { concurrency: 4, retries: { limit: 2 } }, script)).toBe(
+      "4 at once · stops at the first failure · 2 retries",
+    );
+    // A For each that runs a flow has no retries or limit of its own.
+    expect(summary("foreach", { retries: { limit: 2 } }, undefined, false)).toBe(
+      "One at a time · stops at the first failure",
     );
     // Setting no retries on the step, where the script has some, is a difference too.
     expect(summary("script", { retries: { limit: 0 } }, { ...script, retries: 3 })).toBe(

@@ -549,6 +549,12 @@ export function SentenceView({
       {parts.map((part, at) => {
         const key = `${at}`;
         if ("text" in part) return <span key={key}>{part.text}</span>;
+        if ("gap" in part)
+          return (
+            <span key={key} data-gap="" className="text-danger">
+              {part.gap}
+            </span>
+          );
         if ("code" in part)
           return (
             <code

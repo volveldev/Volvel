@@ -16,6 +16,12 @@ export function givesNames(schema: JsonSchema | undefined): string[] | undefined
   return properties ? Object.keys(properties) : undefined;
 }
 
+/** A list's type in words, with what each entry is when that is typed: "list of object". */
+export function listWords(items: unknown): string {
+  const each = items && typeof items === "object" ? typeWords(items as InputProperty) : "any";
+  return each === "any" ? "list" : `list of ${each}`;
+}
+
 /** "used by route and place". */
 const usedWords = (steps: readonly string[] | undefined) =>
   steps && steps.length > 0 ? `used by ${steps.join(", ")}` : undefined;
@@ -98,7 +104,7 @@ export function GivesRows({
         {list ? (
           <GivesRow
             name="(list)"
-            type="list"
+            type={listWords(typed?.items)}
             sample={Array.isArray(sample) ? `${sample.length} entries` : undefined}
             used={usedWords(used.get(""))}
             note={

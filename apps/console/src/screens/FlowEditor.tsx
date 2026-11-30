@@ -2856,6 +2856,14 @@ export function FlowEditor({
                       key={chosen.id}
                       node={node}
                       scripts={stepScripts}
+                      scriptsState={
+                        scripts.data
+                          ? undefined
+                          : scripts.error
+                            ? { failed: scripts.error.message }
+                            : { loading: true }
+                      }
+                      onRetryScripts={() => void scripts.reload()}
                       flows={flowOptions}
                       child={child}
                       link={link}
@@ -3027,7 +3035,9 @@ export function FlowEditor({
                         node.type === "script" || node.type === "foreach"
                           ? node.flow !== undefined || node.flowFrom !== undefined
                             ? "the flow's output schema"
-                            : "the script's return type"
+                            : node.script
+                              ? "the script's return type"
+                              : "what this kind of step always gives"
                           : node.type === "subflow"
                             ? "the flow's output schema"
                             : node.type === "set"

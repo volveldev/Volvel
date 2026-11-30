@@ -1,21 +1,14 @@
-import { ComboboxField, type Option, SegmentedControl } from "@volvel/ui";
+import { ComboboxField, type Option, SegmentedControl, Toggletip } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { CelField, useAnswer } from "./CelField.tsx";
 import { HEADING } from "./FlowInspector.tsx";
-import {
-  ChildFlowNote,
-  ChildInput,
-  type ChildState,
-  ChosenFlow,
-  FlowPick,
-  InputBoxes,
-} from "./FlowStepRunFlow.tsx";
-import type { PickableNode } from "./FlowSteps.tsx";
+import { ChildInput, type ChildState, InputBoxes, SubflowRuns } from "./FlowStepRunFlow.tsx";
+import { type PickableNode, RowMeta } from "./FlowSteps.tsx";
 
 /**
- * The For each step's panel: what it runs for each item (a script, a flow, or a flow the item
- * chooses from a list), the list and what each item is handed. How many run at once, and whether a
- * failed item stops the others, are in its Options row.
+ * The For each step's drawer (board 10): RUNS a script or a flow (one flow, or one each item
+ * names from a list), INPUT the list and what each item is handed. How many run at once, and
+ * whether a failed item stops the others, are in its Options row (`flow/StepOptions.tsx`).
  */
 
 type Settings = Record<string, unknown>;
@@ -31,7 +24,10 @@ export type ForeachRunsWhat = "script" | "flow" | "chosen";
 export const runsWhat = (node: Settings): ForeachRunsWhat =>
   node.flowFrom !== undefined ? "chosen" : node.flow !== undefined ? "flow" : "script";
 
-/** The change that makes a For each run a script, a flow, or a flow the data chooses. */
+/**
+ * The change that makes a For each run a script, a flow, or a flow the data chooses. Items, and
+ * what each item is handed, stay; it is one change, so one Undo brings back what it cleared.
+ */
 export function switchRuns(node: Settings, to: ForeachRunsWhat): Settings {
   const named = (node.flow as string | undefined) || (node.allow as string[] | undefined)?.[0];
   if (to === "script")
@@ -53,10 +49,15 @@ export function switchRuns(node: Settings, to: ForeachRunsWhat): Settings {
   };
 }
 
-/** RUNS of a For each: what it runs for each item, and the way to it. */
+/** The scripts are still being read, or could not be (POLISH-001). */
+export type ScriptsState = { loading: true } | { failed: string } | undefined;
+
+/** RUNS of a For each: a script or a flow, which one, and the way to it. */
 export function ForeachRuns({
   node,
   scripts,
+  scriptsState,
+  onRetryScripts,
   flows,
   child,
   link,
@@ -65,6 +66,8 @@ export function ForeachRuns({
 }: {
   node: Settings;
   scripts: Option[];
+  scriptsState?: ScriptsState;
+  onRetryScripts?: (() => void) | undefined;
   flows: Option[];
   child: ChildState;
   link: string;
@@ -75,16 +78,20 @@ export function ForeachRuns({
   const what = runsWhat(node);
   return (
     <>
-      <SegmentedControl
-        label="What it runs for each item"
-        value={what}
-        options={[
-          { value: "script", label: "A script" },
-          { value: "flow", label: "A flow" },
-          { value: "chosen", label: "Chosen by the data, from a list" },
-        ]}
-        onChange={(to) => onChange(switchRuns(node, to))}
-      />
+      {/* The two segments share the box's width, as the board draws them. */}
+      <div className="min-w-0 [&>fieldset]:flex [&>fieldset]:w-full [&_label]:flex-1">
+        <SegmentedControl
+          label="What it runs for each item"
+          value={what === "script" ? "script" : "flow"}
+          options={[
+            { value: "script", label: "A script" },
+            { value: "flow", label: "A flow" },
+          ]}
+          onChange={(to) => {
+            if (to !== (what === "script" ? "script" : "flow")) onChange(switchRuns(node, to));
+          }}
+        />
+      </div>
       {what === "script" ? (
         <>
           <ComboboxField
@@ -93,21 +100,41 @@ export function ForeachRuns({
             options={scripts}
             value={(node.script as string | undefined) || undefined}
             placeholder="Choose a script"
+            empty={scripts.length === 0 ? "This workspace has no scripts yet." : "Nothing matches."}
+            // With none, it is marked without words: they are said once, in the box under RUNS.
+            {...(node.script ? {} : { error: "" })}
             onChange={(script) => onChange({ script })}
           />
+          {scriptsState && "loading" in scriptsState ? (
+            <p className="m-0 text-meta text-ink-muted" role="status">
+              Reading the scripts…
+            </p>
+          ) : scriptsState && "failed" in scriptsState ? (
+            <p className="m-0 break-words text-meta text-danger" role="alert">
+              The scripts could not be read. {scriptsState.failed}{" "}
+              {onRetryScripts ? (
+                <button
+                  type="button"
+                  onClick={onRetryScripts}
+                  className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  Try again
+                </button>
+              ) : null}
+            </p>
+          ) : null}
           {scriptNote}
         </>
-      ) : what === "flow" ? (
-        <>
-          <FlowPick
-            value={node.flow as string | undefined}
-            options={flows}
-            onChange={(flow) => onChange({ flow: flow ?? "" })}
-          />
-          <ChildFlowNote child={child} link={link} />
-        </>
       ) : (
-        <ChosenFlow node={node} options={flows} onChange={onChange} />
+        // The same choice as a Run a flow step's: always one flow, or the one each item names.
+        <SubflowRuns
+          node={node}
+          options={flows}
+          child={child}
+          link={link}
+          chosenFrom="item.flow"
+          onChange={onChange}
+        />
       )}
     </>
   );
@@ -130,6 +157,9 @@ function ItemsCount({ items }: { items: string }) {
     </p>
   );
 }
+
+/** What Items is, after its name: a list, and needed. */
+const LIST = { type: "array" };
 
 /**
  * INPUT of a For each: the list, and what each item is handed. How many at once and what a failed
@@ -156,41 +186,52 @@ export function ForeachInput({
           name="items"
           field="items"
           label="Items"
+          mono
+          meta={<RowMeta property={LIST} required />}
           expect="list"
           required
           preview={false}
           value={items}
           placeholder="A list"
-          hint={`An expression that gives a list, of at most ${MAX_ITEMS} items.`}
+          hint={`A list of at most ${MAX_ITEMS} items.`}
           onChange={(next) => onChange({ items: next })}
         />
         {items.trim() !== "" ? <ItemsCount items={items} /> : null}
       </div>
-      <div className="flex min-w-0 flex-col gap-2">
-        <h4 className={`m-0 ${HEADING}`}>Each item gets</h4>
+      {what === "script" && !node.script ? (
         <p className="m-0 text-meta text-ink-muted">
-          Here <code className="font-mono text-code-sm">item</code> is one entry of Items, and{" "}
-          <code className="font-mono text-code-sm">index</code> its place, from 0.
+          Choose a script to map each item onto what it takes.
         </p>
-        {what === "script" ? (
-          <InputBoxes
-            schema={spec?.input}
-            input={node.input as string | undefined}
-            onChange={(input, how) => onChange({ input }, how)}
-            itself
-            here
-            items={items}
-            whose={spec ? spec.path : "The script"}
-          />
-        ) : (
-          <ChildInput
-            node={node}
-            child={child}
-            itself
-            onChange={(input, how) => onChange({ input }, how)}
-          />
-        )}
-      </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="flex min-w-0 items-center gap-1">
+            <h4 className={`m-0 ${HEADING}`}>Each item gets</h4>
+            {/* What item and index are is an ⓘ, not a paragraph under the field. */}
+            <Toggletip label="About item and index" title="Each item gets">
+              Here <code className="font-mono text-code-sm">item</code> is one entry of Items, and{" "}
+              <code className="font-mono text-code-sm">index</code> its place, from 0.
+            </Toggletip>
+          </div>
+          {what === "script" ? (
+            <InputBoxes
+              schema={spec?.input}
+              input={node.input as string | undefined}
+              onChange={(input, how) => onChange({ input }, how)}
+              itself
+              here
+              items={items}
+              whose={spec ? spec.path : "The script"}
+            />
+          ) : (
+            <ChildInput
+              node={node}
+              child={child}
+              itself
+              onChange={(input, how) => onChange({ input }, how)}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

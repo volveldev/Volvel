@@ -212,12 +212,15 @@ export function SubflowRuns({
   options,
   child,
   link,
+  chosenFrom = "trigger.flow",
   onChange,
 }: {
   node: Settings;
   options: Option[];
   child: ChildState;
   link: string;
+  /** The expression a flow chosen by the data starts from: a For each's is the item's. */
+  chosenFrom?: string;
   onChange: (change: Settings) => void;
 }) {
   const chosen = node.flowFrom !== undefined;
@@ -235,7 +238,7 @@ export function SubflowRuns({
             which === "chosen"
               ? {
                   flow: undefined,
-                  flowFrom: "trigger.flow",
+                  flowFrom: chosenFrom,
                   allow: node.flow ? [node.flow as string] : [],
                 }
               : {

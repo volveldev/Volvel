@@ -43,19 +43,25 @@ export function optionsSummary(
   runsScript = true,
 ): string {
   const differs: string[] = [];
-  if (kind === "foreach") {
-    if (node.concurrency !== undefined && node.concurrency !== 1) {
-      differs.push(`${node.concurrency} at once`);
-    }
-    if (node.continueOnError === true) differs.push("keeps going past a failed item");
-  }
   if (runsScript && node.retries !== undefined) differs.push(retriesWords(node.retries.limit));
   if (runsScript && node.timeoutSeconds !== undefined) {
     differs.push(`${limitWords(node.timeoutSeconds)} limit`);
   }
+  // A For each always says how its items go, as board 10 does: "One at a time · stops at the
+  // first failure", then whatever else differs.
+  if (kind === "foreach") {
+    const atOnce =
+      node.concurrency !== undefined && node.concurrency !== 1
+        ? `${node.concurrency} at once`
+        : "one at a time";
+    const fails =
+      node.continueOnError === true
+        ? "keeps going past a failed item"
+        : "stops at the first failure";
+    return capital([atOnce, fails, ...differs].join(" · "));
+  }
   if (differs.length > 0) return capital(differs.join(" · "));
   const defaults: string[] = [];
-  if (kind === "foreach") defaults.push("one at a time", "stops at a failed item");
   if (runsScript) {
     if (script) {
       defaults.push(retriesWords(script.retries), `${limitWords(script.timeoutSeconds)} limit`);

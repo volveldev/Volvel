@@ -53,6 +53,15 @@ test("a For each says what it runs for each item, how many at once, and what it 
     "Runs the flow orders/place once for each item of quote.lines, 4 at a time. Gives a list of what each run gave. Then the flow ends.",
   );
   expect(say({ type: "foreach", items: "" })).toContain("a list not chosen yet");
+  // What is not set yet is a gap, drawn in red.
+  expect(
+    stepSentence("each", { type: "foreach", items: "trigger.items" }, { next: [] }),
+  ).toContainEqual({
+    gap: "no script yet",
+  });
+  expect(stepSentence("each", { type: "foreach", flow: "" }, { next: [] })).toContainEqual({
+    gap: "no flow yet",
+  });
 });
 
 test("each other kind has its sentence", () => {

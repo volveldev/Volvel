@@ -213,7 +213,9 @@ test("its states: types still being read, types that could not be, and nothing t
   withSamples = false;
   render(<Field expect="bool" />);
   fireEvent.click(screen.getByRole("button", { name: "Pick a yes/no value for Items" }));
-  expect(within(picker()).getByText("No yes/no values are in reach of this step.")).toBeTruthy();
+  expect(
+    within(picker()).getByText("Nothing here is a yes/no value yet. Write an expression instead."),
+  ).toBeTruthy();
   expect(within(picker()).getByText(/Types only, no sample yet/)).toBeTruthy();
   expect(within(picker()).getByRole("group", { name: "Not yes/no values" })).toBeTruthy();
 });
