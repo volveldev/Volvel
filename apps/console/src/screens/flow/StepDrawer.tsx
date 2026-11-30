@@ -153,6 +153,12 @@ export interface StepDrawerProps {
   options?: ReactNode;
   /** Which of the sections the kind uses (`sectionsFor`); a section left out of it is not drawn. */
   sections?: readonly DrawerSection[] | undefined;
+  /**
+   * Runs and Input are drawn in a box of their own, as board 8 does. A section whose settings
+   * draw boxes themselves (a branch's cases, an approval's detail rows) is named here and drawn
+   * without one, so no box sits inside another (the polish rule).
+   */
+  bare?: readonly DrawerSection[] | undefined;
   /** Read, not changed (forbidden, or a flow drafted for removal): no pencil, no ⋯, every setting disabled. × still closes. */
   readOnly?: boolean | undefined;
 }
@@ -174,6 +180,7 @@ export function StepDrawer(props: StepDrawerProps) {
     sections = DRAWER_SECTIONS,
     kindOf,
     readOnly = false,
+    bare = [],
   } = props;
   const root = useRef<HTMLDivElement>(null);
   const [inputHeading, setInputHeading] = useState<HTMLElement | null>(null);
@@ -252,7 +259,9 @@ export function StepDrawer(props: StepDrawerProps) {
               section === "options" ? (
                 bodies[section]
               ) : (
-                <div className="flex min-w-0 flex-col gap-3 rounded-panel border border-line p-3">
+                <div
+                  className={`flex min-w-0 flex-col gap-3 ${bare.includes(section) ? "" : "rounded-panel border border-line p-3"}`}
+                >
                   {bodies[section]}
                 </div>
               )}

@@ -168,6 +168,19 @@ import { stepSentence } from "./flow/stepSentence.ts";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { FLOW_STARTERS } from "./starters.ts";
 
+/**
+ * The sections of a step's drawer whose settings draw boxes of their own (cases, rows of values,
+ * a form's fields): drawn without the drawer's box, so that no box sits inside another.
+ */
+const BARE_SECTIONS: Record<string, ("runs" | "input")[]> = {
+  trigger: ["runs"],
+  branch: ["runs"],
+  join: ["runs"],
+  approval: ["runs", "input"],
+  set: ["input"],
+  respond: ["runs", "input"],
+};
+
 /** A node as the flow's manifest holds it. */
 type FlowNode = GraphNode & Record<string, unknown>;
 interface FlowBody {
@@ -2727,6 +2740,8 @@ export function FlowEditor({
                 kind={node.type}
                 name={chosen.id}
                 sections={sectionsFor(node.type, ports)}
+                // Where the kind's settings draw boxes of their own, the section draws none.
+                bare={BARE_SECTIONS[node.type] ?? []}
                 {...(readOnly
                   ? {}
                   : {
