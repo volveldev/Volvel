@@ -82,51 +82,52 @@ export function Appear({
   children: ReactNode;
   ref?: Ref<HTMLDivElement>;
 } & HTMLAttributes<HTMLDivElement>) {
-  const [present, setPresent] = useState(open);
-  const [phase, setPhase] = useState<"starting" | "ending" | undefined>(
-    open ? "starting" : undefined,
-  );
-  const was = useRef(open);
-  if (was.current !== open) {
-    was.current = open;
+  // Everything here is state, never a ref written while drawing, and what is on the page is
+  // `open || leaving`. A ref written in a render React then threw away, or a closing timer that
+  // fired after `open` came back but before its cleanup ran, used to leave a panel that was
+  // asked to be open off the page for good (#196).
+  const [seen, setSeen] = useState(open);
+  const [starting, setStarting] = useState(open && !still());
+  const [leaving, setLeaving] = useState(false);
+  if (seen !== open) {
+    setSeen(open);
     if (open) {
-      setPresent(true);
-      setPhase("starting");
+      setLeaving(false);
+      // Under reduced motion it is simply there: no starting style to leave.
+      setStarting(!still());
     } else {
-      setPhase(still() ? undefined : "ending");
-      if (still()) setPresent(false);
+      setStarting(false);
+      setLeaving(!still());
     }
   }
   useEffect(() => {
-    if (phase === "starting") {
-      // Two frames: one for the starting style to be drawn, one to leave it.
-      let second = 0;
-      const first = requestAnimationFrame(() => {
-        second = requestAnimationFrame(() => setPhase(undefined));
-      });
-      return () => {
-        cancelAnimationFrame(first);
-        cancelAnimationFrame(second);
-      };
-    }
-    if (phase === "ending") {
-      const gone = setTimeout(() => {
-        setPresent(false);
-        setPhase(undefined);
-      }, CLOSING_MS);
-      return () => clearTimeout(gone);
-    }
-    return undefined;
-  }, [phase]);
-  if (!present) return null;
+    if (!starting) return undefined;
+    // Two frames: one for the starting style to be drawn, one to leave it.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setStarting(false));
+    });
+    return () => {
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
+  }, [starting]);
+  useEffect(() => {
+    if (!leaving) return undefined;
+    // Late or not, this only ends a leaving: a panel that is open again stays.
+    const gone = setTimeout(() => setLeaving(false), CLOSING_MS);
+    return () => clearTimeout(gone);
+  }, [leaving]);
+  const ending = !open && leaving;
+  if (!open && !leaving) return null;
   return (
     <div
       {...rest}
       ref={ref}
       data-drawer=""
-      data-starting-style={phase === "starting" ? "" : undefined}
-      data-ending-style={phase === "ending" ? "" : undefined}
-      inert={phase === "ending"}
+      data-starting-style={open && starting ? "" : undefined}
+      data-ending-style={ending ? "" : undefined}
+      inert={ending}
     >
       {children}
     </div>

@@ -2210,7 +2210,7 @@ export function FlowEditor({
             >
               <Appear
                 open={
-                  testing && (live.run !== undefined || startingTest || live.error !== undefined)
+                  testing && (testRunId !== undefined || startingTest || live.error !== undefined)
                 }
                 className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
               >
@@ -2221,6 +2221,7 @@ export function FlowEditor({
                   error={live.error}
                   reconnecting={live.reconnecting}
                   saving={startingTest}
+                  reading={testRunId !== undefined && live.run === undefined}
                   changed={editedSinceTest && live.run !== undefined}
                   sample={bannerSample}
                   mayRun={mayTest}
