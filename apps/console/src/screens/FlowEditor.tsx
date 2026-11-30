@@ -72,6 +72,7 @@ import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
 import { useFlowContracts } from "../kit/flowContracts.ts";
+import { type RefusalItem, refusedCount, splitRefusal } from "../kit/flowRefusal.ts";
 import { useHistory } from "../kit/history.ts";
 import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -83,6 +84,7 @@ import { SplitPane } from "../kit/SplitPane.tsx";
 import { StatePill } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
+import { CaseRunNote, CaseSentenceEditor } from "./CaseSentenceEditor.tsx";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
 import {
   APPROVAL_FAILS_NOTE,
@@ -131,6 +133,7 @@ import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
+import { mergeProblems, refusalProblems } from "./flow/refusalProblems.ts";
 import { readRun } from "./flow/runState.ts";
 import { type Place, type ScriptEntry, StepPicker } from "./flow/StepPicker.tsx";
 import { StepRun } from "./flow/StepRun.tsx";
@@ -512,6 +515,8 @@ export interface Problem {
   node?: string;
   /** The inspector field it is about: `script`, `title`, `inputs/<name>`… */
   field?: string;
+  /** A flow other than this one that a refusal named: it is said, with a link to it. */
+  flow?: string;
 }
 
 /**
@@ -789,7 +794,7 @@ export function problemsAt(
       problems.push({
         message: `${id} has a case with no condition.`,
         node: id,
-        field: "cases",
+        field: `when-${((node.cases as { when?: unknown }[]) ?? []).findIndex((one) => empty(one.when))}`,
       });
     if (
       node.type === "set" &&
@@ -913,6 +918,9 @@ export function FlowEditor({
   const [editedSinceTest, setEditedSinceTest] = useState(false);
   const live = useFlowRunLive(root, testRunId);
   const [problem, setProblem] = useState<string>();
+  // What the last refused deploy or test run named in this flow, until the next change to it.
+  const [refusal, setRefusal] = useState<Problem[]>([]);
+  const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
   const [pathTaken, setPathTaken] = useState<string>();
   // The path this editor saved a new flow as. Opening it again would reload what is on screen.
   const savedAs = useRef<string>(undefined);
@@ -1077,6 +1085,8 @@ export function FlowEditor({
   const touch = () => {
     draft.edit(null);
     setEditedSinceTest(true);
+    setRefusal((before) => (before.length > 0 ? [] : before));
+    setTestRefusal(undefined);
   };
   // What is undone is the graph and the description: never what is selected.
   const history = useHistory(
@@ -1216,9 +1226,10 @@ export function FlowEditor({
     const own = problemsAt(flowNodes, flowEdges, specs, memberGroups);
     // What a deploy refuses is told here too, in the same words, so the two lists agree.
     const refused = manifestProblems(flowNodes, flowEdges, own);
-    // What the typed scope shows is wrong in an expression (a name a step does not give).
-    return [...own, ...refused, ...flowScope.problems];
-  }, [flowNodes, flowEdges, specs, memberGroups, flowScope.problems]);
+    // What the typed scope shows is wrong in an expression (a name a step does not give), then what a
+    // deploy or a test run refused for that is not already listed above, by step and sentence.
+    return mergeProblems([...own, ...refused, ...flowScope.problems], refusal);
+  }, [flowNodes, flowEdges, specs, memberGroups, flowScope.problems, refusal]);
 
   const add = (
     entry: { base: string; make: () => FlowNode },
@@ -1771,11 +1782,13 @@ export function FlowEditor({
       requestAnimationFrame(() => {
         const panel = inspector.current;
         if (!panel) return;
+        // The field itself first: `input` is the expression, not `input-mode` that begins the same.
         const field =
           (problem.field &&
-            panel.querySelector<HTMLElement>(
-              `[name="${problem.field}"], [name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
-            )) ||
+            (panel.querySelector<HTMLElement>(`[name="${problem.field}"]`) ||
+              panel.querySelector<HTMLElement>(
+                `[name^="${problem.field}"], [data-field="${problem.field}"] input, [data-field="${problem.field}"] button`,
+              ))) ||
           panel.querySelector<HTMLElement>(
             "input:not([type=hidden]), select, textarea, button[role=combobox]",
           );
@@ -1904,6 +1917,30 @@ export function FlowEditor({
       ? testTrigger
       : (manualId ?? triggerNodes[0]?.id);
   const chosenTrigger = triggerOf(testFromTrigger);
+  /** Takes what a refusal names into the problems. The first that has a step is gone to from the returned `first`. */
+  const takeRefusal = (errors: RefusalItem[]) => {
+    const { flows } = splitRefusal(errors);
+    if (flows.length === 0) return undefined;
+    const problems = refusalProblems(flows, opened ?? path, flowNodes);
+    setRefusal(problems);
+    const placed = problems.find((one) => one.node);
+    return {
+      count: refusedCount(flows),
+      ...(placed ? { goToFirst: () => goToProblem(placed) } : {}),
+    };
+  };
+  /** A test run that was refused for the flow's own faults: said by the panel, and listed. */
+  const refuseTest = (error: unknown): boolean => {
+    const refused = error as ApiError;
+    if (refused.status !== 400 || !Array.isArray(refused.fields)) return false;
+    const taken = takeRefusal(refused.fields);
+    if (!taken) return false;
+    setTestRefusal({
+      count: taken.count,
+      ...(taken.goToFirst ? { goToFirst: taken.goToFirst } : {}),
+    });
+    return true;
+  };
   // Errors are the form's to show, by field. The test runs what is saved, so a change is saved first.
   const runTest = async (input: unknown) => {
     setStartingTest(true);
@@ -1917,12 +1954,17 @@ export function FlowEditor({
           : {}),
         ...(testAll ? { withAllDrafts: true } : {}),
       });
+      setRefusal([]);
+      setTestRefusal(undefined);
       ranWith.current = {
         run: started.runId,
         sample: samplesRef.current.find((one) => one.id === testSample)?.name,
       };
       setTestRunId(started.runId);
       setEditedSinceTest(false);
+    } catch (error) {
+      // A refusal for what is wrong in the flow is told in its problems, where each goes to its field.
+      if (!refuseTest(error)) throw error;
     } finally {
       setStartingTest(false);
     }
@@ -1941,7 +1983,8 @@ export function FlowEditor({
       setEditedSinceTest(false);
       setTesting(true);
     } catch (error) {
-      notify.error(error);
+      if (refuseTest(error)) setTesting(true);
+      else notify.error(error);
     }
   };
   const testBlocked =
@@ -2571,6 +2614,7 @@ export function FlowEditor({
                             {node.type === "branch" ? (
                               <CasesEditor
                                 cases={(node.cases as { name: string; when: string }[]) ?? []}
+                                took={reading?.steps.get(chosen.id)?.outputName ?? null}
                                 onChange={(cases, renamed) => {
                                   update(chosen.id, { cases });
                                   // A renamed case's connection leaves it under its new name, and a
@@ -2721,6 +2765,11 @@ export function FlowEditor({
                     }}
                     problems={found}
                     onGoToProblem={goToProblem}
+                    starts={{
+                      body: { nodes: flowNodes, edges: flowEdges } as never,
+                      context: startContext,
+                      onStep: choose,
+                    }}
                   />
                 )}
               </fieldset>
@@ -2903,6 +2952,7 @@ export function FlowEditor({
                   path={path}
                   disabled={busy}
                   onDeployed={() => setState("deployed")}
+                  onRefused={takeRefusal}
                 />
               ) : null}
             </>
@@ -2999,6 +3049,7 @@ export function FlowEditor({
               blocked={testBlocked}
               run={live.run}
               error={live.error}
+              refused={testRefusal}
               samples={samples}
               sample={testSample}
               onSample={setTestSample}
@@ -3133,8 +3184,11 @@ function CaseName({
 export function CasesEditor({
   cases,
   onChange,
+  took = null,
 }: {
   cases: { name: string; when: string }[];
+  /** The case the test run left this step by (`otherwise` included), or null when it has not run. */
+  took?: string | null;
   /** With `renamed` when a case's name changed, so its connection follows it. */
   onChange: (
     cases: { name: string; when: string }[],
@@ -3164,16 +3218,15 @@ export function CasesEditor({
               )
             }
           />
-          <CelField
-            name={`when-${index}`}
-            field={`cases/${index}/when`}
-            label="When"
-            expect="bool"
-            value={one.when}
+          <CaseSentenceEditor
+            index={index}
+            name={one.name}
+            when={one.when}
             onChange={(when) =>
               onChange(cases.map((each, at) => (at === index ? { ...each, when } : each)))
             }
           />
+          <CaseRunNote when={one.when} name={one.name} took={took === null ? undefined : took} />
           <div className="flex flex-wrap gap-1">
             <MoveButtons
               label={one.name || "this case"}
@@ -3202,13 +3255,24 @@ export function CasesEditor({
       <div>
         <Button
           size="small"
-          onClick={() => onChange([...cases, { name: freeName("case", cases), when: "true" }])}
+          onClick={() => onChange([...cases, { name: freeName("case", cases), when: "" }])}
         >
           Add a case
         </Button>
       </div>
+      <div className="flex min-w-0 flex-col gap-1 rounded-control border border-dashed border-line p-2">
+        <span className="text-body-sm font-medium">Case: {OTHERWISE}</span>
+        <p className="m-0 text-meta text-ink-muted">
+          {cases.length === 0
+            ? "There are no cases yet, so every run leaves by otherwise."
+            : "When no case holds."}
+        </p>
+        {took === OTHERWISE ? (
+          <p className="m-0 text-meta font-medium text-ink">Went this way in the test run.</p>
+        ) : null}
+      </div>
       <p className="m-0 text-meta text-ink-muted">
-        When no case holds, the flow leaves by “otherwise”. Removing a case removes its connection.
+        Removing a case removes its connection. Where each one goes is under “Where each goes”.
       </p>
     </fieldset>
   );

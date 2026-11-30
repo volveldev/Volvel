@@ -1895,6 +1895,18 @@ describe("waiting", () => {
     const refused = await alice.post(`${ws()}/test-runs`, { flow: "drafted/typegate-bad" });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(JSON.stringify(refused.body.errors)).toContain("/body/nodes/a/values/x");
+    // The checker's own fields come beside the text, so a reader need not take them from it.
+    expect(refused.body.errors[0]).toMatchObject({
+      flow: "drafted/typegate-bad",
+      node: "a",
+      field: "values/x",
+      range: { start: expect.any(Number), end: expect.any(Number) },
+      sentence: expect.not.stringMatching(/\(at \d+-\d+\)$/),
+    });
+    expect(refused.body.errors[0].message).toMatch(/\(at \d+-\d+\)$/);
+    // The same fields are in what a deploy would refuse for.
+    const preview = await alice.get(`${ws()}/changes/preview?paths=drafted/typegate-bad`);
+    expect(preview.body.refusal.errors[0]).toMatchObject({ node: "a", field: "values/x" });
     // Fixing the draft starts it.
     expect((await draft("typegate-bad", "'a' + 'b'", first.body.revision)).status).toBe(200);
     const started = await alice.post(`${ws()}/test-runs`, { flow: "drafted/typegate-bad" });
