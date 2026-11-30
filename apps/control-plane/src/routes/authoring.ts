@@ -1299,6 +1299,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           "flow_run.trigger_node",
           "flow_run.input",
           "flow_run.input_ref",
+          "flow_run.trigger_detail",
           "bundle.id as bundle_id",
           "bundle.storage_key",
         ])
@@ -1361,6 +1362,8 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         flowRunId: earlier.id,
         triggerNode: earlier.trigger_node,
         input: await readPayload(kernel, earlier.input, earlier.input_ref),
+        // The same input, so the same sample, when the earlier run was started with one.
+        sample: (earlier.trigger_detail as { sample?: unknown } | null)?.sample,
       };
     };
 
@@ -1396,6 +1399,14 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 description:
                   "For a flow: the trigger to start it from, of any kind, with `input` as what " +
                   "that trigger would receive. Default: its manual trigger.",
+              }),
+            ),
+            sample: Type.Optional(
+              Type.String({
+                format: "uuid",
+                description:
+                  "For a flow: the sample (`flow-samples`) that `input` was taken from. It is " +
+                  "kept with the run as `trigger.sample`, so the run is said to be that sample's.",
               }),
             ),
             withAllDrafts: Type.Optional(
@@ -1544,7 +1555,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 )
               ).bundle.id
             : ((body.bundleId ?? activeId) as string);
-          const detail = { draft: true, ...(composed ? {} : { local: true }) };
+          const sample = from ? from.sample : body.sample;
+          const detail = {
+            draft: true,
+            ...(composed ? {} : { local: true }),
+            ...(kind === "flow" && typeof sample === "string" ? { sample } : {}),
+          };
           const startedBy = { type: ctx.principal.type, id: ctx.principal.id };
           if (kind === "flow") {
             const started = await startFlowRun(kernel, trx, {

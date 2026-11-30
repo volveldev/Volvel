@@ -19,6 +19,33 @@ export function stepsOf(run: FlowRunDetail): StepRow[] {
 }
 
 /**
+ * What the test form starts from: the chosen sample's input; else the input of the run on screen,
+ * when it began at the chosen start, so "Run again" after a reload runs what was run; else nothing.
+ * `key` changes with it, so the form is filled again when it does.
+ */
+export function formStart({
+  run,
+  trigger,
+  triggers = [],
+  samples = [],
+  sample,
+}: {
+  run: FlowRunDetail | undefined;
+  trigger: string | undefined;
+  triggers?: { node: string }[];
+  samples?: FlowSample[];
+  sample: string | undefined;
+}): { input: unknown; sample: string | undefined; key: string } {
+  const chosen = samples.find((one) => one.id === sample);
+  if (chosen) return { input: chosen.input, sample: chosen.id, key: `sample:${chosen.id}` };
+  const at = trigger ?? triggers[0]?.node;
+  if (run && (at === undefined || run.triggerNode === at)) {
+    return { input: run.input, sample: undefined, key: `run:${run.id}` };
+  }
+  return { input: undefined, sample: undefined, key: "" };
+}
+
+/**
  * Tries the draft from its editor: input for its manual trigger, then the run's
  * steps as they go. What each step produced is shown when its node is chosen.
  */
@@ -66,6 +93,7 @@ export function FlowTestPanel({
   onClose: () => void;
 }) {
   const steps = run ? stepsOf(run) : [];
+  const start = formStart({ run, trigger, triggers, samples, sample });
   return (
     <section
       aria-label="The test run"
@@ -109,7 +137,7 @@ export function FlowTestPanel({
                 <SelectField
                   name="sample"
                   label="Use a sample"
-                  value={sample ?? ""}
+                  value={start.sample ?? ""}
                   onChange={(id) => onSample(id === "" ? undefined : id)}
                   options={[
                     { value: "", label: "Type the input" },
@@ -119,9 +147,9 @@ export function FlowTestPanel({
                 />
               ) : null}
               <InputForm
-                key={`${trigger ?? ""}:${sample ?? ""}`}
+                key={`${trigger ?? ""}:${start.key}`}
                 schema={schema}
-                initial={samples.find((one) => one.id === sample)?.input}
+                initial={start.input}
                 action={run ? "Run again" : "Run a test"}
                 onSubmit={onRun}
               />

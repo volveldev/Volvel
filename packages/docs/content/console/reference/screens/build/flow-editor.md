@@ -230,7 +230,7 @@ The editor has no comments, no frames, no pinned data, no way to switch a step o
 | **Test** | `run:write` and `flow_run:write`, and `code:write` while code is among the drafts the test builds with |
 | **Approve as me**, **Refuse as me** | `flow_run:write`, and being the person who started the test |
 | **Stop** | `flow_run:write` |
-| **Save as a sample** | `flow:write` |
+| **Save as a sample** | `resource:write` |
 | **Deploy** | `deployment:write` |
 
 The permissions are in the [permissions reference](../../../../administer/reference/permissions).
