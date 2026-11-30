@@ -426,11 +426,11 @@ describe("where it is used", () => {
     routes[`PUT ${api}/drafts/orders/sync`] = () => [200, { revision: 1 }];
     show(<FlowEditor root={root} link={link} path="orders/sync" />);
     fireEvent.click(await screen.findByRole("button", { name: "Add step" }));
-    fireEvent.click(await screen.findByText("Run a script"));
+    fireEvent.click(await screen.findByRole("option", { name: /^Run a flow/ }));
     const list = await screen.findByRole("list", { name: "To fix" });
-    expect(list.textContent).toContain("has no script chosen");
+    expect(list.textContent).toContain("has no flow chosen");
     fireEvent.click(screen.getByRole("button", { name: "Add step" }));
-    fireEvent.click(await screen.findByText("For each"));
+    fireEvent.click(await screen.findByRole("option", { name: /^For each/ }));
     await waitFor(() =>
       expect(screen.getByRole("list", { name: "To fix" }).textContent).toContain(
         "needs a script or a flow to run for each item",
@@ -443,7 +443,7 @@ describe("where it is used", () => {
         body: { nodes: Record<string, { type: string }> };
       }
     ).body.nodes;
-    expect(Object.values(saved).map((node) => node.type)).toContain("script");
+    expect(Object.values(saved).map((node) => node.type)).toContain("subflow");
   });
 
   test("a flow drafted for removal is shown as deployed and cannot be changed", async () => {

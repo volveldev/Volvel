@@ -847,3 +847,30 @@ test("a string with a name between backticks is set by TermText or CodeText, not
   }
   expect(found).toEqual([]);
 });
+
+/**
+ * The add-step picker's tiles are drawn from the console's tokens, so they read in light and dark
+ * (the design's board 6 draws them white by mistake). Nothing under `screens/flow/` writes a
+ * literal colour, `white` or `black`, an arbitrary colour value, or a hex or rgb colour.
+ */
+test("the flow picker's folder uses design tokens only, never a literal colour", () => {
+  const found: string[] = [];
+  for (const path of files(join(here, "screens", "flow"))) {
+    const lines = readFileSync(path, "utf8").split("\n");
+    lines.forEach((line, index) => {
+      if (
+        /\b(?:bg|text|border|ring|outline|fill|stroke|from|to|via|divide|shadow)-(?:white|black|\[#|\[rgb)/.test(
+          line,
+        ) ||
+        /#[0-9a-fA-F]{3,8}\b/.test(line) ||
+        /\b(?:rgba?|hsla?|oklch|color-mix)\(/.test(line) ||
+        /\b(?:bg|text|border)-(?:slate|gray|zinc|neutral|stone|red|green|blue|amber|yellow)-\d/.test(
+          line,
+        )
+      ) {
+        found.push(`${path.slice(here.length)}:${index + 1}`);
+      }
+    });
+  }
+  expect(found).toEqual([]);
+});

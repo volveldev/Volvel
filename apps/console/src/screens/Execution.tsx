@@ -40,6 +40,7 @@ import {
   startConnect,
   testText,
 } from "./ConnectionWizard.tsx";
+import { AddToFlow } from "./flow/AddToFlow.tsx";
 import { type GroupMemberRow, GroupMemberSheet } from "./GroupMemberSheet.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
 import { askToDelete } from "./PromotionConfirm.tsx";
@@ -347,6 +348,18 @@ export function Scripts({
                     draft={open.draft === true}
                   />
                 </fieldset>
+                {editable ? (
+                  <AddToFlow
+                    root={root}
+                    link={link}
+                    script={open.path}
+                    disabledReason={
+                      may("resource:write")
+                        ? undefined
+                        : "You need permission to change this workspace's flows."
+                    }
+                  />
+                ) : null}
                 <fieldset disabled={!may("binding:write")} className="contents">
                   <OfferButton
                     root={root}
