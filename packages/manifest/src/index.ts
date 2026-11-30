@@ -169,13 +169,13 @@ export {
   startsReaching,
   unionOfStarts,
 } from "./flow-scope.js";
-export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   checkFlowBodyTypes,
   checkFlowTypes,
   type FlowTypeProblem,
   flowTypeProblemText,
 } from "./flow-types.js";
+export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   EXPRESSION_EXAMPLE_DATA,
   EXPRESSION_FUNCTIONS,
