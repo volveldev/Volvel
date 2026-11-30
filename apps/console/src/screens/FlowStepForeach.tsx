@@ -1,10 +1,4 @@
-import {
-  CheckboxField,
-  ComboboxField,
-  NumberField,
-  type Option,
-  SegmentedControl,
-} from "@volvel/ui";
+import { ComboboxField, type Option, SegmentedControl } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { CelField, useAnswer } from "./CelField.tsx";
 import { HEADING } from "./FlowInspector.tsx";
@@ -20,8 +14,8 @@ import type { PickableNode } from "./FlowSteps.tsx";
 
 /**
  * The For each step's panel: what it runs for each item (a script, a flow, or a flow the item
- * chooses from a list), the list, what each item is handed, how many run at once, and whether a
- * failed item stops the others.
+ * chooses from a list), the list and what each item is handed. How many run at once, and whether a
+ * failed item stops the others, are in its Options row.
  */
 
 type Settings = Record<string, unknown>;
@@ -137,7 +131,10 @@ function ItemsCount({ items }: { items: string }) {
   );
 }
 
-/** INPUT of a For each: the list, what each item is handed, how many at once, and on failure. */
+/**
+ * INPUT of a For each: the list, and what each item is handed. How many at once and what a failed
+ * item does are its Options (`flow/StepOptions.tsx`).
+ */
 export function ForeachInput({
   node,
   spec,
@@ -152,7 +149,6 @@ export function ForeachInput({
 }) {
   const items = (node.items as string | undefined) ?? "";
   const what = runsWhat(node);
-  const concurrency = node.concurrency as number | undefined;
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-1">
@@ -189,27 +185,6 @@ export function ForeachInput({
           <ChildInput node={node} child={child} itself onChange={(input) => onChange({ input })} />
         )}
       </div>
-      <NumberField
-        name="concurrency"
-        label="How many at once (optional)"
-        value={concurrency}
-        min={1}
-        max={MAX_AT_ONCE}
-        step={1}
-        required={false}
-        hint={`From 1 to ${MAX_AT_ONCE}. Left empty, one at a time.`}
-        {...(typeof concurrency === "number" && (concurrency < 1 || concurrency > MAX_AT_ONCE)
-          ? { error: `Choose a number from 1 to ${MAX_AT_ONCE}.` }
-          : {})}
-        onChange={(next) => onChange({ concurrency: next })}
-      />
-      <CheckboxField
-        name="continueOnError"
-        label="Keep going when an item fails"
-        hint="A failed item gives { error: { message } } in the list, and the step still succeeds."
-        checked={node.continueOnError === true}
-        onChange={(checked) => onChange({ continueOnError: checked ? true : undefined })}
-      />
     </div>
   );
 }

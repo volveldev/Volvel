@@ -39,6 +39,7 @@ import {
   wholeLogDownload,
 } from "./Execution.tsx";
 import { type FlowDetail, type FlowRunDetail, FlowRunView } from "./Flows.tsx";
+import { limitsFact } from "./flow/stepOptionsWords.ts";
 import { NotFound } from "./NotFound.tsx";
 import { RetryOnVersion } from "./RetryOnVersion.tsx";
 import { RunAlert, RunEvents } from "./RunAlert.tsx";
@@ -488,10 +489,7 @@ function ScriptRunPage({ root, link, id }: { root: string; link: string; id: str
                     ? `${insight.data.worker.name}${insight.data.worker.pool ? ` · ${insight.data.worker.pool}` : ""}`
                     : "—",
                 },
-                {
-                  label: "Time limit",
-                  value: insight.data?.timeoutSeconds ? `${insight.data.timeoutSeconds} s` : "—",
-                },
+                limitsFact(run.trigger, insight.data?.timeoutSeconds),
                 ...(run.concurrency
                   ? [
                       {

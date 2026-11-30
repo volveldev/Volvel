@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { newId, sql } from "@volvel/db";
-import { keyOf, type PlatformEventName, validateJson } from "@volvel/manifest";
+import {
+  keyOf,
+  type PlatformEventName,
+  type StepRetries,
+  stepLimits,
+  validateJson,
+} from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -182,6 +188,11 @@ export interface StartRun {
   bundleId?: string | undefined;
   /** The flow step this run belongs to. */
   step?: { flowRunId: string; node: string; item: string } | undefined;
+  /**
+   * What the step sets of the run's retries and time limit, in place of the script's own. A step's
+   * run records the limits it was queued with, and where each came from, in `trigger_detail.limits`.
+   */
+  limits?: { retries?: StepRetries | undefined; timeoutSeconds?: number | undefined } | undefined;
   /** Tags the run starts with, from its trigger, the run it repeats, or its flow run. */
   tags?: string[] | undefined;
   /**
@@ -394,6 +405,11 @@ export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun)
   }
 
   const lane = laneOf(resourceId ?? bundleId, body.concurrency, request.input ?? {});
+  // A step may set its own retries and time limit; what it leaves is the script's.
+  const limits = stepLimits(request.limits ?? {}, {
+    retries: body.retries,
+    timeoutSeconds: body.timeoutSeconds,
+  });
   const id = newId();
   // A step's run is part of its flow run's trace; any other, of the request that asked for it.
   const flowRun = request.step
@@ -410,16 +426,16 @@ export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun)
   const input = await storePayload(kernel, id, "input", request.input ?? {});
   const jobId = await kernel.queue.enqueue(
     queueName(request.workspaceId, body.worker),
-    { runId: id, limitSeconds: body.timeoutSeconds },
+    { runId: id, limitSeconds: limits.timeoutSeconds },
     {
       priority: request.priority ?? 0,
-      retryLimit: body.retries.limit,
-      retryDelaySeconds: body.retries.delaySeconds,
-      backoff: body.retries.backoff,
+      retryLimit: limits.retries,
+      retryDelaySeconds: limits.delaySeconds,
+      backoff: limits.backoff,
       // The worker ends a run at its limit and says so. The queue gives up on the job only later,
       // for a worker that is gone: had it given up at the limit itself, the two raced, and when the
       // queue won the worker's report was refused and the run was failed for a reason not its own.
-      timeoutSeconds: body.timeoutSeconds + LIMIT_GRACE_SECONDS,
+      timeoutSeconds: limits.timeoutSeconds + LIMIT_GRACE_SECONDS,
       ...(request.startAfter ? { startAfter: request.startAfter } : {}),
       ...(lane ? { group: { id: lane.group, limit: lane.limit } } : {}),
     },
@@ -439,13 +455,15 @@ export async function startRun(kernel: Kernel, trx: Trx, startRequest: StartRun)
       step_node: request.step?.node ?? null,
       step_item: request.step?.item ?? null,
       status: "queued",
-      max_attempts: body.retries.limit + 1,
+      max_attempts: limits.retries + 1,
       queue_job_id: jobId,
       priority: request.priority ?? 0,
       trigger_type: request.trigger.type,
       trigger_detail: JSON.stringify({
         ...(request.trigger.detail ?? {}),
         ...(request.relay ? { relay: request.relay } : {}),
+        // A step's run says what it was held to, and whether the step or the script said so.
+        ...(request.step ? { limits } : {}),
       }),
       started_by_type: request.startedBy.type,
       started_by_id: request.startedBy.id,

@@ -496,3 +496,32 @@ test("an instance from before page types refuses the key by name, and the CLI sa
   );
   expect(other.message).not.toContain("older");
 });
+
+test("an instance that does not read the bundle's format is said to, naming the format", () => {
+  // What a 0.8.0 instance answers a format 6 bundle: its schema knows formats 1 to 5.
+  const constant = { path: "/body/formatVersion", message: "must be equal to constant" };
+  const refused = refusal(
+    {
+      status: 400,
+      body: {
+        detail: "That is not a bundle.",
+        errors: [
+          constant,
+          constant,
+          constant,
+          constant,
+          constant,
+          { path: "/body/formatVersion", message: "must match a schema in anyOf" },
+        ],
+      },
+    },
+    "upload the bundle",
+    6,
+  );
+  expect(refused.message).toBe(
+    [
+      "Could not upload the bundle. That is not a bundle.",
+      "  - This instance does not read bundle format 6: it is older than this CLI. Upgrade the instance, or build with the CLI of its version.",
+    ].join("\n"),
+  );
+});

@@ -6,6 +6,7 @@ import {
   keyOf,
   needsFormat4,
   needsFormat5,
+  needsFormat6,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
@@ -631,6 +632,13 @@ export function checkBundleAssets(
     for (const manifest of bundle.manifests.filter(needsFormat5)) {
       problems.push(
         `${manifest.path} (${manifest.kind}): an edge that leaves an approval by an outcome needs bundle format 5. Build with a current SDK and CLI.`,
+      );
+    }
+  }
+  if (bundle.formatVersion < 6) {
+    for (const manifest of bundle.manifests.filter(needsFormat6)) {
+      problems.push(
+        `${manifest.path} (${manifest.kind}): a step's own retries or time limit need bundle format 6. Build with a current SDK and CLI.`,
       );
     }
   }

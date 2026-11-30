@@ -91,7 +91,7 @@ Choosing a row opens the run beside the list and puts the run ID in the address 
 
 - **Logs**: the log, live while the run goes.
 - **Input and output**: **Input**, and **Result**.
-- **Details**: **Received**, **Started**, **Finished**, **Script** (or **Trigger source**), **Started by**, **Version**, **Worker**, **Timeout**, **Run ID**, **Uses** with **Set up here** or **Not set up here** for each connection, and **The failure handler's run** when a handler was started.
+- **Details**: **Received**, **Started**, **Finished**, **Script** (or **Trigger source**), **Started by**, **Version**, **Worker**, **Time limit** (for a run of a flow step, **Retries and limit**: what it was held to and whether the step or the script said so, as in "3 retries, 120 s (set on the step)"), **Run ID**, **Uses** with **Set up here** or **Not set up here** for each connection, and **The failure handler's run** when a handler was started.
 
 A run ID in the address that is a step of a flow run shows the script's panel under "A step of a flow run." with **Open the flow run**. An ID that no run has says "No run has this ID." with **Back to the list**.
 

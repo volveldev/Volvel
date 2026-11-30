@@ -194,6 +194,32 @@ test("a run held back by its concurrency key says by what, and shows the key", a
   expect(screen.getByText("c-17 · one at a time")).toBeTruthy();
 });
 
+test("a step's run says what it was held to, and that its step set it (#222)", async () => {
+  routes[`GET ${root}/runs/r1`] = () => [
+    200,
+    {
+      ...scriptRun,
+      trigger: {
+        type: "flow",
+        flowRunId: "f1",
+        node: "call",
+        limits: {
+          retries: 3,
+          delaySeconds: 0,
+          backoff: false,
+          timeoutSeconds: 120,
+          retriesFrom: "step",
+          timeoutFrom: "step",
+        },
+      },
+    },
+  ];
+  show(<RunPage root={root} link={link} id="r1" />);
+  expect(await screen.findByText("Retries and limit")).toBeTruthy();
+  expect(screen.getByText("3 retries, 120 s (set on the step)")).toBeTruthy();
+  expect(screen.queryByText("Time limit")).toBeNull();
+});
+
 test("a run set for later says when it starts, as the list does (OPS-25)", async () => {
   const at = new Date(Date.now() + 3_600_000).toISOString();
   routes[`GET ${root}/runs/r1`] = () => [

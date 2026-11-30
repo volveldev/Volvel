@@ -20,9 +20,10 @@ export interface DialogProps {
    * phone's screen, and is a panel near the top on anything wider. `table` is
    * for a dialog that is a table to read: most of the window, with the table
    * filling it, and the whole screen on a phone. A table in a `regular` dialog
-   * is always scrolled.
+   * is always scrolled. `sheet` rises from the bottom edge of a phone, as a small
+   * editor opened from a row does, and is a `regular` dialog on anything wider.
    */
-  size?: "regular" | "wide" | "palette" | "table";
+  size?: "regular" | "wide" | "palette" | "table" | "sheet";
   /** Its width in pixels, or `"full"` for the window less a margin, as its maker chose. It scrolls inside, at the height the window allows. */
   width?: number | "full";
   /**
@@ -150,11 +151,13 @@ export function Dialog({
                 ? "inset-0 flex flex-col md:inset-auto md:top-[8vh] md:left-1/2 md:h-[84vh] md:w-[min(76rem,calc(100vw-3rem))] md:-translate-x-1/2 md:rounded-overlay md:border"
                 : size === "palette"
                   ? "inset-0 md:inset-auto md:top-[10vh] md:left-1/2 md:max-h-[80vh] md:w-[min(40rem,calc(100vw-2rem))] md:-translate-x-1/2 md:rounded-overlay md:border"
-                  : `left-1/2 max-h-[88vh] -translate-x-1/2 rounded-overlay border ${
-                      size === "wide"
-                        ? "top-[6vh] w-[min(46rem,calc(100vw-2rem))]"
-                        : "top-[12vh] w-[min(30rem,calc(100vw-2rem))]"
-                    }`
+                  : size === "sheet"
+                    ? "inset-x-0 bottom-0 max-h-[85vh] rounded-t-overlay border-t data-[starting-style]:translate-y-4 sm:inset-auto sm:top-[12vh] sm:left-1/2 sm:w-[min(30rem,calc(100vw-2rem))] sm:-translate-x-1/2 sm:rounded-overlay sm:border"
+                    : `left-1/2 max-h-[88vh] -translate-x-1/2 rounded-overlay border ${
+                        size === "wide"
+                          ? "top-[6vh] w-[min(46rem,calc(100vw-2rem))]"
+                          : "top-[12vh] w-[min(30rem,calc(100vw-2rem))]"
+                      }`
             }`}
             {...(width !== undefined
               ? {

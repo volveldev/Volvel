@@ -10,6 +10,8 @@ import {
   keyOf,
   OTHERWISE,
   reachableFrom,
+  type StepRetries,
+  stepOptionsOf,
   validateJson,
 } from "@volvel/manifest";
 import type { Trx } from "../audit.js";
@@ -875,7 +877,7 @@ class Advance {
             }
             input = fields;
           }
-          await this.#startScript(step, node.script, input, node.with);
+          await this.#startScript(step, node.script, input, node.with, stepOptionsOf(node));
           break;
         }
         case "set": {
@@ -1071,7 +1073,13 @@ class Advance {
     }
   }
 
-  async #startScript(step: StepRow, script: string, input: unknown, grants?: FlowGrants) {
+  async #startScript(
+    step: StepRow,
+    script: string,
+    input: unknown,
+    grants?: FlowGrants,
+    limits?: { retries?: StepRetries | undefined; timeoutSeconds?: number | undefined },
+  ) {
     try {
       const started = await startRun(this.#kernel, this.#trx, {
         tenantId: this.#flowRun.tenant_id,
@@ -1094,6 +1102,8 @@ class Advance {
         idempotencyKey: `flow:${this.#flowRun.id}:${step.node_id}:${step.item_key}`,
         bundleId: this.#flowRun.bundle_id,
         step: { flowRunId: this.#flowRun.id, node: step.node_id, item: step.item_key },
+        // The step's own retries and time limit, where it sets them, in place of the script's.
+        ...(limits ? { limits } : {}),
         // A step's run carries its flow run's tags, so a search by tag finds both.
         tags: this.#flowRun.tags,
       });
@@ -1257,7 +1267,9 @@ class Advance {
       try {
         const scope = { item: items[index], index };
         const input = node.input ? await this.#evaluate("input", node.input, scope) : items[index];
-        if (node.script) await this.#startScript(item, node.script, input, node.with);
+        // Each item's run is held to the step's own retries and time limit, where it sets them.
+        if (node.script)
+          await this.#startScript(item, node.script, input, node.with, stepOptionsOf(node));
         else await this.#startChildFlow(item, await this.#flowOf(node, scope), input);
       } catch (error) {
         if (!(error instanceof StepFailure)) throw error;

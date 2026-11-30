@@ -1,6 +1,7 @@
 import { EXPRESSION_NAMES, reservedStepNameReason } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
+import { type StepRetries, stepOptionsIssues } from "./step-options.js";
 
 /** The ways a flow can be drawn. */
 export const FLOW_DIRECTIONS = ["vertical", "horizontal"] as const;
@@ -125,6 +126,10 @@ export type FlowNode =
       /** An expression per field of the input. Use this or `input`. */
       inputs?: Record<string, string>;
       with?: FlowGrants;
+      /** How often a failed run is tried again, for this step. Left out, the script's own. */
+      retries?: StepRetries;
+      /** How long a run may take, in seconds, for this step. Left out, the script's own. */
+      timeoutSeconds?: number;
     }
   | { type: "set"; values: Record<string, string> }
   | { type: "branch"; cases: { name: string; when: string }[] }
@@ -144,6 +149,10 @@ export type FlowNode =
       continueOnError?: boolean;
       /** For a foreach that runs a script. */
       with?: FlowGrants;
+      /** For a foreach that runs a script: how often a failed item's run is tried again. */
+      retries?: StepRetries;
+      /** For a foreach that runs a script: how long each item's run may take, in seconds. */
+      timeoutSeconds?: number;
     }
   | { type: "join" }
   | {
@@ -542,6 +551,7 @@ export function checkFlow(body: FlowBody): ManifestIssue[] {
         message: "`with` hands something to a script, and this foreach runs a flow",
       });
     }
+    issues.push(...stepOptionsIssues(node, at));
     if (node.type === "trigger" && node.trigger.type === "form") {
       issues.push(...checkForm(node.trigger, `${at}/trigger`));
     }

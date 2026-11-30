@@ -41,6 +41,7 @@ import { Link, navigate, TEXT_LINK, useUrlState } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { CancelOlder } from "./CancelOlder.tsx";
 import { LogWindowNote, startedBy, TRIGGER, useLiveRun, wholeLogDownload } from "./Execution.tsx";
+import { limitsFact } from "./flow/stepOptionsWords.ts";
 import { RetryOnVersion } from "./RetryOnVersion.tsx";
 import {
   flowFromFailed,
@@ -1340,11 +1341,8 @@ export function ScriptRunPanel({
                         ? `${insight.data.worker.name}${insight.data.worker.pool ? ` · ${insight.data.worker.pool}` : ""}`
                         : "—",
                     },
-                    {
-                      label: "Timeout",
-                      value: insight.data?.timeoutSeconds ? `${insight.data.timeoutSeconds}s` : "—",
-                      mono: true,
-                    },
+                    // A step's run says what it was held to, and whether its step or its script said so.
+                    limitsFact(run.trigger, insight.data?.timeoutSeconds),
                     {
                       label: "Run ID",
                       value: <Identifier value={run.id} label="Copy the run ID" />,

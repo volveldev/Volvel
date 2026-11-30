@@ -45,6 +45,7 @@ export {
   MAX_BUNDLE_SOURCE,
   needsFormat4,
   needsFormat5,
+  needsFormat6,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
@@ -361,6 +362,19 @@ export {
   SSO_REFUSAL_WORDS,
   type SsoRefusalReason,
 } from "./sso-words.js";
+export {
+  type LimitFrom,
+  type RunLimits,
+  type RunLimitsRecord,
+  STEP_MAX_RETRIES,
+  STEP_MAX_RETRY_DELAY_SECONDS,
+  STEP_MAX_TIMEOUT_SECONDS,
+  type StepRetries,
+  setsStepOptions,
+  stepLimits,
+  stepOptionsIssues,
+  stepOptionsOf,
+} from "./step-options.js";
 export {
   COLUMN_WIDENINGS,
   checkTable,

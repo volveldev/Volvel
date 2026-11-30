@@ -38,6 +38,49 @@ describe("a flow's options", () => {
     expect(nodes.plain).toEqual({ type: "trigger", trigger: { type: "manual" } });
   });
 
+  test("a script step and a For each carry their own retries and time limit", () => {
+    const options = defineFlow({
+      path: "orders/options",
+      nodes: {
+        start: trigger.manual(),
+        call: step.script("core/http-request", {
+          inputs: { url: "'/x'" },
+          retries: { limit: 3 },
+          timeoutSeconds: 120,
+        }),
+        each: step.foreach("trigger.items", {
+          script: "orders/one",
+          concurrency: 4,
+          continueOnError: true,
+          retries: { limit: 1, delaySeconds: 10, backoff: true },
+          timeoutSeconds: 30,
+        }),
+        plain: step.script("orders/one"),
+      },
+      edges: [
+        ["start", "call"],
+        ["call", "each"],
+        ["each", "plain"],
+      ],
+    });
+    const body = options.toManifest("flow").body as {
+      nodes: Record<string, Record<string, unknown>>;
+    };
+    expect(body.nodes.call).toEqual({
+      type: "script",
+      script: "core/http-request",
+      inputs: { url: "'/x'" },
+      retries: { limit: 3 },
+      timeoutSeconds: 120,
+    });
+    expect(body.nodes.each).toMatchObject({
+      retries: { limit: 1, delaySeconds: 10, backoff: true },
+      timeoutSeconds: 30,
+    });
+    // Left out, nothing is written: the script's own hold.
+    expect(body.nodes.plain).toEqual({ type: "script", script: "orders/one" });
+  });
+
   test("a loop may carry on past a failed item, and an approval names who decides", () => {
     expect(nodes.each).toMatchObject({ type: "foreach", continueOnError: true });
     expect(nodes.ok).toMatchObject({

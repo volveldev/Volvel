@@ -6,6 +6,7 @@ import {
   keyOf,
   needsFormat4,
   needsFormat5,
+  needsFormat6,
 } from "./bundle.js";
 import { checkBundleAssets, checkBundleManifests } from "./bundle-check.js";
 
@@ -18,7 +19,7 @@ const variable = (path: string, extra: Partial<BundleManifest> = {}): BundleMani
   ...extra,
 });
 
-const unsigned = (formatVersion: 1 | 2 | 3 | 4 | 5, manifests: BundleManifest[]) => ({
+const unsigned = (formatVersion: 1 | 2 | 3 | 4 | 5 | 6, manifests: BundleManifest[]) => ({
   formatVersion,
   sdkVersion: "0.5.0",
   core: { min: "0.5.0", below: "0.6.0" },
@@ -154,6 +155,37 @@ describe("the format a bundle is written in", () => {
       "need bundle format 5".replace("need", "needs"),
     );
     expect(checkBundleAssets(unsigned(5, [outcome]))).toEqual([]);
+  });
+
+  test("a flow whose step sets its own retries or time limit is format 6, and no older format carries it", () => {
+    const flow = (step: object): BundleManifest =>
+      ({
+        kind: "flow",
+        schemaVersion: 1,
+        path: "a",
+        ownership: "code",
+        body: {
+          nodes: {
+            start: { type: "trigger", trigger: { type: "manual" } },
+            // An approval's own time limit is not a step's option: it needs nothing new.
+            ask: { type: "approval", title: "A", timeoutSeconds: 60 },
+            run: { type: "script", script: "s", ...step },
+          },
+          edges: [{ from: "start", to: "run" }],
+        },
+      }) as BundleManifest;
+    const retried = flow({ retries: { limit: 3 } });
+    const timed = flow({ timeoutSeconds: 120 });
+    const plain = flow({});
+    expect(needsFormat6(retried)).toBe(true);
+    expect(needsFormat6(timed)).toBe(true);
+    expect(needsFormat6(plain)).toBe(false);
+    expect(formatFor(1, [retried])).toBe(6);
+    expect(formatFor(2, [plain])).toBe(2);
+    expect(checkBundleAssets(unsigned(5, [timed]))).toEqual([
+      "a (flow): a step's own retries or time limit need bundle format 6. Build with a current SDK and CLI.",
+    ]);
+    expect(checkBundleAssets(unsigned(6, [timed]))).toEqual([]);
   });
 
   test("a bundle that says none of it hashes as it always did", () => {
