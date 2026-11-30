@@ -89,7 +89,15 @@ test("a case reads as a sentence, and 'or' with an amount writes the expression"
   const spy = vi.fn();
   render(<Editor start={[{ name: "large", when: "quote.needs_approval" }]} onChange={spy} />);
   const group = screen.getByRole("group", { name: "Case large" });
-  expect(within(group).getByText("quote · needs_approval")).toBeTruthy();
+  // The chip reads "quote · needs_approval", its root in its own span for the kind colour.
+  expect(
+    within(group).getByText(
+      (_, el) =>
+        el?.textContent === "quote · needs_approval" &&
+        el.tagName === "SPAN" &&
+        el.hasAttribute("data-vx-kind"),
+    ),
+  ).toBeTruthy();
   const operator = within(group).getByLabelText("Condition 1: operator") as HTMLSelectElement;
   expect(operator.value).toBe("true");
   // A yes/no value has no value box.
