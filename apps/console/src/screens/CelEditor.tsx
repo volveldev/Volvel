@@ -1,4 +1,4 @@
-import type { ScopeKind } from "@volvel/manifest";
+import type { CheckOptions } from "@volvel/manifest";
 import {
   type MutableRefObject,
   useCallback,
@@ -35,7 +35,7 @@ export function CelEditor({
   label,
   name,
   source,
-  expect,
+  check,
   big = false,
   readOnly = false,
   autoFocus = true,
@@ -51,7 +51,8 @@ export function CelEditor({
   label: string;
   name?: string | undefined;
   source: CelSource;
-  expect?: ScopeKind | undefined;
+  /** What the checker holds the expression to (the kind it must give, the map shape it is read against): the one the field's problems are listed with. */
+  check?: CheckOptions | undefined;
   /** The large view: several lines, a fixed height that fills its place. */
   big?: boolean;
   readOnly?: boolean;
@@ -69,8 +70,8 @@ export function CelEditor({
   const id = useId().replace(/[^a-z0-9]/gi, "");
   const host = useRef<HTMLDivElement>(null);
   const [px, setPx] = useState<number>();
-  const latest = useRef({ value, onChange, source, expect, onCommit, onCancel, onBlur, label });
-  latest.current = { value, onChange, source, expect, onCommit, onCancel, onBlur, label };
+  const latest = useRef({ value, onChange, source, check, onCommit, onCancel, onBlur, label });
+  latest.current = { value, onChange, source, check, onCommit, onCancel, onBlur, label };
   const insertAt = useRef<(text: string) => void>(() => {});
   const focusIt = useRef<() => void>(() => {});
   const remark = useRef<() => void>(() => {});
@@ -149,7 +150,7 @@ export function CelEditor({
     const sizing = created.onDidContentSizeChange(fit);
 
     const mark = () => {
-      const { source: now, expect: wants } = latest.current;
+      const { source: now, check: wants } = latest.current;
       cel.setCelMarkers(model, celMarkers(model.getValue(), now, wants));
     };
     remark.current = mark;
@@ -242,7 +243,7 @@ export function CelEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: the scope and the kind asked for are what change
   useEffect(() => {
     remark.current();
-  }, [source.scope, source.samples, expect]);
+  }, [source.scope, source.samples, check]);
 
   const insertPlain = useCallback((text: string) => {
     const box = plain.current;

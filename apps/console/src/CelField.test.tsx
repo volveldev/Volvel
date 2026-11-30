@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { CheckOptions } from "@volvel/manifest";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { CelField, ExpressionPreview, PREVIEW_DELAY_MS, shortJson } from "./screens/CelField.tsx";
+import { FlowScopeContext, type FlowScopeValue } from "./screens/FlowScope.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 let asked: URLSearchParams[];
@@ -156,4 +158,77 @@ test("Open editor shows the data you can use and what it gives", async () => {
 test("the chips' accessible name is the label and then the words shown on them", () => {
   render(<Field start="trigger.quantity" />);
   expect(screen.getByRole("button", { name: "Expression trigger · quantity" })).toBeTruthy();
+});
+
+// A field inside a flow editor: its scope, and the options its place in the step is checked with.
+const trigger = (fields: Record<string, { type: object; optional: boolean }>) => ({
+  roots: {
+    trigger: {
+      type: { kind: "object", fields, open: false },
+      presence: "certain" as const,
+    },
+  },
+  absent: [],
+});
+
+function InFlow({
+  start,
+  scope,
+  check,
+}: {
+  start: string;
+  scope: ReturnType<typeof trigger>;
+  check: CheckOptions;
+}) {
+  const shared = {
+    node: "pick",
+    scopeOf: () => scope,
+    checkOf: () => check,
+    samples: undefined,
+    contracts: "ready" as const,
+    steps: [],
+    problems: [],
+  } as unknown as FlowScopeValue;
+  return (
+    <FlowScopeContext.Provider value={shared}>
+      <CelField name="x" label="Expression" value={start} onChange={() => {}} field="input" />
+    </FlowScopeContext.Provider>
+  );
+}
+
+const marked = (kind: "danger" | "attention") =>
+  document.querySelectorAll(`[data-cel-chips] [class*="decoration-${kind}"]`).length;
+
+test("a warning shows at rest as an error does: a quieter colour, on the chip and on the box", () => {
+  const sku = { sku: { type: { kind: "string" as const }, optional: false } };
+  const shape = { kind: "object" as const, fields: sku, open: false as const };
+  // A key the object does not take is a warning, not an error.
+  render(<InFlow start="{'sku': 'A', 'colour': 'red'}" scope={trigger(sku)} check={{ shape }} />);
+  const box = document.querySelector("[data-cel-chips]");
+  expect(box?.className).toContain("border-attention");
+  expect(box?.getAttribute("aria-invalid")).toBeNull();
+  expect(marked("attention")).toBeGreaterThan(0);
+  expect(marked("danger")).toBe(0);
+  expect(document.querySelector(".text-attention")).not.toBeNull();
+});
+
+test("a script input's map shape and kind, given by its place in the step, mark the box too (#197)", () => {
+  const sku = { sku: { type: { kind: "string" }, optional: false } };
+  const shape = {
+    kind: "object" as const,
+    fields: { sku: { type: { kind: "string" as const }, optional: false } },
+    open: false as const,
+  };
+  // The box asks the flow's scope for the options of its field: no `expect` is passed to it.
+  render(<InFlow start="{'other': 1}" scope={trigger(sku)} check={{ shape }} />);
+  const box = document.querySelector("[data-cel-chips]");
+  expect(box?.getAttribute("aria-invalid")).toBe("true");
+  expect(box?.className).toContain("border-danger");
+  expect(marked("danger")).toBeGreaterThan(0);
+  cleanup();
+  render(<InFlow start="'many'" scope={trigger(sku)} check={{ expect: "double" }} />);
+  expect(document.querySelector("[data-cel-chips]")?.getAttribute("aria-invalid")).toBe("true");
+  cleanup();
+  render(<InFlow start="'many'" scope={trigger(sku)} check={{}} />);
+  expect(document.querySelector("[data-cel-chips]")?.getAttribute("aria-invalid")).toBeNull();
 });
