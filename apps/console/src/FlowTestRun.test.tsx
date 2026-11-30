@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { FlowEditor } from "./screens/FlowEditor.tsx";
 import type { FlowRunDetail, StepRow } from "./screens/Flows.tsx";
 import { RunBanner } from "./screens/flow/RunBanner.tsx";
 import { isStored, kindOf, readRun, routeOf, rowsOf } from "./screens/flow/runState.ts";
@@ -367,4 +368,115 @@ test("a step of a For each shows how many items are done and opens one item's go
   expect(screen.getByText(/2 of 2 items done/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "1" }));
   expect(within(screen.getByRole("region", { name: "It got" })).getByText('"y"')).toBeTruthy();
+});
+
+/**
+ * The banner over the canvas, as the editor draws it (#196). The browser can run the banner's
+ * closing timer late: after React has drawn it open again, before the effect that clears the
+ * timer has run. Here that timer is never cleared and is fired after each read, so a banner
+ * that depends on the clearing being on time is caught.
+ */
+describe("the test run's banner in the editor", () => {
+  const RUN = "11111111-2222-3333-4444-555555555555";
+  const api = `/api/v1${root}`;
+  const body = {
+    nodes: {
+      start: { type: "trigger", trigger: { type: "manual" } },
+      tally: { type: "set", values: { n: "1" } },
+    },
+    edges: [{ from: "start", to: "tally" }],
+  };
+  let reads: FlowRunDetail[];
+  let late: (() => void)[];
+  const fireLate = () =>
+    act(() => {
+      for (const callback of late.splice(0)) callback();
+    });
+  const done = () =>
+    run("succeeded", [step("start"), step("tally")], {
+      flow: "orders/count",
+      triggerNode: "start",
+    });
+
+  beforeEach(() => {
+    reads = [];
+    late = [];
+    history.replaceState(null, "", "/");
+    const timer = globalThis.setTimeout;
+    vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      callback: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => {
+      if (ms === 280) {
+        late.push(callback);
+        return 0;
+      }
+      return timer(callback, ms, ...rest);
+    }) as typeof setTimeout);
+    vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      const path = address.split("?")[0] as string;
+      const send = (status: number, reply: unknown) =>
+        new Response(reply === null ? null : JSON.stringify(reply), { status });
+      if (method === "POST" && path === `${api}/test-runs`) return send(200, { runId: RUN });
+      if (method !== "GET") return send(204, null);
+      if (path === `${api}/flow-runs/${RUN}`) {
+        // Each read gives the next answer, and the last one from then on.
+        const answer = reads.length > 1 ? reads.shift() : reads[0];
+        return answer ? send(200, answer) : send(404, { code: "not_found", detail: "" });
+      }
+      if (path === `${api}/drafts/orders/count`)
+        return send(404, { code: "not_found", detail: "" });
+      if (path === `${api}/resources/orders/count`) return send(200, { ownership: "ui", body });
+      return send(200, { items: [] });
+    });
+  });
+
+  const startTest = async () => {
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Run a test" }));
+  };
+  const said = async () =>
+    (await screen.findByRole("region", { name: "Test run status" })).textContent ?? "";
+
+  test("appears for a run that is already finished by its first read", async () => {
+    reads = [done()];
+    await startTest();
+    await waitFor(() => expect(window.location.search).toContain(`run=${RUN}`));
+    fireLate();
+    await waitFor(async () => expect(await said()).toContain("The test run succeeded"));
+    fireLate();
+    expect(await said()).toContain("Run again");
+  });
+
+  test("appears for a run that finishes while the banner is first drawn", async () => {
+    reads = [
+      run("running", [step("start"), step("tally", { status: "running", state: "running" })], {
+        flow: "orders/count",
+        triggerNode: "start",
+        finishedAt: null,
+      }),
+      done(),
+    ];
+    await startTest();
+    await waitFor(async () => expect(await said()).toContain("is running"));
+    fireLate();
+    await waitFor(async () => expect(await said()).toContain("The test run succeeded"), {
+      timeout: 5000,
+    });
+    fireLate();
+    expect(await said()).toContain("Run again");
+  });
+
+  test("appears for a run opened from ?run= after a reload", async () => {
+    reads = [done()];
+    history.replaceState(null, "", `/?run=${RUN}`);
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireLate();
+    await waitFor(async () => expect(await said()).toContain("The test run succeeded"));
+    fireLate();
+    expect(await said()).toContain("Run again");
+  });
 });
