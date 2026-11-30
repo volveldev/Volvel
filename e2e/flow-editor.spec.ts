@@ -225,6 +225,11 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
       .getByRole("complementary", { name: "Steps to add" })
       .getByRole("option", { name: new RegExp(`^${label}`) })
       .click();
+    // The new step takes the focus in its Name field once it is drawn. Pressing Add step before
+    // that would be pressed on the field the focus then moves to, and the list would not open.
+    await expect(
+      page.getByRole("complementary", { name: "The chosen step" }).getByLabel("Name").first(),
+    ).toBeFocused();
   };
   await addStep("Branch");
   await addStep("Set values");
