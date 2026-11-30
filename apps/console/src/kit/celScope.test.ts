@@ -294,7 +294,7 @@ describe("problems of a flow", () => {
       },
     } as unknown as FlowBody;
     expect(typedProblems(flow, context)).toContainEqual(
-      expect.objectContaining({ node: "place", field: "inputs/total" }),
+      expect.objectContaining({ node: "place", field: "input-total" }),
     );
     flow.nodes.place = {
       type: "script",
