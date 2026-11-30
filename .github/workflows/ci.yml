@@ -304,10 +304,9 @@ jobs:
           done
           docker logs platform
           exit 1
-      - name: Build the CLI that seeds Fernhill
-        # Group c is the only one that walks Fernhill: a and b are the polish specs, which
-        # make a tenant of their own.
-        if: matrix.group == 'c'
+      - name: Build the CLI
+        # Group c seeds Fernhill with it, and specs in every group deploy with it
+        # (widget-frame, widget-dev).
         run: pnpm exec tsc -b
       - name: Seed Fernhill, the example the walk-throughs use
         if: matrix.group == 'c'
