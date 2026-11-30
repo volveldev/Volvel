@@ -114,6 +114,48 @@ describe("completion", () => {
     );
   });
 
+  test("after == on a field that lists its values, the values come first, from that field", () => {
+    const scope: CelSource = {
+      scope: {
+        roots: {
+          trigger: {
+            type: {
+              kind: "object",
+              fields: {
+                clinic: {
+                  type: { kind: "string", enum: ["northside", "riverside", "hilltop"] },
+                  optional: false,
+                },
+              },
+              open: false,
+            },
+            presence: "certain",
+          },
+        },
+        absent: [],
+      },
+    };
+    const text = "trigger.clinic == ";
+    const items = celItems(text, text.length, scope);
+    const values = items.filter((one) => one.kind === "value");
+    expect(values.map((one) => one.label)).toEqual(["northside", "riverside", "hilltop"]);
+    expect(values[0]).toMatchObject({
+      detail: "a value of trigger.clinic",
+      insertText: "'northside'",
+      range: { start: 18, end: 18 },
+    });
+    expect(values[0]?.documentation).not.toContain("types only");
+    const sorted = [...items].sort((a, b) => a.sortText.localeCompare(b.sortText));
+    expect(sorted[0]?.kind).toBe("value");
+    expect(celMarkers("trigger.clinic == 'eastside'", scope)).toEqual([
+      {
+        range: { start: 18, end: 28 },
+        severity: "warning",
+        message: 'clinic is one of northside, riverside or hilltop, so it is never "eastside"',
+      },
+    ]);
+  });
+
   test("at the start, the names in reach: the start, the steps before, now; a later step is not offered", () => {
     const names = celItems("", 0, scopeFor("quote", "input") && source).map((one) => one.label);
     expect(names).toContain("trigger");

@@ -358,10 +358,54 @@ describe("the inspector of a flow's steps", () => {
       "start",
       /Tags for each run/,
     );
-    change("Tags for each run (optional)", "'order:' + string(trigger.id)\n\n'vip'");
+    expect(screen.getByText(/^No tags\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Add a tag" }));
+    change("Tag 1", "'order:' + string(trigger.id)");
+    fireEvent.click(screen.getByRole("button", { name: "Add a tag" }));
+    // A blank row is kept on screen and not saved.
+    expect(await screen.findByText("Not saved until it has an expression.")).toBeTruthy();
+    expect((await lastSaved()).nodes.start?.trigger).toMatchObject({
+      tags: ["'order:' + string(trigger.id)"],
+    });
+    change("Tag 2", "'vip'");
     expect((await lastSaved()).nodes.start?.trigger).toMatchObject({
       tags: ["'order:' + string(trigger.id)", "'vip'"],
     });
+  });
+
+  test("a start's tags are one expression to a row, moved and removed by their buttons (FLW-tags)", async () => {
+    await openAt(
+      {
+        nodes: {
+          start: { type: "trigger", trigger: { type: "webhook", tags: ["'a'", "'b'", "'c'"] } },
+        },
+        edges: [],
+      },
+      "start",
+      /Tags for each run/,
+    );
+    const list = screen.getByRole("list", { name: "Tags" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    // Each tag is an expression field: chips at rest, named by its place for the problem list.
+    const second = screen.getByLabelText("Tag 2");
+    expect(second.hasAttribute("data-cel-chips")).toBe(true);
+    expect(second.closest("[data-field]")?.getAttribute("data-field")).toBe("trigger/tags/1");
+    fireEvent.click(screen.getByRole("button", { name: "Move tag 3 up" }));
+    expect((await lastSaved()).nodes.start?.trigger).toMatchObject({ tags: ["'a'", "'c'", "'b'"] });
+    // The moved row keeps the focus, on its move button at its new place.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move tag 2 up" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag 1" }));
+    await waitFor(async () =>
+      expect((await lastSaved()).nodes.start?.trigger).toMatchObject({ tags: ["'c'", "'b'"] }),
+    );
+    // The focus stays in the list: on the tag that took the removed one's place.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Tag 1")));
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove tag 1" }));
+    await waitFor(async () =>
+      expect((await lastSaved()).nodes.start?.trigger).not.toHaveProperty("tags"),
+    );
+    expect(screen.getByText(/^No tags\./)).toBeTruthy();
   });
 
   test("a manual start takes a JSON Schema for its input, and says when it is not JSON (FLW-MP8)", async () => {

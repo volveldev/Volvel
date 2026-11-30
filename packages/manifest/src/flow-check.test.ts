@@ -66,6 +66,24 @@ const single: FlowBody = {
 };
 const singleScope = scopeAt(single, "here", "values/y", context);
 
+/** A start whose `clinic` takes three values. */
+const CLINICS = { type: "string", enum: ["northside", "riverside", "hilltop"] };
+const valuesScope = scopeAt(
+  {
+    nodes: {
+      go: manual({ clinic: CLINICS, nearby: CLINICS, name: { type: "string" } }, [
+        "clinic",
+        "name",
+      ]),
+      here: set,
+    },
+    edges: [{ from: "go", to: "here" }],
+  },
+  "here",
+  "values/y",
+  context,
+);
+
 /** Two starts: `low` sends `line`, `by_hand` sends `quantity`. */
 const starts: FlowBody = {
   nodes: {
@@ -758,6 +776,7 @@ describe("completionsAt", () => {
 
   test("inside a string there is nothing to complete", () => {
     expect(at("trigger.item == 'tri")).toEqual([]);
+    expect(at("trigger.clinic + 'nor", valuesScope)).toEqual([]);
     expect(at("'a' + \"quo")).toEqual([]);
   });
 
@@ -771,6 +790,72 @@ describe("completionsAt", () => {
     };
     const scope = scopeAt(open, "here", "values/y", context);
     expect(at("other.", scope)).toEqual([]);
+  });
+});
+
+describe("a field's allowed values", () => {
+  const at = (expression: string, scope: FlowScope = valuesScope) =>
+    completionsAt(expression, expression.length, scope);
+  const values = (list: { label: string; kind: string }[]) =>
+    list.filter((one) => one.kind === "value").map((one) => one.label);
+
+  test("after == and != the values are offered, quoted, before the names", () => {
+    const list = at("trigger.clinic == ");
+    expect(values(list)).toEqual(["northside", "riverside", "hilltop"]);
+    expect(list[0]).toMatchObject({
+      kind: "value",
+      insert: "'northside'",
+      replace: { start: 18, end: 18 },
+      description: "One of the values trigger.clinic takes",
+    });
+    expect(list.some((one) => one.label === "trigger")).toBe(true);
+    expect(values(at("trigger.clinic!='"))).toEqual(["northside", "riverside", "hilltop"]);
+    expect(values(at("has(trigger.clinic) && trigger.clinic==ri"))).toEqual(["riverside"]);
+  });
+
+  test("a begun quote is kept, and the quote an editor closed is replaced", () => {
+    const expression = `trigger.clinic == "hi"`;
+    const [one] = completionsAt(expression, expression.length - 1, valuesScope);
+    expect(one).toMatchObject({
+      label: "hilltop",
+      insert: '"hilltop"',
+      replace: { start: 18, end: expression.length },
+    });
+  });
+
+  test("the items of in [ are offered, without those already written", () => {
+    expect(values(at("trigger.clinic in ["))).toEqual(["northside", "riverside", "hilltop"]);
+    expect(values(at("trigger.clinic in ['northside', "))).toEqual(["riverside", "hilltop"]);
+    expect(values(at("trigger.clinic in ['northside', 'h"))).toEqual(["hilltop"]);
+  });
+
+  test("an optional field offers them too; free text and other places do not", () => {
+    expect(values(at("trigger.?nearby == "))).toEqual(["northside", "riverside", "hilltop"]);
+    expect(values(at("trigger.name == "))).toEqual([]);
+    expect(values(at("trigger.clinic + "))).toEqual([]);
+    expect(values(at("trigger.clinic.size() == "))).toEqual([]);
+  });
+
+  test("a literal that is not one of them is a warning, never an error", () => {
+    for (const expression of [
+      "trigger.clinic == 'eastside'",
+      "'eastside' != trigger.clinic",
+      "trigger.clinic in ['northside', 'eastside']",
+    ]) {
+      const { diagnostics } = checkExpression(expression, valuesScope);
+      expect(diagnostics).toHaveLength(1);
+      const [one] = diagnostics as [Diagnostic];
+      expect(one).toMatchObject({ severity: "warning", code: "not_a_value" });
+      expect(textOf(expression, one.range)).toBe("'eastside'");
+      expect(one.message).toBe(
+        'clinic is one of northside, riverside or hilltop, so it is never "eastside"',
+      );
+    }
+    expect(checkExpression("trigger.clinic == 'hilltop'", valuesScope).diagnostics).toEqual([]);
+    expect(
+      checkExpression("trigger.clinic in ['hilltop', 'riverside']", valuesScope).diagnostics,
+    ).toEqual([]);
+    expect(checkExpression("trigger.name == 'eastside'", valuesScope).diagnostics).toEqual([]);
   });
 });
 

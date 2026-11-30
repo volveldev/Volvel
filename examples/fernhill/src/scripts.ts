@@ -519,7 +519,7 @@ export const checkStock = defineScript({
       await ctx.table("inventory").update(line.id, { reorder_pending: true });
       await ctx.events.publish("inventory/low", {
         line: line.id,
-        clinic: line.clinic,
+        clinic: Clinic.parse(line.clinic),
         sku: line.sku,
         item: line.item,
         on_hand: line.on_hand,

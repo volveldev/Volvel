@@ -41,7 +41,11 @@ const KINDS: Record<CelItemKind, monaco.languages.CompletionItemKind> = {
   start: monaco.languages.CompletionItemKind.Struct,
   function: monaco.languages.CompletionItemKind.Function,
   keyword: monaco.languages.CompletionItemKind.Keyword,
+  value: monaco.languages.CompletionItemKind.EnumMember,
 };
+
+/** Characters that open a place for a field's allowed values: after `== `, an open quote, `[` or `, `. */
+const VALUE_TRIGGERS = new Set([" ", "'", '"', ","]);
 
 function register() {
   if (registered) return;
@@ -99,12 +103,17 @@ function register() {
   });
 
   monaco.languages.registerCompletionItemProvider(CEL, {
-    triggerCharacters: [".", "?", "["],
-    provideCompletionItems(model, position) {
+    triggerCharacters: [".", "?", "[", ...VALUE_TRIGGERS],
+    provideCompletionItems(model, position, context) {
       const source = sources.get(model.uri.toString())?.();
       if (!source) return { suggestions: [] };
       const text = model.getValue();
-      const items = celItems(text, model.getOffsetAt(position), source);
+      const all = celItems(text, model.getOffsetAt(position), source);
+      // A space or a quote opens the list only where a field's values go, not after every word.
+      const items =
+        context.triggerCharacter && VALUE_TRIGGERS.has(context.triggerCharacter)
+          ? all.filter((one) => one.kind === "value")
+          : all;
       return {
         suggestions: items.map((one) => {
           const start = model.getPositionAt(one.range.start);
