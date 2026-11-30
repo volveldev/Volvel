@@ -94,6 +94,7 @@ export const CORE_NODES: readonly CoreNode[] = [
     output: {
       type: "object",
       properties: { status: { type: "integer" }, headers: { type: "object" }, body: {} },
+      required: ["status", "headers"],
     },
     code: `import type { HttpClient, ScriptContext } from "@volvel/sdk";
 
@@ -241,6 +242,7 @@ export default async (input: Input, ctx: ScriptContext) => {
     output: {
       type: "object",
       properties: { rows: { type: "array" }, count: { type: "integer" }, row: {} },
+      required: ["rows", "count"],
     },
     code: `import type { ScriptContext } from "@volvel/sdk";
 
@@ -330,7 +332,11 @@ export default async (input: Input, ctx: ScriptContext) => {
       required: ["event"],
       additionalProperties: false,
     },
-    output: { type: "object", properties: { published: { type: "boolean" } } },
+    output: {
+      type: "object",
+      properties: { published: { type: "boolean" } },
+      required: ["published"],
+    },
     code: `import type { ScriptContext } from "@volvel/sdk";
 
 export default async (

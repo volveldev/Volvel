@@ -22,6 +22,7 @@ const flow = {
         input: {
           type: "object",
           properties: { customer: { type: "string" }, items: { type: "array" } },
+          required: ["customer", "items"],
         },
       },
     },
@@ -29,7 +30,7 @@ const flow = {
       type: "set",
       values: { count: "size(trigger.items)", who: "trigger.customer" },
     },
-    late: { type: "set", values: { broken: "steps.totals.output.nope" } },
+    late: { type: "set", values: { broken: "steps.totals.output.count.nope" } },
   },
   edges: [
     { from: "start", to: "totals" },
@@ -143,8 +144,9 @@ describe("what an expression gives", () => {
   });
 
   test("says what is wrong in the engine's own words", async () => {
-    const missing = (await value({ expression: "steps.totals.output.nope", flowRun: testRun }))
-      .body;
+    const missing = (
+      await value({ expression: "steps.totals.output.count.nope", flowRun: testRun })
+    ).body;
     expect(missing.error).toMatch(/nope/);
     // The same words the run failed with.
     const run = await finished(testRun);
