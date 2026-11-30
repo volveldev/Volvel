@@ -87,7 +87,7 @@ test.beforeAll(async ({ browser }) => {
       },
       edges: [
         { from: "start", to: "gate" },
-        { from: "gate", to: "done" },
+        { from: "gate", to: "done", output: "approved" },
       ],
     },
   });

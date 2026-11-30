@@ -213,11 +213,16 @@
       "check": "error",
       "code": "unknown_key"
     },
-    { "expression": "trigger.opt", "engine": "throws", "check": "error", "code": "optional_field" },
+    {
+      "expression": "trigger.opt",
+      "engine": "throws",
+      "check": "warning",
+      "code": "optional_field"
+    },
     {
       "expression": "trigger.opt == 'a'",
       "engine": "throws",
-      "check": "error",
+      "check": "warning",
       "code": "optional_field"
     },
     {

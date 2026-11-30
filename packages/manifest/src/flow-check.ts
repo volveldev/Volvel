@@ -531,17 +531,9 @@ class Walk {
       // untyped start (the object is open) may send it.
       const unsure = found.from !== undefined && ty.open !== false;
       if (found.optional && !chain && !guarded && !unsure) {
-        // A step that may not have run, or that took its error path, is a warning: a path that
-        // reaches the read may always have it. A field a typed start never sends is an error.
-        const target_ = pathOf(target);
-        const stepRead =
-          target_ === "steps" || (target_ !== undefined && /^steps\.[^.]+$/.test(target_));
-        this.add(
-          range,
-          stepRead ? "warning" : "error",
-          "optional_field",
-          this.optionalMessage(target, field, found),
-        );
+        // An optional field is there on some runs, so reading it unguarded is a warning, not an
+        // error. Only a key that is never there is an error.
+        this.add(range, "warning", "optional_field", this.optionalMessage(target, field, found));
       }
       return wrap(asTy(found.type));
     }

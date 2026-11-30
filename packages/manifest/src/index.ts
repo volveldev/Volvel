@@ -35,6 +35,7 @@ export {
   MAX_BUNDLE_ASSETS,
   MAX_BUNDLE_SOURCE,
   needsFormat4,
+  needsFormat5,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
@@ -99,6 +100,8 @@ export {
   sameResourceFile,
 } from "./files.js";
 export {
+  APPROVAL_OUTCOMES,
+  type ApprovalOutcome,
   addressedStarts,
   checkFlow,
   DELAY_MAX_SECONDS,
@@ -116,6 +119,7 @@ export {
   OTHERWISE,
   RESPONSE_HEADERS_REFUSED,
   reachableFrom,
+  upgradeFlowBody,
   type WebhookVerify,
 } from "./flow.js";
 export {
@@ -165,6 +169,7 @@ export {
   startsReaching,
   unionOfStarts,
 } from "./flow-scope.js";
+export { approvalEdgesInCode, upgradeFlowFile } from "./flow-upgrade.js";
 export {
   checkFlowBodyTypes,
   checkFlowTypes,

@@ -115,7 +115,7 @@ test("an approver approves from the mail on a phone, and the console says who an
       },
       edges: [
         { from: "start", to: "ask" },
-        { from: "ask", to: "done" },
+        { from: "ask", to: "done", output: "approved" },
       ],
     },
   });

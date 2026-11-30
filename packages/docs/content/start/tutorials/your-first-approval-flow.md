@@ -38,7 +38,7 @@ You will have a flow that waits for a person when an amount is over 100, a test 
 
 10. **Approve.** Press **Approve** on the row. The dialog "Approve “Approve a large amount”?" has an optional **Note**. Type `Fine for a practice manager.` and press **Approve**. The row leaves **Waiting for you**. In the test panel, as Maya, `approve` now reads **Succeeded** and the whole run reads **Succeeded**.
 
-11. **Open the run.** As Maya, press **Open the run** in the test panel, or choose **Operate**, then **Runs**, and open the latest run of `tut-approve`. It says **Succeeded**. The timeline shows `approve` as the long bar. The output of `approve` reads `"approved": true` and your note as `"comment"`.
+11. **Open the run.** As Maya, press **Open the run** in the test panel, or choose **Operate**, then **Runs**, and open the latest run of `tut-approve`. It says **Succeeded**. The timeline shows `approve` as the long bar. The output of `approve` reads `"outcome": "approved"`, `"approved": true`, your note as `"comment"` and who decided as `"decided_by"`.
 :::
 
 ## What you built
@@ -47,6 +47,6 @@ You will have a flow that waits for a person when an amount is over 100, a test 
 - An approval step that Practice managers decide. It is the only step a person has to act on.
 - One test run that waited and then succeeded, under **Operate**, **Runs**, and one decided approval, under **Approvals**, **Decided**.
 
-The Approvals screen says that rejecting fails the step, and that the flow takes its error path or fails if it has none. `approve` has no error path. To see a rejection, run the test again and press **Reject** as Rowan: the dialog asks **Why is it rejected?**, and **Reject** stays off until you write something. The row then shows under **Decided** as **Declined** with your words.
+The Approvals screen says that rejecting takes the flow down its refused path, or fails the flow if it has none. `approve` has no refused path. To see a rejection, run the test again and press **Reject** as Rowan: the dialog asks **Why is it rejected?**, and **Reject** stays off until you write something. The row then shows under **Decided** as **Declined** with your words.
 
 Next, make a table the flow could use in [your first table](your-first-table), or [fix a failed run](../../console/tutorials/fix-a-failed-run).

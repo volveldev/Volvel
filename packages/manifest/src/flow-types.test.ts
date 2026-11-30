@@ -124,6 +124,13 @@ describe("checkFlowTypes", () => {
     expect(found.map((one) => one.severity)).toEqual(["warning"]);
   });
 
+  test("an unguarded read of an optional field of a step is a warning, a key never there is an error", () => {
+    const optional = quote({ amount: { type: "string" } });
+    optional.body.output.required = [];
+    expect(checkFlowTypes([optional, place("steps.quote.output.amount")])).toEqual([]);
+    expect(checkFlowTypes([optional, place("steps.quote.output.nope")])).toHaveLength(1);
+  });
+
   test("only limits the flows checked", () => {
     const manifests = [
       quote({ amount: { type: "string" } }),

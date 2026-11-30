@@ -60,6 +60,7 @@ body:
       output: otherwise
     - from: approve
       to: send
+      output: approved
     - from: send
       to: record
     - from: send

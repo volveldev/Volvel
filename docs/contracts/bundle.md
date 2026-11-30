@@ -1,6 +1,6 @@
 # Bundle format
 
-Formats 1 to 4. Last updated: 2026-11-17
+Formats 1 to 5. Last updated: 2026-11-29
 
 A bundle is the unit of deploy: one workspace's manifests and its code, immutable once built. Its machine-readable form is `schemas/bundle.schema.json`. This document says what each format adds and what a reader and a writer owe each other.
 
@@ -18,6 +18,7 @@ A bundle is the unit of deploy: one workspace's manifests and its code, immutabl
 | 2 | `assets`: the files of the bundle's apps, by checksum |
 | 3 | Manifests with `ownership: "ui"`: the resources managed in the console. A format 3 bundle that carries one speaks for every console-managed resource of the workspace |
 | 4 | On a manifest: `key`, `title`, `mcp` and `source` |
+| 5 | In a `flow` manifest, an edge that leaves an approval by an outcome: `output` of `approved`, `refused` or `timed_out` |
 
 A file's `path` inside an app is made of parts separated by `/`. A part is letters, digits and `. _ @ ~ -`, and starts with a letter, a digit, or one `_` or `.` followed by one of those (so `_chunk.js` and `.well-known/assetlinks.json` are allowed; `.`, `..` and spaces are not). The path never starts with `_/`, which the platform keeps. A server that is not upgraded refuses a part that starts with `_` or `.`.
 
@@ -52,6 +53,12 @@ The digest covers both when they are there.
 A manifest in a format 1 to 3 bundle carries none of these. A bundle in an older format that carries one is refused.
 
 Because a manifest without a `key` has its path as its key, a bundle built before keys names the same resources it always did. Deploying one after a resource was renamed renames it back.
+
+## What format 5 lets a manifest say
+
+An approval leaves by one of three outcomes, each an edge with `output` set to `approved`, `refused` or `timed_out`, as a branch's case is. An edge with `error: true` out of an approval is then for a real failure only. A bundle with such an edge is format 5, and a format 1 to 4 bundle that carries one is refused. An older core refuses a format 5 bundle, as it refuses any format it does not know.
+
+A flow in a format 1 to 4 bundle is read as it was written before outcomes: an edge out of an approval that names none is the `approved` path, and an `error` edge out of one is a `refused` edge and a `timed_out` edge to the same step (`upgradeFlowBody` in `packages/manifest/src/flow.ts`). The control plane does this each time it reads such a bundle, and does not change the stored bundle. A format 5 bundle is never read this way: an approval with only an error edge there has no path for a refusal, and a refusal ends the flow as failed.
 
 ## The key of a start inside a flow
 
