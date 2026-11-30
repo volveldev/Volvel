@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
 import { describeChange } from "../kernel/describe.js";
 import { conflict, notFound } from "../kernel/errors.js";
-import { loadBundle } from "../kernel/execution/bundles.js";
+import { loadUpgradedBundle } from "../kernel/execution/bundles.js";
 import { sameJson } from "../kernel/execution/oauth.js";
 import { access, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -136,7 +136,7 @@ export function driftRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // What the target's bundle carries of its console resources: a promotion replaces those.
         const carried = new Set<string>();
         if (here.there_bundle_id && here.there_storage_key) {
-          const content = await loadBundle(kernel, {
+          const content = await loadUpgradedBundle(kernel, {
             id: here.there_bundle_id,
             storage_key: here.there_storage_key,
           });

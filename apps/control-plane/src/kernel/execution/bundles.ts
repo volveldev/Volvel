@@ -7,6 +7,7 @@ import {
   bundleExpressions,
   checkBundleAssets,
   checkBundleManifests,
+  upgradeFlowBody,
   validateJson,
 } from "@volvel/manifest";
 import { lockAppFiles, missingAssets, touchAssets } from "../apps/assets.js";
@@ -19,6 +20,27 @@ import type { Kernel } from "../kernel.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
+
+/**
+ * A bundle as the engine reads it: each flow's body upgraded to the shape of today (an approval's
+ * outcomes, decision 0009). The stored bundle is not touched, since its digest is of what was
+ * uploaded; it is upgraded each time it is read. Pure, and a flow already upgraded is the same.
+ */
+export function upgradeBundle(bundle: Bundle): Bundle {
+  // From format 5 on, a flow is written with its approval's outcomes and is never upgraded: an
+  // approval with only an error edge there means what it says.
+  if (bundle.formatVersion >= 5) return bundle;
+  let changed = false;
+  const manifests = bundle.manifests.map((manifest) => {
+    if (manifest.kind !== "flow") return manifest;
+    const body = upgradeFlowBody(manifest.body as { nodes?: unknown; edges?: unknown });
+    if (body === manifest.body) return manifest;
+    changed = true;
+    return { ...manifest, body: body as typeof manifest.body };
+  });
+  // What was changed says what only format 5 can say, so the bundle read is one.
+  return changed ? { ...bundle, formatVersion: 5, manifests } : bundle;
+}
 
 const loaded = new Map<string, Bundle>();
 const CACHE_SIZE = 32;
@@ -38,6 +60,26 @@ export async function loadBundle(
   return parsed;
 }
 
+const upgradedOf = new WeakMap<Bundle, Bundle>();
+
+/**
+ * A stored bundle with each flow in the shape of today (`upgradeBundle`). What reads a flow of a
+ * bundle, to run it, show it or deploy it, reads it this way; what serves the bundle to a worker
+ * does not, since the worker checks the digest of what it was uploaded as.
+ */
+export async function loadUpgradedBundle(
+  kernel: Kernel,
+  bundle: { id: string; storage_key: string },
+): Promise<Bundle> {
+  const content = await loadBundle(kernel, bundle);
+  let upgraded = upgradedOf.get(content);
+  if (!upgraded) {
+    upgraded = upgradeBundle(content);
+    upgradedOf.set(content, upgraded);
+  }
+  return upgraded;
+}
+
 /** One manifest of a stored bundle, by kind and path. */
 export async function bundleManifest(
   kernel: Kernel,
@@ -45,7 +87,7 @@ export async function bundleManifest(
   kind: string,
   path: string,
 ): Promise<BundleManifest | undefined> {
-  const content = await loadBundle(kernel, bundle);
+  const content = await loadUpgradedBundle(kernel, bundle);
   return content.manifests.find((manifest) => manifest.kind === kind && manifest.path === path);
 }
 
@@ -78,8 +120,11 @@ export async function storeBundle(
       .execute()
   ).map((role) => role.name);
   // The build runs these same checks. The control plane does not take its word for it.
+  // A bundle built by an older CLI is checked as it will be read: upgraded. One that still fails
+  // after that is refused, with the path and the sentence.
+  const upgraded = upgradeBundle(bundle);
   const problems = [
-    ...checkBundleManifests(bundle.manifests, { tenantRoles }),
+    ...checkBundleManifests(upgraded.manifests, { tenantRoles }),
     ...checkBundleAssets(bundle),
     // Pages are checked together: a link is only right or wrong beside what it leads to.
     ...checkWorkspaceDocs(bundle.manifests, {
@@ -89,8 +134,8 @@ export async function storeBundle(
         (bundle.assets ?? []).some((asset) => asset.app === app && asset.path === file),
     }),
   ];
-  for (const { where, expression } of bundleExpressions(bundle.manifests)) {
-    await kernel.expressions.check(expression, true, workspace.tenantId).catch((error) => {
+  for (const { where, expression, roots } of bundleExpressions(upgraded.manifests)) {
+    await kernel.expressions.check(expression, roots, workspace.tenantId).catch((error) => {
       if (!(error instanceof ExpressionError)) throw error;
       problems.push(`${where} is not a valid expression: ${error.message}`);
     });

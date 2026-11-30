@@ -73,14 +73,36 @@ export const needsFormat4 = (manifest: BundleManifest): boolean =>
   manifest.source !== undefined;
 
 /**
+ * Whether a manifest says something only format 5 can carry: a flow with an edge that leaves an
+ * approval by an outcome (`approved`, `refused` or `timed_out`). A flow written before that has
+ * no such edge, and a reader upgrades it (`upgradeFlowBody`); in format 5 it is never upgraded.
+ */
+export const needsFormat5 = (manifest: BundleManifest): boolean => {
+  if (manifest.kind !== "flow") return false;
+  const { nodes, edges } = manifest.body as {
+    nodes?: Record<string, { type?: string } | null>;
+    edges?: { from?: string; output?: string }[];
+  };
+  return (
+    Array.isArray(edges) &&
+    edges.some(
+      (edge) =>
+        edge?.output !== undefined &&
+        edge.from !== undefined &&
+        nodes?.[edge.from]?.type === "approval",
+    )
+  );
+};
+
+/**
  * The format a bundle is written in: the oldest that can carry it, so that it
  * keeps deploying to an instance that has not been upgraded. `least` is the
  * format its other contents need.
  */
-export const formatFor = <V extends 1 | 2 | 3 | 4>(
+export const formatFor = <V extends 1 | 2 | 3 | 4 | 5>(
   least: V,
   manifests: readonly BundleManifest[],
-): V | 4 => (manifests.some(needsFormat4) ? 4 : least);
+): V | 4 | 5 => (manifests.some(needsFormat5) ? 5 : manifests.some(needsFormat4) ? 4 : least);
 
 /**
  * What a file's path inside an app may be made of: parts of letters, digits and `. _ @ ~ -`,
@@ -192,12 +214,14 @@ export type ConsoleSources = Static<typeof ConsoleSources>;
 export const Bundle = Type.Object(
   {
     formatVersion: Type.Union(
-      [Type.Literal(1), Type.Literal(2), Type.Literal(3), Type.Literal(4)],
+      [Type.Literal(1), Type.Literal(2), Type.Literal(3), Type.Literal(4), Type.Literal(5)],
       {
         description:
           "2 adds `assets`. 3 lets a manifest be console-managed, and then speaks for every " +
           "console-managed resource of the workspace. 4 lets a manifest carry `key`, `title`, `mcp` " +
-          "and `source`. A bundle is written in the oldest format that can carry it.",
+          "and `source`. 5 lets a flow's edge leave an approval by an outcome (`approved`, `refused`, " +
+          "`timed_out`); a flow in a format 1 to 4 bundle is read as written before outcomes, and upgraded. " +
+          "A bundle is written in the oldest format that can carry it.",
       },
     ),
     sdkVersion: Type.String({ pattern: VERSION_PATTERN }),

@@ -32,6 +32,7 @@ import {
 } from "../kernel/execution/state.js";
 import { kickStarted, notPausedAlone, webhookToken } from "../kernel/execution/triggers.js";
 import { approvalDetail, approvalTitle } from "../kernel/flows/approval-detail.js";
+import { isApproved } from "../kernel/flows/approval-outcome.js";
 import {
   approvalStepsOf,
   approversOf,
@@ -374,7 +375,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           throw error;
         };
         try {
-          await kernel.expressions.check(query.expression, false, params.t);
+          await kernel.expressions.check(query.expression, undefined, params.t);
         } catch (error) {
           return { error: said(error), flowRun: null };
         }
@@ -1009,7 +1010,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               (step) =>
                 step.item_key === "" &&
                 kept.has(step.node_id) &&
-                step.status === "succeeded" &&
+                isApproved(step) &&
                 "title" in step.detail,
             )
             .map((step) => ({
@@ -1652,6 +1653,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           "step_run.node_id",
           "step_run.detail",
           "step_run.status",
+          "step_run.output_name",
           "step_run.decided_by",
           "step_run.decided_by_type",
           "step_run.decided_via",
@@ -1681,7 +1683,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       flow: row.flow_path,
       node: row.node_id,
       title: approvalTitle(row.detail.title, await flowKnown(kernel, db, row.flow_run_id, known)),
-      approved: row.status === "succeeded",
+      approved: isApproved(row),
       comment: row.decision_comment,
       decidedBy: row.decided_by
         ? {
@@ -1861,7 +1863,8 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.workspace("approval:write") },
         schema: {
           summary: "Approve or reject a waiting approval step",
-          description: "Approving lets the flow continue. Rejecting fails the step.",
+          description:
+            "Approving lets the flow continue by its approved path. Rejecting takes its refused path, or fails the flow if it has none.",
           tags: ["flows"],
           params: Type.Object({ t: Id, w: Id, id: Id, node: Type.String() }),
           body: Type.Object({

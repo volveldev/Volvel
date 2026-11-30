@@ -1003,11 +1003,13 @@ export const flowKind: KindDefinition = {
             output: {
               type: "string",
               pattern: nodeId,
-              description: "For a branch: the case it leaves by, or `otherwise`.",
+              description:
+                "For a branch: the case it leaves by, or `otherwise`. For an approval: `approved`, `refused` or `timed_out`, and an edge out of an approval must say which.",
             },
             error: {
               type: "boolean",
-              description: "Taken when the step it leaves fails, and only then.",
+              description:
+                "Taken when the step it leaves fails for real, and only then. A refusal or a timeout of an approval is not a failure: it has its own outcome.",
             },
           },
           required: ["from", "to"],

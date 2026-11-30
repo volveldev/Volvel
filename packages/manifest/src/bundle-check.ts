@@ -5,10 +5,12 @@ import {
   type BundleManifest,
   keyOf,
   needsFormat4,
+  needsFormat5,
   RESERVED_TOOL_NAMES,
   toolNameOf,
 } from "./bundle.js";
 import { checkFlow, type FlowBody, flowExpressions, flowGrants, flowReferences } from "./flow.js";
+import { RESERVED_STEP_NAMES, scopeAtPath } from "./flow-scope.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { BUILTIN_CONNECTORS, isThemeValue, registerPlatformKinds } from "./kinds.js";
 import {
@@ -625,6 +627,13 @@ export function checkBundleAssets(
       );
     }
   }
+  if (bundle.formatVersion < 5) {
+    for (const manifest of bundle.manifests.filter(needsFormat5)) {
+      problems.push(
+        `${manifest.path} (${manifest.kind}): an edge that leaves an approval by an outcome needs bundle format 5. Build with a current SDK and CLI.`,
+      );
+    }
+  }
   if (bundle.formatVersion === 1) {
     if (bundle.assets !== undefined) problems.push("assets: a format 1 bundle carries no files.");
     for (const app of apps) {
@@ -679,17 +688,23 @@ export function checkBundleAssets(
   return problems;
 }
 
-/** Every expression in a bundle, with a label saying where it is written. */
+/**
+ * Every expression in a bundle, with a label saying where it is written and the names it may
+ * read there. The names come from the typed scope: an event start's filter reads `event`, a
+ * start's tags read `trigger`, `item` and `index` are there only in a For each's `input` and
+ * `flowFrom`, and a step's own name is a root (`quote.amount`) for the flow it is in.
+ */
 export function bundleExpressions(
   manifests: BundleManifest[],
-): { where: string; expression: string }[] {
-  const found: { where: string; expression: string }[] = [];
+): { where: string; expression: string; roots: string[] }[] {
+  const found: { where: string; expression: string; roots: string[] }[] = [];
   for (const manifest of manifests) {
     if (!registry.validateManifest(manifest).ok) continue;
     if (manifest.kind === "trigger" && typeof manifest.body.filter === "string") {
       found.push({
         where: `${manifest.path} (trigger): /body/filter`,
         expression: manifest.body.filter,
+        roots: ["event"],
       });
     }
     // The tags a start gives each run: one that does not parse is left out at run time, so
@@ -701,17 +716,28 @@ export function bundleExpressions(
           found.push({
             where: `${manifest.path} (${manifest.kind}): /body/tags/${index}`,
             expression: tag,
+            roots: ["trigger"],
           });
       }
     }
     if (manifest.kind === "flow") {
-      for (const { path, expression } of flowExpressions(manifest.body as unknown as FlowBody)) {
-        found.push({ where: `${manifest.path} (flow): ${path}`, expression });
+      const body = manifest.body as unknown as FlowBody;
+      for (const { path, expression } of flowExpressions(body)) {
+        const scope = scopeAtPath(body, path);
+        // A step not yet run is still a name: reading it is the checker's finding, not an unknown.
+        const roots = scope ? [...Object.keys(scope.roots), ...stepRootNames(scope.absent)] : [];
+        found.push({ where: `${manifest.path} (flow): ${path}`, expression, roots });
       }
     }
   }
   return found;
 }
+
+/** The steps of a flow that can be a root: a name CEL takes and the roots do not hold. */
+const stepRootNames = (names: readonly string[]) =>
+  names.filter(
+    (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !RESERVED_STEP_NAMES.includes(name),
+  );
 
 /**
  * The first field of a concurrency key that an input schema does not list,

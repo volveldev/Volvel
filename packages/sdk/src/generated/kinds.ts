@@ -764,9 +764,9 @@ export type FlowBody = {
     from: string;
     /** The step it goes to. */
     to: string;
-    /** For a branch: the case it leaves by, or `otherwise`. */
+    /** For a branch: the case it leaves by, or `otherwise`. For an approval: `approved`, `refused` or `timed_out`, and an edge out of an approval must say which. */
     output?: string;
-    /** Taken when the step it leaves fails, and only then. */
+    /** Taken when the step it leaves fails for real, and only then. A refusal or a timeout of an approval is not a failure: it has its own outcome. */
     error?: boolean;
   }[];
   /** A JSON Schema for what a run of the flow ends with: an object keyed by the names of its last steps, which is what a step that runs this flow as a sub-flow reads as its output. Without one, the console works it out from the last steps. */

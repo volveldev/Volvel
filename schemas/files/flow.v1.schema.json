@@ -733,7 +733,7 @@
               },
               {
                 "type": "object",
-                "description": "Pauses the flow until a person with permission decides. It goes on when the decision is to approve, and takes the error path, with the reason given, when it is to reject.",
+                "description": "Pauses the flow until a person with permission decides, or the time given runs out. It leaves by one of three outcomes, each an edge you draw from it: `approved`, `refused` and `timed_out`. An outcome with no edge ends the flow as failed. The error path is for a real failure, such as a detail that cannot be worked out.",
                 "properties": {
                   "type": {
                     "const": "approval",
@@ -886,11 +886,11 @@
               "output": {
                 "type": "string",
                 "pattern": "^[a-z][a-z0-9_]*$",
-                "description": "For a branch: the case it leaves by, or `otherwise`."
+                "description": "For a branch: the case it leaves by, or `otherwise`. For an approval: `approved`, `refused` or `timed_out`, and an edge out of an approval must say which."
               },
               "error": {
                 "type": "boolean",
-                "description": "Taken when the step it leaves fails, and only then."
+                "description": "Taken when the step it leaves fails for real, and only then. A refusal or a timeout of an approval is not a failure: it has its own outcome."
               }
             },
             "required": [

@@ -41,8 +41,9 @@ export const review = defineFlow({
     ["by_hand", "route"],
     ["route", "approve", { when: "small" }],
     ["route", "ask", { when: "otherwise" }],
-    ["ask", "approve"],
-    ["ask", "deny", { error: true }],
+    ["ask", "approve", { when: "approved" }],
+    ["ask", "deny", { when: "refused" }],
+    ["ask", "deny", { when: "timed_out" }],
   ],
 });
 

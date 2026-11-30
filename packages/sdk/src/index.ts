@@ -869,8 +869,11 @@ const grantsOf = (grants: StepGrants | undefined) =>
 
 /**
  * The steps of a flow. Where a step takes an expression, it is CEL, and can
- * read `trigger`, `steps.<node>.output`, `now` (the current time, as a
- * timestamp), and inside a foreach, `item` and `index`. A timestamp reads as
+ * read `trigger`, a step's output by the step's name (`quote.amount`, and
+ * `steps.quote.output.amount` still works), `now` (the current time, as a
+ * timestamp), and inside a foreach, `item` and `index`. A step cannot be
+ * named `trigger`, `now`, `item`, `index`, `event`, `steps` or a word CEL
+ * keeps (`list`, `in`, `type` and the like). A timestamp reads as
  * ISO 8601 text: `string(now - duration('336h')).substring(0, 10)` is the
  * date two weeks ago.
  */
@@ -939,8 +942,12 @@ export const step = {
       ? { type: "delay", seconds }
       : { type: "delay", until: seconds.until },
   /**
-   * Pauses until a person approves. Rejecting, or the timeout passing, fails the
-   * step. `approvers` names who may decide: members of these groups, or holders
+   * Pauses until a person decides. It leaves by one of three outcomes, each an edge written
+   * `[ask, next, { when: "approved" }]`, `"refused"` or `"timed_out"` (the time in
+   * `timeoutSeconds` passed with no decision). An edge out of an approval must name its
+   * outcome. An outcome with no edge fails the step, and the flow. The error path, `{ error: true }`,
+   * is for a real failure. Whoever the flow hands the decision to reads `steps.ask.output.decided_by`
+   * (`{ type, id, name }`, null for a timeout) and `comment`. `approvers` names who may decide: members of these groups, or holders
    * of these roles. Without it, anyone who may decide approvals here may.
    * It is listed in its workspace; `surface: "tenant"` lists it on the tenant's
    * page too.
@@ -992,7 +999,10 @@ export const step = {
   fail: (message: string): FlowNode => ({ type: "fail", message }),
 };
 
-/** An edge: `[from, to]`, or with an option naming a branch case or marking the error path. */
+/**
+ * An edge: `[from, to]`, or with an option naming a branch case or an approval's outcome
+ * (`approved`, `refused`, `timed_out`), or marking the error path.
+ */
 export type FlowEdge<Node extends string> =
   | [from: Node, to: Node]
   | [from: Node, to: Node, options: { when?: string; error?: boolean }];

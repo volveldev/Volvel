@@ -99,6 +99,12 @@ export const COMMANDS = [
     "convert [--dry-run] [--only <kind>,…] [--keep-references] [--entry <file>] [--resources <folder>]",
     'Turn the definitions in your code that are only data (tables, events, variables, schedules, roles and the like, written with literal values) into resource files, and take them out of the TypeScript. Scripts, connectors, apps made of files, and anything computed stay, each with the reason. A definition that stays may name one that moves: that name becomes its path (ctx.table(visits) becomes ctx.table("visits"), typed by .platform/volvel-env.d.ts), each change listed; --keep-references leaves such definitions in the code instead. It builds again and compiles the code that is left, and refuses to leave anything changed if the bundle is not the same or the code has new errors. --dry-run says what would change and writes nothing.',
   ),
+  entry(
+    "upgrade",
+    REPOSITORY,
+    "upgrade [--dry-run] [--dir <path>]",
+    "Bring the repository's flow files to the shape 0.8 reads: an edge out of an approval says which outcome it is, `approved`, `refused` or `timed_out`. An edge that said nothing becomes `approved`, and an `error` edge becomes a `refused` edge and a `timed_out` edge to the same step. Comments and the order of the file are kept. A flow written in TypeScript with `defineFlow` is not rewritten: each edge is listed, by file and line, with what to write. --dry-run lists what would change and writes nothing.",
+  ),
   entry("run", REPOSITORY, "run <script> [--input <json>]", "Run one script on this machine."),
   entry(
     "run",

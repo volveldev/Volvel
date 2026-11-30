@@ -1,0 +1,313 @@
+import {
+  BaseEdge,
+  EdgeLabelRenderer,
+  type EdgeProps,
+  getBezierPath,
+  Handle,
+  type Node,
+  type NodeProps,
+  Position,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
+import {
+  Braces,
+  ClipboardCheck,
+  Clock,
+  GitBranch,
+  Hourglass,
+  type LucideIcon,
+  Merge,
+  OctagonX,
+  Plus,
+  Repeat,
+  Reply,
+  SlidersHorizontal,
+  TriangleAlert,
+  Workflow,
+  Zap,
+} from "lucide-react";
+import { createContext, useContext, useEffect } from "react";
+import {
+  cardSize,
+  DEFAULT_DIRECTION,
+  describe,
+  ERROR_PORT,
+  type FlowDirection,
+  type GraphNode,
+  hasNamedPorts,
+  KIND,
+  onwardPorts,
+  portsOf,
+} from "../flowCanvas.ts";
+import { type RunState, STATE_STROKE, StatePill } from "../kit/status.tsx";
+import { outlineIcon } from "./builder/widgetIcons.ts";
+
+/**
+ * The flow canvas's pieces: a step's card and a connection. The editor draws them, and the
+ * read-only views of a flow reuse them (POLISH-013). Which way they are drawn, what each step
+ * did in a test and what is wrong with it come from the contexts below, not from props, because
+ * the canvas library makes the cards and the edges itself.
+ */
+
+/** A step as the canvas holds it: its name, and what the manifest says of it. */
+export type CanvasNode = Node<{ id: string; node: GraphNode & Record<string, unknown> }>;
+
+/** Which way the flow is drawn. */
+export const CanvasDirection = createContext<FlowDirection>(DEFAULT_DIRECTION);
+/** What a script is called on the canvas, and its icon, by path. */
+export const NodeLooks = createContext<ReadonlyMap<string, { label: string; icon?: string }>>(
+  new Map(),
+);
+/** What each node did in the test being shown, by node. */
+export const NodeRuns = createContext<ReadonlyMap<string, { state: RunState; took?: string }>>(
+  new Map(),
+);
+/** What is wrong with each step, in words, by node. */
+export const NodeProblems = createContext<ReadonlyMap<string, string[]>>(new Map());
+/** What the connections offer: the `+` that adds a step between their two ends. */
+export const EdgeActions = createContext<{
+  canAdd: boolean;
+  add: (edge: string) => void;
+}>({ canAdd: false, add: () => {} });
+
+/** What each kind of step is drawn with. */
+const KIND_ICON: Record<string, LucideIcon> = {
+  trigger: Zap,
+  script: Braces,
+  set: SlidersHorizontal,
+  branch: GitBranch,
+  foreach: Repeat,
+  join: Merge,
+  delay: Hourglass,
+  approval: ClipboardCheck,
+  subflow: Workflow,
+  respond: Reply,
+  fail: OctagonX,
+};
+
+/** The sides a step's connections use, by direction. The error path takes the side that is neither in nor out. */
+const SIDES = {
+  vertical: { in: Position.Top, out: Position.Bottom, error: Position.Right },
+  horizontal: { in: Position.Left, out: Position.Right, error: Position.Bottom },
+} as const;
+
+/** What a step says it is: its description, or the kind when it has none yet. */
+export function subtitleOf(node: GraphNode, label?: string): string {
+  let what = label ?? "";
+  if (!what) {
+    try {
+      what = describe(node);
+    } catch {
+      // A step not yet filled in has nothing to say about itself.
+    }
+  }
+  return what || (KIND[node.type] ?? node.type);
+}
+
+/** The words a screen reader gets for a step: what it is, its name, what it does, whether it has a problem. */
+export function cardName(
+  id: string,
+  node: GraphNode,
+  subtitle: string,
+  problems: readonly string[],
+): string {
+  return [
+    `${KIND[node.type] ?? node.type} ${id}`,
+    subtitle === (KIND[node.type] ?? node.type) ? "" : subtitle,
+    problems.length > 0 ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function FlowNodeCard({ data, selected }: NodeProps<CanvasNode>) {
+  const { id, node } = data;
+  const direction = useContext(CanvasDirection);
+  const vertical = direction === "vertical";
+  const side = SIDES[direction];
+  const look = useContext(NodeLooks).get(String(node.script ?? ""));
+  const ran = useContext(NodeRuns).get(id);
+  const problems = useContext(NodeProblems).get(id) ?? [];
+  const ports = portsOf(node);
+  const onward = onwardPorts(node);
+  const named = hasNamedPorts(node);
+  const size = cardSize(node, direction);
+  const Icon = look?.icon ? outlineIcon(look.icon) : (KIND_ICON[node.type] ?? Clock);
+  const subtitle = subtitleOf(node, look?.label);
+  // React Flow measures a node's handles once. A case renamed makes new handle ids, and a
+  // direction changed moves every handle: an edge to a handle it has not measured is not drawn
+  // until a reload.
+  const updateInternals = useUpdateNodeInternals();
+  const handleKey = `${direction}\u0000${ports.map((port) => port.id).join("\u0000")}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the key is the trigger
+  useEffect(() => {
+    updateInternals(id);
+  }, [id, handleKey, updateInternals]);
+  const mark = problems.length;
+  return (
+    <div
+      className={`relative flex rounded-control border bg-raised text-ink [.dragging_&]:shadow-drag ${
+        vertical ? "flex-col" : "flex-row"
+      } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""}`}
+      style={{
+        width: size.width,
+        minHeight: size.height,
+        ...(ran && !selected ? { borderColor: STATE_STROKE[ran.state] } : {}),
+      }}
+    >
+      {node.type === "trigger" ? null : <Handle type="target" position={side.in} />}
+      <div className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2">
+        <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-sunken text-ink-muted">
+          <Icon size={14} aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 truncate font-mono text-code font-semibold" title={id}>
+              {id}
+            </span>
+            {mark > 0 ? (
+              <span
+                className="ml-auto inline-flex shrink-0 items-center gap-1 text-meta text-danger"
+                title={problems.join("\n")}
+                role="img"
+                aria-label={`${mark} problem${mark === 1 ? "" : "s"}`}
+              >
+                <TriangleAlert size={14} aria-hidden />
+                {mark}
+              </span>
+            ) : null}
+          </div>
+          <div className="truncate text-meta text-ink-muted" title={subtitle}>
+            {subtitle}
+          </div>
+          {ran ? (
+            <div className="mt-1 text-meta">
+              <StatePill state={ran.state} detail={ran.took} />
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {named ? (
+        // The ways on of a step with more than one, each named, along the side the flow leaves by.
+        <div
+          className={`flex shrink-0 ${
+            vertical
+              ? "h-[26px] flex-row border-t border-line"
+              : "w-[88px] flex-col border-l border-line"
+          }`}
+        >
+          {onward.map((port) => (
+            <div
+              key={port.id}
+              className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center px-1 text-meta text-ink-muted ${
+                vertical ? "[&+&]:border-l [&+&]:border-line" : "[&+&]:border-t [&+&]:border-line"
+              }`}
+            >
+              <span className="truncate" title={port.label}>
+                {port.label}
+              </span>
+              <Handle id={port.id} type="source" position={side.out} title={port.label} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        onward.map((port) => (
+          <Handle key={port.id} id={port.id} type="source" position={side.out} title="next" />
+        ))
+      )}
+      {ports
+        .filter((port) => port.id === ERROR_PORT.id)
+        .map((port) => (
+          <Handle
+            key={port.id}
+            id={port.id}
+            type="source"
+            position={side.error}
+            style={{ background: "var(--vx-danger)" }}
+            title={port.label}
+          />
+        ))}
+    </div>
+  );
+}
+
+export function FlowEdge({
+  id,
+  source,
+  target,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  label,
+  style,
+  markerEnd,
+  interactionWidth,
+}: EdgeProps) {
+  const actions = useContext(EdgeActions);
+  const [path, midX, midY] = getBezierPath({
+    sourceX,
+    sourceY,
+    sourcePosition,
+    targetX,
+    targetY,
+    targetPosition,
+  });
+  const words = typeof label === "string" ? label : "";
+  // The `+` is on the middle of the connection. A word on it is drawn above the middle when the
+  // connection runs sideways, and beside it when it runs down, so the two never cover one another.
+  // The error path leaves by the side that is neither in nor out and loops back to its target, so
+  // its word is drawn just outside the step, in the room beside it.
+  const direction = useContext(CanvasDirection);
+  const sideways = Math.abs(targetX - sourceX) > Math.abs(targetY - sourceY);
+  const wordAt =
+    sourcePosition === SIDES[direction].error
+      ? sourcePosition === Position.Right
+        ? `translate(0, -50%) translate(${sourceX + 12}px, ${sourceY}px)`
+        : `translate(-50%, 0) translate(${sourceX}px, ${sourceY + 12}px)`
+      : sideways
+        ? `translate(-50%, calc(-100% - 14px)) translate(${midX}px, ${midY}px)`
+        : `translate(14px, -50%) translate(${midX}px, ${midY}px)`;
+  return (
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        {...(style ? { style } : {})}
+        {...(markerEnd ? { markerEnd } : {})}
+        {...(interactionWidth ? { interactionWidth } : {})}
+      />
+      <EdgeLabelRenderer>
+        {words ? (
+          <div
+            className="nodrag nopan pointer-events-none absolute max-w-[120px] truncate rounded-control bg-surface px-1 text-meta text-ink"
+            style={{ transform: wordAt }}
+            title={words}
+          >
+            {words}
+          </div>
+        ) : null}
+        {actions.canAdd ? (
+          <button
+            type="button"
+            className="nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
+            style={{
+              pointerEvents: "all",
+              transform: `translate(-50%, -50%) translate(${midX}px, ${midY}px)`,
+            }}
+            aria-label={`Add a step between ${source} and ${target}`}
+            title={`Add a step between ${source} and ${target}`}
+            onClick={() => actions.add(id)}
+          >
+            <Plus size={14} aria-hidden />
+          </button>
+        ) : null}
+      </EdgeLabelRenderer>
+    </>
+  );
+}
+
+export const nodeTypes = { flow: FlowNodeCard };
+export const edgeTypes = { flow: FlowEdge };

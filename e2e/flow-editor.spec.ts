@@ -236,7 +236,7 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
   await pick("start", "Then go to", "branch");
   await pick("branch", "When yes, go to", "set");
   await pick("branch", "Otherwise, go to", "approve");
-  await pick("approve", "On failure, go to", "fail");
+  await pick("approve", "When refused, go to", "fail");
   // The outline follows the runs' order: from the start along each connection.
   await expect(steps.getByRole("button")).toHaveText([
     /^start/,
@@ -246,7 +246,7 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
     /^fail/,
   ]);
   // Each connection is named for a screen reader.
-  await expect(page.getByRole("group", { name: "approve to fail, on error" })).toHaveCount(1);
+  await expect(page.getByRole("group", { name: "approve to fail, refused" })).toHaveCount(1);
 
   await press(page.getByRole("button", { name: "Save draft" }));
   await expect(page).toHaveURL(/\/flows\/edit\/orders\/route(\?|$)/);
@@ -256,7 +256,7 @@ test("a flow is built, saved and tested from the keyboard, without dragging @bui
       { from: "start", to: "branch" },
       { from: "branch", to: "set", output: "yes" },
       { from: "branch", to: "approve", output: "otherwise" },
-      { from: "approve", to: "fail", error: true },
+      { from: "approve", to: "fail", output: "refused" },
     ]),
   );
 

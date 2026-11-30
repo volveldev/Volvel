@@ -196,3 +196,129 @@ describe("a database that takes no writes", () => {
     await expect(open(await migrationsDir(3)).migrate()).rejects.toThrow();
   });
 });
+
+describe("0111, an approval's outcomes", () => {
+  const OLD = {
+    nodes: {
+      low: { type: "trigger", trigger: { type: "manual" } },
+      approve: { type: "approval", title: "Approve" },
+      place: { type: "set", values: { a: "1" } },
+      refused: { type: "set", values: { a: "2" } },
+    },
+    edges: [
+      { from: "low", to: "approve" },
+      { from: "approve", to: "place" },
+      { from: "approve", to: "refused", error: true },
+    ],
+  };
+  const NEW_EDGES = [
+    { from: "low", to: "approve" },
+    { from: "approve", to: "place", output: "approved" },
+    { from: "approve", to: "refused", output: "refused" },
+    { from: "approve", to: "refused", output: "timed_out" },
+  ];
+  const PLAIN = {
+    nodes: { low: OLD.nodes.low, place: OLD.nodes.place },
+    edges: [{ from: "low", to: "place" }],
+  };
+
+  test("rewrites the edges of every stored flow with an approval, and nothing else", async () => {
+    const database = open();
+    await database.migrate(110);
+    const db = database.router.platform();
+    const tenant = "00000000-0000-4000-8000-000000000001";
+    const workspace = "00000000-0000-4000-8000-000000000002";
+    const resource = "00000000-0000-4000-8000-000000000003";
+    const plainResource = "00000000-0000-4000-8000-000000000004";
+    const run = "00000000-0000-4000-8000-000000000005";
+    const draft = JSON.stringify({ edges: OLD.edges, nodes: OLD.nodes });
+    await db.connection().execute(async (connection) => {
+      // The rows these point to are not what is under test.
+      await sql`set session_replication_role = replica`.execute(connection);
+      for (const [id, path, body] of [
+        [resource, "inventory/reorder", OLD],
+        [plainResource, "plain", PLAIN],
+      ] as const) {
+        await sql`insert into resource (id, tenant_id, workspace_id, kind, schema_version, path, key, ownership, version, body)
+          values (${id}, ${tenant}, ${workspace}, 'flow', 1, ${path}, ${path}, 'code', 1, ${JSON.stringify(body)}::jsonb)`.execute(
+          connection,
+        );
+      }
+      await sql`insert into resource_version (resource_id, version, tenant_id, workspace_id, kind, schema_version, path, key, ownership, body)
+        values (${resource}, 1, ${tenant}, ${workspace}, 'flow', 1, 'inventory/reorder', 'inventory/reorder', 'code', ${JSON.stringify(OLD)}::jsonb)`.execute(
+        connection,
+      );
+      await sql`insert into resource_draft (tenant_id, workspace_id, path, key, kind, schema_version, body, updated_by_type)
+        values (${tenant}, ${workspace}, 'inventory/reorder', 'inventory/reorder', 'flow', 1, ${draft}::json, 'member')`.execute(
+        connection,
+      );
+      await sql`insert into resource_draft_history (id, tenant_id, workspace_id, path, key, kind, schema_version, body, revision, reason, saved_by_type, saved_at)
+        values (${run}, ${tenant}, ${workspace}, 'inventory/reorder', 'inventory/reorder', 'flow', 1, ${JSON.stringify(OLD)}::jsonb, 1, 'replaced', 'member', now())`.execute(
+        connection,
+      );
+      await sql`insert into flow_run (id, tenant_id, workspace_id, flow_path, bundle_id, trigger_node, trigger_type, status, started_by_type, idempotency_key) values (${run}, ${tenant}, ${workspace}, 'inventory/reorder', ${run}, 'low', 'manual', 'succeeded', 'member', 'k')`.execute(
+        connection,
+      );
+      const step = (node: string, status: string, error: string | null, detail: string) =>
+        sql`insert into step_run (flow_run_id, node_id, item_key, status, error, detail)
+          values (${run}, ${node}, '', ${status}, ${error}::jsonb, ${detail}::jsonb)`.execute(
+          connection,
+        );
+      await step("yes", "succeeded", null, '{"title":"A"}');
+      await step("no", "failed", '{"message":"Rejected: too dear"}', '{"title":"B"}');
+      await step(
+        "late",
+        "failed",
+        '{"message":"Nobody decided before the approval timed out."}',
+        '{"title":"C"}',
+      );
+      await step(
+        "broken",
+        "failed",
+        '{"message":"detail could not be worked out"}',
+        '{"title":"D"}',
+      );
+      await step("waiting", "waiting", null, '{"title":"E"}');
+      await step("script", "succeeded", null, "{}");
+    });
+
+    await database.migrate();
+
+    const edges = async (table: string) =>
+      (
+        await sql<{
+          edges: unknown;
+        }>`select body->'edges' as edges from ${sql.id(table)} where kind = 'flow' and path in ('inventory/reorder')`.execute(
+          db,
+        )
+      ).rows.map((row) => row.edges);
+    expect(await edges("resource")).toEqual([NEW_EDGES]);
+    expect(await edges("resource_version")).toEqual([NEW_EDGES]);
+    expect(await edges("resource_draft_history")).toEqual([NEW_EDGES]);
+    const stored = await sql<{
+      text: string;
+    }>`select body::text as text from resource_draft`.execute(db);
+    const text = stored.rows[0]?.text ?? "";
+    // A draft keeps the order its author gave: `edges` still comes first.
+    expect(text.indexOf('"edges"')).toBeLessThan(text.indexOf('"nodes"'));
+    expect(JSON.parse(text).edges).toEqual(NEW_EDGES);
+    expect(JSON.parse(text).nodes).toEqual(OLD.nodes);
+    const plain = await sql<{
+      body: unknown;
+    }>`select body from resource where path = 'plain'`.execute(db);
+    expect(plain.rows[0]?.body).toEqual(PLAIN);
+
+    const steps = await sql<{ node_id: string; output_name: string | null }>`
+      select node_id, output_name from step_run where flow_run_id = ${run} order by node_id`.execute(
+      db,
+    );
+    expect(Object.fromEntries(steps.rows.map((row) => [row.node_id, row.output_name]))).toEqual({
+      yes: "approved",
+      no: "refused",
+      late: "timed_out",
+      broken: null,
+      waiting: null,
+      script: null,
+    });
+  });
+});

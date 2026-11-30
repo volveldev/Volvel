@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { bundleDigest } from "@volvel/manifest";
 import { afterAll, describe, expect, test } from "vitest";
 import { BuildError, buildBundle, buildRepository, describeBundle } from "./build.js";
+import { run } from "./cli.js";
 
 const example = fileURLToPath(new URL("../../../examples/acme", import.meta.url));
 /** The SDK's version, which a release moves: a bundle says it, and asks for cores of its minor. */
@@ -114,7 +115,7 @@ describe("building the example repository", () => {
     ).toEqual(expect.arrayContaining(["orders", "contact", "orders/handle", "core/table-write"]));
     // A bundle that carries them is written as format 3.
     expect(bundle).toMatchObject({
-      formatVersion: 3,
+      formatVersion: 5,
       sdkVersion,
       core: { min: `${major}.${minor}.0`, below: `${major}.${minor + 1}.0` },
     });
@@ -286,6 +287,55 @@ describe("a repository with mistakes", () => {
     expect(await problems(source)).toEqual([
       expect.stringMatching(/^flows\/wrong-name \(flow\): .*is not a valid expression: .*input/),
     ]);
+  });
+
+  describe("a step's name is a short path (decision 0009, 3)", () => {
+    const flowHead = 'import { defineFlow, step, trigger } from "@volvel/sdk";\n';
+    const build = (nodes: string, edges: string) =>
+      problems(`${flowHead}export const f = defineFlow({
+      path: "flows/short",
+      nodes: { start: trigger.manual(), ${nodes} },
+      edges: [${edges}],
+    });`);
+
+    test("quote.amount and steps.quote.output.amount both build, and `.?` too", async () => {
+      expect(
+        await build(
+          `quote: step.set({ amount: "1.0" }), b: step.set({ y: "quote.amount + steps.quote.output.amount", z: "trigger.?line.orValue('none')", w: "has(quote.amount)" })`,
+          '["start", "quote"], ["quote", "b"]',
+        ),
+      ).toEqual([]);
+    });
+
+    test("a short path to a step the flow does not have is an unknown name", async () => {
+      expect(await build(`b: step.set({ y: "nothing.amount" })`, '["start", "b"]')).toEqual([
+        expect.stringMatching(/\/body\/nodes\/b\/values\/y is not a valid expression: .*nothing/),
+      ]);
+    });
+
+    test("a step called by a word an expression keeps is refused at its path", async () => {
+      expect(await build(`list: step.set({ y: "1" })`, '["start", "list"]')).toEqual([
+        'flows/short (flow): /body/nodes/list "list" is a word CEL keeps, so a step cannot be called that. Choose another name, such as "list_step".',
+      ]);
+    });
+
+    test("each place reads its own names: an event filter, a start's tags, item outside a foreach", async () => {
+      expect(
+        await problems(`${flowHead}export const f = defineFlow({
+      path: "flows/places",
+      nodes: {
+        start: trigger.event("orders/placed", { filter: "trigger.x == 'a'" }),
+        a: step.set({ x: "item.sku" }),
+      },
+      edges: [["start", "a"]],
+    });`),
+      ).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/trigger\/filter is not a valid expression: .*trigger/),
+          expect.stringMatching(/nodes\/a\/values\/x is not a valid expression: .*item/),
+        ]),
+      );
+    });
   });
 
   test("catches a path used twice, an empty repository and code that does not compile", async () => {
@@ -768,5 +818,134 @@ if (root) createRoot(root).render(<View />);
     expect(await problems(widget().replace('"x/goal"', '"acme/goal"'))).toEqual([
       expect.stringContaining('a widget of your own is "x/<name>"'),
     ]);
+  });
+});
+
+describe("an approval's outcomes in a repository", () => {
+  const source = `
+    import { defineScript, z } from "@volvel/sdk";
+    export const check = defineScript({
+      path: "orders/check",
+      input: z.object({}),
+      output: z.object({}),
+      run: async () => ({}),
+    });
+  `;
+  const flowYaml = (edges: string) =>
+    [
+      "schemaVersion: 1",
+      "body:",
+      "  nodes:",
+      "    start:",
+      "      type: trigger",
+      "      trigger:",
+      "        type: manual",
+      "    ask:",
+      "      type: approval",
+      "      title: Approve",
+      "    yes:",
+      "      type: set",
+      "      values:",
+      "        a: '1'",
+      "    no:",
+      "      type: set",
+      "      values:",
+      "        a: '2'",
+      "  edges:",
+      edges,
+      "",
+    ].join("\n");
+  const OLD_EDGES = [
+    "    - from: start",
+    "      to: ask",
+    "    # The way it goes on.",
+    "    - from: ask",
+    "      to: yes",
+    "    - from: ask",
+    "      to: no",
+    "      error: true",
+  ].join("\n");
+  const file = "platform/orders/ask.flow.yaml";
+  const withFlow = async (text: string, more: Record<string, string> = {}) => {
+    const dir = await repository(source);
+    for (const [name, content] of Object.entries({ [file]: text, ...more })) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), content);
+    }
+    return dir;
+  };
+  const io = () => {
+    const out: string[] = [];
+    return { out, io: { out: (line: string) => out.push(line), err: () => {}, env: {} } };
+  };
+
+  test("a flow file with an edge that names no outcome is refused, with its path and the three words", async () => {
+    const dir = await withFlow(flowYaml(OLD_EDGES));
+    const found = await buildBundle({ directory: dir }).catch((error) => error);
+    expect(found).toBeInstanceOf(BuildError);
+    expect((found as BuildError).problems.join("\n")).toContain(
+      'an edge leaving the approval "ask" must say which outcome: approved, refused, timed_out',
+    );
+    expect((found as BuildError).problems.join("\n")).toContain("/body/edges/1/output");
+  });
+
+  test("upgrade --dry-run lists what it would change and writes nothing; upgrade rewrites it, and it builds", async () => {
+    const dir = await withFlow(flowYaml(OLD_EDGES));
+    const dry = io();
+    expect(await run(["upgrade", "--dry-run", "--dir", dir], dry.io as never)).toBe(0);
+    expect(dry.out.join("\n")).toContain("would be rewritten");
+    expect(dry.out.join("\n")).toContain(file);
+    expect(readFileSync(join(dir, file), "utf8")).toBe(flowYaml(OLD_EDGES));
+
+    const done = io();
+    expect(await run(["upgrade", "--dir", dir], done.io as never)).toBe(0);
+    expect(done.out.join("\n")).toContain(`Rewrote 1 flow file`);
+    const text = readFileSync(join(dir, file), "utf8");
+    expect(text).toContain("# The way it goes on.");
+    const bundle = await buildBundle({ directory: dir });
+    const edges = (bundle.manifests.find((one) => one.path === "orders/ask")?.body.edges ??
+      []) as object[];
+    expect(edges).toEqual([
+      { from: "start", to: "ask" },
+      { from: "ask", to: "yes", output: "approved" },
+      { from: "ask", to: "no", output: "refused" },
+      { from: "ask", to: "no", output: "timed_out" },
+    ]);
+
+    // Run again, it has nothing to do.
+    const again = io();
+    expect(await run(["upgrade", "--dir", dir], again.io as never)).toBe(0);
+    expect(again.out.join("\n")).toContain("Nothing to upgrade");
+  });
+
+  test("a flow written in code is listed by file and line, and not rewritten", async () => {
+    const code = [
+      'import { defineFlow, step, trigger } from "@volvel/sdk";',
+      "export const ask = defineFlow({",
+      '  path: "orders/in-code",',
+      "  nodes: {",
+      "    start: trigger.manual(),",
+      '    ask: step.approval("Approve"),',
+      '    yes: step.set({ a: "1" }),',
+      '    no: step.set({ a: "2" }),',
+      "  },",
+      "  edges: [",
+      '    ["start", "ask"],',
+      '    ["ask", "yes"],',
+      '    ["ask", "no", { error: true }],',
+      "  ],",
+      "});",
+      "",
+    ].join("\n");
+    const dir = await repository(source);
+    await writeFile(join(dir, "src", "flows.ts"), code);
+    const result = io();
+    expect(await run(["upgrade", "--dir", dir], result.io as never)).toBe(0);
+    const said = result.out.join("\n");
+    expect(said).toContain('src/flows.ts:12  ["ask", "yes"]');
+    expect(said).toContain('{ when: "approved" }');
+    expect(said).toContain('{ when: "refused" }');
+    expect(said).toContain('{ when: "timed_out" }');
+    expect(readFileSync(join(dir, "src", "flows.ts"), "utf8")).toBe(code);
   });
 });

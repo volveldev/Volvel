@@ -3,7 +3,13 @@ import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { PLATFORM_EVENTS } from "./bundle-check.js";
 import { columnValueSchema, columnValueType, tableRowSchema, tableTypes } from "./env-types.js";
-import { checkFlow, type FlowBody, type FlowNode, type FlowTrigger } from "./flow.js";
+import {
+  checkFlow,
+  type FlowBody,
+  type FlowNode,
+  type FlowTrigger,
+  upgradeFlowBody,
+} from "./flow.js";
 import {
   APPROVAL_OUTPUT_SCHEMA,
   flowOutputSchema,
@@ -53,10 +59,21 @@ const STEPS: Record<
   approval: {
     node: { type: "approval", title: "Approve" },
     accepts: [
-      { approved: true, comment: null },
-      { approved: false, comment: "no", decided_by: "u1", via: "app" },
+      { outcome: "approved", approved: true, comment: null, decided_by: null },
+      {
+        outcome: "refused",
+        approved: false,
+        comment: "no",
+        decided_by: { type: "member", id: "u1", name: "Ana" },
+        via: "app",
+      },
+      { outcome: "timed_out", approved: false, comment: null, decided_by: null },
     ],
-    rejects: [{ approved: "yes", comment: null }, { approved: true }],
+    rejects: [
+      { outcome: "approved", approved: "yes", comment: null, decided_by: null },
+      { outcome: "maybe", approved: true, comment: null, decided_by: null },
+      { outcome: "approved", approved: true },
+    ],
   },
   subflow: { node: { type: "subflow", flow: "a/child" }, untyped: true },
   respond: {
@@ -88,10 +105,13 @@ describe("a step's output schema", () => {
     });
   });
 
-  test("approval carries decided_by as an optional string", () => {
+  test("approval carries its outcome and who decided, null when nobody did", () => {
     expect(APPROVAL_OUTPUT_SCHEMA).toMatchObject({
-      properties: { decided_by: { type: "string" } },
-      required: ["approved", "comment"],
+      properties: {
+        outcome: { enum: ["approved", "refused", "timed_out"] },
+        decided_by: { type: ["object", "null"], required: ["type", "id", "name"] },
+      },
+      required: ["outcome", "approved", "comment", "decided_by"],
     });
   });
 
@@ -484,5 +504,15 @@ describe("Fernhill's inventory/reorder", () => {
     expect(stepOutputSchema(body.nodes.approve as FlowNode)).toBe(APPROVAL_OUTPUT_SCHEMA);
     expect(stepOutputSchema(body.nodes.quote as FlowNode)).toBeUndefined();
     expect(checkFlow(body)).toEqual([]);
+  });
+
+  test("its approval leaves by approved, refused and timed_out, and is already upgraded", () => {
+    const leaving = body.edges.filter((edge) => edge.from === "approve");
+    expect(leaving).toEqual([
+      { from: "approve", to: "place", output: "approved" },
+      { from: "approve", to: "refused", output: "refused" },
+      { from: "approve", to: "refused", output: "timed_out" },
+    ]);
+    expect(upgradeFlowBody(body)).toBe(body);
   });
 });
