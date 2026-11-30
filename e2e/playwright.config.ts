@@ -97,7 +97,8 @@ const inGroup = (file: string) =>
  *   beside any other.
  */
 const ALONE = ["exit-criterion", "redesign", "favicon", "polish-behaviour"];
-const FERNHILL = /^(phase-2[2-8].*|approvals-mine|apps-isolation|flow-test-run|screenshots)$/;
+const FERNHILL =
+  /^(phase-2[2-8].*|approvals-mine|apps-isolation|flow-builder|flow-test-run|screenshots)$/;
 /** Both ask a workspace for its one `docs-feedback` table, so the second waits for the first. */
 const DOCS_FEEDBACK = ["phase-23", "phase-24"];
 const files = readdirSync(here)

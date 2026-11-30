@@ -253,6 +253,8 @@ export function CelField({
         <button
           type="button"
           disabled={disabled}
+          // In the flow editor's sheet on a phone, asking for the large view gives the sheet the whole height.
+          data-wants-room=""
           aria-label={`Open editor for ${label}`}
           title="Open editor"
           onClick={() => {

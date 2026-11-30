@@ -3107,7 +3107,7 @@ export function FlowEditor({
       <BottomSheet
         size={sheet}
         onSize={setSheet}
-        label="The chosen step"
+        label="The step's settings"
         title={
           chosenIds().length > 1 ? (
             `${plural(chosenIds().length)} chosen`
@@ -3173,28 +3173,6 @@ export function FlowEditor({
         }}
       >
         Tidy up
-      </Button>
-      <Button
-        size="small"
-        variant="quiet"
-        aria-label="Undo"
-        title={history.undoLabel ? `Undo: ${history.undoLabel}` : "Nothing to undo"}
-        keys={keysOf("undo")}
-        disabled={!history.undoLabel}
-        onClick={undo}
-      >
-        <Undo2 aria-hidden="true" size={14} />
-      </Button>
-      <Button
-        size="small"
-        variant="quiet"
-        aria-label="Redo"
-        title={history.redoLabel ? `Redo: ${history.redoLabel}` : "Nothing to redo"}
-        keys={keysOf("redo")}
-        disabled={!history.redoLabel}
-        onClick={redo}
-      >
-        <Redo2 aria-hidden="true" size={14} />
       </Button>
       {opened && state !== "new" && state !== "removed" ? (
         <ResourceIdentity
@@ -3288,7 +3266,7 @@ export function FlowEditor({
                     <Button
                       size="small"
                       variant="quiet"
-                      aria-label="More: this flow, its direction, tidy up, undo and redo"
+                      aria-label="More: this flow, its direction and tidy up"
                     >
                       <Ellipsis aria-hidden="true" size={16} />
                     </Button>
@@ -3314,6 +3292,28 @@ export function FlowEditor({
                   </div>
                 </Popover>
               )}
+              <Button
+                size="small"
+                variant="quiet"
+                aria-label="Undo"
+                title={history.undoLabel ? `Undo: ${history.undoLabel}` : "Nothing to undo"}
+                keys={keysOf("undo")}
+                disabled={!history.undoLabel}
+                onClick={undo}
+              >
+                <Undo2 aria-hidden="true" size={14} />
+              </Button>
+              <Button
+                size="small"
+                variant="quiet"
+                aria-label="Redo"
+                title={history.redoLabel ? `Redo: ${history.redoLabel}` : "Nothing to redo"}
+                keys={keysOf("redo")}
+                disabled={!history.redoLabel}
+                onClick={redo}
+              >
+                <Redo2 aria-hidden="true" size={14} />
+              </Button>
               <Button size="small" aria-pressed={testing} onClick={() => setTesting((on) => !on)}>
                 <Play aria-hidden="true" size={14} /> Test
               </Button>

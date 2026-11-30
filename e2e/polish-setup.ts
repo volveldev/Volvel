@@ -128,21 +128,39 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
     `${W}/drafts/stock/check`,
     script("export default async () => ({ ok: true });\n"),
   );
-  await call(page, "PUT", `${W}/drafts/refunds/approve`, {
+  // A flow large enough for its editor to be judged (#159): a script with a long path, a branch
+  // with two cases, an approval and its outcomes. Drawn left to right, and the same drawn top to
+  // bottom, as both are opened in the editor.
+  const refunds = (direction: "horizontal" | "vertical") => ({
     kind: "flow",
     schemaVersion: 1,
     body: {
+      direction,
       nodes: {
         start: { type: "trigger", trigger: { type: "manual" } },
+        record: { type: "script", script: LONG },
+        route: {
+          type: "branch",
+          cases: [
+            { name: "large", when: "trigger.amount > 500" },
+            { name: "returning", when: "trigger.visits > 3" },
+          ],
+        },
         ask: { type: "approval", title: "Refund the Brooks family", detail: "trigger" },
         done: { type: "set", values: { refunded: "true" } },
       },
       edges: [
-        { from: "start", to: "ask" },
-        { from: "ask", to: "done" },
+        { from: "start", to: "record" },
+        { from: "record", to: "route" },
+        { from: "route", to: "ask", output: "large" },
+        { from: "route", to: "done", output: "returning" },
+        { from: "route", to: "done", output: "otherwise" },
+        { from: "ask", to: "done", output: "approved" },
       ],
     },
   });
+  await call(page, "PUT", `${W}/drafts/refunds/approve`, refunds("horizontal"));
+  await call(page, "PUT", `${W}/drafts/refunds/review`, refunds("vertical"));
   // The data screens (A2-31) are measured with something on them: a table with rows, a
   // saved query, a variable and a dashboard, so none is judged while empty.
   const table = (name: string, body: object) =>
@@ -387,6 +405,12 @@ export const screens = (ctx: Polish) => [
   ["connections", `${ctx.ws}/connections`],
   ["settings", `${ctx.ws}/settings`],
   ["a flow", `${ctx.ws}/flows/refunds/approve`],
+  // The flow editor is a page under Flows, not a section of the navigation: enforce.test.ts reads
+  // its route and fails when these are gone (#159). A saved flow both ways round, and a new one.
+  ["the flow editor", `${ctx.ws}/flows/edit/refunds/approve`],
+  ["the flow editor, drawn top to bottom", `${ctx.ws}/flows/edit/refunds/review`],
+  ["the flow editor, with a step chosen", `${ctx.ws}/flows/edit/refunds/review?step=route`],
+  ["the flow editor, a new flow", `${ctx.ws}/flows/new`],
   ["tenant", `/t/${ctx.tenant.id}`],
   ["sso", `/t/${ctx.tenant.id}/single-sign-on`],
   ["domains", `/t/${ctx.tenant.id}/domains`],
