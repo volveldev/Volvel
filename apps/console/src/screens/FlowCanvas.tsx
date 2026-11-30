@@ -14,6 +14,7 @@ import {
   cardSize,
   type FlowDirection,
   firstOf,
+  fitAcross,
   type GraphEdge,
   type GraphNode,
   type Positions,
@@ -108,19 +109,15 @@ function OpensAtTheStart({
     const fits =
       Math.min(view.width / (box.width * share), view.height / (box.height * share)) >= FIT.minZoom;
     if (fits) return void flow.fitView(FIT);
+    // A flow drawn downwards opens as wide as the screen, from its top, as the editor opens it.
+    if (direction === "vertical") return void flow.setViewport(fitAcross(box, view));
     const zoom = FIT.minZoom;
-    const width = start.measured?.width ?? 232;
     const height = start.measured?.height ?? 60;
+    // Drawn left to right, it opens on the step it starts from, at the least readable zoom.
     void flow.setViewport({
       zoom,
-      x:
-        direction === "vertical"
-          ? view.width / 2 - (start.position.x + width / 2) * zoom
-          : 16 - start.position.x * zoom,
-      y:
-        direction === "vertical"
-          ? 16 - start.position.y * zoom
-          : view.height / 2 - (start.position.y + height / 2) * zoom,
+      x: 16 - start.position.x * zoom,
+      y: view.height / 2 - (start.position.y + height / 2) * zoom,
     });
   }, [ready]);
   return null;

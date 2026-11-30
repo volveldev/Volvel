@@ -91,7 +91,7 @@ function CompactSelect({
       </select>
       <ChevronDown
         aria-hidden="true"
-        size={12}
+        size={14}
         className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-ink-muted"
       />
     </span>

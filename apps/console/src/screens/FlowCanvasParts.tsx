@@ -119,6 +119,14 @@ export const EdgeActions = createContext<{
   add: (edge: string, from?: HTMLElement) => void;
 }>({ canAdd: false, add: () => {} });
 
+/**
+ * A connection being made by keyboard (#159): the step it leaves, by which way out, and the step
+ * it would go to. The way out and the step are drawn with the focus ring, so the eye follows the keys.
+ */
+export const KeyConnect = createContext<
+  { source: string; port: string; target?: string | undefined } | undefined
+>(undefined);
+
 /** What each kind of step is drawn with. */
 const KIND_ICON: Record<string, LucideIcon> = {
   trigger: Zap,
@@ -160,8 +168,10 @@ export function cardName(
   subtitle: string,
   problems: readonly string[],
 ): string {
+  // "quote, script, inventory/quote": the name first, as a person looking for a step reads it.
   return [
-    `${KIND[node.type] ?? node.type} ${id}`,
+    id,
+    (KIND[node.type] ?? node.type).toLowerCase(),
     subtitle === (KIND[node.type] ?? node.type) ? "" : subtitle,
     problems.length > 0 ? `${problems.length} problem${problems.length === 1 ? "" : "s"}` : "",
   ]
@@ -178,6 +188,10 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
   const ran = useContext(NodeRuns).get(id);
   const problems = useContext(NodeProblems).get(id) ?? [];
   const unreached = useContext(NodeUnreached).has(id);
+  const keyed = useContext(KeyConnect);
+  /** The way out a keyboard connection leaves by, when it leaves this step. */
+  const keyPort = keyed?.source === id ? keyed.port : undefined;
+  const keyTarget = keyed?.target === id;
   const ports = portsOf(node);
   const onward = onwardPorts(node);
   const named = hasNamedPorts(node);
@@ -200,7 +214,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
         vertical ? "flex-col" : "flex-row"
       } ${selected ? "border-action ring-2 ring-action/30" : "border-line"} ${ran ? "border-2" : ""} ${ran?.state === "running" ? "animate-pulse motion-reduce:animate-none" : ""} ${
         unreached && !selected ? "border-dashed opacity-60" : ""
-      }`}
+      } ${keyTarget ? "outline-2 outline-focus outline-offset-4 outline-dashed" : ""}`}
       style={{
         width: size.width,
         minHeight: size.height,
@@ -257,7 +271,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
               key={port.id}
               className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center px-1 text-meta text-ink-muted ${
                 vertical ? "[&+&]:border-l [&+&]:border-line" : "[&+&]:border-t [&+&]:border-line"
-              }`}
+              } ${keyPort === port.id ? "rounded-inner text-ink outline-2 outline-focus -outline-offset-2" : ""}`}
             >
               <span className="truncate" title={port.label}>
                 {port.label}
@@ -281,6 +295,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
             position={side.out}
             title="next"
             isConnectable={isConnectable}
+            className={keyPort === port.id ? "vx-key-port" : undefined}
           />
         ))
       )}
@@ -295,6 +310,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
             style={{ background: "var(--vx-danger)" }}
             title={port.label}
             isConnectable={isConnectable}
+            className={keyPort === port.id ? "vx-key-port" : undefined}
           />
         ))}
     </div>
@@ -362,7 +378,7 @@ export function FlowEdge({
         {actions.canAdd ? (
           <button
             type="button"
-            className="nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
+            className="vx-edge-add nodrag nopan absolute grid size-6 place-items-center rounded-full border border-line-strong bg-raised text-ink-muted hover:border-action hover:text-action focus-visible:outline-2 focus-visible:outline-focus"
             style={{
               pointerEvents: "all",
               transform: `translate(-50%, -50%) translate(${midX}px, ${midY}px)`,

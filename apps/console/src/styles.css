@@ -38,6 +38,30 @@ body,
   border-radius: 9999px;
 }
 
+/* On a touch screen a dot or a + that stands alone takes 44 px (WCAG 2.5.5); a tap is not a pointer's aim. */
+@media (pointer: coarse) {
+  .react-flow__handle::before,
+  .vx-edge-add::before {
+    width: 44px;
+    height: 44px;
+  }
+}
+.vx-edge-add::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+}
+/* The way out a connection made by keyboard leaves by. */
+.react-flow__handle.vx-key-port {
+  outline: 2px solid var(--vx-focus);
+  outline-offset: 3px;
+}
+
 /* A step's card shows where the keyboard is, in both themes. */
 .react-flow__node:focus-visible {
   outline: none;

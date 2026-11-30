@@ -416,7 +416,7 @@ describe("the flow editor, as a person uses it", () => {
       /Press Enter to rename/,
     );
     const card = document.querySelector('.react-flow__node[data-id="orphan"]') as HTMLElement;
-    expect(card.getAttribute("aria-label")).toMatch(/^Script orphan, orders\/check, 1 problem$/);
+    expect(card.getAttribute("aria-label")).toMatch(/^orphan, script, orders\/check, 1 problem$/);
     expect(card.querySelector('[aria-label="1 problem"]')).not.toBeNull();
     // A long path and a long case are cut with their whole in a title.
     expect(card.querySelector('[title="orders/check"]')).not.toBeNull();
@@ -1086,4 +1086,63 @@ describe("the flow editor, as a person uses it", () => {
     expect(screen.getByText(/The form cannot show this schema/)).toBeTruthy();
     expect(screen.getByText(/"a" uses oneOf/)).toBeTruthy();
   });
+});
+
+describe("the canvas by keyboard alone (#159)", () => {
+  const card = (id: string) =>
+    document.querySelector(`.react-flow__node[data-id="${id}"]`) as HTMLElement;
+  const key = (target: Element, key: string) => fireEvent.keyDown(target, { key, bubbles: true });
+  /** What the canvas last said to a screen reader. */
+  const said = () =>
+    document.querySelector(
+      '[data-testid="flow-canvas"] ~ [role="status"], .react-flow ~ [role="status"]',
+    )?.textContent ??
+    [...document.querySelectorAll('p[role="status"].sr-only')]
+      .map((one) => one.textContent)
+      .join("");
+
+  test("the arrows go along the flow, Enter opens the settings and Escape comes back, C connects and Delete gives the focus to the step before", async () => {
+    await openAt(
+      {
+        direction: "vertical",
+        nodes: {
+          start: manual,
+          first: { type: "set", values: { a: "1" } },
+          second: { type: "set", values: { b: "2" } },
+        },
+        edges: [{ from: "start", to: "first" }],
+      },
+      "start",
+      /Press Enter to rename/,
+    );
+    await waitFor(() => expect(card("first")).not.toBeNull());
+    card("start").focus();
+    key(card("start"), "ArrowDown");
+    expect(document.activeElement).toBe(card("first"));
+    // Said to a screen reader where nothing follows.
+    key(card("first"), "ArrowDown");
+    await waitFor(() => expect(said()).toBe("Nothing follows first."));
+
+    key(card("first"), "Enter");
+    await waitFor(() =>
+      expect((document.activeElement as HTMLInputElement | null)?.value).toBe("first"),
+    );
+    key(document.activeElement as Element, "Escape");
+    await waitFor(() => expect(document.activeElement).toBe(card("first")));
+
+    // A Set step has two ways out, next and its error path: the way is chosen first.
+    key(card("first"), "c");
+    await waitFor(() => expect(said()).toMatch(/^Connecting from first: by next, 1 of 2\./));
+    key(card("first"), "Enter");
+    await waitFor(() => expect(said()).toMatch(/^Connecting first by next to second, 1 of 1\./));
+    key(card("first"), "Enter");
+    await waitFor(() => expect(said()).toBe("Connected first to second."));
+    const saved = await lastSaved();
+    expect(saved.edges).toContainEqual({ from: "first", to: "second" });
+
+    card("second").focus();
+    key(card("second"), "Delete");
+    await waitFor(() => expect(card("second")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(card("first")));
+  }, 30_000);
 });
