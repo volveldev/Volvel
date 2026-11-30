@@ -282,12 +282,14 @@ export function fitAcross(
   bounds: { x: number; y: number; width: number; height: number },
   frame: { width: number; height: number },
   margin = 16,
+  /** Room kept above the flow: the editor's Add step button sits there. */
+  top = margin,
 ): { x: number; y: number; zoom: number } {
   const room = Math.max(1, frame.width - 2 * margin);
   const zoom = Math.min(1, Math.max(TOUCH_ZOOM, room / Math.max(1, bounds.width)));
   return {
     zoom,
     x: frame.width / 2 - (bounds.x + bounds.width / 2) * zoom,
-    y: margin - bounds.y * zoom,
+    y: top - bounds.y * zoom,
   };
 }

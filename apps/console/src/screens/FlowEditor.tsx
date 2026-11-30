@@ -1729,7 +1729,8 @@ export function FlowEditor({
     const bounds = canvas.getNodesBounds(canvas.getNodes());
     // A flow drawn downwards is read downwards: on a narrow screen it is as wide as the screen.
     if (box && direction === "vertical" && !fitsWhole(bounds, box)) {
-      void canvas.setViewport(fitAcross(bounds, box), { duration });
+      // Clear of the Add step button over the canvas's top left.
+      void canvas.setViewport(fitAcross(bounds, box, 16, 56), { duration });
       return;
     }
     const start = first ? canvas.getNode(first) : undefined;
