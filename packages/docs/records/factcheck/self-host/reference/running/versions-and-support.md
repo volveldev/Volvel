@@ -6,7 +6,7 @@ Written at commit `14f7d5b9`. Lines are those of that commit. Checked by: second
 | --- | --- | --- | --- |
 | 0.5.0 and migration level 99. | run: `GET /instance` | writer, 2026-11-23 | holds |
 | Newest minor and the one before get security fixes; first publish date not set. | `SECURITY.md`; D62 | writer, 2026-11-23 | holds |
-| Release: tag `v*`, `RELEASE_ENABLED`, package list, image tags, `next` from main. | `.github/workflows/release.yml:8-14,161-183` | writer, 2026-11-23 | holds |
+| Release: tag `v*`, `RELEASE_ENABLED`, package list, image tags, `next` by hand. | `.github/workflows/release.yml:8-14,161-183` | writer, 2026-11-23 | holds |
 | Apache License 2.0; allowlist. | `LICENSE`; `scripts/check-licenses.mjs:8-30` | writer, 2026-11-23 | holds |
 | Oldest bundle core 0.2.0. | `deploy.ts:161` | writer, 2026-11-23 | holds |
 
@@ -30,7 +30,7 @@ Every claim read against the code and matched; commands and messages were also r
 | The image `volvel/volvel:0.6.0` (and `latest`) is on Docker Hub from 0.6.0. | `.github/workflows/release.yml` (build step, `tags:`) | writer, 2026-11-28 | holds |
 | The `@volvel` packages are on npm from 0.6.0, under the tag `latest`; `npm install --global @volvel/cli` installs the CLI. | `.github/workflows/release.yml` (stages the packages, tag `latest`); `packages/cli/package.json` name | writer, 2026-11-28 | holds |
 | The first public release is 0.6.0. | `CHANGELOG.md`; `SECURITY.md` | writer, 2026-11-28 | holds |
-| A push to `main` stages `next` only when `PUBLISH_NEXT` is `true`; nothing is published unless `RELEASE_ENABLED` is `true`. | `.github/workflows/release.yml` header | writer, 2026-11-28 | holds |
+| The job runs for a tag only; the release pull request rehearses it; a `next` build is started by hand and stages only when `PUBLISH_NEXT` is `true`; nothing is published unless `RELEASE_ENABLED` is `true`. | `.github/workflows/release.yml` header and `on:`; `.github/workflows/ci.yml` static job (Rehearse the release) | writer, 2026-11-30 | holds |
 
 ## Reporting a fault (issue #44, 2026-11-29)
 
