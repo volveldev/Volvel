@@ -48,7 +48,12 @@ export default [
     { viewport: PHONE },
   ),
   // The add-step picker, opened with A after the chosen step: its tiles are the console's tokens.
-  shot("console/flow-editor-add-step", "flows/edit/orders/decide?step=large", [{ text: "large" }], {
-    steps: [{ press: "a" }, { role: "combobox", name: "Find a step" }],
-  }),
+  shot(
+    "console/flow-editor-add-step",
+    "flows/edit/orders/decide?step=large",
+    [{ role: "button", name: "Add step" }],
+    {
+      steps: [{ press: "a" }, { role: "combobox", name: "Find a step" }],
+    },
+  ),
 ];

@@ -121,9 +121,14 @@ function CompactInput({
       value={value}
       placeholder={placeholder}
       autoComplete="off"
-      style={fitWidth(value || placeholder, type === "number" ? 4 : 6, "1.25rem")}
+      style={fitWidth(value || placeholder, type === "number" ? 4 : 6, "1.5rem")}
       onChange={(event) => onChange(event.currentTarget.value)}
-      className={`${compactBox} ${type === "number" ? "text-right" : ""}`}
+      // A number has no spinner here: its arrows took the room of the digits ("10" for 100).
+      className={`${compactBox} ${
+        type === "number"
+          ? "text-right [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+          : ""
+      }`}
     />
   );
 }
