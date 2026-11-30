@@ -9,48 +9,50 @@ import { optionsSummary, runLimitsWords, type StepOptionsSettings } from "./step
 afterEach(cleanup);
 
 const script = { retries: 0, timeoutSeconds: 300 };
+/** The words with their non-breaking spaces read as spaces. */
+const plain = (text: string) => text.replace(/\u00a0/g, " ");
+const summary = (...args: Parameters<typeof optionsSummary>) => plain(optionsSummary(...args));
+const limitsWords = (...args: Parameters<typeof runLimitsWords>) => plain(runLimitsWords(...args));
 
 describe("the Options row's words", () => {
   test("with nothing set, it says the defaults: the script's own retries and limit", () => {
-    expect(optionsSummary("script", {}, script)).toBe("Defaults · no retries, 5 min limit");
-    expect(optionsSummary("script", {}, { retries: 2, timeoutSeconds: 45 })).toBe(
+    expect(summary("script", {}, script)).toBe("Defaults · no retries, 5 min limit");
+    expect(summary("script", {}, { retries: 2, timeoutSeconds: 45 })).toBe(
       "Defaults · 2 retries, 45 s limit",
     );
-    expect(optionsSummary("script", {}, undefined)).toBe(
-      "Defaults · the script's own retries and limit",
-    );
-    expect(optionsSummary("foreach", {}, script)).toBe(
+    expect(summary("script", {}, undefined)).toBe("Defaults · the script's own retries and limit");
+    expect(summary("foreach", {}, script)).toBe(
       "Defaults · one at a time, stops at a failed item, no retries, 5 min limit",
     );
     // A For each that runs a flow has no retries or limit of its own.
-    expect(optionsSummary("foreach", {}, undefined, false)).toBe(
+    expect(summary("foreach", {}, undefined, false)).toBe(
       "Defaults · one at a time, stops at a failed item",
     );
   });
 
   test("with something set, it names only what differs", () => {
-    expect(optionsSummary("script", { retries: { limit: 2 }, timeoutSeconds: 600 }, script)).toBe(
+    expect(summary("script", { retries: { limit: 2 }, timeoutSeconds: 600 }, script)).toBe(
       "2 retries · 10 min limit",
     );
-    expect(optionsSummary("script", { retries: { limit: 3 }, timeoutSeconds: 120 }, script)).toBe(
+    expect(summary("script", { retries: { limit: 3 }, timeoutSeconds: 120 }, script)).toBe(
       "3 retries · 2 min limit",
     );
-    expect(optionsSummary("foreach", { concurrency: 4, continueOnError: true }, script)).toBe(
+    expect(summary("foreach", { concurrency: 4, continueOnError: true }, script)).toBe(
       "4 at once · keeps going past a failed item",
     );
     // Setting no retries on the step, where the script has some, is a difference too.
-    expect(optionsSummary("script", { retries: { limit: 0 } }, { ...script, retries: 3 })).toBe(
+    expect(summary("script", { retries: { limit: 0 } }, { ...script, retries: 3 })).toBe(
       "No retries",
     );
   });
 
   test("a step's run says what it was held to, and where that came from", () => {
     const from = { retriesFrom: "step", timeoutFrom: "step" } as const;
-    expect(runLimitsWords({ retries: 3, timeoutSeconds: 120, ...from })).toBe(
+    expect(limitsWords({ retries: 3, timeoutSeconds: 120, ...from })).toBe(
       "3 retries, 120 s (set on the step)",
     );
     expect(
-      runLimitsWords({
+      limitsWords({
         retries: 0,
         timeoutSeconds: 60,
         retriesFrom: "script",
@@ -58,7 +60,7 @@ describe("the Options row's words", () => {
       }),
     ).toBe("No retries, 60 s (the script's own)");
     expect(
-      runLimitsWords({
+      limitsWords({
         retries: 1,
         timeoutSeconds: 60,
         retriesFrom: "step",
@@ -124,12 +126,12 @@ describe("the Options editor", () => {
     show(<Editing kind="script" changes={changes} />);
     expect(screen.queryByText(/may repeat what it did/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Retries/ }));
-    fireEvent.change(screen.getByLabelText(/^Retries/), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText(/^How many retries/), { target: { value: "3" } });
     expect(changes).toHaveBeenLastCalledWith({ retries: { limit: 3 } });
     expect(
       screen.getByText("A retried step may repeat what it did, such as sending an email twice."),
     ).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/^Retries/), { target: { value: "11" } });
+    fireEvent.change(screen.getByLabelText(/^How many retries/), { target: { value: "11" } });
     expect(screen.getByText("From 0 to 10 retries.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Time limit/ }));
     fireEvent.change(screen.getByLabelText(/^Time limit, in seconds/), {
@@ -139,9 +141,10 @@ describe("the Options editor", () => {
     fireEvent.change(screen.getByLabelText(/^Time limit, in seconds/), {
       target: { value: "120" },
     });
-    expect(changes).toHaveBeenLastCalledWith({ retries: { limit: 11 }, timeoutSeconds: 120 });
+    // A count past the limit is said, and not handed to the step: it keeps the last that fits.
+    expect(changes).toHaveBeenLastCalledWith({ retries: { limit: 3 }, timeoutSeconds: 120 });
     // Emptied, the script's own holds again.
-    fireEvent.change(screen.getByLabelText(/^Retries/), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText(/^How many retries/), { target: { value: "" } });
     expect(changes).toHaveBeenLastCalledWith({ timeoutSeconds: 120 });
   });
 
@@ -162,7 +165,7 @@ describe("the Options row", () => {
       </div>,
     );
     const row = screen.getByRole("button", { name: /Options/ });
-    expect(row.textContent).toContain("Defaults · no retries, 5 min limit");
+    expect(plain(row.textContent ?? "")).toContain("Defaults · no retries, 5 min limit");
     fireEvent.click(row);
     await waitFor(() => expect(row.getAttribute("aria-expanded")).toBe("true"));
     const retries = await screen.findByRole("button", { name: /Retries/ });

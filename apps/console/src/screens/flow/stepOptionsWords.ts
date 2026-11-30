@@ -29,7 +29,7 @@ export const retriesWords = (count: number): string =>
 
 /** A time limit as it is said in the row: "5 min" for whole minutes, else "45 s". */
 export const limitWords = (seconds: number): string =>
-  seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`;
+  seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60}\u00a0min` : `${seconds}\u00a0s`;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -85,6 +85,20 @@ export const isRunLimits = (value: unknown): value is RunLimits => {
   );
 };
 
+/**
+ * The fact a run's details give of its limits, on the run page and in the runs list's panel alike
+ * (POLISH-013): a step's run says what it was held to and where that came from; any other run, its
+ * time limit.
+ */
+export function limitsFact(
+  trigger: { [detail: string]: unknown },
+  timeoutSeconds: number | null | undefined,
+): { label: string; value: string } {
+  return isRunLimits(trigger.limits)
+    ? { label: "Retries and limit", value: runLimitsWords(trigger.limits) }
+    : { label: "Time limit", value: timeoutSeconds ? `${timeoutSeconds}\u00a0s` : "—" };
+}
+
 const FROM = { step: "set on the step", script: "the script's own" } as const;
 
 /**
@@ -93,7 +107,7 @@ const FROM = { step: "set on the step", script: "the script's own" } as const;
  */
 export function runLimitsWords(limits: RunLimits): string {
   const retries = capital(retriesWords(limits.retries));
-  const time = `${limits.timeoutSeconds} s`;
+  const time = `${limits.timeoutSeconds}\u00a0s`;
   return limits.retriesFrom === limits.timeoutFrom
     ? `${retries}, ${time} (${FROM[limits.retriesFrom]})`
     : `${retries} (${FROM[limits.retriesFrom]}), ${time} (${FROM[limits.timeoutFrom]})`;

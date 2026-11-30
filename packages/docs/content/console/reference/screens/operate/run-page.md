@@ -38,7 +38,7 @@ A step of a flow has none of the **Re-run** menu: its flow run is run again inst
 ### Left pane
 
 - **Attempts**: one line per attempt, "#1 failed" or "#2 succeeded", with "N error lines" if it logged any, and when it started or "nothing logged". A failed attempt is one that was followed by another, or the one the run failed on.
-- **Received**, **Started**, **Finished**, **Worker** (name and pool), **Time limit** (in seconds), and **Concurrency key** ("*value* · one at a time" or "N at a time") when the script has one.
+- **Received**, **Started**, **Finished**, **Worker** (name and pool), **Time limit** (in seconds; for a run of a flow step, **Retries and limit**: what it was held to and whether the step or the script said so, as in "3 retries, 120 s (set on the step)"), and **Concurrency key** ("*value* · one at a time" or "N at a time") when the script has one.
 - **Uses**: each connection the script uses, linked to **Connections**, with **Set up here** or **Not set up here**. Read from the version the run ran.
 - The failure alert, if one was made: see below.
 - **Published**: for a run that has ended, the events it published, each linked to **Events**, or "It published no events."

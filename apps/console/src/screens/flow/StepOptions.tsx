@@ -1,7 +1,7 @@
 import { CheckboxField, Dialog, NumberField, Popover, SegmentedControl } from "@volvel/ui";
 import { ChevronRight, Clock, Ellipsis, Repeat, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
-import { useWide } from "../../kit/layout.tsx";
+import { useWide, WIDE } from "../../kit/layout.tsx";
 import {
   limitWords,
   type OptionsKind,
@@ -16,7 +16,7 @@ import {
  * defaults, and the editor it opens, the same for every step that runs something. A script step
  * (the built-in steps are scripts) sets its retries and time limit; a For each also sets how many
  * items run at once and what a failed item does. The editor is a popover beside the row, and a
- * sheet from the bottom of a phone (POLISH-005).
+ * sheet from the bottom of a phone (POLISH-005), a dialog on a tablet.
  */
 
 /** The most retries a step may set, as the engine allows. */
@@ -72,7 +72,61 @@ const delayProblem = (seconds: number | undefined): string | undefined =>
     ? undefined
     : `From 0 to ${MAX_RETRY_DELAY} seconds.`;
 
+const atOnceProblem = (count: number | undefined): string | undefined =>
+  count === undefined || (whole(count) && count >= 1 && count <= MAX_AT_ONCE)
+    ? undefined
+    : `From 1 to ${MAX_AT_ONCE}.`;
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * A number box that says its limit while what is typed is past it, and hands the step only a
+ * number within it: a flow is never saved with a value its schema refuses.
+ */
+function BoundedNumber({
+  name,
+  label,
+  value,
+  min,
+  max,
+  hint,
+  problem,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: number | undefined;
+  min: number;
+  max: number;
+  hint: string;
+  problem: (value: number | undefined) => string | undefined;
+  onChange: (value: number | undefined) => void;
+}) {
+  const [typed, setTyped] = useState<{ value: number | undefined } | undefined>(undefined);
+  const shown = typed ? typed.value : value;
+  const error = problem(shown);
+  return (
+    <NumberField
+      name={name}
+      label={label}
+      value={shown}
+      min={min}
+      max={max}
+      step={1}
+      required={false}
+      // The limit is said once: as the hint, or as the problem when what is typed is past it.
+      {...(error ? { error } : { hint })}
+      onChange={(next) => {
+        if (problem(next)) {
+          setTyped({ value: next });
+          return;
+        }
+        setTyped(undefined);
+        onChange(next);
+      }}
+    />
+  );
+}
 
 const LABEL = "m-0 text-body-sm font-medium text-ink";
 
@@ -137,47 +191,44 @@ export function StepOptionsEditor({
   const own = script ? retriesWords(script.retries) : "the script's own";
   const ownLimit = script ? limitWords(script.timeoutSeconds) : "the script's own";
   const perItem = kind === "foreach" ? " per item" : "";
-  const atOnceProblem =
-    atOnce === undefined || (whole(atOnce) && atOnce >= 1 && atOnce <= MAX_AT_ONCE)
-      ? undefined
-      : `From 1 to ${MAX_AT_ONCE}.`;
   return (
-    <div className="flex min-w-0 flex-col gap-4 text-ink">
+    <div data-step-options-editor="" className="flex min-w-0 flex-col gap-4 text-ink">
       {kind === "foreach" ? (
         <>
           <div className="flex min-w-0 flex-col gap-2">
             <p aria-hidden="true" className={LABEL}>
               How many at once
             </p>
-            <SegmentedControl
-              label="How many at once"
-              value={typing ? "other" : String(atOnce ?? 1)}
-              options={[
-                ...AT_ONCE.map((value) => ({ value, label: value })),
-                { value: "other", label: "Other" },
-              ]}
-              onChange={(next) => {
-                if (next === "other") {
-                  setTyping(true);
-                  return;
-                }
-                setTyping(false);
-                const count = Number(next);
-                // One at a time is the default, and says nothing.
-                onChange({ concurrency: count === 1 ? undefined : count });
-              }}
-            />
+            {/* The segments share the editor's width, as the board draws them. */}
+            <div className="min-w-0 [&>fieldset]:flex [&>fieldset]:w-full [&_label]:flex-1">
+              <SegmentedControl
+                label="How many at once"
+                value={typing ? "other" : String(atOnce ?? 1)}
+                options={[
+                  ...AT_ONCE.map((value) => ({ value, label: value })),
+                  { value: "other", label: "Other" },
+                ]}
+                onChange={(next) => {
+                  if (next === "other") {
+                    setTyping(true);
+                    return;
+                  }
+                  setTyping(false);
+                  const count = Number(next);
+                  // One at a time is the default, and says nothing.
+                  onChange({ concurrency: count === 1 ? undefined : count });
+                }}
+              />
+            </div>
             {typing ? (
-              <NumberField
+              <BoundedNumber
                 name="concurrency"
                 label="Items at once"
                 value={atOnce}
                 min={1}
                 max={MAX_AT_ONCE}
-                step={1}
-                required={false}
                 hint={`From 1 to ${MAX_AT_ONCE}.`}
-                {...(atOnceProblem ? { error: atOnceProblem } : {})}
+                problem={atOnceProblem}
                 onChange={(next) => onChange({ concurrency: next === 1 ? undefined : next })}
               />
             ) : null}
@@ -236,22 +287,16 @@ export function StepOptionsEditor({
           <OpenRow
             label="Retries"
             icon={<Repeat size={14} />}
-            value={
-              retries !== undefined
-                ? capital(retriesWords(retries.limit))
-                : `${capital(own)} · the script's`
-            }
+            value={retries !== undefined ? capital(retriesWords(retries.limit)) : capital(own)}
           >
-            <NumberField
+            <BoundedNumber
               name="retries"
-              label="Retries"
+              label="How many retries"
               value={retries?.limit}
               min={0}
               max={MAX_RETRIES}
-              step={1}
-              required={false}
-              hint={`From 0 to ${MAX_RETRIES}. Empty: the script's own (${own}).`}
-              {...(retriesProblem(retries?.limit) ? { error: retriesProblem(retries?.limit) } : {})}
+              hint={`0 to ${MAX_RETRIES}. Empty: the script's own.`}
+              problem={retriesProblem}
               onChange={(limit) =>
                 onChange({
                   retries: limit === undefined ? undefined : { ...retries, limit },
@@ -260,18 +305,14 @@ export function StepOptionsEditor({
             />
             {retries !== undefined && retries.limit > 0 ? (
               <>
-                <NumberField
+                <BoundedNumber
                   name="retryDelay"
                   label="Wait before a retry, in seconds"
                   value={retries.delaySeconds}
                   min={0}
                   max={MAX_RETRY_DELAY}
-                  step={1}
-                  required={false}
-                  hint="Empty: the script's own."
-                  {...(delayProblem(retries.delaySeconds)
-                    ? { error: delayProblem(retries.delaySeconds) }
-                    : {})}
+                  hint={`0 to ${MAX_RETRY_DELAY}. Empty: the script's own.`}
+                  problem={delayProblem}
                   onChange={(delaySeconds) => {
                     const { delaySeconds: _was, ...rest } = retries;
                     onChange({
@@ -297,10 +338,10 @@ export function StepOptionsEditor({
             value={
               node.timeoutSeconds !== undefined
                 ? `${limitWords(node.timeoutSeconds)}${perItem}`
-                : `${capital(ownLimit)}${perItem} · the script's`
+                : `${capital(ownLimit)}${perItem}`
             }
           >
-            <NumberField
+            <BoundedNumber
               name="timeoutSeconds"
               label={
                 kind === "foreach" ? "Time limit per item, in seconds" : "Time limit, in seconds"
@@ -308,12 +349,8 @@ export function StepOptionsEditor({
               value={node.timeoutSeconds}
               min={1}
               max={MAX_LIMIT_SECONDS}
-              step={1}
-              required={false}
-              hint={`From 1 to ${MAX_LIMIT_SECONDS}. Empty: the script's own (${script ? `${script.timeoutSeconds} s` : "its own"}).`}
-              {...(limitProblem(node.timeoutSeconds)
-                ? { error: limitProblem(node.timeoutSeconds) }
-                : {})}
+              hint={`1 to ${MAX_LIMIT_SECONDS}. Empty: the script's own.`}
+              problem={limitProblem}
               onChange={(timeoutSeconds) => onChange({ timeoutSeconds })}
             />
           </OpenRow>
@@ -337,7 +374,9 @@ export function StepOptionsEditor({
  */
 export function StepOptionsRow(props: StepOptionsProps) {
   const { kind, name, node, script, runsScript = true } = props;
-  const phone = !useWide(640);
+  // Beside a docked panel it is a popover; where the panel is itself a sheet, a dialog of its own:
+  // a sheet from the bottom of a phone, and a panel in the middle of a tablet.
+  const phone = !useWide(WIDE.panel);
   const [open, setOpen] = useState(false);
   const summary = optionsSummary(kind, node, script, runsScript);
   const title = `Options · ${name}`;
