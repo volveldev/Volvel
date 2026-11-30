@@ -399,6 +399,8 @@ function Node(props: NodeProps): ReactNode {
         <div className="flex flex-col gap-1">
           <span className="text-body-sm font-medium text-ink" aria-hidden>
             {label}
+            {/* A required field is marked, as every other control's is (the control says it to a screen reader). */}
+            <span className="ml-1 text-danger">*</span>
           </span>
           <SegmentedControl
             label={label}
