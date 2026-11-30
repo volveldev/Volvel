@@ -25,6 +25,18 @@ export function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
+/**
+ * The name of the sample a run was started with, by the id the run recorded: two samples with the
+ * same input are two samples. A run started from typed input, or from a sample since deleted, has none.
+ */
+export function sampleOf(
+  run: { trigger: { sample?: string } } | undefined,
+  samples: readonly FlowSample[],
+): string | undefined {
+  const id = run?.trigger.sample;
+  return id ? samples.find((one) => one.id === id)?.name : undefined;
+}
+
 /** The samples kept for one start of a flow, newest first; nothing is asked before the flow is saved. */
 export function useFlowSamples(root: string, flow: string | undefined, start: string | undefined) {
   const url =

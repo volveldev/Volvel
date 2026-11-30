@@ -6,7 +6,7 @@ import type { FlowRunDetail, StepRow } from "./screens/Flows.tsx";
 import { RunBanner } from "./screens/flow/RunBanner.tsx";
 import { isStored, kindOf, readRun, routeOf, rowsOf } from "./screens/flow/runState.ts";
 import { StepRun } from "./screens/flow/StepRun.tsx";
-import { sameValue } from "./screens/flow/samples.ts";
+import { type FlowSample, sameValue } from "./screens/flow/samples.ts";
 import { answer, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
@@ -80,6 +80,7 @@ const run = (state: string, steps: unknown[], more: Record<string, unknown> = {}
     finishedAt: state === "waiting_approval" ? null : "2026-11-15T10:00:01.400Z",
     error: null,
     input: { sku: "AMX-250" },
+    trigger: { type: "manual", draft: true },
     steps,
     ...more,
   }) as unknown as FlowRunDetail;
@@ -338,6 +339,34 @@ test("a step shows what it got and gave as typed rows, folded lists, its error p
   });
 });
 
+test("someone who may not change the flow is told why they cannot save a sample", () => {
+  show(
+    <StepRun
+      run={run("succeeded", [step("low"), step("quote")])}
+      node="quote"
+      type="script"
+      root={root}
+      maySave={false}
+    />,
+  );
+  const button = screen.getByRole("button", { name: "Save as a sample" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  const why = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+  expect(why?.textContent).toMatch(/needs flow:write on inventory\/reorder/);
+});
+
+test("the editor asks flow:write of the flow before it offers to save a sample, as the server does", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    if (address.includes("/allowed?")) asked.push(decodeURIComponent(address.split("?")[1] ?? ""));
+    return new Response(JSON.stringify({ items: [], allowed: [] }), { status: 200 });
+  });
+  show(<FlowEditor root={root} link={link} path="orders/count" />);
+  await waitFor(() =>
+    expect(asked).toContain("permissions=flow:write&kind=flow&path=orders/count"),
+  );
+});
+
 test("a value kept elsewhere says so, a handled error says the flow went on, a step never reached says why", () => {
   const r = run("failed", [
     step("a", {
@@ -388,6 +417,19 @@ describe("the test run's banner in the editor", () => {
   };
   let reads: FlowRunDetail[];
   let late: (() => void)[];
+  /** What each test run was started with. */
+  let started: Record<string, unknown>[];
+  /** The samples kept for the start. */
+  let kept: FlowSample[];
+  const sample = (id: string, name: string, input: unknown): FlowSample => ({
+    id,
+    name,
+    input,
+    flowRunId: null,
+    createdAt: "2026-11-15T09:00:00.000Z",
+    flow: "orders/count",
+    start: "start",
+  });
   const fireLate = () =>
     act(() => {
       for (const callback of late.splice(0)) callback();
@@ -401,6 +443,8 @@ describe("the test run's banner in the editor", () => {
   beforeEach(() => {
     reads = [];
     late = [];
+    started = [];
+    kept = [];
     history.replaceState(null, "", "/");
     const timer = globalThis.setTimeout;
     vi.spyOn(globalThis, "setTimeout").mockImplementation(((
@@ -419,7 +463,11 @@ describe("the test run's banner in the editor", () => {
       const path = address.split("?")[0] as string;
       const send = (status: number, reply: unknown) =>
         new Response(reply === null ? null : JSON.stringify(reply), { status });
-      if (method === "POST" && path === `${api}/test-runs`) return send(200, { runId: RUN });
+      if (method === "POST" && path === `${api}/test-runs`) {
+        started.push(JSON.parse(init.body as string));
+        return send(200, { runId: RUN });
+      }
+      if (path === `${api}/flow-samples`) return send(200, { items: kept });
       if (method !== "GET") return send(204, null);
       if (path === `${api}/flow-runs/${RUN}`) {
         // Each read gives the next answer, and the last one from then on.
@@ -478,5 +526,44 @@ describe("the test run's banner in the editor", () => {
     await waitFor(async () => expect(await said()).toContain("The test run succeeded"));
     fireLate();
     expect(await said()).toContain("Run again");
+  });
+
+  test("names the sample the run recorded, of two with the same input, after a reload", async () => {
+    kept = [
+      sample("aaaaaaaa-0000-0000-0000-000000000001", "First twin", { n: 2 }),
+      sample("aaaaaaaa-0000-0000-0000-000000000002", "Second twin", { n: 2 }),
+    ];
+    reads = [
+      { ...done(), input: { n: 2 }, trigger: { type: "manual", sample: kept[1]?.id as string } },
+    ];
+    history.replaceState(null, "", `/?run=${RUN}`);
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireLate();
+    await waitFor(async () => expect(await said()).toContain("with the sample “Second twin”"));
+  });
+
+  test("Run again after a reload runs the input of the run on screen", async () => {
+    reads = [{ ...done(), input: { n: 7 } }];
+    history.replaceState(null, "", `/?run=${RUN}`);
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireLate();
+    await waitFor(async () => expect(await said()).toContain("Run again"));
+    fireLate();
+    const banner = screen.getByRole("region", { name: "Test run status" });
+    fireEvent.click(within(banner).getByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(started).toHaveLength(1));
+    expect(started[0]).toMatchObject({ flow: "orders/count", input: { n: 7 } });
+  });
+
+  test("a test started from a sample names it, and one changed from it does not", async () => {
+    kept = [sample("aaaaaaaa-0000-0000-0000-000000000003", "Pair", { n: 3 })];
+    reads = [done()];
+    show(<FlowEditor root={root} link={link} path="orders/count" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Test" }));
+    const chooser = await screen.findByRole("combobox", { name: "Use a sample" });
+    fireEvent.change(chooser, { target: { value: kept[0]?.id } });
+    fireEvent.click(await screen.findByRole("button", { name: "Run a test" }));
+    await waitFor(() => expect(started).toHaveLength(1));
+    expect(started[0]).toMatchObject({ input: { n: 3 }, sample: kept[0]?.id });
   });
 });

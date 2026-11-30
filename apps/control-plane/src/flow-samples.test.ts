@@ -140,6 +140,39 @@ describe("samples of a start", () => {
     expect(wrong.body.detail).toContain('started at "start"');
   });
 
+  test("a test run keeps the sample it was started with, and a run from one of its steps too", async () => {
+    expect((await draft("samples/named", flowBody())).status).toBe(200);
+    // Two samples with the same input: the run says which one, not which input.
+    const input = { sku: "TWIN" };
+    const first = await keep({ flow: "samples/named", start: "start", name: "One", input });
+    const second = await keep({ flow: "samples/named", start: "start", name: "Two", input });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const started = await alice.post(`${ws()}/test-runs`, {
+      flow: "samples/named",
+      input,
+      sample: second.body.id,
+    });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    const run = (await alice.get(`${ws()}/flow-runs/${started.body.runId}`)).body;
+    expect(run.trigger).toMatchObject({ type: "manual", draft: true, sample: second.body.id });
+    for (let i = 0; i < 100; i++) {
+      if ((await alice.get(`${ws()}/flow-runs/${started.body.runId}`)).body.status !== "running")
+        break;
+      await sleep(100);
+    }
+    const again = await alice.post(`${ws()}/test-runs`, {
+      flow: "samples/named",
+      testFrom: { flowRunId: started.body.runId, node: "done" },
+    });
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect((await alice.get(`${ws()}/flow-runs/${again.body.runId}`)).body.trigger).toMatchObject({
+      sample: second.body.id,
+    });
+    // A run given no sample names none.
+    const typed = await testRun("samples/named", input);
+    expect((await alice.get(`${ws()}/flow-runs/${typed}`)).body.trigger.sample).toBeUndefined();
+  });
+
   test("one typed is checked against the start's schema, and saving twice leaves one", async () => {
     const bad = await keep({ flow: "samples/flow", start: "start", name: "Bad", input: { n: 1 } });
     expect(bad.status).toBe(400);

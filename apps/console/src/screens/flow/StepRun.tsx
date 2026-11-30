@@ -1,5 +1,6 @@
 import { Button } from "@volvel/ui";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { askForAccess } from "../../api.ts";
 import { ask, notify } from "../../ask.tsx";
 import { between } from "../../kit/format.ts";
 import { StatePill } from "../../kit/status.tsx";
@@ -156,7 +157,7 @@ export function StepRun({
   type,
   root,
   declared,
-  mayWrite = true,
+  maySave = true,
   onTestFrom,
   onSaved,
 }: {
@@ -168,12 +169,14 @@ export function StepRun({
   root: string;
   /** What the step is declared to give, to say where a value is not that. */
   declared?: Record<string, unknown> | undefined;
-  mayWrite?: boolean;
+  /** Whether this person may keep a sample: `flow:write`, as the server asks, a sample being part of the flow's authoring. */
+  maySave?: boolean;
   onTestFrom?: ((node: string) => Promise<void>) | undefined;
   onSaved?: (() => void) | undefined;
 }) {
   const [item, setItem] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const whyNot = useId();
   const step = run.steps.find((one) => one.node === node && one.item === "");
   if (!step) {
     return (
@@ -280,12 +283,22 @@ export function StepRun({
             Run from this step again
           </Button>
         ) : null}
-        {mayWrite ? (
-          <Button size="small" loading={saving} onClick={() => void keep()}>
-            Save as a sample
-          </Button>
-        ) : null}
+        <Button
+          size="small"
+          loading={saving}
+          disabled={!maySave}
+          aria-describedby={maySave ? undefined : whyNot}
+          onClick={() => void keep()}
+        >
+          Save as a sample
+        </Button>
       </div>
+      {maySave ? null : (
+        <p id={whyNot} className="m-0 text-meta text-ink-muted">
+          Keeping a sample changes the flow: it needs{" "}
+          <code className="font-mono text-code">flow:write</code> on {run.flow}. {askForAccess()}
+        </p>
+      )}
       <p className="m-0 text-meta text-ink-subtle">
         Running from this step again keeps what the steps before it did in this run, and runs {node}{" "}
         and what follows on the draft as it is now. These samples feed the suggestions and previews

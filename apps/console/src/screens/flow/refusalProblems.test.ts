@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { refusedCount, splitRefusal } from "../../kit/flowRefusal.ts";
-import { mergeProblems, refusalProblems } from "./refusalProblems.ts";
+import { mergeProblems, refusalProblems, settleKinds } from "./refusalProblems.ts";
 
 const checker = (flow: string, where: string, sentence: string) => ({
   path: `${flow} (flow)`,
@@ -78,5 +78,54 @@ describe("a refusal read as the flow's problems", () => {
     ]);
     expect(refusedCount(flows)).toBe("1 error");
     expect(flows[0]?.node).toBe("a");
+  });
+});
+
+describe("a refusal counts each mistake once, by its kind", () => {
+  const evaluator = (where: string, said: string) => ({
+    path: "f (flow)",
+    message: `/body/nodes/${where} is not a valid expression: ${said}`,
+  });
+  const typed = { total: { values: { count: "1", sum: "1.0 + 'a'" } } };
+
+  test("an expression the evaluator refuses and the editor's check finds is one line, and a type error", () => {
+    const flows = settleKinds(
+      splitRefusal([evaluator("total/values/sum", "no such overload: double + string")]).flows,
+      "f",
+      typed,
+    );
+    expect(refusedCount(flows)).toBe("1 type error");
+    // The editor's own check of the same field says it in its words: the refusal adds no line.
+    const own = [
+      { message: "total: no operator + takes a number and text", node: "total", field: "value-1" },
+    ];
+    expect(mergeProblems(own, refusalProblems(flows, "f", typed))).toEqual(own);
+  });
+
+  test("one that does not parse is said so, whoever found it", () => {
+    const broken = { total: { values: { count: "1", sum: "1 +" } } };
+    const flows = settleKinds(
+      splitRefusal([evaluator("total/values/sum", "Unexpected token: EOF")]).flows,
+      "f",
+      broken,
+    );
+    expect(refusedCount(flows)).toBe("1 expression that does not parse");
+    const { flows: checked } = splitRefusal([
+      checker("f", "total/values/sum", "this is not a complete expression: Unexpected token: EOF"),
+    ]);
+    expect(refusedCount(checked)).toBe("1 expression that does not parse");
+  });
+
+  test("the same field named twice is one mistake, and kinds are counted apart", () => {
+    const flows = settleKinds(
+      splitRefusal([
+        evaluator("total/values/sum", "no such overload: double + string"),
+        checker("f", "total/values/sum", "no operator + takes a number and text"),
+        { path: "f (flow)", message: "/body/nodes/total no trigger leads to this node" },
+      ]).flows,
+      "f",
+      typed,
+    );
+    expect(refusedCount(flows)).toBe("1 type error and 1 other error");
   });
 });

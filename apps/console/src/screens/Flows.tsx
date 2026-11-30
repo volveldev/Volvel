@@ -380,7 +380,8 @@ interface FlowRunRow {
   id: string;
   status: FlowStatus;
   state: RunState;
-  trigger: { type: string };
+  /** How it started; a test run started from a sample names it (`sample`, its id). */
+  trigger: { type: string; sample?: string };
   createdAt: string;
   finishedAt: string | null;
 }
