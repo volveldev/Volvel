@@ -16,11 +16,15 @@ export type Chip =
       source: string;
     }
   | { kind: "text"; text: string; source: string }
+  /** The name of a field of an object written out, before the chips of its value. */
+  | { kind: "key"; name: string; source: string }
   | { kind: "code"; source: string };
 
 interface Node {
   op: string;
   args: unknown;
+  start?: number;
+  end?: number;
 }
 const isNode = (value: unknown): value is Node =>
   typeof value === "object" && value !== null && "op" in value && "args" in value;
@@ -55,6 +59,25 @@ export function chipsOf(expression: string): Chip[] {
     ast = parse(source).ast;
   } catch {
     return [{ kind: "code", source }];
+  }
+  // An object written out reads as its names, each followed by the chips of its value.
+  if (isNode(ast) && ast.op === "map" && Array.isArray(ast.args) && ast.args.length > 0) {
+    const entries = ast.args as [Node, Node][];
+    if (
+      entries.every(
+        ([key, value]) =>
+          isNode(key) &&
+          key.op === "value" &&
+          typeof key.args === "string" &&
+          typeof value?.start === "number" &&
+          typeof value.end === "number",
+      )
+    ) {
+      return entries.flatMap(([key, value]) => [
+        { kind: "key" as const, name: key.args as string, source: `${key.args}:` },
+        ...chipsOf(source.slice(value.start, value.end)),
+      ]);
+    }
   }
   const path = pathOf(ast);
   if (path) {

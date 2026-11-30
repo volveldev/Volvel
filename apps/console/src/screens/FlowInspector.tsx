@@ -95,11 +95,14 @@ function Group({
   name,
   title,
   label = title,
+  note,
   children,
   headingRef,
 }: {
   name: string;
   title: string;
+  /** A few words at the end of the heading's line. */
+  note?: string | undefined;
   /** The region's name for a screen reader, when it is not its heading. */
   label?: string;
   children: ReactNode;
@@ -112,9 +115,22 @@ function Group({
       aria-label={label}
       className="flex min-w-0 flex-col gap-3 border-line border-t pt-3"
     >
-      <h3 id={id} tabIndex={headingRef ? -1 : undefined} className={`${HEADING} outline-none`}>
-        {title}
-      </h3>
+      {note ? (
+        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <h3
+            id={id}
+            tabIndex={headingRef ? -1 : undefined}
+            className={`${HEADING} min-w-0 break-all outline-none`}
+          >
+            {title}
+          </h3>
+          <span className="text-meta text-ink-muted">{note}</span>
+        </div>
+      ) : (
+        <h3 id={id} tabIndex={headingRef ? -1 : undefined} className={`${HEADING} outline-none`}>
+          {title}
+        </h3>
+      )}
       {children}
     </section>
   );
@@ -123,13 +139,18 @@ function Group({
 /** One section of a step's panel. */
 export function InspectorSection({
   section,
+  title = SECTION_TITLES[section],
+  note,
   children,
 }: {
   section: SectionName;
+  /** A kind's own words for the heading, where it has some. */
+  title?: string;
+  note?: string | undefined;
   children: ReactNode;
 }) {
   return (
-    <Group name={section} title={SECTION_TITLES[section]} label={SECTION_LABELS[section]}>
+    <Group name={section} title={title} label={SECTION_LABELS[section]} note={note}>
       {children}
     </Group>
   );
@@ -140,15 +161,22 @@ export function StepSections({
   type,
   ports,
   bodies,
+  headings,
 }: {
   type: string;
   ports: readonly { id: string }[];
   bodies: Partial<Record<SectionName, ReactNode>>;
+  /** A kind's own heading and note for a section, in place of the shared words. */
+  headings?: Partial<Record<SectionName, { title: string; note?: string }>>;
 }) {
   return (
     <>
       {sectionsFor(type, ports).map((name) => (
-        <InspectorSection key={name} section={name}>
+        <InspectorSection
+          key={name}
+          section={name}
+          {...(headings?.[name] ? { title: headings[name].title, note: headings[name].note } : {})}
+        >
           {bodies[name]}
         </InspectorSection>
       ))}
@@ -217,23 +245,66 @@ export function RunsNote({
   root,
   link,
   script,
+  back,
+  core,
 }: {
   type: string;
   root: string;
   link: string;
-  /** The path of the script the step runs, for a script step. */
+  /** The path of the script the step runs, for a script step: empty when none is chosen. */
   script?: string | undefined;
+  /** Where "Open script" brings the person back to: this flow, with this step chosen. A flow not saved yet has none. */
+  back?: { flow: string; step: string } | undefined;
+  /** What the platform says of the script when it is one it comes with, not one of the workspace's. */
+  core?: { description: string } | undefined;
 }) {
-  const contracts = useFlowContracts(script ? root : null);
+  const contracts = useFlowContracts(script !== undefined ? root : null);
   const index = useContractIndex(contracts.data);
   const found = script ? index.script.get(script) : undefined;
+  const ready = contracts.data !== undefined;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-meta text-ink-muted">
       <p className="m-0">{sentenceOf(type)}</p>
-      {found?.description ? <p className="m-0 text-ink">{found.description}</p> : null}
+      {script !== undefined && contracts.error && !ready ? (
+        <p className="m-0 text-danger" role="alert">
+          Could not read the workspace's scripts. {contracts.error.message}{" "}
+          <button
+            type="button"
+            onClick={() => void contracts.reload()}
+            className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2"
+          >
+            Try again
+          </button>
+        </p>
+      ) : null}
+      {script !== undefined && ready && contracts.data?.scripts?.length === 0 ? (
+        <p className="m-0">
+          This workspace has no scripts yet.{" "}
+          <Link to={`${link}/scripts/new`} className={TEXT_LINK}>
+            Create one
+          </Link>
+        </p>
+      ) : null}
+      {script &&
+      ready &&
+      !found &&
+      !core &&
+      !contracts.error &&
+      (contracts.data?.scripts?.length ?? 0) > 0 ? (
+        <p className="m-0 break-words text-danger" role="alert">
+          <span className="break-all font-mono">{script}</span> is not a script of this workspace.
+          It may have been removed. Choose another script.
+        </p>
+      ) : null}
+      {found?.description || core?.description ? (
+        <p className="m-0 break-words text-ink">{found?.description ?? core?.description}</p>
+      ) : null}
       {script && found ? (
         <p className="m-0">
-          <Link to={`${link}/scripts/edit/${script}`} className={TEXT_LINK}>
+          <Link
+            to={`${link}/scripts/edit/${script}${back ? `?back=${encodeURIComponent(back.flow)}&backStep=${encodeURIComponent(back.step)}` : ""}`}
+            className={TEXT_LINK}
+          >
             Open script
           </Link>
         </p>

@@ -123,9 +123,9 @@ import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
 import {
   DurationField,
   EventStartFields,
-  GrantsFields,
   InputSchemaField,
   MAX_TAGS,
+  ReachesFields,
   type StartSettings,
   switchStart,
   TagsField,
@@ -133,11 +133,11 @@ import {
 import {
   FormDesigner,
   missingInputs,
-  NodeInputs,
   newForm,
   type PickableNode,
   type Picked,
   RespondSettings,
+  ScriptInputs,
   updateGrants,
   WebhookSettings,
 } from "./FlowSteps.tsx";
@@ -935,6 +935,8 @@ export function FlowEditor({
   const [refusal, setRefusal] = useState<Problem[]>([]);
   const [testRefusal, setTestRefusal] = useState<{ count: string; goToFirst?: () => void }>();
   const [pathTaken, setPathTaken] = useState<string>();
+  /** The inputs a change of script left behind, which the panel names until the next change. */
+  const [dropped, setDropped] = useState<{ step: string; names: string[] }>();
   // The path this editor saved a new flow as. Opening it again would reload what is on screen.
   const savedAs = useRef<string>(undefined);
   // Autosaves that failed in a row, and whether they have been given up until asked again.
@@ -2287,7 +2289,7 @@ export function FlowEditor({
             >
               <Appear
                 open={
-                  testing && (live.run !== undefined || startingTest || live.error !== undefined)
+                  testing && (testRunId !== undefined || startingTest || live.error !== undefined)
                 }
                 className="flex shrink-0 justify-start p-2 max-sm:pt-12 sm:pl-32 transition-[opacity,translate] motion-base data-[ending-style]:-translate-y-1 data-[starting-style]:-translate-y-1 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
               >
@@ -2298,6 +2300,7 @@ export function FlowEditor({
                   error={live.error}
                   reconnecting={live.reconnecting}
                   saving={startingTest}
+                  reading={testRunId !== undefined && live.run === undefined}
                   changed={editedSinceTest && live.run !== undefined}
                   sample={bannerSample}
                   mayRun={mayTest}
@@ -2446,6 +2449,16 @@ export function FlowEditor({
                     <StepSections
                       type={node.type}
                       ports={ports}
+                      {...(node.type === "script" && node.script
+                        ? {
+                            headings: {
+                              input: {
+                                title: `What ${String(node.script)} takes`,
+                                note: "From the script's input types",
+                              },
+                            },
+                          }
+                        : {})}
                       bodies={{
                         runs: (
                           <>
@@ -2475,8 +2488,18 @@ export function FlowEditor({
                               link={link}
                               script={
                                 node.type === "script"
-                                  ? (node.script as string | undefined)
+                                  ? ((node.script as string | undefined) ?? "")
                                   : undefined
+                              }
+                              core={
+                                node.type === "script" && String(node.script).startsWith("core/")
+                                  ? specs.get(String(node.script))
+                                  : undefined
+                              }
+                              back={
+                                state === "new" || !pathNow.current
+                                  ? undefined
+                                  : { flow: pathNow.current, step: chosen.id }
                               }
                             />
                             {node.type === "trigger" ? (
@@ -2649,7 +2672,25 @@ export function FlowEditor({
                                 label="Script"
                                 options={stepScripts}
                                 value={(node.script as string | undefined) || undefined}
-                                onChange={(script) =>
+                                onChange={(script) => {
+                                  // The inputs the new script does not take are dropped, and the panel says which.
+                                  if (node.type === "script") {
+                                    const left = changedScript(node, script ?? "", specs);
+                                    const gone = Object.keys(
+                                      (node.inputs as Record<string, string> | undefined) ?? {},
+                                    ).filter(
+                                      (name) =>
+                                        !(
+                                          left.inputs &&
+                                          name in (left.inputs as Record<string, string>)
+                                        ),
+                                    );
+                                    setDropped(
+                                      gone.length > 0
+                                        ? { step: chosen.id, names: gone }
+                                        : undefined,
+                                    );
+                                  }
                                   // A For each runs a script or a flow: choosing one clears the other.
                                   update(chosen.id, {
                                     ...(node.type === "script"
@@ -2658,8 +2699,8 @@ export function FlowEditor({
                                     ...(node.type === "foreach" && script
                                       ? { flow: undefined, flowFrom: undefined, allow: undefined }
                                       : {}),
-                                  })
-                                }
+                                  });
+                                }}
                               />
                             ) : null}
                             {node.type === "subflow" || node.type === "foreach" ? (
@@ -2823,10 +2864,11 @@ export function FlowEditor({
                               />
                             ) : null}
                             {node.type === "script" && specs.has(String(node.script)) ? (
-                              <NodeInputs
+                              <ScriptInputs
                                 node={node}
                                 spec={specs.get(String(node.script)) as PickableNode}
                                 choices={pickChoices}
+                                dropped={dropped?.step === chosen.id ? dropped.names : undefined}
                                 onChange={(change) => update(chosen.id, change)}
                               />
                             ) : node.type === "script" ||
@@ -2851,8 +2893,11 @@ export function FlowEditor({
                         uses: (
                           <>
                             {(node.type === "script" || node.type === "foreach") && node.script ? (
-                              <GrantsFields
-                                value={node.with as Parameters<typeof GrantsFields>[0]["value"]}
+                              <ReachesFields
+                                root={root}
+                                script={String(node.script)}
+                                takes={specs.get(String(node.script))?.takes ?? []}
+                                value={node.with as Parameters<typeof ReachesFields>[0]["value"]}
                                 choices={{
                                   connections: pickChoices.connection,
                                   tables: pickChoices.table,

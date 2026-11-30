@@ -12,7 +12,7 @@ import {
   MAX_EXPRESSION_LENGTH,
 } from "./flow-check.js";
 import type { SchemaContext } from "./flow-schemas.js";
-import { type FlowScope, scopeAt, scopeAtPath } from "./flow-scope.js";
+import { type FlowScope, schemaToScopeType, scopeAt, scopeAtPath } from "./flow-scope.js";
 
 // --- fixtures ---------------------------------------------------------------------------------
 
@@ -413,10 +413,67 @@ describe("every mistake is reported, not the first", () => {
 // --- guards -----------------------------------------------------------------------------------
 
 describe("guards and optional access", () => {
-  test("has() guards what follows it, and trigger.line alone is the optional error", () => {
+  test("has() guards what follows it, and trigger.line alone is a start that does not send it", () => {
     expect(check("has(trigger.line) && trigger.line == 'a'", startsScope).diagnostics).toEqual([]);
-    expect(only("trigger.line", startsScope).code).toBe("optional_field");
+    expect(only("trigger.line", startsScope).code).toBe("start_missing");
     expect(check("trigger.?line.orValue('')", startsScope).diagnostics).toEqual([]);
+  });
+
+  test("a typed start that does not send a field is an error, naming both", () => {
+    const found = only("trigger.line", startsScope);
+    expect(found.severity).toBe("error");
+    expect(found.message).toContain('by_hand does not send "line": only low does');
+  });
+
+  test("a field every typed start sends, but one declares optional, stays a warning", () => {
+    const both: FlowBody = {
+      nodes: {
+        a: manual({ sku: { type: "string" }, note: { type: "string" } }, ["sku"]),
+        b: manual({ sku: { type: "string" }, note: { type: "string" } }, ["sku", "note"]),
+        here: set,
+      },
+      edges: [
+        { from: "a", to: "here" },
+        { from: "b", to: "here" },
+      ],
+    };
+    const found = only("trigger.note", scopeAt(both, "here", "values/y", context));
+    expect(found.code).toBe("optional_field");
+    expect(found.severity).toBe("warning");
+  });
+
+  test("an untyped start never makes it an error", () => {
+    const loose: FlowBody = {
+      nodes: {
+        low: manual({ sku: { type: "string" }, line: { type: "string" } }, ["sku", "line"]),
+        any: { type: "trigger", trigger: { type: "manual" } } as FlowNode,
+        here: set,
+      },
+      edges: [
+        { from: "low", to: "here" },
+        { from: "any", to: "here" },
+      ],
+    };
+    expect(check("trigger.line", scopeAt(loose, "here", "values/y", context)).diagnostics).toEqual(
+      [],
+    );
+  });
+
+  test("a map is read against the object it must be: a missing required key is an error, an extra key a warning", () => {
+    const shape = schemaToScopeType({
+      type: "object",
+      properties: { sku: { type: "string" }, total: { type: "number" } },
+      required: ["sku", "total"],
+    });
+    const found = checkExpression("{'sku': 'a', 'extra': 1}", singleScope, { shape }).diagnostics;
+    expect(found.map((one) => [one.code, one.severity])).toEqual([
+      ["unknown_key", "warning"],
+      ["missing_key", "error"],
+    ]);
+    expect(checkExpression("{'sku': 'a', 'total': 1}", singleScope, { shape }).diagnostics).toEqual(
+      [],
+    );
+    expect(checkExpression("trigger", singleScope, { shape }).diagnostics).toEqual([]);
   });
 
   test("a guard does not leak out of its side", () => {

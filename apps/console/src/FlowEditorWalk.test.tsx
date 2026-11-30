@@ -54,7 +54,7 @@ const sendEmail = {
   label: "Send email",
   category: "Core",
   description: "Sends a message.",
-  takes: ["connection"],
+  takes: ["connection", "table", "event"],
   input: {
     properties: {
       connection: { type: "string", title: "Mail connection", "x-pick": "connection" },
@@ -263,8 +263,8 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
-    fireEvent.click(await screen.findByLabelText("Subject"));
-    fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
+    fireEvent.click(await screen.findByLabelText(/^subject/));
+    fireEvent.change(screen.getByLabelText(/^subject/), { target: { value: "'Hello'" } });
     const saved = await lastSaved();
     expect(saved.nodes.send).toMatchObject({ inputs: { subject: "'Hello'" }, with: grants });
   });
@@ -286,7 +286,7 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
-    fireEvent.focus(await screen.findByLabelText("Tables"));
+    fireEvent.focus(await screen.findByLabelText("Tables it may read"));
     expect(await screen.findByRole("option", { name: "orders" })).toBeTruthy();
     expect(screen.queryByRole("option", { name: "console-notes" })).toBeNull();
   });
@@ -307,7 +307,7 @@ describe("the flow editor, as a person uses it", () => {
       "send",
       "Sends a message.",
     );
-    fireEvent.focus(await screen.findByLabelText("Tables"));
+    fireEvent.focus(await screen.findByLabelText("Tables it may read"));
     expect(await screen.findByRole("option", { name: "console-notes" })).toBeTruthy();
   });
 
@@ -801,9 +801,9 @@ describe("the flow editor, as a person uses it", () => {
       "Lets a few through.",
     );
     // An expression in a yes/no field is shown as the expression it is, not as "Not set".
-    expect(screen.getByLabelText(/^Flag/).textContent).toContain("trigger · flag");
-    fireEvent.click(screen.getByLabelText(/^Level/));
-    fireEvent.change(screen.getByLabelText(/^Level/), { target: { value: "2" } });
+    expect(screen.getByLabelText(/^flag/).textContent).toContain("trigger · flag");
+    fireEvent.click(screen.getByLabelText(/^level/));
+    fireEvent.change(screen.getByLabelText(/^level/), { target: { value: "2" } });
     const saved = await lastSaved();
     expect((saved.nodes.pass as { inputs: Record<string, string> }).inputs.level).toBe("2");
   });

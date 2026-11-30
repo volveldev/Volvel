@@ -131,6 +131,139 @@ describe("checkFlowTypes", () => {
     expect(checkFlowTypes([optional, place("steps.quote.output.nope")])).toHaveLength(1);
   });
 
+  const takes = (input: unknown) => ({
+    kind: "script",
+    path: "inventory/place",
+    body: { input, output: { type: "object" } },
+  });
+  const placing = (inputs: Record<string, string>) =>
+    flow(
+      {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        quote: { type: "script", script: "inventory/quote", input: "trigger" },
+        place: { type: "script", script: "inventory/place", inputs },
+      },
+      [
+        { from: "start", to: "quote" },
+        { from: "quote", to: "place" },
+      ],
+    );
+  const taking = takes({
+    type: "object",
+    properties: { total: { type: "number" }, sku: { type: "string" } },
+    required: ["total", "sku"],
+  });
+
+  test("a script input whose type cannot fit is refused, and one that fits is not", () => {
+    const quoted = quote({ total: { type: "number" } });
+    const bad = checkFlowTypes([quoted, taking, placing({ total: "'abc'", sku: "'a'" })]);
+    expect(bad).toHaveLength(1);
+    expect(bad[0]?.path).toBe("/body/nodes/place/inputs/total");
+    expect(bad[0]?.message).toContain("must give a number");
+    expect(checkFlowTypes([quoted, taking, placing({ total: "quote.total", sku: "'a'" })])).toEqual(
+      [],
+    );
+    expect(checkFlowTypes([quoted, taking, placing({ total: "5", sku: "'a'" })])).toEqual([]);
+  });
+
+  test("an untyped or any input never refuses", () => {
+    const loose = takes({
+      type: "object",
+      properties: { total: {}, sku: { type: ["string", "null"] } },
+    });
+    expect(checkFlowTypes([quote({}), loose, placing({ total: "'abc'", sku: "5" })])).toEqual([]);
+    expect(checkFlowTypes([quote({}), takes({}), placing({ total: "'abc'" })])).toEqual([]);
+  });
+
+  test("a whole input written as a map: a required key missing is refused, an extra key is a warning", () => {
+    const whole = (input: string) =>
+      flow(
+        {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          place: { type: "script", script: "inventory/place", input },
+        },
+        [{ from: "start", to: "place" }],
+      );
+    const missing = checkFlowTypes([taking, whole("{'sku': 'a'}")]);
+    expect(missing).toHaveLength(1);
+    expect(missing[0]?.message).toContain('"total" is required');
+    expect(checkFlowTypes([taking, whole("{'sku': 'a', 'total': 1, 'other': 2}")])).toEqual([]);
+    expect(checkFlowTypes([taking, whole("trigger")])).toEqual([]);
+    const wrong = checkFlowTypes([taking, whole("{'sku': 'a', 'total': 'abc'}")]);
+    expect(wrong).toHaveLength(1);
+    expect(wrong[0]?.message).toContain('"total" must be a number');
+    expect(checkFlowTypes([taking, whole("{'sku': 'a', 'total': trigger.n}")])).toEqual([]);
+  });
+
+  test("a read of a field a typed start never sends is refused, naming the step and the starts", () => {
+    const byStart = flow(
+      {
+        low: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: { type: "object", properties: { line: { type: "string" } }, required: ["line"] },
+          },
+        },
+        by_hand: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: { type: "object", properties: { sku: { type: "string" } }, required: ["sku"] },
+          },
+        },
+        place: { type: "set", values: { l: "trigger.line" } },
+      },
+      [
+        { from: "low", to: "place" },
+        { from: "by_hand", to: "place" },
+      ],
+    );
+    const found = checkFlowTypes([byStart]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.path).toBe("/body/nodes/place/values/l");
+    expect(found[0]?.message).toContain('by_hand does not send "line": only low does');
+  });
+
+  test("a sub-flow's input map is read against the child's manual input, as a script's is", () => {
+    const child = flow(
+      {
+        start: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: {
+              type: "object",
+              properties: { sku: { type: "string" }, quantity: { type: "integer" } },
+              required: ["sku", "quantity"],
+            },
+          },
+        },
+      },
+      [],
+      "flows/child",
+    );
+    const parent = (kind: string, input: string) =>
+      flow(
+        {
+          start: { type: "trigger", trigger: { type: "manual" } },
+          call:
+            kind === "subflow"
+              ? { type: "subflow", flow: "flows/child", input }
+              : { type: "foreach", items: "[1]", flow: "flows/child", input },
+        },
+        [{ from: "start", to: "call" }],
+      );
+    for (const kind of ["subflow", "foreach"]) {
+      const bad = checkFlowTypes([child, parent(kind, "{'sku': 'a'}")]);
+      expect(bad).toHaveLength(1);
+      expect(bad[0]?.path).toBe("/body/nodes/call/input");
+      expect(bad[0]?.message).toContain('"quantity" is required');
+      expect(checkFlowTypes([child, parent(kind, "{'sku': 'a', 'quantity': 2}")])).toEqual([]);
+      expect(checkFlowTypes([child, parent(kind, "dyn({'sku': 'a'})")])).toEqual([]);
+    }
+  });
+
   test("only limits the flows checked", () => {
     const manifests = [
       quote({ amount: { type: "string" } }),

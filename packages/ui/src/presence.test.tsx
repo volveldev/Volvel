@@ -67,3 +67,52 @@ test("a panel drawn by hand starts and ends with the styles that move it", () =>
   act(() => void vi.advanceTimersByTime(300));
   expect(panel()).toBeNull();
 });
+
+test("a panel opened again while it closes stays, even when its closing timer fires late (#196)", () => {
+  // The browser may run a due timer after React has drawn the panel open again but before the
+  // effect that clears the timer has run. Here the timer is never cleared, and fired by hand.
+  const late: (() => void)[] = [];
+  const timer = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => {
+    if (ms === 280) {
+      late.push(callback);
+      return 0;
+    }
+    return timer(callback, ms, ...rest);
+  }) as typeof setTimeout);
+  const { rerender, container } = render(<Appear open>the banner</Appear>);
+  const panel = () => container.querySelector("[data-drawer]");
+  rerender(<Appear open={false}>the banner</Appear>);
+  rerender(<Appear open>the banner</Appear>);
+  expect(late).toHaveLength(1);
+  act(() => {
+    for (const callback of late) callback();
+  });
+  expect(panel()).not.toBeNull();
+  expect(panel()?.hasAttribute("data-ending-style")).toBe(false);
+  expect(panel()?.hasAttribute("inert")).toBe(false);
+});
+
+test("under reduced motion a panel is simply there and simply gone", () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  try {
+    const { rerender, container } = render(<Appear open>steps</Appear>);
+    const panel = () => container.querySelector("[data-drawer]");
+    expect(panel()?.hasAttribute("data-starting-style")).toBe(false);
+    rerender(<Appear open={false}>steps</Appear>);
+    expect(panel()).toBeNull();
+    rerender(<Appear open>steps</Appear>);
+    expect(panel()?.hasAttribute("data-starting-style")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -62,6 +62,7 @@ export function RunBanner({
   error,
   reconnecting = false,
   saving = false,
+  reading = false,
   changed = false,
   sample,
   mayRun = true,
@@ -77,6 +78,8 @@ export function RunBanner({
   reconnecting?: boolean;
   /** The draft is being saved before the test starts. */
   saving?: boolean;
+  /** The run is known and its first read has not come back yet. */
+  reading?: boolean;
   /** The graph was changed after this run started. */
   changed?: boolean;
   /** The name of the sample the run was started with, when it was one. */
@@ -98,12 +101,13 @@ export function RunBanner({
   }, [over]);
 
   if (!run) {
-    if (!saving && !error) return null;
+    if (!saving && !reading && !error) return null;
     return (
       <Banner label="Test run status" onClose={onClose} closeLabel="Close the test run">
         <p className="m-0 min-w-0 flex-1 text-body-sm" role="status">
           {saving ? "Saving the draft, then starting the test…" : null}
           {!saving && error ? `The test run could not be read. ${error}` : null}
+          {!saving && !error && reading ? "Reading the test run…" : null}
         </p>
       </Banner>
     );

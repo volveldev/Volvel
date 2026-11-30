@@ -48,6 +48,12 @@ export interface ScopeField {
   sample?: unknown;
   /** The starts that send it, when several start the flow (the matrix of "What each start sends"). */
   from?: string[];
+  /**
+   * The typed starts (a closed schema) that do not send it. Reading it unguarded fails on a run
+   * they start, so it is a definite error. Absent when every typed start sends it, and an untyped
+   * start never appears here: it may send anything.
+   */
+  without?: string[];
 }
 
 type ObjectType = Extract<ScopeType, { kind: "object" }>;
@@ -239,12 +245,16 @@ export function unionOfStarts(starts: readonly { name: string; type: ScopeType }
     const agree =
       senders.length === objects.length &&
       declared.every((one) => typesEqual(one.type, first.type));
+    const without = objects
+      .filter((one) => !(name in one.type.fields) && one.type.open === false)
+      .map((one) => one.name);
     fields[name] = {
       type: agree ? valuesOfAll(declared.map((one) => one.type)) : ANY,
       optional: !agree || declared.some((one) => one.optional),
       ...(first.description ? { description: first.description } : {}),
       ...(first.sample !== undefined ? { sample: first.sample } : {}),
       from: senders.map((one) => one.name),
+      ...(without.length > 0 ? { without } : {}),
     };
   }
   const allClosed = objects.every((one) => one.type.open === false);
@@ -573,5 +583,6 @@ export function contractsFromManifests(manifests: readonly ContractManifest[]): 
       return body && isObject(body.nodes) ? (body as unknown as FlowBody) : undefined;
     },
     eventPayload: (name) => schemaOf(events.get(name)?.payload),
+    scriptInput: (path) => schemaOf(scripts.get(path)?.input),
   };
 }

@@ -1,10 +1,10 @@
 import {
   checkExpression,
+  expectationOf,
   type FlowBody,
   flowExpressions,
   type JsonSchema,
   type SchemaContext,
-  type ScopeKind,
   type ScopeType,
   scopeAtPath,
 } from "@volvel/manifest";
@@ -28,15 +28,15 @@ export function contextFromContracts(contracts: FlowContracts | undefined): Sche
       return output ? ({ nodes: {}, edges: [], output } as FlowBody) : undefined;
     },
     eventPayload: (event) => events.get(event)?.payload as JsonSchema | undefined,
+    scriptInput: (script) => (scripts.get(script) ?? core.get(script))?.input as JsonSchema,
   };
 }
 
-/** The kind an expression field must give, by its place in the step (`flowExpressions`' own paths). */
-export function expectOf(field: string): ScopeKind | undefined {
-  if (field === "trigger/filter" || /^cases\/\d+\/when$/.test(field)) return "bool";
-  if (field === "items") return "list";
-  return undefined;
-}
+/**
+ * What an expression field must give, by its place in the step (`flowExpressions`' own paths):
+ * the manifest package's one function, the same the deploy check reads.
+ */
+export const expectOf = expectationOf;
 
 /** A problem of one expression field, in the editor's list. */
 export interface TypedProblem {
@@ -60,8 +60,11 @@ export function typedProblems(
     const scope = scopeAtPath(body as FlowBody, path, context);
     const [, node, field] = path.match(/^\/body\/nodes\/([^/]+)\/(.+)$/) ?? [];
     if (!scope || !node || !field) continue;
-    const expect = expectOf(field);
-    const { diagnostics } = checkExpression(expression, scope, expect ? { expect } : {});
+    const { diagnostics } = checkExpression(
+      expression,
+      scope,
+      expectOf((body as FlowBody).nodes[node], field, context),
+    );
     const first = diagnostics.find((one) => one.severity === "error");
     if (first)
       found.push({
