@@ -1,5 +1,5 @@
 import { Appear } from "@volvel/ui";
-import { Braces, Plus, Search, X } from "lucide-react";
+import { Braces, Plus, RotateCw, Search, X } from "lucide-react";
 import {
   type KeyboardEvent,
   type PointerEvent,
@@ -82,8 +82,30 @@ interface Option {
   primary?: boolean;
   /** Why it is offered but cannot be chosen. */
   unavailable?: string;
-  pick: () => PickedStep | "new";
+  /** A group's Try again, not a step: its name is its title and its hint. */
+  retry?: true;
+  /** "retry": a group that could not be listed asks for it again. */
+  pick: () => PickedStep | "new" | "retry";
 }
+
+/** What a group that could not be listed says. */
+const FAILED = {
+  scripts: "Your scripts could not be listed. The kinds of step are still here.",
+  builtIn: "The built-in steps could not be listed.",
+};
+
+/** A failed group's Try again: an option, so the arrows reach it from the search and Tab still closes the picker. */
+const retryOption = (group: Option["group"], what: string): Option => ({
+  key: `retry:${group}`,
+  group,
+  title: "Try again",
+  // Its name is what it shows, "Try again: List …", so a voice command of the words on it finds it.
+  hint: `List ${what}`,
+  retry: true,
+  Icon: RotateCw,
+  accent: "text-danger",
+  pick: () => "retry",
+});
 
 /** The picker is a menu, not the canvas: its icons are always in their kind's colour. Built-in steps are scripts. */
 const SCRIPT_ACCENT = KIND_INK.script;
@@ -174,6 +196,8 @@ export function StepPicker({
     const fits = (...texts: (string | undefined)[]) =>
       !words || texts.some((text) => (text ?? "").toLowerCase().includes(words));
     const found: Option[] = [];
+    // A group that could not be listed offers Try again first, whatever is typed.
+    if (scriptsState === "failed") found.push(retryOption("Your scripts", "your scripts"));
     for (const entry of scripts) {
       // Without a search the list is the first few: the kinds of step stay in reach, and the
       // search finds the rest.
@@ -202,6 +226,7 @@ export function StepPicker({
         pick: () => "new",
       });
     }
+    if (builtInState === "failed") found.push(retryOption("Built in", "the built-in steps"));
     // The built-in steps are few, and what a flow reaches for most: always listed in full.
     for (const entry of builtIn) {
       const hint = entry.description ?? "";
@@ -223,7 +248,19 @@ export function StepPicker({
       found.push(kindOption(kind, hasManualStart));
     }
     return found;
-  }, [query, scripts, builtIn, afterStep, mayWriteScripts, hasManualStart, stepName]);
+  }, [
+    query,
+    scripts,
+    scriptsState,
+    builtIn,
+    builtInState,
+    afterStep,
+    mayWriteScripts,
+    hasManualStart,
+    stepName,
+  ]);
+  /** How many options are steps: a Try again is not a match. */
+  const matches = options.filter((one) => !one.retry).length;
 
   // The active tile stays in range, and in view.
   useEffect(() => {
@@ -270,6 +307,13 @@ export function StepPicker({
   const choose = async (option: Option | undefined) => {
     if (!option || option.unavailable) return;
     const made = option.pick();
+    if (made === "retry") {
+      if (option.group === "Built in") onRetryBuiltIn();
+      else onRetry();
+      // It is asked for from the search, and the search keeps the focus, pressed or clicked.
+      field.current?.focus();
+      return;
+    }
     if (made === "new") {
       setMaking("");
       setProblem(undefined);
@@ -308,7 +352,7 @@ export function StepPicker({
   const pickUp = (event: PointerEvent<HTMLElement>, option: Option) => {
     if (event.button !== 0 || event.pointerType === "touch" || option.unavailable) return;
     const made = option.pick();
-    if (made === "new") return;
+    if (made === "new" || made === "retry") return;
     const from = { x: event.clientX, y: event.clientY };
     let moved = false;
     const follow = (move: globalThis.PointerEvent) => {
@@ -399,17 +443,15 @@ export function StepPicker({
             <p className="m-0 border-b border-line px-3 py-2 text-meta text-ink-muted">
               {placeLine(place)}
             </p>
-            {scriptsState === "failed" ? (
-              <p
-                role="alert"
-                className="m-0 flex flex-wrap items-center gap-x-3 border-b border-line bg-danger-soft px-3 py-2 text-body-sm text-danger"
-              >
-                Your scripts could not be listed. The kinds of step are still here.
-                <button type="button" className="font-medium underline" onClick={onRetry}>
-                  Try again
-                </button>
-              </p>
-            ) : null}
+            {/* A listbox holds options only: what failed is said here, and shown in its group. */}
+            <p role="alert" className="sr-only">
+              {[
+                scriptsState === "failed" ? FAILED.scripts : "",
+                builtInState === "failed" ? FAILED.builtIn : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
             <div
               id={`${id}-list`}
               ref={list}
@@ -418,11 +460,12 @@ export function StepPicker({
               aria-busy={scriptsState === "loading" || undefined}
               className="min-h-0 flex-1 overflow-y-auto p-2"
             >
-              {options.length === 0 ? (
+              {matches === 0 ? (
                 <p className="m-0 px-3 py-6 text-center text-ink-muted">
                   Nothing matches “{wording}”. Clear the search to see every step.
                 </p>
-              ) : (
+              ) : null}
+              {options.length === 0 ? null : (
                 <div className="grid grid-cols-1 gap-x-2 gap-y-3 sm:grid-cols-2">
                   {groups.map(({ group, members }) => (
                     // biome-ignore lint/a11y/useSemanticElements: a listbox groups its options with role="group"; a fieldset is for form controls
@@ -438,6 +481,11 @@ export function StepPicker({
                       >
                         {group}
                       </div>
+                      {group === "Your scripts" && scriptsState === "failed" ? (
+                        <p className="m-0 rounded-control bg-danger-soft px-2 py-1 text-meta text-danger">
+                          {FAILED.scripts}
+                        </p>
+                      ) : null}
                       {group === "Your scripts" && scriptsState === "loading" ? (
                         <p className="m-0 px-1 text-meta text-ink-muted">Loading your scripts…</p>
                       ) : null}
@@ -447,18 +495,8 @@ export function StepPicker({
                         </p>
                       ) : null}
                       {group === "Built in" && builtInState === "failed" ? (
-                        <p
-                          role="alert"
-                          className="m-0 flex flex-wrap items-center gap-x-3 rounded-control bg-danger-soft px-2 py-1 text-meta text-danger"
-                        >
-                          The built-in steps could not be listed.
-                          <button
-                            type="button"
-                            className="min-h-11 font-medium underline sm:min-h-0"
-                            onClick={onRetryBuiltIn}
-                          >
-                            Try again
-                          </button>
+                        <p className="m-0 rounded-control bg-danger-soft px-2 py-1 text-meta text-danger">
+                          {FAILED.builtIn}
                         </p>
                       ) : null}
                       {group === "Your scripts" &&
@@ -516,6 +554,8 @@ export function StepPicker({
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate text-body-sm font-medium text-ink">
                                 {option.title}
+                                {/* A Try again is named by what it shows: "Try again: List …". */}
+                                {option.retry ? <span className="sr-only">:</span> : null}
                               </span>
                               <span className="truncate text-meta text-ink-muted">
                                 {option.unavailable ?? option.hint}
