@@ -69,6 +69,45 @@ export const EDGE_NOT_TAKEN = {
   strokeWidth: 1.5,
   strokeDasharray: "5 4",
 } as const;
+/**
+ * The console's tokens for every color the canvas library paints with, so every canvas follows
+ * light and dark from the console's look, not the system's (which xyflow 13 would follow).
+ */
+export const CANVAS_COLORS = {
+  "--xy-background-color": "var(--vx-sunken)",
+  "--xy-background-pattern-color": "var(--vx-line)",
+  "--xy-edge-stroke": "var(--vx-ink-muted)",
+  "--xy-edge-stroke-selected": "var(--vx-action)",
+  "--xy-edge-label-color": "var(--vx-ink)",
+  "--xy-edge-label-background-color": "var(--vx-surface)",
+  "--xy-handle-background-color": "var(--vx-ink-muted)",
+  "--xy-handle-border-color": "var(--vx-surface)",
+  "--xy-minimap-background-color": "var(--vx-surface)",
+  "--xy-minimap-mask-background-color": "color-mix(in srgb, var(--vx-canvas) 70%, transparent)",
+  "--xy-minimap-node-background-color": "var(--vx-line)",
+  "--xy-controls-button-background-color": "var(--vx-surface)",
+  "--xy-controls-button-background-color-hover": "var(--vx-sunken)",
+  "--xy-controls-button-color": "var(--vx-ink)",
+  "--xy-controls-button-border-color": "var(--vx-line)",
+  "--xy-attribution-background-color": "transparent",
+  // Every other default of the library is a light-dark() pair that follows the system. These
+  // are all the console's, so the canvas is dark when the console is, whatever the system is.
+  "--xy-node-background-color": "var(--vx-raised)",
+  "--xy-node-color": "var(--vx-ink)",
+  "--xy-node-border": "1px solid var(--vx-line)",
+  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
+  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
+  "--xy-node-group-background-color": "transparent",
+  "--xy-selection-background-color": "color-mix(in srgb, var(--vx-action) 8%, transparent)",
+  "--xy-selection-border": "1px dotted var(--vx-action)",
+  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
+  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
+  "--xy-controls-button-color-hover": "var(--vx-ink)",
+  "--xy-minimap-mask-stroke-color": "var(--vx-line-strong)",
+  "--xy-minimap-node-stroke-color": "var(--vx-line-strong)",
+  "--xy-resize-background-color": "var(--vx-action)",
+} as React.CSSProperties;
+
 /** The steps a run did not reach, when a run is shown. */
 export const NodeUnreached = createContext<ReadonlySet<string>>(new Set());
 /** What is wrong with each step, in words, by node. */

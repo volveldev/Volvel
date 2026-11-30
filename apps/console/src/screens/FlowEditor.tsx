@@ -1,5 +1,4 @@
 import {
-  APPROVAL_OUTCOME_WORDS,
   checkFlow,
   FLOW_STEPS,
   FORM_RESERVED_NAMES,
@@ -91,11 +90,10 @@ import {
   MAX_TITLE,
 } from "./FlowApproval.tsx";
 import {
+  CANVAS_COLORS,
   CanvasDirection,
   type CanvasNode,
   cardName,
-  EDGE_NOT_TAKEN,
-  EDGE_TAKEN,
   EdgeActions,
   edgeTypes,
   NodeLooks,
@@ -144,6 +142,7 @@ import {
 import { WaitInput } from "./FlowStepWait.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
+import { drawnEdges, lookOf, toCanvasEdge, toFlowEdge } from "./flow/canvasEdges.ts";
 import { makeScriptDraft } from "./flow/newScript.ts";
 import { RunBanner } from "./flow/RunBanner.tsx";
 import { mergeProblems, refusalProblems } from "./flow/refusalProblems.ts";
@@ -250,71 +249,6 @@ function viewportOf(path: string | undefined): Viewport | undefined {
     return undefined;
   }
 }
-const CANVAS_COLORS = {
-  "--xy-background-color": "var(--vx-sunken)",
-  "--xy-background-pattern-color": "var(--vx-line)",
-  "--xy-edge-stroke": "var(--vx-ink-muted)",
-  "--xy-edge-stroke-selected": "var(--vx-action)",
-  "--xy-edge-label-color": "var(--vx-ink)",
-  "--xy-edge-label-background-color": "var(--vx-surface)",
-  "--xy-handle-background-color": "var(--vx-ink-muted)",
-  "--xy-handle-border-color": "var(--vx-surface)",
-  "--xy-minimap-background-color": "var(--vx-surface)",
-  "--xy-minimap-mask-background-color": "color-mix(in srgb, var(--vx-canvas) 70%, transparent)",
-  "--xy-minimap-node-background-color": "var(--vx-line)",
-  "--xy-controls-button-background-color": "var(--vx-surface)",
-  "--xy-controls-button-background-color-hover": "var(--vx-sunken)",
-  "--xy-controls-button-color": "var(--vx-ink)",
-  "--xy-controls-button-border-color": "var(--vx-line)",
-  "--xy-attribution-background-color": "transparent",
-  // Every other default of the library is a light-dark() pair that follows the system. These
-  // are all the console's, so the canvas is dark when the console is, whatever the system is.
-  "--xy-node-background-color": "var(--vx-raised)",
-  "--xy-node-color": "var(--vx-ink)",
-  "--xy-node-border": "1px solid var(--vx-line)",
-  "--xy-node-boxshadow-hover": "0 1px 4px 1px color-mix(in srgb, var(--vx-ink) 14%, transparent)",
-  "--xy-node-boxshadow-selected": "0 0 0 1px var(--vx-action)",
-  "--xy-node-group-background-color": "transparent",
-  "--xy-selection-background-color": "color-mix(in srgb, var(--vx-action) 8%, transparent)",
-  "--xy-selection-border": "1px dotted var(--vx-action)",
-  "--xy-connectionline-stroke": "var(--vx-ink-muted)",
-  "--xy-controls-box-shadow": "0 0 2px 1px color-mix(in srgb, var(--vx-ink) 18%, transparent)",
-  "--xy-controls-button-color-hover": "var(--vx-ink)",
-  "--xy-minimap-mask-stroke-color": "var(--vx-line-strong)",
-  "--xy-minimap-node-stroke-color": "var(--vx-line-strong)",
-  "--xy-resize-background-color": "var(--vx-action)",
-} as React.CSSProperties;
-
-/** An edge of the manifest as the canvas draws it, and back. */
-const toCanvasEdge = (
-  edge: GraphEdge,
-  index: number,
-  /** The kind of the step the edge leaves: an approval's outcomes are said in words, not keys. */
-  kindOf?: (id: string) => string | undefined,
-): Edge => ({
-  id: `e${index}-${edge.from}-${edge.to}-${edge.output ?? ""}-${edge.error ? "error" : ""}`,
-  source: edge.from,
-  target: edge.to,
-  sourceHandle: edge.error ? "error" : edge.output ? `case:${edge.output}` : "next",
-  ...(edge.error
-    ? { label: "on error", style: { strokeDasharray: "4 3" } }
-    : edge.output
-      ? {
-          label:
-            kindOf?.(edge.from) === "approval"
-              ? (APPROVAL_OUTCOME_WORDS[edge.output as keyof typeof APPROVAL_OUTCOME_WORDS] ??
-                edge.output)
-              : edge.output,
-        }
-      : {}),
-});
-const toFlowEdge = (edge: Edge): GraphEdge => ({
-  from: edge.source,
-  to: edge.target,
-  ...(edge.sourceHandle === "error" ? { error: true } : {}),
-  ...(edge.sourceHandle?.startsWith("case:") ? { output: edge.sourceHandle.slice(5) } : {}),
-});
-
 /** How far apart two steps one after the other are placed, and how near is too near, by direction. */
 const SPACING = {
   vertical: { along: 150, nearAlong: 100, nearAcross: 240, step: 272 },
@@ -1786,11 +1720,7 @@ export function FlowEditor({
       return addEdge(
         {
           ...connection,
-          ...(handle === "error"
-            ? { label: "on error", style: { strokeDasharray: "4 3" } }
-            : handle.startsWith("case:")
-              ? { label: handle.slice(5) }
-              : {}),
+          ...lookOf(handle, nodes.find((one) => one.id === connection.source)?.data.node.type),
         },
         kept,
       );
@@ -2064,33 +1994,8 @@ export function FlowEditor({
     [reading],
   );
   // The connections the test went down are drawn strong, the others it did not take dashed and
-  // muted (one style for every canvas). Only how they are drawn: never saved.
-  const drawnEdges = useMemo(
-    () =>
-      (reading
-        ? edges.map((edge) => {
-            const route = reading.routes.get(edge.id);
-            return route === "taken"
-              ? { ...edge, style: { ...edge.style, ...EDGE_TAKEN } }
-              : route === "dead"
-                ? { ...edge, style: { ...edge.style, ...EDGE_NOT_TAKEN } }
-                : edge;
-          })
-        : edges
-      ).map((edge) => ({
-        ...edge,
-        type: "flow",
-        // A connection is named for screen readers by where it goes, and why.
-        ariaLabel: `${edge.source} to ${edge.target}${edge.label ? `, ${String(edge.label)}` : ""}${
-          reading?.routes.get(edge.id) === "taken"
-            ? ", taken in this run"
-            : reading?.routes.get(edge.id) === "dead"
-              ? ", not taken"
-              : ""
-        }`,
-      })),
-    [edges, reading],
-  );
+  // muted: the one drawing every canvas uses. Only how they are drawn, never saved.
+  const drawn = useMemo(() => drawnEdges(edges, reading?.routes), [edges, reading]);
   // What is wrong with each step, for its card; the card and its accessible name say so.
   const problemsByNode = useMemo(() => {
     const byNode = new Map<string, string[]>();
@@ -2348,7 +2253,7 @@ export function FlowEditor({
                           <NodeUnreached.Provider value={reading?.notReached ?? NO_NODES}>
                             <ReactFlow
                               nodes={shownNodes}
-                              edges={drawnEdges}
+                              edges={drawn}
                               nodeTypes={nodeTypes}
                               edgeTypes={edgeTypes}
                               onNodesChange={(changeset) => {
