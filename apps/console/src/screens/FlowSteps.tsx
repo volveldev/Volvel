@@ -1,14 +1,16 @@
-import { FORM_RESERVED_NAMES } from "@volvel/manifest";
+import { FORM_RESERVED_NAMES, type ScopeKind } from "@volvel/manifest";
 import {
+  Button,
   CheckboxField,
   ComboboxField,
   NumberField,
   type Option,
+  SegmentedControl,
   SelectField,
   TextAreaField,
   TextField,
 } from "@volvel/ui";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { GraphNode } from "../flowCanvas.ts";
 import { CelField } from "./CelField.tsx";
 import {
@@ -39,7 +41,8 @@ const GRANT_FIELD: Record<Picked, "connections" | "tables" | "events"> = {
 };
 
 interface InputProperty {
-  type?: string;
+  type?: string | string[];
+  format?: string;
   title?: string;
   description?: string;
   enum?: unknown[];
@@ -139,17 +142,116 @@ export function missingInputs(spec: PickableNode, node: FlowNode): string[] {
     .map((name) => spec.input.properties?.[name]?.title ?? name);
 }
 
-/** A step's input, one field at a time, drawn from the script's own schema. */
-export function NodeInputs({
+/** The fields of a one-expression input that is only a literal map, as `wholeOf` writes it; nothing when it is more than that. */
+export function fieldsOfWhole(expression: string | undefined): Record<string, string> | undefined {
+  const text = (expression ?? "").trim();
+  if (!text.startsWith("{") || !text.endsWith("}")) return undefined;
+  const parts: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let from = 1;
+  for (let at = 1; at < text.length - 1; at++) {
+    const char = text[at] as string;
+    if (quote) {
+      if (char === "\\") at++;
+      else if (char === quote) quote = "";
+    } else if (char === "'" || char === '"') quote = char;
+    else if ("([{".includes(char)) depth++;
+    else if (")]}".includes(char)) {
+      if (--depth < 0) return undefined;
+    } else if (char === "," && depth === 0) {
+      parts.push(text.slice(from, at));
+      from = at + 1;
+    }
+  }
+  if (quote || depth !== 0) return undefined;
+  parts.push(text.slice(from, text.length - 1));
+  const fields: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.trim() === "") continue;
+    const entry = /^\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*:\s*([\s\S]*\S)\s*$/.exec(
+      part,
+    );
+    if (!entry) return undefined;
+    const name = (entry[1] ?? entry[2]) as string;
+    if (name in fields) return undefined;
+    fields[name] = entry[3] as string;
+  }
+  return fields;
+}
+
+const FORMAT_WORDS: Record<string, string> = {
+  "date-time": "date and time",
+  date: "date",
+  time: "time",
+  uuid: "uuid",
+  email: "email",
+  uri: "link",
+  url: "link",
+};
+
+/** The JSON type of an input, leaving out "null" from a type that may also be empty. */
+const typeOf = (property: InputProperty): string | undefined =>
+  Array.isArray(property.type) ? property.type.find((one) => one !== "null") : property.type;
+
+/** What an input is, in words a person reads: the JSON type, and its format when it has one. */
+export function typeWords(property: InputProperty): string {
+  if (property["x-pick"]) return property["x-pick"];
+  if (property.enum) return "choice";
+  const type = typeOf(property);
+  if (type === "string")
+    return property.format ? (FORMAT_WORDS[property.format] ?? property.format) : "text";
+  if (type === "number") return "number";
+  if (type === "integer") return "whole number";
+  if (type === "boolean") return "yes/no";
+  if (type === "array") return "list";
+  if (type === "object") return "object";
+  return "any";
+}
+
+const KINDS: Record<string, ScopeKind> = {
+  string: "string",
+  number: "double",
+  integer: "double",
+  boolean: "bool",
+  array: "list",
+  object: "object",
+};
+
+/** The kind of value an input takes, where the checker can be definite about it: nothing for a format, a choice or an untyped input. */
+export function kindOf(property: InputProperty): ScopeKind | undefined {
+  if (property.enum || property.format || property["x-pick"]) return undefined;
+  return KINDS[typeOf(property) ?? ""];
+}
+
+/** What an input is and whether it is needed, beside its name. */
+function RowMeta({ property, required }: { property: InputProperty; required: boolean }) {
+  return (
+    <>
+      <span className="rounded-inner border border-line px-1 font-mono text-meta text-ink-muted">
+        {typeWords(property)}
+      </span>
+      <span className={`text-meta ${required ? "text-ink" : "text-ink-subtle"}`}>
+        {required ? "required" : "optional"}
+      </span>
+    </>
+  );
+}
+
+/** A step's input as one box for each thing its script takes, drawn from the script's own schema. */
+export function ScriptInputs({
   node,
   spec,
   choices,
   onChange,
+  dropped,
 }: {
   node: FlowNode;
   spec: PickableNode;
   choices: Record<Picked, Option[]>;
   onChange: (change: Partial<FlowNode>) => void;
+  /** The inputs the last change of script left behind, as the panel says. */
+  dropped?: string[] | undefined;
 }) {
   const whole = node.input !== undefined;
   const inputs = (node.inputs as Record<string, string> | undefined) ?? {};
@@ -160,6 +262,9 @@ export function NodeInputs({
     onChange({ inputs: next, with: updateGrants(spec, node.with, inputs, next) });
   };
   const required = new Set(spec.input.required ?? []);
+  const properties = Object.entries(spec.input.properties ?? {});
+  // Going back to fields from an expression that is more than a list of them would lose it.
+  const [leaving, setLeaving] = useState(false);
   // A field that offers a list can be given by an expression instead: the switch holds
   // while the expression is still empty, and a value that is not on the list shows it on.
   const [asExpression, setAsExpression] = useState<ReadonlySet<string>>(new Set());
@@ -189,41 +294,81 @@ export function NodeInputs({
       }}
     />
   );
+  const toFields = (fields: Record<string, string>) => {
+    setLeaving(false);
+    onChange({
+      input: undefined,
+      inputs: fields,
+      with: updateGrants(spec, node.with, {}, fields),
+    });
+  };
   return (
     <>
-      {spec.description ? (
-        <p className="m-0 text-body-sm text-ink-muted">{spec.description}</p>
-      ) : null}
-      <SelectField
-        name="input-mode"
-        label="Its input"
+      <SegmentedControl
+        label="How the input is given"
         value={whole ? "whole" : "fields"}
         options={[
           { value: "fields", label: "Field by field" },
-          { value: "whole", label: "As one expression" },
+          { value: "whole", label: "One expression" },
         ]}
-        onChange={(mode) =>
-          onChange(
-            mode === "whole"
-              ? { input: wholeOf(inputs), inputs: undefined }
-              : { input: undefined, inputs: {} },
-          )
-        }
+        onChange={(mode) => {
+          if (mode === "whole") {
+            setLeaving(false);
+            onChange({ input: wholeOf(inputs), inputs: undefined });
+            return;
+          }
+          const fields = fieldsOfWhole(node.input as string | undefined);
+          if (fields) toFields(fields);
+          else setLeaving(true);
+        }}
       />
+      {whole && leaving ? (
+        <div
+          role="alert"
+          className="flex min-w-0 flex-col gap-2 rounded-control border border-attention/45 bg-attention-soft px-3 py-2 text-body-sm"
+        >
+          <p className="m-0 break-words">
+            This expression is more than a list of fields, so going field by field would drop it and
+            leave every box empty.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="small" variant="secondary" onClick={() => toFields({})}>
+              Drop it and go field by field
+            </Button>
+            <Button size="small" variant="quiet" onClick={() => setLeaving(false)}>
+              Keep the expression
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {dropped && dropped.length > 0 ? (
+        <p className="m-0 break-words text-meta text-ink-muted" role="status">
+          Dropped, because this script does not take them:{" "}
+          <span className="font-mono">{dropped.join(", ")}</span>.
+        </p>
+      ) : null}
+      {properties.length === 0 ? (
+        <p className="m-0 text-body-sm text-ink-muted">This script takes no input.</p>
+      ) : null}
       {whole ? (
         <CelField
           name="input"
           field="input"
           label="Input"
+          expect="object"
           value={(node.input as string | undefined) ?? ""}
-          hint="An expression that gives the whole input. What the step may reach stays as it was chosen field by field."
+          hint={
+            properties.length > 0
+              ? `Gives { ${properties.map(([name]) => `${name}${required.has(name) ? "" : "?"}`).join(", ")} }, the fields marked ? being optional. What the step may reach stays as it was chosen field by field.`
+              : undefined
+          }
           onChange={(input) => onChange({ input })}
         />
       ) : (
-        Object.entries(spec.input.properties ?? {}).map(([name, property]) => {
-          const label = `${property.title ?? name}${required.has(name) ? "" : " (optional)"}`;
+        properties.map(([name, property]) => {
           const kind = property["x-pick"];
           const listed = property.enum ?? (property.type === "boolean" ? [true, false] : undefined);
+          const empty = required.has(name) ? "Not set" : "Not sent";
           // An expression that is not one of the listed values is shown as the expression it is.
           const given = (inputs[name] ?? "").trim();
           const literal = kind
@@ -233,36 +378,62 @@ export function NodeInputs({
               : true;
           const byExpression =
             Boolean(kind || listed) && (asExpression.has(name) || (given !== "" && !literal));
+          const row = (children: ReactNode) => (
+            <div
+              key={name}
+              data-input={name}
+              className="flex min-w-0 flex-col gap-1.5 border-line border-b pb-3 last:border-b-0 last:pb-0"
+            >
+              {children}
+            </div>
+          );
+          // The name, what it is and whether it is needed, then what the script says it is for.
+          const labelled = (control: ReactNode) =>
+            row(
+              <>
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="min-w-0 break-words font-mono text-code font-medium text-ink">
+                    {name}
+                  </span>
+                  <RowMeta property={property} required={required.has(name)} />
+                </span>
+                {property.description ? (
+                  <p className="m-0 break-words text-meta text-ink-muted">{property.description}</p>
+                ) : null}
+                {control}
+              </>,
+            );
           if (kind && !byExpression) {
-            return (
-              <div key={name} className="flex flex-col gap-1.5">
+            return labelled(
+              <>
                 <ComboboxField
-                  label={label}
+                  label={name}
+                  labelHidden
                   options={choices[kind]}
                   value={unquoted(inputs[name])}
-                  hint={property.description}
+                  placeholder={empty}
                   empty={`This workspace has no ${kind} yet.`}
                   onChange={(value) => set(name, value === undefined ? undefined : quoted(value))}
                 />
                 {expressionSwitch(name, false, false)}
-              </div>
+              </>,
             );
           }
           if (listed && !byExpression) {
             const yesNo = property.enum === undefined;
-            return (
-              <div key={name} className="flex flex-col gap-1.5">
+            return labelled(
+              <>
                 <SelectField
-                  key={name}
                   name={`input-${name}`}
-                  label={label}
+                  label={name}
+                  labelHidden
                   value={listedBy(inputs[name], listed) ?? ""}
                   options={[
                     {
                       value: "",
                       label:
                         property.default === undefined
-                          ? "Not set"
+                          ? empty
                           : `Default: ${yesNo ? (property.default ? "Yes" : "No") : property.default}`,
                     },
                     ...listed.map((one) => ({
@@ -270,44 +441,43 @@ export function NodeInputs({
                       label: yesNo ? (one ? "Yes" : "No") : String(one),
                     })),
                   ]}
-                  {...(property.description ? { hint: property.description } : {})}
                   onChange={(value) => {
                     const one = listed.find((each) => String(each) === value);
                     set(name, one === undefined ? undefined : literalOf(one));
                   }}
                 />
                 {expressionSwitch(name, false, false)}
-              </div>
+              </>,
             );
           }
-          const text = property.type === "string";
-          const field = (
-            <CelField
-              key={name}
-              name={`input-${name}`}
-              field={`inputs/${name}`}
-              label={label}
-              value={inputs[name] ?? ""}
-              placeholder={text ? "'text', or trigger.field" : "An expression"}
-              hint={[
-                property.description,
-                text ? "An expression: put plain text in quotes." : "",
-                kind
-                  ? `An expression that gives the ${kind}'s path. What the script may reach is not handed over by an expression: add it under "What the script may reach".`
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-              onChange={(value) => set(name, value)}
-            />
-          );
-          return byExpression ? (
-            <div key={name} className="flex flex-col gap-1.5">
-              {field}
-              {expressionSwitch(name, true, given !== "" && !literal)}
-            </div>
-          ) : (
-            field
+          const hint = [
+            typeOf(property) === "string" && !property.format && !kind
+              ? "Put plain text in quotes."
+              : "",
+            kind
+              ? `An expression that gives the ${kind}'s path. What the script may reach is not handed over by an expression: choose it under Reaches.`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return row(
+            <>
+              <CelField
+                name={`input-${name}`}
+                field={`inputs/${name}`}
+                label={name}
+                mono
+                meta={<RowMeta property={property} required={required.has(name)} />}
+                expect={kindOf(property)}
+                prefer={name}
+                value={inputs[name] ?? ""}
+                placeholder={empty}
+                about={property.description}
+                hint={hint || undefined}
+                onChange={(value) => set(name, value)}
+              />
+              {byExpression ? expressionSwitch(name, true, given !== "" && !literal) : null}
+            </>,
           );
         })
       )}

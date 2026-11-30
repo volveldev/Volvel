@@ -43,6 +43,8 @@ export type DiagnosticCode =
   | "unknown_step"
   | "unknown_key"
   | "optional_field"
+  | "start_missing"
+  | "missing_key"
   | "maybe_step"
   | "step_error_path"
   | "no_field"
@@ -59,6 +61,12 @@ export type ScopeKind = ScopeType["kind"];
 export interface CheckOptions {
   /** The kind the expression must give (a branch's `when`, an event's `filter`: `bool`). */
   expect?: ScopeKind;
+  /**
+   * The object the expression gives, when it is written as a map (`{'a': 1}`): its keys are read
+   * against it. A key the object does not take is a warning; a required key that is not written is
+   * an error. An expression that is not a map literal is not read against it.
+   */
+  shape?: ScopeType;
 }
 
 export interface CheckResult {
@@ -530,7 +538,11 @@ class Walk {
       // An optional field of a union of starts is certain only when every start is typed: an
       // untyped start (the object is open) may send it.
       const unsure = found.from !== undefined && ty.open !== false;
-      if (found.optional && !chain && !guarded && !unsure) {
+      if (found.without && found.without.length > 0 && !chain && !guarded) {
+        // Some start that is typed does not send it: the runs it starts fail here, whatever the
+        // other starts do. Definite, so an error.
+        this.add(range, "error", "start_missing", this.missingMessage(field, found));
+      } else if (found.optional && !chain && !guarded && !unsure) {
         // An optional field is there on some runs, so reading it unguarded is a warning, not an
         // error. Only a key that is never there is an error.
         this.add(range, "warning", "optional_field", this.optionalMessage(target, field, found));
@@ -600,6 +612,13 @@ class Walk {
       `${what}${near ? `. Did you mean "${near}"?` : ""}`,
     );
     return ANY;
+  }
+
+  private missingMessage(field: string, found: ScopeField): string {
+    const without = found.without ?? [];
+    const only = found.from ?? [];
+    const sent = only.length > 0 ? `: only ${list(only)} ${only.length === 1 ? "does" : "do"}` : "";
+    return `${list(without)} ${without.length === 1 ? "does" : "do"} not send "${field}"${sent}. Write trigger.?${field}, or check has(trigger.${field}) first`;
   }
 
   private optionalMessage(target: unknown, field: string, found: ScopeField): string {
@@ -1201,7 +1220,65 @@ export function checkExpression(
       });
     }
   }
+  if (options.shape)
+    checkShape(parsed.ast, options.shape, walk.diagnostics, (value) =>
+      walk.infer(value, emptyEnv()),
+    );
   return { diagnostics: walk.diagnostics, type: toScopeType(ty) };
+}
+
+/** The keys of a map written out, against the object it must be. Anything else is left alone. */
+function checkShape(
+  ast: unknown,
+  shape: ScopeType,
+  into: Diagnostic[],
+  infer: (value: unknown) => Ty,
+): void {
+  if (shape.kind !== "object" || !isNode(ast) || ast.op !== "map") return;
+  const written = new Map<string, SourceRange>();
+  const values = new Map<string, unknown>();
+  for (const pair of ast.args as unknown[][]) {
+    const key = pair[0];
+    if (!isNode(key) || key.op !== "value" || typeof key.args !== "string") return;
+    written.set(key.args, key.range);
+    values.set(key.args, pair[1]);
+  }
+  // A value that is plainly the wrong kind for its field: text for a number, a number for text.
+  for (const [name, value] of values) {
+    const wanted = shape.fields[name]?.type.kind;
+    if (wanted !== "string" && wanted !== "double" && wanted !== "bool") continue;
+    const ty = infer(value);
+    const concrete = ["string", "double", "int", "bool", "timestamp"].includes(ty.kind);
+    if (!concrete || ty.kind === wanted || (wanted === "double" && ty.kind === "int")) continue;
+    into.push({
+      range: isNode(value) ? value.range : (written.get(name) as SourceRange),
+      severity: "error",
+      code: "wrong_result",
+      message: `"${name}" must be ${KIND_WORDS[wanted]}; this gives ${describe(ty)}`,
+    });
+  }
+  const names = Object.keys(shape.fields);
+  if (shape.open === false) {
+    for (const [name, range] of written) {
+      if (name in shape.fields) continue;
+      const near = nearest(name, names);
+      into.push({
+        range,
+        severity: "warning",
+        code: "unknown_key",
+        message: `"${name}" is not taken here; it takes ${list(names)}${near ? `. Did you mean "${near}"?` : ""}`,
+      });
+    }
+  }
+  const missing = names.filter((name) => !shape.fields[name]?.optional && !written.has(name));
+  if (missing.length > 0) {
+    into.push({
+      range: ast.range,
+      severity: "error",
+      code: "missing_key",
+      message: `${list(missing.map((name) => `"${name}"`))} ${missing.length === 1 ? "is" : "are"} required here and not given`,
+    });
+  }
 }
 
 // --- completion -------------------------------------------------------------------------------

@@ -214,10 +214,52 @@ describe("problems of a flow", () => {
     expect(typedProblems(body, contextFromContracts(undefined))).toEqual([]);
   });
   test("what a field must give", () => {
-    expect(expectOf("trigger/filter")).toBe("bool");
-    expect(expectOf("cases/2/when")).toBe("bool");
-    expect(expectOf("items")).toBe("list");
-    expect(expectOf("input")).toBeUndefined();
+    expect(expectOf(undefined, "trigger/filter").expect).toBe("bool");
+    expect(expectOf(undefined, "cases/2/when").expect).toBe("bool");
+    expect(expectOf(undefined, "items").expect).toBe("list");
+    expect(expectOf(undefined, "input")).toEqual({});
+  });
+  test("a script input is given the kind the script's schema declares, and an untyped one none", () => {
+    const takes = {
+      ...contracts,
+      scripts: [
+        {
+          ...contracts.scripts[0],
+          path: "inventory/place",
+          input: {
+            type: "object",
+            properties: { total: { type: "number" }, note: {}, sku: { type: "string" } },
+            required: ["total", "sku"],
+          },
+        },
+      ],
+    } as unknown as FlowContracts;
+    const context = contextFromContracts(takes);
+    const node = { type: "script", script: "inventory/place" } as FlowBody["nodes"][string];
+    expect(expectOf(node, "inputs/total", context).expect).toBe("double");
+    expect(expectOf(node, "inputs/sku", context).expect).toBe("string");
+    expect(expectOf(node, "inputs/note", context).expect).toBeUndefined();
+    expect(expectOf(node, "inputs/unknown", context).expect).toBeUndefined();
+    const flow = {
+      edges: [{ from: "start", to: "place" }],
+      nodes: {
+        start: { type: "trigger", trigger: { type: "manual" } },
+        place: {
+          type: "script",
+          script: "inventory/place",
+          inputs: { total: "'abc'", sku: "'a'" },
+        },
+      },
+    } as unknown as FlowBody;
+    expect(typedProblems(flow, context)).toContainEqual(
+      expect.objectContaining({ node: "place", field: "inputs/total" }),
+    );
+    flow.nodes.place = {
+      type: "script",
+      script: "inventory/place",
+      inputs: { total: "5", sku: "'a'" },
+    } as never;
+    expect(typedProblems(flow, context)).toEqual([]);
   });
 });
 
@@ -254,5 +296,12 @@ describe("chips", () => {
     expect(chipsOf("quote.amount > 100")).toEqual([{ kind: "code", source: "quote.amount > 100" }]);
     expect(chipsOf("quote.")).toEqual([{ kind: "code", source: "quote." }]);
     expect(chipsOf("   ")).toEqual([]);
+    // An object written out reads as each of its names with the chips of its value.
+    expect(chipsOf("{'line': trigger.line, 'note': 'hi'}")).toEqual([
+      { kind: "key", name: "line", source: "line:" },
+      { kind: "path", root: "trigger", parts: ["line"], source: "trigger.line" },
+      { kind: "key", name: "note", source: "note:" },
+      { kind: "text", text: "hi", source: "'hi'" },
+    ]);
   });
 });

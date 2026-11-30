@@ -14,7 +14,16 @@ import {
   Workflow,
   XCircle,
 } from "lucide-react";
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import type { CelSource } from "../editor/celCompletion.ts";
@@ -124,6 +133,10 @@ export function CelField({
   items,
   disabled,
   preview = true,
+  prefer,
+  about,
+  meta,
+  mono,
 }: {
   /** What `goToProblem` and the tests look the field up by. */
   name: string;
@@ -145,6 +158,14 @@ export function CelField({
   disabled?: boolean | undefined;
   /** What it gives is worked out against the test run. Off for a start's filter, which sees `event` and nothing a run holds. */
   preview?: boolean | undefined;
+  /** The name the field is for, when it is an input's: completion offers a field of that name first. */
+  prefer?: string | undefined;
+  /** What the field is for, under its label. */
+  about?: string | undefined;
+  /** Drawn after the label: what kind of value it is, and whether it is needed. */
+  meta?: ReactNode;
+  /** The label is a name in code. */
+  mono?: boolean | undefined;
 }) {
   const kind = expect ?? (condition ? "bool" : undefined);
   const { shared, scope } = useFlowScope(field);
@@ -160,8 +181,8 @@ export function CelField({
   const answer = useAnswer(preview ? value : "", items);
   const samples = useMemo(() => withItem(shared?.samples, items), [shared?.samples, items]);
   const source: CelSource = useMemo(
-    () => ({ scope: scope ?? scopeless(field), samples }),
-    [scope, samples, field],
+    () => ({ scope: scope ?? scopeless(field), samples, prefer, preferKind: kind }),
+    [scope, samples, field, prefer, kind],
   );
   // Types may still be coming: nothing is marked wrong from names the contracts have not given yet.
   const known = scope !== undefined && shared?.contracts === "ready";
@@ -170,6 +191,8 @@ export function CelField({
     [known, value, source.scope, kind],
   );
   const wrong = checked?.diagnostics.find((one) => one.severity === "error");
+  // What is only maybe wrong (an optional field, a start that does not send it) is said too, quieter, and never stops a deploy.
+  const warned = wrong ? undefined : checked?.diagnostics.find((one) => one.severity === "warning");
   const chips = useMemo(() => chipsOf(value), [value]);
   const stepKinds = useMemo(
     () => new Map((shared?.steps ?? []).map((one) => [one.id, one.kind])),
@@ -199,8 +222,16 @@ export function CelField({
   return (
     <div className="flex min-w-0 flex-col gap-1" data-field={field ?? name}>
       <div className="flex items-center justify-between gap-2">
-        <span id={labelId} className="text-body-sm font-medium text-ink">
-          {label}
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span
+            id={labelId}
+            className={
+              mono ? "break-all font-mono text-code text-ink" : "text-body-sm font-medium text-ink"
+            }
+          >
+            {label}
+          </span>
+          {meta}
         </span>
         <button
           type="button"
@@ -217,6 +248,7 @@ export function CelField({
           <Maximize2 size={14} aria-hidden />
         </button>
       </div>
+      {about ? <p className="m-0 break-words text-meta text-ink-muted">{about}</p> : null}
       {editing ? (
         <CelEditor
           value={value}
@@ -250,11 +282,13 @@ export function CelField({
           {chips.length === 0 ? (
             <span className="text-ink-subtle">{placeholder ?? "Write an expression"}</span>
           ) : (
-            chips.map((one) => (
+            chips.map((one, at) => (
               <ChipView
-                key={one.source}
+                // biome-ignore lint/suspicious/noArrayIndexKey: the same value can be written twice
+                key={`${at}:${one.source}`}
                 chip={one}
                 wrong={wrong !== undefined}
+                warned={warned !== undefined}
                 kind={stepKinds.get(one.kind === "path" ? one.root : "")}
               />
             ))
@@ -266,6 +300,9 @@ export function CelField({
           <p className="m-0 break-words text-meta text-danger" role="status">
             {wrong.message}
           </p>
+        ) : null}
+        {warned ? (
+          <p className="m-0 break-words text-meta text-attention">{warned.message}</p>
         ) : null}
         {hint ? <p className="m-0 break-words text-meta text-ink-muted">{hint}</p> : null}
         <Preview
@@ -298,22 +335,35 @@ export function CelField({
   );
 }
 
-function ChipView({ chip, wrong, kind }: { chip: Chip; wrong: boolean; kind: string | undefined }) {
+function ChipView({
+  chip,
+  wrong,
+  warned = false,
+  kind,
+}: {
+  chip: Chip;
+  wrong: boolean;
+  warned?: boolean;
+  kind: string | undefined;
+}) {
   if (chip.kind === "path") {
     const Icon = kind ? (KIND_ICONS[kind] ?? Braces) : chip.root === "trigger" ? Play : undefined;
     return (
       <span
-        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : ""}`}
+        className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-control bg-selected px-1.5 py-0.5 font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
       >
         {Icon ? <Icon size={14} aria-hidden className="shrink-0 text-ink-muted" /> : null}
         <span className="min-w-0 break-words">{[chip.root, ...chip.parts].join(" · ")}</span>
       </span>
     );
   }
+  if (chip.kind === "key") {
+    return <span className="font-mono text-ink-muted">{chip.name}</span>;
+  }
   if (chip.kind === "text") return <span className="break-words">{chip.text}</span>;
   return (
     <span
-      className={`min-w-0 break-words font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : ""}`}
+      className={`min-w-0 break-words font-mono ${wrong ? "underline decoration-danger decoration-wavy underline-offset-4" : warned ? "underline decoration-attention decoration-wavy underline-offset-4" : ""}`}
     >
       {chip.source}
     </span>

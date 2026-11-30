@@ -18,6 +18,8 @@ const api = `/api/v1${root}`;
 let puts: { body: { body: FlowBody } }[];
 let deployed: FlowBody;
 let asked: string[];
+let scripts: unknown[] = [];
+let contractScripts: unknown[] = [];
 
 interface FlowBody {
   nodes: Record<string, Record<string, unknown>>;
@@ -56,6 +58,8 @@ const gate = {
 beforeEach(() => {
   puts = [];
   asked = [];
+  scripts = [];
+  contractScripts = [];
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
@@ -72,7 +76,8 @@ beforeEach(() => {
     if (path === `${api}/resources/orders/sync`)
       return send(200, { ownership: "ui", body: deployed });
     if (path === api) return send(200, { timeZone: "UTC" });
-    if (path === `${api}/scripts`) return send(200, { items: [] });
+    if (path === `${api}/scripts`) return send(200, { items: scripts });
+    if (path === `${api}/flow-contracts`) return send(200, { scripts: contractScripts });
     if (path === "/api/v1/core-nodes") return send(200, { items: [sendEmail, gate] });
     if (path === "/api/v1/tenants/t1/groups")
       return send(200, {
@@ -468,7 +473,7 @@ describe("the inspector of a flow's steps", () => {
     const switches = screen.getAllByRole("checkbox", { name: "Use an expression" });
     expect(switches).toHaveLength(2);
     fireEvent.click(switches[0] as HTMLElement);
-    change("Level (optional)", "trigger.level");
+    change("level", "trigger.level");
     expect((await lastSaved()).nodes.gate).toMatchObject({ inputs: { level: "trigger.level" } });
     cleanup();
 
@@ -488,7 +493,7 @@ describe("the inspector of a flow's steps", () => {
       "Sends a message.",
     );
     // An expression that is not a chosen connection is shown as the expression it is.
-    expect(screen.getByLabelText("Mail connection").textContent).toContain("trigger · connection");
+    expect(screen.getByLabelText("connection").textContent).toContain("trigger · connection");
     expect(
       (screen.getByRole("checkbox", { name: "Use an expression" }) as HTMLInputElement).checked,
     ).toBe(true);
@@ -576,6 +581,81 @@ describe("the inspector of a flow's steps", () => {
     await waitFor(() => expect(named()).toBe("one"));
     fireEvent.click(count);
     await waitFor(() => expect(named()).toBe("two"));
+  });
+
+  test("a workspace script's step says what the script reaches, in one line, and what it takes in one box each (#152)", async () => {
+    const input = {
+      properties: {
+        line: { type: "string", description: "Stock line to reorder" },
+        quantity: { type: "integer", description: "How many to order" },
+      },
+      required: ["line"],
+    };
+    scripts = [
+      {
+        path: "inventory/place-order",
+        description: "Places an order with VetSupply.",
+        deployed: true,
+        inputSchema: input,
+        node: null,
+      },
+    ];
+    contractScripts = [
+      {
+        path: "inventory/place-order",
+        description: "Places an order with VetSupply.",
+        input,
+        output: {},
+        node: null,
+        draft: false,
+        deployed: true,
+        uses: {
+          connections: ["vetsupply/main"],
+          connectionGroups: [],
+          secrets: [],
+          variables: [],
+          events: [],
+          tables: ["stock_orders"],
+          sources: [],
+        },
+      },
+    ];
+    await openAt(
+      {
+        nodes: {
+          start: manual,
+          place: { type: "script", script: "inventory/place-order", inputs: {} },
+        },
+        edges: [{ from: "start", to: "place" }],
+      },
+      "place",
+      "Places an order with VetSupply.",
+    );
+    const reaches = await waitFor(() => {
+      const found = document.querySelector("[data-reaches]") as HTMLElement;
+      expect(found.textContent).toContain("vetsupply/main connection");
+      return found;
+    });
+    expect(reaches.textContent).toContain("stock_orders table");
+    expect(reaches.textContent).toContain("It reaches nothing else.");
+    // A script that takes no kind from the flow has no picker, only the line.
+    expect(within(reaches).queryByRole("combobox")).toBeNull();
+    expect(document.querySelectorAll("[data-input]")).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "What inventory/place-order takes" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open script" }).getAttribute("href")).toContain(
+      "/scripts/edit/inventory/place-order?back=orders%2Fsync&backStep=place",
+    );
+  });
+
+  test("a step whose script was removed says so", async () => {
+    await openAt(
+      {
+        nodes: { start: manual, gone: { type: "script", script: "old/removed", inputs: {} } },
+        edges: [{ from: "start", to: "gone" }],
+      },
+      "gone",
+      /is not a script of this workspace|This workspace has no scripts yet/,
+    );
   });
 
   test("changing script keeps what the new one has, takes back what the old one's picks handed over", () => {

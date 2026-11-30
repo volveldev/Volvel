@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import type { FlowBody } from "@volvel/manifest";
 import { afterEach, expect, test, vi } from "vitest";
 import { rowOfSchema, schemaRowOf } from "./screens/FieldBuilder.tsx";
+import { ThisFlow } from "./screens/FlowInspector.tsx";
 import { StartKinds, StartPreview, StartSends } from "./screens/FlowStart.tsx";
 import { fieldsOf, schemaOf } from "./screens/inputSchema.ts";
 import { startsTable } from "./screens/startSends.ts";
@@ -210,4 +211,27 @@ test("with one start the table is not drawn", () => {
     />,
   );
   expect(container.textContent).toBe("");
+});
+
+test("This flow draws what each start sends for two starts, and not for one", () => {
+  const drawn = (body: FlowBody) =>
+    render(
+      <ThisFlow
+        root="/t/x/workspaces/y"
+        link="/t/x/workspaces/y"
+        path={undefined}
+        description=""
+        maxDescription={500}
+        onDescription={() => undefined}
+        problems={[]}
+        onGoToProblem={() => undefined}
+        starts={{ body, context, onStep: () => undefined }}
+      />,
+    );
+  const two = drawn(fixture());
+  expect(screen.getByRole("region", { name: "What each start sends" })).toBeTruthy();
+  two.unmount();
+  const one = fixture();
+  drawn({ nodes: { low: one.nodes.low }, edges: [] } as unknown as FlowBody);
+  expect(screen.queryByRole("region", { name: "What each start sends" })).toBeNull();
 });

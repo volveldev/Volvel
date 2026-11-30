@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { CasesEditor, problemsOf, ValuesEditor } from "./screens/FlowEditor.tsx";
 import {
   FormDesigner,
   fieldName,
+  fieldsOfWhole,
   grantsFor,
-  NodeInputs,
+  kindOf,
   type PickableNode,
   quoted,
+  ScriptInputs,
+  typeWords,
   unquoted,
   updateGrants,
   WebhookSettings,
@@ -59,16 +62,26 @@ test("a node's input is filled in field by field, and choosing a connection hand
   const changes: Record<string, unknown>[] = [];
   const node = { type: "script", script: "core/send-email", inputs: {} };
   const { rerender } = render(
-    <NodeInputs node={node} spec={sendEmail} choices={choices} onChange={(c) => changes.push(c)} />,
+    <ScriptInputs
+      node={node}
+      spec={sendEmail}
+      choices={choices}
+      onChange={(c) => changes.push(c)}
+    />,
   );
-  expect(screen.getByText("Sends a message through an SMTP connection.")).toBeTruthy();
-  expect(screen.getByLabelText("Message (optional)")).toBeTruthy();
-  fireEvent.click(screen.getByLabelText("Subject"));
-  fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
+  // One row for each input: its name, its type, whether it is needed, and the box.
+  const row = (name: string) => document.querySelector(`[data-input="${name}"]`) as HTMLElement;
+  expect(within(row("subject")).getByText("text")).toBeTruthy();
+  expect(within(row("subject")).getByText("required")).toBeTruthy();
+  expect(within(row("text")).getByText("optional")).toBeTruthy();
+  expect(within(row("text")).getByText("Not sent")).toBeTruthy();
+  expect(within(row("subject")).getByText("Not set")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/^subject/));
+  fireEvent.change(screen.getByLabelText(/^subject/), { target: { value: "'Hello'" } });
   expect(changes.at(-1)).toEqual({ inputs: { subject: "'Hello'" }, with: undefined });
 
   rerender(
-    <NodeInputs
+    <ScriptInputs
       node={{ ...node, inputs: { connection: "'mail/outbox'", subject: "'Hello'" } }}
       spec={sendEmail}
       choices={choices}
@@ -76,17 +89,130 @@ test("a node's input is filled in field by field, and choosing a connection hand
     />,
   );
   // Emptying a field takes it out of the input, and what is handed over follows the fields.
-  fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText(/^subject/), { target: { value: "" } });
   expect(changes.at(-1)).toEqual({
     inputs: { connection: "'mail/outbox'" },
     with: { connections: ["mail/outbox"] },
   });
   // The whole input can be one expression instead.
-  fireEvent.change(screen.getByLabelText("Its input"), { target: { value: "whole" } });
+  fireEvent.click(screen.getByRole("radio", { name: "One expression" }));
   expect(changes.at(-1)).toEqual({
     input: "{'connection': 'mail/outbox', 'subject': 'Hello'}",
     inputs: undefined,
   });
+});
+
+test("going back from one expression keeps the mapping when it is a list of fields, and says what is lost when it is not", () => {
+  const changes: Record<string, unknown>[] = [];
+  const whole = {
+    type: "script",
+    script: "core/send-email",
+    input: "{'subject': 'Hi', 'to': trigger.to}",
+  };
+  render(
+    <ScriptInputs
+      node={whole}
+      spec={sendEmail}
+      choices={choices}
+      onChange={(c) => changes.push(c)}
+    />,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
+  expect(changes.at(-1)).toEqual({
+    input: undefined,
+    inputs: { subject: "'Hi'", to: "trigger.to" },
+    with: undefined,
+  });
+  cleanup();
+  // An expression that is more than a map of fields is not thrown away unasked.
+  render(
+    <ScriptInputs
+      node={{ ...whole, input: "trigger.payload" }}
+      spec={sendEmail}
+      choices={choices}
+      onChange={(c) => changes.push(c)}
+    />,
+  );
+  const before = changes.length;
+  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
+  expect(changes).toHaveLength(before);
+  expect(screen.getByRole("alert").textContent).toContain("more than a list of fields");
+  fireEvent.click(screen.getByRole("button", { name: "Keep the expression" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "Field by field" }));
+  fireEvent.click(screen.getByRole("button", { name: "Drop it and go field by field" }));
+  expect(changes.at(-1)).toMatchObject({ input: undefined, inputs: {} });
+});
+
+test("a literal map is read back into its fields, and anything else is not", () => {
+  expect(fieldsOfWhole("{}")).toEqual({});
+  expect(fieldsOfWhole(wholeOf({ a: "trigger.a", b: "f(1, 2) + 'x, y'" }))).toEqual({
+    a: "trigger.a",
+    b: "f(1, 2) + 'x, y'",
+  });
+  expect(fieldsOfWhole('{"a": {"k": 1}, "b": [1, 2]}')).toEqual({ a: '{"k": 1}', b: "[1, 2]" });
+  // A name without quotes is a value of the flow in CEL, not a field.
+  expect(fieldsOfWhole("{a: 1}")).toBeUndefined();
+  expect(fieldsOfWhole("trigger")).toBeUndefined();
+  expect(fieldsOfWhole("{'a': 1}.a")).toBeUndefined();
+  expect(fieldsOfWhole("{'a': 1} + {'b': 2}")).toBeUndefined();
+  expect(fieldsOfWhole("{'a': 1, 'a': 2}")).toBeUndefined();
+  expect(fieldsOfWhole("{'a'}")).toBeUndefined();
+});
+
+// What inventory/place-order takes in Fernhill: text, whole numbers, a total and a moment.
+const placeOrder: PickableNode = {
+  path: "inventory/place-order",
+  label: "Place order",
+  category: "Scripts",
+  description: "Places an order with VetSupply and records it.",
+  takes: [],
+  input: {
+    properties: {
+      line: { type: "string", description: "Stock line to reorder" },
+      quantity: { type: "integer", description: "How many to order" },
+      total: { type: "number", description: "Order total in dollars" },
+      note: { type: "string", format: "date-time", description: "When" },
+    },
+    required: ["line", "quantity", "total"],
+  },
+};
+
+test("a script step has one box for each input, with its type, whether it is needed and what it is for", () => {
+  render(
+    <ScriptInputs
+      node={{ type: "script", script: placeOrder.path, inputs: { line: "trigger.line" } }}
+      spec={placeOrder}
+      choices={choices}
+      onChange={() => {}}
+    />,
+  );
+  const row = (name: string) => document.querySelector(`[data-input="${name}"]`) as HTMLElement;
+  expect(document.querySelectorAll("[data-input]")).toHaveLength(4);
+  expect(within(row("line")).getByText("text")).toBeTruthy();
+  expect(within(row("quantity")).getByText("whole number")).toBeTruthy();
+  expect(within(row("total")).getByText("number")).toBeTruthy();
+  expect(within(row("note")).getByText("date and time")).toBeTruthy();
+  expect(within(row("note")).getByText("optional")).toBeTruthy();
+  expect(within(row("quantity")).getByText("How many to order")).toBeTruthy();
+  // The chips of what is mapped, and the others empty.
+  expect(row("line").textContent).toContain("trigger · line");
+  expect(within(row("total")).getByText("Not set")).toBeTruthy();
+});
+
+test("the kind of an input is what the checker may expect, and nothing where it cannot be definite", () => {
+  expect(kindOf({ type: "string" })).toBe("string");
+  expect(kindOf({ type: "integer" })).toBe("double");
+  expect(kindOf({ type: "number" })).toBe("double");
+  expect(kindOf({ type: "boolean" })).toBe("bool");
+  expect(kindOf({ type: "array" })).toBe("list");
+  expect(kindOf({ type: ["object", "null"] })).toBe("object");
+  expect(kindOf({ type: "string", format: "date-time" })).toBeUndefined();
+  expect(kindOf({ type: "string", enum: ["a"] })).toBeUndefined();
+  expect(kindOf({})).toBeUndefined();
+  expect(typeWords({ type: "string", format: "uuid" })).toBe("uuid");
+  expect(typeWords({ "x-pick": "table" })).toBe("table");
+  expect(typeWords({})).toBe("any");
 });
 
 test("the editor says what a node still needs, and what a waiting webhook lacks", () => {
@@ -194,10 +320,15 @@ test("editing one field keeps the grants written in code (FLW-05)", () => {
   const node = { type: "script", script: "core/send-email", inputs: {}, with: written };
   const changes: Record<string, unknown>[] = [];
   render(
-    <NodeInputs node={node} spec={sendEmail} choices={choices} onChange={(c) => changes.push(c)} />,
+    <ScriptInputs
+      node={node}
+      spec={sendEmail}
+      choices={choices}
+      onChange={(c) => changes.push(c)}
+    />,
   );
-  fireEvent.click(screen.getByLabelText("Subject"));
-  fireEvent.change(screen.getByLabelText("Subject"), { target: { value: "'Hello'" } });
+  fireEvent.click(screen.getByLabelText(/^subject/));
+  fireEvent.change(screen.getByLabelText(/^subject/), { target: { value: "'Hello'" } });
   expect(changes.at(-1)).toEqual({ inputs: { subject: "'Hello'" }, with: written });
 });
 
