@@ -1,4 +1,5 @@
 import {
+  beautifyExpression,
   type CheckOptions,
   checkExpression,
   type FlowScope,
@@ -37,6 +38,7 @@ import { failureText } from "../ask.tsx";
 import type { CelSource } from "../editor/celCompletion.ts";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { loadMonaco } from "../editor/useMonaco.ts";
+import { BeautifyButton, beautifyRefusal } from "../kit/Beautify.tsx";
 import { type Chip, chipsOf } from "../kit/celChips.ts";
 import { chipNote, kindWords, sortsByKind } from "../kit/celPick.ts";
 import { CelEditor, type CelEditorHandle } from "./CelEditor.tsx";
@@ -417,6 +419,13 @@ export function CelField({
           </button>
         )}
         <span className="flex shrink-0 items-center gap-0.5 p-0.5">
+          {/* While it is edited, Beautify is with the field's tools, as it is in the large view (#216). */}
+          {editing ? (
+            <BeautifyButton
+              refusal={beautifyRefusal(value, beautifyExpression(value), "expression")}
+              onBeautify={() => editor.current?.beautify()}
+            />
+          ) : null}
           <button
             ref={pickButton}
             type="button"
@@ -545,5 +554,7 @@ function ChipView({
     return <span className={`font-mono text-ink-muted ${mark}`}>{chip.name}</span>;
   }
   if (chip.kind === "text") return <span className={`break-words ${mark}`}>{chip.text}</span>;
+  // A map or list laid out over lines: its first entry, then how many more, quietly.
+  if (chip.kind === "more") return <span className="text-meta text-ink-subtle">{chip.source}</span>;
   return <span className={`min-w-0 break-words font-mono ${mark}`}>{chip.source}</span>;
 }
