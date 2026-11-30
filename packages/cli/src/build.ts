@@ -14,7 +14,9 @@ import {
   bundleExpressions,
   checkBundleAssets,
   checkBundleManifests,
+  checkFlowTypes,
   docsRoots,
+  flowTypeProblemText,
   formatFor,
   ignoredFolder,
   isResourceFile,
@@ -568,6 +570,13 @@ export function check(manifests: BundleManifest[]): string[] {
       const reason = ((error as Error).message.split("\n")[0] ?? "").trim();
       problems.push(`${where} is not a valid expression: ${reason}`);
     }
+  }
+  // Then the definite type errors, from the one function the control plane calls too. An
+  // expression that did not parse is already said above.
+  const said = new Set(problems.map((one) => one.split(" is not a valid expression")[0]));
+  for (const problem of checkFlowTypes(manifests)) {
+    if (!said.has(`${problem.flow} (flow): ${problem.path}`))
+      problems.push(flowTypeProblemText(problem));
   }
   return problems;
 }

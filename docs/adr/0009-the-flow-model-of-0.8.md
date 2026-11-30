@@ -24,7 +24,8 @@ In short:
 1. **Typed scope.**
    - What an expression can name at a node is computed from the flow, not guessed. A step's name is in scope only when that step **certainly ran before** the node: it dominates the node, on every path from every start.
    - A field of a start (`trigger.<field>`) is **certain** only when every start that can reach the node sends it. When only some do, it is **optional**, and reading it needs a guard.
-   - **Certain** means the value is there and has that type. **Optional** means it may be absent, and reading it unguarded is a definite error. **Unknown** means nothing is declared: the value is untyped.
+   - Only what is **never there** is an error: a name not in scope, a step not upstream, a key a closed schema does not have, a type mismatch the engine would throw on, a wrong result kind, syntax and limits, an unknown function. A field that is **optional** (not in `required`, or sent by only some starts), and a step that may not have run, are **warnings**: when it is there, the read works, and a path that reaches it may always have it, as in `has(steps.a) ? steps.a.output.x : steps.b.output.x`. Warnings never refuse a deploy, a test run or a build.
+   - **Certain** means the value is there and has that type. **Optional** means it may be absent, and reading it unguarded is a warning. **Unknown** means nothing is declared: the value is untyped.
    - **Only a definite type error is an error.** An untyped value (a script with no declared output, an `any` schema, an undeclared webhook body, a field of an unknown) is never one, however it is used.
    - The scope is computed in `packages/manifest`, one function shared by the console, the control plane and the CLI. The same function serves completion and checking, so what the editor offers is what the check accepts. The run-time scope is unchanged: `trigger`, `steps`, `now`, and `item` and `index` in a loop.
 2. **Every step has an output schema** (JSON Schema, in `packages/manifest`).
@@ -42,7 +43,7 @@ In short:
 4. **Definite type errors block.** A deploy, a test run and `volvel build` refuse a flow with one. The refusal names `{ path, message }` for each expression.
    - They share **one code path**: the checker in `packages/manifest`. The control plane calls it at deploy and at a test run, and the CLI calls it in `volvel build`.
    - Only what the scope proves is checked. Nothing untyped is ever refused (1).
-   - The release notes list what may now be refused: a name that is not in scope, a field a schema does not have, an optional read with no guard, and a type that cannot fit its use.
+   - The release notes list what may now be refused: a name that is not in scope, a field a schema does not have, a key that is never there, and a type that cannot fit its use.
 5. **Approval outcomes.**
    - An approval has three outcomes, `approved`, `refused` and `timed_out`, each an edge wired like a branch case (`output` carries the name). The error path is for real failures only.
    - The output gains `decided_by`, which the step row already stores (`engine.ts:1353`).

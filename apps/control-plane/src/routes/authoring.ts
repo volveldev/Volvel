@@ -1513,10 +1513,35 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 body.bundleId ?? activeId,
               )
             : undefined;
+        // A test run refuses the definite type errors of the flow run and of the drafts in the
+        // bundle, and of no other flow.
+        const enforced = new Set<string>([path]);
+        if (composed) {
+          for (const one of used ??
+            (
+              await db
+                .selectFrom("resource_draft")
+                .select("path")
+                .where("workspace_id", "=", workspace.id)
+                .where("deleted", "=", false)
+                .execute()
+            ).map((row) => row.path))
+            enforced.add(one);
+        }
         const result = await ctx.mutate(async (trx, audit) => {
           const bundleId = composed
-            ? (await storeBundle(kernel, trx, audit, workspace, ctx.principal, composed, "preview"))
-                .bundle.id
+            ? (
+                await storeBundle(
+                  kernel,
+                  trx,
+                  audit,
+                  workspace,
+                  ctx.principal,
+                  composed,
+                  "preview",
+                  enforced,
+                )
+              ).bundle.id
             : ((body.bundleId ?? activeId) as string);
           const detail = { draft: true, ...(composed ? {} : { local: true }) };
           const startedBy = { type: ctx.principal.type, id: ctx.principal.id };
