@@ -34,9 +34,10 @@ CI has two speeds, so that a small change is checked in minutes. One check, **CI
 |---|---|---|
 | **Nothing** | A pull request that changes only `docs/`, `.changeset/`, issue templates and Markdown at the root | The summary |
 | **Fast** | Any other pull request | Lint, types, the build, the checks above, the image, and the unit tests the change reaches (`vitest --changed`, which follows imports), on the newest Postgres. Browser tests only if `e2e/` changed |
-| **Full** | Every push to `main`, every night, the release pull request, a pull request that changes dependencies, migrations, `ci.yml` or the build settings, and any pull request labeled `full-ci` | Every unit test in four shards on the oldest supported Postgres and the newest, and every browser test |
+| **Release** | Each update of the release pull request (`changeset-release/main`), until it is labeled `full-ci` | Lint, types, the build and the checks above; `main`'s run has tested the same code in full |
+| **Full** | Every push to `main`, every night, a pull request that changes dependencies, migrations, `ci.yml` or the build settings, and any pull request labeled `full-ci`, the release pull request among them | Every unit test in four shards on the oldest supported Postgres and the newest, and every browser test |
 
-- **`main` may break; a release may not.** A bug that only an unrelated test catches is found on `main` after the merge. When `main` or the nightly run fails, CI opens an issue titled "main is failing" (or adds to it). The release pull request always runs the full suite, so nothing ships that has not passed it.
+- **`main` may break; a release may not.** A bug that only an unrelated test catches is found on `main` after the merge. When `main` or the nightly run fails, CI opens an issue titled "main is failing" (or adds to it). The release pull request is updated by every push to `main`, and `main`'s own run is the full suite of the same code, so each update runs only lint, types, the build and the checks. Before it is merged, it is labeled `full-ci` and its run is started again (`gh run rerun`), so nothing ships that has not passed the full suite.
 - **To run the full suite on a pull request**, add the `full-ci` label, then re-run the workflow (or push). Do it for a change whose reach imports do not show: configuration read at run time, SQL, a change to something many screens share.
 - **Locally**, `pnpm test` is the full unit suite. `pnpm exec vitest run --changed origin/main` is the fast lane's.
 
