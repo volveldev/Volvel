@@ -70,6 +70,16 @@ body,
   outline: 2px solid var(--vx-focus);
   outline-offset: 2px;
 }
+/* A canvas's zoom controls stand in from its edges by the focus ring's reach, so the ring of the
+ * control at the corner shows whole inside the canvas, which clips what overflows it. Outside a
+ * layer, because the preflight's margin reset outranks xyflow's own margin in the built page. */
+.react-flow__panel.react-flow__controls {
+  margin: calc(var(--vx-focus-width) + var(--vx-focus-offset));
+}
+/* The attribution link keeps its corner (the minimap ends there) and draws its ring inside itself. */
+.react-flow__attribution a:focus-visible {
+  outline-offset: calc(-1 * var(--vx-focus-width));
+}
 /* A canvas that cannot make connections still measures its handles, and draws none. */
 .vx-no-handles .react-flow__handle {
   opacity: 0;
