@@ -16,6 +16,7 @@
  * unknown type (`any`, an open object's key) is never wrong. It does not evaluate anything.
  */
 import { Environment } from "@marcbachmann/cel-js";
+import { plainParseError } from "./cel-errors.js";
 import type { FlowScope, ScopeField, ScopeType } from "./flow-scope.js";
 import { EXPRESSION_FUNCTIONS, EXPRESSION_NAMES } from "./flow-words.js";
 
@@ -1188,7 +1189,7 @@ function parseExpression(expression: string): Parsed {
         code: limit ? "too_complex" : "syntax",
         message: limit
           ? `${first}. Split it into shorter expressions`
-          : `this is not a complete expression: ${first}`,
+          : plainParseError(expression, error),
       },
     };
   }

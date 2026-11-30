@@ -339,7 +339,7 @@ describe("each message names the step, the field and what exists", () => {
         "nothing(1)",
         "there is no function called nothing. The functions are listed in the reference's page on expressions",
       ],
-      ["trigger.", "this is not a complete expression: Expected IDENTIFIER, got EOF"],
+      ["trigger.", '"trigger." needs a name after the dot'],
     ]);
   });
 

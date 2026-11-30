@@ -63,6 +63,7 @@ export {
   platformPayloadSchema,
   WIDGET_FRAME_FILE,
 } from "./bundle-check.js";
+export { INCOMPLETE, PARSE_SENTENCE, type ParserError, plainParseError } from "./cel-errors.js";
 export {
   columnValueSchema,
   columnValueType,

@@ -114,6 +114,11 @@ describe("a refusal counts each mistake once, by its kind", () => {
       checker("f", "total/values/sum", "this is not a complete expression: Unexpected token: EOF"),
     ]);
     expect(refusedCount(checked)).toBe("1 expression that does not parse");
+    // In plain words since #220.
+    const { flows: plain } = splitRefusal([
+      checker("f", "total/values/sum", '"+" needs a value after it'),
+    ]);
+    expect(refusedCount(plain)).toBe("1 expression that does not parse");
   });
 
   test("the same field named twice is one mistake, and kinds are counted apart", () => {

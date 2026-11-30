@@ -205,7 +205,7 @@ test("a warning shows at rest as an error does: a quieter colour, on the chip an
   // A key the object does not take is a warning, not an error.
   render(<InFlow start="{'sku': 'A', 'colour': 'red'}" scope={trigger(sku)} check={{ shape }} />);
   const box = document.querySelector("[data-cel-chips]");
-  expect(box?.className).toContain("border-attention");
+  expect(document.querySelector("[data-cel-box]")?.className).toContain("border-attention");
   expect(box?.getAttribute("aria-invalid")).toBeNull();
   expect(marked("attention")).toBeGreaterThan(0);
   expect(marked("danger")).toBe(0);
@@ -223,7 +223,7 @@ test("a script input's map shape and kind, given by its place in the step, mark 
   render(<InFlow start="{'other': 1}" scope={trigger(sku)} check={{ shape }} />);
   const box = document.querySelector("[data-cel-chips]");
   expect(box?.getAttribute("aria-invalid")).toBe("true");
-  expect(box?.className).toContain("border-danger");
+  expect(document.querySelector("[data-cel-box]")?.className).toContain("border-danger");
   expect(marked("danger")).toBeGreaterThan(0);
   cleanup();
   render(<InFlow start="'many'" scope={trigger(sku)} check={{ expect: "double" }} />);

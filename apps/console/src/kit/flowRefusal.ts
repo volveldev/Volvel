@@ -1,3 +1,4 @@
+import { PARSE_SENTENCE } from "@volvel/manifest";
 import { inWords } from "./refusalWords.ts";
 
 /** What a refusal names: a place and a sentence. */
@@ -40,9 +41,17 @@ export interface FlowRefusal {
 export type RefusalKind = "type" | "parse" | "expression" | "other";
 
 const OFFSET = /\s*\(at \d+-\d+\)$/;
-/** The checker's sentences for an expression it could not read, as `flow-check` words them. */
-const UNREAD =
-  /^(this is not a complete expression|an expression is at most)|Split it into shorter expressions/;
+/**
+ * The checker's sentences for an expression it could not read, as `flow-check` words them: the
+ * parser's mistakes in plain words (#220), and an older server's "this is not a complete expression".
+ */
+const UNREAD = {
+  test: (sentence: string) =>
+    PARSE_SENTENCE.test(sentence) ||
+    /^(this is not a complete expression|an expression is at most)|Split it into shorter expressions/.test(
+      sentence,
+    ),
+};
 /** The evaluator's sentence, after the field it is about. */
 const EVALUATOR = /^is not a valid expression\b/;
 
