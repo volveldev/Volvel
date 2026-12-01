@@ -9,7 +9,7 @@ A flow starts at a start step, and a flow may have several. A start's panel says
 | Start | Card | What `trigger` holds |
 | --- | --- | --- |
 | **By hand** | By hand | The input, typed by its fields. |
-| **On a schedule** | Schedule | An empty object. |
+| **On a schedule** | Schedule | `scheduled_for`, the time the run was due. |
 | **On an event** | Event | The event's payload, typed by the event. |
 | **On a webhook** | Webhook | The body, typed when its fields are declared, or the whole request. |
 | **On a form** | Form | One value for each question. |
@@ -31,6 +31,14 @@ A flow starts at a start step, and a flow may have several. A start's panel says
 | **Trigger source (optional)** | A trigger source of your own, listed when the workspace has one. A source that is only a draft is offered too. |
 
 **Fire now** is on the Triggers screen, and **Fire it now** in the command menu; both need `run:write`. Neither is offered while the schedule, its workspace or the instance is paused.
+
+**What it gives**: `trigger.scheduled_for`, the time the run was due, as text in ISO 8601 (`2026-11-30T09:00:00.000Z`). A schedule that missed its time while the instance was down or its triggers were paused fires once when they come back, and its run still gets the time it was due, not the time it started. Fired now, or run as a test, it gets the time it was asked for; a saved sample keeps the time it was saved with. `now` is the time each expression is worked out, so a report "for yesterday" reads the slot, not the clock:
+
+```
+timestamp(trigger.scheduled_for) - duration('24h')
+```
+
+A schedule with a trigger source gives each item the source finds instead.
 
 ## On an event
 

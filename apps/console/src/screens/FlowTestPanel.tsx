@@ -67,10 +67,13 @@ export function FlowTestPanel({
   onWithAll,
   onChoose,
   onClose,
+  note,
 }: {
   path: string;
   /** The chosen trigger's input, for a manual one. */
   schema: Record<string, unknown> | undefined;
+  /** One line over the input: what the chosen start fills in by itself. */
+  note?: string | undefined;
   /** The flow's triggers, by node, to test it from any of them. */
   triggers?: { node: string; label: string }[];
   trigger?: string | undefined;
@@ -146,6 +149,7 @@ export function FlowTestPanel({
                   hint="A sample is an input kept for this start. Choosing one fills the form."
                 />
               ) : null}
+              {note ? <p className="m-0 text-meta text-ink-muted">{note}</p> : null}
               <InputForm
                 key={`${trigger ?? ""}:${start.key}`}
                 schema={schema}

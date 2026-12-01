@@ -65,6 +65,24 @@ describe("checkFlowTypes", () => {
     ).toEqual([]);
   });
 
+  test("a schedule start gives scheduled_for, and a misspelt field of it is an error", () => {
+    const nightly = (value: string) =>
+      flow(
+        {
+          nightly: { type: "trigger", trigger: { type: "schedule", cron: "0 2 * * *" } },
+          report: { type: "set", values: { day: value } },
+        },
+        [{ from: "nightly", to: "report" }],
+      );
+    expect(checkFlowTypes([nightly("trigger.scheduled_for")])).toEqual([]);
+    expect(checkFlowTypes([nightly("timestamp(trigger.scheduled_for) - duration('24h')")])).toEqual(
+      [],
+    );
+    const typo = checkFlowTypes([nightly("trigger.scheduledfor")]);
+    expect(typo).toHaveLength(1);
+    expect(typo[0]?.message).toMatch(/scheduled_for/);
+  });
+
   test("an untyped script is never refused", () => {
     expect(checkFlowTypes([untyped, place("steps.quote.output.anything.deep")])).toEqual([]);
   });

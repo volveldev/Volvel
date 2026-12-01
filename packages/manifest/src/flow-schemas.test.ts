@@ -35,8 +35,8 @@ const STEPS: Record<
 > = {
   trigger: {
     node: { type: "trigger", trigger: { type: "schedule", cron: "* * * * *" } },
-    accepts: [{}],
-    rejects: [{ a: 1 }],
+    accepts: [{ scheduled_for: "2026-11-30T02:00:00Z" }],
+    rejects: [{ a: 1 }, {}],
   },
   script: { node: { type: "script", script: "a/b" }, untyped: true },
   set: {
@@ -245,10 +245,12 @@ describe("a start's schema", () => {
     expect(give({ type: "manual" })).toEqual({ type: "object" });
   });
 
-  test("a schedule gives an empty object", () => {
+  test("a schedule gives the time its run was due; one with a source, what the source finds", () => {
     const schema = give({ type: "schedule", cron: "* * * * *" }) as object;
-    expect(valid(schema, {})).toEqual([]);
-    expect(valid(schema, { a: 1 })).not.toEqual([]);
+    expect(valid(schema, { scheduled_for: "2026-11-30T02:00:00.000Z" })).toEqual([]);
+    expect(valid(schema, {})).not.toEqual([]);
+    expect(valid(schema, { scheduled_for: "2026-11-30T02:00:00Z", a: 1 })).not.toEqual([]);
+    expect(give({ type: "schedule", cron: "* * * * *", source: "a/poll" })).toBeUndefined();
   });
 
   test("a webhook gives its declared body, or nothing", () => {

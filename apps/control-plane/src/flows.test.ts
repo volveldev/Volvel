@@ -589,7 +589,11 @@ function bundle(
         hand_path: set({ via: "'hand'" }),
         hook_path: set({ via: "'hook'", name: "trigger.name" }),
         event_path: set({ via: "'event'", order: "trigger.id" }),
-        night_path: set({ via: "'schedule'" }),
+        night_path: set({
+          via: "'schedule'",
+          due: "trigger.scheduled_for",
+          day_before: "string(timestamp(trigger.scheduled_for) - duration('24h'))",
+        }),
       },
       [
         ["by_hand", "hand_path"],
@@ -2583,21 +2587,45 @@ describe("events and triggers", () => {
     });
     expect(fired.status, JSON.stringify(fired.body)).toBe(201);
     expect(fired.body.kind).toBe("flow");
-    expect(await finished(fired.body.id)).toMatchObject({
+    // Fired by hand, the run was due when it was asked for.
+    const asked = Date.now();
+    const firedRun = await finished(fired.body.id);
+    expect(firedRun).toMatchObject({
       triggerNode: "nightly",
       output: { night_path: { via: "schedule" } },
     });
+    expect(Math.abs(Date.parse(firedRun.output.night_path.due) - asked)).toBeLessThan(60_000);
 
+    // Paused past its time, the schedule fires once when resumed, and its run is given the time it
+    // was due, not the time it started.
     const night = new Date(detail.triggers.find((x: Any) => x.type === "schedule").nextFireAt);
     expect(night.getUTCHours()).toBe(2);
-    expect(await fireDueSchedules(t.kernel, new Date(night.getTime() + 1000))).toBe(1);
+    await t.kernel.db
+      .updateTable("workspace")
+      .set({ triggers_paused: true })
+      .where("id", "=", dev)
+      .execute();
+    expect(await fireDueSchedules(t.kernel, new Date(night.getTime() + 1000))).toBe(0);
+    await t.kernel.db
+      .updateTable("workspace")
+      .set({ triggers_paused: false })
+      .where("id", "=", dev)
+      .execute();
+    expect(await fireDueSchedules(t.kernel, new Date(night.getTime() + 3 * 3600_000))).toBe(1);
     const scheduled = await until(
       async () => (await alice.get(`${ws()}/flow-runs?flow=many-triggers`)).body.items,
-      (items) => items.some((r: Any) => r.triggerNode === "nightly"),
+      (items) => items.some((r: Any) => r.triggerNode === "nightly" && r.id !== fired.body.id),
     );
-    expect(
-      (await finished(scheduled.find((r: Any) => r.triggerNode === "nightly").id)).output,
-    ).toEqual({ night_path: { via: "schedule" } });
+    const late = await finished(
+      scheduled.find((r: Any) => r.triggerNode === "nightly" && r.id !== fired.body.id).id,
+    );
+    expect(late.output).toEqual({
+      night_path: {
+        via: "schedule",
+        due: night.toISOString(),
+        day_before: new Date(night.getTime() - 86_400_000).toISOString(),
+      },
+    });
   });
 
   test("publishing an event starts every subscriber once, and a filter decides who hears it", async () => {

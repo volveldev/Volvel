@@ -150,6 +150,18 @@ export async function checkFlowStart(
       throw badRequest(`The flow ${request.flow} refused its input. ${inputWords(issues)}`, issues);
     }
   }
+  // A schedule start gives the time its run was due. Started otherwise (a test, by hand, from the
+  // API), the run was due when it was asked for, unless what it was given says when.
+  if (entry?.type === "trigger" && entry.trigger.type === "schedule" && !entry.trigger.source) {
+    const given = request.input;
+    const input =
+      typeof given === "object" && given !== null && !Array.isArray(given)
+        ? (given as Record<string, unknown>)
+        : {};
+    if (typeof input.scheduled_for !== "string") {
+      request = { ...request, input: { ...input, scheduled_for: new Date().toISOString() } };
+    }
+  }
   return { request, workspace, bundle, manifest, body, alias, triggerNode };
 }
 

@@ -3206,6 +3206,11 @@ export function FlowEditor({
     <FlowTestPanel
       path={path}
       schema={chosenTrigger?.trigger?.type === "manual" ? chosenTrigger.trigger.input : undefined}
+      note={
+        chosenTrigger?.trigger?.type === "schedule"
+          ? "scheduled_for is the time the test is run, unless the input gives one."
+          : undefined
+      }
       triggers={triggerNodes.map((one) => ({
         node: one.id,
         label: `${one.id} (${(one.data.node as { trigger?: { type?: string } }).trigger?.type ?? "trigger"})`,

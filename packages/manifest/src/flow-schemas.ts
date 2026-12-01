@@ -275,6 +275,25 @@ function requestSchema(body: JsonSchema | undefined): JsonSchema {
 }
 
 /**
+ * What a schedule start gives: the time its run was due, which a run that started late (the
+ * instance was down, or its triggers paused) keeps. A test run, or one fired by hand, is given the
+ * time it was asked for.
+ */
+const SCHEDULE_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    scheduled_for: {
+      type: "string",
+      format: "date-time",
+      description: "The time this run was due, in ISO 8601, even when it started later.",
+      examples: ["2026-11-30T09:00:00Z"],
+    },
+  },
+  required: ["scheduled_for"],
+  additionalProperties: false,
+};
+
+/**
  * What `trigger` holds in a flow that starts this way, as a JSON Schema, or `undefined` where it
  * is not declared (a webhook with no `body`).
  */
@@ -286,7 +305,8 @@ export function startOutputSchema(
     case "manual":
       return trigger.input ?? OBJECT;
     case "schedule":
-      return { type: "object", additionalProperties: false };
+      // A schedule with a source starts a run for each item the source finds: the item is the input.
+      return trigger.source ? undefined : SCHEDULE_OUTPUT;
     case "webhook":
       return trigger.input === "request" ? requestSchema(trigger.body) : trigger.body;
     case "event":
