@@ -24,7 +24,7 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
  * `n` to part `n % PARTS + 1`, so that the parts run side by side, in shards or workers of
  * their own. Each part fills an instance of its own. Together they try every level.
  */
-export const PARTS = 4;
+export const PARTS = 6;
 const PASSWORD = "a-good-long-password";
 const NEWEST = readdirSync(
   fileURLToPath(new URL("../../../packages/db/migrations", import.meta.url)),

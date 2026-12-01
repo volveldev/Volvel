@@ -31,7 +31,7 @@ import { show } from "./testing.tsx";
 // `n` (counting from 0) to part `n % PARTS + 1`, so that the parts run side by side. Together they
 // render every family as every role.
 
-export const PARTS = 5;
+export const PARTS = 8;
 
 const base = "/tenants/t1";
 const root = "/tenants/t1/workspaces/w1";

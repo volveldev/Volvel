@@ -149,7 +149,7 @@ The control plane knows nothing about TypeScript. It depends on the manifest for
 - Anything a workspace can start by itself must respect `triggers_paused`. A clone and an imported tenant rely on it.
 - A tenant's custom tables and their catalog may be in another database. Reach them through `kernel.data`, never through `kernel.db`. Inside a write, use `kernel.data.within(trx, tenantId)`, so that the change commits with the rest.
 - The catalog exists in two places: the platform's migrations and the bootstrap in `packages/db/src/datastore.ts`. Change both. A test holds them to each other.
-- A migration must work on a database from any earlier release, with data in it. `upgrade.suite.ts` (run by `upgrade-1.test.ts` to `upgrade-4.test.ts`) tries every level. If a migration needs rows to look a certain way, it makes them so itself.
+- A migration must work on a database from any earlier release, with data in it. `upgrade.suite.ts` (run by `upgrade-1.test.ts` to `upgrade-6.test.ts`) tries every level. If a migration needs rows to look a certain way, it makes them so itself.
 - Raising `OLDEST_SUPPORTED_BUNDLE_CORE` strands tenants' deployed bundles. It is the owner's decision and needs a deprecation period.
 
 ## Interface
