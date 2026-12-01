@@ -152,6 +152,10 @@ export function ConditionEditor({
     input === "text" && ["eq", "ne", "contains", "in"].includes(operator?.test ?? "")
       ? suggest?.(column.id)
       : undefined;
+  // A column whose values are listed has its words in a select beside it, as a choice column
+  // does, whatever word is chosen: the list then has room for about eight values (#291).
+  const wordsBeside =
+    asChoice || (inputOf(column, undefined) === "text" && suggest?.(column.id) !== undefined);
 
   const chooseField = (field: string) => {
     const next = columns.find((one) => one.id === field);
@@ -200,7 +204,7 @@ export function ConditionEditor({
             ))}
           </select>
         </div>
-        {asChoice ? (
+        {wordsBeside ? (
           <div>
             <label htmlFor={`${id}-test`} className="sr-only">
               Test
@@ -248,31 +252,33 @@ export function ConditionEditor({
         </fieldset>
       ) : (
         <>
-          <fieldset className="m-0 flex min-w-0 flex-col gap-0.5 border-0 p-0">
-            <legend className="mb-1.5 text-body-sm text-ink-muted">
-              The words change with the column. {column.label} gets its own.
-            </legend>
-            {words.map((one) => {
-              const on = one.test === operator?.test;
-              return (
-                <label
-                  key={one.test}
-                  className={`flex h-8 cursor-pointer items-center rounded-inner px-3 text-body-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus ${
-                    on ? "bg-selected text-ink" : "text-ink-muted hover:bg-selected"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name={`${id}-test`}
-                    checked={on}
-                    onChange={() => chooseOperator(one.test)}
-                    className="sr-only"
-                  />
-                  {one.label}
-                </label>
-              );
-            })}
-          </fieldset>
+          {wordsBeside ? null : (
+            <fieldset className="m-0 flex min-w-0 flex-col gap-0.5 border-0 p-0">
+              <legend className="mb-1.5 text-body-sm text-ink-muted">
+                The words change with the column. {column.label} gets its own.
+              </legend>
+              {words.map((one) => {
+                const on = one.test === operator?.test;
+                return (
+                  <label
+                    key={one.test}
+                    className={`flex h-8 cursor-pointer items-center rounded-inner px-3 text-body-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-focus ${
+                      on ? "bg-selected text-ink" : "text-ink-muted hover:bg-selected"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name={`${id}-test`}
+                      checked={on}
+                      onChange={() => chooseOperator(one.test)}
+                      className="sr-only"
+                    />
+                    {one.label}
+                  </label>
+                );
+              })}
+            </fieldset>
+          )}
           <div ref={valueArea}>
             {input === "last" ? (
               <LastInput

@@ -36,7 +36,7 @@ const popup =
 const row =
   "flex cursor-default items-start gap-2 rounded-inner px-2 py-1.5 data-[highlighted]:bg-action-soft data-[disabled]:opacity-50";
 
-function Items({ empty }: { empty: string }) {
+function Items({ empty, status }: { empty: string; status?: string | undefined }) {
   return (
     <Base.Portal>
       <Base.Positioner sideOffset={4} className="layer-popover">
@@ -62,6 +62,11 @@ function Items({ empty }: { empty: string }) {
               </Base.Item>
             )}
           </Base.List>
+          {status ? (
+            <Base.Status className="block border-t border-line px-2 py-1.5 text-meta text-ink-muted">
+              {status}
+            </Base.Status>
+          ) : null}
         </Base.Popup>
       </Base.Positioner>
     </Base.Portal>
@@ -82,6 +87,11 @@ export interface ComboboxFieldProps extends Common {
    * then shown as given, without being narrowed here.
    */
   onSearch?: (typed: string) => void;
+  /**
+   * A line under the list, for a list the server reads: while it is read, or that it shows only
+   * the first of many ("Showing the first 50. Type to find others.").
+   */
+  status?: string | undefined;
 }
 
 /** One choice from a list that can be searched by typing. Use it when a list is too long for a select. */
@@ -93,6 +103,7 @@ export function ComboboxField({
   value,
   onChange,
   onSearch,
+  status,
   field,
   placeholder,
   disabled,
@@ -127,7 +138,7 @@ export function ComboboxField({
             <X aria-hidden="true" size={14} />
           </Base.Clear>
         </div>
-        <Items empty={empty} />
+        <Items empty={empty} status={status} />
       </Base.Root>
     </FieldFrame>
   );

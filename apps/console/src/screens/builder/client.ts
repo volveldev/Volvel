@@ -120,10 +120,11 @@ export function pageClient(
     },
     choices: async (widget, input, column, search) => {
       const params = page(new URLSearchParams({ widget, input, column, search }));
-      const found = await api.get<{ choices: { value: string; label: string }[] }>(
+      const found = await api.get<{ choices: { value: string; label: string }[]; more?: true }>(
         `${root}/widget-choices?${params}`,
       );
-      return found.choices;
+      // The first 50, and whether a search would find others.
+      return Object.assign(found.choices, { more: found.more === true });
     },
     behind: async (widget, input, group, filters) => {
       const params = page(new URLSearchParams({ widget, input, behind: JSON.stringify(group) }));

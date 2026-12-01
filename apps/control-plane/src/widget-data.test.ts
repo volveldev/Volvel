@@ -1423,9 +1423,13 @@ describe("what a field may be set to", () => {
       "INV-3",
     ]);
     expect(labels(await choices(alice, "invoice", "&search=zzz"))).toEqual([]);
-    // The paging test made 120 more.
-    expect((await choices(alice, "invoice")).body.choices).toHaveLength(50);
-    expect(labels(await choices(alice, "invoice", "&search=B-05"))).toHaveLength(10);
+    // The paging test made 120 more: the first 50 are given, and it says there are others (#291).
+    const first = await choices(alice, "invoice");
+    expect(first.body.choices).toHaveLength(50);
+    expect(first.body.more).toBe(true);
+    const narrowed = await choices(alice, "invoice", "&search=B-05");
+    expect(labels(narrowed)).toHaveLength(10);
+    expect(narrowed.body.more).toBeUndefined();
   });
 
   test("TAB2: a reference to rows named by a number is searched by that number, not refused", async () => {

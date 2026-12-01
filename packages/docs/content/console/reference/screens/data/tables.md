@@ -90,7 +90,7 @@ Everything that shapes the view is in the address: `sort`, `filter`, `page`, `ba
 ### The grid
 
 - **Sorting.** Press a heading to sort up, then down, then not at all. Shift with a press, or Shift with Enter, adds the column to the sort; a number beside each arrow shows the order. A **One of a list** column sorts by the spelling of its values, not by the order they are offered in. [Column types](../../column-types) says which types sort.
-- **Filtering.** Each column except **JSON** has a box under its heading. The forms are in [Filter syntax](../../filter-syntax).
+- **Filtering.** Each column except **JSON** has a box under its heading. The forms are in [Filter syntax](../../filter-syntax). The box of a **Text**, **One of a list** or **Row of another table** column lists the values the column holds when you press it, type in it or press :kbd[↓]: up to 50, the most common first, each with how many rows hold it. A row of another table is listed by its name. Typing narrows the list, and when there are more values than it shows it says so and asks the server for the ones that match. :kbd[↑] and :kbd[↓] move through the list, :kbd[Enter] takes a value, and :kbd[Escape] closes it. Anything else you type is kept as typed.
 - **Checking rows.** Each row has a checkbox, and the heading's box checks every row shown. A checked row belongs to the page, sort and filter it was checked on, so a delete cannot take rows that are not shown.
 - **Editing in place.** Double-click a cell, or press Enter or F2 on it. A choice cell is a select. A list, a row of another table, a date and a date and time open a small dialog with the same field the inspector has. A **Yes or no** cell toggles with Enter, F2 or a double-click; where it may be empty it goes yes, no, empty. Escape puts the cell back. `id`, `created_at`, `updated_at` and a **File** column are not edited in the grid.
 - **References.** A reference cell shows the row it points to by name, not by ID. The name is the column the table chooses under **What stands for a row**, or else a column called `name`, or `title`, or the first text column. Exports and the rows API's `expanded` use the same rule.
@@ -128,7 +128,6 @@ Two fields have more to them:
 | Empty | "This table has no rows yet." |
 | No match | "No rows match the filters." |
 | A filter box cannot be read | A red notice names the column and the reason, for example "size: Enter a number.". The box is marked invalid, nothing is asked of the server, no rows are shown and **CSV** is disabled. |
-| A reference filter that is not an ID | "A reference is found by its row's ID, or by empty. Open the row to copy its ID." |
 | A read took too long | The error state, and for a table managed in the console the line "An index on the columns you filter and sort by makes this faster." with the link **Add an index**, which opens the Indexes section of **Definition**. |
 | A linked row is gone | "That row is gone: it was deleted, or its ID is not one of this table's." with **Close**. |
 | Read only | A line says you can see the rows of the table, not change them, and that it needs `data:write`. **Add row** is disabled, and cells, checkboxes and **Delete row** are not offered. |

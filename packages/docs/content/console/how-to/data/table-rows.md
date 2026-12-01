@@ -44,7 +44,7 @@ A text column finds rows that contain what you type, ignoring capitals. Any othe
 | `empty` or `null` | Rows with no value. |
 | `!empty` or `not empty` | Rows with any value. |
 
-A row with no value in the column is not found by `!dog` or by a comparison; use `empty` for those. You cannot filter for the text "empty". JSON columns have no filter box. A box that cannot be read, such as `abc` in a number column, shows a red notice naming the column and the reason; no rows are asked for until it is fixed, and **CSV** is disabled. A column of rows of another table is found by the row's ID, or by `empty`: open the row to copy its ID.
+A row with no value in the column is not found by `!dog` or by a comparison; use `empty` for those. You cannot filter for the text "empty". JSON columns have no filter box. A box that cannot be read, such as `abc` in a number column, shows a red notice naming the column and the reason; no rows are asked for until it is fixed, and **CSV** is disabled. A column of rows of another table is found by the name or key of the row it points to: `river` finds every row pointing to Riverside. Press a box, or press :kbd[↓] in it, to see the values its column holds, the most common first.
 
 A date and time is shown, typed and filtered in your own time zone. Hover over one for the UTC time.
 

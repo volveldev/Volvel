@@ -27,7 +27,11 @@ import {
   findRows,
   getRow,
   groupValues,
+  namedReferences,
+  type PointedTable,
+  type PointedTables,
   type Row,
+  type RowTarget,
   scopeFor,
   withData,
 } from "../kernel/data/rows.js";
@@ -48,7 +52,10 @@ export function wildPath(params: { "*": string }): string {
 
 export const RowsQuery = Type.Object({
   filter: Type.Optional(
-    Type.String({ description: 'JSON, for example {"column":"total","op":"gt","value":100}.' }),
+    Type.String({
+      description:
+        'JSON, for example {"column":"total","op":"gt","value":100}. A reference column takes a row\'s ID, or its key or its display (in any case) with eq, ne and in, and contains and not_contains look in the display and key of the row it points to. Naming a row so needs data:read on that table, whose row policy applies.',
+    }),
   ),
   sort: Type.Optional(
     Type.String({
@@ -371,6 +378,37 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         through: { target, key, display },
         all: await ctx.allowed("data_all:read", at),
       };
+    }
+
+    /**
+     * For a filter that finds a reference by the row it points to (its name or key, not its ID):
+     * the tables those columns point to, read in the same statement. The caller needs `data:read`
+     * on each. Where they may pass over the first table's rules but not another's, both are read
+     * under the rules, as `column-values` does.
+     */
+    async function pointedFor(
+      ctx: RequestContext,
+      params: { t: string; w: string },
+      target: RowTarget,
+      filter: unknown,
+      scope: DataScope,
+    ): Promise<{ pointed: PointedTables; scope: DataScope }> {
+      const pointed: Record<string, PointedTable> = {};
+      let all = scope.all;
+      for (const name of namedReferences(target, filter)) {
+        const table = target.columns.find((one) => one.name === name)?.references;
+        const found = table ? await pointedTo(ctx, params, table) : undefined;
+        if (!found) continue;
+        const { through } = found;
+        pointed[name] = {
+          schema: through.target.schema,
+          table: through.target.table,
+          key: through.key.physicalName,
+          display: through.display.physicalName,
+        };
+        if (!found.all) all = false;
+      }
+      return { pointed, scope: all === scope.all ? scope : { ...scope, all } };
     }
 
     /**
@@ -734,8 +772,16 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         const entered = await enter(ctx, params, wildPath(params), "read");
-        const scope = await seenAs(params.t, entered.scope, query.as, query.asGroup);
-        const asked = parseRowsQuery(query);
+        const seen = await seenAs(params.t, entered.scope, query.as, query.asGroup);
+        const parsed = parseRowsQuery(query);
+        const { pointed, scope } = await pointedFor(
+          ctx,
+          params,
+          entered.target,
+          parsed.filter,
+          seen,
+        );
+        const asked = { ...parsed, pointed };
         const page = toRowsPage(
           await withData(kernel, params.t, scope, (data) => findRows(data, entered.target, asked)),
         );
@@ -944,8 +990,16 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         const entered = await enter(ctx, params, wildPath(params), "read");
-        const scope = await seenAs(params.t, entered.scope, query.as, query.asGroup);
-        const asked = parseAggregateQuery(query);
+        const seen = await seenAs(params.t, entered.scope, query.as, query.asGroup);
+        const parsed = parseAggregateQuery(query);
+        const { pointed, scope } = await pointedFor(
+          ctx,
+          params,
+          entered.target,
+          parsed.filter,
+          seen,
+        );
+        const asked = { ...parsed, pointed };
         return withData(kernel, params.t, scope, (data) =>
           aggregateRows(data, entered.target, asked),
         );
@@ -1102,8 +1156,17 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }, reply) => {
-        const { target, scope } = await enter(ctx, params, wildPath(params), "read");
-        const asked = parseRowsQuery(query);
+        const entered = await enter(ctx, params, wildPath(params), "read");
+        const { target } = entered;
+        const parsed = parseRowsQuery(query);
+        const { pointed, scope } = await pointedFor(
+          ctx,
+          params,
+          target,
+          parsed.filter,
+          entered.scope,
+        );
+        const asked = { ...parsed, pointed };
         const names = target.columns.map((column) => column.name);
         const pageOf = (after: unknown[] | undefined, offset: number, sent: number) =>
           withData(kernel, params.t, scope, (data) =>

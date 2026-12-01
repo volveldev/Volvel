@@ -134,10 +134,11 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
       query.set("input", input);
       query.set("column", column);
       query.set("search", search);
-      const found = await api.get<{ choices: { value: string; label: string }[] }>(
+      const found = await api.get<{ choices: { value: string; label: string }[]; more?: true }>(
         `${workspaceApi()}/widget-choices?${query}`,
       );
-      return found.choices;
+      // The first 50, and whether a search would find others.
+      return Object.assign(found.choices, { more: found.more === true });
     },
     async behind(widget, input, group, filters) {
       const query = where(widget);

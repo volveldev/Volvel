@@ -537,3 +537,91 @@ describe("a summary broken down by a reference", () => {
     expect(Object.values(read.keys.clinic)).toEqual(["southside"]);
   });
 });
+
+describe("the rows API's filter on a reference (the data grid's filter box, #291)", () => {
+  const found = (who: Who, filter: object, path = "rows") =>
+    who.get(
+      `${prefixOf(who)}${ws()}/${path}/visits?filter=${encodeURIComponent(JSON.stringify(filter))}${
+        path === "rows" ? "&limit=50&sort=number" : ""
+      }`,
+    );
+  const numbersOf = async (who: Who, filter: object) => {
+    const read = await found(who, filter);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    return read.body.items.map((row: Any) => row.number);
+  };
+
+  test("finds a row by text its display or key contains, in any case", async () => {
+    expect(await numbersOf(alice, { column: "clinic", op: "contains", value: "NORTH" })).toEqual([
+      "V-1",
+      "V-2",
+    ]);
+    expect(await numbersOf(alice, { column: "clinic", op: "contains", value: "hill" })).toEqual([
+      "V-4",
+    ]);
+    // A row that points nowhere does not contain it, so it is among those that do not.
+    expect(await numbersOf(alice, { column: "clinic", op: "not_contains", value: "side" })).toEqual(
+      ["V-4", "V-5"],
+    );
+    // `%` is looked for as it is.
+    expect(await numbersOf(alice, { column: "clinic", op: "contains", value: "%" })).toEqual([]);
+  });
+
+  test("finds a row by its key, by its display in any case, and by its ID, together", async () => {
+    expect(await numbersOf(alice, { column: "clinic", op: "eq", value: "hilltop" })).toEqual([
+      "V-4",
+    ]);
+    expect(await numbersOf(alice, { column: "clinic", op: "eq", value: "SOUTHSIDE" })).toEqual([
+      "V-3",
+    ]);
+    expect(
+      await numbersOf(alice, {
+        column: "clinic",
+        op: "in",
+        value: ["southside", clinicIds.hilltop],
+      }),
+    ).toEqual(["V-3", "V-4"]);
+    // Not exactly: a row that points nowhere is not among them, as with an ID.
+    expect(await numbersOf(alice, { column: "clinic", op: "ne", value: "northside" })).toEqual([
+      "V-3",
+      "V-4",
+    ]);
+    // A table with no unique column is named by its display.
+    expect(await numbersOf(alice, { column: "room", op: "eq", value: "exam 1" })).toEqual([
+      "V-1",
+      "V-3",
+    ]);
+    // An ID alone is compared as before.
+    expect(
+      await numbersOf(alice, { column: "clinic", op: "eq", value: clinicIds.southside }),
+    ).toEqual(["V-3"]);
+  });
+
+  test("matches no row through one the person's rules on the other table hide", async () => {
+    expect(await numbersOf(jon, { column: "clinic", op: "contains", value: "north" })).toEqual([]);
+    expect(await numbersOf(jon, { column: "clinic", op: "eq", value: "northside" })).toEqual([]);
+    expect(await numbersOf(jon, { column: "clinic", op: "contains", value: "south" })).toEqual([
+      "V-3",
+    ]);
+  });
+
+  test("works the same in totals and in a CSV export", async () => {
+    const totals = await alice.get(
+      `${ws()}/aggregate/visits?filter=${encodeURIComponent(
+        JSON.stringify({ column: "clinic", op: "contains", value: "north" }),
+      )}`,
+    );
+    expect(totals.status, JSON.stringify(totals.body)).toBe(200);
+    expect(totals.body.items[0].values.count).toBe(2);
+    const csv = await found(alice, { column: "clinic", op: "eq", value: "hilltop" }, "rows-export");
+    expect(csv.status).toBe(200);
+    expect(String(csv.body)).toContain("V-4");
+    expect(String(csv.body)).not.toContain("V-1");
+  });
+
+  test("refuses a search for what is not text", async () => {
+    const read = await found(alice, { column: "clinic", op: "contains", value: 5 });
+    expect(read.status).toBe(400);
+    expect(JSON.stringify(read.body)).toContain("needs text to look for");
+  });
+});

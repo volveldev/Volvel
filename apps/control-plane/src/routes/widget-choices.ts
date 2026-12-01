@@ -11,6 +11,8 @@ import { Id } from "./shared.js";
 
 /** The most choices one answer holds. */
 const MAX_CHOICES = 50;
+/** How many rows are looked through for a name that is not text (a number, a date), searched here. */
+const SEARCHED_ROWS = 1000;
 
 /**
  * What a field of a form may be set to (S9, Forms): for a reference column, the rows it may
@@ -52,6 +54,11 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: {
             200: Type.Object({
               choices: Type.Array(Type.Object({ value: Type.String(), label: Type.String() })),
+              more: Type.Optional(
+                Type.Literal(true, {
+                  description: "There are more than 50: a search finds the others.",
+                }),
+              ),
             }),
           },
         },
@@ -107,7 +114,10 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 one.label.toLowerCase().includes(search.toLowerCase()) ||
                 one.value.toLowerCase().includes(search.toLowerCase()),
             );
-          return { choices: found.slice(0, MAX_CHOICES) };
+          return {
+            choices: found.slice(0, MAX_CHOICES),
+            ...(found.length > MAX_CHOICES ? { more: true as const } : {}),
+          };
         }
 
         // A reference: the rows of the table it points to, as the caller reads that table.
@@ -134,23 +144,27 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // Text is searched by the database. Any other kind of name (a number, a date) is not
         // text, so it is searched as it is written, over the first rows in its order.
         const text = described.columns.find((one) => one.name === display)?.type === "text";
+        // A name that is not text is searched here, over the first rows in its order.
+        const scanned = search !== "" && !text;
         const read = await withData(kernel, at.tenantId, scope, (data) =>
           findRows(data, described, {
             ...(search !== "" && text
               ? { filter: { column: display, op: "contains", value: search } }
               : {}),
             sort: [display],
-            limit: search !== "" && !text ? 1000 : MAX_CHOICES,
+            // One more than is given, to know there are others.
+            limit: scanned ? SEARCHED_ROWS : MAX_CHOICES + 1,
           }),
         );
         const wanted = search.toLowerCase();
-        return {
-          choices: read.items
-            .filter((row) => row[display] !== null && row[display] !== undefined)
-            .map((row) => ({ value: String(row.id), label: String(row[display]) }))
-            .filter((one) => text || one.label.toLowerCase().includes(wanted))
-            .slice(0, MAX_CHOICES),
-        };
+        const found = read.items
+          .filter((row) => row[display] !== null && row[display] !== undefined)
+          .map((row) => ({ value: String(row.id), label: String(row[display]) }))
+          .filter((one) => text || one.label.toLowerCase().includes(wanted));
+        const more =
+          found.length > MAX_CHOICES ||
+          (scanned ? read.items.length === SEARCHED_ROWS : read.items.length > MAX_CHOICES);
+        return { choices: found.slice(0, MAX_CHOICES), ...(more ? { more: true as const } : {}) };
       },
     );
   };

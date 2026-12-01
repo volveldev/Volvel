@@ -4,6 +4,7 @@ import { parseValue } from "@volvel/ui";
 export type Condition = { op: string; value: unknown } | { and: Condition[] } | { or: Condition[] };
 
 const RANGED = new Set(["integer", "number", "date", "timestamp"]);
+const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** One value an enum column offers: what a row holds, and what people read. */
 export interface Choice {
@@ -33,10 +34,15 @@ function single(type: string, trimmed: string, choices?: readonly Choice[]): Con
   // `!~x`, or `not containing x`: text that does not hold x anywhere.
   const without = /^(?:!~|not\s+containing\s+)\s*(.+)$/i.exec(trimmed);
   if (without) {
-    if (type !== "text") throw new Error("Only text can be searched with !~.");
+    if (type !== "text" && type !== "reference")
+      throw new Error("Only text, or a row of another table, can be searched with !~.");
     return { op: "not_contains", value: (without[1] as string).trim() };
   }
   const negated = /^(?:!=|!|not\s+)\s*(.+)$/i.exec(trimmed);
+  // A row of another table is named by its key, its name or its ID: the server finds which.
+  if (negated && type === "reference") return { op: "ne", value: (negated[1] as string).trim() };
+  if (type === "reference")
+    return ROW_ID.test(trimmed) ? { op: "eq", value: trimmed } : { op: "contains", value: trimmed };
   if (negated) {
     if (type === "enum_list")
       throw new Error("A list cannot be searched with not. Search for a value it has.");

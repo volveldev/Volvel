@@ -1,0 +1,11 @@
+---
+"@volvel/sdk": patch
+---
+
+### For tenant developers
+
+- **A table's filter boxes list the values their column holds.** In a table's **Rows** view, the box under a text column, a choice column or a **Row of another table** lists the column's values when you press it, type in it or press Down. It shows up to 50, the most common first, each with how many rows hold it, and says when there are more. Typing narrows the list, and the server finds the values past the first 50. Up and Down move through it, and Enter takes a value. A value taken goes after a `!` or the last `|` already typed. Anything else you type is kept as typed.
+- **A filter box finds a row of another table by its name.** Typing `river` in a **Row of another table** column's box finds the rows that point to Riverside. Before, the box took only the row's ID and refused a name. `!riverside` leaves that row out, by its key or its name, and `!~side` leaves out the rows whose name contains "side". An ID and `empty` still work. Only the rows of the other table that you may read can be matched.
+- **The rows API finds a reference by its row's key or name.** On a reference column, the `filter` of `rows`, `rows-export` and `aggregate` now takes the key or the display of the row it points to with `eq`, `ne` and `in`, beside its ID. `contains` and `not_contains` look in that row's display and key. Naming a row this way needs `data:read` on the other table, whose row policy applies.
+- **The builder's value list has room.** In "Only include rows where", a column whose values are listed has its words ("is", "contains"…) in a select beside the field. The list under **Value** then shows about eight values before it scrolls, at any width. A form field's **Starts as** › **A value** lists a text column's values the same way.
+- **A form's reference field says when there are more rows.** It lists the first 50 rows it may point to before anything is typed, as before. When there are more, it now says "Showing the first 50. Type to find others.", and it says when it is reading, when there is nothing to choose and when nothing matches. `widget-choices` answers `more` when there are more than 50, and a widget's `choices` gives it as `more` on the list it returns (the new `Choices` type).

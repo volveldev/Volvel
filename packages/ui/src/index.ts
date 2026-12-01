@@ -53,6 +53,7 @@ export {
 export { checkForm, Form, type FormProperty, type FormProps, type FormSchema } from "./Form.tsx";
 export { duration } from "./format.ts";
 export {
+  filterTerm,
   Grid,
   type GridColumn,
   type GridSort,
@@ -116,10 +117,12 @@ export {
 export { SideSheet, type SideSheetProps } from "./SideSheet.tsx";
 export { Sparkline } from "./Sparkline.tsx";
 export {
+  commaList,
   SUGGEST_LIMIT,
   SuggestInput,
   type Suggestion,
   type Suggestions,
+  type SuggestSplit,
 } from "./SuggestInput.tsx";
 export { Avatar, initialsOf, Skeleton } from "./Surfaces.tsx";
 export { Switch } from "./Switch.tsx";

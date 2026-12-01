@@ -344,6 +344,11 @@ test("a text column's value lists what it holds with nothing typed, and the serv
   const listed = () => within(editor.getByRole("listbox")).queryAllByRole("option");
   await waitFor(() => expect(listed()).toHaveLength(50));
   expect(editor.getByText("Showing the first 50 values. Type to find others.")).toBeTruthy();
+  // The words are a select beside the field, so the list has room for about eight values (#291).
+  const words = editor.getByLabelText("Test") as HTMLSelectElement;
+  expect([...words.options].map((one) => one.value)).toContain("contains");
+  expect(editor.queryByRole("radio", { name: "contains" })).toBeNull();
+  fireEvent.change(words, { target: { value: "eq" } });
   fireEvent.change(editor.getByLabelText("Value"), { target: { value: "117" } });
   await waitFor(() => expect(listed()).toHaveLength(1));
   expect(asked.at(-1)).toBe("117");
