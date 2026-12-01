@@ -27,9 +27,10 @@ import { show } from "./testing.tsx";
 // rendered as every built-in role, and is offered exactly when the server would allow the call.
 // The roles are those of `builtinRoles.ts`, which a test of the control plane holds to the database.
 //
-// The families are dealt out over `GateRoles-1.test.tsx` to `GateRoles-<PARTS>.test.tsx`, family
-// `n` (counting from 0) to part `n % PARTS + 1`, so that the parts run side by side. Together they
-// render every family as every role.
+// The rows (a family, a role, a scope) are dealt out over `GateRoles-1.test.tsx` to
+// `GateRoles-<PARTS>.test.tsx`, row `n` (counting from 0) to part `n % PARTS + 1`, so that the parts
+// run side by side and a slow family is shared among them. Together they render every family as
+// every role.
 
 export const PARTS = 8;
 
@@ -564,7 +565,7 @@ async function settled() {
   }
 }
 
-/** Registers part `part` (1 to PARTS) of the families. */
+/** Registers part `part` (1 to PARTS) of the rows. */
 export function gateRolesSuite(part: number) {
   beforeEach(() => {
     history.replaceState(null, "", `${link}/flows`);
@@ -580,61 +581,67 @@ export function gateRolesSuite(part: number) {
     vi.unstubAllGlobals();
   });
 
-  for (const family of FAMILIES.filter((_, index) => (index % PARTS) + 1 === part)) {
+  let row = -1;
+  for (const family of FAMILIES) {
+    const mine = Object.keys(BUILTIN_ROLES).flatMap((role) =>
+      family.scopes.flatMap((scope) => {
+        row += 1;
+        return (row % PARTS) + 1 === part ? [{ role, scope }] : [];
+      }),
+    );
+    if (mine.length === 0) continue;
     describe(family.family, () => {
-      for (const role of Object.keys(BUILTIN_ROLES)) {
-        for (const scope of family.scopes) {
-          const has: Held = (permission) => grants(BUILTIN_ROLES[role] as string[], permission);
-          const allowed = family.serves(has, scope);
-          test(`${family.route}: it ${allowed ? "is offered to" : "is not offered to"} ${role}, bound at the ${scope}`, async () => {
-            const answer = serve(role, scope);
-            vi.stubGlobal("fetch", async (address: string) => {
-              pending += 1;
-              try {
-                return answer(address);
-              } finally {
-                pending -= 1;
-              }
-            });
-            show(family.draw());
-            if (family.role === "menuitem") {
-              // A row's menu: the item is there when it is offered, and left out when it is not.
-              const menu = await screen.findByRole("button", { name: /^Actions for/ });
-              await settled();
-              fireEvent.click(menu);
-              await screen.findAllByRole("menuitem", { name: "Open" });
-              expect(screen.queryAllByRole("menuitem", { name: family.control }).length > 0).toBe(
-                allowed,
-              );
-              return;
-            }
-            if (family.leftOut) {
-              await screen.findByText(/Rows of|Columns/i).catch(() => undefined);
-              await settled();
-            } else {
-              await screen.findAllByRole(family.role ?? "button", { name: family.control });
-              await settled();
-            }
-            // Looked up again: answering what the member holds can redraw the control. Every place
-            // the screen puts it (its header, its empty state) says the same.
-            const seen = screen
-              .queryAllByRole(family.role ?? "button", { name: family.control })
-              .map(offered);
-            if (family.leftOut && !allowed) {
-              expect(seen.some(Boolean)).toBe(false);
-            } else {
-              expect(seen.length).toBeGreaterThan(0);
-              expect(seen).toEqual(seen.map(() => allowed));
+      for (const { role, scope } of mine) {
+        const has: Held = (permission) => grants(BUILTIN_ROLES[role] as string[], permission);
+        const allowed = family.serves(has, scope);
+        test(`${family.route}: it ${allowed ? "is offered to" : "is not offered to"} ${role}, bound at the ${scope}`, async () => {
+          const answer = serve(role, scope);
+          vi.stubGlobal("fetch", async (address: string) => {
+            pending += 1;
+            try {
+              return answer(address);
+            } finally {
+              pending -= 1;
             }
           });
-        }
+          show(family.draw());
+          if (family.role === "menuitem") {
+            // A row's menu: the item is there when it is offered, and left out when it is not.
+            const menu = await screen.findByRole("button", { name: /^Actions for/ });
+            await settled();
+            fireEvent.click(menu);
+            await screen.findAllByRole("menuitem", { name: "Open" });
+            expect(screen.queryAllByRole("menuitem", { name: family.control }).length > 0).toBe(
+              allowed,
+            );
+            return;
+          }
+          if (family.leftOut) {
+            await screen.findByText(/Rows of|Columns/i).catch(() => undefined);
+            await settled();
+          } else {
+            await screen.findAllByRole(family.role ?? "button", { name: family.control });
+            await settled();
+          }
+          // Looked up again: answering what the member holds can redraw the control. Every place
+          // the screen puts it (its header, its empty state) says the same.
+          const seen = screen
+            .queryAllByRole(family.role ?? "button", { name: family.control })
+            .map(offered);
+          if (family.leftOut && !allowed) {
+            expect(seen.some(Boolean)).toBe(false);
+          } else {
+            expect(seen.length).toBeGreaterThan(0);
+            expect(seen).toEqual(seen.map(() => allowed));
+          }
+        });
       }
     });
   }
 
   if (part !== 1) return;
 
-  test("every part of the families has its file, so every family is rendered", () => {
+  test("every part of the rows has its file, so every family is rendered as every role", () => {
     const here = readdirSync(import.meta.dirname).filter((name) =>
       /^GateRoles-\d+\.test\.tsx$/.test(name),
     );
