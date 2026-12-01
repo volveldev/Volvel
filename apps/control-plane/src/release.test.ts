@@ -281,7 +281,7 @@ describe("describing a change", () => {
         { columns: { a: { type: "text" } } },
         { columns: { b: { type: "text" } } },
       ),
-    ).toEqual(["Adds the column b.", "Retires the column a; their data is kept."]);
+    ).toEqual(["Adds the column b.", "Retires the column a; its data is kept."]);
     expect(describeChange("variable", { description: "x" }, { description: "x" })).toEqual([
       "No change that matters to how it runs.",
     ]);

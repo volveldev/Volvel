@@ -5,6 +5,7 @@ import {
   type Bundle,
   type BundleManifest,
   CORE_PREFIX,
+  checkTable,
   type EnumValue,
   entryFor,
   enumValues,
@@ -13,6 +14,7 @@ import {
   movedFile,
   PLATFORM_EVENTS,
   schemaProblem,
+  type TableBody,
   type TableColumn,
   tableRowSchema,
   validateJson,
@@ -559,6 +561,13 @@ export async function saveDraft(
     ) {
       throw badRequest("The manifest is not valid.", validation.issues);
     }
+    // A table is checked as its deploy checks it, so a column that could never be made is said
+    // where it was typed. What depends on the other tables (a reference, a row rule's path) is
+    // checked when it is deployed, with every draft in place.
+    if (input.kind === "table") {
+      const issues = checkTable(body as unknown as TableBody);
+      if (issues.length > 0) throw badRequest("The table's definition is not valid.", issues);
+    }
   }
 
   if (resource && resource.kind !== input.kind) {
@@ -847,7 +856,7 @@ export async function composeDrafts(
   db: Db | Trx,
   workspace: WorkspaceRef,
   paths?: readonly string[],
-): Promise<{ bundle: Bundle; applied: string[] }> {
+): Promise<{ bundle: Bundle; applied: string[]; removes: string[] }> {
   const active = await activeBundle(kernel, db, workspace.id);
   const { digest: _digest, ...base } = active?.content ?? { ...emptyBase(), digest: "" };
   // By key: a draft that renames a resource is still a draft of that resource.
@@ -856,6 +865,18 @@ export async function composeDrafts(
       .filter((manifest) => manifest.ownership === "ui")
       .map((manifest) => [keyOf(manifest), manifest]),
   );
+  // What the bundle carries: a resource it does not carry is not removed by leaving it out.
+  const bundled = new Set(managed.keys());
+  // The console's tables are taken as the workspace has them, not as the bundle does. A table
+  // written by `PUT resources` (as every console table was before tables had drafts, #272) changes
+  // the table and not the bundle: so a table no bundle carried is carried from now on, which a
+  // table of the bundle may refer to and a draft may remove, and one the bundle carries is not
+  // taken back to what the bundle said.
+  for (const table of (await activeConsoleManaged(kernel, db, workspace.id)).filter(
+    (manifest) => manifest.kind === "table",
+  )) {
+    managed.set(keyOf(table), table);
+  }
   let drafts = await db
     .selectFrom("resource_draft")
     .selectAll()
@@ -870,9 +891,14 @@ export async function composeDrafts(
   if (drafts.length === 0) {
     throw new HttpError(409, "nothing_to_deploy", "There are no drafts to deploy.");
   }
+  // A draft that removes what no bundle carried, such as a table made in the console before tables
+  // had drafts: the bundle cannot say it by leaving it out, so the deploy is told its key.
+  const removes: string[] = [];
   for (const draft of drafts) {
-    if (draft.deleted) managed.delete(draft.key);
-    else {
+    if (draft.deleted) {
+      if (!bundled.has(draft.key)) removes.push(draft.key);
+      managed.delete(draft.key);
+    } else {
       // What the draft does not speak of is kept as the resource has it: the name of its tool.
       const was = managed.get(draft.key);
       const title = draft.title ?? was?.title;
@@ -899,7 +925,7 @@ export async function composeDrafts(
   }
   try {
     const bundle = await composeBundle(base, [...managed.values()], { sdkEntry });
-    return { bundle, applied: drafts.map((draft) => draft.path) };
+    return { bundle, applied: drafts.map((draft) => draft.path), removes };
   } catch (error) {
     if (!(error instanceof ComposeError)) throw error;
     throw badRequest(
@@ -994,12 +1020,13 @@ export async function deployDrafts(
   options: { paths?: readonly string[] | undefined; message?: string | undefined } = {},
 ) {
   await devWorkspace(trx, workspace);
-  const { bundle, applied } = await composeDrafts(kernel, trx, workspace, options.paths);
+  const { bundle, applied, removes } = await composeDrafts(kernel, trx, workspace, options.paths);
   const stored = await storeBundle(kernel, trx, audit, workspace, principal, bundle, "compose");
   const result = await deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
     ...(options.message ? { message: options.message } : {}),
     // What a deploy of drafts removes was each deleted by name in the console.
     allowDelete: "all",
+    ...(removes.length > 0 ? { remove: removes } : {}),
   });
   await trx
     .deleteFrom("resource_draft")

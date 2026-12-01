@@ -213,6 +213,14 @@ test("an enum column is added, given colours that can be read, and chosen from i
     .poll(() => colours("out"))
     .toEqual({ on: "rgb(37, 99, 235)", text: "rgb(255, 255, 255)" });
 
+  // The column is a draft until it is deployed (#272): deployed from the table's own notice.
+  const waiting = page.getByRole("region", { name: "Draft of this table" });
+  await expect(waiting.getByText("Adds the column status.")).toBeVisible();
+  await waiting.getByRole("button", { name: "Deploy" }).click();
+  await page.getByRole("menuitem", { name: "This change only" }).click();
+  await expect(page.getByText(/^Deployed loans as version/)).toBeVisible();
+  await expect(waiting).toBeHidden();
+
   // In a row, the value is chosen from the list and shows as its chip.
   await page.goto(`${link}/tables/loans`);
   await page.getByRole("gridcell", { name: "30", exact: true }).click();

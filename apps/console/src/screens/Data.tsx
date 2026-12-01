@@ -46,14 +46,16 @@ import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
 import { type Needs, useNeeds } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
+import { putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
 import { count, counted } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
-import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
+import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
+import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { UsedBy, useReferences } from "../kit/references.tsx";
 import { Code, StatePill, Tag } from "../kit/status.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
@@ -81,6 +83,7 @@ import {
   ruleText,
   SeeItAs,
 } from "./RowRules.tsx";
+import { draftBase, TableDraftNotice, type TableDraftRow, useTableDraft } from "./TableDraft.tsx";
 
 const PAGE = 50;
 
@@ -1718,11 +1721,14 @@ interface TableSummary {
   id?: string;
   name: string;
   description: string;
-  status: "active" | "retired";
+  /** `draft` for a table a draft makes, not deployed yet. */
+  status: "active" | "retired" | "draft";
   managedIn: "code" | "ui";
   columnCount: number;
   rowCount: number;
   policy: { type: string; column?: string };
+  /** Whether a draft waits to change it. Given to whoever may read drafts. */
+  draft?: "new" | "changed" | "removed" | null;
 }
 
 export function Tables({ root, link }: { root: string; link: string }) {
@@ -1730,8 +1736,8 @@ export function Tables({ root, link }: { root: string; link: string }) {
     <ListScreen<TableSummary>
       title="Tables"
       needs={{ base: root, permission: "resource:write", what: "this workspace's tables" }}
-      description="The data this workspace keeps. A table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
-      path={`${root}/tables`}
+      description="The data this workspace keeps. A change to a table's definition is a draft until it is deployed, as a script's or a flow's is; a table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
+      path={`${root}/tables?drafts=true`}
       rowKey={(row) => `${row.name}:${row.status}:${row.id ?? ""}`}
       columns={[
         {
@@ -1740,9 +1746,10 @@ export function Tables({ root, link }: { root: string; link: string }) {
           // the longest real ones (purchase_orders, supplier_contacts) fit.
           width: "w-[12rem]",
           cell: (row) => (
-            <span className="inline-flex items-center gap-2">
+            // A state too long to sit beside the name goes under it: neither is cut to nothing.
+            <span className="inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1">
               <Link
-                to={`${link}/tables/${row.name}${row.status === "retired" && row.id ? `?id=${row.id}` : ""}`}
+                to={`${link}/tables/${row.name}${row.status === "retired" && row.id ? `?id=${row.id}` : row.status === "draft" ? "?view=definition" : ""}`}
                 className="min-w-0 truncate font-medium text-action"
               >
                 {row.name}
@@ -1751,6 +1758,14 @@ export function Tables({ root, link }: { root: string; link: string }) {
               {row.status === "retired" ? (
                 <span className="shrink-0">
                   <StatePill state="retired" />
+                </span>
+              ) : row.draft === "new" ? (
+                <span className="shrink-0">
+                  <StatePill state="draft">Draft, never deployed</StatePill>
+                </span>
+              ) : row.draft ? (
+                <span className="shrink-0">
+                  <Tag tone="draft">{row.draft === "removed" ? "Removing" : "Draft"}</Tag>
                 </span>
               ) : null}
             </span>
@@ -1783,7 +1798,7 @@ export function Tables({ root, link }: { root: string; link: string }) {
       create={{
         action: "Create table",
         description:
-          "A table made here is managed as files, which the console and the repository both edit. Every table also gets an ID and the times each row was created and changed.",
+          "A table made here is a draft until it is deployed, and then managed as files, which the console and the repository both edit. Every table also gets an ID and the times each row was created and changed.",
         fields: [
           {
             name: "name",
@@ -1858,20 +1873,26 @@ export function Tables({ root, link }: { root: string; link: string }) {
           for (const extra of draftsOf(more ?? ""))
             add(extra.name.trim(), extra.type, extra.values, extra.references);
           if (policy === "owner" && !made.owner_id) made.owner_id = { type: "uuid" };
-          await api.put(`${root}/resources/${name}`, {
-            kind: "table",
-            schemaVersion: 1,
-            ownership: "ui",
-            body: {
-              ...(description.trim() ? { description: description.trim() } : {}),
-              columns: made,
-              ...(policy === "owner" ? { policy: { type: "owner", column: "owner_id" } } : {}),
+          // A draft, as a new script or flow is: the table is made when it is deployed. One
+          // already at this name, deployed or drafted, is said so, not replaced.
+          await putDraft(
+            root,
+            name,
+            {
+              kind: "table",
+              schemaVersion: 1,
+              body: {
+                ...(description.trim() ? { description: description.trim() } : {}),
+                columns: made,
+                ...(policy === "owner" ? { policy: { type: "owner", column: "owner_id" } } : {}),
+              },
             },
-            // A new table: one already at this name is said so, not replaced.
-            create: true,
-          });
-          navigate(`${link}/tables/${name}`);
+            { create: true },
+          );
+          navigate(`${link}/tables/${name}?view=definition`);
         },
+        done: (_result, sent) =>
+          `The table ${sent.name} is saved as a draft. Deploy it to add rows.`,
       }}
     />
   );
@@ -1920,29 +1941,127 @@ const SYSTEM_COLUMNS: RowColumn[] = [
   { name: "id", type: "uuid", required: true, writable: false },
 ];
 
+/** A column as a definition says it, in the shape the table screen shows: what a draft holds. */
+function columnsOfBody(body: TableBody, live: TableColumn[] = []): TableColumn[] {
+  type Said = string | { value: string; label?: string; color?: string };
+  const wasOf = (name: string, column: Record<string, unknown>) => {
+    const from = typeof column.renamedFrom === "string" ? column.renamedFrom : name;
+    return live.findIndex(
+      (one) => one.status === "active" && (one.name === from || one.name === name),
+    );
+  };
+  // In the order the table shows them now, and what the draft adds after: a draft does not
+  // shuffle the columns it leaves as they are.
+  const place = (at: number) => (at < 0 ? Number.MAX_SAFE_INTEGER : at);
+  const entries = Object.entries(body.columns).sort(
+    ([a, one], [b, other]) => place(wasOf(a, one)) - place(wasOf(b, other)),
+  );
+  return entries.map(([name, column]) => {
+    const was = live[wasOf(name, column)];
+    const values = Array.isArray(column.values)
+      ? (column.values as Said[]).map((one) =>
+          typeof one === "string"
+            ? { value: one }
+            : {
+                value: one.value,
+                ...(one.label ? { label: one.label } : {}),
+                ...(one.color ? { color: one.color } : {}),
+              },
+        )
+      : undefined;
+    return {
+      ...(was?.id ? { id: was.id } : {}),
+      name,
+      ...(typeof column.description === "string" ? { description: column.description } : {}),
+      type: String(column.type),
+      required: column.required === true,
+      unique: column.unique === true,
+      default: column.default ?? null,
+      references: typeof column.references === "string" ? column.references : null,
+      onDelete: typeof column.onDelete === "string" ? column.onDelete : null,
+      ...(values ? { values } : {}),
+      ...(was?.retiredValues ? { retiredValues: was.retiredValues } : {}),
+      status: "active" as const,
+      held: null,
+    };
+  });
+}
+
+/** The table as its draft would make it: the draft's definition, with what is deployed of it. */
+export function detailWithDraft(
+  live: TableDetail | undefined,
+  name: string,
+  body: TableBody,
+): TableDetail {
+  return {
+    ...(live?.id ? { id: live.id } : {}),
+    name,
+    ...(body.description ? { description: body.description } : {}),
+    status: "active",
+    managedIn: "ui",
+    policy: (body.policy ?? { type: "open" }) as TableDetail["policy"],
+    display: body.display ?? null,
+    indexes: body.indexes ?? [],
+    rowCount: live?.rowCount ?? 0,
+    stored: live?.stored ?? { schema: "", table: "" },
+    columns: [
+      ...columnsOfBody(body, live?.columns),
+      ...(live?.columns.filter((column) => column.status === "retired") ?? []),
+    ],
+  };
+}
+
+/** What the table is for, as the start of a sentence: "Notes taken in meetings. " */
+const saidFor = (description: string | undefined) =>
+  description ? `${description.replace(/\.?\s*$/, ".")} ` : "";
+
 export function TableView({ root, name, link }: { root: string; name: string; link: string }) {
   // Two retired tables can have had one name: the list opens the one it shows by its ID.
   const [which] = useUrlParam("id");
   const table = useLoad<TableDetail>(`${root}/tables/${name}${which ? `?id=${which}` : ""}`);
+  // A change to the definition is a draft until it is deployed (#272).
+  const drafted = useTableDraft<TableBody>(root, name);
   const [view, setView] = useUrlParam<"rows" | "definition">("view", "rows", { push: true });
+  // The definition waits for the draft the first time only: after that, a draft made or saved
+  // is read while the editor stays up, with its undo history.
+  const read = useRef(false);
+  if (drafted.ready) read.current = true;
+  const reload = () => {
+    void table.reload();
+    void drafted.reload();
+  };
+  const missing = table.error instanceof ApiError && table.error.status === 404;
+  // A table only a draft makes: nothing is deployed of it yet.
+  const onlyDraft =
+    missing && drafted.row && !drafted.row.deleted && drafted.row.renamedFrom === undefined
+      ? drafted.row
+      : undefined;
   // A workbench has no page padding of its own, so these two carry it.
-  if (table.error) {
+  if (table.error && !(missing && (drafted.row === undefined || onlyDraft))) {
     return (
       <div className="px-4 py-4 md:px-8">
-        <ErrorState error={table.error} onRetry={table.reload} />
+        <ErrorState error={table.error} onRetry={reload} />
       </div>
     );
   }
-  if (!table.data) {
+  if ((!table.data && !onlyDraft) || (onlyDraft && !drafted.body)) {
     return (
       <div className="px-4 py-4 md:px-8">
-        <Pending of={table} />
+        <Loading />
       </div>
     );
   }
-  const data = table.data;
+  const live = onlyDraft ? undefined : table.data;
+  const data = live ?? detailWithDraft(undefined, name, drafted.body as TableBody);
+  const draft = drafted.row ?? null;
   const retired = data.status === "retired";
   const active = data.columns.filter((column) => column.status === "active");
+  // The definition shows what the draft would make it; the rows are what is deployed.
+  const defined =
+    live && !retired && draft && !draft.deleted && drafted.body
+      ? detailWithDraft(live, name, drafted.body)
+      : data;
+  const showRows = !onlyDraft && view === "rows";
   const tab = (value: typeof view, label: string) => (
     <button
       type="button"
@@ -1953,22 +2072,47 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       {label}
     </button>
   );
+  const tabs = onlyDraft ? null : (
+    <div className="flex shrink-0 gap-1">
+      {tab("rows", "Rows")}
+      {tab("definition", "Definition")}
+    </div>
+  );
 
   return (
     <Page
       fill
       helpKey="table"
       title={data.name}
-      description={`${data.description ? `${data.description.replace(/\.?\s*$/, ".")} ` : ""}${counted(data.rowCount, "row")}. ${policyText(data.policy)}. ${ownershipSentence(data.managedIn, retired)}`}
+      description={
+        onlyDraft
+          ? `${saidFor(data.description)}A draft, never deployed. ${policyText(defined.policy)}.`
+          : `${saidFor(data.description)}${counted(data.rowCount, "row")}. ${policyText(data.policy)}. ${ownershipSentence(data.managedIn, retired)}`
+      }
     >
       <AttachedPages {...workspaceOf(root)} kind="table" path={data.name} />
+      {draft ? (
+        <TableDraftNotice
+          root={root}
+          link={link}
+          name={name}
+          draft={draft}
+          onChanged={reload}
+          onDiscarded={() => {
+            // A table that was only a draft is gone with it, and so is its place in the history.
+            if (onlyDraft) navigate(`${link}/tables`, { replace: true });
+            else reload();
+          }}
+          onReview={showRows ? () => setView("definition") : undefined}
+        />
+      ) : null}
       {retired ? (
         <Notice
           tone="attention"
           action={
             <span className="flex flex-wrap gap-2">
-              {data.managedIn === "ui" ? (
-                <BringBackButton root={root} table={data} onDone={table.reload} />
+              {data.managedIn === "ui" && !draft ? (
+                <BringBackButton root={root} table={data} onDone={reload} />
               ) : null}
               <PurgeButton
                 root={root}
@@ -1981,25 +2125,19 @@ export function TableView({ root, name, link }: { root: string; name: string; li
         >
           This table is retired. It left its definition, so nothing can read or write it, and its{" "}
           {counted(data.rowCount, "row")} {data.rowCount === 1 ? "is" : "are"} kept.{" "}
-          {data.managedIn === "ui"
-            ? "Bring it back to use it again, with its columns, its rows and who sees them as they were."
-            : "Deploying a definition with this name brings it back."}
+          {draft && !draft.deleted
+            ? "A draft brings it back: deploy it to use the table again."
+            : data.managedIn === "ui"
+              ? "Bring it back to use it again, with its columns, its rows and who sees them as they were. Bringing it back is a draft, deployed as any other change."
+              : "Deploying a definition with this name brings it back."}
         </Notice>
-      ) : view === "rows" ? null : (
-        <div className="flex shrink-0 gap-1">
-          {tab("rows", "Rows")}
-          {tab("definition", "Definition")}
-        </div>
+      ) : showRows ? null : (
+        tabs
       )}
-      {!retired && view === "rows" ? (
+      {!retired && showRows ? (
         <RowsBrowser
           fill
-          lead={
-            <div className="flex shrink-0 gap-1">
-              {tab("rows", "Rows")}
-              {tab("definition", "Definition")}
-            </div>
-          }
+          lead={tabs}
           key={active.map((column) => column.name).join(",")}
           label={`Rows of ${data.name}`}
           tableId={data.id}
@@ -2030,10 +2168,21 @@ export function TableView({ root, name, link }: { root: string; name: string; li
             ...SYSTEM_COLUMNS,
           ]}
         />
-      ) : (
+      ) : retired ? null : (
         // The one scroller of this tab: the page itself does not scroll.
         <div className="min-h-0 flex-1 overflow-auto">
-          <Definition root={root} link={link} table={data} reload={table.reload} />
+          {read.current ? (
+            <Definition
+              root={root}
+              link={link}
+              table={defined}
+              draft={draft}
+              undeployed={Boolean(onlyDraft)}
+              reload={reload}
+            />
+          ) : (
+            <Loading />
+          )}
         </div>
       )}
     </Page>
@@ -2072,7 +2221,7 @@ export function bodyOfRetired(table: TableDetail): TableBody {
   } as TableBody;
 }
 
-/** Makes a retired table of the console active again, by saving the definition it had. */
+/** Makes a retired table of the console active again: a draft of the definition it had, deployed as any other. */
 function BringBackButton({
   root,
   table,
@@ -2083,7 +2232,7 @@ function BringBackButton({
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  // Bringing a table back saves its definition again: `PUT resources/*` asks resource:write.
+  // Bringing a table back drafts its definition again: `PUT drafts/*` asks resource:write.
   const need = useNeeds({ base: root, permission: "resource:write", what: "this table" });
   return (
     <Button
@@ -2093,13 +2242,14 @@ function BringBackButton({
       onClick={async () => {
         setBusy(true);
         try {
-          await api.put(`${root}/resources/${table.name}`, {
+          await putOnDraftNow(root, table.name, {
             kind: "table",
             schemaVersion: 1,
-            ownership: "ui",
             body: bodyOfRetired(table),
           });
-          notify.success(`The table ${table.name} is back, with its rows.`);
+          notify.success(
+            `A draft brings ${table.name} back, with its rows. Deploy it to use the table again.`,
+          );
           onDone();
         } catch (error) {
           notify.error(error);
@@ -2710,22 +2860,37 @@ function Definition({
   root,
   link,
   table,
+  draft,
+  undeployed,
   reload,
 }: {
   root: string;
   link: string;
+  /** The table as its draft would make it, when there is a draft; else as it is deployed. */
   table: TableDetail;
+  /** The draft waiting to change it, if any. */
+  draft: TableDraftRow | null;
+  /** A table only a draft makes: it has no rows and is not stored yet. */
+  undeployed: boolean;
   reload: () => void;
 }) {
-  // A definition is saved as a resource of the workspace: `PUT resources/*` asks resource:write.
+  // A definition is saved as a draft of the workspace's resource: `PUT drafts/*` asks resource:write.
   const mayDefine = useNeeds({
     base: root,
     permission: "resource:write",
     what: "this table's definition",
   });
-  const editable = table.managedIn === "ui" && table.status === "active" && mayDefine.can;
-  // A production workspace changes by a deploy only: a table in code is not taken over there.
+  // A production workspace takes no drafts: its tables change by promotion (and a table in code
+  // is not taken over there).
   const production = useLoad<{ type?: string }>(root).data?.type === "production";
+  // Where its draft is: the path a draft that renames it gives it, else its name.
+  const path = draft?.path ?? table.name;
+  const editable =
+    table.managedIn === "ui" &&
+    table.status === "active" &&
+    mayDefine.can &&
+    !production &&
+    draft?.deleted !== true;
   const [takingOver, setTakingOver] = useState(false);
   // `/tenants/<id>`, the part of the workspace's address the tenant's people are listed under.
   const tenantBase = root.split("/workspaces/")[0];
@@ -2762,9 +2927,13 @@ function Definition({
   const retired = table.columns.filter((column) => column.status === "retired");
   // The definition as last saved from here, and every change made to it, for ⌘Z.
   const stored = useRef<TableBody>(undefined);
-  // The version of the definition as this screen last read or saved it. A save names it, so that
-  // one made after someone else's change is refused and does not take their change back.
+  // The revision of the draft as this screen last saved it. Undo names it, so that one made after
+  // someone else's save, or after the draft was deployed or discarded, is refused and does not
+  // take their change back.
   const held = useRef<number>(undefined);
+  /** What is deployed of the table: what a change starts from when there is no draft. */
+  const deployedBody = async () =>
+    (await api.get<{ body: TableBody }>(`${root}/resources/${table.name}`)).body;
   const restoring = useRef<(state: TableBody) => void>(() => {});
   const history = useHistory<TableBody | undefined>(
     () => stored.current,
@@ -2775,15 +2944,33 @@ function Definition({
     const now = stored.current;
     const back = bodyToRestore(state, now);
     try {
-      const saved = await api.put<{ version?: number }>(`${root}/resources/${table.name}`, {
-        kind: "table",
-        schemaVersion: 1,
-        ownership: "ui",
-        body: back,
-        ...(held.current !== undefined ? { version: held.current } : {}),
-      });
+      const at = await readDraft<TableBody>(root, path);
+      const deployed = undeployed ? undefined : await deployedBody();
+      // Undone back to what is deployed: the draft that held only that change is thrown away, so
+      // no draft is left waiting that changes nothing. One that renames or takes over is kept.
+      const onlyThat =
+        at !== undefined &&
+        at.revision === held.current &&
+        (at as { change?: string }).change === "update" &&
+        deployed !== undefined &&
+        sameJson(deployed) === sameJson(back);
+      if (onlyThat) {
+        await api.delete(`${root}/drafts/${path}`);
+        held.current = undefined;
+      } else {
+        const saved = await putDraft(
+          root,
+          path,
+          { kind: "table", schemaVersion: 1, body: back },
+          held.current !== undefined
+            ? { revision: held.current }
+            : at
+              ? { revision: at.revision }
+              : { first: true },
+        );
+        held.current = saved.revision;
+      }
       stored.current = back;
-      held.current = saved.version;
     } catch (error) {
       // What is saved is not what the history thinks it is: it cannot be trusted any more.
       history.clear();
@@ -2821,7 +3008,10 @@ function Definition({
     ).catch(() => undefined);
   };
 
-  /** Loads the stored definition, changes it, and saves it. The platform works out what to do. */
+  /**
+   * Loads the definition (its draft, or what is deployed), changes it, and saves it as the draft.
+   * Nothing changes in the table until the draft is deployed; the deploy works out what to do.
+   */
   const change = async (
     edit: (body: TableBody) => void,
     {
@@ -2836,20 +3026,14 @@ function Definition({
   ) => {
     setFailure(undefined);
     try {
-      const resource = await api.get<{ body: TableBody; version?: number }>(
-        `${root}/resources/${table.name}`,
-      );
-      const body = structuredClone(resource.body);
-      const before = structuredClone(resource.body);
+      // The draft as it is now, or what is deployed when there is none: a change made after
+      // someone else's is refused, and never takes theirs back.
+      const { body: read, base } = await draftBase<TableBody>(root, path, deployedBody);
+      const body = structuredClone(read);
+      const before = structuredClone(read);
       edit(body);
-      const saved = await api.put<{ version?: number }>(`${root}/resources/${table.name}`, {
-        kind: "table",
-        schemaVersion: 1,
-        ownership: "ui",
-        body,
-        ...(resource.version !== undefined ? { version: resource.version } : {}),
-      });
-      held.current = saved.version;
+      const saved = await putDraft(root, path, { kind: "table", schemaVersion: 1, body }, base);
+      held.current = saved?.revision;
       // What it was before is what undoing takes back to; what it is now, what redoing does.
       stored.current = before;
       history.record(label);
@@ -2883,20 +3067,14 @@ function Definition({
     setTakingOver(true);
     setFailure(undefined);
     try {
-      const resource = await api.get<{ body: TableBody; version?: number }>(
-        `${root}/resources/${table.name}`,
+      // A draft over the table from code, as a script is taken over: deployed, the console
+      // manages it from then on. Until then it is changed here as that draft.
+      const body = await deployedBody();
+      await putOnDraftNow(root, table.name, { kind: "table", schemaVersion: 1, body });
+      stored.current = body;
+      notify.success(
+        `A draft takes ${table.name} over. Deploy it, and the console manages the table from then on.`,
       );
-      const saved = await api.put<{ version?: number }>(`${root}/resources/${table.name}`, {
-        kind: "table",
-        schemaVersion: 1,
-        ownership: "ui",
-        takeOver: true,
-        body: resource.body,
-        ...(resource.version !== undefined ? { version: resource.version } : {}),
-      });
-      held.current = saved.version;
-      stored.current = resource.body;
-      notify.success(`${table.name} is managed in the console now.`);
       reload();
     } catch (error) {
       const caught = error as ApiError;
@@ -3020,7 +3198,13 @@ function Definition({
           <Code>{"defineTable"}</Code> there and deploy
           {production
             ? ". A production workspace changes by a deploy only."
-            : ", or take it over here: it is then managed as files, and you remove its definition from the code after a volvel pull."}
+            : ", or take it over here: a draft that, deployed, has it managed as files, and you remove its definition from the code after a volvel pull."}
+        </Notice>
+      ) : null}
+      {production && table.managedIn === "ui" ? (
+        <Notice tone="plain">
+          Tables are changed in a dev workspace and reach this one by promotion, as scripts and
+          flows do.
         </Notice>
       ) : null}
       {table.managedIn === "ui" || table.status === "active" ? mayDefine.line : null}
@@ -3030,9 +3214,16 @@ function Definition({
           <ResourceIdentity
             root={root}
             link={link}
-            row={{ path: table.name, kind: "table", ownership: "ui" }}
+            // Its draft's path: a second rename moves the draft that renames it.
+            row={{ path, kind: "table", ownership: "ui" }}
             label="Rename table"
-            onDone={() => {}}
+            onDone={(next) => {
+              // A table only a draft makes is at its new name at once; one deployed keeps its
+              // name, and its draft says what it will be called, until the draft is deployed.
+              if (undeployed && next !== table.name)
+                navigate(`${link}/tables/${next}?view=definition`, { replace: true });
+              else reload();
+            }}
           />
           <Button size="small" onClick={() => void describeTable()}>
             {table.description ? "Describe the table again" : "Describe the table"}
@@ -3284,25 +3475,32 @@ function Definition({
         ) : null}
       </section>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="m-0 text-title font-semibold">Where it is stored</h2>
-        <p className="m-0 max-w-measure text-ink-muted">
-          In Postgres, as <Code wrap>{`${table.stored.schema}.${table.stored.table}`}</Code>. It is
-          your data: you can read it there directly at any time.
-        </p>
-      </section>
+      {undeployed ? null : (
+        <section className="flex flex-col gap-2">
+          <h2 className="m-0 text-title font-semibold">Where it is stored</h2>
+          <p className="m-0 max-w-measure text-ink-muted">
+            In Postgres, as <Code wrap>{`${table.stored.schema}.${table.stored.table}`}</Code>. It
+            is your data: you can read it there directly at any time.
+          </p>
+        </section>
+      )}
 
-      {editable ? (
+      {/* A table that is only a draft is thrown away with its draft, from the notice above. */}
+      {editable && !undeployed && (!draft || draft.path === table.name) ? (
         <section className="flex flex-col items-start gap-2">
           <h2 className="m-0 text-title font-semibold">Retire this table</h2>
           <p className="m-0 max-w-measure text-ink-muted">
-            The table is hidden and its rows kept. Deleting them for good is a separate step.
+            Retiring is a draft, as any change here is. Once it is deployed the table is hidden and
+            its rows kept. Deleting them for good is a separate step.
           </p>
-          <RemoveButton
-            label="Retire table"
-            confirm={`Retire "${table.name}"? Its rows are kept, and nothing can read or write them until it is brought back.`}
-            run={() => api.delete(`${root}/resources/${table.name}`)}
-            onDone={() => navigate(`${link}/tables`)}
+          <RemoveDraftButton
+            root={root}
+            kind="table"
+            path={path}
+            noun="table"
+            state="deployed"
+            then="Deployed, the table is retired: its rows are kept, and nothing can read or write them until it is brought back."
+            onDone={reload}
           />
         </section>
       ) : null}
@@ -3467,7 +3665,7 @@ function Definition({
               ),
             },
           ],
-          done: (_result, sent) => `The column ${sent.name} was added.`,
+          done: (_result, sent) => `The column ${sent.name} is added in a draft.`,
           submit: ({
             name = "",
             type = "text",
