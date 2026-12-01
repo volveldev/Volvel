@@ -1,5 +1,5 @@
 import { Chart } from "@volvel/ui";
-import type { WidgetViewProps } from "@volvel/widgets";
+import { groupOf, type WidgetViewProps } from "@volvel/widgets";
 import { useCallback, useRef, useState } from "react";
 import { type ChartConfig, chartFor } from "./chartSpec.ts";
 import { labelOf } from "./format.ts";
@@ -77,7 +77,7 @@ export function ChartView(props: WidgetViewProps<ChartConfig>) {
               : (row) => {
                   const group: Record<string, unknown> = {};
                   for (const name of summary.breakdowns) if (name in row) group[name] = row[name];
-                  emit("pointClick", { group });
+                  emit("pointClick", { group: groupOf(summary, group) });
                 }
           }
         />

@@ -1,6 +1,6 @@
 /**
- * "Group rows by", of a List and of a Table: the column whose value (or day, week or month) heads
- * each group, and which group is first. One row of the drawer that opens a small editor. Only rows
+ * "Group rows by", of a List and of a Table: the column whose value (or day, week or month, or the
+ * name of the row a reference points to) heads each group, and which group is first. One row of the drawer that opens a small editor. Only rows
  * read from a table can be grouped: a saved query's are in the order its own SQL gives.
  */
 import { DrawerRow, SegmentedControl, SelectField } from "@volvel/ui";
@@ -43,7 +43,10 @@ function orderWords(type: string | undefined): { asc: string; desc: string } {
   return { asc: "A to Z", desc: "Z to A" };
 }
 
-/** The columns rows may be grouped by: dates, then choices, then the rest. */
+/**
+ * The columns rows may be grouped by: dates, then choices, then the rows a reference points to
+ * (each group headed by that row's name), then the rest.
+ */
 function groupable(env: Env, of: string): CatalogColumn[] {
   const named = tableOfInput(env.widget.data?.[of], env.page, env.widgets);
   const table = named ? env.catalog.tables.find((one) => one.name === named) : undefined;
@@ -52,15 +55,17 @@ function groupable(env: Env, of: string): CatalogColumn[] {
     // The table's own dates before when a row was made and last changed.
     isTime(column.type)
       ? column.name === "created_at" || column.name === "updated_at"
-        ? 4
+        ? 5
         : 0
-      : column.type === "enum"
-        ? 1
-        : isChoiceLike(column)
-          ? 2
-          : 3;
+      : column.references
+        ? 3
+        : column.type === "enum"
+          ? 1
+          : isChoiceLike(column)
+            ? 2
+            : 4;
   return (table ? withSystemColumns(table.columns) : [])
-    .filter((one) => offered.has(one.name) && one.references === null)
+    .filter((one) => offered.has(one.name) || one.references)
     .sort((a, b) => rank(a) - rank(b));
 }
 
@@ -118,7 +123,11 @@ export function GroupRowsRow({ env, of = "rows" }: { env: Env; of?: string }) {
             name={`${env.widget.id}-groupRows`}
             label="Column"
             value={now?.column ?? ""}
-            hint="Each day, week, month or value gets a heading, with how many rows it has."
+            hint={
+              column?.references
+                ? "Each row it points to gets a heading, its name, with how many rows it has. Rows that point to none, or to one the reader can't see, are together at the end."
+                : "Each day, week, month or value gets a heading, with how many rows it has."
+            }
             {...(now && !column
               ? { error: `${heading(now.column)} can't group these rows any more.` }
               : {})}

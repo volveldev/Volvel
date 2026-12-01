@@ -145,9 +145,13 @@ export function groupsOf(
   if (!info) return undefined;
   const by = byOf(group);
   const time = isTime(info.type);
+  // A reference is grouped by the row it points to, as far as it has a name the reader may read:
+  // one that points to a row hidden from them, or with no name, is with those that point nowhere.
+  const pointed = info.type === "reference" ? (data.names?.[group.column] ?? {}) : undefined;
   const keyOf = (row: Row): unknown => {
     const value = row[group.column];
     if (value === null || value === undefined || value === "") return null;
+    if (pointed && pointed[String(value)] === undefined) return null;
     return time ? periodOf(value, info.type, by) : value;
   };
   const counted = data.groups
@@ -174,7 +178,9 @@ export function groupsOf(
                 : "No"
               : info.type === "enum"
                 ? choiceWords(info, key)
-                : String(key);
+                : // A reference is named by the row it points to, as its cells are.
+                  ((info.type === "reference" ? data.names?.[group.column]?.[id] : undefined) ??
+                  String(key));
       one = {
         id,
         key,

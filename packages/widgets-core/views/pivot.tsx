@@ -2,6 +2,7 @@ import {
   type ColumnInfo,
   choiceWords,
   formatDay,
+  groupOf,
   type SummaryData,
   type WidgetViewProps,
 } from "@volvel/widgets";
@@ -45,9 +46,13 @@ export function headingWords(
   columns: readonly Pick<ColumnInfo, "name" | "type">[],
   name: string,
   value: unknown,
+  /** For a reference: the name of the row each id points to, by the column and the id. */
+  names?: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): string {
   if (value === null || value === undefined) return "—";
   const info = columns.find((one) => one.name === name);
+  const pointed = info?.type === "reference" ? names?.[name]?.[String(value)] : undefined;
+  if (pointed !== undefined) return pointed;
   if (info?.type === "enum") {
     return choiceWords(info as Parameters<typeof choiceWords>[0], value);
   }
@@ -166,7 +171,7 @@ export function PivotView(props: WidgetViewProps<PivotConfig>) {
       group[name] = headers[at];
     });
     if (withColumn) group[across] = column;
-    return { group };
+    return { group: groupOf(summary, group) };
   };
   return (
     <>
@@ -196,7 +201,7 @@ export function PivotView(props: WidgetViewProps<PivotConfig>) {
                   scope="col"
                   className={`${cell} text-meta font-medium text-ink-muted`}
                 >
-                  {headingWords(summary.columns, across, name)}
+                  {headingWords(summary.columns, across, name, summary.names)}
                 </th>
               ))}
               {rowTotals && turned.columns.length > 1 ? (
@@ -215,7 +220,12 @@ export function PivotView(props: WidgetViewProps<PivotConfig>) {
                     scope="row"
                     className={`px-2.5 py-1.5 text-left font-normal whitespace-nowrap ${at === 0 ? STUCK : ""}`}
                   >
-                    {headingWords(summary.columns, turned.rowNames[at] ?? "", header)}
+                    {headingWords(
+                      summary.columns,
+                      turned.rowNames[at] ?? "",
+                      header,
+                      summary.names,
+                    )}
                   </th>
                 ))}
                 {row.cells.map((value, at) => (

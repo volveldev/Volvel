@@ -313,18 +313,21 @@ export function chartFor(
     return copy;
   });
   // A series, and a category that is a choice, are named as people read them ("No show"), by the
-  // choice's own label. The rows keep the stored value, which is what a click on a mark gives.
+  // choice's own label; one that is a reference, by the name of the row it points to ("Riverside").
+  // The rows keep the stored value, which is what a click on a mark gives.
   const infoOf = (name: string | undefined) => data.columns.find((c) => c.name === name);
   const nameField = (name: string | undefined, always: boolean): string | undefined => {
     if (name === undefined || TEMPORAL.has(typeOf(name) ?? "") || typeOf(name) === "number") {
       return name;
     }
     const info = infoOf(name);
-    if (!always && info?.type !== "enum") return name;
+    const pointed = info?.type === "reference" ? data.names?.[name] : undefined;
+    if (!always && info?.type !== "enum" && !pointed) return name;
     const field = `${name}_label`;
     for (const row of rows) {
       const value = row[name];
-      if (value !== null && value !== undefined) row[field] = choiceWords(info, value);
+      if (value === null || value === undefined) continue;
+      row[field] = pointed ? (pointed[String(value)] ?? String(value)) : choiceWords(info, value);
     }
     return field;
   };

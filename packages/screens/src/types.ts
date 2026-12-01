@@ -41,6 +41,10 @@ export type WireData =
       previous?: Record<string, unknown>[];
       /** For a stat that has a line over time. */
       trend?: { at: string; value: number }[];
+      /** For a breakdown by a reference column: the name of the row each id points to. */
+      names?: Record<string, Record<string, string>>;
+      /** For a breakdown by a reference column: the key a link names each row by, by its id. */
+      keys?: Record<string, Record<string, string>>;
       followed?: Followed;
     }
   | {

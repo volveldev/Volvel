@@ -93,6 +93,10 @@ export type WireData =
       span?: { from: string; to: string };
       /** A figure's number over the time it covers, oldest first. */
       trend?: { at: string; value: number }[];
+      /** For a breakdown by a reference column: the name of the row each id points to. */
+      names?: Record<string, Record<string, string>>;
+      /** For a breakdown by a reference column: the key a link names each row by, by its id. */
+      keys?: Record<string, Record<string, string>>;
       followed?: { names: string; now: string };
     }
   | ApprovalsWire
@@ -495,6 +499,20 @@ export async function readWidget(
     }
   };
 
+  /**
+   * For rows grouped by a reference: the table it points to and the column that names its rows,
+   * when the caller may read that table, as `namesOf` names the groups' headings. Otherwise
+   * nothing, and every row is in the one group with no name.
+   */
+  const pointedOf = async (target: string): Promise<Pick<RowsGroup, "pointed">> => {
+    const pointed = catalog.tables.get(target);
+    const display = catalog.visual.get(target)?.display;
+    if (!pointed || !display) return {};
+    const where = { ...at, resourceId: pointed.resourceId ?? undefined };
+    if (!(await ctx.allowed("data:read", where))) return {};
+    return { pointed: { table: target, display } };
+  };
+
   /** How many rows each group has, of those a query finds. */
   const groupsOf = async (
     asked: WidgetQuery,
@@ -526,6 +544,11 @@ export async function readWidget(
     visual: VisualQuery,
     rows: Record<string, unknown>[],
     columns: ColumnInfo[],
+    /**
+     * Filled, when given, with the key each row is named by in a link (`rowKeyColumn`: a clinic's
+     * code), by reference and ID: what a group pressed on a chart narrows the page by.
+     */
+    keyed?: Record<string, Record<string, string>>,
   ): Promise<Record<string, Record<string, string>>> => {
     const found: Record<string, Record<string, string>> = {};
     const base = catalog.tables.get(visual.table);
@@ -551,7 +574,8 @@ export async function readWidget(
       const fields = [...(through.get(column.name) ?? [])].filter((field) =>
         described.columns.some((one) => one.name === field),
       );
-      if (!display && fields.length === 0) continue;
+      const key = keyed ? catalog.visual.get(target)?.key : undefined;
+      if (!display && fields.length === 0 && !key) continue;
       const pointedScope = await scopeFor(
         kernel,
         tenantId,
@@ -571,6 +595,11 @@ export async function readWidget(
       for (const row of read.items) {
         if (display) keep(column.name, row.id, row[display]);
         for (const field of fields) keep(`${column.name}.${field}`, row.id, row[field]);
+        const value = key ? row[key] : undefined;
+        if (keyed && value !== null && value !== undefined) {
+          keyed[column.name] ??= {};
+          (keyed[column.name] as Record<string, string>)[String(row.id)] = String(value);
+        }
       }
     }
     return found;
@@ -998,6 +1027,18 @@ export async function readWidget(
         rows,
       };
       if (asked.followed) wire.followed = asked.followed;
+      // A breakdown by a reference is drawn by the names of the rows it points to, not their IDs.
+      if (visual) {
+        const keys: Record<string, Record<string, string>> = {};
+        const pointed = await namesOf(
+          asRows(visual),
+          rows,
+          columns.filter((one) => breakdowns.includes(one.name)),
+          keys,
+        );
+        if (Object.keys(pointed).length > 0) wire.names = pointed;
+        if (Object.keys(keys).length > 0) wire.keys = keys;
+      }
       // The period of each date breakdown, and the days the page asks for it, so that a chart can
       // put back the periods with nothing in them by the step the query took, to the page's ends.
       if (visual) {
@@ -1103,7 +1144,9 @@ export async function readWidget(
       leadType =
         grouped.column === "created_at" || grouped.column === "updated_at"
           ? "timestamp"
-          : (of?.type ?? "text");
+          : of?.referenceTable
+            ? "reference"
+            : (of?.type ?? "text");
       const ordered = { by: grouped.column, ...(grouped.descending ? { descending: true } : {}) };
       const inDays = leadType === "date" || leadType === "timestamp";
       const sort = source.sort ?? [];
@@ -1131,6 +1174,7 @@ export async function readWidget(
           ...grouped,
           zone: request.zone ?? "UTC",
           ...(of?.options?.values ? { values: of.options.values.map((one) => one.value) } : {}),
+          ...(of?.referenceTable ? await pointedOf(of.referenceTable) : {}),
         };
       }
     }

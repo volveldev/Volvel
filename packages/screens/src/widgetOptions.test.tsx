@@ -279,6 +279,34 @@ describe("the chart draws each option", () => {
     expect(orderRows(two, "x", ["v"], "biggest")[0]?.x).toBe("p");
   });
 
+  test("a category that is a reference is named by the row it points to, and keeps its ID for a click", () => {
+    const north = "0b6e3f6c-0000-4000-8000-000000000001";
+    const river = "0b6e3f6c-0000-4000-8000-000000000002";
+    const byClinic: SummaryData = {
+      shape: "summary",
+      columns: [
+        { name: "clinic", label: "Clinic", type: "reference", references: "clinics" },
+        { name: "total", label: "Total", type: "number" },
+      ],
+      breakdowns: ["clinic"],
+      values: ["total"],
+      rows: [
+        { clinic: north, total: 3 },
+        { clinic: river, total: 5 },
+      ],
+      names: { clinic: { [north]: "Northside", [river]: "Riverside" } },
+    };
+    const drawn = chartFor({ mark: "bar" }, byClinic);
+    expect(spec({ mark: "bar" }, byClinic).encoding.x.field).toBe("clinic_label");
+    expect(drawn.rows.map((row) => [row.clinic, row.clinic_label])).toEqual([
+      [north, "Northside"],
+      [river, "Riverside"],
+    ]);
+    // Without names, the stored value is drawn as it was.
+    const { names: _names, ...bare } = byClinic;
+    expect(spec({ mark: "bar" }, bare).encoding.x.field).toBe("clinic");
+  });
+
   test("an order does not apply to a date", () => {
     expect(chartFor({ mark: "line", order: "biggest" }, dated).rows.map((r) => r.total)).toEqual([
       10, 30,
@@ -558,6 +586,51 @@ describe("the pivot", () => {
     expect(emit).toHaveBeenCalledWith("cellClick", { group: { clinic: null, rating: 3 } });
     fireEvent.click(screen.getByText("5"));
     expect(emit).toHaveBeenCalledWith("cellClick", { group: { clinic: "—", rating: 3 } });
+  });
+
+  test("a reference is headed by the name of the row it points to, and a click gives the row's key", () => {
+    const emit = vi.fn();
+    const north = "0b6e3f6c-0000-4000-8000-000000000001";
+    const hill = "0b6e3f6c-0000-4000-8000-000000000003";
+    render(
+      <PivotView
+        {...({
+          config: {},
+          data: {
+            rows: {
+              shape: "summary",
+              columns: [
+                { name: "clinic", label: "Clinic", type: "reference", references: "clinics" },
+                { name: "status", label: "Status", type: "string" },
+                { name: "n", label: "N", type: "number" },
+              ],
+              breakdowns: ["clinic", "status"],
+              values: ["n"],
+              rows: [
+                { clinic: north, status: "done", n: 4 },
+                { clinic: hill, status: "done", n: 5 },
+              ],
+              names: { clinic: { [north]: "Northside", [hill]: "Hilltop" } },
+              // Hilltop's key is not known: its ID is handed on as it is.
+              keys: { clinic: { [north]: "northside" } },
+            },
+          },
+          size: { w: 6, h: 6, narrow: false },
+          emit,
+          building: false,
+          listens: () => true,
+        } as unknown as Parameters<typeof PivotView>[0])}
+      />,
+    );
+    expect(screen.getByRole("rowheader", { name: "Northside" })).toBeTruthy();
+    expect(screen.getByRole("rowheader", { name: "Hilltop" })).toBeTruthy();
+    expect(screen.queryByText(north)).toBeNull();
+    fireEvent.click(screen.getByText("4"));
+    expect(emit).toHaveBeenCalledWith("cellClick", {
+      group: { clinic: "northside", status: "done" },
+    });
+    fireEvent.click(screen.getByText("5"));
+    expect(emit).toHaveBeenCalledWith("cellClick", { group: { clinic: hill, status: "done" } });
   });
 
   test("shadeOf runs from a wash to the deepest", () => {

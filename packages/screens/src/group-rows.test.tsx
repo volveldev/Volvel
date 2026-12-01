@@ -137,6 +137,32 @@ describe("a table", () => {
     expect(headings()).toEqual(["Done2 rows", "Booked1 row", "No status1 row"]);
   });
 
+  test("a reference's heading is the name of the row it points to", () => {
+    const north = "0b6e3f6c-0000-4000-8000-000000000001";
+    const river = "0b6e3f6c-0000-4000-8000-000000000002";
+    const View = views["core/table"] as unknown as (props: WidgetViewProps) => React.ReactNode;
+    render(
+      <View
+        config={{ columns: [{ column: "pet" }], groupRows: { column: "clinic" } }}
+        data={{
+          rows: {
+            shape: "rows",
+            columns: [
+              ...columns,
+              { name: "clinic", type: "reference", label: "Clinic", references: "clinics" },
+            ],
+            rows: visits.map((visit, at) => ({ ...visit, clinic: at < 3 ? north : river })),
+            names: { clinic: { [north]: "Northside", [river]: "Riverside" } },
+          },
+        }}
+        size={{ w: 12, h: 8, narrow: false }}
+        emit={() => {}}
+        building={false}
+      />,
+    );
+    expect(headings()).toEqual(["Northside3 rows", "Riverside1 row"]);
+  });
+
   test("is grouped as the list it is on a phone", () => {
     draw(
       "core/table",
@@ -205,5 +231,61 @@ test("the reader's time zone is sent with every widget's read (D21)", async () =
   expect(asked).toEqual({
     grouped: Intl.DateTimeFormat().resolvedOptions().timeZone,
     plain: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+});
+
+describe("grouped by a reference", () => {
+  const north = "0b6e3f6c-0000-4000-8000-000000000001";
+  const south = "0b6e3f6c-0000-4000-8000-000000000002";
+  const hidden = "0b6e3f6c-0000-4000-8000-000000000003";
+  const clinic = { name: "clinic", type: "reference", label: "Clinic", references: "clinics" };
+  // As the server reads them: by the name of the clinic, then the rows no clinic is named for.
+  const rows = [
+    { id: "a", pet: "Max", clinic: north },
+    { id: "b", pet: "Poppy", clinic: north },
+    { id: "c", pet: "Archie", clinic: south },
+    { id: "d", pet: "Nala", clinic: null },
+    { id: "e", pet: "Bear", clinic: hidden },
+  ];
+  const drawn = (type: "core/table" | "core/list", data: Partial<RowsData> = {}) =>
+    draw(
+      type,
+      {
+        ...(type === "core/list" ? { title: "pet" } : { columns: [{ column: "pet" }] }),
+        groupRows: { column: "clinic" },
+      },
+      {},
+      {
+        columns: [...columns, clinic],
+        rows,
+        // The third clinic is not named: the reader's rules there hide it.
+        names: { clinic: { [north]: "Northside", [south]: "Southside" } },
+        ...data,
+      },
+    );
+
+  test("heads each group by the row's name, and puts an empty or hidden one in words", () => {
+    drawn("core/table");
+    expect(headings()).toEqual(["Northside2 rows", "Southside1 row", "No clinic2 rows"]);
+    expect(document.body.textContent).not.toContain(hidden);
+    cleanup();
+    drawn("core/list");
+    expect(headings()).toEqual(["Northside2 rows", "Southside1 row", "No clinic2 rows"]);
+  });
+
+  test("counts a group whole by the server's counts, the empty and hidden ones together", () => {
+    drawn("core/table", {
+      groups: [
+        { key: north, count: 12 },
+        { key: south, count: 4 },
+        { key: null, count: 7 },
+      ],
+    });
+    expect(headings()).toEqual(["Northside12 rows", "Southside4 rows", "No clinic7 rows"]);
+  });
+
+  test("without the other table's names, every row is in the one group", () => {
+    drawn("core/table", { names: {} });
+    expect(headings()).toEqual(["No clinic5 rows"]);
   });
 });
