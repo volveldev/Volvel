@@ -4,29 +4,48 @@
     "visits": {
       "shape": "summary",
       "columns": [
-        { "name": "clinic", "label": "Clinic", "type": "text" },
+        { "name": "clinic", "label": "Clinic", "type": "reference", "references": "clinics" },
         { "name": "visits", "label": "Visits", "type": "integer" }
       ],
       "breakdowns": ["clinic"],
       "values": ["visits"],
       "rows": [
-        { "clinic": "northside", "visits": 14 },
-        { "clinic": "riverside", "visits": 9 },
-        { "clinic": "hilltop", "visits": 5 }
+        { "clinic": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a01", "visits": 14 },
+        { "clinic": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a02", "visits": 9 },
+        { "clinic": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a03", "visits": 5 }
       ]
     },
     "clinics": {
       "shape": "rows",
       "columns": [
+        { "name": "id", "label": "ID", "type": "uuid" },
         { "name": "code", "label": "Code", "type": "text" },
         { "name": "name", "label": "Name", "type": "text" },
         { "name": "opens", "label": "Opens", "type": "text" },
         { "name": "closes", "label": "Closes", "type": "text" }
       ],
       "rows": [
-        { "code": "northside", "name": "Fernhill Northside", "opens": "08:00", "closes": "18:00" },
-        { "code": "riverside", "name": "Fernhill Riverside", "opens": "08:30", "closes": "18:30" },
-        { "code": "hilltop", "name": "Fernhill Hilltop", "opens": "09:00", "closes": "17:00" }
+        {
+          "id": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a01",
+          "code": "northside",
+          "name": "Northside",
+          "opens": "08:00",
+          "closes": "18:00"
+        },
+        {
+          "id": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a02",
+          "code": "riverside",
+          "name": "Riverside",
+          "opens": "08:30",
+          "closes": "18:30"
+        },
+        {
+          "id": "6f1c0f52-6a9e-4c9a-9a51-0d3f6b3c1a03",
+          "code": "hilltop",
+          "name": "Hilltop",
+          "opens": "09:00",
+          "closes": "17:00"
+        }
       ]
     }
   },

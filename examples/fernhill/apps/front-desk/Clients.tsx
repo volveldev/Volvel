@@ -6,6 +6,7 @@ import {
   Appointments,
   type Client,
   Clients,
+  Clinics,
   clock,
   day,
   dayOf,
@@ -62,14 +63,13 @@ export function ClientSearch({
       filter: { column: "name", op: "contains", value: query },
       limit: 20,
     });
-    const known = new Set(owners.map((owner) => owner.code));
-    const more = [...new Set(byPet.map((pet) => pet.client_code))].filter(
-      (code) => !known.has(code),
-    );
+    // A pet points to its owner's row.
+    const known = new Set(owners.map((owner) => owner.id));
+    const more = [...new Set(byPet.map((pet) => pet.client))].filter((id) => !known.has(id));
     const extra =
       more.length === 0
         ? []
-        : await Clients().find({ filter: { column: "code", op: "in", value: more }, limit: 20 });
+        : await Clients().find({ filter: { column: "id", op: "in", value: more }, limit: 20 });
     return [...owners, ...extra];
   }, [query]);
   const rows = found.data ?? [];
@@ -120,10 +120,11 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
   const data = useQuery(async () => {
     const [client] = await Clients().find({ filter: { column: "code", value: code }, limit: 1 });
     if (!client) return null;
-    const [pets, visits, unpaid] = await Promise.all([
-      Pets().find({ filter: { column: "client_code", value: code }, sort: ["name"], limit: 50 }),
+    // Pets, visits and invoices point to the client's row, and to their clinic's.
+    const [pets, visits, unpaid, clinics] = await Promise.all([
+      Pets().find({ filter: { column: "client", value: client.id }, sort: ["name"], limit: 50 }),
       Appointments().find({
-        filter: { column: "client_code", value: code },
+        filter: { column: "client", value: client.id },
         sort: ["-starts_at"],
         limit: 100,
       }),
@@ -131,16 +132,18 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
         measures: ["count", "sum:total"],
         filter: {
           and: [
-            { column: "client_code", value: code },
+            { column: "client", value: client.id },
             { column: "status", value: "unpaid" },
           ],
         },
       }),
+      Clinics().find({ limit: 100 }),
     ]);
     return {
       client,
       pets,
       visits,
+      clinicName: new Map(clinics.map((clinic) => [clinic.id, clinic.name])),
       owed: totalOf(unpaid, "sum:total"),
       owedCount: totalOf(unpaid, "count"),
     };
@@ -155,7 +158,7 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
       </EmptyState>
     );
   }
-  const { client, pets, visits, owed, owedCount } = data.data;
+  const { client, pets, visits, owed, owedCount, clinicName } = data.data;
   const now = Date.now();
   const upcoming = visits
     .filter((visit) => new Date(visit.starts_at).getTime() >= now && visit.status === "booked")
@@ -170,7 +173,7 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="m-0 text-title">{client.name}</h2>
             <p className="m-0 font-mono text-meta text-ink-muted">
-              {client.code} · registered at {client.home_clinic}
+              {client.code} · registered at {clinicName.get(client.home_clinic) ?? "another clinic"}
             </p>
           </div>
         </div>
@@ -236,10 +239,20 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title={`Coming up (${upcoming.length})`}>
-          <VisitList visits={upcoming} pets={pets} empty="Nothing booked." />
+          <VisitList
+            visits={upcoming}
+            pets={pets}
+            clinicName={clinicName}
+            empty="Nothing booked."
+          />
         </Panel>
         <Panel title="Past visits">
-          <VisitList visits={past.slice(0, 15)} pets={pets} empty="No visits yet." />
+          <VisitList
+            visits={past.slice(0, 15)}
+            pets={pets}
+            clinicName={clinicName}
+            empty="No visits yet."
+          />
         </Panel>
       </div>
     </div>
@@ -249,6 +262,7 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
 function VisitList({
   visits,
   pets,
+  clinicName,
   empty,
 }: {
   visits: {
@@ -262,6 +276,8 @@ function VisitList({
   }[];
   /** The owner's pets: a visit points to one by its ID. */
   pets: { id: string; name: string }[];
+  /** Each clinic's name by its row's ID: a visit points to its clinic. */
+  clinicName: Map<string, string>;
   empty: string;
 }) {
   if (visits.length === 0) return <p className="m-0 text-ink-muted">{empty}</p>;
@@ -278,7 +294,8 @@ function VisitList({
               {nameOf(visit.pet) ?? visit.number} · {visit.reason}
             </span>
             <span className="font-mono text-meta text-ink-muted">
-              {day(dayOf(visit.starts_at))} {clock(visit.starts_at)} · {visit.clinic}
+              {day(dayOf(visit.starts_at))} {clock(visit.starts_at)} ·{" "}
+              {clinicName.get(visit.clinic) ?? ""}
             </span>
           </span>
           <StatusBadge status={visit.status} />

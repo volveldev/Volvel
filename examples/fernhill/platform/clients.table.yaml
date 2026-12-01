@@ -15,15 +15,11 @@ body:
       type: text
       required: true
     home_clinic:
-      type: enum
+      type: reference
+      description: The clinic the owner registered at. Its front desk sees the owner.
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     notes:
       type: text
   display: name
@@ -32,7 +28,7 @@ body:
     rules:
       - allow: all
         when:
-          column: home_clinic
+          column: home_clinic.code
           in: groups
       - allow: read
         when:
@@ -40,5 +36,4 @@ body:
           equals:
             attribute: client_id
   indexes:
-    - - home_clinic
     - - phone

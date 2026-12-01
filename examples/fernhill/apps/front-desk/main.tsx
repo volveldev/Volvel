@@ -62,20 +62,20 @@ function App() {
     () => (clinics.data ?? []).filter((clinic) => own.length === 0 || own.includes(clinic.code)),
     [clinics.data, own],
   );
-  const options = mine.map((clinic) => ({
-    value: clinic.code,
-    label: clinic.name.replace(/^Fernhill /, ""),
-  }));
+  // Each clinic by its code (what the scripts take), its name, and its row's ID (what the
+  // tables' clinic columns point to).
+  const options = mine.map((clinic) => ({ value: clinic.code, label: clinic.name, id: clinic.id }));
   const clinic = options.some((one) => one.value === chosen) ? chosen : (options[0]?.value ?? "");
   const current = mine.find((one) => one.code === clinic);
+  const clinicId = current?.id ?? "";
   const waiting = useQuery(
     async () =>
-      clinic
+      clinicId
         ? totalOf(
             await Registrations().aggregate({
               filter: {
                 and: [
-                  { column: "clinic", value: clinic },
+                  { column: "clinic", value: clinicId },
                   { column: "status", value: "new" },
                 ],
               },
@@ -83,7 +83,7 @@ function App() {
             "count",
           )
         : 0,
-    [clinic, section],
+    [clinicId, section],
   );
 
   const who = principal.name ?? principal.email ?? "Signed in";
@@ -104,7 +104,7 @@ function App() {
           <Book
             key={`${clinic}-${bookFor ?? ""}`}
             clinic={clinic}
-            clinicOptions={mine.map((one) => ({ value: one.code, label: one.name }))}
+            clinicOptions={options}
             clientCode={bookFor}
             onBooked={(_number, code) => {
               setBookFor(undefined);
@@ -125,13 +125,13 @@ function App() {
           />
         );
       case "stock":
-        return <Stock clinic={clinic} />;
+        return <Stock clinic={clinicId} />;
       case "callbacks":
-        return <Callbacks clinic={clinic} />;
+        return <Callbacks clinic={clinicId} />;
       default:
         return (
           <Board
-            clinic={clinic}
+            clinic={clinicId}
             onOpenClient={(code) => {
               setClient(code);
               go("clients");
@@ -160,7 +160,7 @@ function App() {
               label="Clinic"
               size="small"
               value={clinic}
-              options={options}
+              options={options.map(({ value, label }) => ({ value, label }))}
               onChange={choose}
             />
           ) : null}

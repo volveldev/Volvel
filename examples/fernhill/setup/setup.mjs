@@ -430,7 +430,10 @@ step("A sample for the sandbox's reorder flow: Amoxicillin low");
   const lines = await admin.get(
     `${D}/rows/inventory?filter=${encodeURIComponent(JSON.stringify({ column: "sku", value: "MED-AMOX" }))}&limit=10`,
   );
-  const line = lines.items.find((row) => row.clinic === "northside") ?? lines.items[0];
+  // A stock line points to its clinic's row; the flow's event names the clinic by its code.
+  const clinics = (await admin.get(`${D}/rows/clinics?limit=10`)).items;
+  const codeOf = (id) => clinics.find((clinic) => clinic.id === id)?.code;
+  const line = lines.items.find((row) => codeOf(row.clinic) === "northside") ?? lines.items[0];
   if (line) {
     await admin.post(`${D}/flow-samples`, {
       flow: "inventory/reorder",
@@ -438,7 +441,7 @@ step("A sample for the sandbox's reorder flow: Amoxicillin low");
       name: "Amoxicillin low",
       input: {
         line: line.id,
-        clinic: line.clinic,
+        clinic: codeOf(line.clinic),
         sku: line.sku,
         item: line.item,
         on_hand: 3,
@@ -456,11 +459,14 @@ const rows = async (base, table, filter) =>
     )
   ).items;
 const owners = [];
+const homeClinics = (await admin.get(`${P}/rows/clinics?limit=10`)).items;
 for (const code of ["C-1001", "C-1030", "C-1055"]) {
   const [owner] = await rows(P, "clients", { column: "code", value: code });
   const email = owner.email;
   await endUser(email, owner.name, [], { client_id: code });
-  owners.push({ code, name: owner.name, email, clinic: owner.home_clinic });
+  // A client points to their home clinic's row: demo.json names it by its code.
+  const clinic = homeClinics.find((one) => one.id === owner.home_clinic)?.code;
+  owners.push({ code, name: owner.name, email, clinic });
 }
 
 // ----- A morning's activity -----
@@ -629,7 +635,8 @@ const draftInSandbox = (path, kind, body) =>
     create: true,
   });
 await draftInSandbox("reports/visits-by-clinic", "query", {
-  sql: "select clinic, count(*) as visits from appointments group by clinic order by visits desc",
+  // A visit points to its clinic's row: the query joins clinics to name it.
+  sql: "select c.name as clinic, count(*) as visits from appointments a join clinics c on c.id = a.clinic group by c.name order by visits desc",
 });
 await draftInSandbox("boards/clinic-visits", "dashboard", {
   title: "Visits by clinic",
@@ -706,7 +713,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             visual: { table: "appointments", measures: [{ fn: "count", as: "visits" }] },
           },
           filters: [
-            { filter: "q", columns: ["number", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "pet", "client", "reason"] },
             { filter: "clinic", column: "clinic" },
             { filter: "when", column: "starts_at" },
           ],
@@ -730,7 +737,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             },
           },
           filters: [
-            { filter: "q", columns: ["number", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "pet", "client", "reason"] },
             { filter: "clinic", column: "clinic" },
             { filter: "when", column: "starts_at" },
           ],
@@ -779,7 +786,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             },
           },
           filters: [
-            { filter: "q", columns: ["number", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "pet", "client", "reason"] },
             { filter: "when", column: "starts_at" },
           ],
         },
@@ -832,7 +839,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
                 visual: { table: "appointments", measures: [{ fn: "count", as: "visits" }] },
               },
               filters: [
-                { filter: "q", columns: ["number", "client_code", "reason"] },
+                { filter: "q", columns: ["number", "pet", "client", "reason"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "when", column: "starts_at" },
               ],
@@ -849,7 +856,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
             rows: {
               source: { visual: { table: "appointments", sort: [{ by: "starts_at" }] } },
               filters: [
-                { filter: "q", columns: ["number", "client_code", "reason"] },
+                { filter: "q", columns: ["number", "pet", "client", "reason"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "when", column: "starts_at" },
               ],

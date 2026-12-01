@@ -4,7 +4,7 @@ body:
   columns:
     code:
       type: text
-      description: What the clinic is called in other tables' clinic columns and in its front desk's group.
+      description: "The clinic's key: its front desk's group is named by it (northside), the rules read it through other tables' clinic references, and a page filter's link names the clinic by it."
       required: true
       unique: true
     name:

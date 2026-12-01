@@ -37,7 +37,8 @@ function View() {
   if (!clinic) {
     return <p style={{ margin: 8 }}>No clinic has the code "{config.clinic}".</p>;
   }
-  const booked = bookedFor(visits, config.clinic);
+  // The visits are gathered by their clinic, a reference: each row holds the clinic's row ID.
+  const booked = bookedFor(visits, [String(clinic.id), config.clinic]);
   const capacity = Math.max(
     1,
     Math.round(((minutes(clinic.closes) - minutes(clinic.opens)) / 60) * config.perHour),

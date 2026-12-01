@@ -22,17 +22,20 @@ By the end you will have a query that counts Fernhill's visits by clinic from a 
 2. Click in the editor and write one `select`. Name a table by its path, and write each value that changes as `$1`, `$2` and so on, with a cast so the database knows its type:
 
    ```sql
-   select clinic, count(*) as visits
-   from appointments
-   where starts_at::date >= $1::date
-   group by clinic
+   select c.name as clinic, count(*) as visits
+   from appointments a
+   join clinics c on c.id = a.clinic
+   where a.starts_at::date >= $1::date
+   group by c.name
    order by visits desc
    ```
+
+   A visit points to its clinic's row, so the query joins `clinics` to name each clinic.
 
    A field appears under the editor for `$1`, labeled `$1`. Until you name a parameter in the next step, it is saved as `p1` and a saved query's field reads **p1**.
 3. Open **What each parameter is**. Set **Name of parameter 1** to `since`, **Type of parameter 1** to `date`, **Label of parameter 1** to `From` and **Default of parameter 1** to a day, such as `2026-09-01`. The field above now reads **From** and holds that day.
 4. Leave **Rows to return** at 1000, or set a whole number from 1 to 10,000.
-5. Press **Run**, or :kbd[Ctrl+Enter] (:kbd[⌘↵]). A line under the fields says "3 rows · 25 ms · read appointments" with the time the run took, and a table shows `clinic` and `visits`.
+5. Press **Run**, or :kbd[Ctrl+Enter] (:kbd[⌘↵]). A line under the fields says "3 rows · 25 ms · read appointments, clinics" with the time the run took, and a table shows `clinic` and `visits`.
 6. To try another day, change **From** and press **Run** again.
 :::
 

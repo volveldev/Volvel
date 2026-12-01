@@ -16,7 +16,7 @@ You will have a published app that lists Fernhill's invoices, opens one in a sid
 :::steps
 1. **Make the app.** Sign in as Maya in the Sandbox. Press **Build**, then **App Builder**, then **Make an app**. In **Name** type `tut Invoices`. The **Address** fills in as `tut-invoices`. Press **Make the app**.
 
-2. **Add the table.** Press **Add to page**, and under **WORK WITH RECORDS** press **Table**. In the settings press **Source**. In **Where it reads from** choose **Invoices**. The canvas fills with invoices: Number, Status, Appointment, Client code, Clinic, Total, Issued on and Payment ref. The money is drawn as dollars.
+2. **Add the table.** Press **Add to page**, and under **WORK WITH RECORDS** press **Table**. In the settings press **Source**. In **Where it reads from** choose **Invoices**. The canvas fills with invoices: Number, Status, Appointment, Client, Clinic, Total, Issued on and Payment ref. A client and a clinic are rows of other tables, shown by their names, such as George Lewis and Northside. The money is drawn as dollars.
 
 3. **Title it.** Choose the **Display** tab. Under **HEADING** press **Title**, type `Invoices` and press :kbd[Enter].
 
@@ -32,7 +32,7 @@ You will have a published app that lists Fernhill's invoices, opens one in a sid
    The screen says it is "Checked on the server too: hiding the button is not what stops other people." A button the person may not press is shown grayed out, not hidden.
    :::
 
-8. **Add a form for a new invoice.** Press **Add to page**, and under **WORK WITH RECORDS** press **Form**. In **What should this form do?** leave **Create a record**. **Table** already reads **Invoices**: the table you are on. The dialog lists the fields with the table's rules: Number, Client code, Clinic and Total are required, Status is "Unpaid by default" and Issued on is "today by default". **Opens as** reads **Modal: “New invoice”**. Press **Create form**. The page list gains **New invoice**, a **Modal**, and the table gets a **New invoice** button.
+8. **Add a form for a new invoice.** Press **Add to page**, and under **WORK WITH RECORDS** press **Form**. In **What should this form do?** leave **Create a record**. **Table** already reads **Invoices**: the table you are on. The dialog lists the fields with the table's rules: Number, Client, Clinic and Total are required, Status is "Unpaid by default" and Issued on is "today by default". **Opens as** reads **Modal: “New invoice”**. Press **Create form**. The page list gains **New invoice**, a **Modal**, and the table gets a **New invoice** button.
 
    ::screenshot{name=console/tut-invoices-builder alt="The App Builder with the Invoices table, the pages Invoice detail and New invoice listed, and the table's Actions settings showing Mark paid limited to Billing"}
 
@@ -40,7 +40,7 @@ You will have a published app that lists Fernhill's invoices, opens one in a sid
 
 10. **Use it as Rowan.** In a second window sign in as Rowan and open `/apps/fernhill/sandbox/tut-invoices/` on the instance. The header shows **tut Invoices**. The newest invoice is at the top of the table headed **Invoices**, and each row has **Mark paid** at its end.
 
-11. **Make an invoice.** Press **New invoice**. Fill in **Number** `TUT-001` (a number may be used once: if an earlier run of this tutorial left `TUT-001`, the form says "Another row already has this value." and you delete that row first, as in **What you built**), **Client code** `C-1001`, **Clinic** `northside` and **Total** `42.00`. **Status** already reads `unpaid` and **Issued on** has today's date. Press **Create invoice**. The window closes and the table's count goes up by one. The new row is first: `TUT-001`, `unpaid`, `$42.00`.
+11. **Make an invoice.** Press **New invoice**. Fill in **Number** `TUT-001` (a number may be used once: if an earlier run of this tutorial left `TUT-001`, the form says "Another row already has this value." and you delete that row first, as in **What you built**), **Client** (type `George` and choose **George Lewis**), **Clinic** (choose **Northside**) and **Total** `42.00`. **Status** already reads `unpaid` and **Issued on** has today's date. Press **Create invoice**. The window closes and the table's count goes up by one. The new row is first: `TUT-001`, `unpaid`, `$42.00`.
 
 12. **Mark it paid.** On the `TUT-001` row press **Mark paid**. The status of the row changes to `paid`.
 

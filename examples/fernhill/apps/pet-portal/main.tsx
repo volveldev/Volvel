@@ -275,7 +275,8 @@ function Home({ mine }: { mine: Mine }) {
       )
       .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
   const firstName = mine.me?.name.split(" ")[0];
-  const home = mine.clinics.find((clinic) => clinic.code === mine.me?.home_clinic);
+  // A client points to their home clinic's row.
+  const home = mine.clinics.find((clinic) => clinic.id === mine.me?.home_clinic);
 
   return (
     <div className="grid gap-5">
@@ -403,7 +404,7 @@ function VisitCard({
               {upcoming ? (
                 <ClinicLine clinic={clinic} />
               ) : (
-                <p className="m-0 text-sm text-ink-muted">{clinic?.name ?? visit.clinic}</p>
+                <p className="m-0 text-sm text-ink-muted">{clinic?.name}</p>
               )}
               {visit.notes ? <p className="m-0 text-sm">{visit.notes}</p> : null}
             </div>
@@ -419,7 +420,8 @@ function VisitCard({
 
 function Visits({ mine }: { mine: Mine }) {
   const now = Date.now();
-  const clinicOf = (code: string) => mine.clinics.find((clinic) => clinic.code === code);
+  // A visit points to its clinic's row.
+  const clinicOf = (id: string) => mine.clinics.find((clinic) => clinic.id === id);
   const petOf = (id: string) => mine.pets.find((pet) => pet.id === id);
   const upcoming = mine.visits
     .filter((visit) => UPCOMING.has(visit.status) && Date.parse(visit.starts_at) > now - 3_600_000)
@@ -495,7 +497,9 @@ function Book({
 }) {
   const toast = useToast();
   const [pet, setPet] = useState(chosenPet ?? mine.pets[0]?.id ?? "");
-  const [clinic, setClinic] = useState(mine.me?.home_clinic ?? mine.clinics[0]?.code ?? "");
+  // Chosen by its code, which the scripts take. A client points to their home clinic's row.
+  const homeCode = mine.clinics.find((one) => one.id === mine.me?.home_clinic)?.code;
+  const [clinic, setClinic] = useState(homeCode ?? mine.clinics[0]?.code ?? "");
   const [reason, setReason] = useState<Reason>("Checkup");
   const [date, setDate] = useState(clinicToday);
   const [slot, setSlot] = useState<string>();
@@ -596,10 +600,7 @@ function Book({
             onChange={setClinic}
             options={mine.clinics.map((one) => ({
               value: one.code,
-              label:
-                one.code === mine.me?.home_clinic
-                  ? `${one.name.replace("Fernhill ", "")} (yours)`
-                  : one.name.replace("Fernhill ", ""),
+              label: one.id === mine.me?.home_clinic ? `${one.name} (yours)` : one.name,
             }))}
           />
         </div>

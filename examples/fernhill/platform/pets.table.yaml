@@ -1,6 +1,6 @@
 schemaVersion: 1
 body:
-  description: Every animal on the books, with its owner's client code.
+  description: Every animal on the books, with its owner and its clinic.
   columns:
     name:
       type: text
@@ -20,20 +20,17 @@ body:
       type: date
     weight_lb:
       type: number
-    client_code:
-      type: text
-      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
+    client:
+      type: reference
+      description: "The owner. A pet owner reads the row when their portal account's client_id is this client's code, such as C-1001."
       required: true
+      references: clients
+      onDelete: restrict
     clinic:
-      type: enum
+      type: reference
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     alert:
       type: text
   display: label
@@ -42,13 +39,10 @@ body:
     rules:
       - allow: all
         when:
-          column: clinic
+          column: clinic.code
           in: groups
       - allow: read
         when:
-          column: client_code
+          column: client.code
           equals:
             attribute: client_id
-  indexes:
-    - - client_code
-    - - clinic

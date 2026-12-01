@@ -10,20 +10,17 @@ body:
       type: reference
       references: appointments
       onDelete: restrict
-    client_code:
-      type: text
-      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
+    client:
+      type: reference
+      description: "The owner. A pet owner reads the row when their portal account's client_id is this client's code, such as C-1001."
       required: true
+      references: clients
+      onDelete: restrict
     clinic:
-      type: enum
+      type: reference
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     total:
       type: integer
       description: What is owed, in cents.
@@ -60,15 +57,14 @@ body:
     rules:
       - allow: read
         when:
-          column: clinic
+          column: clinic.code
           in: groups
       - allow: read
         when:
-          column: client_code
+          column: client.code
           equals:
             attribute: client_id
   indexes:
     - - clinic
       - issued_on
-    - - client_code
     - - status

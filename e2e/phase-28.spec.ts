@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { fernhillTenant } from "./fernhill.ts";
+import { fernhillRows, fernhillTenant } from "./fernhill.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -73,6 +73,8 @@ let owner: Page;
 let W: string;
 let L: string;
 let TENANT_ID: string;
+/** Fernhill's clinics and clients by code: an invoice points to them by their row IDs. */
+let fernhill: Awaited<ReturnType<typeof fernhillRows>>;
 
 // biome-ignore lint/suspicious/noExplicitAny: widgets are inspected freely
 type Wid = any;
@@ -261,11 +263,12 @@ test.beforeAll(async ({ browser }) => {
   W = `/tenants/${tenant.id}/workspaces/${sandbox.id}`;
   L = `/t/${tenant.id}/workspaces/${sandbox.id}`;
 
+  fernhill = await fernhillRows((path) => ok(owner, "GET", path), W);
   for (const one of INVOICES) {
     const row = await ok(owner, "POST", `${W}/rows/invoices`, {
       number: numberOf(one.key),
-      client_code: `CZ${stamp.toUpperCase()}${one.key.toUpperCase()}`,
-      clinic: one.clinic,
+      client: fernhill.client("C-1001").id,
+      clinic: fernhill.clinic(one.clinic),
       total: one.total,
       status: one.status,
       issued_on: day(one.ago),
@@ -2372,17 +2375,19 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   await expect(sheet).toContainText(made.a?.number ?? "");
   // Edit in place: the clinic is changed where it stands, and the invoice has it.
   await sheet.getByRole("button", { name: "Edit Clinic" }).click();
-  // The clinic is an enum: it is chosen from its values.
-  await sheet.getByRole("combobox", { name: "Clinic" }).selectOption("hilltop");
+  // The clinic is a reference: it is chosen by the name of its row.
+  await sheet.getByRole("combobox", { name: "Clinic" }).selectOption({ label: "Hilltop" });
   await owner.keyboard.press("Enter");
   await expect
     .poll(async () => (await ok(owner, "GET", `${W}/row/${made.a?.id}/invoices`)).clinic, {
       message: "the clinic edited in place is saved",
     })
-    .toBe("hilltop");
+    .toBe(fernhill.clinic("hilltop"));
   await expect(sheet.getByRole("alert"), "no error is shown").toHaveCount(0);
   // Its own clinic again: what the other walks count by clinic is theirs.
-  await ok(owner, "PATCH", `${W}/row/${made.a?.id}/invoices`, { clinic: "northside" });
+  await ok(owner, "PATCH", `${W}/row/${made.a?.id}/invoices`, {
+    clinic: fernhill.clinic("northside"),
+  });
   // Back to the table, as a person would open it again.
   await openServed(owner, "invoices");
 
@@ -2397,8 +2402,12 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   await expect(modal).toBeVisible();
   const number = `${PREFIX}-NEW`;
   await modal.getByRole("textbox", { name: "Number" }).fill(number);
-  await modal.getByRole("textbox", { name: "Client code" }).fill(`CZ${stamp.toUpperCase()}NEW`);
-  await modal.getByRole("combobox", { name: "Clinic" }).selectOption("northside");
+  // The client and the clinic are references: each is found by its name and chosen.
+  const client = fernhill.client("C-1001");
+  await modal.getByRole("combobox", { name: "Client" }).fill(client.name);
+  await owner.getByRole("option", { name: client.name }).click();
+  await modal.getByRole("combobox", { name: "Clinic" }).fill("Northside");
+  await owner.getByRole("option", { name: "Northside" }).click();
   // Money kept in cents is typed as money: 42.00 is the 4200 cents the row keeps.
   await modal.getByRole("textbox", { name: "Total" }).fill("42.00");
   await modal.getByRole("combobox", { name: "Status" }).selectOption("unpaid");
@@ -2522,10 +2531,10 @@ test("Acceptance, the pet owners' portal: an owner signs in on a phone and sees 
   const me = clients.find((one) => one.email === OWNER_EMAIL);
   expect(me, "the sandbox has George Lewis").toBeTruthy();
   const pets = ((await ok(owner, "GET", `${W}/rows/pets?limit=200`)).items as Wid[]).filter(
-    (one) => one.client_code === me?.code,
+    (one) => one.client === me?.id,
   );
   const others = ((await ok(owner, "GET", `${W}/rows/pets?limit=200`)).items as Wid[]).filter(
-    (one) => one.client_code !== me?.code && !pets.some((mine) => mine.name === one.name),
+    (one) => one.client !== me?.id && !pets.some((mine) => mine.name === one.name),
   );
   expect(pets.length, "he has pets").toBeGreaterThan(0);
   expect(others.length, "others have pets too").toBeGreaterThan(0);

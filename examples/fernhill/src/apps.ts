@@ -34,8 +34,15 @@ const narrowedBy = (dateFilter: string, dateColumn: string, clinic = true) => [
   { filter: dateFilter, column: dateColumn },
 ];
 
-/** What Money's search looks in, on an invoice. */
-const INVOICE_SEARCH = ["number", "client_code", "payment_ref"];
+/**
+ * A visit and an invoice point to their client. A search of `client` finds the client's name,
+ * and of `client.code` their code (C-1030), through a join to clients: every input a search
+ * narrows follows it.
+ */
+const FOLLOW_CLIENT = ["client"];
+
+/** What Money's search looks in, on an invoice: its number, the client's name and code, the payment. */
+const INVOICE_SEARCH = ["number", "client", "client.code", "payment_ref"];
 
 /**
  * What Money's bar narrows an invoice by: the words typed, the clinic, the Issued range and
@@ -75,6 +82,7 @@ const invoiceValue = (
   source: {
     visual: {
       table: "invoices",
+      joins: FOLLOW_CLIENT,
       filters: only,
       measures: [{ fn, column: "total", as }],
     },
@@ -88,6 +96,7 @@ const invoicesBy = (group: { column: string; bucket?: "week" }): Record<string, 
     source: {
       visual: {
         table: "invoices",
+        joins: FOLLOW_CLIENT,
         filters: [NOT_VOID],
         groupBy: [group],
         measures: [{ fn: "sum", column: "total", as: "invoiced" }],
@@ -97,9 +106,8 @@ const invoicesBy = (group: { column: string; bucket?: "week" }): Record<string, 
   },
 });
 
-/** What the search of Visits looks in, on a visit: the pet, the owner's code and the reason. */
-// A visit names its pet by reference, which a search does not read: search the visit itself.
-const VISIT_SEARCH = ["number", "client_code", "reason"];
+/** What the search of Visits looks in, on a visit: its number, the pet, the client's name and code, the reason. */
+const VISIT_SEARCH = ["number", "pet", "client", "client.code", "reason"];
 
 /** What Visits' bar narrows a visit by: the words typed, the clinic and the range of dates. */
 const visitFilters = () => [
@@ -113,6 +121,7 @@ const visitsBy = (column: string): Record<string, DataInput> => ({
     source: {
       visual: {
         table: "appointments",
+        joins: FOLLOW_CLIENT,
         groupBy: [{ column }],
         measures: [{ fn: "count", as: "visits" }],
       },
@@ -127,6 +136,7 @@ const visitCount = (statuses: string[] = []): Record<string, DataInput> => ({
     source: {
       visual: {
         table: "appointments",
+        joins: FOLLOW_CLIENT,
         ...(statuses.length > 0
           ? { filters: [{ column: "status", op: "in", value: statuses }] }
           : {}),
@@ -160,7 +170,7 @@ const openSheet = (page: string) => ({
 /** What an invoice shows, in the order the front desk reads it, in sections two across. */
 const INVOICE_FIELDS = [
   { column: "clinic", section: "Invoice" },
-  { column: "client_code", label: "Client", section: "Invoice" },
+  { column: "client", section: "Invoice" },
   { column: "total", label: "Total", format: DOLLARS, section: "Invoice" },
   { column: "issued_on", label: "Issued", section: "Invoice" },
   { column: "paid_at", label: "Paid on", section: "Payment" },
@@ -170,7 +180,7 @@ const INVOICE_FIELDS = [
 
 /** The fields of an invoice a form asks for. A column's own rules say what is required. */
 const INVOICE_FORM_FIELDS = [
-  { column: "client_code", label: "Client" },
+  { column: "client" },
   { column: "clinic" },
   { column: "total", label: "Total", format: DOLLARS },
   { column: "status" },
@@ -193,16 +203,11 @@ const REORDER_LINE = {
     },
     steps: [
       {
-        do: "flow" as const,
-        path: "inventory/reorder",
-        input: {
-          line: { record: "id", of: "event" as const },
-          clinic: { record: "clinic", of: "event" as const },
-          sku: { record: "sku", of: "event" as const },
-          item: { record: "item", of: "event" as const },
-          on_hand: { record: "on_hand", of: "event" as const },
-          quantity: { record: "reorder_qty", of: "event" as const },
-        },
+        // The reorder flow takes the clinic's code, and a stock line holds its clinic's row ID:
+        // the script reads the code and says the line is low, which starts the flow.
+        do: "script" as const,
+        path: "inventory/reorder-line",
+        input: { line: { record: "id", of: "event" as const } },
       },
       { do: "message" as const, text: "The order is on its way to be priced." },
     ],
@@ -380,6 +385,7 @@ export const performance = defineInterface({
               source: {
                 visual: {
                   table: "invoices",
+                  joins: FOLLOW_CLIENT,
                   filters: [NOT_VOID],
                   measures: [{ fn: "sum", column: "total", as: "invoiced" }],
                 },
@@ -446,7 +452,11 @@ export const performance = defineInterface({
           data: {
             rows: {
               source: {
-                visual: { table: "invoices", sort: [{ by: "issued_on", descending: true }] },
+                visual: {
+                  table: "invoices",
+                  joins: FOLLOW_CLIENT,
+                  sort: [{ by: "issued_on", descending: true }],
+                },
               },
               filters: invoiceFilters(),
             },
@@ -457,7 +467,7 @@ export const performance = defineInterface({
             columns: [
               { column: "number" },
               { column: "clinic" },
-              { column: "client_code", label: "Client" },
+              { column: "client" },
               {
                 column: "total",
                 label: "Total",
@@ -602,7 +612,11 @@ export const performance = defineInterface({
           data: {
             rows: {
               source: {
-                visual: { table: "appointments", sort: [{ by: "starts_at", descending: true }] },
+                visual: {
+                  table: "appointments",
+                  joins: FOLLOW_CLIENT,
+                  sort: [{ by: "starts_at", descending: true }],
+                },
               },
               filters: visitFilters(),
             },
@@ -632,6 +646,7 @@ export const performance = defineInterface({
               source: {
                 visual: {
                   table: "appointments",
+                  joins: FOLLOW_CLIENT,
                   sort: [{ by: "starts_at", descending: true }],
                   limit: 20,
                 },
@@ -1012,7 +1027,7 @@ export const performance = defineInterface({
               { column: "clinic" },
               { column: "vet" },
               { column: "reason" },
-              { column: "client_code", label: "Client" },
+              { column: "client" },
               { column: "checked_in_at", label: "Checked in" },
               { column: "notes" },
             ],

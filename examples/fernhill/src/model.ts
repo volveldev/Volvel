@@ -9,10 +9,10 @@ export { APPOINTMENT_STATES, CLINICS, REASONS } from "./constants.ts";
  *
  * Who sees what is decided by the tables' rules, not by the apps:
  *
- * - Front-desk staff are end users in a group named after their clinic. They
- *   see and change the rows whose `clinic` column names that group.
+ * - Front-desk staff are end users in a group named after their clinic's code.
+ *   They see and change the rows whose `clinic` points to that clinic.
  * - Pet owners are end users with a `client_id` attribute. They read the rows
- *   whose `client_code` equals it.
+ *   whose `client` points to the client with that code.
  * - Practice managers and vets are members of the tenant. Their roles let them
  *   read everything.
  */

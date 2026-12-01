@@ -25,7 +25,7 @@ By the end you will have seen a page of a Chart, a Table and a Text at 390 px an
 :::steps
 1. Select the Chart, press **More about Chart** (**⋯**) at the top of its settings and choose **Layout**.
 2. Type `5` in **Priority**. A higher number stays nearer the top when the page stacks, and a widget with none counts as 0. On the phone the Chart now comes before the Table. The line above the page says "1 widget changed by hand."
-3. Press **Back to settings**. Select the Table, open **Display**, press the name of a column such as **Client code**, and turn on **Hide on phones**. On a phone the Table is drawn as a list: the first column is the title, the rest run in a line, and the hidden column is left out.
+3. Press **Back to settings**. Select the Table, open **Display**, press the name of a column such as **Clinic**, and turn on **Hide on phones**. On a phone the Table is drawn as a list: the first column is the title, the rest run in a line, and the hidden column is left out.
 4. To leave a whole widget out, select the Text, press **⋯**, then **Layout**. Under **Smaller screens**, under **On narrow screens**, choose **Hide**. The page then shows "Text is hidden on phones" in its place while you build, and a reader on a phone does not see it. The other choices are in the table below.
 :::
 

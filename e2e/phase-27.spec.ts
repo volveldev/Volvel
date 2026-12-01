@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { fernhillTenant } from "./fernhill.ts";
+import { fernhillRows, fernhillTenant } from "./fernhill.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -76,6 +76,8 @@ let owner: Page;
 /** The workspace's address in the API, and in the console. */
 let W: string;
 let L: string;
+/** The walk's own clients, one for each invoice, to search for by code: their row IDs. */
+const clientIds: string[] = [];
 /** Where the served app is, with the closing slash. */
 let base: string;
 let board = "";
@@ -260,16 +262,26 @@ test.beforeAll(async ({ browser }) => {
   W = `/tenants/${tenant.id}/workspaces/${sandbox.id}`;
   L = `/t/${tenant.id}/workspaces/${sandbox.id}`;
 
-  // Three invoices of the walk's, each with a client code of its own to search for.
+  // Three invoices of the walk's, each for a client of its own whose code is searched for. An
+  // invoice points to its client and its clinic by their row IDs.
+  const fernhill = await fernhillRows((path) => ok(owner, "GET", path), W);
+  const northside = fernhill.clinic("northside");
   for (const [which, total] of [
     ["a", 12345],
     ["b", 20000],
     ["sheet", 5500],
   ] as const) {
+    const client = await ok(owner, "POST", `${W}/rows/clients`, {
+      code: invoice[which].code,
+      name: `Walk client ${invoice[which].code}`,
+      phone: "(503) 555-0100",
+      home_clinic: northside,
+    });
+    clientIds.push(client.items[0].id);
     const made = await ok(owner, "POST", `${W}/rows/invoices`, {
       number: invoice[which].number,
-      client_code: invoice[which].code,
-      clinic: "northside",
+      client: client.items[0].id,
+      clinic: northside,
       total,
       status: "unpaid",
       issued_on: today,
@@ -382,6 +394,7 @@ test.afterAll(async () => {
   for (const one of Object.values(invoice)) {
     if (one.id) await call(owner, "DELETE", `${W}/rows/invoices/${one.id}`);
   }
+  for (const id of clientIds) await call(owner, "DELETE", `${W}/rows/clients/${id}`);
   if (board) await call(owner, "DELETE", `${W}/dashboards/${board}`);
   for (const path of [PAGE, SUGGEST, APP]) await call(owner, "DELETE", `${W}/drafts/${path}`);
   await owner.context().close();

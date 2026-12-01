@@ -22,9 +22,6 @@ function random(seed: number) {
 
 type Species = Insert<"pets">["species"];
 
-/** How a clinic's code reads in a label: northside is Northside. */
-const clinicWord = (code: string) => code.charAt(0).toUpperCase() + code.slice(1);
-
 const CLINIC_ROWS: {
   code: ClinicCode;
   name: string;
@@ -36,7 +33,7 @@ const CLINIC_ROWS: {
 }[] = [
   {
     code: "northside",
-    name: "Fernhill Northside",
+    name: "Northside",
     phone: "(503) 555-0101",
     address: "4815 NE 33rd Ave, Portland, OR 97211",
     opens: "08:00",
@@ -45,7 +42,7 @@ const CLINIC_ROWS: {
   },
   {
     code: "riverside",
-    name: "Fernhill Riverside",
+    name: "Riverside",
     phone: "(503) 555-0102",
     address: "1220 SE Water Ave, Portland, OR 97214",
     opens: "08:30",
@@ -54,7 +51,7 @@ const CLINIC_ROWS: {
   },
   {
     code: "hilltop",
-    name: "Fernhill Hilltop",
+    name: "Hilltop",
     phone: "(503) 555-0103",
     address: "3075 SW Council Crest Dr, Portland, OR 97239",
     opens: "09:00",
@@ -379,7 +376,14 @@ export const seedDemo = defineScript({
       for (let at = 0; at < rows.length; at += 500) await write(rows.slice(at, at + 500));
     };
 
-    await ctx.table("clinics").insertMany(CLINIC_ROWS);
+    // Every other table points to a clinic, and a pet, a visit and an invoice to a client, by
+    // the row's ID: the codes are what people and the rules read through those references.
+    const clinicRows = (await ctx.table("clinics").insertMany(CLINIC_ROWS)) as {
+      id: string;
+      code: string;
+    }[];
+    const clinicIds = new Map(clinicRows.map((row) => [row.code, row.id]));
+    const clinicId = (code: string) => clinicIds.get(code) as string;
 
     // Owners, numbered across the group, each registered at one clinic.
     const owners: { code: string; name: string; phone: string; clinic: ClinicCode }[] = [];
@@ -403,16 +407,21 @@ export const seedDemo = defineScript({
         number += 1;
       }
     }
-    await ctx.table("clients").insertMany(
+    const clientRows: { id: string; code: string }[] = [];
+    await inChunks(
       owners.map((owner, index) => ({
         code: owner.code,
         name: owner.name,
         email: `${owner.name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.net`,
         phone: owner.phone,
-        home_clinic: owner.clinic,
+        home_clinic: clinicId(owner.clinic),
         notes: index % 11 === 0 ? "Prefers a call to a text." : null,
       })),
+      async (chunk) => {
+        clientRows.push(...((await ctx.table("clients").insertMany(chunk)) as typeof clientRows));
+      },
     );
+    const clientIds = new Map(clientRows.map((row) => [row.code, row.id]));
 
     // One to three animals each.
     const petRows: Insert<"pets">[] = [];
@@ -441,21 +450,21 @@ export const seedDemo = defineScript({
           breed: pick(kind.breeds),
           born: born.toISOString().slice(0, 10),
           weight_lb: Math.round((low + rnd() * (high - low)) * 10) / 10,
-          client_code: owner.code,
-          clinic: owner.clinic,
+          client: clientIds.get(owner.code) as string,
+          clinic: clinicId(owner.clinic),
           alert: rnd() < 0.08 ? pick(ALERTS) : null,
         });
       }
     }
     const storedPets: {
       id: string;
-      client_code: string;
-      clinic: ClinicCode;
+      client: string;
+      clinic: string;
     }[] = [];
     await inChunks(petRows, async (chunk) => {
       storedPets.push(...((await ctx.table("pets").insertMany(chunk)) as typeof storedPets));
     });
-    const petsAt = (clinic: string) => storedPets.filter((pet) => pet.clinic === clinic);
+    const petsAt = (code: string) => storedPets.filter((pet) => pet.clinic === clinicId(code));
 
     // Visits: the past weeks, today, and ten days ahead, by each clinic's own clock.
     const now = Date.now();
@@ -490,8 +499,8 @@ export const seedDemo = defineScript({
             visitRows.push({
               number: `A-${visitNumber}`,
               pet: pet.id,
-              client_code: pet.client_code,
-              clinic: clinic.code,
+              client: pet.client,
+              clinic: pet.clinic,
               vet,
               starts_at: startsAt.toISOString(),
               minutes,
@@ -515,8 +524,8 @@ export const seedDemo = defineScript({
       number: string;
       status: string;
       reason: string;
-      clinic: ClinicCode;
-      client_code: string;
+      clinic: string;
+      client: string;
       starts_at: string;
     }[] = [];
     await inChunks(visitRows, async (chunk) => {
@@ -541,7 +550,7 @@ export const seedDemo = defineScript({
         return {
           number: `INV-${invoiceNumber}`,
           appointment: visit.id,
-          client_code: visit.client_code,
+          client: visit.client,
           clinic: visit.clinic,
           total,
           status: paid ? ("paid" as const) : ("unpaid" as const),
@@ -560,8 +569,8 @@ export const seedDemo = defineScript({
       STOCK.map((line) => {
         const low = rnd() < 0.12;
         return {
-          label: `${line.item}, ${clinicWord(clinic.code)}`,
-          clinic: clinic.code,
+          label: `${line.item}, ${clinic.name}`,
+          clinic: clinicId(clinic.code),
           sku: line.sku,
           item: line.item,
           category: line.category as Insert<"inventory">["category"],
@@ -585,11 +594,13 @@ export const seedDemo = defineScript({
     const poRows: Insert<"purchase_orders">[] = Array.from({ length: 14 }, (_, index) => {
       const line = pick(STOCK);
       const clinic = pick(CLINIC_ROWS);
-      const stocked = storedStock.find((one) => one.clinic === clinic.code && one.sku === line.sku);
+      const stocked = storedStock.find(
+        (one) => one.clinic === clinicId(clinic.code) && one.sku === line.sku,
+      );
       return {
         number: `PO-${7100 + index}`,
         line: stocked?.id ?? null,
-        clinic: clinic.code,
+        clinic: clinicId(clinic.code),
         sku: line.sku,
         quantity: line.qty,
         total: line.qty * line.cost,
@@ -606,7 +617,7 @@ export const seedDemo = defineScript({
         email: "dan.price@example.net",
         pet_name: "Pickle",
         species: "Dog",
-        clinic: "northside",
+        clinic: clinicId("northside"),
         status: "new",
       },
       {
@@ -615,7 +626,7 @@ export const seedDemo = defineScript({
         email: null,
         pet_name: "Yuzu",
         species: "Cat",
-        clinic: "riverside",
+        clinic: clinicId("riverside"),
         status: "new",
       },
       {
@@ -624,7 +635,7 @@ export const seedDemo = defineScript({
         email: "callum@example.net",
         pet_name: "Nibbles",
         species: "Rabbit",
-        clinic: "hilltop",
+        clinic: clinicId("hilltop"),
         status: "called back",
       },
     ]);

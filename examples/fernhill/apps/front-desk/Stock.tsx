@@ -23,7 +23,10 @@ import {
   type StockLine,
 } from "./shared.tsx";
 
-/** A clinic's stock, the low lines first. "Use" takes items out as the person using them. */
+/**
+ * A clinic's stock, the low lines first. "Use" takes items out as the person using them.
+ * `clinic` is the clinic's row ID: a stock line points to it.
+ */
 export function Stock({ clinic }: { clinic: string }) {
   const lines = useQuery(
     () =>
@@ -151,7 +154,10 @@ function StockRow({ line, onUsed }: { line: StockLine; onUsed: () => void }) {
   );
 }
 
-/** People who asked to register through the public form, for the clinic to call back. */
+/**
+ * People who asked to register through the public form, for the clinic to call back.
+ * `clinic` is the clinic's row ID: a registration points to it.
+ */
 export function Callbacks({ clinic }: { clinic: string }) {
   const toast = useToast();
   const found = useQuery(
