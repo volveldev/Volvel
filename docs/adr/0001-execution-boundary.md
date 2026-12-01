@@ -127,6 +127,7 @@ Verified in the code, 2026-11-14.
 | SSO metadata (`kernel/sso/metadata.ts:57`) | Fetches a tenant-supplied OIDC or SAML metadata URL | Rule 2 | Named exception: sign-in is the control plane's job. Egress guard |
 | Domain check (`routes/apps.ts:786`) | Asks a tenant's registered hostname for a fixed address on this instance | Rule 2, tightly bounded | Named exception; already one fixed path, answer compared and never shown. Egress guard |
 | OAuth connection token endpoints (`kernel/execution/oauth.ts`), added 2026-11-15 | Exchanges an authorization code, and refreshes tokens, at the token address an OAuth connection's settings give | Rule 2 | Named exception, by amendment below. Egress guard |
+| The assistant's providers, added 2026-12-01 (0.9.0) | Streams a turn's model steps, lists models and checks a key at the provider a tenant admin chose: `api.anthropic.com`, `api.openai.com` or `generativelanguage.googleapis.com` | Rule 2, hosts fixed by the platform | Named exception, by amendment below and decision 0010. Egress guard, with the loop's signal; no tenant-chosen address |
 | Tenant code apps on the console's address (no `APPS_URL`) | An app's code runs in the browser with the viewer's console session | **The same old assumption, in the browser** | Make a separate app address the default for new instances; keep the shared address only by explicit choice, with the warning `SECURITY.md` already gives |
 | Managed workers' network | `vxrun` processes share the control plane's network | **Rule 1's context is too close to the control plane** | See below |
 
@@ -213,3 +214,11 @@ Phase 10 adds OAuth 2.0 connections (roadmap P2-9). The owner decided the contro
 
 The authorization itself happens in the member's browser, and calling the API with the token is still a worker's work.
 
+## Amendment: the assistant's providers (2026-12-01)
+
+0.9.0 adds a built-in assistant whose loop runs on the control plane, and its calls to the tenant's chosen provider join the named list. Decision 0010 records the assistant's rules; its decision 6 is this exception. The reasons:
+- **The loop belongs on the control plane.** Its tools run in-process, as the signed-in person, each checked per call. A worker or a hosted agent service would need the person's standing handed to it.
+- **The destination is not the tenant's to choose.** The platform fixes one host per provider (`api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`). A tenant admin chooses which provider, not where it is, and no custom address is offered.
+- **It goes through the egress guard all the same.** `guardedFetch` is passed as each provider package's `fetch`, with the loop's own signal in place of the guard's 10-second default, so Stop and the loop's time limit end the request.
+
+A custom provider address (an OpenAI-compatible endpoint, a self-hosted model) would make the destination tenant-chosen. It is not part of 0.9.0. The design leaves room for it, and allowing it is a later amendment here and to decision 0010.
