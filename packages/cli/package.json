@@ -1,6 +1,6 @@
 {
   "name": "@volvel/cli",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "type": "module",
   "description": "The volvel command: builds a tenant's repository and deploys it, runs scripts, and moves tenants between instances.",
   "license": "Apache-2.0",
