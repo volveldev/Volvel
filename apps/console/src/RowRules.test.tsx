@@ -252,7 +252,76 @@ test("a rule through a reference is said in words", () => {
       when: { column: "client.code", equals: { attribute: "client_id" } },
     }),
   ).toBe("People whose client_id is in the code of its client may read the row.");
+  expect(
+    ruleText({
+      allow: "read",
+      when: { column: "pet.client.code", equals: { attribute: "client_id" } },
+    }),
+  ).toBe("People whose client_id is in the code of the client of its pet may read the row.");
 });
+
+test("a rule can follow two references, offered under the second (#281)", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    const url = new URL(address, "http://x");
+    asked.push(url.pathname);
+    const table = (name: string, columns: unknown[]) =>
+      new Response(JSON.stringify({ name, columns }));
+    if (url.pathname === "/api/v1/tenants/t1/workspaces/w1/tables/pets") {
+      return table("pets", [
+        { name: "name", type: "text", status: "active" },
+        { name: "client", type: "reference", references: "clients", status: "active" },
+        { name: "born", type: "date", status: "active" },
+      ]);
+    }
+    if (url.pathname === "/api/v1/tenants/t1/workspaces/w1/tables/clients") {
+      return table("clients", [
+        { name: "code", type: "text", status: "active" },
+        { name: "owner", type: "uuid", status: "active" },
+        { name: "vip", type: "boolean", status: "active" },
+        { name: "home", type: "reference", references: "clinics", status: "active" },
+      ]);
+    }
+    return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
+  });
+  const saved: Policy[] = [];
+  show(
+    <RowRulesEditor
+      policy={{
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "pet.name", equals: { attribute: "x" } } }],
+      }}
+      columns={[
+        { name: "reason", type: "text" },
+        { name: "pet", type: "reference", references: "pets" },
+      ]}
+      root="/tenants/t1/workspaces/w1"
+      onSave={async (policy) => void saved.push(policy)}
+    />,
+  );
+  const select = () => screen.getByLabelText("Column") as HTMLSelectElement;
+  const offered = () => [...select().options].map((one) => one.value);
+  // The pets, then the clients their reference points to. Not a third step: the clinics are
+  // never asked for.
+  await waitFor(() => expect(offered()).toContain("pet.client.code"));
+  expect(offered()).toEqual(["", "reason", "pet.name", "pet.client.code", "pet.client.owner"]);
+  expect([...select().querySelectorAll("optgroup")].map((one) => one.label)).toEqual([
+    "Through pet, a row of pets",
+    "Through pet, then its client, a row of clients",
+  ]);
+  expect(asked.some((one) => one.endsWith("/tables/clinics"))).toBe(false);
+  fireEvent.change(select(), { target: { value: "pet.client.code" } });
+  expect(
+    screen.getByText("People whose x is in the code of the client of its pet may read the row."),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "pet.client.code", equals: { attribute: "x" } } }],
+  });
+  vi.unstubAllGlobals();
+}, 30_000);
 
 test("See it as names a referenced row by its display and an enum value by its label", async () => {
   const asked: string[] = [];

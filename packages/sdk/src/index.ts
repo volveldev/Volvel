@@ -1092,7 +1092,8 @@ export function defineFlow<Nodes extends Record<string, FlowNode>>(
 
 /**
  * The column a row rule compares: one of the table's, or a column of the row a reference points
- * to, written as the reference and that column, such as `client.code`.
+ * to, written as the reference and that column, such as `client.code`, or through a second
+ * reference of that row, such as `pet.client.code`.
  */
 export type RuleColumn<C> = Extract<keyof C, string> | `${Extract<keyof C, string>}.${string}`;
 

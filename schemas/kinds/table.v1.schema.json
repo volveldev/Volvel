@@ -220,7 +220,7 @@
                           "column": {
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
-                            "description": "The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
+                            "description": "The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`."
                           },
                           "is": {
                             "const": "principal",
@@ -240,7 +240,7 @@
                           "column": {
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
-                            "description": "The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
+                            "description": "The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`."
                           },
                           "in": {
                             "const": "groups",
@@ -260,7 +260,7 @@
                           "column": {
                             "type": "string",
                             "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
-                            "description": "The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
+                            "description": "The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`."
                           },
                           "equals": {
                             "type": "object",

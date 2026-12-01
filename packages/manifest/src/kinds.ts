@@ -1429,7 +1429,7 @@ const columnName = "^[a-z][a-z0-9_]*$";
 /** A rule's column: one of the row's own, or a path through a reference, as `client.code`. */
 const ruleColumn = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$";
 const ruleColumnHelp =
-  " A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`.";
+  " A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`.";
 
 export const tableKind: KindDefinition = {
   kind: "table",

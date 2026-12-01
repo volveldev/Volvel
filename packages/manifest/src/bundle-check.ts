@@ -27,7 +27,14 @@ import {
 import { patternProblems, schemaCostProblems } from "./pattern-guard.js";
 import { BUILTIN_ROLE_NAMES } from "./permissions.js";
 import { KindRegistry, validateJson } from "./registry.js";
-import { checkTable, conditionColumn, rulePath, rulePathProblem, type TableBody } from "./table.js";
+import {
+  checkTable,
+  conditionColumn,
+  type RulePathTable,
+  rulePath,
+  rulePathProblem,
+  type TableBody,
+} from "./table.js";
 import { checkWidget, type WidgetBody } from "./widget.js";
 
 /** Events the platform publishes itself. No repository declares them. */
@@ -451,20 +458,23 @@ export function checkBundleManifests(
       for (const [name, column] of Object.entries(table.columns)) {
         expect(manifest, `/body/columns/${name}/references`, column.references, "table");
       }
-      // A rule that reads a column of the row a reference points to, where the bundle holds
-      // that table. One made in the console is checked when the bundle is deployed.
+      // A rule that reads a column of a row its references lead to, as far as the bundle holds
+      // the tables on the way. One made in the console is checked when the bundle is deployed.
       if (table.policy?.type === "rules") {
+        const held = (path: string): RulePathTable | "unknown" => {
+          const found = byPath.get(path);
+          return found?.kind === "table"
+            ? { name: found.path, columns: (found.body as unknown as TableBody).columns }
+            : "unknown";
+        };
         table.policy.rules.forEach((rule, index) => {
           const name = conditionColumn(rule.when);
           if (name === undefined) return;
           const { column, through } = rulePath(name);
           const target = table.columns[column]?.references;
-          const found = target === undefined ? undefined : byPath.get(target);
-          if (through === undefined || found?.kind !== "table") return;
-          const problem = rulePathProblem(rule.when, {
-            name: found.path,
-            columns: (found.body as unknown as TableBody).columns,
-          });
+          const first = target === undefined ? "unknown" : held(target);
+          if (through === undefined || first === "unknown") return;
+          const problem = rulePathProblem(rule.when, first, held);
           if (problem) {
             problems.push(
               `${manifest.path} (table): /body/policy/rules/${index}/when/column ${problem}`,
