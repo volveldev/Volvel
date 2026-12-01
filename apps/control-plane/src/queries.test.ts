@@ -172,14 +172,14 @@ beforeAll(async () => {
   const camera = await device("Camera", "av");
   const loan = (client: Client, row: object) => client.post(`${ws()}/rows/lending/loans`, row);
   // A row written by a person with no owner given becomes theirs.
-  await loan(carol.client, { device: laptop, status: "out", fee: 10, due: "2026-12-01" });
-  await loan(carol.client, { device: camera, status: "late", fee: 30, due: "2026-11-01" });
-  await loan(dave.client, { device: tablet, status: "back", fee: 5, due: "2026-11-10" });
+  await loan(carol.client, { device: laptop, status: "out", fee: 10, due: "2025-12-01" });
+  await loan(carol.client, { device: camera, status: "late", fee: 30, due: "2025-11-01" });
+  await loan(dave.client, { device: tablet, status: "back", fee: 5, due: "2025-11-10" });
   await loan(dave.client, {
     device: laptop,
     status: "late",
     fee: 40,
-    due: "2026-10-20",
+    due: "2025-10-20",
     note: "dave's secret",
   });
   data = (await t.kernel.data.forTenant(tenant)).owner;
@@ -218,7 +218,7 @@ describe("asking a question across tables", () => {
   test("dates, enums and what a table shows for a row come through as they are", async () => {
     const answer = await run(
       alice,
-      `select status, due, due < date '2026-11-05' as early, created_at
+      `select status, due, due < date '2025-11-05' as early, created_at
        from "lending/loans" order by due limit 1`,
     );
     expect(answer.status, JSON.stringify(answer.body)).toBe(200);
@@ -774,7 +774,7 @@ describe("queries built from menus", () => {
       groupBy: [{ column: "due", bucket: "quarter" }],
       measures: [{ fn: "count_distinct", column: "device", as: "devices" }],
     });
-    expect(rowsOf(monthly.body)).toEqual([{ due_quarter: "2026-10-01", devices: 3 }]);
+    expect(rowsOf(monthly.body)).toEqual([{ due_quarter: "2025-10-01", devices: 3 }]);
   });
 
   test("a date is asked for as the last days, or between two days, the last day included whole", async () => {
@@ -788,15 +788,15 @@ describe("queries built from menus", () => {
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
       return rowsOf(answer.body).map((row: { fee: number }) => row.fee);
     };
-    // A date column: due on 2026-10-20, 11-01, 11-10 and 12-01.
+    // A date column: due on 2025-10-20, 11-01, 11-10 and 12-01.
     expect(
-      await fees([{ column: "due", op: "between", value: ["2026-11-01", "2026-11-10"] }]),
+      await fees([{ column: "due", op: "between", value: ["2025-11-01", "2025-11-10"] }]),
     ).toEqual([5, 30]);
     expect(
-      await fees([{ column: "due", op: "between", value: ["2026-11-02", "2026-11-09"] }]),
+      await fees([{ column: "due", op: "between", value: ["2025-11-02", "2025-11-09"] }]),
     ).toEqual([]);
     expect(
-      await fees([{ column: "due", op: "between", value: ["2026-10-20", "2026-10-20"] }]),
+      await fees([{ column: "due", op: "between", value: ["2025-10-20", "2025-10-20"] }]),
     ).toEqual([40]);
     expect(await fees([{ column: "fee", op: "between", value: [10, 30] }])).toEqual([10, 30]);
     // A time: every loan was made today, so the whole of today holds them all.
@@ -814,7 +814,7 @@ describe("queries built from menus", () => {
     expect(
       await fees([{ column: "created_at", op: "last", value: { count: 1, unit: "week" } }]),
     ).toEqual([5, 10, 30, 40]);
-    // Dues are all in 2026-10 to 12, which is not the last day, and the last year may not reach to 12-01.
+    // Dues are all in 2025-10 to 12, which is not the last day, and the last year may not reach to 12-01.
     expect(await fees([{ column: "due", op: "last", value: { count: 1, unit: "day" } }])).toEqual(
       [],
     );
@@ -838,8 +838,8 @@ describe("queries built from menus", () => {
       { column: "due", op: "last", value: { count: 0, unit: "day" } },
       { column: "due", op: "last", value: "30 days" },
       { column: "fee", op: "last", value: { count: 3, unit: "day" } },
-      { column: "due", op: "between", value: ["2026-11-01"] },
-      { column: "due", op: "between", value: ["2026-11-01", "soon' or '1'='1"] },
+      { column: "due", op: "between", value: ["2025-11-01"] },
+      { column: "due", op: "between", value: ["2025-11-01", "soon' or '1'='1"] },
       { column: "note", op: "between", value: [1, 2] },
     ]) {
       expect((await visual(alice, { table: "lending/loans", filters: [filter] })).status).toBe(400);
@@ -997,7 +997,7 @@ describe("a dashboard the workspace keeps", () => {
     expect((await shown(alice, "fees")).body.inputs.value.rows).toEqual([{ fees: 85 }]);
     expect((await shown(carol.client, "fees")).body.inputs.value.rows).toEqual([{ fees: 40 }]);
     expect(
-      (await shown(carol.client, "fees", { due: { from: "2026-11-15", to: "2026-12-31" } })).body
+      (await shown(carol.client, "fees", { due: { from: "2025-11-15", to: "2025-12-31" } })).body
         .inputs.value.rows,
     ).toEqual([{ fees: 10 }]);
     // A saved query, with a value the widget fixes.
@@ -1010,7 +1010,7 @@ describe("a dashboard the workspace keeps", () => {
       { status: "out", n: 1 },
     ]);
     expect(
-      (await shown(carol.client, "since", { due: { from: "2026-11-15" } })).body.inputs.rows.rows,
+      (await shown(carol.client, "since", { due: { from: "2025-11-15" } })).body.inputs.rows.rows,
     ).toEqual([{ status: "out", n: 1 }]);
   });
 });
