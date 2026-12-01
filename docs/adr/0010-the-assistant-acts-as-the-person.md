@@ -32,7 +32,7 @@ In short:
    - Why: the owner's decision 1. A person's assistant must not be a way around their own access, and an audit log that names "the assistant" would hide who acted. One set of checks for the console, MCP and the assistant cannot drift apart.
 
 2. **Using it is a permission of its own.**
-   - The kind is **`assistant`**, **explicit** and at the tenant's scope, like `sql` and `workspace_production`: `*:*`, `*:read` and `*:write` give neither of its verbs. **`assistant:write`** is to chat (and to rename and delete one's own chats), and **`assistant:read`** is to see one's own past chats.
+   - The kind is **`assistant`**, **explicit** and at the tenant's scope, like `sql` and `workspace_production`: `*:*`, `*:read` and `*:write` give neither of its verbs. **`assistant:write`** is to chat, and **`assistant:read`** is to see, rename and delete one's own past chats. Managing one's own history needs only `read`, so a person whose use of the assistant is taken away can still delete what they said to it.
    - It comes only from a binding of the new built-in role **`assistant_user`** (`{assistant:read, assistant:write}`), or of a custom role that names it. No existing role changes: `tenant_admin`'s `*:*` does not give it, and it is **not** added to `tenant_admin` by name, as `sql:read` was. A tenant admin may still bind `assistant_user` to someone: holding `*:*` lets them give a role that names an explicit permission, without holding it themselves.
    - Only a member signed in to the console holds it. A service account, an end user and an app sign-in are refused (#261).
    - Without it, the console shows no assistant button, panel or shortcut, and the API refuses with 403 naming the permission (#260).
