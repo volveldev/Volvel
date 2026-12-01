@@ -84,9 +84,67 @@ export type TablePolicy =
   | { type: "owner"; column: string }
   | { type: "rules"; rules: RowRule[] };
 
-/** The column a condition looks at, or nothing for `everyone`. */
+/** The column a condition looks at, or nothing for `everyone`. It may be a path: `client.code`. */
 export const conditionColumn = (when: RowCondition): string | undefined =>
   "column" in when ? when.column : undefined;
+
+/**
+ * A rule's column, split where it follows a reference: `client.code` is the row's `client`
+ * reference and the `code` column of the row it points to. A column of the row's own is
+ * `{ column }` alone. One step through a reference is the most a rule takes.
+ */
+export function rulePath(name: string): { column: string; through?: string } {
+  const dot = name.indexOf(".");
+  return dot < 0 ? { column: name } : { column: name.slice(0, dot), through: name.slice(dot + 1) };
+}
+
+/** The row's own column a condition reads: the reference, for a rule that follows one. */
+export const conditionOwnColumn = (when: RowCondition): string | undefined => {
+  const name = conditionColumn(when);
+  return name === undefined ? undefined : rulePath(name).column;
+};
+
+/** The kinds of column a condition can compare, each as text. */
+export function ruleColumnTypes(when: RowCondition): readonly string[] {
+  // Each is compared as text: a person's ID, a group's ID or name, an attribute's value.
+  // An enum is held as text, so a group's key or an attribute can be one of its values.
+  if ("equals" in when) return ["text", "uuid", "integer", "enum"];
+  if ("in" in when) return ["text", "uuid", "enum"];
+  return ["text", "uuid"];
+}
+
+/**
+ * What is wrong with the column a rule compares, given its kind, or nothing when it fits. `name`
+ * is what the rule writes, the path for a column of another table: the words name it.
+ */
+export function ruleColumnProblem(
+  when: RowCondition,
+  name: string,
+  type: string,
+): string | undefined {
+  if (ruleColumnTypes(when).includes(type)) return undefined;
+  const also =
+    "equals" in when ? ", or an integer or enum one" : "in" in when ? ", or an enum one" : "";
+  return `a rule cannot compare the ${type} column "${name}": use a text or uuid column${also}`;
+}
+
+/**
+ * What is wrong with a rule that follows a reference, once the table it points to is known:
+ * `target` holds that table's columns, or is nothing when the workspace has no such table.
+ */
+export function rulePathProblem(
+  when: RowCondition,
+  target: { name: string; columns: Readonly<Record<string, { type: string }>> } | undefined,
+): string | undefined {
+  const name = conditionColumn(when);
+  if (name === undefined) return undefined;
+  const { column, through } = rulePath(name);
+  if (through === undefined) return undefined;
+  if (!target) return `"${name}" follows "${column}" to a table this workspace does not have`;
+  const found = target.columns[through];
+  if (!found) return `"${name}" reads "${through}", and "${target.name}" has no such column`;
+  return ruleColumnProblem(when, name, found.type);
+}
 
 /** The body of a `table` manifest, version 1. */
 export interface TableBody {
@@ -350,23 +408,27 @@ export function checkTable(body: TableBody): ManifestIssue[] {
       const name = conditionColumn(rule.when);
       if (name === undefined) return;
       const at = `/body/policy/rules/${index}/when/column`;
-      const column = body.columns[name];
+      const { column: own, through } = rulePath(name);
+      const column = body.columns[own];
       if (!column) {
-        issues.push({ path: at, message: `there is no column "${name}"` });
+        issues.push({ path: at, message: `there is no column "${own}"` });
         return;
       }
-      // Each is compared as text: a person's ID, a group's ID or name, an attribute's value.
-      // An enum is held as text, so a group's key or an attribute can be one of its values.
-      const fits =
-        "equals" in rule.when
-          ? ["text", "uuid", "integer", "enum"].includes(column.type)
-          : "in" in rule.when
-            ? ["text", "uuid", "enum"].includes(column.type)
-            : ["text", "uuid"].includes(column.type);
-      if (!fits) {
+      if (through === undefined) {
+        const problem = ruleColumnProblem(rule.when, name, column.type);
+        if (problem) issues.push({ path: at, message: problem });
+        return;
+      }
+      // The column of the row it points to is checked where that table is known.
+      if (column.type !== "reference") {
         issues.push({
           path: at,
-          message: `a rule cannot compare the ${column.type} column "${name}": use a text or uuid column${"equals" in rule.when ? ", or an integer or enum one" : "in" in rule.when ? ", or an enum one" : ""}`,
+          message: `"${name}" follows "${own}", which is a ${column.type} column, not a reference`,
+        });
+      } else if (through.includes(".")) {
+        issues.push({
+          path: at,
+          message: `"${name}" follows more than one reference: a rule reads a column of the row "${own}" points to, as "${own}.${through.split(".")[0]}"`,
         });
       }
     });

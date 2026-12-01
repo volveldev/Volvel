@@ -268,6 +268,10 @@ async function setUp(
       await sql`grant select, insert, update, delete on all tables in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
         trx,
       );
+      // The functions a row rule that follows a reference calls, the only ones a workspace has.
+      await sql`grant execute on all functions in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
+        trx,
+      );
     }
     // A restore under another database name leaves each policy handed to the old name's role.
     const policies = await sql<{ schema: string; table: string; name: string }>`

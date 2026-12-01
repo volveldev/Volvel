@@ -4,7 +4,11 @@ import { PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { refuseDirectProductionWrite } from "../kernel/authoring.js";
 import { boundInside, check } from "../kernel/authorize.js";
-import { refuseMissingTargets, refuseRetiringReferred } from "../kernel/data/apply.js";
+import {
+  checkRulePaths,
+  refuseMissingTargets,
+  refuseRetiringReferred,
+} from "../kernel/data/apply.js";
 import { badRequest, conflict, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash } from "../kernel/execution/basis.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
@@ -841,7 +845,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }
           // A deploy checks this once everything is in place; a table saved alone is checked now.
           if (body.kind === "table") {
-            const { db: data } = await kernel.data.within(trx, workspace.tenantId);
+            const { db: data, store } = await kernel.data.within(trx, workspace.tenantId);
             await refuseMissingTargets(
               data,
               workspace.id,
@@ -849,6 +853,8 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               (body.body as { columns?: Record<string, { type?: string; references?: string }> })
                 .columns ?? {},
             );
+            // Its rules, and the rules of other tables that read its columns through a reference.
+            await checkRulePaths(data, store.role, workspace.id);
           }
           return saved;
         });

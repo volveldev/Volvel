@@ -189,3 +189,67 @@ test("w-data 5: a group's count has its thousands marked and says 'the first 20'
   expect(screen.getAllByText(/first 20/)).toHaveLength(1);
   vi.unstubAllGlobals();
 }, 30_000);
+
+test("a rule can read a column of the row a reference points to, offered under the reference (#274)", async () => {
+  vi.stubGlobal("fetch", async (address: string) => {
+    const url = new URL(address, "http://x");
+    if (url.pathname === "/api/v1/tenants/t1/workspaces/w1/tables/clinics") {
+      return new Response(
+        JSON.stringify({
+          name: "clinics",
+          columns: [
+            { name: "code", type: "text", status: "active" },
+            { name: "opened", type: "date", status: "active" },
+            { name: "old_code", type: "text", status: "retired" },
+          ],
+        }),
+      );
+    }
+    return new Response(JSON.stringify({ title: "Not found" }), { status: 404 });
+  });
+  const saved: Policy[] = [];
+  show(
+    <RowRulesEditor
+      policy={{ type: "rules", rules: [{ allow: "all", when: { column: "name", in: "groups" } }] }}
+      columns={[
+        { name: "name", type: "text" },
+        { name: "clinic", type: "reference", references: "clinics" },
+        { name: "client", type: "reference", references: "clients" },
+      ]}
+      root="/tenants/t1/workspaces/w1"
+      onSave={async (policy) => void saved.push(policy)}
+    />,
+  );
+  const select = () => screen.getByLabelText("Column") as HTMLSelectElement;
+  const offered = () => [...select().options].map((one) => one.value);
+  expect(screen.getByText(/Loading the columns of the tables/)).toBeTruthy();
+  // The clinic's columns, under the reference; a date or a retired column is not offered. The
+  // clients could not be read, and that is said.
+  await waitFor(() => expect(offered()).toContain("clinic.code"));
+  expect(offered()).toEqual(["", "name", "clinic.code"]);
+  expect(select().querySelector("optgroup")?.label).toBe("Through clinic, a row of clinics");
+  expect(screen.getByText(/The columns of clients could not be read/)).toBeTruthy();
+  fireEvent.change(select(), { target: { value: "clinic.code" } });
+  // The rule says in words that it reads through the reference.
+  expect(
+    screen.getByText(
+      "People in the group named in the code of its clinic may read and change the row.",
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({
+    type: "rules",
+    rules: [{ allow: "all", when: { column: "clinic.code", in: "groups" } }],
+  });
+  vi.unstubAllGlobals();
+}, 30_000);
+
+test("a rule through a reference is said in words", () => {
+  expect(
+    ruleText({
+      allow: "read",
+      when: { column: "client.code", equals: { attribute: "client_id" } },
+    }),
+  ).toBe("People whose client_id is in the code of its client may read the row.");
+});

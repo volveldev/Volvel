@@ -241,8 +241,8 @@
                             "properties": {
                               "column": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_]*$",
-                                "description": "The column the person is looked for in."
+                                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+                                "description": "The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
                               },
                               "is": {
                                 "const": "principal",
@@ -261,8 +261,8 @@
                             "properties": {
                               "column": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_]*$",
-                                "description": "The column the person's groups are looked for in."
+                                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+                                "description": "The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
                               },
                               "in": {
                                 "const": "groups",
@@ -281,8 +281,8 @@
                             "properties": {
                               "column": {
                                 "type": "string",
-                                "pattern": "^[a-z][a-z0-9_]*$",
-                                "description": "The column that is compared."
+                                "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+                                "description": "The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`."
                               },
                               "equals": {
                                 "type": "object",

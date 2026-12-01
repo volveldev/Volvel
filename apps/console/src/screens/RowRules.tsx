@@ -1,6 +1,6 @@
 import { Button, ComboboxField, SelectField, showValue, TextField } from "@volvel/ui";
-import { useMemo, useState } from "react";
-import { useLoad } from "../api.ts";
+import { useEffect, useMemo, useState } from "react";
+import { api, useLoad } from "../api.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
@@ -40,18 +40,85 @@ export function policyText(policy: { type: string; column?: string; rules?: Rule
   return "Everyone with access";
 }
 
+/**
+ * A rule's column in words. One of the row's own is its name; one read through a reference,
+ * `client.code`, is "the code of its client".
+ */
+export function columnWords(column: string): string {
+  const dot = column.indexOf(".");
+  return dot < 0 ? column : `the ${column.slice(dot + 1)} of its ${column.slice(0, dot)}`;
+}
+
 /** One rule in words: "People in the group named in team may read". */
 export function ruleText(rule: Rule): string {
   const when = rule.when;
+  const column = "column" in when ? columnWords(when.column) : "";
   const who =
     "everyone" in when
       ? "Everyone with access"
       : "is" in when
-        ? `The person named in ${when.column}`
+        ? `The person named in ${column}`
         : "in" in when
-          ? `People in the group named in ${when.column}`
-          : `People whose ${when.equals.attribute} is in ${when.column}`;
+          ? `People in the group named in ${column}`
+          : `People whose ${when.equals.attribute} is in ${column}`;
   return `${who} may ${rule.allow === "read" ? "read" : "read and change"} the row.`;
+}
+
+/** The kinds of column each kind of rule compares, as the server allows them. */
+const COMPARES: Record<Exclude<Kind, "everyone">, string[]> = {
+  // What can hold a person's or a group's ID or name.
+  principal: ["uuid", "text"],
+  // A group's key may be one of an enum's values: an enum is held as text.
+  groups: ["uuid", "text", "enum"],
+  attribute: ["uuid", "text", "integer", "enum"],
+};
+
+interface RuleColumn {
+  name: string;
+  type: string;
+  /** For a reference: the table it points to. */
+  references?: string | null;
+}
+
+/**
+ * The active columns of each table the table's references point to, read when the editor opens,
+ * so a rule can read a column of the row a reference leads to: `clinic.code`.
+ */
+function useReferenced(root: string | undefined, columns: RuleColumn[]) {
+  const key = [
+    ...new Set(columns.flatMap((column) => (column.references ? [column.references] : []))),
+  ]
+    .sort()
+    .join("\n");
+  const [found, setFound] = useState<{
+    key: string;
+    tables: Record<string, RuleColumn[] | "failed">;
+  }>();
+  useEffect(() => {
+    if (!root || key === "") return;
+    let current = true;
+    const names = key.split("\n");
+    void Promise.allSettled(
+      names.map((name) =>
+        api.get<{ columns: (RuleColumn & { status: string })[] }>(`${root}/tables/${name}`),
+      ),
+    ).then((answers) => {
+      if (!current) return;
+      const tables: Record<string, RuleColumn[] | "failed"> = {};
+      answers.forEach((answer, index) => {
+        tables[names[index] as string] =
+          answer.status === "fulfilled"
+            ? answer.value.columns.filter((column) => column.status === "active")
+            : "failed";
+      });
+      setFound({ key, tables });
+    });
+    return () => {
+      current = false;
+    };
+  }, [root, key]);
+  const loading = Boolean(root) && key !== "" && found?.key !== key;
+  return { loading, tables: found?.key === key ? found.tables : {} };
 }
 
 /**
@@ -62,11 +129,14 @@ export function ruleText(rule: Rule): string {
 export function RowRulesEditor({
   policy,
   columns,
+  root,
   onSave,
 }: {
   policy: Policy;
   /** The table's active columns. */
-  columns: { name: string; type: string }[];
+  columns: RuleColumn[];
+  /** The workspace's address, to read the columns of the tables its references point to. */
+  root?: string;
   onSave: (policy: Policy) => Promise<unknown>;
 }) {
   const [mode, setMode] = useState(policy.type);
@@ -76,15 +146,42 @@ export function RowRulesEditor({
   );
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  // What can hold a person's or a group's ID or name, and what can hold an attribute's value.
-  const identifying = columns.filter((column) => ["uuid", "text"].includes(column.type));
-  // A group's key or an attribute's value may be one of an enum's values: an enum is held as text.
-  const grouping = columns.filter((column) => ["uuid", "text", "enum"].includes(column.type));
-  const comparable = columns.filter((column) =>
-    ["uuid", "text", "integer", "enum"].includes(column.type),
-  );
-  const options = (from: typeof columns) =>
-    from.map((column) => ({ value: column.name, label: column.name }));
+  const identifying = columns.filter((column) => COMPARES.principal.includes(column.type));
+  const referenced = useReferenced(root, columns);
+  /**
+   * The columns a kind of rule can compare: the row's own, then, under each reference, the
+   * columns of the row it points to. A column a rule names that is not offered is kept, so the
+   * select shows what is saved.
+   */
+  const options = (kind: Exclude<Kind, "everyone">, current: string) => {
+    const fits = (column: RuleColumn) => COMPARES[kind].includes(column.type);
+    const own = columns.filter(fits).map((column) => ({ value: column.name, label: column.name }));
+    const through = columns
+      .filter((column) => column.type === "reference" && column.references)
+      .flatMap((column) => {
+        const target = referenced.tables[column.references as string];
+        if (!target || target === "failed") return [];
+        return target.filter(fits).map((one) => ({
+          value: `${column.name}.${one.name}`,
+          label: `${column.name}.${one.name}`,
+          group: `Through ${column.name}, a row of ${column.references}`,
+        }));
+      });
+    const all = [...own, ...through];
+    return current && !all.some((one) => one.value === current)
+      ? [{ value: current, label: current }, ...all]
+      : all;
+  };
+  const unread = Object.entries(referenced.tables)
+    .filter(([, found]) => found === "failed")
+    .map(([name]) => name);
+  const columnHint = referenced.loading
+    ? "Loading the columns of the tables its references point to…"
+    : unread.length > 0
+      ? `The columns of ${unread.join(", ")} could not be read, so none of them is offered.`
+      : columns.some((column) => column.type === "reference")
+        ? "A column under a reference is read from the row it points to."
+        : undefined;
   const edit = (index: number, next: Rule) => {
     setRules((before) => before.map((rule, each) => (each === index ? next : rule)));
     setSaved(false);
@@ -132,7 +229,10 @@ export function RowRulesEditor({
             name="owner"
             label="The column that holds each row's owner"
             value={owner}
-            options={[{ value: "", label: "Choose a column" }, ...options(identifying)]}
+            options={[
+              { value: "", label: "Choose a column" },
+              ...identifying.map((column) => ({ value: column.name, label: column.name })),
+            ]}
             hint="It holds the person's ID. A row added with none is given to whoever added it."
             onChange={(value) => {
               setOwner(value);
@@ -186,16 +286,8 @@ export function RowRulesEditor({
                       name={`column-${index}`}
                       label="Column"
                       value={column}
-                      options={[
-                        { value: "", label: "Choose" },
-                        ...options(
-                          kind === "attribute"
-                            ? comparable
-                            : kind === "groups"
-                              ? grouping
-                              : identifying,
-                        ),
-                      ]}
+                      {...(columnHint ? { hint: columnHint } : {})}
+                      options={[{ value: "", label: "Choose" }, ...options(kind, column)]}
                       onChange={(value) =>
                         edit(index, { ...rule, when: { ...rule.when, column: value } as Condition })
                       }

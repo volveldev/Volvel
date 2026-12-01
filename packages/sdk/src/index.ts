@@ -1090,6 +1090,12 @@ export function defineFlow<Nodes extends Record<string, FlowNode>>(
   );
 }
 
+/**
+ * The column a row rule compares: one of the table's, or a column of the row a reference points
+ * to, written as the reference and that column, such as `client.code`.
+ */
+export type RuleColumn<C> = Extract<keyof C, string> | `${Extract<keyof C, string>}.${string}`;
+
 /** What `defineTable` takes: the table's path, its columns and who may read and change its rows. */
 export type TableOptions<C extends Record<string, ColumnSpec<unknown, boolean, boolean>>> =
   ResourceNames & {
@@ -1121,11 +1127,11 @@ export type TableOptions<C extends Record<string, ColumnSpec<unknown, boolean, b
                 when:
                   | { everyone: true }
                   /** The column holds the person's own ID. */
-                  | { column: Extract<keyof C, string>; is: "principal" }
+                  | { column: RuleColumn<C>; is: "principal" }
                   /** The column names a group the person is in: its ID, or its key in a text column (its name too, in rows written before groups had keys). */
-                  | { column: Extract<keyof C, string>; in: "groups" }
+                  | { column: RuleColumn<C>; in: "groups" }
                   /** The column equals one of the person's attributes. */
-                  | { column: Extract<keyof C, string>; equals: { attribute: string } };
+                  | { column: RuleColumn<C>; equals: { attribute: string } };
               }[];
             };
         /** Columns to index, each entry one index. `id`, `created_at` and `updated_at` may be named. */

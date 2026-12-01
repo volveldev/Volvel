@@ -3209,6 +3209,7 @@ function Definition({
             key={`${table.name}:${rules.current.version}`}
             policy={table.policy as Policy}
             columns={active}
+            root={root}
             onSave={(policy) => {
               rules.current.own = sameJson(policy);
               return change(
