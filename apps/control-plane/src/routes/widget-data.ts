@@ -309,11 +309,13 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (pointsTo && other?.key && other.display) {
           const key = `${column.name}.${other.key}`;
           const shown = `${column.name}.${other.display}`;
+          // A table named by its display has one column to read for both.
+          const same = key === shown;
           const named = writeVisual(
             {
               table: table.name,
               joins: [column.name],
-              groupBy: [{ column: key }, { column: shown }],
+              groupBy: same ? [{ column: key }] : [{ column: key }, { column: shown }],
               measures: [{ fn: "count", as: "rows" }],
               sort: [{ by: shown }],
               limit: MAX_OPTIONS,
@@ -344,7 +346,8 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const values: string[] = [];
           const labels: Record<string, string> = {};
           const counts: Record<string, number> = {};
-          for (const [value, label, count] of result.rows) {
+          for (const row of result.rows) {
+            const [value, label, count] = same ? [row[0], row[0], row[1]] : row;
             if (value === null || value === undefined || value === "") continue;
             const text = String(value);
             // A display that is not unique names each of its rows: they are one choice.

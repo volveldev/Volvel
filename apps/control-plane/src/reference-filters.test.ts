@@ -27,7 +27,6 @@ const VERSIONS: Record<string, number> = { interface: 2 };
 const manifest = (kind: string, path: string, body: object): BundleManifest =>
   ({ kind, path, schemaVersion: VERSIONS[kind] ?? 1, ownership: "code", body }) as BundleManifest;
 
-const at = { x: 0, y: 0, w: 12, h: 6 };
 const screen = {
   title: "Visits",
   pages: [
@@ -43,6 +42,7 @@ const screen = {
             filters: [
               { name: "q", type: "search" },
               { name: "clinic", type: "choice", from: { table: "visits", column: "clinic" } },
+              { name: "room", type: "choice", from: { table: "visits", column: "room" } },
             ],
           },
         },
@@ -62,6 +62,7 @@ const screen = {
               filters: [
                 { filter: "q", columns: ["number", "clinic"] },
                 { filter: "clinic", column: "clinic" },
+                { filter: "room", column: "room" },
               ],
             },
           },
@@ -110,13 +111,16 @@ function bundle(): Bundle {
         columns: {
           number: { type: "text", required: true },
           clinic: { type: "reference", references: "clinics" },
+          room: { type: "reference", references: "rooms" },
         },
         // Every visit is read by everyone: only the clinics' rules hide anything here.
         policy: { type: "rules", rules: [{ allow: "read", when: { everyone: true } }] },
       }),
+      // A table with no unique column: its rows are named by their display, which a link holds.
+      manifest("table", "rooms", { columns: { name: { type: "text" } }, display: "name" }),
       manifest("interface", "screens/visits", screen),
       manifest("app", "desk", { title: "Desk", interface: "screens/visits" }),
-      ...["desk", "clinics", "visits"].map((resource) =>
+      ...["desk", "clinics", "visits", "rooms"].map((resource) =>
         manifest("binding", `bindings/${resource}`, {
           role: "portal_user",
           principal: { type: "end_users" },
@@ -185,9 +189,9 @@ let jon: Who;
 /** Ivy and Jon are end users: their calls go through the API's own address. */
 const prefixOf = (who: Who) => (who === alice ? "" : "/api/v1");
 
-const options = (who: Who) =>
+const options = (who: Who, filter = "clinic") =>
   who.get(
-    `${prefixOf(who)}${ws()}/filter-options?of=interface&path=screens/visits&page=main&filter=clinic`,
+    `${prefixOf(who)}${ws()}/filter-options?of=interface&path=screens/visits&page=main&filter=${filter}`,
   );
 const rows = async (who: Who, filters: Record<string, unknown>) => {
   const params = new URLSearchParams({
@@ -245,11 +249,15 @@ beforeAll(async () => {
   expect(seeded.status, JSON.stringify(seeded.body)).toBe(201);
   for (const row of (await alice.get(`${ws()}/rows/clinics?limit=10`)).body.items)
     clinicIds[row.code] = row.id;
+  await alice.post(`${ws()}/rows/rooms`, { rows: [{ name: "Exam 1" }, { name: "Exam 2" }] });
+  const rooms: Record<string, string> = {};
+  for (const row of (await alice.get(`${ws()}/rows/rooms?limit=10`)).body.items)
+    rooms[row.name] = row.id;
   const visits = await alice.post(`${ws()}/rows/visits`, {
     rows: [
-      { number: "V-1", clinic: clinicIds.northside },
-      { number: "V-2", clinic: clinicIds.northside },
-      { number: "V-3", clinic: clinicIds.southside },
+      { number: "V-1", clinic: clinicIds.northside, room: rooms["Exam 1"] },
+      { number: "V-2", clinic: clinicIds.northside, room: rooms["Exam 2"] },
+      { number: "V-3", clinic: clinicIds.southside, room: rooms["Exam 1"] },
       { number: "V-4", clinic: clinicIds.hilltop },
       { number: "V-5" },
     ],
@@ -272,6 +280,16 @@ describe("a page filter on a reference column", () => {
       labels: { hilltop: "Hilltop", northside: "Northside", southside: "Southside" },
       counts: { hilltop: 1, northside: 2, southside: 1 },
     });
+  });
+
+  test("offers a table named by its display by that display, which a link then holds", async () => {
+    const read = await options(alice, "room");
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({
+      values: ["Exam 1", "Exam 2"],
+      counts: { "Exam 1": 2, "Exam 2": 1 },
+    });
+    expect(await numbers(alice, { room: "Exam 1" })).toEqual(["V-1", "V-3"]);
   });
 
   test("never offers a row the person's rules on the other table hide", async () => {
