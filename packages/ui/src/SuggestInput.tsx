@@ -32,7 +32,7 @@ const row =
 /** Room for about eight values before the list scrolls. */
 const listRoom = "max-h-[17rem] overflow-y-auto p-1 empty:hidden";
 const popupBox =
-  "flex max-h-[min(22rem,var(--available-height))] w-[max(var(--anchor-width),16rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-control border border-line bg-surface shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0";
+  "flex max-h-[min(22rem,var(--available-height))] w-[max(var(--anchor-width),20rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-control border border-line bg-surface shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0";
 
 const wordsOf = (one: Suggestion) => one.label ?? one.value;
 const matches = (one: Suggestion, typed: string) =>

@@ -63,7 +63,8 @@ function Items({ empty, status }: { empty: string; status?: string | undefined }
             )}
           </Base.List>
           {status ? (
-            <Base.Status className="block border-t border-line px-2 py-1.5 text-meta text-ink-muted">
+            // Kept in view at the foot of the list while it scrolls.
+            <Base.Status className="sticky -bottom-1 -mx-1 -mb-1 block border-t border-line bg-surface px-3 py-1.5 text-meta text-ink-muted">
               {status}
             </Base.Status>
           ) : null}
