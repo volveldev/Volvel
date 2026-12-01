@@ -10,7 +10,7 @@ A step field that says it takes an expression is written in CEL. The operators, 
 
 | Where | It may read |
 | --- | --- |
-| A step's fields | `trigger`; each step that may have run before this one, by its own name (`quote.amount`); the same the long way (`steps.quote.output.amount`); `steps.<name>.error.message` of a step whose error path led here; `now`. |
+| A step's fields | `trigger`; each step that may have run before this one, by its own name (`quote.amount`); the same the long way (`steps.quote.output.amount`); `steps.<name>.error.message` of a step whose error path led here; `now`. In a run a schedule started, `trigger.scheduled_for` is the time it was due. |
 | Inside **For each** | Also `item` and `index`. |
 | **Only when** of an event start | `event.name` and `event.payload` only. |
 | **Tags for each run** | `trigger` only. |
@@ -64,5 +64,6 @@ An expression field shows chips at rest, such as `quote · amount`, and opens in
 - A number from a step or a request is a decimal. `trigger.n + 1` fails, and the editor underlines it; write `trigger.n + 1.0`. `trigger.n % 2.0` fails; use `int(trigger.n) % 2`. Joining text and a number needs `string()`. Comparing with a whole number works. `7 / 2` is 3.
 - A field that is not there is an error when the run reads it. Use `has(trigger.name)` first, or `trigger.?name.orValue('none')`, which gives `none` when it is absent (a bare `trigger.?name` gives `null`). An optional form question left unanswered is absent.
 - `duration` has no day: write `24h`.
+- `now` is the time the expression is worked out, not the time a schedule's run was due. A run that started late, after a pause or an outage, still stands for its slot: read `trigger.scheduled_for`. The day before the slot, for yesterday's report, is `timestamp(trigger.scheduled_for) - duration('24h')`.
 - A flow's output is its last steps only, by name.
 - An **Approval** gives its output whichever way it ends: `outcome` (`approved`, `refused` or `timed_out`), `approved`, `comment` and `decided_by`. A flow reads them in the step that follows the outcome: `approve.comment`. `steps.<name>.error.message` is only there when the step failed for real.

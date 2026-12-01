@@ -111,7 +111,8 @@ export const FLOW_STARTS: Record<FlowTrigger["type"], FlowStartWords> = {
     label: "On a schedule",
     description:
       "Starts at times given as a cron line, in a time zone. While the last run from it is still going, `overlap` says whether a time is passed over or starts another run.",
-    gives: "An empty object. The run keeps the time it was due.",
+    gives:
+      "`scheduled_for`: the time the run was due, in ISO 8601, even when it started late. Fired by hand or in a test run, the time it was asked for. With a `source`, each item the source gives instead.",
   },
   webhook: {
     label: "On a webhook",

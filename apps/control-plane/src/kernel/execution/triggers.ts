@@ -1055,7 +1055,7 @@ export async function fireDueSchedules(kernel: Kernel, now = new Date()): Promis
           return skip("overlap");
         }
         return await startTarget(kernel, trx, due, {
-          input: config.input ?? {},
+          input: scheduleInput(due, config, fireTime),
           trigger: {
             type: "schedule",
             detail: {
@@ -1232,19 +1232,35 @@ export async function fireScheduleNow(
     await markFired(trx, state);
     return { kind: "script" as const, id: made.run.id };
   }
+  const asked = new Date();
   const started = await startTarget(kernel, trx, state, {
-    input: config.input ?? {},
+    input: scheduleInput(state, config, asked),
     trigger: {
       type: "schedule",
       detail: {
         trigger: node ? `${path}#${node}` : path,
-        scheduledFor: new Date().toISOString(),
+        scheduledFor: asked.toISOString(),
         manual: true,
       },
     },
   });
   await markFired(trx, state);
   return started;
+}
+
+/**
+ * What a schedule gives the run it starts. A flow's own schedule start gives `scheduled_for`, the
+ * time the run was due, kept when it starts late; a schedule resource gives its `input`, as before.
+ */
+function scheduleInput(
+  state: Pick<TriggerRow, "node_id" | "target_kind">,
+  config: ScheduleConfig,
+  due: Date,
+): Record<string, unknown> {
+  if (state.target_kind === "flow" && state.node_id) {
+    return { ...config.input, scheduled_for: due.toISOString() };
+  }
+  return config.input ?? {};
 }
 
 /** Firing a schedule now is a firing: "Last fired" says when, as for its own time. */
