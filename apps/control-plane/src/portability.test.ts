@@ -3,11 +3,13 @@ import { mkdtemp, open, readdir, rm, stat, utimes, writeFile } from "node:fs/pro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { SCRIPTED_KEY } from "@volvel/assistant";
 import { type Kysely, newId, type PlatformSchema, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { openAssistantKey } from "./kernel/assistant.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type ExportManifest, manifestText } from "./kernel/tenancy/export.js";
 import { removeExpiredImports, STAGE_DIR } from "./kernel/tenancy/staging.js";
@@ -211,10 +213,14 @@ const rowsOf = (db: Kysely<PlatformSchema>, workspace: string, physical: string)
   );
 
 beforeAll(async () => {
-  [a, b] = await Promise.all([startTestApp(), startTestApp()]);
+  dir = await mkdtemp(join(tmpdir(), "portability-test-"));
+  // The first instance offers the scripted provider, so the tenant can save an assistant key.
+  [a, b] = await Promise.all([
+    startTestApp({ config: { assistantScriptsDir: await mkdtemp(join(dir, "scripts-")) } }),
+    startTestApp(),
+  ]);
   await a.app.listen({ host: "127.0.0.1", port: 0 });
   await b.app.listen({ host: "127.0.0.1", port: 0 });
-  dir = await mkdtemp(join(tmpdir(), "portability-test-"));
   operatorB = b.admin;
 
   const roles = await rolesOf(a);
@@ -292,6 +298,14 @@ beforeAll(async () => {
     });
   }
   await alice.put(`${ws(main)}/variable-values/batch`, { value: "25" });
+  // The assistant, set up and on, with its key sealed.
+  const assistant = await alice.put(`/tenants/${tenant}/assistant/settings`, {
+    provider: "scripted",
+    key: SCRIPTED_KEY,
+    model: "scripted-quick",
+    enabled: true,
+  });
+  expect(assistant.status, JSON.stringify(assistant.body)).toBe(200);
 
   // Main: the first definition with rows, then the second, so that a renamed and a retired column exist.
   await deploy(alice, main, bundle(ordersV1, "v1"));
@@ -565,6 +579,7 @@ describe("exporting a tenant", () => {
       "token-of-dev",
       "api-key-of-main",
       "erp-password",
+      SCRIPTED_KEY,
       PASSWORD,
       PASSPHRASE,
     ]) {
@@ -1163,6 +1178,8 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
       let text = line.replaceAll(bob.id, bobOnB);
       if (table === "workspace")
         text = text.replace('"triggers_paused": false', '"triggers_paused": true');
+      // The assistant arrives off: a copy spends nothing until someone turns it on.
+      if (table === "tenant_assistant") text = text.replace('"enabled": true', '"enabled": false');
       return text;
     };
     for (const entry of OWNED_TABLES) {
@@ -1190,6 +1207,26 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     }
     // The run's logs came with it.
     expect((await tableDump(b.db, "run_log")).join("\n")).toContain("greeting");
+  });
+
+  test("the assistant's key arrives sealed, opens under the tenant's key here, and the assistant is off", async () => {
+    const there = await a.db
+      .selectFrom("tenant_assistant")
+      .selectAll()
+      .where("tenant_id", "=", tenant)
+      .executeTakeFirstOrThrow();
+    const here = await b.db
+      .selectFrom("tenant_assistant")
+      .selectAll()
+      .where("tenant_id", "=", tenant)
+      .executeTakeFirstOrThrow();
+    expect(there.enabled).toBe(true);
+    expect(here.enabled).toBe(false);
+    expect(here.credential?.equals(there.credential as Buffer)).toBe(true);
+    expect(here.credential_set_at).toEqual(there.credential_set_at);
+    expect(await openAssistantKey(b.kernel, b.db, tenant, here.credential as Buffer)).toBe(
+      SCRIPTED_KEY,
+    );
   });
 
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {

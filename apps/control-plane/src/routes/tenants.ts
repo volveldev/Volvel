@@ -66,18 +66,30 @@ const Tenant = Type.Object({
     description:
       "Whether people with `code:write` may write code in the console (scripts, connectors, trigger sources). False: code is deployed from the tenant's repository. A tenant admin or an operator can change it.",
   }),
+  assistantBlocked: Type.Boolean({
+    description:
+      "True when an operator turned the assistant off for this tenant. Only an operator turns it on again.",
+  }),
+  assistantOffByInstance: Type.Boolean({
+    description:
+      "True when `ASSISTANT_OFF` is set where the instance runs: the assistant is off for every tenant.",
+  }),
   createdAt: Time,
 });
-const toTenant = (row: {
-  id: string;
-  slug: string;
-  name: string;
-  data_location: DataLocation;
-  managed_workers: boolean;
-  managed_workers_locked?: boolean;
-  console_code?: boolean;
-  created_at: Date;
-}) => ({
+const toTenant = (
+  row: {
+    id: string;
+    slug: string;
+    name: string;
+    data_location: DataLocation;
+    managed_workers: boolean;
+    managed_workers_locked?: boolean;
+    console_code?: boolean;
+    assistant_blocked?: boolean;
+    created_at: Date;
+  },
+  assistantOff = false,
+) => ({
   id: row.id,
   slug: row.slug,
   name: row.name,
@@ -85,6 +97,8 @@ const toTenant = (row: {
   managedWorkers: row.managed_workers,
   managedWorkersLocked: row.managed_workers_locked ?? false,
   consoleCode: row.console_code ?? true,
+  assistantBlocked: row.assistant_blocked ?? false,
+  assistantOffByInstance: assistantOff,
   createdAt: iso(row.created_at),
 });
 
@@ -190,6 +204,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "managed_workers",
             "managed_workers_locked",
             "console_code",
+            "assistant_blocked",
             "created_at",
           ]);
         if (!(await ctx.allowed("tenant:read", {}))) {
@@ -243,7 +258,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           args,
           (row) => row.id,
           (row) => ({
-            ...toTenant(row),
+            ...toTenant(row, kernel.config.limits.assistantOff),
             workspaceCount: Number(counts.find((one) => one.tenant_id === row.id)?.count ?? 0),
             mayRename: mayRename.get(row.id) ?? false,
           }),
@@ -317,6 +332,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               "managed_workers",
               "managed_workers_locked",
               "console_code",
+              "assistant_blocked",
               "created_at",
             ])
             .executeTakeFirstOrThrow();
@@ -356,7 +372,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }
           return row;
         });
-        return reply.code(201).send(toTenant(tenant));
+        return reply.code(201).send(toTenant(tenant, kernel.config.limits.assistantOff));
       },
     );
 
@@ -391,11 +407,12 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "managed_workers",
             "managed_workers_locked",
             "console_code",
+            "assistant_blocked",
             "created_at",
           ])
           .where("id", "=", params.t)
           .executeTakeFirstOrThrow();
-        const whole = toTenant(row);
+        const whole = toTenant(row, kernel.config.limits.assistantOff);
         if (ctx.insideOnly) {
           return {
             ...whole,
@@ -403,6 +420,8 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             managedWorkers: false,
             managedWorkersLocked: false,
             consoleCode: true,
+            assistantBlocked: false,
+            assistantOffByInstance: false,
             mayRename: false,
           };
         }
@@ -419,7 +438,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.tenantOrInstance("tenant:write") },
         schema: {
           summary:
-            "Rename a tenant, say whether the instance runs workers for it, or whether code may be written in the console",
+            "Rename a tenant, say whether the instance runs workers for it, whether code may be written in the console, or whether it may use the assistant",
           description: "Any field may be sent alone. Audited.",
           tags: ["tenancy"],
           params: TenantParams,
@@ -432,6 +451,12 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "False refuses saving and testing code in the console for this tenant (`console_code_off`). Code deployed from a repository is not affected.",
               }),
             ),
+            assistantBlocked: Type.Optional(
+              Type.Boolean({
+                description:
+                  "True turns the assistant off for this tenant, whatever its settings say. Only an operator of the instance can change it.",
+              }),
+            ),
           }),
           response: { 200: Tenant },
         },
@@ -440,14 +465,18 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (
           body.name === undefined &&
           body.managedWorkers === undefined &&
-          body.consoleCode === undefined
+          body.consoleCode === undefined &&
+          body.assistantBlocked === undefined
         ) {
-          throw badRequest("Send a name, managedWorkers, or consoleCode.");
+          throw badRequest("Send a name, managedWorkers, consoleCode, or assistantBlocked.");
         }
         const operator =
           ctx.principal.type === "member" &&
           ctx.principal.id !== null &&
           (await isOperator(db, ctx.principal.id));
+        if (body.assistantBlocked !== undefined && !operator) {
+          throw forbiddenBecause("Only an operator of this instance can change this.");
+        }
         const row = await ctx.mutate(async (trx, audit) => {
           if (body.managedWorkers === true && !operator) {
             const held = await trx
@@ -466,6 +495,9 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             .set({
               ...(body.name !== undefined ? { name: body.name } : {}),
               ...(body.consoleCode !== undefined ? { console_code: body.consoleCode } : {}),
+              ...(body.assistantBlocked !== undefined
+                ? { assistant_blocked: body.assistantBlocked }
+                : {}),
               ...(body.managedWorkers !== undefined
                 ? {
                     managed_workers: body.managedWorkers,
@@ -484,6 +516,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               "managed_workers",
               "managed_workers_locked",
               "console_code",
+              "assistant_blocked",
               "created_at",
             ])
             .executeTakeFirstOrThrow();
@@ -496,11 +529,14 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               name: updated.name,
               managedWorkers: updated.managed_workers,
               consoleCode: updated.console_code,
+              ...(body.assistantBlocked !== undefined
+                ? { assistantBlocked: updated.assistant_blocked }
+                : {}),
             },
           });
           return updated;
         });
-        return toTenant(row);
+        return toTenant(row, kernel.config.limits.assistantOff);
       },
     );
 

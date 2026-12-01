@@ -101,6 +101,12 @@ A bundle in format 2 lists the files of its apps by SHA-256. `platform/bundle_as
 
 An import sets `paused` on the repository. The instance the tenant came from may still push to the same branches, so the importing instance pushes nothing until someone saves the repository's settings there.
 
+## The assistant
+
+`platform/tenant_assistant.NNNN.jsonl` carries the assistant's settings: `provider`, `model`, `enabled`, `monthly_cap_tokens`, `last_check`, and `credential`, the provider's key, encrypted under the tenant's key like the repository's token (associated data `secret:<tenant id>:<tenant id>:assistant:key`), with `credential_set_at`, `credential_set_by_type` and `credential_set_by_id`. The key is never in the file in the clear.
+
+An import sets `enabled` to false, so the copy sends nothing to the provider, and spends nothing, until a tenant admin turns the assistant on there. Who may use the assistant travels as bindings of `assistant_user`. An operator's switch that turns the assistant off for one tenant (`tenant.assistant_blocked`) belongs to the instance, and is not carried.
+
 A bundle in format 3 carries console-managed resources beside the repository's. Nothing else about bundles in an export changes.
 
 ## Keys and aliases
@@ -157,7 +163,7 @@ An import:
 4. Refuses if the tenant's ID or slug is already taken there. A different slug can be given.
 5. Matches members by email. A member who already has an account there keeps it, with their own password, and every place the export names them is rewritten to name that account. Other members are created with the hash they had, opened from `password_sealed` (or read from `password_hash` in format 1). A member exported without a hash is created without a password.
 6. Loads every table, keeping every ID, and holds each row to the archive's own tenant, even for a file whose list is authenticated: a row whose `tenant_id` is not the tenant's (including no tenant, the instance), a row in a workspace not loaded from the file, a row of a table with no tenant of its own whose parent is not in the file, a binding of scope `instance`, a binding naming a role that is neither the tenant's nor built in (`operator_admin` is never), and a tenant member the member list does not name. Custom tables are held to catalog rows of the tenant, with valid names and column types, and a data file for a table the catalog lacks refuses the file. Custom tables are built from the catalog exactly as it describes them, their rows loaded, and their rules put back. Objects: only a key that a loaded row names (a `stored` column of its table) may be in `objects/`, and every key a row names must be there. An object already stored under that key is never replaced: the same content is left as it is, other content refuses the file. A failed import removes only the objects it wrote itself.
-7. Sets every workspace's triggers to paused, pauses the repository's sync and every identity provider, and marks every identity provider's domains as not proved.
+7. Sets every workspace's triggers to paused, pauses the repository's sync and every identity provider, marks every identity provider's domains as not proved, and turns the assistant off.
 8. Counts what arrived against `counts`. Any difference undoes the whole import.
 
 Either the whole tenant arrives or none of it does.

@@ -75,6 +75,10 @@ export const API_TAGS = [
   { name: "worker protocol", description: "What a worker calls to be given work. Not for people." },
   { name: "worker host", description: "What the instance's worker host calls. Not for people." },
   {
+    name: "assistant",
+    description: "The built-in assistant: its settings, and whether the caller may use it.",
+  },
+  {
     name: "agents",
     description: "Service accounts' tools and the Model Context Protocol, for agents.",
   },

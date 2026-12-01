@@ -37,6 +37,8 @@ export interface TenantTable {
   console_code: Generated<boolean>;
   /** Whether a change to the tenant's access waits for a second person. */
   access_approval: Generated<boolean>;
+  /** An operator turned the assistant off for this tenant: only an operator turns it on. */
+  assistant_blocked: Generated<boolean>;
   created_at: Generated<Date>;
 }
 
@@ -1187,6 +1189,32 @@ export interface MemberRecentScopeTable {
   visited_at: Generated<Date>;
 }
 
+export type AssistantProvider = "anthropic" | "openai" | "gemini" | "scripted";
+
+/** What the last check of a tenant's saved assistant key found. Never the key. */
+export interface AssistantKeyCheck {
+  result: "ok" | "refused" | "unreachable";
+  at: string;
+  words: string;
+}
+
+/** The assistant's settings for one tenant (#260). The key is sealed and never returned. */
+export interface TenantAssistantTable {
+  tenant_id: string;
+  provider: AssistantProvider;
+  model: string | null;
+  credential: Buffer | null;
+  /** When the sealed key was last set, and by whom. Stamped by a trigger. */
+  credential_set_at: ColumnType<Date | null, never, never>;
+  credential_set_by_type: ColumnType<string | null, never, never>;
+  credential_set_by_id: ColumnType<string | null, never, never>;
+  enabled: Generated<boolean>;
+  /** A bigint, read as a string. */
+  monthly_cap_tokens: ColumnType<string | null, number | null, number | null>;
+  last_check: ColumnType<AssistantKeyCheck | null, string | null, string | null>;
+  updated_at: Generated<Date>;
+}
+
 /** How long a tenant's history is kept. A null column takes the instance's default. */
 export interface TenantRetentionTable {
   tenant_id: string;
@@ -1499,6 +1527,7 @@ export interface PlatformSchema {
   member_saved_view: MemberSavedViewTable;
   rate_limit: RateLimitTable;
   tenant_retention: TenantRetentionTable;
+  tenant_assistant: TenantAssistantTable;
   task: TaskTable;
   dashboard_share: DashboardShareTable;
   health_check: HealthCheckTable;

@@ -1,0 +1,429 @@
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import type { AssistantProvider } from "@volvel/db";
+import type { FastifyRequest } from "fastify";
+import { Type } from "typebox";
+import {
+  assistantStateOf,
+  checkAssistantKey,
+  offeredProviders,
+  openAssistantKey,
+  PROVIDER_NAMES,
+  requireOffered,
+  sealAssistantKey,
+} from "../kernel/assistant.js";
+import { check } from "../kernel/authorize.js";
+import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
+import {
+  badRequest,
+  forbiddenBecause,
+  HttpError,
+  notFound,
+  unauthenticated,
+} from "../kernel/errors.js";
+import { access } from "../kernel/http.js";
+import type { Kernel } from "../kernel/kernel.js";
+import { TenantParams } from "./shared.js";
+
+const Provider = Type.Union(
+  [
+    Type.Literal("anthropic"),
+    Type.Literal("openai"),
+    Type.Literal("gemini"),
+    Type.Literal("scripted"),
+  ],
+  {
+    description:
+      "`anthropic`, `openai` or `gemini`. `scripted` plays scripts in place of a provider, and is offered only on an instance set up for tests (`ASSISTANT_SCRIPTS_DIR`).",
+  },
+);
+
+const Model = Type.Object({
+  id: Type.String(),
+  name: Type.String(),
+  suggested: Type.Boolean({ description: "The model a tenant admin is offered first." }),
+});
+
+const CheckResult = Type.Union([
+  Type.Literal("ok"),
+  Type.Literal("refused"),
+  Type.Literal("unreachable"),
+]);
+
+const LastCheck = Type.Union(
+  [
+    Type.Object({
+      result: CheckResult,
+      at: Type.String({ format: "date-time" }),
+      words: Type.String(),
+    }),
+    Type.Null(),
+  ],
+  { description: "The last check of the saved key. Null when it has not been checked." },
+);
+
+const Settings = Type.Object({
+  provider: Type.Union([Provider, Type.Null()], {
+    description: "Null until a tenant admin chooses one.",
+  }),
+  model: Type.Union([Type.String(), Type.Null()]),
+  enabled: Type.Boolean({ description: "Whether the tenant turned the assistant on." }),
+  monthlyCapTokens: Type.Union([Type.Integer(), Type.Null()], {
+    description:
+      "Tokens a month, in and out together, past which the assistant stops. Null: no cap.",
+  }),
+  keySet: Type.Boolean({
+    description: "Whether a key is saved. The key itself is never returned.",
+  }),
+  keySetAt: CredentialSet.credentialSetAt,
+  keySetBy: CredentialSet.credentialSetBy,
+  lastCheck: LastCheck,
+  blockedByOperator: Type.Boolean({
+    description:
+      "An operator turned the assistant off for this tenant. Only an operator turns it on again.",
+  }),
+  offByInstance: Type.Boolean({
+    description:
+      "`ASSISTANT_OFF` is set where the instance runs: the assistant is off for every tenant.",
+  }),
+  providers: Type.Array(Provider, {
+    description: "The providers this instance offers, in the order to show them.",
+  }),
+});
+
+const State = Type.Object({
+  state: Type.Union(
+    [
+      Type.Literal("ready"),
+      Type.Literal("off"),
+      Type.Literal("not_set_up"),
+      Type.Literal("no_permission"),
+    ],
+    {
+      description:
+        "`ready`: the caller may use the assistant now. `off`: it is set up and turned off, `offBy` says by whom. `not_set_up`: no provider, key or model is saved yet. `no_permission`: the caller does not hold `assistant:write` at the tenant.",
+    },
+  ),
+  offBy: Type.Optional(
+    Type.Union([Type.Literal("instance"), Type.Literal("operator"), Type.Literal("tenant")]),
+  ),
+});
+
+/** Checks of a key a tenant may make in a minute, however many people make them. */
+const CHECK_LIMIT = {
+  max: 20,
+  timeWindow: "1 minute",
+  keyGenerator: (request: FastifyRequest) =>
+    `assistant-check:${(request.params as { t?: string }).t ?? ""}`,
+};
+
+/** The assistant's settings, and whether the person calling may use it (#260, decision 0010). */
+export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
+  return async (app) => {
+    const { db } = kernel;
+    const base = "/tenants/:t/assistant";
+
+    const settingsOf = async (tenantId: string) => {
+      const [row, tenant] = await Promise.all([
+        db
+          .selectFrom("tenant_assistant")
+          .selectAll()
+          .where("tenant_id", "=", tenantId)
+          .executeTakeFirst(),
+        db
+          .selectFrom("tenant")
+          .select("assistant_blocked")
+          .where("id", "=", tenantId)
+          .executeTakeFirst(),
+      ]);
+      const stamp = (await credentialSetters(db, [row]))(row);
+      return {
+        provider: row?.provider ?? null,
+        model: row?.model ?? null,
+        enabled: row?.enabled ?? false,
+        monthlyCapTokens: row?.monthly_cap_tokens ? Number(row.monthly_cap_tokens) : null,
+        keySet: !!row?.credential,
+        keySetAt: stamp.credentialSetAt,
+        keySetBy: stamp.credentialSetBy,
+        lastCheck: row?.last_check ?? null,
+        blockedByOperator: tenant?.assistant_blocked ?? false,
+        offByInstance: kernel.config.limits.assistantOff,
+        providers: offeredProviders(kernel),
+      };
+    };
+
+    app.get(
+      base,
+      {
+        config: {
+          access: access.custom(
+            "Any member of the tenant. Without `assistant:write` at the tenant it answers `no_permission` and nothing more.",
+          ),
+        },
+        schema: {
+          summary: "Whether the caller may use the assistant now",
+          description:
+            "What the console needs to draw the assistant or leave it out. To a caller without `assistant:write`, which no wildcard gives, it answers `no_permission` and says nothing of the settings.",
+          tags: ["assistant"],
+          params: TenantParams,
+          response: { 200: State },
+        },
+      },
+      async ({ ctx, params }) => {
+        // A member of the tenant only: a service account's key and an app's sign-in have no assistant.
+        if (ctx.principal.type === "anonymous") throw unauthenticated();
+        if (ctx.principal.type !== "member" || ctx.principal.appTenantId !== undefined) {
+          throw forbiddenBecause("The assistant is only for a member signed in to the console.");
+        }
+        const decision = await check(db, ctx.principal, "assistant:write", { tenantId: params.t });
+        if (!decision.allowed) {
+          if (!decision.related) throw notFound("The tenant");
+          return { state: "no_permission" as const };
+        }
+        return assistantStateOf(kernel, db, params.t);
+      },
+    );
+
+    app.get(
+      `${base}/settings`,
+      {
+        config: { access: access.tenant("assistant_settings:read") },
+        schema: {
+          summary: "The assistant's settings",
+          description:
+            "The provider, the model, whether it is on, its cap, and whether a key is set. Never the key, nor any part of it.",
+          tags: ["assistant"],
+          params: TenantParams,
+          response: { 200: Settings },
+        },
+      },
+      async ({ params }) => settingsOf(params.t),
+    );
+
+    app.put(
+      `${base}/settings`,
+      {
+        config: { access: access.tenant("assistant_settings:write") },
+        schema: {
+          summary:
+            "Choose the assistant's provider, model and key, turn it on or off, and set a cap",
+          description:
+            "Only what is sent changes. A `key` is checked with the provider before it is saved, and a refused key saves nothing (`assistant_key_refused`, with the provider's words). Null clears the key and turns the assistant off. Changing the provider while a key is saved needs a new key: a key is never sent to another provider. Turning it on needs a key and a model. Audited, without the key.",
+          tags: ["assistant"],
+          params: TenantParams,
+          body: Type.Object({
+            provider: Type.Optional(Provider),
+            model: Type.Optional(
+              Type.Union([Type.String({ minLength: 1, maxLength: 200 }), Type.Null()], {
+                description:
+                  "The model's id at the provider. Changing the provider without one clears it.",
+              }),
+            ),
+            enabled: Type.Optional(Type.Boolean()),
+            monthlyCapTokens: Type.Optional(
+              Type.Union([Type.Integer({ minimum: 1, maximum: 1_000_000_000_000 }), Type.Null()], {
+                description: "Tokens a month, in and out together. Null: no cap.",
+              }),
+            ),
+            key: Type.Optional(
+              Type.Union([Type.String({ minLength: 1, maxLength: 4096 }), Type.Null()], {
+                description:
+                  "The provider's key. A string sets it, null clears it, absent keeps it.",
+              }),
+            ),
+          }),
+          response: { 200: Settings },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        if (
+          body.provider === undefined &&
+          body.model === undefined &&
+          body.enabled === undefined &&
+          body.monthlyCapTokens === undefined &&
+          body.key === undefined
+        ) {
+          throw badRequest("Send a provider, model, enabled, monthlyCapTokens or key.");
+        }
+        const existing = await db
+          .selectFrom("tenant_assistant")
+          .select(["provider", "model", "enabled", "monthly_cap_tokens"])
+          .select((eb) => eb("credential", "is not", null).as("keySet"))
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        const provider = body.provider ?? existing?.provider;
+        if (provider === undefined) throw badRequest("Choose a provider first.");
+        if (body.provider !== undefined || typeof body.key === "string")
+          requireOffered(kernel, provider);
+        const providerChanged = existing !== undefined && provider !== existing.provider;
+        if (providerChanged && existing.keySet && body.key === undefined) {
+          throw badRequest(
+            `A key for ${PROVIDER_NAMES[provider]} is needed: a key is never sent to another provider.`,
+          );
+        }
+
+        // The key is checked before anything is written, outside the transaction: a refused key saves nothing.
+        let checked: Awaited<ReturnType<typeof checkAssistantKey>> | undefined;
+        if (typeof body.key === "string") {
+          checked = await checkAssistantKey(kernel, provider, body.key);
+          if (checked.result === "refused") {
+            throw new HttpError(400, "assistant_key_refused", checked.words);
+          }
+          if (checked.result === "unreachable") {
+            throw new HttpError(502, "assistant_provider_unreachable", checked.words);
+          }
+        }
+
+        // Past the refusal above, a new provider with no key sent had no key saved.
+        const keyAfter =
+          typeof body.key === "string" || (body.key === undefined && !!existing?.keySet);
+        const model =
+          body.model !== undefined
+            ? body.model
+            : providerChanged
+              ? null
+              : (existing?.model ?? null);
+        // Clearing the key turns the assistant off: it cannot be on without one.
+        const enabled = body.key === null ? false : (body.enabled ?? existing?.enabled ?? false);
+        if (enabled && (!keyAfter || !model)) {
+          const missing = [!keyAfter ? "a key" : null, !model ? "a model" : null]
+            .filter(Boolean)
+            .join(" and ");
+          throw badRequest(
+            body.enabled === true
+              ? `Turning the assistant on needs ${missing}.`
+              : `The assistant is on, so it needs ${missing}. Send ${missing === "a model" ? "one" : "them"}, or turn it off.`,
+          );
+        }
+        const capBefore = existing?.monthly_cap_tokens ? Number(existing.monthly_cap_tokens) : null;
+        const cap = body.monthlyCapTokens !== undefined ? body.monthlyCapTokens : capBefore;
+
+        await ctx.mutate(async (trx, audit) => {
+          const sealed =
+            typeof body.key === "string"
+              ? await sealAssistantKey(kernel, trx, params.t, body.key)
+              : undefined;
+          const values = {
+            provider,
+            model,
+            enabled,
+            monthly_cap_tokens: cap,
+            ...(sealed !== undefined && checked
+              ? {
+                  credential: sealed,
+                  last_check: JSON.stringify({
+                    result: checked.result,
+                    at: new Date().toISOString(),
+                    words: checked.words,
+                  }),
+                }
+              : {}),
+            // A cleared key goes, and so does what was found of it; a check of another
+            // provider's key says nothing of this one.
+            ...(body.key === null ? { credential: null, last_check: null } : {}),
+            ...(providerChanged && sealed === undefined ? { last_check: null } : {}),
+          };
+          await trx
+            .insertInto("tenant_assistant")
+            .values({ tenant_id: params.t, ...values })
+            .onConflict((c) =>
+              c.column("tenant_id").doUpdateSet({ ...values, updated_at: new Date() }),
+            )
+            .execute();
+          const changed: Record<string, unknown> = {};
+          if (provider !== existing?.provider) changed.provider = provider;
+          if (model !== (existing?.model ?? null)) changed.model = model;
+          if (enabled !== (existing?.enabled ?? false)) changed.enabled = enabled;
+          if (cap !== capBefore) changed.monthlyCapTokens = cap;
+          await audit({
+            action: "assistant.settings_changed",
+            targetType: "tenant",
+            targetId: params.t,
+            tenantId: params.t,
+            details: {
+              ...changed,
+              key: typeof body.key === "string" ? "set" : body.key === null ? "cleared" : "kept",
+            },
+          });
+        });
+        return settingsOf(params.t);
+      },
+    );
+
+    app.post(
+      `${base}/settings/check`,
+      {
+        config: { access: access.tenant("assistant_settings:write"), rateLimit: CHECK_LIMIT },
+        schema: {
+          summary: "Check a key with its provider, and list the models it can use",
+          description:
+            "Checks the `key` sent, or the saved one when none is sent. Checking the saved key keeps what was found (`lastCheck`). Nothing else is saved. Every check is audited, without the key. At most 20 checks a minute for a tenant.",
+          tags: ["assistant"],
+          params: TenantParams,
+          body: Type.Object({
+            provider: Provider,
+            key: Type.Optional(Type.String({ minLength: 1, maxLength: 4096 })),
+          }),
+          response: {
+            200: Type.Object({
+              result: CheckResult,
+              words: Type.String({ description: "What the check found, in words for a person." }),
+              models: Type.Array(Model, {
+                description: "The models the key can use. Empty unless it works.",
+              }),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        const provider: AssistantProvider = requireOffered(kernel, body.provider);
+        let key = body.key;
+        const saved = key === undefined;
+        if (key === undefined) {
+          const row = await db
+            .selectFrom("tenant_assistant")
+            .select(["provider", "credential"])
+            .where("tenant_id", "=", params.t)
+            .executeTakeFirst();
+          if (!row?.credential || row.provider !== provider) {
+            throw badRequest(
+              `No key for ${PROVIDER_NAMES[provider]} is saved. Send the key to check.`,
+            );
+          }
+          key = await openAssistantKey(kernel, db, params.t, row.credential);
+        }
+        const checked = await checkAssistantKey(kernel, provider, key);
+        await ctx.mutate(async (trx, audit) => {
+          if (saved) {
+            await trx
+              .updateTable("tenant_assistant")
+              .set({
+                last_check: JSON.stringify({
+                  result: checked.result,
+                  at: new Date().toISOString(),
+                  words: checked.words,
+                }),
+              })
+              .where("tenant_id", "=", params.t)
+              .execute();
+          }
+          await audit({
+            action: "assistant.key_checked",
+            targetType: "tenant",
+            targetId: params.t,
+            tenantId: params.t,
+            details: { provider, result: checked.result, key: saved ? "saved" : "sent" },
+          });
+        });
+        return {
+          result: checked.result,
+          words: checked.words,
+          models: checked.models.map((one) => ({
+            id: one.id,
+            name: one.name,
+            suggested: one.suggested === true,
+          })),
+        };
+      },
+    );
+  };
+}

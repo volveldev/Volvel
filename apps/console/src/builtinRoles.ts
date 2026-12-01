@@ -15,6 +15,7 @@ export const BUILTIN_ROLES: Record<string, string[]> = {
     "table:read",
     "workspace:read",
   ],
+  assistant_user: ["assistant:read", "assistant:write"],
   deployer: ["*:read", "bundle:*", "deployment:*", "promotion:write"],
   developer: [
     "*:read",

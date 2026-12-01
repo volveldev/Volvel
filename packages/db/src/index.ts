@@ -30,6 +30,8 @@ export {
 } from "./queue.js";
 export { type TenantHandle, TenantRouter } from "./router.js";
 export type {
+  AssistantKeyCheck,
+  AssistantProvider,
   ConnectionOAuth,
   DataLocation,
   FailureAlert,
