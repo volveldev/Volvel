@@ -1,4 +1,5 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describeApi } from "@volvel/control-plane/testing";
 import {
@@ -392,5 +393,32 @@ test("the changelog's pages are Get started's reference, and what is in CHANGELO
     );
   } finally {
     writeFileSync(file, kept);
+  }
+});
+
+// Here rather than beside docs:check's other tests (scripts/docs-check.test.mjs): the tests above
+// rewrite the generated pages, so a test that asks whether none is old runs in the same file.
+test("a generated page that is not what the code says fails the check, with no regenerating first", () => {
+  const run = () =>
+    spawnSync(process.execPath, [join(GENERATED, "..", "check.mjs"), "--staleness"], {
+      encoding: "utf8",
+    });
+  const generated = join(GENERATED, "develop/reference/errors.md");
+  if (!existsSync(generated)) {
+    // A checkout that has never been built has no generated pages to be old.
+    expect(run().status).toBe(0);
+    return;
+  }
+  const kept = readFileSync(generated, "utf8");
+  try {
+    expect(run().status).toBe(0);
+    writeFileSync(generated, `${kept}\nA line the code does not say.\n`);
+    const old = run();
+    expect(old.status).toBe(1);
+    expect(old.stderr).toContain(
+      "generated/develop/reference/errors.md is not what the code says now",
+    );
+  } finally {
+    writeFileSync(generated, kept);
   }
 });
