@@ -26,7 +26,7 @@ The Settings reference has a section for each group.
 | Limits | `SCHEDULE_BACKLOG_LIMIT` (200), `TRIGGERS_PAUSED`, `ASSISTANT_OFF` (`true` turns the assistant off for every tenant), and the limits on tenant exports: `EXPORTS_AT_ONCE` (3), `EXPORTS_PER_TENANT` (1), `EXPORT_STALL_SECONDS` (60) and `EXPORT_MAX_MINUTES` (30; 0 is no limit). See [Move a tenant](../../how-to/instance/moving-a-tenant). |
 | Mail | `SMTP_URL` and `MAIL_FROM` together, and `MAIL_CAPTURE_DIR`. |
 | Assistant | `ASSISTANT_SCRIPTS_DIR`, for tests only: the assistant plays scripts from that folder in place of a provider. |
-| Retention | The four `RETENTION_` settings: [Retention](retention). |
+| Retention | The six `RETENTION_` settings: [Retention](retention). |
 | Telemetry | The `OTEL_` settings and `METRICS_WORKSPACE_LABELS`. |
 | Network | `TRUSTED_PROXIES` (default `1`) and `EGRESS_ALLOW`. |
 | Files of the image | `CONSOLE_DIR` and `SCREENS_DIR`. The image sets both. |

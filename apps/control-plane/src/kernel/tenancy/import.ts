@@ -509,6 +509,7 @@ export async function importTenant(
       "member_dashboard",
       "data_table",
       "end_user",
+      "assistant_conversation",
     ]);
     // Tables with no tenant of their own are held to a parent that was loaded before them.
     const PARENTS: Record<string, [column: string, parent: string]> = {
@@ -519,6 +520,7 @@ export async function importTenant(
       end_user_group_member: ["group_id", "end_user_group"],
       scim_group_member: ["group_id", "scim_group"],
       dashboard_share: ["dashboard_id", "member_dashboard"],
+      assistant_message: ["conversation_id", "assistant_conversation"],
     };
     const owning = await sql<{ table: string; column: string }>`
       select table_name as "table", column_name as "column" from information_schema.columns
@@ -567,6 +569,9 @@ export async function importTenant(
       }
       if (table === "tenant_member" && !memberIds.has(String(row.member_id))) {
         throw wrong("a member the export does not list");
+      }
+      if (table === "assistant_conversation" && !memberIds.has(String(row.member_id))) {
+        throw wrong("a conversation of someone the export does not list");
       }
       if (REMEMBERED.has(table) && typeof row.id === "string") {
         const ids = seen.get(table) ?? new Set<string>();

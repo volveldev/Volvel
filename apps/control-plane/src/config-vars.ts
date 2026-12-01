@@ -290,6 +290,12 @@ export const CONFIG_VARS = {
     description:
       "Days a tenant's figures are kept: its runs, waits, requests and refusals counted per five minutes, unless a tenant says otherwise.",
   },
+  RETENTION_ASSISTANT_DAYS: {
+    group: "Retention",
+    default: "90",
+    description:
+      "Days a person's conversations with the assistant are kept after their last message, unless a tenant says otherwise.",
+  },
 
   OTEL_EXPORTER_OTLP_ENDPOINT: {
     group: "Telemetry",

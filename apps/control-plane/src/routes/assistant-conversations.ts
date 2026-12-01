@@ -1,0 +1,490 @@
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import { newId } from "@volvel/db";
+import { Type } from "typebox";
+import { monthBounds, readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
+import { badRequest, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
+import { access, type RequestContext } from "../kernel/http.js";
+import type { Kernel } from "../kernel/kernel.js";
+import { PageQuery, pageOf } from "../pagination.js";
+import {
+  AnyObject,
+  Id,
+  iso,
+  NoContent,
+  NullableString,
+  pageArgs,
+  TenantParams,
+  Time,
+  toPage,
+} from "./shared.js";
+
+const READ = "assistant:read";
+const WRITE = "assistant:write";
+
+const Params = Type.Object({ t: Id, id: Id });
+
+const Title = Type.String({
+  minLength: 1,
+  maxLength: TITLE_MAX,
+  description: `From 1 to ${TITLE_MAX} characters.`,
+});
+
+const Tokens = Type.Object({
+  input: Type.Integer({ description: "Tokens sent to the provider." }),
+  output: Type.Integer({ description: "Tokens the provider wrote." }),
+});
+
+const Conversation = Type.Object({
+  id: Id,
+  title: Type.Union([Type.String(), Type.Null()], {
+    description: "Null until it is named, or until its first message names it.",
+  }),
+  workspace: Type.Union(
+    [Type.Object({ id: Id, slug: Type.String(), name: Type.String() }), Type.Null()],
+    {
+      description:
+        "The workspace it was started in. Null for none, or once that workspace is deleted.",
+    },
+  ),
+  createdAt: Time,
+  lastMessageAt: Time,
+  tokens: Tokens,
+});
+
+const ReadablePart = Type.Union([
+  Type.Object({ type: Type.Literal("text"), text: Type.String() }),
+  Type.Object({
+    type: Type.Literal("tool_call"),
+    id: Type.String(),
+    name: Type.String(),
+    input: Type.Unknown(),
+  }),
+  Type.Object({
+    type: Type.Literal("tool_result"),
+    callId: Type.String(),
+    name: Type.String(),
+    content: Type.Unknown(),
+    isError: Type.Boolean(),
+  }),
+]);
+
+const Message = Type.Object({
+  id: Id,
+  seq: Type.Integer(),
+  role: Type.Union([Type.Literal("user"), Type.Literal("assistant"), Type.Literal("tool")], {
+    description: "`user` is the person; `assistant` its replies; `tool` what its tools found.",
+  }),
+  parts: Type.Array(ReadablePart, {
+    description:
+      "Text, the tools it called and what they answered. What a provider keeps for itself, such as its reasoning, is never sent.",
+  }),
+  context: Type.Union([AnyObject, Type.Null()], {
+    description: "Where the person was when they sent it.",
+  }),
+  provider: NullableString,
+  model: NullableString,
+  tokens: Type.Union([Tokens, Type.Null()], {
+    description: "What the provider reported this reply used. Null for the person's messages.",
+  }),
+  stop: Type.Union(
+    [
+      Type.Literal("end"),
+      Type.Literal("tool"),
+      Type.Literal("length"),
+      Type.Literal("refusal"),
+      Type.Literal("error"),
+      Type.Null(),
+    ],
+    {
+      description:
+        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed.",
+    },
+  ),
+  createdAt: Time,
+});
+
+const Month = Type.String({
+  pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$",
+  description: "A month, `YYYY-MM`, in UTC. This month when absent.",
+});
+
+/** The words for a conversation that is not the caller's, or no longer there. */
+const gone = () =>
+  new HttpError(404, "not_found", "This conversation was deleted or is not yours.");
+
+/**
+ * A person's conversations with the assistant (#261, decision 0010). Each exists only for the
+ * person who had it: another person's answers 404, tenant admins included. Keeping, renaming and
+ * deleting them is the person's own data, as a saved view is, and is not audited; what the
+ * assistant does is, as the person.
+ */
+export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
+  return async (app) => {
+    const { db } = kernel;
+    const base = "/tenants/:t/assistant/conversations";
+
+    /** The person calling. Only a member signed in to the console has conversations. */
+    const personOf = (ctx: RequestContext, permission: string): string => {
+      const principal = ctx.principal;
+      if (principal.type !== "member" || principal.appTenantId !== undefined || !principal.id) {
+        throw forbidden(permission);
+      }
+      return principal.id;
+    };
+
+    const select = () =>
+      db
+        .selectFrom("assistant_conversation as c")
+        .leftJoin("workspace as w", "w.id", "c.workspace_id")
+        .select([
+          "c.id",
+          "c.title",
+          "c.created_at",
+          "c.last_message_at",
+          "c.input_tokens",
+          "c.output_tokens",
+          "w.id as workspace_id",
+          "w.slug as workspace_slug",
+          "w.name as workspace_name",
+        ]);
+    type Row = Awaited<ReturnType<ReturnType<typeof select>["executeTakeFirstOrThrow"]>>;
+    const conversationOf = (row: Row) => ({
+      id: row.id,
+      title: row.title,
+      workspace:
+        row.workspace_id && row.workspace_slug && row.workspace_name
+          ? { id: row.workspace_id, slug: row.workspace_slug, name: row.workspace_name }
+          : null,
+      createdAt: iso(row.created_at),
+      lastMessageAt: iso(row.last_message_at),
+      tokens: { input: Number(row.input_tokens), output: Number(row.output_tokens) },
+    });
+    const own = (tenantId: string, member: string, id: string) =>
+      select()
+        .where("c.id", "=", id)
+        .where("c.tenant_id", "=", tenantId)
+        .where("c.member_id", "=", member)
+        .executeTakeFirst();
+
+    app.get(
+      base,
+      {
+        config: { access: access.tenant(READ) },
+        schema: {
+          summary: "The caller's conversations with the assistant",
+          description:
+            "Only the caller's own in this tenant, the one with the latest message first. Nobody else's, tenant admins' included. A member signed in to the console only.",
+          tags: ["assistant"],
+          params: TenantParams,
+          querystring: PageQuery,
+          response: { 200: pageOf(Conversation) },
+        },
+      },
+      async ({ ctx, params, query }) => {
+        const member = personOf(ctx, READ);
+        const args = pageArgs(query);
+        let after: { at: Date; id: string } | undefined;
+        if (args.after !== undefined) {
+          const [at, id] = args.after.split("|");
+          const when = new Date(String(at));
+          if (!id || Number.isNaN(when.getTime())) throw badRequest("The cursor is not valid.");
+          after = { at: when, id };
+        }
+        const rows = await select()
+          .where("c.tenant_id", "=", params.t)
+          .where("c.member_id", "=", member)
+          .$if(after !== undefined, (q) =>
+            q.where((eb) =>
+              eb.or([
+                eb("c.last_message_at", "<", after?.at as Date),
+                eb.and([
+                  eb("c.last_message_at", "=", after?.at as Date),
+                  eb("c.id", "<", after?.id as string),
+                ]),
+              ]),
+            ),
+          )
+          .orderBy("c.last_message_at", "desc")
+          .orderBy("c.id", "desc")
+          .limit(args.limit + 1)
+          .execute();
+        return toPage(
+          rows,
+          args,
+          (row) => `${row.last_message_at.toISOString()}|${row.id}`,
+          conversationOf,
+        );
+      },
+    );
+
+    app.post(
+      base,
+      {
+        config: { access: access.tenant(WRITE), preference: true },
+        schema: {
+          summary: "Start a conversation with the assistant",
+          description:
+            "An empty conversation of the caller's own. With no title, the first line of the caller's first message becomes its title, cut to 80 characters; titling never asks the provider. Not audited: it is the caller's own, as a saved view is.",
+          tags: ["assistant"],
+          params: TenantParams,
+          body: Type.Object({
+            title: Type.Optional(Title),
+            workspaceId: Type.Optional(
+              Type.Union([Id, Type.Null()], { description: "The workspace it is started in." }),
+            ),
+          }),
+          response: { 201: Conversation },
+        },
+      },
+      async ({ ctx, params, body }, reply) => {
+        const member = personOf(ctx, WRITE);
+        const title = body.title?.trim();
+        if (body.title !== undefined && !title) throw badRequest("A title needs a word in it.");
+        const workspaceId = body.workspaceId ?? null;
+        const [membership, workspace] = await Promise.all([
+          db
+            .selectFrom("tenant_member")
+            .select("member_id")
+            .where("tenant_id", "=", params.t)
+            .where("member_id", "=", member)
+            .executeTakeFirst(),
+          workspaceId
+            ? db
+                .selectFrom("workspace")
+                .select("id")
+                .where("id", "=", workspaceId)
+                .where("tenant_id", "=", params.t)
+                .executeTakeFirst()
+            : undefined,
+        ]);
+        if (!membership) {
+          throw forbiddenBecause(
+            "The assistant keeps conversations only for members of the tenant.",
+          );
+        }
+        if (workspaceId && !workspace) throw notFound("The workspace");
+        const id = newId();
+        await ctx.keepPreference((keep) =>
+          keep
+            .insertInto("assistant_conversation")
+            .values({
+              id,
+              tenant_id: params.t,
+              member_id: member,
+              workspace_id: workspaceId,
+              title: title || null,
+            })
+            .execute(),
+        );
+        const row = await own(params.t, member, id);
+        return reply.code(201).send(conversationOf(row as Row));
+      },
+    );
+
+    app.get(
+      `${base}/:id`,
+      {
+        config: { access: access.tenant(READ) },
+        schema: {
+          summary: "One of the caller's conversations, with its messages",
+          description:
+            "Its messages in order, as a person reads them: text, the tools the assistant used and what they answered, and why each reply ended. What a provider keeps for itself, such as its reasoning and signatures, is never sent. Another person's conversation answers 404.",
+          tags: ["assistant"],
+          params: Params,
+          response: {
+            200: Type.Object({ ...Conversation.properties, messages: Type.Array(Message) }),
+          },
+        },
+      },
+      async ({ ctx, params }) => {
+        const member = personOf(ctx, READ);
+        const row = await own(params.t, member, params.id);
+        if (!row) throw gone();
+        const messages = await db
+          .selectFrom("assistant_message")
+          .selectAll()
+          .where("conversation_id", "=", params.id)
+          .where("tenant_id", "=", params.t)
+          .orderBy("seq")
+          .execute();
+        return {
+          ...conversationOf(row),
+          messages: messages.map((message) => ({
+            id: message.id,
+            seq: message.seq,
+            role: message.role,
+            parts: readableParts(message.parts),
+            context: message.context,
+            provider: message.provider,
+            model: message.model,
+            tokens:
+              message.input_tokens === null && message.output_tokens === null
+                ? null
+                : { input: message.input_tokens ?? 0, output: message.output_tokens ?? 0 },
+            stop: message.stop,
+            createdAt: iso(message.created_at),
+          })),
+        };
+      },
+    );
+
+    app.patch(
+      `${base}/:id`,
+      {
+        config: { access: access.tenant(READ), preference: true },
+        schema: {
+          summary: "Rename one of the caller's conversations",
+          description: "Not audited: it is the caller's own, as a saved view is.",
+          tags: ["assistant"],
+          params: Params,
+          body: Type.Object({ title: Title }),
+          response: { 200: Conversation },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        const member = personOf(ctx, READ);
+        const title = body.title.trim();
+        if (!title) throw badRequest("A title needs a word in it.");
+        const changed = await ctx.keepPreference((keep) =>
+          keep
+            .updateTable("assistant_conversation")
+            .set({ title })
+            .where("id", "=", params.id)
+            .where("tenant_id", "=", params.t)
+            .where("member_id", "=", member)
+            .executeTakeFirst(),
+        );
+        if (Number(changed.numUpdatedRows) === 0) throw gone();
+        return conversationOf((await own(params.t, member, params.id)) as Row);
+      },
+    );
+
+    app.delete(
+      `${base}/:id`,
+      {
+        config: { access: access.tenant(READ), preference: true },
+        schema: {
+          summary: "Delete one of the caller's conversations",
+          description:
+            "With all its messages, at once and for good. Not audited: it is the caller's own, as a saved view is.",
+          tags: ["assistant"],
+          params: Params,
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params }, reply) => {
+        const member = personOf(ctx, READ);
+        const removed = await ctx.keepPreference((keep) =>
+          keep
+            .deleteFrom("assistant_conversation")
+            .where("id", "=", params.id)
+            .where("tenant_id", "=", params.t)
+            .where("member_id", "=", member)
+            .executeTakeFirst(),
+        );
+        if (Number(removed.numDeletedRows) === 0) throw gone();
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.delete(
+      base,
+      {
+        config: { access: access.tenant(READ), preference: true },
+        schema: {
+          summary: "Delete all of the caller's conversations in this tenant",
+          description:
+            "Every one of the caller's own in this tenant, with their messages, for good. Nobody else's, and none in another tenant. Not audited.",
+          tags: ["assistant"],
+          params: TenantParams,
+          response: {
+            200: Type.Object({
+              deleted: Type.Integer({ description: "How many conversations were deleted." }),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params }) => {
+        const member = personOf(ctx, READ);
+        const removed = await ctx.keepPreference((keep) =>
+          keep
+            .deleteFrom("assistant_conversation")
+            .where("tenant_id", "=", params.t)
+            .where("member_id", "=", member)
+            .executeTakeFirst(),
+        );
+        return { deleted: Number(removed.numDeletedRows) };
+      },
+    );
+
+    app.get(
+      "/tenants/:t/assistant/usage",
+      {
+        config: { access: access.tenant("assistant_settings:read") },
+        schema: {
+          summary: "The tokens the assistant used in a month",
+          description:
+            "In total and per person, from what each provider reported, counted by when each message was kept. Never what anyone said. A conversation that was deleted no longer counts.",
+          tags: ["assistant"],
+          params: TenantParams,
+          querystring: Type.Object({ month: Type.Optional(Month) }),
+          response: {
+            200: Type.Object({
+              month: Type.String(),
+              total: Tokens,
+              people: Type.Array(
+                Type.Object({
+                  memberId: Id,
+                  name: Type.String(),
+                  email: Type.String(),
+                  ...Tokens.properties,
+                }),
+                { description: "Everyone who used any, the most first." },
+              ),
+            }),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        const month = query.month ?? thisMonth();
+        const { from, to } = monthBounds(month);
+        const rows = await db
+          .selectFrom("assistant_message as m")
+          .innerJoin("assistant_conversation as c", "c.id", "m.conversation_id")
+          .innerJoin("member", "member.id", "c.member_id")
+          .select((eb) => [
+            "c.member_id",
+            "member.name",
+            "member.email",
+            eb.fn.coalesce(eb.fn.sum<string>("m.input_tokens"), eb.lit(0)).as("input"),
+            eb.fn.coalesce(eb.fn.sum<string>("m.output_tokens"), eb.lit(0)).as("output"),
+          ])
+          .where("m.tenant_id", "=", params.t)
+          .where("m.created_at", ">=", from)
+          .where("m.created_at", "<", to)
+          .groupBy(["c.member_id", "member.name", "member.email"])
+          .execute();
+        const people = rows
+          .map((row) => ({
+            memberId: row.member_id,
+            name: row.name,
+            email: row.email,
+            input: Number(row.input),
+            output: Number(row.output),
+          }))
+          .filter((one) => one.input + one.output > 0)
+          .sort(
+            (a, b) => b.input + b.output - (a.input + a.output) || a.email.localeCompare(b.email),
+          );
+        return {
+          month,
+          total: {
+            input: people.reduce((sum, one) => sum + one.input, 0),
+            output: people.reduce((sum, one) => sum + one.output, 0),
+          },
+          people,
+        };
+      },
+    );
+  };
+}

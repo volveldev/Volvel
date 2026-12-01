@@ -564,6 +564,10 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         RETENTION_BOUNDS.figuresDays,
         "Runs, waits, requests and refusals counted every five minutes.",
       ),
+      assistantDays: Days(
+        RETENTION_BOUNDS.assistantDays,
+        "People's conversations with the assistant, after their last message. A whole conversation goes at once.",
+      ),
     };
     const PolicyDays = Type.Object({
       runsDays: Type.Integer(),
@@ -571,6 +575,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       refusalsDays: Type.Integer(),
       auditDays: Type.Integer(),
       figuresDays: Type.Integer(),
+      assistantDays: Type.Integer(),
     });
     const Retention = Type.Object({
       ...RetentionFields,
@@ -597,6 +602,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         refusalsDays: row?.refusals_days ?? null,
         auditDays: row?.audit_days ?? null,
         figuresDays: row?.figures_days ?? null,
+        assistantDays: row?.assistant_days ?? null,
         effective: await effectivePolicy(kernel, tenantId),
         defaults: kernel.config.retention,
         bounds: RETENTION_BOUNDS,
@@ -644,10 +650,11 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ...(body.refusalsDays !== undefined ? { refusals_days: body.refusalsDays } : {}),
           ...(body.auditDays !== undefined ? { audit_days: body.auditDays } : {}),
           ...(body.figuresDays !== undefined ? { figures_days: body.figuresDays } : {}),
+          ...(body.assistantDays !== undefined ? { assistant_days: body.assistantDays } : {}),
         };
         if (Object.keys(set).length === 0) {
           throw badRequest(
-            "Send at least one of runsDays, eventsDays, refusalsDays, auditDays, figuresDays.",
+            "Send at least one of runsDays, eventsDays, refusalsDays, auditDays, figuresDays, assistantDays.",
           );
         }
         await ctx.mutate(async (trx, audit) => {

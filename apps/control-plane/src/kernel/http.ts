@@ -267,6 +267,12 @@ export const PREFERENCE_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/v1/me/views",
   "PATCH /api/v1/me/views/:id",
   "DELETE /api/v1/me/views/:id",
+  // A person's own conversations with the assistant, as their saved views are. What the
+  // assistant does in them is audited, as the person.
+  "POST /api/v1/tenants/:t/assistant/conversations",
+  "PATCH /api/v1/tenants/:t/assistant/conversations/:id",
+  "DELETE /api/v1/tenants/:t/assistant/conversations/:id",
+  "DELETE /api/v1/tenants/:t/assistant/conversations",
 ]);
 
 /** Installs the hooks that resolve the caller and enforce each route's declared access. */

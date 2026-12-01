@@ -76,7 +76,8 @@ export const API_TAGS = [
   { name: "worker host", description: "What the instance's worker host calls. Not for people." },
   {
     name: "assistant",
-    description: "The built-in assistant: its settings, and whether the caller may use it.",
+    description:
+      "The built-in assistant: its settings, whether the caller may use it, the caller's own conversations with it, and the tokens it used.",
   },
   {
     name: "agents",

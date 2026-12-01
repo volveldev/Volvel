@@ -546,7 +546,12 @@ describe("the audit and the key", () => {
   });
 
   test("every changing route of the assistant was called and left an audit entry", () => {
-    expect(t.unexercised((route) => route.includes("/assistant"))).toEqual([]);
+    // A person's own conversations are not audited, as saved views are not (#261).
+    expect(
+      t.unexercised(
+        (route) => route.includes("/assistant") && !route.includes("/assistant/conversations"),
+      ),
+    ).toEqual([]);
     expect(t.unaudited).toEqual([]);
   });
 });

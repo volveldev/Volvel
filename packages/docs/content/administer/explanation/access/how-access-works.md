@@ -82,7 +82,7 @@ These are in every tenant. They cannot be changed; make a role of your own to al
 | `app_maintainer` | `workspace:read`, `interface:*`, `table:read`, `data:read` and `data:write`, `app:read` and dashboards. |
 | `doc_writer` | `workspace:read`, `doc:*`, `table:read` and `app:read`. |
 | `agent_runner` | `run:write` and `flow_run:write`. |
-| `assistant_user` | `assistant:write` and `assistant:read`: using the assistant, which acts with the person's own permissions, and seeing their own past chats. No wildcard gives these, so no other role has the assistant, `tenant_admin` included. Bind it at the tenant. |
+| `assistant_user` | `assistant:write` and `assistant:read`: using the assistant, which acts with the person's own permissions, and seeing, renaming and deleting their own past chats, which nobody else reads. No wildcard gives these, so no other role has the assistant, `tenant_admin` included. Bind it at the tenant. |
 | `operator_admin` | Instance only, not offered in a tenant: `access_grant`, `binding`, `instance`, `member` and `tenant` in full, `audit:read` and `export:write`. |
 
 ## Sessions and keys

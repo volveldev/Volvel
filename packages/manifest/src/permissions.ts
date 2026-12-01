@@ -224,9 +224,9 @@ export const PERMISSION_KINDS: readonly PermissionKind[] = [
     scope: "tenant",
     explicit: true,
     verbs: {
-      read: "See your own past chats with the assistant. A wildcard does not give this.",
+      read: "See, rename and delete your own past chats with the assistant. Nobody else's. A wildcard does not give this.",
       write:
-        "Chat with the assistant, and rename and delete your own chats. It acts as you, with your permissions, and asks before every change it makes. A wildcard does not give this.",
+        "Chat with the assistant. It acts as you, with your permissions, and asks before every change it makes. A wildcard does not give this.",
     },
   },
   {

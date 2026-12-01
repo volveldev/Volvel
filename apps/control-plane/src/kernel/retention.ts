@@ -18,6 +18,8 @@ export interface Pruned {
   payloads: number;
   files: number;
   tasks: number;
+  /** Whole conversations with the assistant, with their messages. */
+  conversations: number;
   auditMonths: string[];
 }
 
@@ -54,6 +56,7 @@ function resolve(
         refusals_days: number | null;
         audit_days: number | null;
         figures_days: number | null;
+        assistant_days: number | null;
       }
     | undefined
     | null,
@@ -64,6 +67,7 @@ function resolve(
     refusalsDays: row?.refusals_days ?? defaults.refusalsDays,
     auditDays: row?.audit_days ?? defaults.auditDays,
     figuresDays: row?.figures_days ?? defaults.figuresDays,
+    assistantDays: row?.assistant_days ?? defaults.assistantDays,
   };
 }
 
@@ -79,6 +83,7 @@ export async function policies(kernel: Kernel): Promise<Map<string, Policy>> {
       "tenant_retention.refusals_days",
       "tenant_retention.audit_days",
       "tenant_retention.figures_days",
+      "tenant_retention.assistant_days",
     ])
     .execute();
   return new Map(rows.map((row) => [row.id, resolve(kernel.config.retention, row)]));
@@ -122,6 +127,7 @@ export async function pruneOnce(
         payloads: 0,
         files: 0,
         tasks: 0,
+        conversations: 0,
         auditMonths: [],
       };
       const all = await policies(kernel);
@@ -161,7 +167,7 @@ export async function pruneOnce(
 async function prune(
   kernel: Kernel,
   select: ReturnType<typeof sql>,
-  table: "event" | "webhook_refusal" | "scim_refusal" | "task",
+  table: "event" | "webhook_refusal" | "scim_refusal" | "task" | "assistant_conversation",
   deadline: number,
 ): Promise<number> {
   let total = 0;
@@ -252,6 +258,15 @@ async function pruneTenant(
     );
   }
   pruned.figures += await pruneFigures(kernel, tenantId, policy.figuresDays, batch, deadline);
+  // Whole conversations, by their last message: a conversation still going keeps its start.
+  pruned.conversations += await prune(
+    kernel,
+    sql`select id from assistant_conversation where tenant_id = ${tenantId}
+      and last_message_at < now() - make_interval(days => ${policy.assistantDays})
+      order by last_message_at limit ${batch}`,
+    "assistant_conversation",
+    deadline,
+  );
 }
 
 /** Deletes a tenant's figures older than `keepDays`, a batch at a time. */

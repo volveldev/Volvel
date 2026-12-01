@@ -16,7 +16,7 @@ interface TenantState {
 }
 interface Policy {
   effective: Record<
-    "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays",
+    "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays" | "assistantDays",
     number
   >;
 }
@@ -142,7 +142,8 @@ export function TenantPowers({ tenant }: { tenant: { id: string; name: string } 
           <>
             <p className="m-0 text-body-sm">
               Runs {days.runsDays} days, events {days.eventsDays}, refused requests{" "}
-              {days.refusalsDays}, audit log {days.auditDays}, figures {days.figuresDays}.
+              {days.refusalsDays}, audit log {days.auditDays}, figures {days.figuresDays}, assistant
+              conversations {days.assistantDays} after their last message.
             </p>
             <span>
               <Button size="small" onClick={() => setOpen(true)}>

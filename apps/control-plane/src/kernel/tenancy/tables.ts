@@ -388,6 +388,20 @@ export const OWNED_TABLES: OwnedTable[] = [
   // The assistant's settings. Its key is sealed under the tenant's key, which travels with the
   // export, as the repository's token does; an import turns the assistant off.
   { table: "tenant_assistant", ofTenant: own, key: ["tenant_id"], export: "always" },
+  // People's conversations with the assistant hold what it read, as run history does, so they
+  // travel only with history. A conversation outlives the workspace it was started in.
+  {
+    table: "assistant_conversation",
+    ofTenant: own,
+    key: ["id"],
+    export: "history",
+  },
+  {
+    table: "assistant_message",
+    ofTenant: own,
+    key: ["conversation_id", "seq"],
+    export: "history",
+  },
   // Where members were last; this instance's to remember, not the tenant's to carry.
   { table: "member_recent_scope", ofTenant: own, key: ["member_id", "tenant_id"], export: "never" },
   {

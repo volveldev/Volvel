@@ -8,7 +8,13 @@ import { ErrorState, Pending } from "../kit/LoadState.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { Page } from "../ListScreen.tsx";
 
-type Kind = "runsDays" | "eventsDays" | "refusalsDays" | "auditDays" | "figuresDays";
+type Kind =
+  | "runsDays"
+  | "eventsDays"
+  | "refusalsDays"
+  | "auditDays"
+  | "figuresDays"
+  | "assistantDays";
 
 interface Retention extends Record<Kind, number | null> {
   effective: Record<Kind, number>;
@@ -39,6 +45,12 @@ const KINDS: { key: Kind; label: string; about: string }[] = [
     label: "Figures",
     about:
       "Runs, waits, requests and refusals counted every five minutes, shown on the tenant's dashboard.",
+  },
+  {
+    key: "assistantDays",
+    label: "Assistant conversations",
+    about:
+      "Each person's conversations with the assistant, kept after their last message. A conversation goes whole, with all its messages, once its last message is older than the period.",
   },
 ];
 
@@ -179,7 +191,7 @@ export function RetentionSettings({ base, bare = false }: { base: string; bare?:
   return (
     <Page
       title="Retention"
-      description="How long this tenant's history is kept. Runs, events, refused requests and figures older than their period are removed within minutes; the audit log is different, as said under it. Leave a field empty to use the instance's default."
+      description="How long this tenant's history is kept. Runs, events, refused requests, figures and assistant conversations older than their period are removed within minutes; the audit log is different, as said under it. Leave a field empty to use the instance's default."
     >
       {body}
     </Page>

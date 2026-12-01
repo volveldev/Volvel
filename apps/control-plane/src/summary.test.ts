@@ -328,6 +328,11 @@ describe("small things the console shows", () => {
       "POST /api/v1/me/views",
       "PATCH /api/v1/me/views/:id",
       "DELETE /api/v1/me/views/:id",
+      // A person's own conversations with the assistant (#261).
+      "POST /api/v1/tenants/:t/assistant/conversations",
+      "PATCH /api/v1/tenants/:t/assistant/conversations/:id",
+      "DELETE /api/v1/tenants/:t/assistant/conversations/:id",
+      "DELETE /api/v1/tenants/:t/assistant/conversations",
     ]);
     const app = Fastify();
     const build = async () => {
