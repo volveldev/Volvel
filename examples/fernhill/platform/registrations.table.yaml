@@ -18,15 +18,10 @@ body:
       required: true
       values: [Dog, Cat, Rabbit, Bird, Other]
     clinic:
-      type: enum
+      type: reference
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     status:
       type: enum
       required: true
@@ -44,5 +39,5 @@ body:
     rules:
       - allow: all
         when:
-          column: clinic
+          column: clinic.code
           in: groups

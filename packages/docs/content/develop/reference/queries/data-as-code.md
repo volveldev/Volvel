@@ -15,10 +15,11 @@ schemaVersion: 1
 body:
   description: Visits for each clinic from a day on.
   sql: |
-    select clinic, count(*) as visits
-    from appointments
-    where starts_at::date >= $1::date
-    group by clinic
+    select c.name as clinic, count(*) as visits
+    from appointments a
+    join clinics c on c.id = a.clinic
+    where a.starts_at::date >= $1::date
+    group by c.name
     order by visits desc
   parameters:
     - name: since
@@ -37,10 +38,11 @@ import { defineQuery } from "@volvel/sdk";
 export const visitsSince = defineQuery({
   path: "reports/visits-since",
   description: "Visits for each clinic from a day on.",
-  sql: `select clinic, count(*) as visits
-    from appointments
-    where starts_at::date >= $1::date
-    group by clinic
+  sql: `select c.name as clinic, count(*) as visits
+    from appointments a
+    join clinics c on c.id = a.clinic
+    where a.starts_at::date >= $1::date
+    group by c.name
     order by visits desc`,
   parameters: [{ name: "since", type: "date", label: "From", default: "2026-09-01" }],
 });

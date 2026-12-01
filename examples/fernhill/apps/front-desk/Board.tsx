@@ -6,6 +6,8 @@ import {
   type Appointment,
   Appointments,
   attempt,
+  type Client,
+  Clients,
   clock,
   dayRange,
   Loading,
@@ -33,6 +35,7 @@ export function Board({
   clinic,
   onOpenClient,
 }: {
+  /** The clinic's row ID: a visit points to it. */
   clinic: string;
   onOpenClient: (code: string) => void;
 }) {
@@ -58,6 +61,20 @@ export function Board({
   const petById = useMemo(
     () => new Map((pets.data ?? []).map((pet) => [pet.id, pet])),
     [pets.data],
+  );
+  // A visit points to its client: their code is read with the day's clients. A client of another
+  // clinic, whose row this desk may not read, has no code to show.
+  const clientIds = useMemo(() => [...new Set(items.map((visit) => visit.client))].sort(), [items]);
+  const clients = useQuery(
+    () =>
+      clientIds.length === 0
+        ? Promise.resolve([] as Client[])
+        : Clients().find({ filter: { column: "id", op: "in", value: clientIds }, limit: 500 }),
+    [clientIds.join(",")],
+  );
+  const codeOf = useMemo(
+    () => new Map((clients.data ?? []).map((client) => [client.id, client.code])),
+    [clients.data],
   );
   const reload = useCallback(() => visits.reload(), [visits.reload]);
   useEvery(30_000, reload);
@@ -122,6 +139,7 @@ export function Board({
                       key={visit.id}
                       visit={visit}
                       pet={petById.get(visit.pet)}
+                      clientCode={codeOf.get(visit.client)}
                       late={late.includes(visit)}
                       onChanged={reload}
                       onOpenClient={onOpenClient}
@@ -145,6 +163,7 @@ export function Board({
                 key={visit.id}
                 visit={visit}
                 pet={petById.get(visit.pet)}
+                clientCode={codeOf.get(visit.client)}
                 late={false}
                 onChanged={reload}
                 onOpenClient={onOpenClient}
@@ -189,12 +208,14 @@ function Summary({ items, late }: { items: Appointment[]; late: number }) {
 function VisitCard({
   visit,
   pet,
+  clientCode,
   late,
   onChanged,
   onOpenClient,
 }: {
   visit: Appointment;
   pet: Pet | undefined;
+  clientCode: string | undefined;
   late: boolean;
   onChanged: () => void;
   onOpenClient: (code: string) => void;
@@ -240,13 +261,15 @@ function VisitCard({
           {visit.reason}
           {visit.vet ? ` · ${visit.vet}` : ""}
         </span>
-        <button
-          type="button"
-          onClick={() => onOpenClient(visit.client_code)}
-          className="self-start p-0 font-mono text-action underline-offset-2 hover:underline"
-        >
-          {visit.client_code}
-        </button>
+        {clientCode ? (
+          <button
+            type="button"
+            onClick={() => onOpenClient(clientCode)}
+            className="self-start p-0 font-mono text-action underline-offset-2 hover:underline"
+          >
+            {clientCode}
+          </button>
+        ) : null}
       </div>
       {pet?.alert ? (
         <p

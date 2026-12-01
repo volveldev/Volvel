@@ -11,7 +11,7 @@ By the end you will have given each clinic's group the rows of its own clinic, l
 ## Before you start
 
 - The table was made in the console and you hold `resource:write`, as in [Change a table's columns](table-definition). The **Who sees rows** section is on the table's **Definition** tab.
-- The rows say whose they are in a column. Here, a text column `clinic` holds the key of a clinic's end-user group (`northside`, `riverside`, `hilltop`) and a text column `client_code` holds a client's code. A group is named in a uuid column by its ID, or in a text or enum column by its key. In Fernhill's own tables `clinic` is an enum whose values are the groups' keys.
+- The rows say whose they are in a column. Here, a text column `clinic` holds the key of a clinic's end-user group (`northside`, `riverside`, `hilltop`) and a text column `client_code` holds a client's code. A group is named in a uuid column by its ID, or in a text or enum column by its key. In Fernhill's own tables `clinic` is a reference to a row of `clinics`, and the rules read the clinic's `code`, which is the group's key, through it: see [Read a column of the row a reference points to](#read-a-column-of-the-row-a-reference-points-to).
 - To check the result you need `data_all:read` on the table, `end_user:read` to pick an end user, `end_user_group:read` to list groups of end users and `group:read` to list groups of members. A tenant admin has them. See the [permissions reference](../../../administer/reference/permissions).
 - Fernhill is set up: see [Set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example).
 
@@ -47,20 +47,20 @@ The list of tables says "By 2 rules" for the table. Someone in `northside` sees 
 
 ## Read a column of the row a reference points to
 
-A rule can compare a column of the row that a reference column points to, in place of one of the row's own. Fernhill's visit requests have no client code of their own: each names its pet, and the pet holds its owner's code. Their rule reads the code through the pet.
+A rule can compare a column of the row that a reference column points to, in place of one of the row's own. Fernhill's pets have no client code of their own: each points to its owner, a row of `clients`, and the client's row holds the code. Their rule reads the code through the client. In the same way each pet points to its clinic, and the clinic's group rule reads `clinic.code`.
 
 :::steps
 1. On the table's **Definition** tab, under **Who sees rows**, set a rule's **Who** to **People with a matching attribute**.
-2. Open **Column**. Under each reference column, such as "Through pet, a row of pets", are the columns of the table it points to. Choose `pet.client_code`.
-3. Set **Attribute** to `client_id` and **May** to **Read**. The heading says "People whose client_id is in the client_code of its pet may read the row."
+2. Open **Column**. Under each reference column, such as "Through client, a row of clients", are the columns of the table it points to. Choose `client.code`.
+3. Set **Attribute** to `client_id` and **May** to **Read**. The heading says "People whose client_id is in the code of its client may read the row."
 4. Press **Save who sees rows**.
 :::
 
-George Lewis now reads the visit requests for his pets, and no others.
+George Lewis now reads his own pets, and no others.
 
 ### Follow a second reference
 
-A path can go one reference further. When a pet names its owner by a reference, `client`, in place of a copy of the code, the visit request's rule reads the code of the client of its pet: `pet.client.code`.
+A path can go one reference further. Fernhill's visit requests name their pet and no client: the pet names its owner by a reference, `client`. The visit request's rule reads the code of the client of its pet: `pet.client.code`.
 
 In **Column**, the columns of the second table are under the first reference, then the second: "Through pet, then its client, a row of clients". Choose `pet.client.code`. The heading says "People whose client_id is in the code of the client of its pet may read the row."
 
@@ -76,7 +76,7 @@ policy:
   rules:
     - allow: read
       when:
-        column: pet.client_code
+        column: client.code
         equals:
           attribute: client_id
 ```
@@ -109,7 +109,7 @@ A deploy, and a save in the console, refuses a rule whose path does not lead to 
 - **"The groups could not be read. Asking for access to read groups lets you check one here."** You hold neither `end_user_group:read` nor `group:read`. Ask for one of them, or check as a person.
 - **"This person would see no rows." / "Someone in this group would see no rows."** No rule gives them a row. Check the column holds the group's key or the attribute's value exactly as it is written.
 - **A rule names a column that is not in the list.** Only ID and text columns are offered for a person, ID, text and enum columns for a group, and also whole-number columns for an attribute. The same holds for the columns offered under a reference.
-- **"The columns of … could not be read, so none of them is offered."** You may not read the definition of the table a reference points to. Ask for `resource:read` on it, or write the path, such as `pet.client_code`, in the table's file.
-- **"A row rule of "visit_requests" reads a column through a reference that no longer leads to one it can compare."** Under it is the path, such as `"visit_requests": "pet.client_code" reads "client_code", and "pets" has no such column`. Put the column back on the other table, or change the rule. For a path through two references, the step named may be the middle one: `"visit_requests": "pet.client.code" reads "client", and "pets" has no such column`.
+- **"The columns of … could not be read, so none of them is offered."** You may not read the definition of the table a reference points to. Ask for `resource:read` on it, or write the path, such as `client.code`, in the table's file.
+- **"A row rule of "pets" reads a column through a reference that no longer leads to one it can compare."** Under it is the path, such as `"pets": "client.code" reads "code", and "clients" has no such column`. Put the column back on the other table, or change the rule. For a path through two references, the step named may be the middle one: `"visit_requests": "pet.client.code" reads "client", and "pets" has no such column`.
 - **The rows still show to someone who should not see them.** They hold `data_all:read`, or a rule that says "Everyone with access may read the row." is still there.
 - The console has no column masks and no way to hide one column of a row.

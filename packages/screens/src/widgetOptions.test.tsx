@@ -302,6 +302,14 @@ describe("the chart draws each option", () => {
       [north, "Northside"],
       [river, "Riverside"],
     ]);
+    // Ordered by name, a reference goes by the name it is drawn with, not by its ID.
+    const named: SummaryData = {
+      ...byClinic,
+      names: { clinic: { [north]: "Zeta", [river]: "Alpha" } },
+    };
+    expect(
+      chartFor({ mark: "bar", order: "label" }, named).rows.map((row) => row.clinic_label),
+    ).toEqual(["Alpha", "Zeta"]);
     // Without names, the stored value is drawn as it was.
     const { names: _names, ...bare } = byClinic;
     expect(spec({ mark: "bar" }, bare).encoding.x.field).toBe("clinic");

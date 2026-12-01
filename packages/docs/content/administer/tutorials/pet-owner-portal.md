@@ -27,7 +27,7 @@ You will have a pet owner who signed in to Fernhill's portal on a phone-sized sc
 
 7. **Look again as the owner.** In the owner's window reload `/apps/fernhill/sandbox/my-account/` and press **My pets**. It lists Pepper, Shadow and Willow, each with **Request an appointment**, and "Visits you have asked for" says "There is nothing here yet." (Clinics' copy keeps its own rows: it lists only Willow, a Dachshund.) Press **My invoices**. It lists invoices of that client, each with its number, clinic, date, amount and **Paid** or **Unpaid**.
 
-8. **Read the rule.** As Maya, press **Data**, then **Tables**, and open `invoices`. Choose **Definition**. Under **Who sees rows** it says "By 2 rules.", and one of them is "People whose client_id is in client_code may read the row." The rule matches the person's `client_id` to the row's `client_code`: that is why step 6 changed what they see.
+8. **Read the rule.** As Maya, press **Data**, then **Tables**, and open `invoices`. Choose **Definition**. Under **Who sees rows** it says "By 2 rules.", and one of them is "People whose client_id is in the code of its client may read the row." The rule matches the person's `client_id` to the code of the client the invoice points to: that is why step 6 changed what they see.
 
 9. **Change who they are.** In **End users**, open the owner again, press **Attributes** and change the value to `C-1005`. Press **Save**. In the owner's window reload and open **My pets**: it lists Kiwi and Rosie now, and **My invoices** lists other invoices. Nothing in the app changed. Only the person did.
 :::

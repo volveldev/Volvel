@@ -51,9 +51,16 @@ const at = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 
 // ----- Page filters and how data follows them -----
 
-const INVOICE_SEARCH = ["number", "client_code", "payment_ref"];
-// A visit names its pet by reference, which a search does not read: search the visit itself.
-const VISIT_SEARCH = ["number", "client_code", "reason"];
+/**
+ * A visit and an invoice point to their client. A search of `client` finds the client's name,
+ * and of `client.code` their code (C-1030), through a join to clients: every input a search
+ * narrows follows it.
+ */
+const FOLLOW_CLIENT = ["client"];
+
+const INVOICE_SEARCH = ["number", "client", "client.code", "payment_ref"];
+// A search of a reference finds the name of the row it points to: the pet's, and the client's.
+const VISIT_SEARCH = ["number", "pet", "client", "client.code", "reason"];
 const STOCK_SEARCH = ["item", "sku"];
 
 /** What the Money bar narrows an invoice by. */
@@ -93,6 +100,7 @@ const invoiceStat = (
     source: {
       visual: {
         table: "invoices",
+        joins: FOLLOW_CLIENT,
         filters: only as never,
         measures: [{ ...measure, as: "value" }],
       },
@@ -109,6 +117,7 @@ const visitCount = (
     source: {
       visual: {
         table: "appointments",
+        joins: FOLLOW_CLIENT,
         ...(only.length > 0 ? { filters: only as never } : {}),
         measures: [{ fn: "count", as: "visits" }],
       },
@@ -126,6 +135,7 @@ const visitsBy = (
       visual: {
         table: "appointments",
         ...extra,
+        joins: [...FOLLOW_CLIENT, ...(extra.joins ?? [])],
         groupBy,
         measures: [{ fn: "count", as: "visits" }],
       },
@@ -143,6 +153,7 @@ const invoicesBy = (
       visual: {
         table: "invoices",
         ...extra,
+        joins: [...FOLLOW_CLIENT, ...(extra.joins ?? [])],
         filters: [NOT_VOID],
         groupBy,
         measures: [{ fn: "sum", column: "total", as: "invoiced" }],
@@ -245,16 +256,11 @@ const REORDER_LINE = {
     },
     steps: [
       {
-        do: "flow" as const,
-        path: "inventory/reorder",
-        input: {
-          line: { record: "id", of: "event" as const },
-          clinic: { record: "clinic", of: "event" as const },
-          sku: { record: "sku", of: "event" as const },
-          item: { record: "item", of: "event" as const },
-          on_hand: { record: "on_hand", of: "event" as const },
-          quantity: { record: "reorder_qty", of: "event" as const },
-        },
+        // The reorder flow takes the clinic's code, and a stock line holds its clinic's row ID:
+        // the script reads the code and says the line is low, which starts the flow.
+        do: "script" as const,
+        path: "inventory/reorder-line",
+        input: { line: { record: "id", of: "event" as const } },
       },
       {
         do: "message" as const,
@@ -288,7 +294,7 @@ const COUNT_LINE = {
 
 const INVOICE_FIELDS = [
   { column: "clinic", section: "Invoice" },
-  { column: "client_code", label: "Client", section: "Invoice" },
+  { column: "client", section: "Invoice" },
   { column: "issued_on", label: "Issued", section: "Invoice" },
   { column: "paid_at", label: "Paid on", section: "Payment" },
   { column: "payment_ref", label: "Payment reference or reason", section: "Payment" },
@@ -303,7 +309,7 @@ type Field = {
   initial?: { kind: "today" };
 };
 const INVOICE_FORM_FIELDS: Field[] = [
-  { column: "client_code", label: "Client", help: "The owner's client code, such as C-1001." },
+  { column: "client", help: "The owner, found by their name." },
   { column: "clinic" },
   { column: "total", label: "Total", format: DOLLARS },
   { column: "issued_on", label: "Issued", initial: { kind: "today" as const } },
@@ -482,6 +488,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "appointments",
+                  joins: FOLLOW_CLIENT,
                   sort: [{ by: "starts_at" }],
                 },
               },
@@ -773,6 +780,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "appointments",
+                  joins: FOLLOW_CLIENT,
                   groupBy: [{ column: "reason" }],
                   measures: [
                     { fn: "count", as: "visits" },
@@ -850,6 +858,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "appointments",
+                  joins: FOLLOW_CLIENT,
                   sort: [{ by: "starts_at", descending: true }],
                   limit: 500,
                 },
@@ -1034,7 +1043,7 @@ export const operations = defineInterface({
           type: "core/stat",
           title: "Owners billed",
           at: at(0, 8, 3, 3),
-          data: invoiceStat({ fn: "count_distinct", column: "client_code" }),
+          data: invoiceStat({ fn: "count_distinct", column: "client" }),
           config: { format: COUNT, caption: "Different owners in the range" },
         },
         {
@@ -1140,6 +1149,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "invoices",
+                  joins: FOLLOW_CLIENT,
                   filters: [NOT_VOID],
                   groupBy: [{ column: "issued_on", bucket: "month" }, { column: "clinic" }],
                   measures: [{ fn: "sum", column: "total", as: "invoiced" }],
@@ -1214,7 +1224,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "invoices",
-                  joins: ["appointment"],
+                  joins: ["appointment", ...FOLLOW_CLIENT],
                   filters: [NOT_VOID],
                   groupBy: [{ column: "appointment.vet" }],
                   measures: [{ fn: "sum", column: "total", as: "invoiced" }],
@@ -1244,7 +1254,11 @@ export const operations = defineInterface({
           data: {
             rows: {
               source: {
-                visual: { table: "invoices", sort: [{ by: "issued_on", descending: true }] },
+                visual: {
+                  table: "invoices",
+                  joins: FOLLOW_CLIENT,
+                  sort: [{ by: "issued_on", descending: true }],
+                },
               },
               filters: invoiceFilters(),
             },
@@ -1255,7 +1269,7 @@ export const operations = defineInterface({
             columns: [
               { column: "number" },
               { column: "clinic" },
-              { column: "client_code", label: "Client" },
+              { column: "client" },
               { column: "total", label: "Total", format: DOLLARS, align: "right", total: true },
               { column: "status", as: "badge", badges: { ...INVOICE_BADGES } },
               { column: "issued_on", label: "Issued" },
@@ -1337,9 +1351,11 @@ export const operations = defineInterface({
           at: at(0, 0, 8, 13),
           data: {
             rows: {
-              source: { visual: { table: "pets", sort: [{ by: "name" }], limit: 60 } },
+              source: {
+                visual: { table: "pets", joins: FOLLOW_CLIENT, sort: [{ by: "name" }], limit: 60 },
+              },
               filters: [
-                { filter: "q", columns: ["name", "breed", "client_code"] },
+                { filter: "q", columns: ["name", "breed", "client", "client.code"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "species", column: "species" },
               ],
@@ -1635,6 +1651,8 @@ export const operations = defineInterface({
           config: {
             pageSize: 15,
             stripes: true,
+            // Each clinic's stock together, under the clinic's name; the lowest first in each.
+            groupRows: { column: "clinic" },
             columns: [
               { column: "item" },
               { column: "clinic" },
@@ -1774,6 +1792,8 @@ export const operations = defineInterface({
           },
           config: {
             select: true,
+            // Each clinic calls its own: the queue is kept together by clinic, under its name.
+            groupRows: { column: "clinic" },
             empty: "Nobody is waiting for a call.",
             columns: [
               { column: "name" },
@@ -2065,7 +2085,7 @@ export const operations = defineInterface({
               { column: "clinic", section: "The visit" },
               { column: "vet", section: "The visit" },
               { column: "reason", section: "Why" },
-              { column: "client_code", label: "Client", section: "Why" },
+              { column: "client", section: "Why" },
               { column: "checked_in_at", label: "Checked in", section: "Why" },
               { column: "notes", section: "Notes" },
             ],
@@ -2139,7 +2159,7 @@ export const operations = defineInterface({
               source: {
                 visual: {
                   table: "pets",
-                  filters: [{ column: "client_code", op: "eq", value: { record: "code" } }],
+                  filters: [{ column: "client", op: "eq", value: { record: "id" } }],
                   sort: [{ by: "name" }],
                 },
               },
@@ -2188,7 +2208,7 @@ export const operations = defineInterface({
               { column: "breed", section: "The animal" },
               { column: "born", section: "The animal" },
               { column: "weight_lb", label: "Weight (lb)", section: "The animal" },
-              { column: "client_code", label: "Owner", section: "Belongs to" },
+              { column: "client", label: "Owner", section: "Belongs to" },
               { column: "clinic", section: "Belongs to" },
               { column: "alert", section: "Care" },
             ],

@@ -12,15 +12,10 @@ body:
       references: inventory
       onDelete: set_null
     clinic:
-      type: enum
+      type: reference
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     sku:
       type: text
       description: The supplier's product code the order was placed for.
@@ -49,5 +44,5 @@ body:
     rules:
       - allow: read
         when:
-          column: clinic
+          column: clinic.code
           in: groups

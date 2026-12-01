@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { fernhillTenant } from "./fernhill.ts";
+import { fernhillRows, fernhillTenant } from "./fernhill.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -172,14 +172,16 @@ test("POLISH-009: a Table's rows are grouped by day from the drawer, each day wi
   await expectNoAxeViolations(owner, "a page with grouped rows");
 });
 
-test("POLISH-009: a List is grouped by a choice, as cards too, and Nothing takes it off @fernhill @builder", async () => {
+test("POLISH-009: a List is grouped by a reference, as cards too, and Nothing takes it off @fernhill @builder", async () => {
   await owner.goto(`${L}/screens/${PATH}`);
+  // A visit's clinic is a reference: its groups are headed by the clinics' names, A to Z.
+  const hilltop = (await fernhillRows((path) => call(owner, "GET", path), W)).clinic("hilltop");
   const editor = await groupBy("list", "clinic");
   await owner.keyboard.press("Escape");
   await expect(editor).toBeHidden();
   // An enum's groups come in the order its values are offered, each under the label it reads as.
-  await expect(groups("list").first()).toHaveAttribute("data-row-group", "northside");
-  await expect(groups("list").first().getByRole("heading")).toContainText("Northside");
+  await expect(groups("list").first()).toHaveAttribute("data-row-group", hilltop);
+  await expect(groups("list").first().getByRole("heading")).toContainText("Hilltop");
   await drawer().locator("label", { hasText: "Cards" }).click();
   await expect(groups("list").first().locator("ul.grid")).toBeVisible();
   const again = await groupBy("list", "");

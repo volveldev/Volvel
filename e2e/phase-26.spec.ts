@@ -1,5 +1,5 @@
 import { signInAs } from "./as.ts";
-import { fernhillTenant } from "./fernhill.ts";
+import { fernhillRows, fernhillTenant } from "./fernhill.ts";
 import { type Browser, expect, type Page, test } from "./test.ts";
 
 /**
@@ -75,6 +75,8 @@ let T: string;
 let W: string;
 /** Where the app is served, with the closing slash. */
 let base: string;
+/** Fernhill's clinics and clients by code: an invoice points to them by their row IDs. */
+let fernhill: Awaited<ReturnType<typeof fernhillRows>>;
 const invoice: Record<
   "open" | "paid" | "edit" | "grant" | "other",
   { id: string; number: string }
@@ -152,6 +154,7 @@ test.beforeAll(async ({ browser }) => {
   const sandbox = workspaces.find((one: { slug: string }) => one.slug === SANDBOX);
   test.skip(!sandbox, "Fernhill's sandbox workspace is needed.");
   W = `${T}/workspaces/${sandbox.id}`;
+  fernhill = await fernhillRows((path) => ok(owner, "GET", path), W);
 
   // The invoices the walk works on: four of Northside's, and one of Riverside's.
   const make = async (
@@ -162,8 +165,8 @@ test.beforeAll(async ({ browser }) => {
   ) => {
     const made = await ok(owner, "POST", `${W}/rows/invoices`, {
       number: invoice[which].number,
-      client_code: "C-1001",
-      clinic,
+      client: fernhill.client("C-1001").id,
+      clinic: fernhill.clinic(clinic),
       total,
       status,
       issued_on: today,
@@ -378,9 +381,12 @@ test("New invoice makes a row with the same form, and the table shows it @fernhi
   await expect(form).toBeVisible();
   expect((await call(owner, "GET", row(`${PREFIX}-NEW`))).body.items).toHaveLength(0);
   await form.getByLabel("Number").fill(`${PREFIX}-NEW`);
-  await form.getByLabel("Client").fill("C-1002");
-  // The clinic is an enum: it is chosen from its values.
-  await form.getByLabel("Clinic").selectOption("northside");
+  // The client and the clinic are references: each is found by its name and chosen.
+  const client = fernhill.client("C-1002");
+  await form.getByRole("combobox", { name: /^Client/ }).fill(client.name);
+  await owner.getByRole("option", { name: client.name }).click();
+  await form.getByRole("combobox", { name: /^Clinic/ }).fill("Northside");
+  await owner.getByRole("option", { name: "Northside" }).click();
   // In dollars: the invoice keeps 5500 cents.
   await form.getByLabel("Total").fill("55.00");
   await form.getByLabel("Issued").fill(today);
@@ -391,7 +397,8 @@ test("New invoice makes a row with the same form, and the table shows it @fernhi
   await expect(rowOf(owner, `${PREFIX}-NEW`)).toContainText("$55.00");
   const made = await stored(`${PREFIX}-NEW`);
   expect(made.status).toBe("unpaid");
-  expect(made.clinic).toBe("northside");
+  expect(made.clinic).toBe(fernhill.clinic("northside"));
+  expect(made.client).toBe(client.id);
 });
 
 test("staff who may only read press Mark paid, because the button is the grant, and can't reach another clinic's invoice @fernhill @access", async ({

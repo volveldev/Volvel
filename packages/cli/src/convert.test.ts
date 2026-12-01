@@ -393,7 +393,7 @@ describe("the examples, as copies", () => {
         "bookAppointment",
         "clinicLoad",
       ],
-      definitions: 24,
+      definitions: 25,
     },
   ])(
     "$name has nothing left to convert but what has to be code",

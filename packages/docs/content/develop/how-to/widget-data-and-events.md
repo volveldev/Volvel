@@ -33,7 +33,7 @@ data: {
 },
 ```
 
-- `visits` is a **summary**: rows gathered into groups, with one value for each group. Here it is one value, a count, broken down one way, by clinic. The view finds its clinic's row.
+- `visits` is a **summary**: rows gathered into groups, with one value for each group. Here it is one value, a count, broken down one way, by clinic. A visit points to its clinic, so each row of the summary holds the clinic's row ID. The view finds its clinic in `clinics` by the code in its config, then that clinic's row of `visits` by the clinic's ID.
 - `clinics` is **rows**: the clinics table, which holds each clinic's `opens` and `closes`. The gauge works out its capacity from the hours.
 - `sources` says where a builder may point the input: a `table`, a `query`, `sql` or `approvals`. Left out: a table or a query, and SQL on a dashboard.
 - `dataHints` is what the inspector's **Data** tab offers for each input: **Visits from**, **Count**, **Clinic column**, **Only include**, and **Clinics from**. An input with no hints cannot be chosen in the console, so `volvel widget new` writes them.
@@ -199,14 +199,14 @@ The step above only narrows the page, so it runs at once. If you wire `clinicCho
 
 ## The result
 
-Each gauge is given the two inputs the file binds, as read for you. A press on a gauge raises `clinicChosen`. The page checks it against the payload schema, and the step `narrow` sets the page's `clinic` filter to the `clinic` of the group. Everything the filter narrows follows. The same file narrows a table, and could narrow a chart.
+Each gauge is given the two inputs the file binds, as read for you. A press on a gauge raises `clinicChosen`. The page checks it against the payload schema, and the step `narrow` sets the page's `clinic` filter to the `clinic` of the group: the code in the gauge's config, `northside`, which a filter on a reference takes as the clinic's key. The address then reads `f={"clinic":"northside"}` and opens the same way after the rows are made again. Everything the filter narrows follows. The same file narrows a table, and could narrow a chart.
 
 A person who may read fewer visits sees fewer in each gauge, because the server applies the table's rules for each viewer. The gauge is the same code.
 
 ## If it does not work
 
 - **The gauge says "No clinic has the code "…"".** `config.clinic` is not a `code` in the clinics table. The codes are `northside`, `riverside` and `hilltop`.
-- **The gauge shows 0 visits.** The `visits` input has no row for that clinic: check the table, the conditions and that the breakdown is the `clinic` column.
+- **The gauge shows 0 visits.** The `visits` input has no row for that clinic: check the table, the conditions and that the breakdown is the `clinic` column. The `clinics` input must read the clinics' `id` with their `code`: a list of columns that leaves out `id` leaves the view nothing to match.
 - **A press does nothing.** The page dropped the message. Run `volvel dev --widgets`, open **Clinic load** and press it: the log says `dropped` with the reason, such as `the widget does not declare an event "…"` or `"clinicChosen": …` followed by the schema's complaint. The page filters messages the same way.
 - **The press narrows nothing.** The step names a filter that no **Search and filter** widget on the page declares, or `from` is not a field of the group.
 - **The deploy is refused with "…places x/clinic-load 1.0.0".** A page places a version that the workspace does not have. Deploy the version first, or place the one it has.

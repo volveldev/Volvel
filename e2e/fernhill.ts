@@ -56,3 +56,27 @@ export function fernhillTenant(): string {
   }
   throw new Error(`No copy of Fernhill is free: ${FERNHILL_COPIES} workers already hold them.`);
 }
+
+type Coded = { id: string; code: string; name: string };
+
+/**
+ * Fernhill's clinics and clients, found by their codes. A row points to its clinic and its client
+ * by their row IDs, which differ in each copy and change when it is seeded again: a spec that
+ * writes a row asks for them here. `read` is the spec's own GET of the API, `W` its workspace.
+ */
+export async function fernhillRows(
+  read: (path: string) => Promise<{ items: Coded[] }>,
+  W: string,
+): Promise<{ clinic: (code: string) => string; client: (code: string) => Coded }> {
+  const clinics = (await read(`${W}/rows/clinics?limit=20`)).items;
+  const clients = (await read(`${W}/rows/clients?limit=500`)).items;
+  const find = (rows: Coded[], code: string, what: string) => {
+    const row = rows.find((one) => one.code === code);
+    if (!row) throw new Error(`Fernhill has no ${what} with the code ${code}.`);
+    return row;
+  };
+  return {
+    clinic: (code) => find(clinics, code, "clinic").id,
+    client: (code) => find(clients, code, "client"),
+  };
+}

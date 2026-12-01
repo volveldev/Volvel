@@ -518,6 +518,14 @@ describe("a summary broken down by a reference", () => {
     const north = clinicIds.northside as string;
     expect(read.names.clinic[north]).toBe("Northside");
     expect(read.keys.clinic[north]).toBe("northside");
+    // The groups come by the names of the rows they point to, not by their IDs; visits with no
+    // clinic come last.
+    expect(read.rows.map((row: Any) => read.names.clinic[row.clinic] ?? row.clinic)).toEqual([
+      "Hilltop",
+      "Northside",
+      "Southside",
+      null,
+    ]);
     // A group pressed hands on the key, and the page filter narrows by it.
     const narrowed = await rows(alice, { clinic: read.keys.clinic[north] }, "bars");
     expect(narrowed.rows.map((row: Any) => row.clinic)).toEqual([north]);

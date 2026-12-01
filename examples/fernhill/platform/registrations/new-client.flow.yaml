@@ -44,12 +44,22 @@ body:
               - hilltop
         submitLabel: Register
         success: Thank you. Your clinic will call you within one working day.
+    clinic:
+      type: script
+      script: core/table-read
+      inputs:
+        table: "'clinics'"
+        filter: "{'column': 'code', 'value': trigger.clinic}"
+        limit: "1"
+      with:
+        tables:
+          - clinics
     keep:
       type: script
       script: core/table-write
       inputs:
         table: "'registrations'"
-        values: "{'name': trigger.name, 'phone': trigger.phone, 'pet_name': trigger.pet_name, 'species': trigger.species, 'clinic': trigger.clinic, 'email': has(trigger.email) ? trigger.email : null}"
+        values: "{'name': trigger.name, 'phone': trigger.phone, 'pet_name': trigger.pet_name, 'species': trigger.species, 'clinic': steps.clinic.output.rows[0].id, 'email': has(trigger.email) ? trigger.email : null}"
       with:
         tables:
           - registrations
@@ -64,6 +74,8 @@ body:
           - registrations/received
   edges:
     - from: form
+      to: clinic
+    - from: clinic
       to: keep
     - from: keep
       to: tell

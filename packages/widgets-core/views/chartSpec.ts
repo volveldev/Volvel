@@ -239,6 +239,8 @@ export function orderRows(
   x: string,
   measured: readonly string[],
   how: "biggest" | "smallest" | "label",
+  /** What a value is called, where it is not itself (a reference's row by its name). */
+  wordsOf: (value: unknown) => string = String,
 ): Record<string, unknown>[] {
   const totals = new Map<string, number>();
   for (const row of rows) {
@@ -250,7 +252,7 @@ export function orderRows(
   const rank = (row: Record<string, unknown>) => totals.get(String(row[x])) ?? 0;
   return [...rows].sort((a, b) =>
     how === "label"
-      ? String(a[x]).localeCompare(String(b[x]))
+      ? wordsOf(a[x]).localeCompare(wordsOf(b[x]))
       : how === "biggest"
         ? rank(b) - rank(a)
         : rank(a) - rank(b),
@@ -337,7 +339,16 @@ export function chartFor(
       span: x === data.breakdowns[0] ? data.span : undefined,
     });
   } else if (!temporal && config.order && (mark === "bar" || mark === "pie")) {
-    rows = orderRows(rows, x, measured, config.order);
+    // By name, a reference is ordered by the name of the row it points to, as it is drawn.
+    const pointed =
+      data.columns.find((c) => c.name === x)?.type === "reference" ? data.names?.[x] : undefined;
+    rows = orderRows(
+      rows,
+      x,
+      measured,
+      config.order,
+      (value) => pointed?.[String(value)] ?? String(value),
+    );
   }
 
   const xField = nameField(x, false) ?? x;

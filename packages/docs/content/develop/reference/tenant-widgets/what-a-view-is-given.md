@@ -19,13 +19,13 @@ A widget added in the builder starts with the definition's `defaults`. A setting
 | Shape | Fields |
 | --- | --- |
 | `rows` | `columns` and `rows`. |
-| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `measures`, `buckets`, `span` and `trend`. |
+| `summary` | `columns`, `breakdowns` (the names of the columns that are breakdowns), `values` (the names of the value columns), `rows`, and where the input has them `previous`, `measures`, `buckets`, `span`, `trend`, `names` and `keys`. |
 | `record` | `columns`, and `record`: one row or `null`. |
 | `approvals` | `waiting` and `decided` (each step with its flow, fields and whether the viewer may decide it), `more`, and `decideIn`, which an instance that decides requests in the console would send. This instance does not send it: requests are decided in the app. |
 
 A column in `columns` has a `name`, a `label`, and a `type` (`text`, `integer`, `number`, `boolean`, `date`, `timestamp`, `enum`, `reference`, `json` or `uuid`), and may have a `description`, the `values` of an enum with their colors, `required`, `default` and, for a reference, the `references` table.
 
-In a `summary`, a row of the result has one key for each breakdown and each value, named by `breakdowns` and `values`: for Fernhill's `visits` input, `{ clinic: "northside", visits: 25 }`. A date breakdown arrives as the day.
+In a `summary`, a row of the result has one key for each breakdown and each value, named by `breakdowns` and `values`. A date breakdown arrives as the day. A breakdown by a reference arrives as the ID of the row it points to: for Fernhill's `visits` input, `{ clinic: "01a2…", visits: 25 }`. Then `names` gives the display of each such row, by breakdown and ID (`names.clinic["01a2…"]` is `"Northside"`), and `keys` the value a link names it by (`keys.clinic["01a2…"]` is `"northside"`), which a page filter takes. A row the viewer may not read in the other table is in neither.
 
 A `rows` input arrives as one page, with `total` (how many rows there are in all, when there is a next page) and, when there is one, `more()`: it asks the page for the next page, and the view is given the rows so far again. `sortBy(sort)` asks for the rows in the order of a column, read over all of them and not only the page; `sortBy(undefined)` asks for the order they come in, and `sorted` says which order the rows are in. Both are functions in the view, and in the frame they send a request to the page, which answers by giving the props again. The page only answers for an input the definition declares as `rows`, for a column the rows have, and at most four requests a second; it drops the rest. The page's rows are limited by its own rule, so a view that needs every row should read a summary.
 

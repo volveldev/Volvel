@@ -46,7 +46,8 @@ export function Book({
   onBooked,
 }: {
   clinic: string;
-  clinicOptions: { value: string; label: string }[];
+  /** Each clinic by its code (what the scripts take), its name, and its row's ID (what a visit points to). */
+  clinicOptions: { value: string; label: string; id: string }[];
   clientCode?: string | undefined;
   onBooked: (number: string, clientCode: string) => void;
 }) {
@@ -71,27 +72,31 @@ export function Book({
         : null,
     [client],
   );
+  // A pet points to its owner's row.
+  const ownerId = owner.data?.id;
   const pets = useQuery(
     async () =>
-      client
-        ? Pets().find({ filter: { column: "client_code", value: client }, sort: ["name"] })
-        : [],
-    [client],
+      ownerId ? Pets().find({ filter: { column: "client", value: ownerId }, sort: ["name"] }) : [],
+    [ownerId],
   );
+  // A visit points to its clinic's row; the scripts take the clinic's code.
+  const whereId = clinicOptions.find((one) => one.value === where)?.id ?? "";
   // The vets who have seen patients at this clinic lately, to choose from.
   const vets = useQuery(
     async () =>
-      (
-        await Appointments().aggregate({
-          group: ["vet"],
-          filter: { column: "clinic", value: where },
-          limit: 20,
-        })
-      ).items
-        .map((item) => item.by.vet)
-        .filter((name): name is string => typeof name === "string" && name.length > 0)
-        .sort(),
-    [where],
+      whereId
+        ? (
+            await Appointments().aggregate({
+              group: ["vet"],
+              filter: { column: "clinic", value: whereId },
+              limit: 20,
+            })
+          ).items
+            .map((item) => item.by.vet)
+            .filter((name): name is string => typeof name === "string" && name.length > 0)
+            .sort()
+        : [],
+    [whereId],
   );
   const free = useQuery(
     () =>
@@ -106,19 +111,21 @@ export function Book({
     [where, date, minutes, vet],
   );
   const sameDay = useQuery(
-    () =>
-      Appointments().find({
-        filter: {
-          and: [
-            { column: "clinic", value: where },
-            dayRange(date),
-            { column: "status", op: "in", value: ["booked", "checked_in", "in_exam"] },
-          ],
-        },
-        sort: ["starts_at"],
-        limit: 200,
-      }),
-    [where, date],
+    async () =>
+      whereId
+        ? Appointments().find({
+            filter: {
+              and: [
+                { column: "clinic", value: whereId },
+                dayRange(date),
+                { column: "status", op: "in", value: ["booked", "checked_in", "in_exam"] },
+              ],
+            },
+            sort: ["starts_at"],
+            limit: 200,
+          })
+        : [],
+    [whereId, date],
   );
 
   const choose = (chosen: Client) => {

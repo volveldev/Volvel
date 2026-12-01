@@ -25,9 +25,9 @@ You decide who sees which rows of a table from the groups people are in, or from
 
 ### Fernhill's rules
 
-In Fernhill, clinic staff are in a group per clinic and a row holds its clinic's key, so a rule **A group named in a column** with the column `clinic` gives each clinic its own rows (the rule reads "People in the group named in clinic may read the row."). A pet portal client has the attribute `client_id`, and a rule **People with a matching attribute**, with the column `code` and the attribute `client_id`, lets them read their own record ("People whose client_id is in code may read the row.").
+In Fernhill, clinic staff are in a group per clinic, named by the clinic's code, and a row points to its clinic, so a rule **A group named in a column** with the column `clinic.code` gives each clinic its own rows (the rule reads "People in the group named in the code of its clinic may read the row."). A pet portal client has the attribute `client_id`, and a rule **People with a matching attribute**, with the column `code` and the attribute `client_id`, lets them read their own record ("People whose client_id is in code may read the row.").
 
-A rule can also read a column of the row a reference points to. A visit request names its pet, and its rule compares the pet's `client_code` with `client_id`: in **Column**, choose `pet.client_code` under "Through pet, a row of pets" ("People whose client_id is in the client_code of its pet may read the row."). See [Read a column of the row a reference points to](../../../console/how-to/data/row-rules#read-a-column-of-the-row-a-reference-points-to).
+That rule reads a column of the row a reference points to, as do the rules that let a client read the rows about them. A pet points to its client, and its rule compares the client's `code` with `client_id`: in **Column**, choose `client.code` under "Through client, a row of clients" ("People whose client_id is in the code of its client may read the row."). A visit request names only its pet, and its rule follows two references, `pet.client.code`. See [Read a column of the row a reference points to](../../../console/how-to/data/row-rules#read-a-column-of-the-row-a-reference-points-to).
 
 ### Match a person's email address
 

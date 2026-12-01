@@ -4,20 +4,15 @@ body:
   columns:
     pet:
       type: reference
-      description: The pet the visit is for. Its owner reads the request in the portal, by the pet's client code.
+      description: The pet the visit is for. Its owner reads the request in the portal, by the code of the pet's client.
       required: true
       references: pets
       onDelete: cascade
     clinic:
-      type: enum
+      type: reference
       required: true
-      values:
-        - value: northside
-          label: Northside
-        - value: riverside
-          label: Riverside
-        - value: hilltop
-          label: Hilltop
+      references: clinics
+      onDelete: restrict
     reason:
       type: text
       description: Why the pet should come in, in the owner's words.
@@ -38,12 +33,10 @@ body:
     rules:
       - allow: all
         when:
-          column: clinic
+          column: clinic.code
           in: groups
       - allow: read
         when:
-          column: pet.client_code
+          column: pet.client.code
           equals:
             attribute: client_id
-  indexes:
-    - - clinic
