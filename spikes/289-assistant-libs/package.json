@@ -1,0 +1,21 @@
+{
+  "name": "spike-289-assistant-libs",
+  "private": true,
+  "type": "module",
+  "description": "Spike for #289, not part of the workspace and never merged. Run: npm install --ignore-scripts && npm test",
+  "scripts": {
+    "test": "node --test --experimental-strip-types *.test.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/anthropic": "4.0.113",
+    "@ai-sdk/google": "4.0.130",
+    "@ai-sdk/openai": "4.0.127",
+    "@ai-sdk/openai-compatible": "3.0.98",
+    "@ai-sdk/provider": "4.0.40",
+    "undici": "8.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2"
+  }
+}
