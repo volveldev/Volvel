@@ -3,9 +3,12 @@ import { newId, POLICY_NAMES, sql } from "@volvel/db";
 import {
   type ColumnType,
   conditionColumn,
+  conditionOwnColumn,
   isEnumType,
   type OnDelete,
   type RowRule,
+  rulePath,
+  rulePathProblem,
   type TableBody,
   type TablePolicy,
 } from "@volvel/manifest";
@@ -643,6 +646,159 @@ const SOMEONE_STORED = "->> 'principal'::text), ''::text) <> ''::text";
 const GROUPS = sql`(select jsonb_array_elements_text(coalesce(${CLAIM} -> 'groups', '[]'::jsonb)))`;
 const attribute = (name: string) => sql`(${CLAIM} -> 'attrs' ->> ${sql.lit(name)})`;
 
+/** A name in SQL written out by hand, for the body of a function. */
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+/** A text value in SQL written out by hand, for the body of a function. */
+const literalText = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
+/**
+ * The clause for a rule that reads a column of the row a reference points to, such as
+ * `client.code`. The rows of the other table that match are found once for a statement, by a
+ * function that reads that table as the platform does, past its own row rules: whether a person
+ * may see the pet is the pet's rule, and must not depend on whether they may see the client. The
+ * function takes no argument: it reads who is asking from the signed claim, as a policy does, and
+ * returns only the IDs of the rows that person's own rule matches. Called any other way, it tells
+ * nobody more than their rule gives them.
+ * The row is then kept when its reference is one of those IDs, which the reference's index finds.
+ *
+ * While the other table or its column is not in place, as part way through a deploy, the rule
+ * lets nothing through. `checkRulePaths` refuses a deploy that ends that way.
+ */
+async function throughReference(
+  trx: Trx,
+  role: string,
+  schema: string,
+  tableId: string,
+  reference: string,
+  through: string,
+  when: Exclude<RowRule["when"], { everyone: true }>,
+) {
+  const own = await trx
+    .selectFrom("data_column")
+    .innerJoin("data_table", "data_table.id", "data_column.table_id")
+    .select(["data_column.physical_name", "data_column.reference_table", "data_table.workspace_id"])
+    .where("data_column.table_id", "=", tableId)
+    .where("data_column.name", "=", reference)
+    .where("data_column.status", "=", "active")
+    .executeTakeFirst();
+  const target = own?.reference_table
+    ? await trx
+        .selectFrom("data_table")
+        .innerJoin("data_column", "data_column.table_id", "data_table.id")
+        .select([
+          "data_table.physical_name as table_physical",
+          "data_column.physical_name as column_physical",
+        ])
+        .where("data_table.workspace_id", "=", own.workspace_id)
+        .where("data_table.name", "=", own.reference_table)
+        .where("data_table.status", "=", "active")
+        .where("data_column.name", "=", through)
+        .where("data_column.status", "=", "active")
+        .executeTakeFirst()
+    : undefined;
+  if (!own || !target) return sql`false`;
+  // What the person holds is read inside the function, from the signed claim, as the policies
+  // read it: the function takes nothing from its caller, so whoever calls it, however, is
+  // answered only the rows their own rule would match. One for each column, kind of rule and
+  // attribute that rules read, shared by every rule that reads the same.
+  const kind =
+    "is" in when ? "principal" : "in" in when ? "groups" : `attr:${when.equals.attribute}`;
+  const name = constraintName("rr", target.table_physical, `${target.column_physical}.${kind}`);
+  const fn = sql.id(schema, name);
+  const claim = "(select vx.claim())";
+  const column = `${quoted(target.column_physical)}::text`;
+  const said = (path: string) =>
+    `coalesce(${claim} ${path}, '') <> '' and ${column} = (${claim} ${path})`;
+  const matches =
+    "is" in when
+      ? said("->> 'principal'")
+      : "in" in when
+        ? `${column} in (select jsonb_array_elements_text(coalesce(${claim} -> 'groups', '[]'::jsonb)))`
+        : said(`-> 'attrs' ->> ${literalText(when.equals.attribute)}`);
+  await sql`
+    create or replace function ${fn}() returns setof uuid
+    language sql stable security definer set search_path = pg_catalog, pg_temp
+    as ${sql.raw(`$rr$ select id from ${quoted(schema)}.${quoted(target.table_physical)} where ${matches} $rr$`)}
+  `.execute(trx);
+  await sql`revoke all on function ${fn}() from public`.execute(trx);
+  await sql`grant execute on function ${fn}() to ${sql.id(role)}`.execute(trx);
+  // Uncorrelated, so read once for the statement, not once for each row.
+  return sql`${sql.id(own.physical_name)} = any (array(select ${fn}()))`;
+}
+
+/**
+ * Refuses a workspace whose row rules read a column through a reference that does not lead
+ * there: a reference that is gone or is no reference, a table that is not there, a column it
+ * does not have or cannot be compared. Then compiles those rules again, so each reads the
+ * other table as it is now. Run once every table of a deploy, or a table saved alone, is in place.
+ */
+export async function checkRulePaths(trx: Trx, role: string, workspaceId: string) {
+  const catalog = (await loadCatalog(trx, workspaceId)).filter(
+    (table) => table.status === "active",
+  );
+  const issues: { path: string; message: string }[] = [];
+  const refused = new Set<string>();
+  const recompile: CatalogTable[] = [];
+  for (const table of catalog) {
+    const policy = table.policy as TablePolicy;
+    if (policy.type !== "rules") continue;
+    let follows = false;
+    policy.rules.forEach((rule, index) => {
+      const name = conditionColumn(rule.when);
+      if (name === undefined) return;
+      const { column, through } = rulePath(name);
+      if (through === undefined) return;
+      follows = true;
+      const at = `/body/policy/rules/${index}/when/column`;
+      const refuse = (message: string) => {
+        refused.add(table.name);
+        issues.push({ path: at, message: `"${table.name}": ${message}` });
+      };
+      const own = table.columns.find((one) => one.status === "active" && one.name === column);
+      if (own?.type !== "reference" || !own.referenceTable) {
+        refuse(
+          own
+            ? `"${name}" follows "${column}", which is a ${own.type} column, not a reference`
+            : `"${name}" follows "${column}", and "${table.name}" has no such column`,
+        );
+        return;
+      }
+      const target = catalog.find((one) => one.name === own.referenceTable);
+      const problem = rulePathProblem(
+        rule.when,
+        target && {
+          name: target.name,
+          columns: Object.fromEntries(
+            target.columns
+              .filter((one) => one.status === "active")
+              .map((one) => [one.name, { type: one.type }]),
+          ),
+        },
+      );
+      if (problem) refuse(problem);
+    });
+    if (follows) recompile.push(table);
+  }
+  if (issues.length > 0) {
+    // The tables here, and each issue the table and the path: `"pets": "client.code" reads …`.
+    const tables = [...refused].map((name) => `"${name}"`).join(", ");
+    throw badRequest(
+      `A row rule of ${tables} reads a column through a reference that no longer leads to one it can compare. Change the rule, or keep the column it reads.`,
+      issues,
+    );
+  }
+  const schema = workspaceSchema(workspaceId);
+  for (const table of recompile) {
+    await setPolicy(
+      trx,
+      role,
+      schema,
+      { id: table.id, physical_name: table.physicalName },
+      table.policy as TablePolicy,
+    );
+  }
+}
+
 /** Replaces a table's row policy with the one its definition asks for. */
 async function setPolicy(
   trx: Trx,
@@ -683,6 +839,10 @@ async function setPolicy(
     const clause = async (rule: RowRule) => {
       const when = rule.when;
       if ("everyone" in when) return sql`true`;
+      const path = rulePath(when.column);
+      if (path.through !== undefined) {
+        return throughReference(trx, role, schema, table.id, path.column, path.through, when);
+      }
       const column = await physical(when.column);
       if ("is" in when) {
         // No one is nobody's: a request from no person matches no row.
@@ -784,7 +944,7 @@ export async function upgradePolicies(owner: Db, role: string): Promise<number> 
         policy.type === "owner"
           ? [policy.column]
           : policy.type === "rules"
-            ? policy.rules.flatMap((rule) => conditionColumn(rule.when) ?? [])
+            ? policy.rules.flatMap((rule) => conditionOwnColumn(rule.when) ?? [])
             : [];
       const there = await trx
         .selectFrom("data_column")
@@ -1052,7 +1212,7 @@ export async function restoreRules(
       table.policy.type === "owner"
         ? [table.policy.column]
         : table.policy.type === "rules"
-          ? table.policy.rules.flatMap((rule) => conditionColumn(rule.when) ?? [])
+          ? table.policy.rules.flatMap((rule) => conditionOwnColumn(rule.when) ?? [])
           : [];
     const allThere = named.every((name) =>
       table.columns.some((column) => column.status === "active" && column.name === name),

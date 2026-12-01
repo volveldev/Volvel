@@ -1426,6 +1426,10 @@ const enumValue = {
 export const SYSTEM_COLUMNS = ["id", "created_at", "updated_at"] as const;
 
 const columnName = "^[a-z][a-z0-9_]*$";
+/** A rule's column: one of the row's own, or a path through a reference, as `client.code`. */
+const ruleColumn = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$";
+const ruleColumnHelp =
+  " A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`.";
 
 export const tableKind: KindDefinition = {
   kind: "table",
@@ -1579,8 +1583,8 @@ export const tableKind: KindDefinition = {
                           properties: {
                             column: {
                               type: "string",
-                              pattern: columnName,
-                              description: "The column the person is looked for in.",
+                              pattern: ruleColumn,
+                              description: `The column the person is looked for in.${ruleColumnHelp}`,
                             },
                             is: { const: "principal", description: "Always `principal`." },
                           },
@@ -1593,8 +1597,8 @@ export const tableKind: KindDefinition = {
                           properties: {
                             column: {
                               type: "string",
-                              pattern: columnName,
-                              description: "The column the person's groups are looked for in.",
+                              pattern: ruleColumn,
+                              description: `The column the person's groups are looked for in.${ruleColumnHelp}`,
                             },
                             in: { const: "groups", description: "Always `groups`." },
                           },
@@ -1607,8 +1611,8 @@ export const tableKind: KindDefinition = {
                           properties: {
                             column: {
                               type: "string",
-                              pattern: columnName,
-                              description: "The column that is compared.",
+                              pattern: ruleColumn,
+                              description: `The column that is compared.${ruleColumnHelp}`,
                             },
                             equals: {
                               type: "object",

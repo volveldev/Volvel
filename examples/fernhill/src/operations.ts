@@ -2330,7 +2330,7 @@ export const operations = defineInterface({
           config: {
             mode: "create",
             fields: [
-              { column: "client_code", label: "Client code", section: "Who" },
+              // The pet names its owner, and the rules find the owner's code through it.
               { column: "pet", label: "Pet", section: "Who" },
               { column: "clinic", section: "Where and when" },
               {
@@ -2348,7 +2348,7 @@ export const operations = defineInterface({
                   do: "create",
                   table: "visit_requests",
                   set: Object.fromEntries(
-                    ["client_code", "pet", "clinic", "preferred_on", "reason"].map((column) => [
+                    ["pet", "clinic", "preferred_on", "reason"].map((column) => [
                       column,
                       { asked: column },
                     ]),

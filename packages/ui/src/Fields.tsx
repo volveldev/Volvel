@@ -277,7 +277,8 @@ export interface SelectFieldProps extends Common {
   value?: string;
   required?: boolean;
   disabled?: boolean;
-  options: { value: string; label: string }[];
+  /** With `group`, the options of one group are listed together under its name. */
+  options: { value: string; label: string; group?: string }[];
   onChange?: (value: string) => void;
   /** Drawn inside the box before the value: the table's icon, as the boards' selects have it. */
   icon?: ReactNode;
@@ -295,11 +296,21 @@ export function SelectField({
   icon,
   ...select
 }: SelectFieldProps) {
-  const choices = options.map((option) => (
-    <option key={option.value} value={option.value}>
-      {option.label}
+  const option = (one: (typeof options)[number]) => (
+    <option key={one.value} value={one.value}>
+      {one.label}
     </option>
-  ));
+  );
+  // Options without a group first, as they come; then each group, in the order it first comes.
+  const groups = [...new Set(options.flatMap((one) => (one.group ? [one.group] : [])))];
+  const choices = [
+    ...options.filter((one) => !one.group).map(option),
+    ...groups.map((group) => (
+      <optgroup key={`group:${group}`} label={group}>
+        {options.filter((one) => one.group === group).map(option)}
+      </optgroup>
+    )),
+  ];
   if (inline) {
     return (
       <InlineFrame label={label} hint={hint} error={error} chevron>

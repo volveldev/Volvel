@@ -2,12 +2,9 @@ schemaVersion: 1
 body:
   description: Visits a pet owner asked for in the portal's account pages, until the front desk books them.
   columns:
-    client_code:
-      type: text
-      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
-      required: true
     pet:
       type: reference
+      description: The pet the visit is for. Its owner reads the request in the portal, by the pet's client code.
       required: true
       references: pets
       onDelete: cascade
@@ -45,9 +42,8 @@ body:
           in: groups
       - allow: read
         when:
-          column: client_code
+          column: pet.client_code
           equals:
             attribute: client_id
   indexes:
-    - - client_code
     - - clinic

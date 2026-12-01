@@ -1,7 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { newId, sql } from "@volvel/db";
 import { type Actor, type Audit, mutate, type Trx } from "../audit.js";
-import { loadCatalog, reconcileReferences, workspaceSchema } from "../data/apply.js";
+import {
+  checkRulePaths,
+  loadCatalog,
+  reconcileReferences,
+  workspaceSchema,
+} from "../data/apply.js";
 import { bindSource, readSourcePassword } from "../data/sources.js";
 import {
   bindConnection,
@@ -393,8 +398,9 @@ async function copyWorkspace(
     report.resources += 1;
   }
   if (made.some((resource) => resource.kind === "table")) {
-    const { db } = await kernel.data.within(trx, target.tenantId);
+    const { db, store } = await kernel.data.within(trx, target.tenantId);
     await reconcileReferences(db, target.id, true);
+    await checkRulePaths(db, store.role, target.id);
   }
 
   // Where each node of a flow was placed on the canvas.

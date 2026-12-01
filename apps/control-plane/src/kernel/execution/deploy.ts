@@ -13,7 +13,12 @@ import {
 import { appFilesDue } from "../apps/assets.js";
 import type { Audit, Principal, Trx } from "../audit.js";
 import { recordWidgetQueries } from "../dashboard-queries.js";
-import { loadCatalog, reconcileReferences, workspaceSchema } from "../data/apply.js";
+import {
+  checkRulePaths,
+  loadCatalog,
+  reconcileReferences,
+  workspaceSchema,
+} from "../data/apply.js";
 import { describeChanges } from "../data/plan.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
@@ -350,7 +355,7 @@ export async function deployBundle(
     }
   };
   // The tenant's tables and their catalog may be in a database of their own.
-  const data = (await kernel.data.within(trx, workspace.tenantId)).db;
+  const { db: data, store: dataStore } = await kernel.data.within(trx, workspace.tenantId);
   const dataBefore = await loadCatalog(data, workspace.id);
 
   // A bundle speaks for the code-managed resources, and for the console-managed ones
@@ -842,6 +847,8 @@ export async function deployBundle(
 
   // Every table is in place now, so a reference to a table that is not there is a mistake.
   await reconcileReferences(data, workspace.id, true);
+  // And a rule that reads a column through a reference finds it.
+  await checkRulePaths(data, dataStore.role, workspace.id);
   summary.data = describeChanges(dataBefore, await loadCatalog(data, workspace.id));
 
   // What a repository deployed is in step with the repository, the console's changes it forced included.
