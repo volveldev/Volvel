@@ -718,7 +718,8 @@ test("POLISH-004: Chart: Measure, For each, the chart type and its colours are w
   await expect(settings()).toContainText("Reads as the sum of total for each clinic");
   // The chart is drawn with the clinics.
   const drawn = widget(/^Chart/);
-  for (const clinic of ["northside", "riverside", "hilltop"]) {
+  // An enum is drawn by its labels.
+  for (const clinic of ["Northside", "Riverside", "Hilltop"]) {
     await expect(drawn.getByText(clinic, { exact: true }).first()).toBeVisible();
   }
   // Display: a type that fits, the colours, and the number format.
@@ -870,7 +871,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
   await owner.keyboard.press("Escape");
   const grid = widget(/^Pivot/);
   // The walk's invoices: northside has one unpaid and one paid; hilltop one unpaid and one void.
-  const northside = grid.getByRole("row", { name: /northside/ });
+  const northside = grid.getByRole("row", { name: /Northside/ });
   await expect(northside).toBeVisible();
   const cells = async (clinic: string) =>
     (
@@ -881,7 +882,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
     ).map((one) => one.trim());
   // The grid is drawn at once now (a new Pivot starts with two breakdowns), so the walk's own
   // counts are waited for, not read at the first sight of the row.
-  await expect.poll(() => cells("northside")).toEqual(expect.arrayContaining(["1"]));
+  await expect.poll(() => cells("Northside")).toEqual(expect.arrayContaining(["1"]));
   await tabOf("Display").click();
   await flip("Shade cells by size").check();
   const saved = (await settle("charts", "blank", added.id, (one) =>
@@ -895,7 +896,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
   await pages()
     .getByRole("button", { name: /^Blank/ })
     .click();
-  await expect(widget(/^Pivot/).getByRole("row", { name: /northside/ })).toBeVisible();
+  await expect(widget(/^Pivot/).getByRole("row", { name: /Northside/ })).toBeVisible();
 });
 
 test("POLISH-004: List: a column is put in each named place, drawn in the rows, and Cards changes the look; kept after a reload @fernhill @builder", async () => {
@@ -916,7 +917,7 @@ test("POLISH-004: List: a column is put in each named place, drawn in the rows, 
   await owner.keyboard.press("Escape");
   const list = widget(/^List/);
   await expect(list).toContainText(made.a?.number ?? "");
-  await expect(list).toContainText("northside");
+  await expect(list).toContainText("Northside");
   await choose(settings().getByRole("group", { name: "Rows" }), "Cards").click();
   const saved = (await settle("records", "blank", added.id, (one) =>
     one.config?.look === "cards" ? one : undefined,
@@ -2371,7 +2372,8 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   await expect(sheet).toContainText(made.a?.number ?? "");
   // Edit in place: the clinic is changed where it stands, and the invoice has it.
   await sheet.getByRole("button", { name: "Edit Clinic" }).click();
-  await sheet.getByRole("textbox").first().fill("hilltop");
+  // The clinic is an enum: it is chosen from its values.
+  await sheet.getByRole("combobox", { name: "Clinic" }).selectOption("hilltop");
   await owner.keyboard.press("Enter");
   await expect
     .poll(async () => (await ok(owner, "GET", `${W}/row/${made.a?.id}/invoices`)).clinic, {
@@ -2396,10 +2398,10 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   const number = `${PREFIX}-NEW`;
   await modal.getByRole("textbox", { name: "Number" }).fill(number);
   await modal.getByRole("textbox", { name: "Client code" }).fill(`CZ${stamp.toUpperCase()}NEW`);
-  await modal.getByRole("textbox", { name: "Clinic" }).fill("northside");
+  await modal.getByRole("combobox", { name: "Clinic" }).selectOption("northside");
   // Money kept in cents is typed as money: 42.00 is the 4200 cents the row keeps.
   await modal.getByRole("textbox", { name: "Total" }).fill("42.00");
-  await modal.getByRole("textbox", { name: "Status" }).fill("unpaid");
+  await modal.getByRole("combobox", { name: "Status" }).selectOption("unpaid");
   await modal.getByLabel("Issued on").fill(day(0));
   await modal.getByRole("button", { name: "Create invoice" }).click();
   await expect(modal).toHaveCount(0);
@@ -2591,7 +2593,7 @@ test("Acceptance, an analytics dashboard: a number, a chart by clinic and a date
     const open = await openRow("For each");
     await choose(open, /^Clinic\b/).click();
     await owner.keyboard.press("Escape");
-    for (const clinic of ["northside", "riverside", "hilltop"]) {
+    for (const clinic of ["Northside", "Riverside", "Hilltop"]) {
       await expect(widget("Chart").getByText(clinic, { exact: true }).first()).toBeVisible();
     }
     // A filter on the date the invoices were issued, which both follow.
