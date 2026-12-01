@@ -437,7 +437,8 @@ describe("a row rule that follows a reference", () => {
     };
     // George's client is found once for the statement (an InitPlan), never once for each pet
     // (a SubPlan), and the pets are read as the copied column's rule reads them.
-    const george = await plan({ ...(people.endUser as DataScope), groups: [] });    expect(george.text).toContain("InitPlan");
+    const george = await plan({ ...(people.endUser as DataScope), groups: [] });
+    expect(george.text).toContain("InitPlan");
     expect(george.text).not.toContain("SubPlan");
     const copiedTable = sql.id(schema, await physical("pets_copied"));
     expect(george.top).toBe((await plan(people.endUser as DataScope, copiedTable)).top);
