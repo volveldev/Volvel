@@ -1,8 +1,10 @@
 import {
   type DataInput,
+  displayGuess,
   groupName,
   type PageFilter,
   type QueryBody,
+  rowKeyColumn,
   type VisualBucket,
   type VisualQuery,
 } from "@volvel/manifest";
@@ -53,12 +55,21 @@ export async function workspaceCatalog(
   for (const table of await loadCatalog(data, workspaceId)) {
     if (table.status !== "active") continue;
     tables.set(table.name, table);
+    const active = table.columns.filter((column) => column.status === "active");
+    const display =
+      table.display && active.some((column) => column.name === table.display)
+        ? table.display
+        : displayGuess(active);
+    const key = rowKeyColumn(active, display);
     visual.set(table.name, {
       columns: new Map(
-        table.columns
-          .filter((column) => column.status === "active")
-          .map((column) => [column.name, { type: column.type, references: column.referenceTable }]),
+        active.map((column) => [
+          column.name,
+          { type: column.type, references: column.referenceTable },
+        ]),
       ),
+      ...(display ? { display } : {}),
+      ...(key ? { key } : {}),
     });
   }
   // What a column holds is said in its table's definition, which is a resource of the workspace.

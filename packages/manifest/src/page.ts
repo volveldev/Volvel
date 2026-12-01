@@ -41,6 +41,7 @@ import {
 } from "./action.js";
 import { FIGURE_FACTS, FIGURE_NAMES } from "./figures.js";
 import * as parts from "./parts.js";
+import { placeholderName, placeholdersOf } from "./placeholders.js";
 import type { KindDefinition, ManifestIssue } from "./registry.js";
 import type { TableBody } from "./table.js";
 
@@ -1009,6 +1010,50 @@ export function checkWidgets(
     void conditionFields;
   }
 
+  /**
+   * The columns a confirmation's words name between braces are the record's: `{clinic}` a column
+   * of its table, and `{clinic.code}` a column of the table the reference `clinic` points to.
+   */
+  function checkWords(
+    action: Action,
+    path: string,
+    table: string | undefined,
+    say: (path: string, message: string) => void,
+    /** Other names a row of the widget has: a joined table's column (`pet_name`), a value worked out. */
+    alsoNamed: ReadonlySet<string> = new Set(),
+  ) {
+    if (!table || !context.tableOf?.(table)) return;
+    const said = [
+      ["title", action.confirm?.title],
+      ["text", action.confirm?.text],
+    ] as const;
+    for (const [field, text] of said) {
+      if (typeof text !== "string") continue;
+      for (const one of placeholdersOf(text)) {
+        const where = `${path}/confirm/${field}`;
+        const named = `{${placeholderName(one)}}`;
+        const type = columnType(table, one.column);
+        if (type === undefined && one.through === undefined && alsoNamed.has(one.column)) continue;
+        if (type === undefined) {
+          say(where, `${named}: there is no column "${one.column}" in the table "${table}"`);
+          continue;
+        }
+        if (one.through === undefined) continue;
+        const pointsTo = context.tableOf?.(table)?.columns[one.column]?.references;
+        if (type !== "reference" || !pointsTo) {
+          say(
+            where,
+            `${named}: "${one.column}" is not a reference, so it has no row to read "${one.through}" from`,
+          );
+          continue;
+        }
+        if (columnType(pointsTo, one.through) === undefined) {
+          say(where, `${named}: there is no column "${one.through}" in the table "${pointsTo}"`);
+        }
+      }
+    }
+  }
+
   function checkAction(
     action: Action,
     path: string,
@@ -1020,8 +1065,12 @@ export function checkWidgets(
     eventGivesGroup = false,
     /** Whether the widget reads a table, which is all that has rows behind a figure. */
     readsTable = true,
+    /** The table of the record its confirmation is about: what `{column}` in its words names. */
+    rowTable?: string,
+    alsoNamed?: ReadonlySet<string>,
   ) {
     checkConditions(action.when, `${path}/when`, eventGivesRecord, say);
+    checkWords(action, path, rowTable, say, alsoNamed);
     // An unfinished action is kept in a draft; it is said here, and publishing refuses it.
     if (action.steps.length === 0) say(`${path}/steps`, "must NOT have fewer than 1 items");
     const asked = new Set([...(action.confirm?.ask ?? []).map((field) => field.name), ...typed]);
@@ -1398,6 +1447,16 @@ export function checkWidgets(
       say("/config/compareTo", `is compared across a range of dates, and "${compared}" is not one`);
     }
 
+    // The record a confirmation's words are about: a row the widget read, or the page's record.
+    const readVisual = Object.values(data)
+      .map((input) => ("visual" in input.source ? input.source.visual : undefined))
+      .find((visual) => visual !== undefined);
+    const readTable = readVisual?.table;
+    const readNames = new Set([
+      ...(readVisual?.columns ?? []).map((name) => name.replace(".", "_")),
+      ...(readVisual?.measures ?? []).map((measure) => measure.as),
+    ]);
+    const pageTable = context.page?.record?.table;
     // What it does: events it declares, mapped to actions that make sense where they are.
     for (const [event, action] of Object.entries(widget.on ?? {})) {
       const declared = definition.events[event];
@@ -1413,6 +1472,8 @@ export function checkWidgets(
         [],
         declared.gives === "group",
         readsTables(widget.data),
+        declared.gives === "record" ? (readTable ?? pageTable) : pageTable,
+        declared.gives === "record" && readTable ? readNames : undefined,
       );
     }
     for (const [property, schema] of Object.entries(definition.config.properties)) {
@@ -1464,7 +1525,16 @@ export function checkWidgets(
               : [];
           });
         if (validAction(held, `/config/${property}`, say)) {
-          checkAction(held as Action, `/config/${property}`, false, say, typed);
+          checkAction(
+            held as Action,
+            `/config/${property}`,
+            false,
+            say,
+            typed,
+            false,
+            true,
+            pageTable,
+          );
           // What is typed into a form's fields is saved by its submit, or the form only pretends.
           const saves = (held as Action).steps.some(
             (step) => step.do === "create" || step.do === "update",
@@ -1480,7 +1550,18 @@ export function checkWidgets(
         held.forEach((one, index) => {
           const action = (one as { action?: unknown }).action;
           const at = `/config/${property}/${index}/action`;
-          if (action && validAction(action, at, say)) checkAction(action as Action, at, true, say);
+          if (action && validAction(action, at, say))
+            checkAction(
+              action as Action,
+              at,
+              true,
+              say,
+              [],
+              false,
+              true,
+              readTable ?? pageTable,
+              readTable ? readNames : undefined,
+            );
         });
       }
     }

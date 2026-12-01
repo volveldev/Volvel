@@ -74,7 +74,7 @@ The **Actions** tab says what a widget does when something happens: a button is 
 | **Filter the page** | Sets a page filter to what was clicked. |
 | **Show the rows behind** | Opens the rows behind what was clicked, in a side sheet. |
 
-An action can also **Ask to confirm** first, with a question in your words and the record's fields filled in, such as "Mark {number} as paid?". A flow or script input is typed by its schema. A step that is not offered where it would do nothing is not in the list.
+An action can also **Ask to confirm** first, with a question in your words and the record's fields filled in, such as "Mark {number} as paid?". A **Row of another table** column is filled in with the name of the row it points to: `{clinic}` reads "Riverside". A column of that row is written with a dot, `{clinic.code}`. A field the table does not have, or a dot after a column that is not a **Row of another table**, is named among the page's problems, and publishing or a deploy refuses it. A row the person may not read is left out of the words. A flow or script input is typed by its schema. A step that is not offered where it would do nothing is not in the list.
 
 The steps that change data are done together or not at all. The steps that move the reader come after, in the order written. If a step fails the action stops and the page says why. The canvas never runs actions; **Preview** does.
 

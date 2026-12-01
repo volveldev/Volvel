@@ -8,6 +8,8 @@ import {
   type Condition,
   changesAnything,
   conditionsHold,
+  fillPlaceholders,
+  placeholderName,
   STEP_EFFECT,
   type Step,
 } from "@volvel/manifest/action";
@@ -166,19 +168,27 @@ export function seenByTag(
     : undefined;
 }
 
-/** A confirmation's text, with `{column}` filled from the record it is about. */
+/**
+ * A confirmation's text, with `{column}` filled from the record it is about. A reference is
+ * written as the name of the row it points to, and `{reference.column}` as a column of that row,
+ * both from `names`, which the server read with the record.
+ */
 export function fillText(
   text: string,
   row: Row | undefined,
   label: (column: string) => string,
   /** Several records: no one of them stands for the rest, so what is said of "its" column is left out. */
   several = false,
+  names?: ConfirmFacts["names"],
 ) {
-  const filled = text.replace(/\{([a-z][a-z0-9_]*)\}/g, (_all, column: string) => {
+  const filled = fillPlaceholders(text, (one) => {
     if (several) return "";
-    const value = row?.[column];
+    const value = row?.[one.column];
     if (value === undefined || value === null || value === "") return row ? "" : "this record";
-    return label(String(value));
+    const named = names?.[placeholderName(one)]?.[String(value)];
+    if (named !== undefined) return named;
+    // A column of a row the reader may not read, or that is gone, says nothing rather than an ID.
+    return one.through !== undefined ? "" : label(String(value));
   });
   return several
     ? filled
@@ -197,8 +207,9 @@ export function fillTitle(
   row: Row | undefined,
   label: (column: string) => string,
   count?: number,
+  names?: ConfirmFacts["names"],
 ) {
-  const filled = fillText(title, row, label, count !== undefined);
+  const filled = fillText(title, row, label, count !== undefined, names);
   if (count === undefined || filled === title) return filled;
   return filled.replace(/\s*([?.!:]?)$/, ` (${count} chosen)$1`);
 }
@@ -660,7 +671,10 @@ function Confirmation({
         facts: asking.request.facts,
         count: several ? asking.request.records?.length : undefined,
       });
-  const text = words.text ? fillText(words.text, asking.request.row, label, several) : undefined;
+  const names = asking.request.facts?.names;
+  const text = words.text
+    ? fillText(words.text, asking.request.row, label, several, names)
+    : undefined;
   const ask = confirm?.ask ?? [];
   const go = async (inputs: Record<string, unknown>) => {
     setBusy(true);
@@ -688,6 +702,7 @@ function Confirmation({
         asking.request.row,
         label,
         several ? asking.request.records?.length : undefined,
+        names,
       )}
       {...(text ? { description: text } : {})}
     >

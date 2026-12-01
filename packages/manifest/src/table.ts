@@ -203,6 +203,25 @@ export function displayGuess(
   );
 }
 
+/** The kinds of column a link can name a row by: what is written the same way every time. */
+const KEY_TYPES = new Set(["text", "integer"]);
+
+/**
+ * The column a page filter on a reference names the row it points to by, in its value and in a
+ * link (`f.clinic="riverside"`): one that stays the same when the rows are made again, where an
+ * ID does not. It is the display column when that is unique, else the table's first unique text
+ * or whole-number column, else the display column itself, which may then stand for several rows.
+ */
+export function rowKeyColumn(
+  columns: readonly { name: string; type: string; unique?: boolean; status?: string }[],
+  display: string | undefined,
+): string | undefined {
+  const live = columns.filter((one) => one.status !== "retired");
+  const shown = live.find((one) => one.name === display);
+  if (shown?.unique && KEY_TYPES.has(shown.type)) return shown.name;
+  return live.find((one) => one.unique && KEY_TYPES.has(one.type))?.name ?? shown?.name;
+}
+
 const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME_TEXT =

@@ -539,7 +539,10 @@ export interface RowsData {
   sortBy?: (sort: { column: string; descending: boolean } | undefined) => void;
   /** The order the rows were read in, when `sortBy` set one. */
   sorted?: { column: string; descending: boolean };
-  /** For a reference column: the name of the row each id points to. */
+  /**
+   * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
+   * a column of that row the page's words read (`{clinic.code}`), as text.
+   */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
@@ -572,7 +575,10 @@ export interface RecordData {
   shape: "record";
   columns: readonly ColumnInfo[];
   record: Readonly<Record<string, unknown>> | null;
-  /** For a reference column: the name of the row each id points to. */
+  /**
+   * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
+   * a column of that row the page's words read (`{clinic.code}`), as text.
+   */
   names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 

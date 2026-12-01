@@ -26,7 +26,7 @@ Dates are written `2026-01-31`, and a range of days `2026-01-01..2026-03-31`. A 
 
 A **One of a list** or **Several of a list** column's box offers its values as you type, as its cells read them. A value is found by that label (`Checked in`) or as it is held (`checked_in`), ignoring case.
 
-A **Row of another table** column is found by the ID of the row it points to, or `empty`, or `!` with an ID. A name is refused. Open the row to copy its ID.
+A **Row of another table** column is found by the ID of the row it points to, or `empty`, or `!` with an ID. A name is refused. Open the row to copy its ID. A page's **Search and filter** finds such a column by the name of its row instead: see [Dashboard builder](screens/data/dashboard-builder).
 
 ## Alternatives with `|`
 

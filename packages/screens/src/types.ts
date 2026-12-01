@@ -25,7 +25,10 @@ export type WireData =
       total?: number;
       /** Rows grouped by a column, with a next page: how many rows each group has in all. Sent with the first page. */
       groups?: { key: unknown; count: number }[];
-      /** For a reference column: the name of the row each id points to. */
+      /**
+       * For a reference column: the name of the row each id points to. Under `"<reference>.<column>"`,
+       * a column of that row the page's words read (`{clinic.code}`), as text.
+       */
       names?: Record<string, Record<string, string>>;
       followed?: Followed;
     }
