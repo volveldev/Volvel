@@ -465,12 +465,14 @@ describe("the inspector of a flow's steps", () => {
     await openAt(
       { nodes: { start: { type: "trigger", trigger: { type: "manual", input } } }, edges: [] },
       "start",
-      /What it takes, as JSON Schema/,
+      "Start form",
     );
+    // How it starts is a row that opens the kinds.
+    fireEvent.click(screen.getByRole("button", { name: /^How/ }));
     fireEvent.click(screen.getByRole("radio", { name: "Event" }));
     await screen.findByText("Only when (optional)");
     fireEvent.click(screen.getByRole("radio", { name: "By hand" }));
-    await screen.findByText(/What it takes, as JSON Schema/);
+    await screen.findByText("Start form");
     const saved = await lastSaved();
     expect(saved.nodes.start?.trigger).toEqual({ type: "manual", input });
   });
@@ -651,7 +653,7 @@ describe("the inspector of a flow's steps", () => {
         ],
       },
       "start",
-      /Also used when an agent/,
+      "Start form",
     );
     const count = await screen.findByRole("button", { name: /2 problems to fix/ });
     expect(count.textContent).toContain("2 problems to fix");

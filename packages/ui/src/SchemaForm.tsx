@@ -1,5 +1,12 @@
 import { orderedProperties } from "@volvel/widgets/schema-order";
-import { type ReactNode, useRef, useState } from "react";
+import {
+  type ComponentType,
+  createContext,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { Button } from "./Button.tsx";
 import {
   CheckboxField,
@@ -26,6 +33,27 @@ import { useFlip, useKeys } from "./useFlip.ts";
  * it refuses can be passed back as `errors`.
  */
 export type JsonSchema = Record<string, unknown>;
+
+/** What draws a text that is a row of a table (`x-row-of`): a picker of its rows. */
+export interface RowFieldProps {
+  /** The table it is a row of. */
+  table: string;
+  name: string;
+  label: string;
+  hint?: string | undefined;
+  error?: string | undefined;
+  required: boolean;
+  disabled: boolean;
+  /** The row's id, or "" for none. */
+  value: string;
+  onChange: (value: string | undefined) => void;
+}
+
+/**
+ * The picker a form draws a row of a table with, given by the app that can read the table's
+ * rows. Without one, the row's id is typed.
+ */
+export const SchemaRowField = createContext<ComponentType<RowFieldProps> | undefined>(undefined);
 
 /** Text typed into a JSON field that is not JSON yet. */
 class Unparsed {
@@ -359,6 +387,7 @@ interface NodeProps {
 /** One value of the form, drawn as its schema says. */
 function Node(props: NodeProps): ReactNode {
   const { schema, value, onChange, pointer, label, required, errors, disabled } = props;
+  const RowField = useContext(SchemaRowField);
   const { schema: plain, nullable } = withoutNull(schema);
   if (nullable) {
     const none = value === null;
@@ -471,6 +500,12 @@ function Node(props: NodeProps): ReactNode {
             set(next === "" ? "" : Number.isNaN(at.getTime()) ? next : at.toISOString());
           }}
         />
+      );
+    }
+    const table = plain["x-row-of"];
+    if (RowField && typeof table === "string" && table !== "") {
+      return (
+        <RowField {...common} table={table} value={text} onChange={(next) => set(next ?? "")} />
       );
     }
     const limits = {

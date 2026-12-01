@@ -120,7 +120,11 @@ export async function workspaceReferences(
           reference.kind,
           reference.target,
           by,
-          reference.kind === "event" ? `listens for it in ${step}` : `starts it in step ${step}`,
+          reference.kind === "event"
+            ? `listens for it in ${step}`
+            : reference.kind === "table"
+              ? `asks for a row of it in ${step}`
+              : `starts it in step ${step}`,
         );
       }
       for (const grant of flowGrants(flow)) {

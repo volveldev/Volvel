@@ -68,7 +68,8 @@ test("a schedule made from a script's page starts it, in the workspace's zone, i
   // The path and the script are filled in; the zone is the workspace's, and said so.
   expect((screen.getByLabelText("Path") as HTMLInputElement).value).toBe("orders/sync-schedule");
   expect(await screen.findByText("This workspace's zone.")).toBeTruthy();
-  expect(await screen.findByText(/Next times, in Europe\/Berlin/)).toBeTruthy();
+  // The next runs are said in the zone: 08:00 UTC is 09:00 in Berlin.
+  expect(await screen.findByText(/^09:00 /)).toBeTruthy();
   const save = screen.getByRole("button", { name: "Save draft" }) as HTMLButtonElement;
   await waitFor(() => expect(save.disabled).toBe(false));
   fireEvent.click(save);
@@ -130,7 +131,7 @@ function Existing({ overlapDefault }: { overlapDefault: "allow" | "skip" }) {
 test("a schedule that exists keeps its zone, and overlap follows its kind's own default", async () => {
   show(<Existing overlapDefault="skip" />);
   // Made before the workspace had a zone: it stays in UTC, and that is shown.
-  expect(await screen.findByText(/Next times, in UTC/)).toBeTruthy();
+  expect(await screen.findByText("08:00 UTC")).toBeTruthy();
   expect(await screen.findByText("This workspace's zone is Europe/Berlin.")).toBeTruthy();
   // A flow's schedule skips by default: the box is on, and turning it off says so.
   const overlap = screen.getByLabelText(/Skip a time/) as HTMLInputElement;
@@ -139,4 +140,80 @@ test("a schedule that exists keeps its zone, and overlap follows its kind's own 
   expect(document.querySelector("output")?.textContent).toBe(
     JSON.stringify({ cron: "0 2 * * *", overlap: "allow" }),
   );
+});
+
+test("Daily, Monday to Friday, at 08:00 is the cron line 0 8 * * 1-5; Custom edits the line and the plain choice follows it", async () => {
+  function Daily() {
+    const [value, setValue] = useState<{ cron?: string; timezone?: string }>({
+      cron: "0 9 * * *",
+      timezone: "America/Denver",
+    });
+    return (
+      <>
+        <WhenFields
+          root={root}
+          value={value}
+          change={(next) => setValue((before) => ({ ...before, ...next }))}
+          readOnly={false}
+          overlapDefault="skip"
+        />
+        <output>{value.cron}</output>
+      </>
+    );
+  }
+  show(<Daily />);
+  const cron = () => document.querySelector("output")?.textContent;
+  expect((screen.getByRole("radio", { name: "Daily" }) as HTMLInputElement).checked).toBe(true);
+  // Every day is on: Saturday and Sunday are turned off, by the keyboard's Space as by a press.
+  fireEvent.click(screen.getByRole("button", { name: "Saturday" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sunday" }));
+  fireEvent.change(screen.getByLabelText("At"), { target: { value: "08:00" } });
+  expect(cron()).toBe("0 8 * * 1-5");
+  expect(screen.getByRole("button", { name: /^As cron 0 8 \* \* 1-5/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Monday" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: "Sunday" }).getAttribute("aria-pressed")).toBe("false");
+  // Weekly keeps one day; Hourly keeps the days and the minute.
+  fireEvent.click(screen.getByRole("radio", { name: "Weekly" }));
+  expect(cron()).toBe("0 8 * * 1");
+  fireEvent.click(screen.getByRole("radio", { name: "Hourly" }));
+  expect(cron()).toBe("0 * * * 1");
+  // Custom: the line is edited, and said in plain words when it is one of the choices.
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+  fireEvent.change(screen.getByLabelText("As cron"), { target: { value: "30 7 * * 1-5" } });
+  expect(cron()).toBe("30 7 * * 1-5");
+  expect(screen.getByText("Reads as every weekday at 07:30.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "Daily" }));
+  expect(cron()).toBe("30 7 * * 1-5");
+  expect((screen.getByLabelText("At") as HTMLInputElement).value).toBe("07:30");
+});
+
+test("an invalid cron line says why under Custom, and no next runs are made up", async () => {
+  vi.stubGlobal("fetch", async (address: string) => {
+    const path = address.replace("/api/v1", "").split("?")[0];
+    if (path === `${root}/schedule-preview`)
+      return new Response(
+        JSON.stringify({
+          code: "bad_request",
+          detail: "The schedule is not valid.",
+          errors: [{ path: "/cron", message: '"61 * * * *" is not a usable cron expression' }],
+        }),
+        { status: 400, headers: { "content-type": "application/problem+json" } },
+      );
+    return new Response(JSON.stringify({ timeZone: "UTC" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  show(
+    <WhenFields
+      root={root}
+      value={{ cron: "61 * * * *" }}
+      change={() => {}}
+      readOnly={false}
+      overlapDefault="allow"
+    />,
+  );
+  expect((screen.getByRole("radio", { name: "Custom" }) as HTMLInputElement).checked).toBe(true);
+  expect(await screen.findByText(/is not a usable cron expression/)).toBeTruthy();
+  expect(screen.getByText("Shown once the cron line is valid.")).toBeTruthy();
 });

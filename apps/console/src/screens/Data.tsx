@@ -17,6 +17,8 @@ import {
   Notice,
   Popover,
   parseValue,
+  type RowFieldProps,
+  SchemaRowField,
   SelectField,
   SideSheet,
   showValue,
@@ -28,7 +30,15 @@ import {
   ValueChip,
 } from "@volvel/ui";
 import { Download, Ellipsis, Keyboard } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ApiError, api, useLoad, withCode } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
@@ -1066,6 +1076,41 @@ function ReferenceField({
       onChange={(next) => onChange(next ?? "")}
       // Choosing a row puts its name in the box: that is not a search for it.
       {...(display ? { onSearch: (text: string) => setTyped(text === chosen ? "" : text) } : {})}
+    />
+  );
+}
+
+/**
+ * Every form drawn from a schema in a workspace (Start a flow, Test run, a schedule's input) asks
+ * for a field that is a row of a table (`x-row-of`) with the same picker a reference column has
+ * in Add row: the rows by what names them, searched as typed.
+ */
+export function WorkspaceRowPicker({ root, children }: { root: string; children: ReactNode }) {
+  return (
+    <RowsRoot.Provider value={root}>
+      <SchemaRowField.Provider value={RowOf}>{children}</SchemaRowField.Provider>
+    </RowsRoot.Provider>
+  );
+}
+
+/** The workspace whose rows a form's row picker offers. */
+const RowsRoot = createContext("");
+
+function RowOf(props: RowFieldProps) {
+  const root = useContext(RowsRoot);
+  return (
+    <ReferenceField
+      column={{
+        name: props.label,
+        type: "reference",
+        required: props.required,
+        writable: true,
+        references: props.table,
+      }}
+      rowsPath={`${root}/rows/${props.table}`}
+      value={props.value}
+      error={props.error}
+      onChange={(next) => props.onChange(next === "" ? undefined : next)}
     />
   );
 }

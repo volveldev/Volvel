@@ -129,6 +129,30 @@ export function inZone(value: When, timeZone: string): string {
   }).format(at(value));
 }
 
+/** One of the next times, as its row shows it: "Tue, Dec 1" and "08:00 MST", in the zone. */
+export function nextRunWords(instant: string, timeZone: string): { day: string; time: string } {
+  const at = new Date(instant);
+  try {
+    const day = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+    }).format(at);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZoneName: "short",
+    }).formatToParts(at);
+    const part = (type: string) => parts.find((one) => one.type === type)?.value ?? "";
+    return { day, time: `${part("hour")}:${part("minute")} ${part("timeZoneName")}`.trim() };
+  } catch {
+    return { day: at.toISOString().slice(0, 10), time: at.toISOString().slice(11, 16) };
+  }
+}
+
 /** A refusal's words ended with a full stop, for a sentence that goes on after them. */
 export function endSentence(text: string): string {
   const trimmed = text.trimEnd();

@@ -313,20 +313,23 @@ test("a form is designed question by question", () => {
     fields: [{ name: "message", label: "Message", type: "textarea" as const, required: true }],
   };
   render(<FormDesigner trigger={trigger} onChange={(next) => seen.push(next as never)} />);
-  fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
+  fireEvent.click(screen.getByRole("button", { name: "Field" }));
   expect(seen.at(-1)?.fields).toEqual([
     trigger.fields[0],
     { name: "question", label: "Question", type: "text" },
   ]);
+  // A form offers what its storage holds: no row of a table, no list.
+  fireEvent.click(screen.getByRole("button", { name: /^Message, required/ }));
+  expect(screen.queryByRole("radio", { name: "Row of" })).toBeNull();
+  expect(screen.queryByRole("radio", { name: "List" })).toBeNull();
   // A list is given something to choose from as soon as it is one.
-  fireEvent.change(screen.getByLabelText("Type of field 1"), { target: { value: "pick" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Pick one" }));
   expect(seen.at(-1)?.fields).toEqual([
     { name: "message", label: "Message", type: "select", required: true, options: ["One", "Two"] },
   ]);
-  fireEvent.click(screen.getByLabelText("Field 1 is required"));
+  fireEvent.click(screen.getByRole("switch", { name: "Required" }));
   expect(seen.at(-1)?.fields).toEqual([{ name: "message", label: "Message", type: "textarea" }]);
   // The last question cannot be taken away.
-  fireEvent.click(screen.getByRole("button", { name: /^Edit field 1/ }));
   expect(
     (screen.getByRole("button", { name: "Remove field 1" }) as HTMLButtonElement).disabled,
   ).toBe(true);

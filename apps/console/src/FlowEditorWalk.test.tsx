@@ -925,7 +925,8 @@ describe("the flow editor, as a person uses it", () => {
       "What it asks",
     );
     // A value is typed and entered: a value with spaces is one value, and it is kept.
-    const list = screen.getByLabelText("Values of field 1") as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: /^Rating/ }));
+    const list = (await screen.findByLabelText("Choices")) as HTMLInputElement;
     fireEvent.change(list, { target: { value: "Very good" } });
     fireEvent.keyDown(list, { key: "Enter" });
     expect(list.value).toBe("");
@@ -1006,49 +1007,63 @@ describe("the flow editor, as a person uses it", () => {
     expect(box().value).toBe('{ "type": "obj');
     await screen.findByText(/This is not JSON yet/);
   });
-  test("w-builder 7: a field just added is not told to be named until its name has been left", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /What it takes, as JSON Schema/);
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    const name = screen.getByLabelText("Name of field 1") as HTMLInputElement;
+  test("w-builder 7: a field just added is not told to be named until its editor is closed", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", "Start form");
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    await screen.findByLabelText("Name in the flow");
     expect(screen.queryByText("Give the field a name.")).toBeNull();
-    name.focus();
-    fireEvent.blur(name);
+    fireEvent.click(screen.getByRole("button", { name: "Close the field's editor" }));
     await screen.findByText("Give the field a name.");
-    fireEvent.change(name, { target: { value: "client" } });
-    expect(screen.queryByText("Give the field a name.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^New field/ }));
+    fireEvent.change(await screen.findByLabelText("Name in the flow"), {
+      target: { value: "client" },
+    });
+    await waitFor(() => expect(screen.queryByText("Give the field a name.")).toBeNull());
   });
-  test("Add a field moves the focus to the new field's name, and a second one to its own (r-build)", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /What it takes, as JSON Schema/);
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByLabelText("Name of field 1")),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByLabelText("Name of field 2")),
+  test("+ Field opens the new field's editor on its label, and the label names it (r-build)", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", "Start form");
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    const label = (await screen.findByLabelText("Label on the form")) as HTMLInputElement;
+    await waitFor(() => expect(document.activeElement).toBe(label));
+    fireEvent.change(label, { target: { value: "Stock line" } });
+    expect((screen.getByLabelText("Name in the flow") as HTMLInputElement).value).toBe(
+      "stock_line",
     );
   });
-  test("a manual start's input is a form of fields, kept in step with the JSON box", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /What it takes, as JSON Schema/);
+  test("a manual start's input is a list of fields, kept in step with the JSON box", async () => {
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", "Start form");
+    fireEvent.click(screen.getByRole("button", { name: "JSON Schema" }));
     const box = () => screen.getByLabelText(/What it takes, as JSON Schema/) as HTMLTextAreaElement;
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    fireEvent.change(screen.getByLabelText("Name of field 1"), { target: { value: "client" } });
-    fireEvent.click(screen.getByLabelText("Field 1 is required"));
-    fireEvent.change(screen.getByLabelText("Type of field 1"), { target: { value: "integer" } });
-    fireEvent.change(screen.getByLabelText("Smallest of field 1"), { target: { value: "1" } });
-    fireEvent.change(screen.getByLabelText("About field 1"), {
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.change(await screen.findByLabelText("Label on the form"), {
+      target: { value: "Client" },
+    });
+    // The switch's own box (happy-dom also passes the press on through its label).
+    const required = screen.getByRole("switch", { name: "Required" });
+    fireEvent.click(required.parentElement?.querySelector("input") as HTMLInputElement);
+    await waitFor(() => expect(required.getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(screen.getByRole("radio", { name: "Whole no." }));
+    fireEvent.change(screen.getByLabelText("Smallest"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Help text/ }));
+    fireEvent.change(screen.getByLabelText("Help text"), {
       target: { value: "The client's number" },
     });
     await waitFor(() =>
       expect(JSON.parse(box().value)).toEqual({
         type: "object",
         properties: {
-          client: { type: "integer", description: "The client's number", minimum: 1 },
+          client: {
+            type: "integer",
+            title: "Client",
+            description: "The client's number",
+            minimum: 1,
+          },
         },
         required: ["client"],
       }),
     );
-    // What is typed in the JSON box is what the form shows.
+    fireEvent.click(screen.getByRole("button", { name: "Close the field's editor" }));
+    // What is typed in the JSON box is what the list shows.
     fireEvent.change(box(), {
       target: {
         value: JSON.stringify({
@@ -1057,35 +1072,40 @@ describe("the flow editor, as a person uses it", () => {
         }),
       },
     });
-    await waitFor(() =>
-      expect((screen.getByLabelText("Name of field 1") as HTMLInputElement).value).toBe("note"),
-    );
-    expect((screen.getByLabelText("Longest of field 1") as HTMLInputElement).value).toBe("20");
+    fireEvent.click(await screen.findByRole("button", { name: /^note, text/ }));
+    expect(await screen.findByText("At most 20 characters")).toBeTruthy();
     const remove = screen.getByRole("button", { name: "Remove field 1" });
     remove.focus();
     fireEvent.click(remove);
     await waitFor(() => expect(box().value).toBe(""));
+    expect(screen.getByText(/No fields yet/)).toBeTruthy();
     // NARROW-3: the focus does not drop to the page when the field it was on is gone.
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a field" })),
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Field" })),
     );
   });
   test("two fields with one name say so, and say the JSON is not changed until they differ (FLW-dup)", async () => {
-    await openAt({ nodes: { start: manual }, edges: [] }, "start", /What it takes, as JSON Schema/);
+    await openAt({ nodes: { start: manual }, edges: [] }, "start", "Start form");
+    fireEvent.click(screen.getByRole("button", { name: "JSON Schema" }));
     const box = () => screen.getByLabelText(/What it takes, as JSON Schema/) as HTMLTextAreaElement;
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    fireEvent.change(screen.getByLabelText("Name of field 1"), { target: { value: "client" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add a field" }));
-    fireEvent.change(screen.getByLabelText("Name of field 2"), { target: { value: "client" } });
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    fireEvent.change(await screen.findByLabelText("Name in the flow"), {
+      target: { value: "client" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Field" }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Name in the flow") as HTMLInputElement).value).toBe(""),
+    );
+    fireEvent.change(screen.getByLabelText("Name in the flow"), { target: { value: "client" } });
     expect((await screen.findAllByText("Another field has this name.")).length).toBeGreaterThan(0);
     expect(screen.getByText(/The JSON below keeps the last schema/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Name of field 2"), { target: { value: "note" } });
+    fireEvent.change(screen.getByLabelText("Name in the flow"), { target: { value: "note" } });
     await waitFor(() =>
       expect(Object.keys(JSON.parse(box().value).properties)).toEqual(["client", "note"]),
     );
     expect(screen.queryByText(/The JSON below keeps the last schema/)).toBeNull();
   });
-  test("a schema with a title, and fields with titles, is shown by the form and written back with them (FLW-title)", async () => {
+  test("a schema with a title, and fields with titles, is shown by the list and written back with them (FLW-title)", async () => {
     await openAt(
       {
         nodes: {
@@ -1100,25 +1120,30 @@ describe("the flow editor, as a person uses it", () => {
               },
             },
           },
+          pay: { type: "script", script: "orders/pay", inputs: { total: "trigger.amount" } },
         },
-        edges: [],
+        edges: [{ from: "start", to: "pay" }],
       },
       "start",
-      /What it takes, as JSON Schema/,
+      "Start form",
     );
     expect(screen.queryByText(/The form cannot show this schema/)).toBeNull();
-    expect((screen.getByLabelText("Label of field 1") as HTMLInputElement).value).toBe(
+    fireEvent.click(screen.getByRole("button", { name: /^Amount in euros, number/ }));
+    expect(((await screen.findByLabelText("Label on the form")) as HTMLInputElement).value).toBe(
       "Amount in euros",
     );
-    fireEvent.change(screen.getByLabelText("Name of field 1"), { target: { value: "total" } });
-    const box = screen.getByLabelText(/What it takes, as JSON Schema/) as HTMLTextAreaElement;
-    await waitFor(() =>
-      expect(JSON.parse(box.value)).toEqual({
-        type: "object",
-        title: "Refund",
-        properties: { total: { type: "number", title: "Amount in euros" } },
-      }),
-    );
+    // Renamed like a step: on Enter, and every step that reads it follows.
+    const name = screen.getByLabelText("Name in the flow");
+    expect(screen.getByText(/Renaming updates every step that reads it/)).toBeTruthy();
+    fireEvent.change(name, { target: { value: "total" } });
+    fireEvent.keyDown(name, { key: "Enter" });
+    const saved = await lastSaved();
+    expect((saved.nodes.start as { trigger: { input: unknown } }).trigger.input).toEqual({
+      type: "object",
+      title: "Refund",
+      properties: { total: { type: "number", title: "Amount in euros" } },
+    });
+    expect((saved.nodes.pay as { inputs: unknown }).inputs).toEqual({ total: "trigger.total" });
   });
   test("a schema the form cannot show keeps the JSON box and says why", async () => {
     await openAt(
@@ -1140,7 +1165,7 @@ describe("the flow editor, as a person uses it", () => {
       "start",
       /What it takes, as JSON Schema/,
     );
-    expect(screen.queryByRole("button", { name: "Add a field" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Field" })).toBeNull();
     expect(screen.getByText(/The form cannot show this schema/)).toBeTruthy();
     expect(screen.getByText(/"a" uses oneOf/)).toBeTruthy();
   });

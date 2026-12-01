@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { defineFlow, step, trigger, z } from "./index.js";
+import { defineFlow, rowOf, step, trigger, z } from "./index.js";
 
 describe("a flow's options", () => {
   const flow = defineFlow({
@@ -36,6 +36,25 @@ describe("a flow's options", () => {
       },
     });
     expect(nodes.plain).toEqual({ type: "trigger", trigger: { type: "manual" } });
+  });
+
+  test("a field that is a row of a table is written as x-row-of, alone or in a list", () => {
+    const rows = defineFlow({
+      path: "orders/rows",
+      nodes: {
+        start: trigger.manual({
+          input: z.object({ line: rowOf("inventory"), lines: z.array(rowOf("inventory")) }),
+        }),
+      },
+      edges: [],
+    });
+    const body = rows.toManifest("flow").body as {
+      nodes: { start: { trigger: { input: { properties: Record<string, unknown> } } } };
+    };
+    expect(body.nodes.start.trigger.input.properties).toMatchObject({
+      line: { type: "string", "x-row-of": "inventory" },
+      lines: { type: "array", items: { type: "string", "x-row-of": "inventory" } },
+    });
   });
 
   test("a script step and a For each carry their own retries and time limit", () => {

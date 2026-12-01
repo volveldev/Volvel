@@ -5,7 +5,13 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { httpConnector } from "../../sdk/src/http.ts";
 import { oauth2Connector } from "../../sdk/src/oauth2.ts";
 import { smtpConfigSchema } from "../../sdk/src/smtp.ts";
-import { checkValue, type JsonSchema, SchemaForm } from "./index.ts";
+import {
+  checkValue,
+  type JsonSchema,
+  type RowFieldProps,
+  SchemaForm,
+  SchemaRowField,
+} from "./index.ts";
 
 afterEach(cleanup);
 
@@ -416,5 +422,37 @@ describe("every connector's configuration form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Remove X-Trace" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(sent).toHaveBeenCalledWith({ headers: { Authorization: "Bearer abc" } });
+  });
+});
+
+describe("a text that is a row of a table", () => {
+  const schema: JsonSchema = {
+    type: "object",
+    properties: { line: { type: "string", title: "Stock line", "x-row-of": "inventory" } },
+    required: ["line"],
+  };
+  function Picker(props: RowFieldProps) {
+    return (
+      <button type="button" onClick={() => props.onChange("row-1")}>
+        Pick a row of {props.table} for {props.label}
+      </button>
+    );
+  }
+
+  test("is drawn by the picker the app gives, and the row's id is what is sent", async () => {
+    const sent = vi.fn();
+    render(
+      <SchemaRowField.Provider value={Picker}>
+        <SchemaForm schema={schema} json={false} onSubmit={sent} submitLabel="Start" />
+      </SchemaRowField.Provider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Pick a row of inventory for Stock line" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(sent).toHaveBeenCalledWith({ line: "row-1" }));
+  });
+
+  test("without a picker, the id is typed", () => {
+    render(<SchemaForm schema={schema} json={false} onSubmit={() => {}} submitLabel="Start" />);
+    expect(screen.getByLabelText(/Stock line/)).toBeTruthy();
   });
 });

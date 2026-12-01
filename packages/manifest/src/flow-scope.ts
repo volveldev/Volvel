@@ -19,10 +19,10 @@ import {
   stepOutputSchema,
   stepTable,
 } from "./flow-schemas.js";
-import { RESERVED_STEP_NAMES } from "./flow-words.js";
+import { RESERVED_STEP_NAMES, ROW_OF, rowTableOf } from "./flow-words.js";
 import type { TableColumn } from "./table.js";
 
-export { RESERVED_STEP_NAMES };
+export { RESERVED_STEP_NAMES, ROW_OF, rowTableOf };
 
 /** Whether each certain or maybe step is also a root named after itself (`quote.amount`). Decision 0009, 3. */
 export const SHORT_PATHS = true;
@@ -33,6 +33,8 @@ export type ScopeType =
   | {
       kind: "string" /** The values the schema allows, when it lists them (a select, not free text). */;
       enum?: string[];
+      /** The table whose row id it is, when the schema says so with `x-row-of`. */
+      rowOf?: string;
     }
   | { kind: "double" }
   | { kind: "bool" }
@@ -88,12 +90,13 @@ function deref(schema: JsonSchema, root: JsonSchema): JsonSchema | undefined {
   return undefined;
 }
 
-/** Text, with the values a schema lists for it. */
+/** Text, with the values a schema lists for it, or the table it is a row id of. */
 function stringOf(schema: JsonSchema): ScopeType {
   const listed = schema.enum;
-  return Array.isArray(listed) && listed.length > 0 && listed.every((v) => typeof v === "string")
-    ? { kind: "string", enum: listed as string[] }
-    : STRING;
+  if (Array.isArray(listed) && listed.length > 0 && listed.every((v) => typeof v === "string"))
+    return { kind: "string", enum: listed as string[] };
+  const table = rowTableOf(schema);
+  return table ? { kind: "string", rowOf: table } : STRING;
 }
 
 function convert(schema: unknown, root: JsonSchema, depth: number): ScopeType {
@@ -204,10 +207,11 @@ export function schemaToScopeType(schema: JsonSchema | undefined): ScopeType {
   }
 }
 
-// The values a text may take are for the picker; two starts that send the same kind send the same type.
+// The values a text may take, and the table it is a row of, are for the picker; two starts that
+// send the same kind send the same type.
 const kinds = (_: string, value: unknown) =>
-  typeof value === "object" && value !== null && "enum" in value
-    ? { ...value, enum: undefined }
+  typeof value === "object" && value !== null && ("enum" in value || "rowOf" in value)
+    ? { ...value, enum: undefined, rowOf: undefined }
     : value;
 const typesEqual = (a: ScopeType, b: ScopeType): boolean =>
   JSON.stringify(a, kinds) === JSON.stringify(b, kinds);
@@ -220,7 +224,12 @@ function valuesOfAll(types: ScopeType[]): ScopeType {
   const first = types[0] as ScopeType;
   if (first.kind !== "string") return first;
   const lists = types.map((one) => (one.kind === "string" ? one.enum : undefined));
-  if (lists.some((one) => !one)) return STRING;
+  if (lists.some((one) => !one)) {
+    // A row id of the same table from every start is still that table's.
+    const tables = new Set(types.map((one) => (one.kind === "string" ? one.rowOf : undefined)));
+    const [table] = tables;
+    return tables.size === 1 && table ? { kind: "string", rowOf: table } : STRING;
+  }
   return { kind: "string", enum: [...new Set(lists.flatMap((one) => one ?? []))] };
 }
 

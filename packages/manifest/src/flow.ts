@@ -1,4 +1,4 @@
-import { EXPRESSION_NAMES, reservedStepNameReason } from "./flow-words.js";
+import { EXPRESSION_NAMES, ROW_OF, reservedStepNameReason, rowTableOf } from "./flow-words.js";
 import { checkForm, type FormTrigger } from "./form.js";
 import { jsonSchemaProblem, type ManifestIssue } from "./registry.js";
 import { type StepRetries, stepOptionsIssues } from "./step-options.js";
@@ -347,10 +347,14 @@ export function flowExpressions(body: FlowBody): { path: string; expression: str
 /** The scripts, flows and events a flow refers to, with the place each is named. */
 export function flowReferences(
   body: FlowBody,
-): { path: string; kind: "script" | "flow" | "event"; target: string }[] {
-  const found: { path: string; kind: "script" | "flow" | "event"; target: string }[] = [];
+): { path: string; kind: "script" | "flow" | "event" | "table"; target: string }[] {
+  const found: { path: string; kind: "script" | "flow" | "event" | "table"; target: string }[] = [];
   for (const [id, node] of Object.entries(body.nodes)) {
-    const at = (field: string, kind: "script" | "flow" | "event", target: string | undefined) => {
+    const at = (
+      field: string,
+      kind: "script" | "flow" | "event" | "table",
+      target: string | undefined,
+    ) => {
       if (target !== undefined) found.push({ path: `/body/nodes/${id}/${field}`, kind, target });
     };
     if (node.type === "script") at("script", "script", node.script);
@@ -367,6 +371,18 @@ export function flowReferences(
     }
     if (node.type === "trigger" && node.trigger.type === "event")
       at("trigger/event", "event", node.trigger.event);
+    // A field of a by-hand start that is a row of a table (`x-row-of`), alone or in a list.
+    if (node.type === "trigger" && node.trigger.type === "manual") {
+      const properties = node.trigger.input?.properties;
+      if (typeof properties === "object" && properties !== null) {
+        for (const [name, property] of Object.entries(properties as Record<string, unknown>)) {
+          const field = `trigger/input/properties/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+          at(`${field}/${ROW_OF}`, "table", rowTableOf(property));
+          const items = (property as { items?: unknown } | null)?.items;
+          at(`${field}/items/${ROW_OF}`, "table", rowTableOf(items));
+        }
+      }
+    }
   }
   return found;
 }

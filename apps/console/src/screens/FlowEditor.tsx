@@ -57,7 +57,7 @@ import {
   pasteSteps,
   readClipReport,
 } from "../flowClipboard.ts";
-import { freeStepName, renameInNode, stepNameProblem } from "../flowRename.ts";
+import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
@@ -171,6 +171,7 @@ import { FLOW_STARTERS } from "./starters.ts";
  */
 /** Headings in the kind's words, where the design gives them: a branch's cases, what a join waits for. */
 const DRAWER_TITLES_OF: Record<string, { runs: string }> = {
+  trigger: { runs: "Starts" },
   branch: { runs: "Cases, tried in order" },
   join: { runs: "Waits for" },
 };
@@ -1488,6 +1489,30 @@ export function FlowEditor({
           : node,
       ),
     );
+    touch();
+  };
+  /**
+   * Renames a field of a start: the start takes its new settings, and every expression that reads
+   * `trigger.<from>` reads `trigger.<to>`, as one change to undo.
+   */
+  const renameField = (start: string, trigger: FlowNode["trigger"], from: string, to: string) => {
+    history.record(`Rename ${from}`);
+    let updated = 0;
+    const renamed = nodes.map((node) => {
+      const own = node.id === start ? { ...node.data.node, trigger } : node.data.node;
+      const { node: changed, count } = renameFieldInNode(
+        own as unknown as Record<string, unknown>,
+        from,
+        to,
+      );
+      updated += count;
+      return { ...node, data: { id: node.id, node: changed as unknown as FlowNode } };
+    });
+    setNodes(renamed);
+    if (updated > 0)
+      notify.success(
+        `Renamed ${from} to ${to}, and updated ${updated} step reference${updated === 1 ? "" : "s"} to it.`,
+      );
     touch();
   };
   /** Renames a step, or says why it cannot: the reason is for the field, not a silent refusal. */
@@ -2849,6 +2874,11 @@ export function FlowEditor({
                       unsaved={unsavedSchemas.current}
                       isNew={addedIds.current.has(chosen.id)}
                       onStep={choose}
+                      tables={pickChoices.table}
+                      tablesLoading={!events.data && !events.error}
+                      onRenameField={(trigger, from, to) =>
+                        renameField(chosen.id, trigger as FlowNode["trigger"], from, to)
+                      }
                     />
                   ) : node.type === "script" ? (
                     <ScriptChoice

@@ -780,17 +780,24 @@ export const newForm = (): FormTrigger => ({
 export function FormDesigner({
   trigger,
   onChange,
+  onRenamed,
+  fields = (list) => list,
 }: {
   trigger: FormTrigger;
   onChange: (trigger: FormTrigger) => void;
+  /** A field renamed: the host may rewrite the steps that read it, as one change with `trigger`. */
+  onRenamed?: (trigger: FormTrigger, from: string, to: string) => void;
+  /** What the list of fields is drawn in: a flow's start puts it under its Start form heading. */
+  fields?: (list: ReactNode) => ReactNode;
 }) {
-  const put = (change: Loose<FormTrigger>) => {
+  const made = (change: Loose<FormTrigger>) => {
     const next = { ...trigger, ...change } as Record<string, unknown>;
     for (const key of Object.keys(next)) {
       if (next[key] === undefined || next[key] === "") delete next[key];
     }
-    onChange({ title: "", ...next } as unknown as FormTrigger);
+    return { title: "", ...next } as unknown as FormTrigger;
   };
+  const put = (change: Loose<FormTrigger>) => onChange(made(change));
   return (
     <>
       <TextField
@@ -807,36 +814,47 @@ export function FormDesigner({
         required={false}
         onChange={(description) => put({ description })}
       />
-      <FieldBuilder
-        rows={trigger.fields.map(rowOfForm)}
-        kinds={FORM_KINDS}
-        limits={false}
-        max={30}
-        minRows={1}
-        heading="What it asks"
-        problems={
-          new Map(
-            trigger.fields.flatMap((one, at): [number, string][] => {
-              const taken = trigger.fields.some((other, i) => i !== at && other.name === one.name);
-              return FORM_RESERVED_NAMES.includes(one.name)
-                ? [[at, `"${one.name}" is kept for the form itself. Choose another name.`]]
-                : taken
-                  ? [[at, "Another field has this name."]]
-                  : [];
-            }),
-          )
-        }
-        cleanName={(name) => name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}
-        fresh={(rows) => ({
-          ...NEW_BUILDER_ROW,
-          name: fieldName(
-            "question",
-            rows.map((one) => one.name),
-          ),
-          label: "Question",
-        })}
-        onChange={(rows) => put({ fields: rows.map(formFieldOf) })}
-      />
+      {fields(
+        <FieldBuilder
+          rows={trigger.fields.map(rowOfForm)}
+          kinds={FORM_KINDS}
+          limits={false}
+          max={30}
+          minRows={1}
+          heading="What it asks"
+          renames={onRenamed !== undefined}
+          note="Dot = required. Later steps read each field as trigger · name."
+          problems={
+            new Map(
+              trigger.fields.flatMap((one, at): [number, string][] => {
+                const taken = trigger.fields.some(
+                  (other, i) => i !== at && other.name === one.name,
+                );
+                return FORM_RESERVED_NAMES.includes(one.name)
+                  ? [[at, `"${one.name}" is kept for the form itself. Choose another name.`]]
+                  : taken
+                    ? [[at, "Another field has this name."]]
+                    : [];
+              }),
+            )
+          }
+          cleanName={(name) => name.toLowerCase().replace(/[^a-z0-9_]/g, "_")}
+          fresh={(rows) => ({
+            ...NEW_BUILDER_ROW,
+            name: fieldName(
+              "question",
+              rows.map((one) => one.name),
+            ),
+            label: "Question",
+          })}
+          onChange={(rows, change) => {
+            const next = made({ fields: rows.map(formFieldOf) });
+            if (change?.renamed && onRenamed)
+              onRenamed(next, change.renamed.from, change.renamed.to);
+            else onChange(next);
+          }}
+        />,
+      )}
       <TextField
         name="form-submit"
         label="What the button says (optional)"

@@ -5,8 +5,15 @@ import {
   type SchemaContext,
   schemaToScopeType,
 } from "@volvel/manifest";
-import { CheckboxField, ComboboxField, type JsonSchema, type Option, SchemaForm } from "@volvel/ui";
-import { Check, Clock, Globe, Hand, ListChecks, Minus, Zap } from "lucide-react";
+import {
+  CheckboxField,
+  ComboboxField,
+  Dialog,
+  type JsonSchema,
+  type Option,
+  SchemaForm,
+} from "@volvel/ui";
+import { Check, Clock, ExternalLink, Globe, Hand, ListChecks, Minus, Zap } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import type { FlowContracts } from "../kit/flowContracts.ts";
 import { listenChoices } from "../kit/platformEvents.ts";
@@ -18,14 +25,16 @@ import {
   TagsField,
 } from "./FlowStepFields.tsx";
 import { FormDesigner, newForm, WebhookSettings } from "./FlowSteps.tsx";
+import { DrawerRow, DrawerRows, HEADING } from "./flow/StepDrawer.tsx";
 import { WhenFields } from "./ScheduleForm.tsx";
 import { type Sends, startsTable, typeWord } from "./startSends.ts";
 
 /**
- * A start step's panel (board 5): how it starts, what it takes (a builder of fields with the form
- * people will get beside it), the event it listens for and the filter, a webhook's body, a schedule,
- * and a table of what each start of the flow sends. One place for the five kinds, so the flow
- * editor draws a start the one way.
+ * A start step's panel (boards 5 and 9): how it starts, as a row that opens the five kinds; what it
+ * takes, as a list of fields, one row each, with the form people get behind Preview; the event it
+ * listens for and the filter; a webhook's body; a schedule in plain terms with its next runs; and a
+ * table of what each start of the flow sends. One place for the five kinds, so the flow editor
+ * draws a start the one way.
  */
 
 type StartKind = "manual" | "event" | "schedule" | "webhook" | "form";
@@ -99,6 +108,18 @@ export function StartKinds({
   );
 }
 
+/** The How row's words for each kind: what starts the flow. */
+const HOW_WORDS: Record<StartKind, string> = {
+  manual: "By hand, or from another flow",
+  event: "On an event",
+  schedule: "On a schedule",
+  webhook: "On a webhook",
+  form: "On a form",
+};
+
+/** The one quiet line under the start form. */
+const FIELDS_NOTE = "Dot = required. Later steps read each field as trigger · name.";
+
 /** What a start gives its steps, said once under the cards. */
 const givesOf = (type: string) =>
   type === "schedule"
@@ -109,14 +130,23 @@ const givesOf = (type: string) =>
  * The form people will get, drawn by the same `SchemaForm` that Start and Test run draw, over the
  * schema the builder writes. It is a picture of that form: nothing can be sent from here.
  */
-export function StartPreview({ flow, schema }: { flow: string; schema: JsonSchema | undefined }) {
+export function StartPreview({
+  flow,
+  schema,
+  heading = true,
+}: {
+  flow: string;
+  schema: JsonSchema | undefined;
+  /** Off where a dialog's title already says what it is. */
+  heading?: boolean;
+}) {
   const empty = schema === undefined || Object.keys(schema.properties ?? {}).length === 0;
   return (
     <section
       aria-label={`Preview of the form of ${flow || "this flow"}`}
       className="flex min-w-0 flex-col gap-2 rounded-control border border-line bg-canvas p-3"
     >
-      <Heading>{`Preview · start ${flow}`.trim()}</Heading>
+      {heading ? <Heading>{`Preview · start ${flow}`.trim()}</Heading> : null}
       {empty ? (
         <p className="m-0 text-body-sm text-ink-muted">
           Nothing is asked yet: it takes any object. Add a field to see the form.
@@ -318,6 +348,51 @@ export interface StartPanelProps {
   /** The start was added from the palette: a schedule gets the local time zone. */
   isNew: boolean;
   onStep?: (step: string) => void;
+  /** The workspace's tables, for a field that is a row of one. */
+  tables?: Option[] | undefined;
+  tablesLoading?: boolean;
+  /**
+   * A field of the start renamed: the start takes `trigger`, and every step that reads the field
+   * reads it by its new name, as one change. Without it the field is renamed alone.
+   */
+  onRenameField?: (trigger: StartSettings, from: string, to: string) => void;
+}
+
+/** The section of a start's form: its heading, Preview, and the list of fields. */
+function StartForm({
+  flow,
+  schema,
+  children,
+}: {
+  flow: string;
+  schema: JsonSchema | undefined;
+  children: ReactNode;
+}) {
+  const [preview, setPreview] = useState(false);
+  return (
+    <section aria-label="Start form" className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
+        <h3 className={HEADING}>Start form</h3>
+        <button
+          type="button"
+          onClick={() => setPreview(true)}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-inner bg-transparent px-1 text-body-sm text-action hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          Preview
+          <ExternalLink size={14} aria-hidden />
+        </button>
+      </div>
+      {children}
+      <Dialog
+        open={preview}
+        onClose={() => setPreview(false)}
+        title={`Preview · start ${flow}`.trim()}
+        size="sheet"
+      >
+        <StartPreview flow={flow} schema={schema} heading={false} />
+      </Dialog>
+    </section>
+  );
 }
 
 /** The part of a start's panel that every start has, wherever the flow editor draws it. */
@@ -335,6 +410,10 @@ export function StartPanel(props: StartPanelProps) {
       text === undefined ? unsaved.delete(`${id}:${which}`) : unsaved.set(`${id}:${which}`, text),
   });
   const [noShape, setNoShape] = useState(() => (trigger as { body?: unknown }).body === undefined);
+  // How it starts is a row; a start just added opens it, to choose.
+  const [how, setHow] = useState(props.isNew);
+  const HowIcon = KINDS.find((one) => one.type === type)?.icon ?? Hand;
+  const tables = props.tablesLoading ? undefined : (props.tables ?? []);
   const manualInput = (trigger as { input?: Record<string, unknown> }).input;
   const previewSchema =
     type === "manual"
@@ -349,42 +428,65 @@ export function StartPanel(props: StartPanelProps) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-2">
-        <Heading>How it starts</Heading>
-        <StartKinds
-          value={type}
-          onChange={(next) =>
-            onChange(switchStart(shelf, trigger, next, () => freshFlowStart(next)))
-          }
-        />
-        <p className="m-0 text-meta text-ink-muted">{givesOf(type)}</p>
-        {type === "manual" ? (
-          <p className="m-0 text-meta text-ink-muted">
-            Also used when an agent, the API or another flow starts it.
-          </p>
-        ) : null}
+        <DrawerRow
+          label="How"
+          icon={<HowIcon size={14} aria-hidden />}
+          value={HOW_WORDS[type as StartKind] ?? type}
+          onOpen={() => setHow((was) => !was)}
+          expanded={how}
+        >
+          {how ? (
+            <>
+              <StartKinds
+                value={type}
+                onChange={(next) =>
+                  onChange(switchStart(shelf, trigger, next, () => freshFlowStart(next)))
+                }
+              />
+              <p className="m-0 text-meta text-ink-muted">{givesOf(type)}</p>
+            </>
+          ) : null}
+        </DrawerRow>
       </div>
 
       {type === "manual" ? (
-        <div className="flex min-w-0 flex-col gap-3">
-          <Heading aside="Builds the schema for you">Start form</Heading>
+        <StartForm flow={props.flow} schema={previewSchema as JsonSchema | undefined}>
           <InputSchemaField
             value={manualInput}
             kept={kept("input")}
-            heading="What it takes, field by field"
-            onChange={(input) => put({ input })}
+            heading="The fields of the start form"
+            tables={tables}
+            renames={props.onRenameField !== undefined}
+            note={FIELDS_NOTE}
+            onChange={(input, change) => {
+              const renamed = change?.renamed;
+              if (renamed && props.onRenameField) {
+                const next: Record<string, unknown> = { ...trigger, input };
+                if (input === undefined) delete next.input;
+                props.onRenameField(next as StartSettings, renamed.from, renamed.to);
+              } else put({ input });
+            }}
           />
-          <StartPreview flow={props.flow} schema={previewSchema as JsonSchema | undefined} />
-        </div>
+        </StartForm>
       ) : null}
 
       {type === "form" ? (
         <div className="flex min-w-0 flex-col gap-3">
-          <Heading>Start form</Heading>
           <FormDesigner
             trigger={trigger as unknown as Parameters<typeof FormDesigner>[0]["trigger"]}
             onChange={(next) => onChange(next as unknown as StartSettings)}
+            {...(props.onRenameField
+              ? {
+                  onRenamed: (next: unknown, from: string, to: string) =>
+                    props.onRenameField?.(next as StartSettings, from, to),
+                }
+              : {})}
+            fields={(children) => (
+              <StartForm flow={props.flow} schema={previewSchema as JsonSchema | undefined}>
+                {children}
+              </StartForm>
+            )}
           />
-          <StartPreview flow={props.flow} schema={previewSchema as JsonSchema | undefined} />
         </div>
       ) : null}
 
@@ -424,7 +526,7 @@ export function StartPanel(props: StartPanelProps) {
       ) : null}
 
       {type === "schedule" ? (
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-4">
           <WhenFields
             root={props.root}
             value={trigger as { cron?: string; timezone?: string; overlap?: "allow" | "skip" }}
@@ -443,6 +545,14 @@ export function StartPanel(props: StartPanelProps) {
               onChange={(source) => put({ source: source || undefined })}
             />
           ) : null}
+          <section aria-label="What the schedule gives" className="flex min-w-0 flex-col gap-2">
+            <h3 className={HEADING}>Gives</h3>
+            <DrawerRows>
+              <p className="m-0 px-3 py-2 text-body-sm text-ink-muted">
+                Nothing: the run keeps the time it was due.
+              </p>
+            </DrawerRows>
+          </section>
         </div>
       ) : null}
 

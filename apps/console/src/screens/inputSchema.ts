@@ -11,7 +11,14 @@
 
 import { FIELD_ORDER, orderedNames } from "@volvel/widgets/schema-order";
 
-export type FieldType = "string" | "number" | "integer" | "boolean";
+/** The table a text is a row of. The manifest's word for it (`ROW_OF`), kept here so this stays light. */
+const ROW_OF = "x-row-of";
+const ITEM_TYPES: readonly string[] = ["string", "number", "integer"];
+
+export type FieldType = "string" | "number" | "integer" | "boolean" | "array";
+
+/** What a list holds: text, or numbers. */
+export type ItemType = "string" | "number" | "integer";
 
 export interface SchemaRow {
   name: string;
@@ -28,11 +35,15 @@ export interface SchemaRow {
   format: string | undefined;
   /** The values a text may take (`enum`), when it is a pick from a list. */
   options: string[] | undefined;
+  /** The table a text is a row of (`x-row-of`). */
+  rowOf?: string | undefined;
+  /** What a list holds (`items.type`): only on a list. */
+  item?: ItemType | undefined;
   /** What the form does not edit and keeps as it was: a pattern, a default, `exclusiveMinimum`. */
   extras: Record<string, unknown>;
 }
 
-export const FIELD_TYPES: { value: FieldType; label: string }[] = [
+export const FIELD_TYPES: { value: Exclude<FieldType, "array">; label: string }[] = [
   { value: "string", label: "Text" },
   { value: "number", label: "Number" },
   { value: "integer", label: "Whole number" },
@@ -50,6 +61,7 @@ const KEYS = [
   "maximum",
   "format",
   "enum",
+  ROW_OF,
 ];
 /** What the form cannot show: a choice of shapes, a nested value, a reference. The JSON box's alone. */
 const UNDRAWN = [
@@ -95,10 +107,29 @@ export function fieldsOf(
   for (const name of orderedNames(schema)) {
     const property = properties[name];
     if (!isObject(property)) return { why: `"${name}" is not an object.` };
-    const key = Object.keys(property).find((one) => UNDRAWN.includes(one));
-    if (key) return { why: `"${name}" uses ${key}.` };
     const type = property.type;
-    if (type !== "string" && type !== "number" && type !== "integer" && type !== "boolean") {
+    // A list of text or of numbers is a row; anything else in a list is the JSON box's.
+    const items = property.items;
+    let item: ItemType | undefined;
+    if (type === "array") {
+      const plain =
+        isObject(items) &&
+        ITEM_TYPES.includes(items.type as string) &&
+        Object.keys(items).every((one) => one === "type" || one === ROW_OF);
+      if (!plain) return { why: `"${name}" is a list the form does not offer.` };
+      item = items.type as ItemType;
+    }
+    const key = Object.keys(property).find(
+      (one) => UNDRAWN.includes(one) && !(type === "array" && one === "items"),
+    );
+    if (key) return { why: `"${name}" uses ${key}.` };
+    if (
+      type !== "string" &&
+      type !== "number" &&
+      type !== "integer" &&
+      type !== "boolean" &&
+      type !== "array"
+    ) {
       return { why: `"${name}" has a type the form does not offer.` };
     }
     const text = type === "string";
@@ -106,7 +137,7 @@ export function fieldsOf(
     const stray = (text ? ["minimum", "maximum"] : ["minLength", "maxLength"]).find(
       (one) => one in property,
     );
-    if (stray || (type === "boolean" && (low as string) in property)) {
+    if (stray || ((type === "boolean" || type === "array") && (low as string) in property)) {
       return { why: `"${name}" uses ${stray ?? low}, which does not fit its type.` };
     }
     const bound = (key: string | undefined) => {
@@ -126,8 +157,12 @@ export function fieldsOf(
     }
     const extras: Record<string, unknown> = {};
     for (const [one, value] of Object.entries(property)) {
-      if (!KEYS.includes(one)) extras[one] = value;
+      if (!KEYS.includes(one) && !(type === "array" && one === "items")) extras[one] = value;
     }
+    // The table a text, or the text of a list, is a row of.
+    const table = (type === "array" && isObject(items) ? items : property)[ROW_OF];
+    const rowOf = typeof table === "string" && table !== "" ? table : undefined;
+    if (rowOf === undefined && ROW_OF in property) extras[ROW_OF] = property[ROW_OF];
     // A format is text's. On another type it is kept as it was.
     let format: string | undefined;
     if (property.format !== undefined) {
@@ -151,10 +186,12 @@ export function fieldsOf(
       required: required.includes(name),
       description: (property.description as string | undefined) ?? "",
       title: (property.title as string | undefined) ?? "",
-      min: type === "boolean" ? undefined : bound(low),
-      max: type === "boolean" ? undefined : bound(high),
+      min: type === "boolean" || type === "array" ? undefined : bound(low),
+      max: type === "boolean" || type === "array" ? undefined : bound(high),
       format,
       options,
+      ...(rowOf ? { rowOf } : {}),
+      ...(item ? { item } : {}),
       extras,
     });
   }
@@ -197,16 +234,26 @@ export function schemaOf(
   const properties: Record<string, unknown> = {};
   for (const row of rows) {
     const text = row.type === "string";
+    const list = row.type === "array";
     properties[row.name.trim()] = {
       type: row.type,
+      ...(list
+        ? {
+            items: {
+              type: row.item ?? "string",
+              ...(row.rowOf && (row.item ?? "string") === "string" ? { [ROW_OF]: row.rowOf } : {}),
+            },
+          }
+        : {}),
+      ...(text && row.rowOf ? { [ROW_OF]: row.rowOf } : {}),
       ...(text && row.format ? { format: row.format } : {}),
       ...(text && row.options && row.options.length > 0 ? { enum: row.options } : {}),
       ...(row.title.trim() ? { title: row.title.trim() } : {}),
       ...(row.description.trim() ? { description: row.description.trim() } : {}),
-      ...(row.type !== "boolean" && row.min !== undefined
+      ...(row.type !== "boolean" && !list && row.min !== undefined
         ? { [text ? "minLength" : "minimum"]: row.min }
         : {}),
-      ...(row.type !== "boolean" && row.max !== undefined
+      ...(row.type !== "boolean" && !list && row.max !== undefined
         ? { [text ? "maxLength" : "maximum"]: row.max }
         : {}),
       ...row.extras,
