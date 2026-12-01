@@ -1,5 +1,5 @@
 import { Autocomplete as Base } from "@base-ui/react/autocomplete";
-import { useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { localeOf } from "./dates.ts";
 
 /** A value the list offers: what is written (`value`), in its own words (`label`), with how many rows hold it. */
@@ -24,21 +24,32 @@ export const SUGGEST_LIMIT = 50;
 
 const box =
   "h-9 w-full min-w-0 rounded-control border border-line-control bg-surface px-2 text-body-sm text-ink focus-visible:outline-2 focus-visible:outline-focus";
+/** The box of a filter row's cell: as small as the grid's other filter boxes. */
+const compactBox =
+  "w-full min-w-20 rounded-inner border border-line-control bg-surface px-1.5 text-ink placeholder:text-ink-muted/60 aria-[invalid=true]:border-danger";
 const row =
   "flex min-h-8 cursor-default items-center gap-3 rounded-inner px-2 py-1 text-body-sm data-[highlighted]:bg-action-soft";
+/** Room for about eight values before the list scrolls. */
+const listRoom = "max-h-[17rem] overflow-y-auto p-1 empty:hidden";
+const popupBox =
+  "flex max-h-[min(22rem,var(--available-height))] w-[max(var(--anchor-width),20rem)] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-control border border-line bg-surface shadow-overlay transition-[opacity,translate] motion-base data-[ending-style]:opacity-0 data-[starting-style]:-translate-y-1 data-[starting-style]:opacity-0";
 
 const wordsOf = (one: Suggestion) => one.label ?? one.value;
 const matches = (one: Suggestion, typed: string) =>
   `${wordsOf(one)} ${one.value}`.toLowerCase().includes(typed.toLowerCase());
 
+/** Where the value being typed starts: what comes before it is kept when a value is taken. */
+export type SuggestSplit = (text: string) => { head: string; term: string };
+
 /** In a list ("a, b, c"), what is typed after the last comma, and what comes before it. */
-function split(text: string, list: boolean): { head: string; term: string } {
-  if (!list) return { head: "", term: text.trim() };
+export const commaList: SuggestSplit = (text) => {
   const at = text.lastIndexOf(",");
   return at < 0
     ? { head: "", term: text.trim() }
     : { head: `${text.slice(0, at + 1)} `, term: text.slice(at + 1).trim() };
-}
+};
+
+const whole: SuggestSplit = (text) => ({ head: "", term: text.trim() });
 
 /**
  * Text that may be typed freely, with the values it can take listed under it as soon as it is
@@ -49,7 +60,12 @@ function split(text: string, list: boolean): { head: string; term: string } {
  * Up and Down move through the list, Enter takes one.
  *
  * `list`: the text is several values with commas between them; the list offers the one being
- * typed after the last comma, and taking one puts it there.
+ * typed after the last comma, and taking one puts it there. `split` says otherwise where the value
+ * being typed starts (a filter box's `a | !b`).
+ *
+ * `popup`: for a field with no room under it (a grid's filter row, a field among others in a
+ * drawer), the list opens over the page when the field is pressed, typed in, or Down is pressed,
+ * and the values are first read then. Otherwise it is drawn in place and always shown.
  */
 export function SuggestInput({
   id,
@@ -58,6 +74,11 @@ export function SuggestInput({
   onChange,
   load,
   list = false,
+  split,
+  popup = false,
+  compact,
+  invalid = false,
+  onKeyDown,
   placeholder,
 }: {
   id: string;
@@ -68,12 +89,25 @@ export function SuggestInput({
   /** Reads the values that contain `search` (all of them for ""), the most useful first. */
   load: (search: string) => Promise<Suggestions>;
   list?: boolean;
+  split?: SuggestSplit;
+  popup?: boolean;
+  /** The height of a small box (a filter row's `h-6`): the box is drawn small, as a grid's are. */
+  compact?: string;
+  /** What is typed cannot be read: the box is marked. */
+  invalid?: boolean;
+  /** Keys pressed in the box, before the list takes them (a grid keeps its arrow keys from them). */
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   placeholder?: string;
 }) {
   const [first, setFirst] = useState<Suggestions | "failed">();
   const [found, setFound] = useState<{ term: string; read: Suggestions | "failed" }>();
-  const { head, term } = split(value, list);
+  const [open, setOpen] = useState(false);
+  // A list over the page is read the first time it opens, so a row of boxes asks for nothing until one is used.
+  const [wanted, setWanted] = useState(!popup);
+  if (popup && open && !wanted) setWanted(true);
+  const { head, term } = (split ?? (list ? commaList : whole))(value);
   useEffect(() => {
+    if (!wanted) return;
     let live = true;
     setFirst(undefined);
     load("").then(
@@ -83,7 +117,7 @@ export function SuggestInput({
     return () => {
       live = false;
     };
-  }, [load]);
+  }, [load, wanted]);
   // The first read had them all: narrowed here. Otherwise the server finds those that match.
   const asks = first !== undefined && first !== "failed" && first.more && term !== "";
   useEffect(() => {
@@ -136,7 +170,71 @@ export function SuggestInput({
     };
   }, [first, found, term, asks]);
 
-  return (
+  const items = (
+    <>
+      <Base.List className={listRoom}>
+        {(one: Suggestion) => (
+          <Base.Item
+            key={one.value}
+            value={one}
+            className={row}
+            // The list does not fill the field itself: a click, or Enter on the highlighted
+            // value, puts it there (after what comes before it, in a list).
+            onClick={() => onChange(`${head}${one.value}`)}
+          >
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate">{wordsOf(one)}</span>
+              {one.label !== undefined && one.label !== one.value ? (
+                <span className="truncate font-mono text-meta text-ink-muted">{one.value}</span>
+              ) : null}
+            </span>
+            {one.count !== undefined ? (
+              <span className="shrink-0 font-mono text-meta text-ink-muted tabular-nums">
+                {one.count.toLocaleString(localeOf())} {one.count === 1 ? "row" : "rows"}
+              </span>
+            ) : null}
+          </Base.Item>
+        )}
+      </Base.List>
+      <Base.Status className="block px-2 py-1.5 text-meta text-ink-muted empty:hidden">
+        {state.status}
+      </Base.Status>
+    </>
+  );
+  const input = (
+    <Base.Input
+      id={id}
+      aria-label={label}
+      aria-invalid={invalid ? true : undefined}
+      className={compact ? `${compact} ${compactBox}` : box}
+      {...(onKeyDown ? { onKeyDown } : {})}
+      {...(placeholder ? { placeholder } : {})}
+    />
+  );
+
+  return popup ? (
+    <Base.Root
+      open={open}
+      onOpenChange={(next: boolean) => setOpen(next)}
+      openOnInputClick
+      items={state.values as Suggestion[]}
+      filter={null}
+      mode="none"
+      value={value}
+      // A value taken from the list is put in by the item itself, after what comes before it.
+      onValueChange={(text: string, details: { reason: string }) => {
+        if (details.reason !== "item-press") onChange(text);
+      }}
+      itemToStringValue={(one: Suggestion) => one.value}
+    >
+      {input}
+      <Base.Portal>
+        <Base.Positioner sideOffset={4} align="start" className="layer-popover">
+          <Base.Popup className={popupBox}>{items}</Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.Root>
+  ) : (
     <Base.Root
       inline
       // overlay-allowed: the list is drawn in place under the field, not over the page, and is always shown.
@@ -147,41 +245,8 @@ export function SuggestInput({
       onValueChange={(text: string) => onChange(text)}
       itemToStringValue={(one: Suggestion) => one.value}
     >
-      <Base.Input
-        id={id}
-        aria-label={label}
-        className={box}
-        {...(placeholder ? { placeholder } : {})}
-      />
-      <div className="mt-1 rounded-control border border-line bg-surface">
-        <Base.List className="max-h-56 overflow-y-auto p-1 empty:hidden">
-          {(one: Suggestion) => (
-            <Base.Item
-              key={one.value}
-              value={one}
-              className={row}
-              // A list drawn in place does not fill the field itself: a click, or Enter on the
-              // highlighted value, puts it there (after the last comma, in a list).
-              onClick={() => onChange(`${head}${one.value}`)}
-            >
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate">{wordsOf(one)}</span>
-                {one.label !== undefined && one.label !== one.value ? (
-                  <span className="truncate font-mono text-meta text-ink-muted">{one.value}</span>
-                ) : null}
-              </span>
-              {one.count !== undefined ? (
-                <span className="shrink-0 font-mono text-meta text-ink-muted tabular-nums">
-                  {one.count.toLocaleString(localeOf())} {one.count === 1 ? "row" : "rows"}
-                </span>
-              ) : null}
-            </Base.Item>
-          )}
-        </Base.List>
-        <Base.Status className="block px-2 py-1.5 text-meta text-ink-muted empty:hidden">
-          {state.status}
-        </Base.Status>
-      </div>
+      {input}
+      <div className="mt-1 rounded-control border border-line bg-surface">{items}</div>
     </Base.Root>
   );
 }

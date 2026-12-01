@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { filterTerm } from "./Grid.tsx";
 import { SUGGEST_LIMIT, SuggestInput, type Suggestions } from "./SuggestInput.tsx";
 
 afterEach(cleanup);
@@ -123,4 +124,65 @@ test("says when the values are read, could not be, or there are none", async () 
   unmount();
   render(<Field load={async () => ({ values: [], more: false })} />);
   await waitFor(() => expect(status()).toBe("This column has no values yet. Type one."));
+});
+
+function FilterBox({
+  load,
+  seen,
+  start = "",
+}: {
+  load: (search: string) => Promise<Suggestions>;
+  seen?: (text: string) => void;
+  start?: string;
+}) {
+  const [value, setValue] = useState(start);
+  return (
+    <SuggestInput
+      id="f"
+      label="Filter by clinic"
+      value={value}
+      load={load}
+      split={filterTerm}
+      popup
+      compact="h-6"
+      onChange={(text) => {
+        seen?.(text);
+        setValue(text);
+      }}
+    />
+  );
+}
+
+test("as a popup, reads nothing until it is opened, then lists the values with nothing typed", async () => {
+  const load = vi.fn(async () => clinics);
+  render(<FilterBox load={load} />);
+  const input = screen.getByLabelText("Filter by clinic");
+  expect(load).not.toHaveBeenCalled();
+  expect(options()).toEqual([]);
+  // Down opens it, by keyboard alone.
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  await waitFor(() => expect(options()).toHaveLength(2));
+  expect(load).toHaveBeenCalledWith("");
+});
+
+test("as a popup, keeps what comes before the value typed: a `|` list, and a leading !", async () => {
+  const seen = vi.fn();
+  render(<FilterBox load={async () => clinics} seen={seen} start="hilltop | !riv" />);
+  const input = screen.getByLabelText("Filter by clinic");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  await waitFor(() => expect(options()).toHaveLength(1));
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(seen).toHaveBeenLastCalledWith("hilltop | !riverside"));
+});
+
+test("finds the value being typed in a filter box's text", () => {
+  expect(filterTerm("riv")).toEqual({ head: "", term: "riv" });
+  expect(filterTerm("!riv")).toEqual({ head: "!", term: "riv" });
+  expect(filterTerm("!~ riv")).toEqual({ head: "!~ ", term: "riv" });
+  expect(filterTerm("not riv")).toEqual({ head: "not ", term: "riv" });
+  expect(filterTerm("a | b")).toEqual({ head: "a | ", term: "b" });
+  expect(filterTerm("a | !b")).toEqual({ head: "a | !", term: "b" });
+  // A word that starts with "not" is a value, not a negation.
+  expect(filterTerm("notes")).toEqual({ head: "", term: "notes" });
 });

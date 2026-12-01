@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
+import { SuggestInput, type Suggestions, type SuggestSplit } from "./SuggestInput.tsx";
 import { TermText, Toggletip, useGlossaryMatch } from "./Term.tsx";
 
 export interface GridColumn {
@@ -24,10 +25,29 @@ export interface GridColumn {
   filterable?: boolean;
   /** What the filter box offers to pick from as it is typed in, such as an enum's values. */
   choices?: readonly string[] | undefined;
+  /**
+   * How to read the values the column holds, for the filter box's list (`SuggestInput`): opened
+   * by pressing the box, typing or Down, with the most common values before anything is typed.
+   * Keep it the same function between draws. It takes the place of `choices`.
+   */
+  suggest?: ((search: string) => Promise<Suggestions>) | undefined;
 }
 
 /**
- * The box a column is filtered by, in both kinds of grid. A column with choices (an enum's values)
+ * In a filter box, the value being typed: after the last `|`, and after a leading `!`, `!~` or
+ * `not`. What comes before it stays when a value is taken from the list.
+ */
+export const filterTerm: SuggestSplit = (text) => {
+  const bar = text.lastIndexOf("|");
+  const before = bar < 0 ? "" : `${text.slice(0, bar + 1)} `;
+  const rest = bar < 0 ? text : text.slice(bar + 1);
+  const lead = /^\s*(?:!~|!=|!|not\s+containing\s+|not\s+)?\s*/i.exec(rest)?.[0] ?? "";
+  return { head: `${before}${lead.trimStart()}`, term: rest.slice(lead.length).trim() };
+};
+
+/**
+ * The box a column is filtered by, in both kinds of grid. A column that can read its values
+ * (`suggest`) lists them in a popup as the box is used; one with choices (an enum's values)
  * offers them as it is typed in, from a list beside it.
  */
 function FilterBox({
@@ -48,6 +68,24 @@ function FilterBox({
 }) {
   const id = useId();
   const choices = column.choices && column.choices.length > 0 ? column.choices : undefined;
+  if (column.suggest)
+    return (
+      <SuggestInput
+        id={id}
+        label={`Filter by ${column.label ?? column.name}`}
+        value={value}
+        load={column.suggest}
+        split={filterTerm}
+        popup
+        compact={height}
+        invalid={invalid}
+        placeholder="Filter"
+        onChange={(text) => onFilter?.(column.name, text)}
+        onKeyDown={(event) => {
+          if (keepKeys && keepsKey(event)) event.stopPropagation();
+        }}
+      />
+    );
   return (
     <>
       <input

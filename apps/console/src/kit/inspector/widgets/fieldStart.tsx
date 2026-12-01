@@ -4,8 +4,11 @@ import {
   MoneyField,
   NumberField,
   SelectField,
+  SuggestInput,
   TextField,
 } from "@volvel/ui";
+import { useMemo } from "react";
+import { columnSuggestions } from "../catalog.ts";
 import { tableOfInput } from "../model.ts";
 import type { FieldRow } from "./fieldsList.tsx";
 import type { Env } from "./recordShared.tsx";
@@ -67,6 +70,15 @@ export function StartsAs({
     .find((one) => one.name === table)
     ?.columns.find((one) => one.name === row.column);
   const options = startsAsOptions(column?.type, Boolean(column?.references));
+  const root = env.catalog.root;
+  // One reader for as long as the column is the same, so the list is not read again each draw.
+  const listed = useMemo(
+    () =>
+      root && table && column?.type === "text"
+        ? columnSuggestions(root, table, column.name)
+        : undefined,
+    [root, table, column?.type, column?.name],
+  );
   if (options.length === 0) return null;
   const initial = row.initial as Initial | undefined;
   const id = `${env.widget.id}-field-start`;
@@ -142,6 +154,22 @@ export function StartsAs({
             value={typeof initial?.value === "number" ? initial.value : undefined}
             onChange={(next) => set(next)}
           />
+        ) : listed ? (
+          // A text column's values are listed, the most common first, as in the builder's
+          // conditions; anything else typed is kept (#291).
+          <div className="flex flex-col gap-1">
+            <label htmlFor={`${id}-value`} className="text-body-sm font-medium text-ink">
+              Value
+            </label>
+            <SuggestInput
+              id={`${id}-value`}
+              label="Value"
+              value={typeof initial?.value === "string" ? initial.value : ""}
+              load={listed}
+              popup
+              onChange={(next) => set(next === "" ? undefined : next)}
+            />
+          </div>
         ) : (
           <TextField
             name={`${id}-value`}

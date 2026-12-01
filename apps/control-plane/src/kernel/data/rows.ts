@@ -524,6 +524,105 @@ const COMPARE: Record<string, string> = {
 const MAX_CONDITIONS = 50;
 
 /**
+ * The table a reference column points to, as a filter reads it to find a row by its key or its
+ * display rather than its ID: its place, and the physical names of the two columns. It is read in
+ * the same statement as the rows, under the same claim, so the caller's rules there decide which
+ * of its rows can be matched.
+ */
+export interface PointedTable {
+  schema: string;
+  table: string;
+  key: string;
+  display: string;
+}
+
+/** By reference column, the table each points to, for a filter that names its rows. */
+export type PointedTables = Readonly<Record<string, PointedTable>>;
+
+/**
+ * The reference columns a filter finds by something other than an ID: text it contains (in the
+ * display or the key of the row pointed to), or a value that is not an ID (a key or a display).
+ * Only these need the table they point to, and the right to read it.
+ */
+export function namedReferences(target: RowTarget, filter: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (node: unknown) => {
+    if (typeof node !== "object" || node === null || Array.isArray(node)) return;
+    const one = node as Record<string, unknown>;
+    for (const joiner of ["and", "or"]) {
+      const parts = one[joiner];
+      if (Array.isArray(parts)) for (const part of parts) walk(part);
+    }
+    const meta = target.columns.find((column) => column.name === one.column);
+    if (!meta?.references) return;
+    const op = String(one.op ?? "eq");
+    const values = Array.isArray(one.value) ? one.value : [one.value];
+    if (
+      op === "contains" ||
+      op === "not_contains" ||
+      (["eq", "ne", "in"].includes(op) &&
+        values.some((value) => typeof value === "string" && !UUID.test(value)))
+    )
+      found.add(meta.name);
+  };
+  walk(filter);
+  return [...found];
+}
+
+/**
+ * A reference found by the row it points to: by text its display or key contains, or by its key,
+ * or its display in any case, beside any IDs. Nothing when the test names rows by ID alone, which
+ * the rest of the filter compares as it always has.
+ */
+function referenceNamed(
+  meta: ColumnMeta,
+  pointed: PointedTable | undefined,
+  op: string,
+  value: unknown,
+  invalid: (message: string) => Error,
+): ReturnType<typeof sql> | undefined {
+  const reference = sql.ref(meta.physicalName);
+  const noName = () =>
+    invalid(
+      `"${meta.name}" points to ${meta.references}, which names its rows by no column: find it by ID`,
+    );
+  type Sql = ReturnType<typeof sql>;
+  const rows = (test: (key: Sql, shown: Sql) => Sql) => {
+    if (!pointed) throw noName();
+    const key = sql`${sql.ref(`vx_o.${pointed.key}`)}::text`;
+    const shown = sql`${sql.ref(`vx_o.${pointed.display}`)}::text`;
+    return sql`(select vx_o.id from ${sql.id(pointed.schema, pointed.table)} as vx_o where ${test(key, shown)})`;
+  };
+  if (op === "contains" || op === "not_contains") {
+    if (typeof value !== "string")
+      throw invalid(`"${op}" on a reference needs text to look for in the rows it points to`);
+    const pattern = `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+    const found = rows((key, shown) => sql`(${shown} ilike ${pattern} or ${key} ilike ${pattern})`);
+    // A row that points nowhere does not contain the text, so it is among those that do not.
+    return op === "contains"
+      ? sql`${reference} in ${found}`
+      : sql`not coalesce(${reference} in ${found}, false)`;
+  }
+  if (!["eq", "ne", "in"].includes(op)) return undefined;
+  const values = op === "in" && Array.isArray(value) ? value : [value];
+  if (!values.every((one) => typeof one === "string")) return undefined;
+  const named = (values as string[]).filter((one) => !UUID.test(one));
+  if (named.length === 0) return undefined;
+  if (values.length > 200) throw invalid(`"in" needs a list of 1 to 200 values`);
+  const ids = (values as string[]).filter((one) => UUID.test(one));
+  const lowered = named.map((one) => one.toLowerCase());
+  const found = rows(
+    (key, shown) =>
+      sql`(${key} = any (${named}::text[]) or lower(${shown}) = any (${lowered}::text[]))`,
+  );
+  const is =
+    ids.length > 0
+      ? sql`(${reference} = any (${ids}::uuid[]) or ${reference} in ${found})`
+      : sql`${reference} in ${found}`;
+  return op === "ne" ? sql`not (${is})` : is;
+}
+
+/**
  * A time the API gives is in milliseconds, and the column may hold more (a row made by the
  * database itself has microseconds). A time therefore stands for its whole millisecond.
  */
@@ -549,6 +648,7 @@ function compareTime(reference: ReturnType<typeof sql.ref>, op: string, value: s
 function compileFilter(
   target: RowTarget,
   filter: unknown,
+  pointed: PointedTables = {},
   path = "/filter",
   count = { n: 0 },
 ): ReturnType<typeof sql> {
@@ -562,7 +662,7 @@ function compileFilter(
       if (!Array.isArray(parts) || parts.length === 0)
         throw invalid(`"${joiner}" needs a list of conditions`);
       const compiled = parts.map((part, index) =>
-        compileFilter(target, part, `${path}/${joiner}/${index}`, count),
+        compileFilter(target, part, pointed, `${path}/${joiner}/${index}`, count),
       );
       return sql`(${sql.join(compiled, joiner === "and" ? sql` and ` : sql` or `)})`;
     }
@@ -595,6 +695,10 @@ function compileFilter(
     throw invalid(`a list of values can only be tested with has or is_null`);
   // An enum is compared with any text, so a filter can still find rows that hold a retired value.
   const compared = meta.type === "enum" ? { ...meta, type: "text" } : meta;
+  if (meta.references) {
+    const named = referenceNamed(meta, pointed[meta.name], op, node.value, invalid);
+    if (named) return named;
+  }
   if (op === "contains" || op === "not_contains") {
     if (meta.type !== "text" || typeof node.value !== "string")
       throw invalid(`"${op}" works on text columns, with text to look for`);
@@ -633,6 +737,8 @@ function compileFilter(
 
 export interface FindQuery {
   filter?: unknown;
+  /** The tables the filter's reference columns point to, where it names their rows. */
+  pointed?: PointedTables;
   /** Column names. A leading minus sorts that column downwards. */
   sort?: string[];
   limit?: number;
@@ -658,7 +764,8 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 1000);
   const offset = Math.max(query.offset ?? 0, 0);
   const sort = query.sort ?? [];
-  const where = query.filter === undefined ? sql`true` : compileFilter(target, query.filter);
+  const where =
+    query.filter === undefined ? sql`true` : compileFilter(target, query.filter, query.pointed);
   const sorted = sort.map((entry, index) => {
     const descending = entry.startsWith("-");
     return {
@@ -781,6 +888,8 @@ export interface AggregateQuery {
   /** What to work out for each group. With none, the rows are counted. */
   measures?: { fn: AggregateFunction; column?: string }[];
   filter?: unknown;
+  /** The tables the filter's reference columns point to, where it names their rows. */
+  pointed?: PointedTables;
   /** Names as they come back: a group's or a measure's. A leading minus sorts downwards. */
   sort?: string[];
   limit?: number;
@@ -925,7 +1034,8 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
   }
 
   const limit = Math.min(Math.max(query.limit ?? 200, 1), 1000);
-  const where = query.filter === undefined ? sql`true` : compileFilter(target, query.filter);
+  const where =
+    query.filter === undefined ? sql`true` : compileFilter(target, query.filter, query.pointed);
   const order = (query.sort ?? []).map((entry, index) => {
     const descending = entry.startsWith("-");
     const by = names.get(descending ? entry.slice(1) : entry);

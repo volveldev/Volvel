@@ -21,6 +21,7 @@ import {
   SchemaRowField,
   SelectField,
   SideSheet,
+  type Suggestions,
   showValue,
   TermText,
   TextAreaField,
@@ -48,6 +49,7 @@ import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
+import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
@@ -218,16 +220,47 @@ const ROWS_URL = {
 
 const NONE_CHECKED: Set<string> = new Set();
 
-const ROW_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** Whether text in a reference's filter box is what the server takes: IDs, `empty`, or `!` of them. */
-function referenceFilterOk(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed === "" || /^(!\s*empty|!\s*null|not\s+empty|not\s+null|empty|null)$/i.test(trimmed))
-    return true;
-  return trimmed
-    .split("|")
-    .map((one) => one.trim().replace(/^(?:!=|!|not\s+)\s*/i, ""))
-    .every((one) => ROW_ID.test(one));
+/** The kinds of column whose filter box lists the values the column holds. */
+const LISTED_IN_FILTER = new Set(["text", "reference", "enum"]);
+
+/**
+ * How each filter box of a workspace table reads its column's values (`column-values`, the
+ * builder's list too): the most common first, searched on the server as typed. A reference lists
+ * the rows it points to by their names, and puts in their key; an enum puts in its label, as its
+ * cells read it. A source's table is not listed: its box is typed in, as before. One function per
+ * column for as long as the table is shown, so the box does not read its values again each draw.
+ */
+function useFilterValues(rowsPath: string) {
+  const [root, table] = rowsPath.includes("/rows/") ? rowsPath.split("/rows/") : [];
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new table starts a new set
+  const made = useMemo(
+    () => new Map<string, (search: string) => Promise<Suggestions>>(),
+    [rowsPath],
+  );
+  return {
+    of(column: RowColumn) {
+      if (!root || !table || !LISTED_IN_FILTER.has(column.type)) return undefined;
+      const known = made.get(column.name);
+      if (known) return known;
+      const read = columnSuggestions(root, table, column.name);
+      const labels = new Map((column.values ?? []).map((one) => [one.value, one.label]));
+      const reader =
+        column.type === "enum"
+          ? async (search: string) => {
+              const found = await read(search);
+              return {
+                ...found,
+                values: found.values.map((one) => ({
+                  value: labels.get(one.value) ?? one.value,
+                  ...(one.count !== undefined ? { count: one.count } : {}),
+                })),
+              };
+            }
+          : read;
+      made.set(column.name, reader);
+      return reader;
+    },
+  };
 }
 
 function RowsBrowser(
@@ -297,11 +330,7 @@ function RowsBrowser(
   for (const column of columns) {
     try {
       const text = applied[column.name] ?? "";
-      // The server finds a reference by its row's ID alone; a name would be refused there.
-      if (column.references && !referenceFilterOk(text))
-        throw new Error(
-          "A reference is found by its row's ID, or by empty. Open the row to copy its ID.",
-        );
+      // A reference is found by its row's name, key or ID: the server reads the table it points to.
       const built = toFilter(column.type, text, column.values);
       if (built) parts.push(filterNode(column.name, built));
     } catch (error) {
@@ -380,6 +409,7 @@ function RowsBrowser(
     custom && !filterBroken
       ? `/api/v1${props.rowsPath.replace("/rows/", "/rows-export/")}?${exportQuery}`
       : null;
+  const suggesters = useFilterValues(props.rowsPath);
   const grid: GridColumn[] = order
     .flatMap((name) => columns.find((column) => column.name === name) ?? [])
     .map((column) => ({
@@ -393,6 +423,7 @@ function RowsBrowser(
       filterable: !["json", "ARRAY"].includes(column.type),
       // An enum's filter box offers its values as its cells read them.
       ...(column.values ? { choices: column.values.map((one) => one.label ?? one.value) } : {}),
+      ...(suggesters.of(column) ? { suggest: suggesters.of(column) } : {}),
     }));
   const saveRow = async (row: DataRow, values: Record<string, unknown>) => {
     if (!rowPath) return;

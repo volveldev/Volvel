@@ -439,6 +439,26 @@ describe("the reference picker", () => {
     expect(list).toBeTruthy();
   });
 
+  test("lists rows before anything is typed, says when there are more, and when nothing matches (#291)", async () => {
+    const { choices } = draw(null, create);
+    // The first read holds only the first of many: the host says so with `more`.
+    choices.mockImplementation(async (_input, _column, search) =>
+      search === ""
+        ? Object.assign(CLIENTS.slice(0, 2), { more: true })
+        : CLIENTS.filter((one) => one.label.toLowerCase().includes(search.toLowerCase())),
+    );
+    await ready();
+    const box = screen.getByPlaceholderText("Search client");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: /Ada Lovelace/ })).toBeTruthy();
+    expect(await screen.findByText("Showing the first 2. Type to find others.")).toBeTruthy();
+    fireEvent.change(box, { target: { value: "turing" } });
+    expect(await screen.findByRole("option", { name: /Alan Turing/ })).toBeTruthy();
+    expect(screen.queryByText(/Showing the first/)).toBeNull();
+    fireEvent.change(box, { target: { value: "zzz" } });
+    expect(await screen.findByText("Nothing has “zzz”.")).toBeTruthy();
+  });
+
   test("a chosen row sends its id, not its name", async () => {
     const { act } = draw(null, create);
     await ready();

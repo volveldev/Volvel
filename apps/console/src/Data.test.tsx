@@ -526,6 +526,21 @@ test("filter text becomes a filter of the column's type", () => {
   expect(toFilter("enum", "other", statuses)).toEqual({ op: "eq", value: "other" });
 });
 
+test("a row of another table is found by its name or key, and still by its ID (#291)", () => {
+  const id = "0f6b6d2e-4a8e-4d0c-9a51-0c5e8f1d2a3b";
+  expect(toFilter("reference", "river")).toEqual({ op: "contains", value: "river" });
+  expect(toFilter("reference", id)).toEqual({ op: "eq", value: id });
+  expect(toFilter("reference", "!riverside")).toEqual({ op: "ne", value: "riverside" });
+  expect(toFilter("reference", "!~ side")).toEqual({ op: "not_contains", value: "side" });
+  expect(toFilter("reference", "empty")).toEqual({ op: "is_null", value: true });
+  expect(toFilter("reference", "north | hill")).toEqual({
+    or: [
+      { op: "contains", value: "north" },
+      { op: "contains", value: "hill" },
+    ],
+  });
+});
+
 test("a data source that does not answer its test says so as a failure", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,
@@ -2050,7 +2065,7 @@ test("w-limits 2: a required yes/no column and a required reference are marked a
   expect(await within(dialog).findByText("shop needs a value.")).toBeTruthy();
 });
 
-test("TAB-36: the names of referenced rows are asked for the columns shown, and a reference box says it takes an ID", async () => {
+test("TAB-36: the names of referenced rows are asked for the columns shown, and a reference box finds a row by its name (#291)", async () => {
   const reference = (name: string) => ({
     name,
     type: "reference",
@@ -2074,11 +2089,49 @@ test("TAB-36: the names of referenced rows are asked for the columns shown, and 
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   await screen.findByText("A-1");
   await waitFor(() => expect(lastRows().get("expand")).toBe("a7,a6"));
-  // A name typed in a reference's box is not an ID: it is said so, and nothing is asked for.
-  const before = calls.length;
-  fireEvent.change(screen.getByLabelText("Filter by a7"), { target: { value: "Acme" } });
-  expect((await screen.findByRole("alert")).textContent).toMatch(/^a7: .*ID/);
-  expect(calls.slice(before).some((call) => call.url.includes("filter="))).toBe(false);
+  // The box lists the rows it points to by their names, with nothing typed, and is opened by keyboard.
+  routes[`GET /api/v1${root}/column-values`] = (_body, url) => [
+    200,
+    url.searchParams.has("search")
+      ? { values: [{ value: "acme", label: "Acme Ltd", count: 4 }], distinct: 1, rows: 9, empty: 0 }
+      : {
+          values: [
+            { value: "acme", label: "Acme Ltd", count: 4 },
+            { value: "globex", label: "Globex", count: 2 },
+          ],
+          distinct: 2,
+          rows: 9,
+          empty: 3,
+        },
+  ];
+  const box = screen.getByLabelText("Filter by a7");
+  expect(calls.some((call) => call.url.includes("column-values"))).toBe(false);
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  await waitFor(() =>
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
+      "Acme Ltdacme4 rows",
+      "Globexglobex2 rows",
+    ]),
+  );
+  expect(calls.some((call) => call.url.includes("column=a7"))).toBe(true);
+  // A name typed is looked for in the rows it points to: no notice, and the rows are asked for.
+  fireEvent.change(box, { target: { value: "Acme" } });
+  await waitFor(() =>
+    expect(JSON.parse(lastRows().get("filter") ?? "null")).toEqual({
+      and: [{ column: "a7", op: "contains", value: "Acme" }],
+    }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  // Taking a value by keyboard puts in its key, after a `!` typed before it.
+  fireEvent.change(box, { target: { value: "!glo" } });
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() =>
+    expect(JSON.parse(lastRows().get("filter") ?? "null")).toEqual({
+      and: [{ column: "a7", op: "ne", value: "globex" }],
+    }),
+  );
   navigate("/t/t1/workspaces/w1/tables/orders");
 });
 

@@ -51,7 +51,7 @@ Each column has a filter box under its heading, except **JSON**. What the forms 
 | **Whole number**, **Number** | Equals. | `>`, `>=`, `<`, `<=`, and ranges `10..20`, `10..`, `..20`. |
 | **Date and time**, **Date** | Equals. | Comparisons and ranges, such as `2026-01-01..2026-03-31`. |
 | **Yes or no**, **ID**, **File** | Equals. | |
-| **Row of another table** | The row's ID. A name is refused. | `empty`, and `!` with an ID. |
+| **Row of another table** | The row it points to, by text its name or key contains, or by its ID. | `!x` is not that row (by key, name or ID). `!~x` is a row whose name and key do not contain x. `empty`. |
 | **One of a list** | Equals the value, spelled out. | |
 | **Several of a list** | The row has this value in its list. A retired value is still found. | `!x` is refused: "A list cannot be searched with not. Search for a value it has." |
 | **JSON** | No filter box. | |

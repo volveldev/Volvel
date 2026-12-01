@@ -703,6 +703,12 @@ export interface Choice {
   count?: number;
 }
 
+/**
+ * What a column of a data input offers (`choices`): the first of them, at most 50, and `more`
+ * when there are others, which a search finds. A plain list of choices is one with no more.
+ */
+export type Choices = readonly Choice[] & { readonly more?: boolean };
+
 /** The props of a widget's view. */
 export interface WidgetViewProps<Config = Record<string, unknown>> {
   /** The widget's configuration, with its definition's defaults filled in. */
@@ -766,7 +772,7 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   /** Whether the page does something when this event is raised: then the view draws it as pressable. */
   listens?: (event: string) => boolean;
   /** What a reference or choice column of a data input offers, read for whoever is looking. */
-  choices?: (input: string, column: string, search: string) => Promise<readonly Choice[]>;
+  choices?: (input: string, column: string, search: string) => Promise<Choices>;
   /**
    * A container's (`role: "container"`): the host's drawing of the widgets placed in it, on
    * its grid; for a container with tabs, of those in `tab`. A view renders what it returns

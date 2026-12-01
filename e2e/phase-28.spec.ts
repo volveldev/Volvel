@@ -787,7 +787,10 @@ async function addCondition(field: string, test: string, fill: (editor: Locator)
     .click();
   const open = owner.getByRole("dialog", { name: "Only include rows where" });
   await open.getByLabel("Field").selectOption({ label: field });
-  await choose(open, new RegExp(`^${test}$`)).click();
+  // A column whose values are listed has its words in a select beside it (#291).
+  const words = open.getByLabel("Test", { exact: true });
+  if ((await words.count()) > 0) await words.selectOption({ label: test });
+  else await choose(open, new RegExp(`^${test}$`)).click();
   await fill(open);
   await open.getByRole("button", { name: "Add" }).click();
 }

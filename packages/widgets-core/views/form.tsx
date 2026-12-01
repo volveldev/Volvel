@@ -787,6 +787,8 @@ function ReferenceField({
 }) {
   const [found, setFound] = useState<Option[]>([]);
   const [failed, setFailed] = useState(false);
+  // What the last answer was for, and whether it held only the first of many.
+  const [read, setRead] = useState<{ typed: string; more: boolean }>();
   const known = useRef(new Map<string, string>());
   const latest = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -800,6 +802,7 @@ function ReferenceField({
           if (mine !== latest.current) return;
           for (const one of list) known.current.set(one.value, one.label);
           setFailed(false);
+          setRead({ typed: typed.trim(), more: list.more === true });
           setFound(list.map((one) => ({ value: one.value, label: one.label })));
         },
         () => {
@@ -831,6 +834,21 @@ function ReferenceField({
     }
   }
   const problem = failed ? "The list could not be read. Try typing again." : error;
+  // What the list says: while it is read, when nothing is there or matches, and when it shows
+  // only the first of many, which typing finds (the same words as the builder's value list).
+  const empty = failed
+    ? "The list could not be read."
+    : read === undefined
+      ? "Reading the rows…"
+      : read.typed === ""
+        ? "There is nothing to choose yet."
+        : `Nothing has “${read.typed}”.`;
+  const status =
+    read?.more && found.length > 0
+      ? read.typed === ""
+        ? `Showing the first ${found.length}. Type to find others.`
+        : `Showing the first ${found.length} that match. Type more to narrow them.`
+      : undefined;
   const shared = {
     label,
     ...(hint ? { hint } : {}),
@@ -838,6 +856,7 @@ function ReferenceField({
     required,
     options,
     disabled,
+    empty,
     placeholder: `Search ${label.toLowerCase()}`,
   };
   return many ? (
@@ -845,6 +864,7 @@ function ReferenceField({
   ) : (
     <ComboboxField
       {...shared}
+      status={status}
       value={chosen[0]}
       onChange={(next) => onChange(next)}
       onSearch={(typed) => {
