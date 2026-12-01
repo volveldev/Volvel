@@ -89,9 +89,16 @@ export const conditionColumn = (when: RowCondition): string | undefined =>
   "column" in when ? when.column : undefined;
 
 /**
+ * The most steps a rule's path takes: two references, then the column it compares, as
+ * `pet.client.code`. Every step but the last is a reference of the table it reaches.
+ */
+export const RULE_PATH_MAX_STEPS = 3;
+
+/**
  * A rule's column, split where it follows a reference: `client.code` is the row's `client`
  * reference and the `code` column of the row it points to. A column of the row's own is
- * `{ column }` alone. One step through a reference is the most a rule takes.
+ * `{ column }` alone. `through` is the rest of the path, which may follow a further reference:
+ * `pet.client.code` is `{ column: "pet", through: "client.code" }`.
  */
 export function rulePath(name: string): { column: string; through?: string } {
   const dot = name.indexOf(".");
@@ -128,22 +135,45 @@ export function ruleColumnProblem(
   return `a rule cannot compare the ${type} column "${name}": use a text or uuid column${also}`;
 }
 
+/** A table as a rule's path reads it: its columns, and the table each reference points to. */
+export interface RulePathTable {
+  name: string;
+  columns: Readonly<Record<string, { type: string; references?: string | null }>>;
+}
+
 /**
- * What is wrong with a rule that follows a reference, once the table it points to is known:
- * `target` holds that table's columns, or is nothing when the workspace has no such table.
+ * What is wrong with a rule that follows references, once the tables it passes are known, or
+ * nothing when the path leads to a column it can compare. `first` is the table the rule's first
+ * reference points to, or nothing when the workspace has no such table. `table` finds each
+ * further one: `undefined` for a table there is not, or `"unknown"` for one that cannot be told
+ * (a bundle that does not hold it), where the check stops with no problem.
  */
 export function rulePathProblem(
   when: RowCondition,
-  target: { name: string; columns: Readonly<Record<string, { type: string }>> } | undefined,
+  first: RulePathTable | undefined,
+  table: (name: string) => RulePathTable | undefined | "unknown" = () => undefined,
 ): string | undefined {
   const name = conditionColumn(when);
   if (name === undefined) return undefined;
-  const { column, through } = rulePath(name);
-  if (through === undefined) return undefined;
-  if (!target) return `"${name}" follows "${column}" to a table this workspace does not have`;
-  const found = target.columns[through];
-  if (!found) return `"${name}" reads "${through}", and "${target.name}" has no such column`;
-  return ruleColumnProblem(when, name, found.type);
+  const steps = name.split(".");
+  if (steps.length < 2) return undefined;
+  let at = first;
+  let via = steps[0] as string;
+  for (let index = 1; index < steps.length; index++) {
+    const step = steps[index] as string;
+    if (!at) return `"${name}" follows "${via}" to a table this workspace does not have`;
+    const found = at.columns[step];
+    if (!found) return `"${name}" reads "${step}", and "${at.name}" has no such column`;
+    if (index === steps.length - 1) return ruleColumnProblem(when, name, found.type);
+    if (found.type !== "reference" || !found.references) {
+      return `"${name}" follows "${step}" of "${at.name}", which is a ${found.type} column, not a reference`;
+    }
+    const next = table(found.references);
+    if (next === "unknown") return undefined;
+    at = next;
+    via = step;
+  }
+  return undefined;
 }
 
 /** The body of a `table` manifest, version 1. */
@@ -419,16 +449,16 @@ export function checkTable(body: TableBody): ManifestIssue[] {
         if (problem) issues.push({ path: at, message: problem });
         return;
       }
-      // The column of the row it points to is checked where that table is known.
+      // The tables it passes through are checked where they are known.
       if (column.type !== "reference") {
         issues.push({
           path: at,
           message: `"${name}" follows "${own}", which is a ${column.type} column, not a reference`,
         });
-      } else if (through.includes(".")) {
+      } else if (name.split(".").length > RULE_PATH_MAX_STEPS) {
         issues.push({
           path: at,
-          message: `"${name}" follows more than one reference: a rule reads a column of the row "${own}" points to, as "${own}.${through.split(".")[0]}"`,
+          message: `"${name}" takes ${name.split(".").length} steps, and a rule takes at most ${RULE_PATH_MAX_STEPS}: two references, then the column it compares, as "pet.client.code"`,
         });
       }
     });

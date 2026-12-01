@@ -7,6 +7,7 @@ import {
   isEnumType,
   type OnDelete,
   type RowRule,
+  RULE_PATH_MAX_STEPS,
   rulePath,
   rulePathProblem,
   type TableBody,
@@ -661,7 +662,11 @@ const literalText = (value: string) => `'${value.replaceAll("'", "''")}'`;
  * nobody more than their rule gives them.
  * The row is then kept when its reference is one of those IDs, which the reference's index finds.
  *
- * While the other table or its column is not in place, as part way through a deploy, the rule
+ * A path may follow a further reference, `pet.client.code`: the function then joins the pets to
+ * their clients, in one query, and returns the IDs of the pets whose client matches. The clause
+ * is the same, and is still read once for a statement.
+ *
+ * While a table or column on the way is not in place, as part way through a deploy, the rule
  * lets nothing through. `checkRulePaths` refuses a deploy that ends that way.
  */
 async function throughReference(
@@ -669,44 +674,78 @@ async function throughReference(
   role: string,
   schema: string,
   tableId: string,
-  reference: string,
-  through: string,
+  path: string,
   when: Exclude<RowRule["when"], { everyone: true }>,
 ) {
+  const steps = path.split(".");
   const own = await trx
     .selectFrom("data_column")
     .innerJoin("data_table", "data_table.id", "data_column.table_id")
     .select(["data_column.physical_name", "data_column.reference_table", "data_table.workspace_id"])
     .where("data_column.table_id", "=", tableId)
-    .where("data_column.name", "=", reference)
+    .where("data_column.name", "=", steps[0] as string)
     .where("data_column.status", "=", "active")
     .executeTakeFirst();
-  const target = own?.reference_table
-    ? await trx
-        .selectFrom("data_table")
-        .innerJoin("data_column", "data_column.table_id", "data_table.id")
-        .select([
-          "data_table.physical_name as table_physical",
-          "data_column.physical_name as column_physical",
-        ])
-        .where("data_table.workspace_id", "=", own.workspace_id)
-        .where("data_table.name", "=", own.reference_table)
-        .where("data_table.status", "=", "active")
-        .where("data_column.name", "=", through)
-        .where("data_column.status", "=", "active")
-        .executeTakeFirst()
-    : undefined;
-  if (!own || !target) return sql`false`;
+  if (!own?.reference_table || steps.length > RULE_PATH_MAX_STEPS) return sql`false`;
+  // Each table the path passes, and the column of it each step reads: every step but the last
+  // is a reference of the table it reaches, and leads to the next.
+  const passed: { table: string; column: string }[] = [];
+  let next: string | null = own.reference_table;
+  for (const step of steps.slice(1)) {
+    const found:
+      | { table_physical: string; column_physical: string; reference_table: string | null }
+      | undefined =
+      next === null
+        ? undefined
+        : await trx
+            .selectFrom("data_table")
+            .innerJoin("data_column", "data_column.table_id", "data_table.id")
+            .select([
+              "data_table.physical_name as table_physical",
+              "data_column.physical_name as column_physical",
+              "data_column.reference_table",
+            ])
+            .where("data_table.workspace_id", "=", own.workspace_id)
+            .where("data_table.name", "=", next)
+            .where("data_table.status", "=", "active")
+            .where("data_column.name", "=", step)
+            .where("data_column.status", "=", "active")
+            .executeTakeFirst();
+    if (!found) return sql`false`;
+    passed.push({ table: found.table_physical, column: found.column_physical });
+    next = found.reference_table;
+  }
+  const target = passed[passed.length - 1];
+  if (!target) return sql`false`;
   // What the person holds is read inside the function, from the signed claim, as the policies
   // read it: the function takes nothing from its caller, so whoever calls it, however, is
-  // answered only the rows their own rule would match. One for each column, kind of rule and
-  // attribute that rules read, shared by every rule that reads the same.
+  // answered only the rows their own rule would match. One for each path, kind of rule and
+  // attribute that rules read, shared by every rule that reads the same. A path of one step
+  // past the reference keeps the name it was given before longer paths were taken.
   const kind =
     "is" in when ? "principal" : "in" in when ? "groups" : `attr:${when.equals.attribute}`;
-  const name = constraintName("rr", target.table_physical, `${target.column_physical}.${kind}`);
+  const first = passed[0] as { table: string; column: string };
+  const name =
+    passed.length === 1
+      ? constraintName("rr", first.table, `${first.column}.${kind}`)
+      : constraintName(
+          "rr",
+          first.table,
+          `${passed.map((one) => `${one.table}.${one.column}`).join(">")}.${kind}`,
+        );
   const fn = sql.id(schema, name);
   const claim = "(select vx.claim())";
-  const column = `${quoted(target.column_physical)}::text`;
+  // The rows of the first table, joined through each further reference to the last one's
+  // column: `t0` is the first table, `tN` the one whose column is compared.
+  const alias = (index: number) => `t${index}`;
+  const from = passed
+    .map((one, index) =>
+      index === 0
+        ? `${quoted(schema)}.${quoted(one.table)} ${alias(0)}`
+        : `join ${quoted(schema)}.${quoted(one.table)} ${alias(index)} on ${alias(index)}.id = ${alias(index - 1)}.${quoted((passed[index - 1] as { column: string }).column)}`,
+    )
+    .join(" ");
+  const column = `${alias(passed.length - 1)}.${quoted(target.column)}::text`;
   const said = (path: string) =>
     `coalesce(${claim} ${path}, '') <> '' and ${column} = (${claim} ${path})`;
   const matches =
@@ -718,7 +757,7 @@ async function throughReference(
   await sql`
     create or replace function ${fn}() returns setof uuid
     language sql stable security definer set search_path = pg_catalog, pg_temp
-    as ${sql.raw(`$rr$ select id from ${quoted(schema)}.${quoted(target.table_physical)} where ${matches} $rr$`)}
+    as ${sql.raw(`$rr$ select ${alias(0)}.id from ${from} where ${matches} $rr$`)}
   `.execute(trx);
   await sql`revoke all on function ${fn}() from public`.execute(trx);
   await sql`grant execute on function ${fn}() to ${sql.id(role)}`.execute(trx);
@@ -727,8 +766,8 @@ async function throughReference(
 }
 
 /**
- * Refuses a workspace whose row rules read a column through a reference that does not lead
- * there: a reference that is gone or is no reference, a table that is not there, a column it
+ * Refuses a workspace whose row rules read a column through references that do not lead
+ * there: at any step, a reference that is gone or is no reference, a table that is not there, a column it
  * does not have or cannot be compared. Then compiles those rules again, so each reads the
  * other table as it is now. Run once every table of a deploy, or a table saved alone, is in place.
  */
@@ -763,18 +802,26 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
         );
         return;
       }
-      const target = catalog.find((one) => one.name === own.referenceTable);
-      const problem = rulePathProblem(
-        rule.when,
-        target && {
-          name: target.name,
-          columns: Object.fromEntries(
-            target.columns
-              .filter((one) => one.status === "active")
-              .map((one) => [one.name, { type: one.type }]),
-          ),
-        },
-      );
+      if (name.split(".").length > RULE_PATH_MAX_STEPS) {
+        refuse(`"${name}" takes more than ${RULE_PATH_MAX_STEPS} steps`);
+        return;
+      }
+      // Every table the path passes, as it is now: a column any step reads that is retired or
+      // renamed, or a reference on the way that no longer is one, is a problem with the path.
+      const tableNamed = (wanted: string) => {
+        const found = catalog.find((one) => one.name === wanted);
+        return (
+          found && {
+            name: found.name,
+            columns: Object.fromEntries(
+              found.columns
+                .filter((one) => one.status === "active")
+                .map((one) => [one.name, { type: one.type, references: one.referenceTable }]),
+            ),
+          }
+        );
+      };
+      const problem = rulePathProblem(rule.when, tableNamed(own.referenceTable), tableNamed);
       if (problem) refuse(problem);
     });
     if (follows) recompile.push(table);
@@ -841,7 +888,7 @@ async function setPolicy(
       if ("everyone" in when) return sql`true`;
       const path = rulePath(when.column);
       if (path.through !== undefined) {
-        return throughReference(trx, role, schema, table.id, path.column, path.through, when);
+        return throughReference(trx, role, schema, table.id, when.column, when);
       }
       const column = await physical(when.column);
       if ("is" in when) {

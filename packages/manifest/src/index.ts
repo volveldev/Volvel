@@ -396,6 +396,8 @@ export {
   type OnDelete,
   type RowCondition,
   type RowRule,
+  RULE_PATH_MAX_STEPS,
+  type RulePathTable,
   ruleColumnProblem,
   ruleColumnTypes,
   rulePath,

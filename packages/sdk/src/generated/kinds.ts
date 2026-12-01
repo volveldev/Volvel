@@ -1448,17 +1448,17 @@ export type TableBody = {
         /** Always `true`. */
         everyone: true;
       } | {
-        /** The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. */
+        /** The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
         column: string;
         /** Always `principal`. */
         is: "principal";
       } | {
-        /** The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. */
+        /** The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
         column: string;
         /** Always `groups`. */
         in: "groups";
       } | {
-        /** The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. */
+        /** The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
         column: string;
         /** What the column is compared with. */
         equals: {

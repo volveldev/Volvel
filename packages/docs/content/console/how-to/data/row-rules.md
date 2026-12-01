@@ -56,7 +56,15 @@ A rule can compare a column of the row that a reference column points to, in pla
 4. Press **Save who sees rows**.
 :::
 
-George Lewis now reads the visit requests for his pets, and no others. A rule reads one step through a reference: `pet.client_code`, not `pet.client.code`.
+George Lewis now reads the visit requests for his pets, and no others.
+
+### Follow a second reference
+
+A path can go one reference further. When a pet names its owner by a reference, `client`, in place of a copy of the code, the visit request's rule reads the code of the client of its pet: `pet.client.code`.
+
+In **Column**, the columns of the second table are under the first reference, then the second: "Through pet, then its client, a row of clients". Choose `pet.client.code`. The heading says "People whose client_id is in the code of the client of its pet may read the row."
+
+A path takes at most three steps: two references, then the column it compares. Each step but the last is a reference column of the table it reaches.
 
 The rule is decided by the row it is on. The other table's own rules do not change the answer: George sees his pets' requests whether or not a rule lets him read the pet itself. The rule reads the matching rows of the other table once for each request, by their keys, so it is as quick as a rule on a column of the row's own.
 
@@ -73,7 +81,9 @@ policy:
           attribute: client_id
 ```
 
-A deploy, and a save in the console, refuses a rule whose path does not lead to a column it can compare, and names the path: a reference the table does not have, a column that is not a reference, or a column the other table does not have. While a rule reads a column through a reference, that column cannot be removed or renamed from the other table: change the rule first, or in the same deploy.
+A path through two references is written the same way: `column: pet.client.code`.
+
+A deploy, and a save in the console, refuses a rule whose path does not lead to a column it can compare, and names the path: a reference the table does not have, a step that is not a reference, a table that is not there, a column a table on the way does not have, or a path of more than three steps. While a rule reads a column through a reference, no column the path reads can be removed or renamed, on any table on the way: not the pet's `client`, nor the client's `code`. Change the rule first, or in the same deploy.
 
 ## The rules, one by one
 
@@ -100,6 +110,6 @@ A deploy, and a save in the console, refuses a rule whose path does not lead to 
 - **"This person would see no rows." / "Someone in this group would see no rows."** No rule gives them a row. Check the column holds the group's key or the attribute's value exactly as it is written.
 - **A rule names a column that is not in the list.** Only ID and text columns are offered for a person, ID, text and enum columns for a group, and also whole-number columns for an attribute. The same holds for the columns offered under a reference.
 - **"The columns of … could not be read, so none of them is offered."** You may not read the definition of the table a reference points to. Ask for `resource:read` on it, or write the path, such as `pet.client_code`, in the table's file.
-- **"A row rule of "visit_requests" reads a column through a reference that no longer leads to one it can compare."** Under it is the path, such as `"visit_requests": "pet.client_code" reads "client_code", and "pets" has no such column`. Put the column back on the other table, or change the rule.
+- **"A row rule of "visit_requests" reads a column through a reference that no longer leads to one it can compare."** Under it is the path, such as `"visit_requests": "pet.client_code" reads "client_code", and "pets" has no such column`. Put the column back on the other table, or change the rule. For a path through two references, the step named may be the middle one: `"visit_requests": "pet.client.code" reads "client", and "pets" has no such column`.
 - **The rows still show to someone who should not see them.** They hold `data_all:read`, or a rule that says "Everyone with access may read the row." is still there.
 - The console has no column masks and no way to hide one column of a row.

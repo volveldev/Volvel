@@ -42,11 +42,17 @@ export function policyText(policy: { type: string; column?: string; rules?: Rule
 
 /**
  * A rule's column in words. One of the row's own is its name; one read through a reference,
- * `client.code`, is "the code of its client".
+ * `client.code`, is "the code of its client", and through two, `pet.client.code`, "the code of
+ * the client of its pet".
  */
 export function columnWords(column: string): string {
-  const dot = column.indexOf(".");
-  return dot < 0 ? column : `the ${column.slice(dot + 1)} of its ${column.slice(0, dot)}`;
+  const steps = column.split(".");
+  if (steps.length < 2) return column;
+  const [reference, ...rest] = steps;
+  return `${rest
+    .reverse()
+    .map((step) => `the ${step} of `)
+    .join("")}its ${reference}`;
 }
 
 /** One rule in words: "People in the group named in team may read". */
@@ -85,16 +91,18 @@ interface RuleColumn {
   references?: string | null;
 }
 
+/** The tables a table's references point to, each once. */
+const pointedTo = (columns: RuleColumn[]) =>
+  columns.flatMap((column) =>
+    column.type === "reference" && column.references ? [column.references] : [],
+  );
+
 /**
- * The active columns of each table the table's references point to, read when the editor opens,
- * so a rule can read a column of the row a reference leads to: `clinic.code`.
+ * The active columns of each table named, read when the editor opens, so a rule can read a
+ * column of the row a reference leads to: `clinic.code`.
  */
-function useReferenced(root: string | undefined, columns: RuleColumn[]) {
-  const key = [
-    ...new Set(columns.flatMap((column) => (column.references ? [column.references] : []))),
-  ]
-    .sort()
-    .join("\n");
+function useReferenced(root: string | undefined, wanted: string[]) {
+  const key = [...new Set(wanted)].sort().join("\n");
   const [found, setFound] = useState<{
     key: string;
     tables: Record<string, RuleColumn[] | "failed">;
@@ -152,25 +160,55 @@ export function RowRulesEditor({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const identifying = columns.filter((column) => COMPARES.principal.includes(column.type));
-  const referenced = useReferenced(root, columns);
+  // The tables the references point to, then the ones their references point to: a rule follows
+  // at most two references (`pet.client.code`).
+  const near = useReferenced(root, pointedTo(columns));
+  const far = useReferenced(
+    root,
+    Object.values(near.tables).flatMap((found) =>
+      found === "failed" ? [] : pointedTo(found).filter((name) => !(name in near.tables)),
+    ),
+  );
+  const referenced = {
+    loading: near.loading || far.loading,
+    tables: { ...far.tables, ...near.tables },
+  };
   /**
    * The columns a kind of rule can compare: the row's own, then, under each reference, the
-   * columns of the row it points to. A column a rule names that is not offered is kept, so the
-   * select shows what is saved.
+   * columns of the row it points to, then, under each reference of that row, the columns of the
+   * row that one points to. A column a rule names that is not offered is kept, so the select
+   * shows what is saved.
    */
   const options = (kind: Exclude<Kind, "everyone">, current: string) => {
     const fits = (column: RuleColumn) => COMPARES[kind].includes(column.type);
     const own = columns.filter(fits).map((column) => ({ value: column.name, label: column.name }));
+    const read = (table: string) => {
+      const found = referenced.tables[table];
+      return !found || found === "failed" ? [] : found;
+    };
     const through = columns
       .filter((column) => column.type === "reference" && column.references)
       .flatMap((column) => {
-        const target = referenced.tables[column.references as string];
-        if (!target || target === "failed") return [];
-        return target.filter(fits).map((one) => ({
-          value: `${column.name}.${one.name}`,
-          label: `${column.name}.${one.name}`,
-          group: `Through ${column.name}, a row of ${column.references}`,
-        }));
+        const target = column.references as string;
+        const once = read(target)
+          .filter(fits)
+          .map((one) => ({
+            value: `${column.name}.${one.name}`,
+            label: `${column.name}.${one.name}`,
+            group: `Through ${column.name}, a row of ${target}`,
+          }));
+        const twice = read(target)
+          .filter((one) => one.type === "reference" && one.references)
+          .flatMap((one) =>
+            read(one.references as string)
+              .filter(fits)
+              .map((last) => ({
+                value: `${column.name}.${one.name}.${last.name}`,
+                label: `${column.name}.${one.name}.${last.name}`,
+                group: `Through ${column.name}, then its ${one.name}, a row of ${one.references}`,
+              })),
+          );
+        return [...once, ...twice];
       });
     const all = [...own, ...through];
     return current && !all.some((one) => one.value === current)
