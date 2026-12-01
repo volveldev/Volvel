@@ -518,6 +518,67 @@ test("an operator turns workers off for a tenant and reads its retention from th
   expect(await within(history).findByRole("button", { name: "Change how long" })).toBeTruthy();
 });
 
+test("an operator turns the assistant off for a tenant and on again, from Tenant powers (#260)", async () => {
+  let blocked = false;
+  routes[`GET ${base}`] = () => ({
+    managedWorkers: true,
+    assistantBlocked: blocked,
+    assistantOffByInstance: false,
+  });
+  routes[`PATCH ${base}`] = (body) => {
+    blocked = (body as { assistantBlocked: boolean }).assistantBlocked;
+    return {};
+  };
+  routes[`GET ${base}/retention`] = () => ({
+    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+  });
+  const { TenantPowers } = await import("./screens/TenantPowers.tsx");
+  show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);
+  const section = await screen.findByRole("region", { name: "The assistant" });
+  await within(section).findByText("Tenants may use the assistant with their own key.");
+  fireEvent.click(within(section).getByRole("button", { name: "Turn the assistant off for it" }));
+  await within(section).findByText("An operator turned the assistant off for this tenant.");
+  expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ assistantBlocked: true });
+  fireEvent.click(within(section).getByRole("button", { name: "Let it use the assistant" }));
+  await within(section).findByText("Tenants may use the assistant with their own key.");
+  expect(calls.filter((c) => c.method === "PATCH").at(-1)?.body).toEqual({
+    assistantBlocked: false,
+  });
+});
+
+test("with ASSISTANT_OFF, Tenant powers says so and its button is disabled, with the reason (#260)", async () => {
+  routes[`GET ${base}`] = () => ({
+    managedWorkers: true,
+    assistantBlocked: false,
+    assistantOffByInstance: true,
+  });
+  routes[`GET ${base}/retention`] = () => ({
+    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+  });
+  const { TenantPowers } = await import("./screens/TenantPowers.tsx");
+  show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);
+  const section = await screen.findByRole("region", { name: "The assistant" });
+  const reason = await within(section).findByText(/ASSISTANT_OFF is set where the instance runs/);
+  const button = within(section).getByRole("button", { name: "Turn the assistant off for it" });
+  expect((button as HTMLButtonElement).disabled).toBe(true);
+  expect(button.getAttribute("aria-describedby")).toBe(reason.id);
+});
+
+test("Tenant powers says when the tenant could not be read, in the assistant's section too (#260)", async () => {
+  routes[`GET ${base}`] = () =>
+    new Response(JSON.stringify({ status: 500, detail: "The database is not answering." }), {
+      status: 500,
+    });
+  routes[`GET ${base}/retention`] = () => ({
+    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+  });
+  const { TenantPowers } = await import("./screens/TenantPowers.tsx");
+  show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);
+  const section = await screen.findByRole("region", { name: "The assistant" });
+  await within(section).findByText(/The database is not answering/);
+  expect(within(section).queryByRole("button", { name: /assistant/ })).toBeNull();
+});
+
 test("a tenant admin turns writing code in the console off and on, after being asked (D17)", async () => {
   let on = true;
   routes[`GET ${base}`] = () => ({ name: "Acme", slug: "acme", mayRename: true, consoleCode: on });

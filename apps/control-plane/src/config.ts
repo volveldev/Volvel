@@ -124,6 +124,11 @@ export interface Limits {
   exportStallSeconds: number;
   /** Minutes one export may take, however it is read. 0: no limit. */
   exportMaxMinutes: number;
+  /**
+   * The assistant is off for every tenant, whatever their settings say: nothing is sent to a
+   * provider. The operator's switch for the whole instance (#260).
+   */
+  assistantOff: boolean;
 }
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -359,12 +364,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     exportsPerTenant: whole("EXPORTS_PER_TENANT", 1, 100) ?? 1,
     exportStallSeconds: whole("EXPORT_STALL_SECONDS", 1, 86_400) ?? 60,
     exportMaxMinutes: whole("EXPORT_MAX_MINUTES", 0, 10_080) ?? 30,
+    assistantOff: (value("ASSISTANT_OFF") ?? "false") === "true",
   };
   const docsUrl = value("DOCS_URL");
   url("DOCS_URL", docsUrl, ["http:", "https:"]);
   const pausedRaw = value("TRIGGERS_PAUSED");
   if (pausedRaw !== undefined && pausedRaw !== "true" && pausedRaw !== "false") {
     problems.push("TRIGGERS_PAUSED must be true or false.");
+  }
+  const assistantOffRaw = value("ASSISTANT_OFF");
+  if (assistantOffRaw !== undefined && assistantOffRaw !== "true" && assistantOffRaw !== "false") {
+    problems.push("ASSISTANT_OFF must be true or false.");
   }
   const workerUid = id("MANAGED_WORKER_UID");
   const workerGid = id("MANAGED_WORKER_GID");

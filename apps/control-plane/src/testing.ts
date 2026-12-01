@@ -64,6 +64,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
       exportsPerTenant: 1,
       exportStallSeconds: 60,
       exportMaxMinutes: 30,
+      assistantOff: false,
     },
     ...overrides,
   };

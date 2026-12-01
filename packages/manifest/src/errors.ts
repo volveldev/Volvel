@@ -337,6 +337,18 @@ export const ERROR_CODES = {
     "The response names each page. Move each to another version or take the widget off it, then remove it.",
   ),
 
+  // The assistant.
+  assistant_key_refused: code(
+    400,
+    "The provider refused the assistant's key",
+    "The response carries the provider's words. Nothing was saved. Check the key, or make a new one at the provider, and send it again.",
+  ),
+  assistant_provider_unreachable: code(
+    502,
+    "The assistant's provider could not be reached",
+    "The key could not be checked, so it was not saved. Try again; if it goes on, an operator can check that the instance may reach the provider.",
+  ),
+
   // Moving a tenant.
   import_refused: code(
     400,

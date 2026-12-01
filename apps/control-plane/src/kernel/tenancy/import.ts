@@ -983,6 +983,14 @@ export async function importTenant(
         .where("tenant_id", "=", tenantId)
         .execute();
 
+      // The assistant keeps its sealed key and arrives turned off, so a copy spends nothing at
+      // the provider until a tenant admin turns it on here.
+      await trx
+        .updateTable("tenant_assistant")
+        .set({ enabled: false })
+        .where("tenant_id", "=", tenantId)
+        .execute();
+
       // A provider was told the addresses of the instance the tenant came from, and a
       // domain was proved to that instance. Both are confirmed again here.
       await trx

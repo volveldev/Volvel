@@ -39,6 +39,7 @@ export interface PermissionKind {
 export const BUILTIN_ROLE_NAMES: readonly string[] = [
   "agent_runner",
   "app_maintainer",
+  "assistant_user",
   "deployer",
   "developer",
   "doc_writer",
@@ -214,6 +215,29 @@ export const PERMISSION_KINDS: readonly PermissionKind[] = [
       read: "See the tenant's identity providers, their domains and who is linked to them.",
       write:
         "Connect and change identity providers, prove domains, map groups, and require single sign-on.",
+    },
+  },
+  {
+    kind: "assistant",
+    label: "Assistant",
+    group: "Tenant",
+    scope: "tenant",
+    explicit: true,
+    verbs: {
+      read: "See your own past chats with the assistant. A wildcard does not give this.",
+      write:
+        "Chat with the assistant, and rename and delete your own chats. It acts as you, with your permissions, and asks before every change it makes. A wildcard does not give this.",
+    },
+  },
+  {
+    kind: "assistant_settings",
+    label: "Assistant settings",
+    group: "Tenant",
+    scope: "tenant",
+    verbs: {
+      read: "See the assistant's provider and model, whether a key is set, its cap and the tokens used. Never the key.",
+      write:
+        "Choose the assistant's provider, model and key, turn it on or off, and set a monthly cap.",
     },
   },
   {

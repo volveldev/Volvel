@@ -9,6 +9,10 @@ import { RetentionSettings } from "./Retention.tsx";
 interface TenantState {
   managedWorkers: boolean;
   managedWorkersLocked?: boolean;
+  /** An operator turned the assistant off for this tenant. */
+  assistantBlocked?: boolean;
+  /** `ASSISTANT_OFF` is set where the instance runs. */
+  assistantOffByInstance?: boolean;
 }
 interface Policy {
   effective: Record<
@@ -19,14 +23,15 @@ interface Policy {
 
 /**
  * What an operator may do to a tenant without opening it, so without an access grant:
- * whether the instance starts workers for it, and how long its history is kept. Both are
- * the instance's to say, and neither shows anything inside the tenant.
+ * whether the instance starts workers for it, how long its history is kept, and whether it
+ * may use the assistant. Each is the instance's to say, and none shows anything inside the tenant.
  */
 export function TenantPowers({ tenant }: { tenant: { id: string; name: string } }) {
   const base = `/tenants/${tenant.id}`;
   const state = useLoad<TenantState>(base);
   const policy = useLoad<Policy>(`${base}/retention`);
   const [busy, setBusy] = useState(false);
+  const [blocking, setBlocking] = useState(false);
   const [open, setOpen] = useState(false);
 
   const setWorkers = async (on: boolean) => {
@@ -43,6 +48,23 @@ export function TenantPowers({ tenant }: { tenant: { id: string; name: string } 
       notify.error(error);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const setAssistantBlocked = async (blocked: boolean) => {
+    setBlocking(true);
+    try {
+      await api.patch(base, { assistantBlocked: blocked });
+      notify.success(
+        blocked
+          ? `The assistant is off for ${tenant.name}. Only an operator can turn it on again.`
+          : `${tenant.name} may use the assistant with its own key.`,
+      );
+      await state.reload();
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setBlocking(false);
     }
   };
 
@@ -75,6 +97,41 @@ export function TenantPowers({ tenant }: { tenant: { id: string; name: string } 
           </>
         ) : (
           <Loading what="this tenant's workers" />
+        )}
+      </section>
+      <section aria-label="The assistant" className="flex flex-col gap-2">
+        <SectionLabel>The assistant</SectionLabel>
+        {state.error ? (
+          <ErrorState error={state.error} what="this tenant's assistant" onRetry={state.reload} />
+        ) : state.data ? (
+          <>
+            <p id={`assistant-${tenant.id}`} className="m-0 text-body-sm">
+              {state.data.assistantOffByInstance
+                ? "ASSISTANT_OFF is set where the instance runs, so the assistant is off for every tenant. Unset it and restart to change this."
+                : state.data.assistantBlocked
+                  ? "An operator turned the assistant off for this tenant."
+                  : "Tenants may use the assistant with their own key."}
+              {state.data.assistantOffByInstance && state.data.assistantBlocked
+                ? " An operator also turned it off for this tenant."
+                : ""}
+            </p>
+            <span>
+              <Button
+                size="small"
+                loading={blocking}
+                disabled={state.data.assistantOffByInstance === true}
+                aria-describedby={`assistant-${tenant.id}`}
+                {...(state.data.assistantBlocked ? {} : { variant: "danger" as const })}
+                onClick={() => void setAssistantBlocked(!state.data?.assistantBlocked)}
+              >
+                {state.data.assistantBlocked
+                  ? "Let it use the assistant"
+                  : "Turn the assistant off for it"}
+              </Button>
+            </span>
+          </>
+        ) : (
+          <Loading what="this tenant's assistant" />
         )}
       </section>
       <section aria-label="History kept" className="flex flex-col gap-2">

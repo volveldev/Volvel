@@ -85,6 +85,7 @@ describe("configuration", () => {
         exportsPerTenant: 1,
         exportStallSeconds: 60,
         exportMaxMinutes: 30,
+        assistantOff: false,
       },
     });
   });
@@ -264,6 +265,14 @@ test("the assistant's scripted provider is offered only when a folder of scripts
     "/tmp/scripts",
   );
   expect(loadConfig(valid).assistantScriptsDir).toBeUndefined();
+});
+
+test("ASSISTANT_OFF turns the assistant off for every tenant, and is true or false", () => {
+  expect(loadConfig({ ...valid, ASSISTANT_OFF: "true" }).limits.assistantOff).toBe(true);
+  expect(loadConfig(valid).limits.assistantOff).toBe(false);
+  expect(() => loadConfig({ ...valid, ASSISTANT_OFF: "yes" })).toThrow(
+    /ASSISTANT_OFF must be true or false/,
+  );
 });
 
 describe("the table of settings", () => {

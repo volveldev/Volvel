@@ -239,6 +239,12 @@ export const CONFIG_VARS = {
     default: "false",
     description: "`true` pauses every trigger of the instance, whatever the console says.",
   },
+  ASSISTANT_OFF: {
+    group: "Limits",
+    default: "false",
+    description:
+      "`true` turns the assistant off for every tenant, whatever their settings say. Nothing is sent to a provider.",
+  },
 
   SMTP_URL: {
     group: "Mail",
