@@ -595,6 +595,19 @@ describe("events, can and listens", () => {
     expect(fillText("Mark {number}", undefined, (value) => value)).toBe("Mark this record");
   });
 
+  test("a reference is written as its row's name, and `{reference.column}` as that row's column", () => {
+    const row = { number: "V-1", clinic: "c-1" };
+    const names = { clinic: { "c-1": "Riverside" }, "clinic.code": { "c-1": "riverside" } };
+    const same = (value: string) => value;
+    expect(fillText("Order for {clinic} ({clinic.code})?", row, same, false, names)).toBe(
+      "Order for Riverside (riverside)?",
+    );
+    // A row the reader may not read has no name: the ID is never written in its place.
+    expect(fillText("At {clinic.code}", row, same, false, {})).toBe("At ");
+    expect(fillText("At {clinic}", row, same)).toBe("At c-1");
+    expect(fillText("At {clinic.code}", undefined, same)).toBe("At this record");
+  });
+
   test("a view is given close inside a sheet, and which of its rows is open", async () => {
     const onNavigate = vi.fn();
     show([tableWidget()], clientOf(), { over: true, overRecord: "b", onNavigate });

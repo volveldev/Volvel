@@ -946,3 +946,72 @@ describe("the name of an app and of its interface (BLD-06, D52)", () => {
     expect(app(long).ok).toBe(false);
   });
 });
+
+describe("the columns a confirmation's words name (#280)", () => {
+  const clinics = {
+    columns: { code: { type: "text", unique: true }, name: { type: "text" } },
+    display: "name",
+  } as unknown as TableBody;
+  const visits = {
+    columns: {
+      number: { type: "text" },
+      clinic: { type: "reference", references: "clinics" },
+    },
+  } as unknown as TableBody;
+  const tables = (path: string) =>
+    path === "clinics" ? clinics : path === "visits" ? visits : undefined;
+  const page = (text: string): InterfaceBody => ({
+    title: "Desk",
+    pages: [
+      {
+        id: "main",
+        title: "Visits",
+        widgets: [
+          {
+            id: "list",
+            type: "core/table",
+            at: { x: 0, y: 0, w: 12, h: 6 },
+            data: {
+              rows: {
+                source: {
+                  visual: {
+                    table: "visits",
+                    joins: ["clinic"],
+                    columns: ["number", "clinic", "clinic.code"],
+                  },
+                },
+              },
+            },
+            config: {
+              rowActions: [
+                {
+                  id: "close",
+                  label: "Close",
+                  action: {
+                    confirm: { title: "Close it?", text },
+                    steps: [{ do: "message", text: "Closed." }],
+                  },
+                },
+              ],
+            },
+          } as PageWidget,
+        ],
+      },
+    ],
+  });
+  const said = (text: string) =>
+    checkInterface(page(text), tables).map((issue) => `${issue.path} ${issue.message}`);
+
+  it("takes a column, a reference, a column of the row it points to, and a joined column", () => {
+    expect(said("Close {number} at {clinic} ({clinic.code}, {clinic_code})?")).toEqual([]);
+  });
+
+  it("refuses a column the table lacks, one the other table lacks, and a path through a column that is no reference, naming each", () => {
+    const at = "/body/pages/0/widgets/0/config/rowActions/0/action/confirm/text";
+    expect(said("Close {numbr} at {clinic.cod} ({number.code})?")).toEqual([
+      `${at} {numbr}: there is no column "numbr" in the table "visits"`,
+      `${at} {clinic.cod}: there is no column "cod" in the table "clinics"`,
+      `${at} {number.code}: "number" is not a reference, so it has no row to read "code" from`,
+    ]);
+  });
+});

@@ -24,6 +24,7 @@ import {
 } from "@volvel/widgets/action";
 
 export * from "@volvel/widgets/action";
+export * from "./placeholders.js";
 
 // ---------------------------------------------------------------------------
 // Schemas

@@ -11,7 +11,12 @@ import { SampleRecordProvider } from "./kit/inspector/confirmPreview.tsx";
 import type { Env } from "./kit/inspector/controls.tsx";
 import { type Catalog, configOf } from "./kit/inspector/model.ts";
 import { ActionRules, RulesTab } from "./kit/inspector/RulesTab.tsx";
-import { type GroupChoice, parseTokens, rulesSummary } from "./kit/inspector/timelineModel.ts";
+import {
+  fillTokens,
+  type GroupChoice,
+  parseTokens,
+  rulesSummary,
+} from "./kit/inspector/timelineModel.ts";
 import { show } from "./testing.tsx";
 
 const catalog: Catalog = {
@@ -183,6 +188,18 @@ test("the trigger line, then steps on a rail, built as board 4 draws them", asyn
     { field: "number" },
     { text: " as paid?" },
   ]);
+  // A column of the row a reference points to is one token, and the preview names it.
+  expect(parseTokens("Order for {clinic.code}")).toEqual([
+    { text: "Order for " },
+    { field: "clinic.code" },
+  ]);
+  const sample = { clinic: "6f1c2a10-0000-4000-8000-000000000001", number: "V-1" };
+  expect(fillTokens("{number} at {clinic} ({clinic.code})", sample)).toBe(
+    "V-1 at Clinic (Clinic code)",
+  );
+  expect(fillTokens("{clinic}", sample, { clinic: { [sample.clinic]: "Riverside" } })).toBe(
+    "Riverside",
+  );
 });
 
 test("steps are put in order from the keyboard, and each card is its sentence until it is opened", () => {

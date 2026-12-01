@@ -9,6 +9,7 @@ import {
   type LastValue,
   type PageFilter,
   type PageWidget,
+  placeholderPaths,
   type VisualBucket,
   type VisualCondition,
   type VisualQuery,
@@ -437,6 +438,8 @@ export async function readWidget(
   const filters = new Map(request.filters.map((filter) => [filter.name, filter]));
 
   const catalog = await workspaceCatalog(kernel, tenantId, workspaceId);
+  // The columns the page's words read through a reference (`{clinic.code}`), by reference.
+  const through = placeholderPaths(request.widgets ?? [widget]);
   const scope = await scopeFor(
     kernel,
     tenantId,
@@ -543,7 +546,12 @@ export async function readWidget(
       if (!pointed || !(await ctx.allowed("data:read", where))) continue;
       const described = await describeTable(owner, workspaceId, target);
       const display = displayColumn(described);
-      if (!display) continue;
+      // `{clinic.code}` in the page's words reads a column of the row a reference points to: as
+      // `names["clinic.code"]`, beside the row's name. A column the table does not have is left out.
+      const fields = [...(through.get(column.name) ?? [])].filter((field) =>
+        described.columns.some((one) => one.name === field),
+      );
+      if (!display && fields.length === 0) continue;
       const pointedScope = await scopeFor(
         kernel,
         tenantId,
@@ -553,11 +561,16 @@ export async function readWidget(
       const read = await withData(kernel, tenantId, pointedScope, (data) =>
         findRows(data, described, { filter: { column: "id", op: "in", value: ids }, limit: 200 }),
       );
-      found[column.name] = {};
+      const keep = (name: string, id: unknown, value: unknown) => {
+        if (value === null || value === undefined) return;
+        found[name] ??= {};
+        (found[name] as Record<string, string>)[String(id)] =
+          typeof value === "object" ? JSON.stringify(value) : String(value);
+      };
+      if (display) found[column.name] ??= {};
       for (const row of read.items) {
-        const name = row[display];
-        if (name !== null && name !== undefined)
-          (found[column.name] as Record<string, string>)[String(row.id)] = String(name);
+        if (display) keep(column.name, row.id, row[display]);
+        for (const field of fields) keep(`${column.name}.${field}`, row.id, row[field]);
       }
     }
     return found;

@@ -37,6 +37,7 @@ import {
   useActions,
   whyNotRun,
 } from "./actions.tsx";
+import type { ConfirmFacts } from "./confirmWords.ts";
 import { Frame, nameOf } from "./Frame.tsx";
 import { useFilterHost } from "./filterHost.ts";
 import {
@@ -260,6 +261,8 @@ interface GridContext {
   /** The page's record id, and its row when a widget has read it. */
   record: string | undefined;
   thisRow: Readonly<Record<string, unknown>> | undefined;
+  /** What was read with the page's record: the names its references point at, for `{column}`. */
+  thisFacts: ConfirmFacts | undefined;
   user: ActingUser | undefined;
   /** While building as a group ("View as"): who the page is judged for, and what to call them. */
   viewing: { user: ActingUser; name: string } | undefined;
@@ -267,7 +270,7 @@ interface GridContext {
   groupNames: Readonly<Record<string, string>> | undefined;
   /** A reorder on the phone's drawing: the widget is read before another, or last. */
   movePhone(id: string, before: string | undefined): void;
-  onRecord(row: Readonly<Record<string, unknown>>): void;
+  onRecord(row: Readonly<Record<string, unknown>>, facts?: ConfirmFacts): void;
   /** Closes the sheet or modal the page is shown in; absent when it is not. */
   onClose: (() => void) | undefined;
   overRecord: string | undefined;
@@ -388,6 +391,7 @@ function Cell({
     run,
     record,
     thisRow,
+    thisFacts,
     user,
     onRecord,
     onClose,
@@ -502,6 +506,7 @@ function Cell({
         at: `on/${event}`,
         record: id,
         row: id ? lookup(id) : undefined,
+        facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
         group: groupOf(payload),
         input: groupInput,
         // A tenant's frame can send an event with no click: what it would change is confirmed first.
@@ -568,7 +573,7 @@ function Cell({
     if (!record) return;
     for (const wire of Object.values(seen ?? {})) {
       if (wire.shape === "record" && wire.record && String(wire.record.id) === record)
-        onRecord(wire.record);
+        onRecord(wire.record, factsOf(wire));
     }
   }, [seen, record]);
   // What views read beyond the contract's props: how to close the sheet they are in, and which row is open.
@@ -754,7 +759,7 @@ function Cell({
                             : record
                               ? thisRow
                               : undefined,
-                        facts: factsOf(rowsRead ?? recordRead),
+                        facts: factsOf(rowsRead ?? recordRead) ?? thisFacts,
                         input: groupInput,
                         inputs: given?.inputs,
                         ...amongOf(),
@@ -1261,6 +1266,11 @@ export function PageView({
   // Each action that ran makes every widget read again, on top of the host's own refresh.
   const [ran, setRan] = useState(0);
   const [thisRow, setThisRow] = useState<Readonly<Record<string, unknown>>>();
+  const [thisFacts, setThisFacts] = useState<ConfirmFacts>();
+  const onRecord = useCallback((row: Readonly<Record<string, unknown>>, facts?: ConfirmFacts) => {
+    setThisRow(row);
+    setThisFacts(facts);
+  }, []);
   // The row last chosen in each table or list another widget follows, by widget id.
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
   const followed = useMemo(
@@ -1287,7 +1297,8 @@ export function PageView({
         rows?.shape === "rows"
           ? rows.rows.find((one) => String(one.id ?? "") === record)
           : undefined;
-      return { widget, at, record, ...(row ? { row } : {}) };
+      const facts = factsOf(rows);
+      return { widget, at, record, ...(row ? { row } : {}), ...(facts ? { facts } : {}) };
     } catch {
       return { widget, at, record };
     }
@@ -1771,11 +1782,12 @@ export function PageView({
     },
     record,
     thisRow,
+    thisFacts,
     user,
     viewing: viewUser && viewAs ? { user: viewUser, name: viewAs.name } : undefined,
     groupNames: groupNames ?? user?.groupNames,
     movePhone,
-    onRecord: setThisRow,
+    onRecord,
     onClose: over ? () => onNavigate?.({ close: true }) : overlay ? () => {} : undefined,
     overRecord,
     pages,

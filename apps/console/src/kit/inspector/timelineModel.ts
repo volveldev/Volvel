@@ -3,7 +3,14 @@
  * them: a step in one line, a confirmation's `{column}` tokens, the groups an action or a widget
  * names, the tests a column offers, and the rules summary.
  */
-import { type PageWidget, parseGroupPath } from "@volvel/manifest";
+import {
+  fillPlaceholders,
+  isUuid,
+  type PageWidget,
+  parseGroupPath,
+  placeholderName,
+  splitPlaceholders,
+} from "@volvel/manifest";
 import {
   type Action,
   type ActionContext,
@@ -56,32 +63,35 @@ export function stepSummary(
   }
 }
 
-/** A column named between braces, as a confirmation writes it: `Mark {number} as paid?`. */
+/**
+ * A column named between braces, as a confirmation writes it: `Mark {number} as paid?`, or a
+ * column of the row a reference points to, `{clinic.code}`. `field` is what is between the braces.
+ */
 export type TokenPart = { text: string } | { field: string };
 
-const TOKEN = /\{([a-z][a-z0-9_]*)\}/g;
-
 export function parseTokens(text: string): TokenPart[] {
-  const parts: TokenPart[] = [];
-  let last = 0;
-  for (const found of text.matchAll(TOKEN)) {
-    const at = found.index ?? 0;
-    if (at > last) parts.push({ text: text.slice(last, at) });
-    parts.push({ field: found[1] as string });
-    last = at + found[0].length;
-  }
-  if (last < text.length) parts.push({ text: text.slice(last) });
-  return parts;
+  return splitPlaceholders(text).map((part) =>
+    "field" in part ? { field: placeholderName(part.field) } : part,
+  );
 }
 
-/** The words with each `{column}` replaced by that column of the sample record. */
+/**
+ * The words with each `{column}` replaced by that column of the sample record: a reference by the
+ * name of the row it points to, when `names` has it, as the served app writes it.
+ */
 export function fillTokens(
   text: string,
   record: Readonly<Record<string, unknown>> | undefined,
+  names?: Readonly<Record<string, Readonly<Record<string, string>>>>,
 ): string {
-  return text.replace(TOKEN, (_all, name: string) => {
-    const value = record?.[name];
-    return value === undefined || value === null ? heading(name) : String(value);
+  return fillPlaceholders(text, (one) => {
+    const name = placeholderName(one);
+    const value = record?.[one.column];
+    if (value === undefined || value === null) return heading(name);
+    const named = names?.[name]?.[String(value)];
+    if (named !== undefined) return named;
+    // A row's ID says nothing to whoever reads it: the preview names the column in its place.
+    return one.through || isUuid(value) ? heading(name) : String(value);
   });
 }
 

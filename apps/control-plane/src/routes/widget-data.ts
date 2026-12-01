@@ -230,7 +230,10 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "For a filter of type `choice` that names a table's column with `from` and lists " +
             "no `choices`: the column's distinct values, sorted, at most 200, read as the " +
             "caller reads the table (its row policy applies). An enum column gives its own " +
-            "values. Authorized as the widget data of the page is.",
+            "values. A reference column gives the rows it points to, each by the value a link " +
+            "names it by (its table's unique key, or else its display), with its display as " +
+            "the label and how many rows point to it as the count, read as the caller reads " +
+            "both tables. Authorized as the widget data of the page is.",
           tags: ["apps", "dashboards"],
           params: Type.Object({ t: Id, w: Id }),
           querystring: Type.Object({
@@ -244,6 +247,7 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             200: Type.Object({
               values: Type.Array(Type.String()),
               labels: Type.Optional(Type.Record(Type.String(), Type.String())),
+              counts: Type.Optional(Type.Record(Type.String(), Type.Integer())),
             }),
           },
         },
@@ -288,6 +292,76 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ...(Object.keys(labels).length > 0 ? { labels } : {}),
           };
         }
+        const scope = await scopeFor(
+          kernel,
+          at.tenantId,
+          ctx.principal,
+          await ctx.allowed("data_all:read", {
+            ...at,
+            resourceId: table.resourceId ?? undefined,
+          }),
+        );
+        // A reference offers the rows it points to: each by the value a link names it by, its
+        // display as the label, and how many rows point to it. They are read through the other
+        // table's view, so a row the reader's rules hide there is not offered.
+        const pointsTo = column.referenceTable;
+        const other = pointsTo ? catalog.visual.get(pointsTo) : undefined;
+        if (pointsTo && other?.key && other.display) {
+          const key = `${column.name}.${other.key}`;
+          const shown = `${column.name}.${other.display}`;
+          // A table named by its display has one column to read for both.
+          const same = key === shown;
+          const named = writeVisual(
+            {
+              table: table.name,
+              joins: [column.name],
+              groupBy: same ? [{ column: key }] : [{ column: key }, { column: shown }],
+              measures: [{ fn: "count", as: "rows" }],
+              sort: [{ by: shown }],
+              limit: MAX_OPTIONS,
+            },
+            catalog.visual,
+            [{ column: key, op: "not_null" }],
+            "/filter",
+          );
+          const result = await runQuery(kernel, {
+            ...at,
+            scope,
+            text: named.sql,
+            parameters: named.parameters,
+            limit: MAX_OPTIONS,
+            mayRead: async (read) => {
+              if (read.name === table.name) return;
+              const may = await ctx.allowed("data:read", {
+                ...at,
+                resourceId: read.resourceId ?? undefined,
+              });
+              if (!may) {
+                throw forbiddenBecause(
+                  `This needs the data:read permission on the table "${read.name}".`,
+                );
+              }
+            },
+          });
+          const values: string[] = [];
+          const labels: Record<string, string> = {};
+          const counts: Record<string, number> = {};
+          for (const row of result.rows) {
+            const [value, label, count] = same ? [row[0], row[0], row[1]] : row;
+            if (value === null || value === undefined || value === "") continue;
+            const text = String(value);
+            // A display that is not unique names each of its rows: they are one choice.
+            if (!(text in counts)) values.push(text);
+            counts[text] = (counts[text] ?? 0) + Number(count ?? 0);
+            if (label !== null && label !== undefined && String(label) !== text)
+              labels[text] = String(label);
+          }
+          return {
+            values,
+            ...(Object.keys(labels).length > 0 ? { labels } : {}),
+            counts,
+          };
+        }
         const written = writeVisual(
           {
             table: table.name,
@@ -298,15 +372,6 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           catalog.visual,
           [{ column: column.name, op: "not_null" }],
           "/filter",
-        );
-        const scope = await scopeFor(
-          kernel,
-          at.tenantId,
-          ctx.principal,
-          await ctx.allowed("data_all:read", {
-            ...at,
-            resourceId: table.resourceId ?? undefined,
-          }),
         );
         const result = await runQuery(kernel, {
           ...at,

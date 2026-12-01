@@ -1,6 +1,7 @@
 import {
   conditionProblem,
   groupName,
+  isUuid,
   type LastValue,
   VISUAL_BUCKETS,
   VISUAL_FUNCTIONS,
@@ -48,6 +49,10 @@ const MAX_SEARCH_COLUMNS = 12;
 export interface VisualTable {
   /** The table's columns by name, with what each holds and, for a reference, the table it points to. */
   columns: Map<string, { type: string; references: string | null }>;
+  /** The column that names a row where a reference points to it: what a search through one reads. */
+  display?: string;
+  /** The column a filter on a reference names a row by, as `rowKeyColumn` chooses it. */
+  key?: string;
 }
 /** The workspace's tables by path, as far as the caller may read them. */
 export type VisualCatalog = Map<string, VisualTable>;
@@ -152,7 +157,7 @@ export function compileVisual(
     if (second === undefined) {
       const found = own.get(first);
       if (!found) throw new VisualRefused(path, `${query.table} has no column "${first}"`);
-      return { sql: `t.${quoted(first)}`, type: found.type };
+      return { sql: `t.${quoted(first)}`, type: found.type, references: found.references };
     }
     const through = joins.get(first);
     if (!through) {
@@ -163,13 +168,84 @@ export function compileVisual(
     }
     const found = through.columns.get(second);
     if (!found) throw new VisualRefused(path, `${through.table} has no column "${second}"`);
-    return { sql: `${joined(first)}.${quoted(second)}`, type: found.type };
+    return {
+      sql: `${joined(first)}.${quoted(second)}`,
+      type: found.type,
+      references: found.references,
+    };
   };
 
   const parameters: unknown[] = [];
   const bind = (value: unknown) => {
     parameters.push(value);
     return `$${parameters.length}`;
+  };
+
+  /**
+   * The rows of the table a reference points to whose column passes a test, as a subquery of
+   * their IDs. It reads that table's view, so the reader's own rules there decide which rows it
+   * can match, and Postgres runs it once for the query, not once for each row.
+   */
+  const pointedRows = (
+    references: string | null,
+    pick: (table: VisualTable) => string | undefined,
+    test: (column: string) => string,
+  ): string | undefined => {
+    const target = references ? catalog.get(references) : undefined;
+    const by = target ? pick(target) : undefined;
+    if (!references || !by) return undefined;
+    return `(select vx_r.id from ${quoted(viewName(references))} as vx_r where ${test(`vx_r.${quoted(by)}`)})`;
+  };
+
+  /**
+   * A column whose text holds a pattern (`bound`, for `ilike`). A reference is found by the name
+   * of the row it points to, not by its ID.
+   */
+  const containing = (
+    at: { sql: string; type: string; references: string | null },
+    bound: string,
+  ) => {
+    const named =
+      at.type === "reference"
+        ? pointedRows(
+            at.references,
+            (table) => table.display,
+            (shown) => `${shown}::text ilike ${bound}`,
+          )
+        : undefined;
+    return named ? `${at.sql} in ${named}` : `${at.sql}::text ilike ${bound}`;
+  };
+
+  /**
+   * A reference compared with values: each is a row's ID, or the value of the column the table it
+   * points to names its rows by in a link (`rowKeyColumn`), which stays the same when the rows are
+   * made again.
+   */
+  const referenceIs = (at: { sql: string; references: string | null }, values: unknown[]) => {
+    const texts = values.map(String);
+    const ids = texts.filter((one) => isUuid(one));
+    const keys = texts.filter((one) => !isUuid(one));
+    const parts: string[] = [];
+    if (ids.length > 0) {
+      parts.push(
+        ids.length === 1
+          ? `${at.sql} = ${bind(ids[0])}::uuid`
+          : `${at.sql} = any (${bind(ids)}::uuid[])`,
+      );
+    }
+    if (keys.length > 0) {
+      const rows = pointedRows(
+        at.references,
+        (table) => table.key,
+        (column) =>
+          keys.length === 1
+            ? `${column}::text = ${bind(keys[0])}`
+            : `${column}::text = any (${bind(keys)}::text[])`,
+      );
+      // A table that names its rows by no column has only IDs to match, and this is not one.
+      parts.push(rows ? `${at.sql} in ${rows}` : "false");
+    }
+    return parts.length === 1 ? (parts[0] as string) : `(${parts.join(" or ")})`;
   };
 
   /**
@@ -192,6 +268,7 @@ export function compileVisual(
       if (!Array.isArray(one.value) || one.value.length === 0 || one.value.length > 200) {
         throw new VisualRefused(`${path}/value`, `"in" needs a list of 1 to 200 values`);
       }
+      if (at.type === "reference") return referenceIs(at, one.value);
       // Compared as text, so one list serves a column of any kind.
       return `${at.sql}::text = any (${bind(one.value.map(String))}::text[])`;
     }
@@ -207,7 +284,7 @@ export function compileVisual(
       if (typeof one.value !== "string") {
         throw new VisualRefused(`${path}/value`, `"contains" needs text to look for`);
       }
-      return `${at.sql}::text ilike ${bind(`%${one.value.replace(/[\\%_]/g, "\\$&")}%`)}`;
+      return containing(at, bind(`%${one.value.replace(/[\\%_]/g, "\\$&")}%`));
     }
     if (one.op === "last" || one.op === "between") {
       const problem = conditionProblem(one, at.type);
@@ -236,6 +313,10 @@ export function compileVisual(
     if (typeof one.value === "object") {
       throw new VisualRefused(`${path}/value`, "needs one value: text, a number, or true or false");
     }
+    if (at.type === "reference" && (operator === "=" || operator === "<>")) {
+      const is = referenceIs(at, [one.value]);
+      return operator === "=" ? is : `not (${is})`;
+    }
     if (at.type === "timestamp" && typeof one.value === "string" && DAY_ONLY.test(one.value)) {
       return `${at.sql} ${operator} ${dayStart(at, one.value)}`;
     }
@@ -255,7 +336,7 @@ export function compileVisual(
     const looked = one.columns.map((name, index) => column(name, `${path}/columns/${index}`));
     return words.map((word) => {
       const bound = bind(`%${word.replace(/[\\%_]/g, "\\$&")}%`);
-      return `(${looked.map((at) => `${at.sql}::text ilike ${bound}`).join(" or ")})`;
+      return `(${looked.map((at) => containing(at, bound)).join(" or ")})`;
     });
   };
 

@@ -398,6 +398,7 @@ export {
   type RowRule,
   RULE_PATH_MAX_STEPS,
   type RulePathTable,
+  rowKeyColumn,
   ruleColumnProblem,
   ruleColumnTypes,
   rulePath,
