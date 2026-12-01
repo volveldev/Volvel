@@ -33,9 +33,9 @@ import {
 } from "@volvel/ui";
 import { moneyFormatOf } from "@volvel/widgets";
 import { Code2, Database, Plus, Table2, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Loading } from "../LoadState.tsx";
-import { useColumnValues } from "./catalog.ts";
+import { columnSuggestions, useColumnValues } from "./catalog.ts";
 import {
   conditionColumns,
   fromEditor,
@@ -798,8 +798,23 @@ function ConditionBody({
         : { ...one, values: read },
   );
   const column = columns.find((one) => one.name === draft.field);
+  // A text or a reference column is typed into, with the values it holds listed under it. One
+  // reader for each column, so a list is not read again at every draw.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new table is new readers
+  const suggesters = useMemo(
+    () => new Map<string, ReturnType<typeof columnSuggestions>>(),
+    [root, table],
+  );
+  const suggest = (field: string) => {
+    const one = given.find((c) => c.name === field);
+    if (!root || !table || !one || (one.type !== "text" && !one.references)) return undefined;
+    const known = suggesters.get(field) ?? columnSuggestions(root, table, field);
+    suggesters.set(field, known);
+    return known;
+  };
   return (
     <ConditionEditor
+      suggest={suggest}
       columns={conditionColumns(columns)}
       operators={operatorsFor}
       choices={(field) => {

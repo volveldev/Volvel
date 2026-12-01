@@ -1,10 +1,12 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import type { DataInput, FilterBinding } from "@volvel/manifest";
 import { choiceWords } from "@volvel/widgets";
 import { Type } from "typebox";
 import { resolveFilters } from "../kernel/data/query/filters.js";
 import { readWidget } from "../kernel/data/query/inputs.js";
 import { runQuery } from "../kernel/data/query/run.js";
-import { workspaceCatalog, writeVisual } from "../kernel/data/query/widget.js";
+import type { ExtraCondition } from "../kernel/data/query/visual.js";
+import { conditionsFor, workspaceCatalog, writeVisual } from "../kernel/data/query/widget.js";
 import { scopeFor } from "../kernel/data/rows.js";
 import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
@@ -229,11 +231,14 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "For a filter of type `choice` that names a table's column with `from` and lists " +
             "no `choices`: the column's distinct values, sorted, at most 200, read as the " +
-            "caller reads the table (its row policy applies). An enum column gives its own " +
-            "values. A reference column gives the rows it points to, each by the value a link " +
-            "names it by (its table's unique key, or else its display), with its display as " +
-            "the label and how many rows point to it as the count, read as the caller reads " +
-            "both tables. Authorized as the widget data of the page is.",
+            "caller reads the table (its row policy applies), each with how many rows hold it " +
+            "in `counts`. An enum column gives its own values, in its own order, a value no " +
+            "row holds counting 0. A reference column gives the rows it points to, each by the " +
+            "value a link names it by (its table's unique key, or else its display), with its " +
+            "display as the label, read as the caller reads both tables. With `filters`, the " +
+            "values stay the same and the counts are of the rows the page's other filters " +
+            "leave, as they narrow the page's inputs of this table. Authorized as the widget " +
+            "data of the page is.",
           tags: ["apps", "dashboards"],
           params: Type.Object({ t: Id, w: Id }),
           querystring: Type.Object({
@@ -241,6 +246,20 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             path: Type.String({ minLength: 1, maxLength: 255 }),
             page: Type.Optional(Type.String({ maxLength: 40 })),
             filter: Type.String({ minLength: 1, maxLength: 60 }),
+            filters: Type.Optional(
+              Type.String({
+                maxLength: 4000,
+                description:
+                  "The page's filters by name, as JSON, as `widget-data` takes them: the counts are of the rows the other filters leave. This filter's own value is not applied.",
+              }),
+            ),
+            zone: Type.Optional(
+              Type.String({
+                minLength: 1,
+                maxLength: 64,
+                description: "The reader's time zone, for a date range by name. UTC when left out.",
+              }),
+            ),
             draft: Type.Optional(Type.String({ maxLength: 5 })),
           }),
           response: {
@@ -256,7 +275,18 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (query.of === "interface" && query.page === undefined) {
           throw badRequest("An interface's filter is on a page: say which with `page`.");
         }
-        const { at, filters } = await locate(ctx, params, query);
+        if (query.zone !== undefined && !isTimeZone(query.zone)) {
+          throw badRequest(`${query.zone} is not a time zone.`);
+        }
+        let given: unknown;
+        if (query.filters !== undefined) {
+          try {
+            given = JSON.parse(query.filters);
+          } catch {
+            throw badRequest("The filters must be JSON.");
+          }
+        }
+        const { at, filters, widgets } = await locate(ctx, params, query);
         const filter = filters.find((one) => one.name === query.filter);
         if (!filter) throw notFound("The filter");
         if (filter.type !== "choice" || !filter.from) {
@@ -277,6 +307,105 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             `This needs the data:read permission on the table "${table.name}".`,
           );
         }
+        // The page's other filters, as they are set now, narrow the counts the way they narrow
+        // the page's own reads of this table: through the bindings of the inputs that read it
+        // and are narrowed by this filter. This filter's own value is left out, so every choice
+        // keeps the count it would have if it were the one chosen.
+        const others: FilterBinding[] = [];
+        const joined = new Set<string>();
+        for (const widget of widgets) {
+          for (const input of Object.values(widget.data ?? {})) {
+            if (!("visual" in input.source) || input.source.visual.table !== table.name) continue;
+            const bindings = input.filters ?? [];
+            if (!bindings.some((one) => one.filter === filter.name)) continue;
+            for (const via of input.source.visual.joins ?? []) joined.add(via);
+            for (const binding of bindings) {
+              if (binding.filter === filter.name) continue;
+              const same = JSON.stringify(binding);
+              if (!others.some((one) => JSON.stringify(one) === same)) others.push(binding);
+            }
+          }
+        }
+        const { [filter.name]: _own, ...values } = resolveFilters(
+          filters,
+          given,
+          todayIn(query.zone),
+        );
+        const narrowing = conditionsFor(
+          { source: { visual: { table: table.name } }, filters: others } as DataInput,
+          new Map(filters.map((one) => [one.name, one])),
+          values,
+        );
+        const scope = await scopeFor(
+          kernel,
+          at.tenantId,
+          ctx.principal,
+          await ctx.allowed("data_all:read", {
+            ...at,
+            resourceId: table.resourceId ?? undefined,
+          }),
+        );
+        const mayRead = async (read: { name: string; resourceId?: string | null }) => {
+          if (read.name === table.name) return;
+          const may = await ctx.allowed("data:read", {
+            ...at,
+            resourceId: read.resourceId ?? undefined,
+          });
+          if (!may) {
+            throw forbiddenBecause(
+              `This needs the data:read permission on the table "${read.name}".`,
+            );
+          }
+        };
+        /** The table's rows by `groupBy`, each group with how many rows it has, as the caller reads them. */
+        const grouped = async (
+          groupBy: string[],
+          sortBy: string,
+          extra: ExtraCondition[],
+          joins: string[],
+        ) => {
+          const written = writeVisual(
+            {
+              table: table.name,
+              ...(joins.length > 0 ? { joins } : {}),
+              groupBy: groupBy.map((one) => ({ column: one })),
+              measures: [{ fn: "count", as: "rows" }],
+              sort: [{ by: sortBy }],
+              limit: MAX_OPTIONS,
+            },
+            catalog.visual,
+            [{ column: groupBy[0] as string, op: "not_null" }, ...extra],
+            "/filter",
+          );
+          return (
+            await runQuery(kernel, {
+              ...at,
+              scope,
+              text: written.sql,
+              parameters: written.parameters,
+              limit: MAX_OPTIONS,
+              mayRead,
+            })
+          ).rows;
+        };
+        /** How many rows each value has with the other filters applied: read only when one is set. */
+        const narrowed = async (
+          column: string,
+          joins: string[],
+        ): Promise<Map<string, number> | undefined> => {
+          if (narrowing.length === 0) return undefined;
+          const rows = await grouped([column], column, narrowing, [
+            ...new Set([...joins, ...joined]),
+          ]);
+          const counts = new Map<string, number>();
+          for (const [value, count] of rows) {
+            if (value === null || value === undefined) continue;
+            const text = String(value);
+            counts.set(text, (counts.get(text) ?? 0) + Number(count ?? 0));
+          }
+          return counts;
+        };
+
         const enumValues = column.options?.values;
         if (enumValues && enumValues.length > 0) {
           const named = enumValues.slice(0, MAX_OPTIONS);
@@ -287,105 +416,57 @@ export function widgetDataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               return words !== one.value ? [[one.value, words]] : [];
             }),
           );
+          // Every value the enum has is offered, in its own order: one no row holds counts 0.
+          const counted =
+            (await narrowed(column.name, [])) ??
+            new Map(
+              (await grouped([column.name], column.name, [], [])).map(([value, count]) => [
+                String(value),
+                Number(count ?? 0),
+              ]),
+            );
           return {
             values: named.map((one) => one.value),
             ...(Object.keys(labels).length > 0 ? { labels } : {}),
+            counts: Object.fromEntries(
+              named.map((one) => [one.value, counted.get(one.value) ?? 0]),
+            ),
           };
         }
-        const scope = await scopeFor(
-          kernel,
-          at.tenantId,
-          ctx.principal,
-          await ctx.allowed("data_all:read", {
-            ...at,
-            resourceId: table.resourceId ?? undefined,
-          }),
-        );
         // A reference offers the rows it points to: each by the value a link names it by, its
         // display as the label, and how many rows point to it. They are read through the other
         // table's view, so a row the reader's rules hide there is not offered.
         const pointsTo = column.referenceTable;
         const other = pointsTo ? catalog.visual.get(pointsTo) : undefined;
-        if (pointsTo && other?.key && other.display) {
-          const key = `${column.name}.${other.key}`;
-          const shown = `${column.name}.${other.display}`;
-          // A table named by its display has one column to read for both.
-          const same = key === shown;
-          const named = writeVisual(
-            {
-              table: table.name,
-              joins: [column.name],
-              groupBy: same ? [{ column: key }] : [{ column: key }, { column: shown }],
-              measures: [{ fn: "count", as: "rows" }],
-              sort: [{ by: shown }],
-              limit: MAX_OPTIONS,
-            },
-            catalog.visual,
-            [{ column: key, op: "not_null" }],
-            "/filter",
-          );
-          const result = await runQuery(kernel, {
-            ...at,
-            scope,
-            text: named.sql,
-            parameters: named.parameters,
-            limit: MAX_OPTIONS,
-            mayRead: async (read) => {
-              if (read.name === table.name) return;
-              const may = await ctx.allowed("data:read", {
-                ...at,
-                resourceId: read.resourceId ?? undefined,
-              });
-              if (!may) {
-                throw forbiddenBecause(
-                  `This needs the data:read permission on the table "${read.name}".`,
-                );
-              }
-            },
-          });
-          const values: string[] = [];
-          const labels: Record<string, string> = {};
-          const counts: Record<string, number> = {};
-          for (const row of result.rows) {
-            const [value, label, count] = same ? [row[0], row[0], row[1]] : row;
-            if (value === null || value === undefined || value === "") continue;
-            const text = String(value);
-            // A display that is not unique names each of its rows: they are one choice.
-            if (!(text in counts)) values.push(text);
-            counts[text] = (counts[text] ?? 0) + Number(count ?? 0);
-            if (label !== null && label !== undefined && String(label) !== text)
-              labels[text] = String(label);
-          }
-          return {
-            values,
-            ...(Object.keys(labels).length > 0 ? { labels } : {}),
-            counts,
-          };
+        const through = other?.key && other.display ? other : undefined;
+        const key = through ? `${column.name}.${through.key}` : column.name;
+        const shown = through ? `${column.name}.${through.display}` : column.name;
+        // A table named by its display has one column to read for both, as a plain column has.
+        const same = key === shown;
+        const joins = through ? [column.name] : [];
+        // The choices are the same whatever else is set, so the list does not shift under the
+        // reader: only their counts follow the other filters.
+        const rows = await grouped(same ? [key] : [key, shown], shown, [], joins);
+        const offered: string[] = [];
+        const labels: Record<string, string> = {};
+        const counts: Record<string, number> = {};
+        for (const row of rows) {
+          const [value, label, count] = same ? [row[0], row[0], row[1]] : row;
+          if (value === null || value === undefined || value === "") continue;
+          const text = String(value);
+          // A display that is not unique names each of its rows: they are one choice.
+          if (!(text in counts)) offered.push(text);
+          counts[text] = (counts[text] ?? 0) + Number(count ?? 0);
+          if (label !== null && label !== undefined && String(label) !== text)
+            labels[text] = String(label);
         }
-        const written = writeVisual(
-          {
-            table: table.name,
-            groupBy: [{ column: column.name }],
-            sort: [{ by: column.name }],
-            limit: MAX_OPTIONS,
-          },
-          catalog.visual,
-          [{ column: column.name, op: "not_null" }],
-          "/filter",
-        );
-        const result = await runQuery(kernel, {
-          ...at,
-          scope,
-          text: written.sql,
-          parameters: written.parameters,
-          limit: MAX_OPTIONS,
-          mayRead: async () => {},
-        });
-        const values = result.rows
-          .map((row) => row[0])
-          .filter((value) => value !== null && value !== undefined && value !== "")
-          .map(String);
-        return { values: [...new Set(values)].sort().slice(0, MAX_OPTIONS) };
+        const now = await narrowed(key, joins);
+        if (now) for (const text of offered) counts[text] = now.get(text) ?? 0;
+        return {
+          values: offered,
+          ...(Object.keys(labels).length > 0 ? { labels } : {}),
+          counts,
+        };
       },
     );
   };

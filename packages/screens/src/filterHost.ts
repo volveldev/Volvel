@@ -8,6 +8,31 @@ import type { FilterValues, PageDataClient } from "./types.ts";
 const choiceOf = (one: string | Choice): Choice =>
   typeof one === "string" ? { value: one, label: one } : one;
 
+/** What the platform's `filter-options` answers. */
+export interface FilterOptions {
+  values: string[];
+  labels?: Record<string, string>;
+  counts?: Record<string, number>;
+}
+
+/** `filter-options`'s answer as the choices a filter offers: each in its words, with its count. */
+export function choicesOf(found: FilterOptions): Choice[] {
+  return found.values.map((value) => {
+    const count = found.counts?.[value];
+    return {
+      value,
+      label: found.labels?.[value] ?? value,
+      ...(count === undefined ? {} : { count }),
+    };
+  });
+}
+
+/** The page's filters but one, as they are set: what that one's counts are read under. */
+const othersOf = (values: FilterValues, name: string): FilterValues => {
+  const { [name]: _, ...rest } = values;
+  return rest;
+};
+
 /**
  * What a page gives each of its Search and filter widgets: where the filters stand, a way to
  * set one (every widget it narrows reads again), a way to put this widget's filters back to
@@ -30,7 +55,8 @@ export function useFilterHost(options: {
   latest.current = values;
   const told = useRef(onValues);
   told.current = onValues;
-  // A table's values are read once for as long as the client is the same.
+  // A table's values are read once for each setting of the other filters, for as long as the
+  // client is the same: their counts follow the other filters.
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new client is a new read
   const read = useMemo(() => new Map<string, Promise<readonly (string | Choice)[]>>(), [client]);
   const write = useCallback((change: (now: FilterValues) => FilterValues) => {
@@ -46,8 +72,12 @@ export function useFilterHost(options: {
       const have = given?.[name];
       if (have) return Promise.resolve(have);
       if (!reader) return Promise.reject(new Error("There is nothing to read the values from."));
-      const asked = read.get(name) ?? reader(name);
-      read.set(name, asked);
+      const others = othersOf(latest.current, name);
+      const key = `${name}\u0000${JSON.stringify(others)}`;
+      const asked = read.get(key) ?? reader(name, others);
+      read.set(key, asked);
+      // A read that failed is asked again the next time, not remembered.
+      asked.catch(() => read.delete(key));
       return asked;
     };
     return {

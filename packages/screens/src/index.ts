@@ -18,6 +18,7 @@ export {
   nounsOf,
 } from "./confirmWords.ts";
 export { Frame, nameOf } from "./Frame.tsx";
+export { choicesOf, type FilterOptions } from "./filterHost.ts";
 export {
   type DateRange,
   isRelative,

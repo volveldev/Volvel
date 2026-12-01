@@ -1,4 +1,4 @@
-import { ActionError, WidgetReadError } from "@volvel/screens";
+import { ActionError, choicesOf, type FilterOptions, WidgetReadError } from "@volvel/screens";
 import { ApiError, api } from "../../api.ts";
 import type { ActResponse } from "./contract.ts";
 import type { FilterValues, PageDataClient, WireData } from "./renderer.ts";
@@ -137,11 +137,11 @@ export function pageClient(
       if (!found) throw new WidgetReadError("The rows could not be read.", 404);
       return found;
     },
-    options: async (filter) => {
-      const found = await api.get<{ values: string[]; labels?: Record<string, string> }>(
-        `${root}/filter-options?${page(new URLSearchParams({ filter }))}`,
-      );
-      return found.values.map((value) => ({ value, label: found.labels?.[value] ?? value }));
+    options: async (filter, filters) => {
+      const params = page(new URLSearchParams({ filter }));
+      if (filters && Object.keys(filters).length > 0)
+        params.set("filters", JSON.stringify(filters));
+      return choicesOf(await api.get<FilterOptions>(`${root}/filter-options?${params}`));
     },
   };
 }

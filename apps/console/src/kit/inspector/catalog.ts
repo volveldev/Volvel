@@ -1,3 +1,4 @@
+import type { Suggestions } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import { api, useLoad, useLoadOf } from "../../api.ts";
 import {
@@ -150,9 +151,9 @@ export function useActionLists(root: string): {
   };
 }
 
-/** What `column-values` gives. */
+/** What `column-values` gives. A reference's values are its rows' keys, with their display as `label`. */
 export interface ColumnValues {
-  values: { value: string; count: number }[];
+  values: { value: string; count: number; label?: string }[];
   distinct: number;
   more?: true;
   rows: number;
@@ -193,6 +194,31 @@ export function useColumnValues(
   // A text column with many values is typed into, not ticked.
   if (column?.type === "text" && data.values.length > 12) return undefined;
   return data.values;
+}
+
+/**
+ * How to read the values a typed column holds, for the list under the condition editor's value:
+ * the most common first, at most 50, those that contain `search` when there is one. A reference
+ * gives the rows it points to, each by the key a filter names it by, with its display.
+ */
+export function columnSuggestions(
+  root: string,
+  table: string,
+  column: string,
+): (search: string) => Promise<Suggestions> {
+  return async (search) => {
+    const params = new URLSearchParams({ table, column });
+    if (search !== "") params.set("search", search);
+    const read = await api.get<ColumnValues>(`${root}/column-values?${params}`);
+    return {
+      values: read.values.map((one) => ({
+        value: one.value,
+        count: one.count,
+        ...(one.label !== undefined ? { label: one.label } : {}),
+      })),
+      more: read.more === true || read.distinct > read.values.length,
+    };
+  };
 }
 
 /** How many different values each column of a table has, and how many rows it has: `undefined` while it is read, or when it cannot be. */

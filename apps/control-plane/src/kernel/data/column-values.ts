@@ -24,7 +24,8 @@ const NOT_LISTED = new Set(["json", "file", "enum_list"]);
 export const isListable = (column: ColumnMeta) => !NOT_LISTED.has(column.type);
 
 export interface ColumnValues {
-  values: { value: string; count: number }[];
+  /** For a reference, `value` is the row's key and `label` its display, where they differ. */
+  values: { value: string; count: number; label?: string }[];
   /** How many different values (not counting empty ones), up to the cap. */
   distinct: number;
   /** There are more different values than the cap. */
@@ -55,31 +56,79 @@ export function refuseColumn(target: RowTarget, name: string): ColumnMeta {
   return column;
 }
 
+/** The rows a reference points to, named for the list: by their key, labelled by their display. */
+export interface Through {
+  target: RowTarget;
+  key: ColumnMeta;
+  display: ColumnMeta;
+}
+
+/** `%text%` for `ilike`, with the text's own `%`, `_` and `\` taken as they are. */
+const containing = (text: string) => `%${text.replace(/[\\%_]/g, "\\$&")}%`;
+
 export async function columnValues(
   kernel: Kernel,
   tenantId: string,
   scope: DataScope,
   target: RowTarget,
   column: ColumnMeta,
+  options: {
+    /** Only the values that contain this text (a reference's: its key or its display). */
+    search?: string;
+    /** For a reference: the rows it points to, by their key and display, in place of their IDs. */
+    through?: Through;
+  } = {},
 ): Promise<ColumnValues> {
   const { sampleRows, listed, distinct: cap, timeoutMs } = COLUMN_LIMITS;
-  const enumValues = column.type === "enum" ? column.values : undefined;
+  const search = options.search?.trim() ? containing(options.search.trim()) : undefined;
+  const through = options.through;
+  const enumValues =
+    column.type === "enum"
+      ? (column.values ?? []).filter(
+          (value) =>
+            !options.search?.trim() ||
+            value.toLowerCase().includes(options.search.trim().toLowerCase()),
+        )
+      : undefined;
+  // A reference's values are the rows it points to that the caller may read: a row the other
+  // table's policy hides is not joined, and so not listed.
+  const grouped = through
+    ? sql`select ${sql.ref(`o.${through.key.physicalName}`)}::text as v,
+          min(${sql.ref(`o.${through.display.physicalName}`)}::text) as l, count(*)::int as c
+        from s join ${from(through.target)} as o on o.id = s.v
+        ${
+          search
+            ? sql`where (${sql.ref(`o.${through.display.physicalName}`)}::text ilike ${search}
+                or ${sql.ref(`o.${through.key.physicalName}`)}::text ilike ${search})`
+            : sql``
+        }
+        group by 1`
+    : sql`select v, null::text as l, count(*)::int as c from s
+        where v is not null ${search ? sql`and v ilike ${search}` : sql``} group by v`;
+  const sample = through
+    ? sql`select ${sql.ref(column.physicalName)} as v from ${from(target)}`
+    : sql`select ${cell(column)} as v from ${from(target)}`;
   const result = await withData(
     kernel,
     tenantId,
     scope,
     (data) =>
-      sql<{ top: { v: string; c: number }[] | null; d: number; r: number; e: number }>`
-        with s0 as materialized (select ${cell(column)} as v from ${from(target)} limit ${sampleRows + 1}),
+      sql<{
+        top: { v: string; l: string | null; c: number }[] | null;
+        d: number;
+        r: number;
+        e: number;
+      }>`
+        with s0 as materialized (${sample} limit ${sampleRows + 1}),
         s as (select v from s0 limit ${sampleRows}),
-        g as (select v, count(*)::int as c from s where v is not null group by v),
+        g as (${grouped}),
         top as (
-          select v, c from g
+          select v, l, c from g
           order by c desc, v asc
           ${enumValues ? sql`` : sql`limit ${listed}`}
         )
         select
-          (select json_agg(json_build_object('v', v, 'c', c) order by c desc, v asc) from top) as top,
+          (select json_agg(json_build_object('v', v, 'l', l, 'c', c) order by c desc, v asc) from top) as top,
           (select count(*)::int from (select 1 from g limit ${cap + 1}) as d) as d,
           (select count(*)::int from s0) as r,
           (select count(*)::int from s where v is null) as e
@@ -102,7 +151,11 @@ export async function columnValues(
   }
   const distinct = row?.d ?? 0;
   return {
-    values: (row?.top ?? []).map((one) => ({ value: one.v, count: one.c })),
+    values: (row?.top ?? []).map((one) => ({
+      value: one.v,
+      count: one.c,
+      ...(one.l !== null && one.l !== one.v ? { label: one.l } : {}),
+    })),
     distinct: Math.min(distinct, cap),
     ...(distinct > cap ? { more: true as const } : {}),
     ...base,

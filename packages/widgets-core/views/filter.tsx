@@ -1,6 +1,6 @@
 import { Button, DateInput, Popover } from "@volvel/ui";
 import { ChevronDown, ListFilter, Search, X } from "@volvel/ui/icons";
-import type { Choice, FilterHost, WidgetViewProps } from "@volvel/widgets";
+import { type Choice, type FilterHost, formatNumber, type WidgetViewProps } from "@volvel/widgets";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
   type DateRange,
@@ -60,7 +60,8 @@ function CompactSelect({
   name: string;
   label: string;
   value: string;
-  options: { value: string; label: string }[];
+  /** `spoken`: what a screen reader says for the option, where it differs from what is shown. */
+  options: { value: string; label: string; spoken?: string }[];
   onChange: (value: string) => void;
 }) {
   return (
@@ -76,7 +77,11 @@ function CompactSelect({
         className="min-w-0 flex-1 cursor-pointer appearance-none bg-transparent text-ink outline-none!"
       >
         {options.map((option) => (
-          <option key={option.value} value={option.value}>
+          <option
+            key={option.value}
+            value={option.value}
+            {...(option.spoken ? { "aria-label": option.spoken } : {})}
+          >
             {option.label}
           </option>
         ))}
@@ -280,14 +285,20 @@ function TypedControl({ filter, label, value, onChange }: Control) {
   );
 }
 
-/** What a choice with `from` offers, read through the host. `undefined` until it is read, or when it can't be. */
+/**
+ * What a choice with `from` offers, read through the host. `undefined` until it is read, or when
+ * it can't be. It is read again when another filter changes, for the counts; the list read before
+ * stays shown until the new one comes.
+ */
 function useOffered(filter: FilterSpec, host: FilterHost | undefined) {
   const [read, setRead] = useState<readonly Choice[]>();
   const ask = useRef(host?.options);
   ask.current = host?.options;
   const wanted = filter.type === "choice" && filter.from !== undefined && !filter.choices;
   const where = filter.from ? `${filter.from.table}.${filter.from.column}` : "";
-  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again only when the filter or its column changes
+  const { [filter.name]: _own, ...others } = host?.values ?? {};
+  const under = JSON.stringify(others);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again when the filter, its column or the other filters change
   useEffect(() => {
     if (!wanted || !ask.current) return;
     let live = true;
@@ -298,7 +309,7 @@ function useOffered(filter: FilterSpec, host: FilterHost | undefined) {
     return () => {
       live = false;
     };
-  }, [wanted, filter.name, where]);
+  }, [wanted, filter.name, where, under]);
   return filter.choices
     ? filter.choices.map((one) => ({ value: one, label: one }))
     : wanted
@@ -326,7 +337,7 @@ function ChoiceControl({
         value={current}
         options={[
           { value: "", label: "Any" },
-          ...offered,
+          ...offered.map(counted),
           // A value set before the list arrived, or that nothing holds any more, stays chosen.
           ...(current && !offered.some((one) => one.value === current)
             ? [{ value: current, label: current }]
@@ -336,6 +347,20 @@ function ChoiceControl({
       />
     </div>
   );
+}
+
+/**
+ * A choice with the count of the rows that hold it, after its name: "Riverside (25)", heard as
+ * "Riverside, 25 rows". Without a count it is its name alone.
+ */
+export function counted(choice: Choice): { value: string; label: string; spoken?: string } {
+  if (choice.count === undefined) return { value: choice.value, label: choice.label };
+  const number = formatNumber(choice.count);
+  return {
+    value: choice.value,
+    label: `${choice.label} (${number})`,
+    spoken: `${choice.label}, ${number} ${choice.count === 1 ? "row" : "rows"}`,
+  };
 }
 
 /** How a value is compared with how it starts: nothing, `null` and no words are the same. */

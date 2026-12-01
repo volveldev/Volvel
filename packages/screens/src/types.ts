@@ -112,9 +112,13 @@ export interface PageDataClient {
   /**
    * The values a choice filter offers when the page names a table's column
    * for them (`from`) and lists none: the column's values, as the viewer may
-   * read them. Left out, such a filter is typed into.
+   * read them, each with how many rows hold it under the page's other filters
+   * (`filters`, as `read` is given them). Left out, such a filter is typed into.
    */
-  options?(filter: string): Promise<readonly (string | { value: string; label: string })[]>;
+  options?(
+    filter: string,
+    filters?: FilterValues,
+  ): Promise<readonly (string | { value: string; label: string; count?: number })[]>;
   /**
    * Runs an action a widget holds, named by where it is (`on/<event>`,
    * `config/<property>`, `config/<property>/<index>/action`), with the records it
