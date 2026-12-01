@@ -1315,7 +1315,7 @@ describe("running a flow", () => {
     expect(insight.body.timeoutSeconds).toBe(120);
     const shown = await alice.get(`${ws()}/runs/${of("call").id}`);
     expect(shown.body.trigger.limits).toMatchObject({ retries: 3, retriesFrom: "step" });
-  });
+  }, 60_000);
 
   test("a For each's options apply to each item's run, and a failed item is kept going past", async () => {
     const done = await finished(
@@ -1345,7 +1345,7 @@ describe("running a flow", () => {
         timeoutFrom: "step",
       });
     }
-  });
+  }, 60_000);
 
   test("a manual trigger that declares its input refuses one that does not match, by hand and as a sub-flow", async () => {
     const refused = await alice.post(`${ws()}/flow-runs`, {

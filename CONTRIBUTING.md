@@ -41,6 +41,29 @@ CI has two speeds, so that a small change is checked in minutes. One check, **CI
 - **To run the full suite on a pull request**, add the `full-ci` label, then re-run the workflow (or push). Do it for a change whose reach imports do not show: configuration read at run time, SQL, a change to something many screens share.
 - **Locally**, `pnpm test` is the full unit suite. `pnpm exec vitest run --changed origin/main` is the fast lane's.
 
+### Flaky tests
+
+A test that fails now and then costs a whole rerun, and teaches everyone to rerun rather than read. CI says when it sees one, and the quarantine keeps one from blocking work while its issue is open.
+
+- **CI reports a flake.** A browser test that fails and then passes on Playwright's retry is listed under "Passed only on retry" in its job's summary. When a job fails and passes on a rerun of the same run, the **CI passed** job's summary lists it under "Passed on a rerun", with the tests its first attempt failed (`scripts/flake-report.mjs`). Either is a flake: open an issue for it, or add to the one that is open.
+- **The quarantine** is [`.github/quarantine.json`](.github/quarantine.json). Each entry names a test and the issue that tracks it:
+
+  ```json
+  {
+    "runner": "playwright",
+    "file": "e2e/phase-28.spec.ts",
+    "test": "POLISH-010: the publish check blocks what cannot work, …",
+    "issue": 275,
+    "since": "2026-12-01",
+    "flaked": "https://github.com/volveldev/volvel/actions/runs/46701203442"
+  }
+  ```
+
+  `runner` is `vitest` or `playwright`. `file` is from the repository's root. `test` is the test's name with the names of the `describe` blocks around it, joined by ` > ` (`running a flow > a For each's options …`), as the run's summary and the flake report print it.
+- **A test on the list still runs.** Its result, passed or failed, is in the job's summary under "Quarantined tests", and a failure is a warning in the log. When the only tests that failed are on the list, the job passes. A failure of any other test, an error outside a test, or a run with no results is never set aside.
+- **A test goes on the list only when it has flaked:** it failed and then passed on a rerun of the same commit. `flaked` links that run. A test that fails every time is broken, not flaky, and is fixed.
+- **The list cannot grow quietly.** The check `node scripts/quarantine.mjs check` runs in "Lint, types, build and checks": an entry whose issue is closed, or that has been on the list more than 14 days (`since`), fails CI. Fixing the test closes its issue and takes it off the list in the same pull request.
+
 ## Dependencies
 
 Everything that ships in the image must carry an Apache-compatible license. The allowlist is in `scripts/check-licenses.mjs`. Development tools are never distributed, so MPL-2.0 and CC-BY-4.0 are also accepted for them. A few packages are accepted by name under a license that is not on the list, each for one term of its license and with the reason beside it (`BY_NAME`): elkjs, mermaid's graph layout, under EPL-2.0, unmodified. Accepting a package by name does not accept its license for anything else.

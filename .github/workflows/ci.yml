@@ -112,6 +112,10 @@ jobs:
     needs: scope
     if: needs.scope.outputs.mode != 'none'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The quarantine's check reads whether each entry's issue is open.
+      issues: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -135,6 +139,11 @@ jobs:
         run: node scripts/migrations-lock.mjs --base "origin/${{ github.base_ref }}"
       - run: pnpm check:licenses
       - run: node scripts/third-party-notices.mjs --check
+      # Each quarantined test has an open issue and is on the list for 14 days at most.
+      - name: The quarantine is kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/quarantine.mjs check
       # The release pull request rehearses the release (release.yml runs only for a tag):
       # every published package packed as it would be, and read for what npm would refuse.
       - name: Write the third-party notices into every published package
@@ -182,15 +191,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Some tests run what the build makes (the CLI, the docs, the console's files).
       - run: pnpm build
+      # Each runs Vitest through the quarantine (.github/quarantine.json): a test on the list runs
+      # and is in the summary, and when only such tests failed, the step passes.
       - name: The tests the change reaches
         if: matrix.shard == 'changed'
-        run: pnpm exec vitest run --changed "origin/${{ github.base_ref }}" --passWithNoTests
+        run: node scripts/quarantine.mjs vitest run --changed "origin/${{ github.base_ref }}" --passWithNoTests
       - name: The tests that read what changed without importing it
         if: matrix.shard == 'changed' && needs.scope.outputs.reads != ''
-        run: pnpm exec vitest run ${{ needs.scope.outputs.reads }}
+        run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.reads }}
       - name: One shard of every test
         if: matrix.shard != 'changed'
-        run: pnpm exec vitest run --shard=${{ matrix.shard }}/4
+        run: node scripts/quarantine.mjs vitest run --shard=${{ matrix.shard }}/4
 
   image:
     name: Image and single-host stack
@@ -355,12 +366,15 @@ jobs:
           docker logs platform
           docker compose -f deploy/compose/compose.dev.yaml logs keycloak | tail -50
           cat /tmp/stand-ins.log || true
+      # On a pass too: a quarantined test that failed leaves its trace and pictures here, and a
+      # run that passed has nothing else in the folder.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: always()
         with:
           name: browser-test-results-${{ matrix.group }}
           path: e2e/results
           retention-days: 7
+          if-no-files-found: ignore
 
   passed:
     name: CI passed
@@ -368,8 +382,22 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     permissions:
+      actions: read
+      contents: read
       issues: write
     steps:
+      # On a rerun: a job that failed before and passes now is a flake, named with its tests in
+      # the summary (scripts/flake-report.mjs). It never fails the run.
+      - uses: actions/checkout@v7
+        if: github.run_attempt > 1
+        with:
+          sparse-checkout: scripts
+      - name: Flakes a rerun passed
+        if: github.run_attempt > 1
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/flake-report.mjs
       - name: Every job that ran passed
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
