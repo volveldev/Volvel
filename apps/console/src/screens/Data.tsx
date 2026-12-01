@@ -302,7 +302,7 @@ function RowsBrowser(
         throw new Error(
           "A reference is found by its row's ID, or by empty. Open the row to copy its ID.",
         );
-      const built = toFilter(column.type, text);
+      const built = toFilter(column.type, text, column.values);
       if (built) parts.push(filterNode(column.name, built));
     } catch (error) {
       filterErrors[column.name] = (error as Error).message;
@@ -391,6 +391,8 @@ function RowsBrowser(
       clearable: !column.required,
       sortable: !["json", "enum_list"].includes(column.type),
       filterable: !["json", "ARRAY"].includes(column.type),
+      // An enum's filter box offers its values as its cells read them.
+      ...(column.values ? { choices: column.values.map((one) => one.label ?? one.value) } : {}),
     }));
   const saveRow = async (row: DataRow, values: Record<string, unknown>) => {
     if (!rowPath) return;

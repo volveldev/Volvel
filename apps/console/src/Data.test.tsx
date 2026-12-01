@@ -511,6 +511,19 @@ test("filter text becomes a filter of the column's type", () => {
   expect(toFilter("number", "empty")).toEqual({ op: "is_null", value: true });
   expect(toFilter("number", "  ")).toBeNull();
   expect(() => toFilter("integer", "many")).toThrow("Enter a number.");
+  // An enum is found by its value or by the label its cells show, in any case.
+  const statuses = [
+    { value: "checked_in", label: "Checked in" },
+    { value: "done", label: "Done" },
+  ];
+  expect(toFilter("enum", "Checked in", statuses)).toEqual({ op: "eq", value: "checked_in" });
+  expect(toFilter("enum", "checked_in", statuses)).toEqual({ op: "eq", value: "checked_in" });
+  expect(toFilter("enum", "done | checked IN", statuses)).toEqual({
+    op: "in",
+    value: ["done", "checked_in"],
+  });
+  expect(toFilter("enum", "!Done", statuses)).toEqual({ op: "ne", value: "done" });
+  expect(toFilter("enum", "other", statuses)).toEqual({ op: "eq", value: "other" });
 });
 
 test("a data source that does not answer its test says so as a failure", async () => {

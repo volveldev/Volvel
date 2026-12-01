@@ -177,8 +177,9 @@ test("POLISH-009: a List is grouped by a choice, as cards too, and Nothing takes
   const editor = await groupBy("list", "clinic");
   await owner.keyboard.press("Escape");
   await expect(editor).toBeHidden();
-  await expect(groups("list").first()).toHaveAttribute("data-row-group", "hilltop");
-  await expect(groups("list").first().getByRole("heading")).toContainText("hilltop");
+  // An enum's groups come in the order its values are offered, each under the label it reads as.
+  await expect(groups("list").first()).toHaveAttribute("data-row-group", "northside");
+  await expect(groups("list").first().getByRole("heading")).toContainText("Northside");
   await drawer().locator("label", { hasText: "Cards" }).click();
   await expect(groups("list").first().locator("ul.grid")).toBeVisible();
   const again = await groupBy("list", "");
