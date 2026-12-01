@@ -4,6 +4,168 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.8.1, released 2026-12-01
+
+### For operators
+
+- Setting the Fernhill example up again with `--reset` works. When the old tenant was deleted, its people's accounts lost their passwords, and the seed stopped when it tried to sign in as them. Now each person gets the demo password back through a one-time link. This works on an instance that doesn't send mail; where mail is set up, the seed says to start from a fresh instance.
+
+- **Bundle format 6.** A flow whose step sets its own retries or time limit is built as bundle
+  format 6. An instance before 0.8.1 refuses it, and the CLI says the instance does not read bundle
+  format 6: upgrade the instance first. A bundle that sets none is built as before.
+
+### For tenant developers
+
+- **Beautify lays out an expression's maps and lists, and JSON.** In the flow builder's large
+  expression editor, **Beautify** puts each entry of a long map or list on its own line, indented
+  by two spaces; one that fits in 60 characters stays on one line, and everything else (strings,
+  operators, comments) is kept as written. Shift+Alt+F does the same in any expression box, and
+  Ctrl+Z (⌘Z) takes it back in one step. An expression that does not parse is left alone, and the
+  button says what to fix. A laid-out expression saves as it is, and at rest shows its first entry
+  and "+ N more". The JSON Schema boxes (a flow's "Edit as JSON Schema", a script's input schema, a
+  connector's settings schema and an event's payload) have Beautify and Shift+Alt+F too.
+
+- **A Branch reads as where it goes.** Its drawer says "Goes to `approve` when
+  `quote · needs_approval` is true, otherwise to `place`." Its cases are listed in the order they
+  are tried, each with its place ("1st") and its condition, and are put in order by dragging the
+  handle or with Alt+↑ and Alt+↓. Under THEN, each way out (each case, otherwise, If it fails) is
+  one row with the step it goes to and that step's icon. The card on the canvas says its case.
+- **A case is edited beside its row.** The value's type decides what is offered: is true or is
+  false for a yes/no value, is more than or is between for a number, is, contains or starts with
+  for text. "+ And" and "+ Or" add a condition, "Write as an expression" takes you to the field,
+  and the last test run says whether the run went this way. On a phone the editor is a sheet.
+- **A Join says what it waits for, and why it is a problem.** It lists the paths that come in
+  and what each gave. A join with only one path says so in red, in its sentence and under WAITS
+  FOR. To go on as soon as one path arrives, connect the paths straight to the next step.
+
+- **A flow canvas's zoom controls show their whole focus ring.** The controls stood flush with the
+  canvas's corner, so the bottom button's ring was cut off along its edge. They now stand in from
+  the corner by the ring's width, in the flow builder, on a flow's page and on a run's graph, so
+  you can always see which control the keyboard is on. The "React Flow" link in the other corner
+  draws its ring inside itself for the same reason.
+
+- **Choosing Top to bottom or Left to right lays the flow out that way.** In the flow editor, a
+  change of direction now tidies every step for the new way and fits the flow in view, where before
+  the steps stayed put until you chose **Tidy up**. One Undo brings back both the old direction and
+  every step where you had it. **Tidy up** is still there for tidying without changing direction.
+
+- **An expression field shows what each value held, and offers what fits.** At rest, each value in
+  a flow step's field reads with its sample from the last test run or the saved sample
+  (`trigger · sku = "AMX-250"`), or its type when nothing has run. **Pick**, inside the field, lists
+  what fits the kind the field takes first (For each's Items offers lists, with "3 items in the
+  last test run") and grays out the rest with why; a text field also lets you type a value. Typing
+  still works as before, and completion now puts what fits first and marks what doesn't with
+  "is text, this needs a list". ↗ still opens the large editor.
+- **An expression that can't be read says why in plain words.** `trigger.` reads
+  `"trigger." needs a name after the dot` instead of "Expected IDENTIFIER, got EOF", in the
+  editor, the flow's problems and a refused deploy.
+
+- **A For each step reads as one sentence,** with what is missing in red: "Runs **no script
+  yet** once for each item of `trigger · items`, one at a time. Gives a list of what each run
+  gave. Then goes to `join`."
+- **What it runs is A script or A flow.** A flow is either always the same one or the one each
+  item names from a list, the same choice a Run a flow step has. Switching keeps Items, and one
+  Undo brings back what the switch cleared.
+- **Items is picked from the lists in reach.** Pick offers only lists, with the rest grayed and
+  why. Where nothing in reach is a list yet, the picker says so and offers to write an
+  expression.
+- **Gives** says the list's entry type when the script's output is typed ("list of object").
+- **The Options row reads "One at a time · stops at the first failure"**, or what you changed
+  ("4 at once · keeps going past a failed item"). It opens the same Options editor a Script step
+  has: how many at once, what a failed item does, retries and a time limit per item.
+- With no script chosen, the Script box is marked and Input says "Choose a script to map each
+  item onto what it takes." If the scripts cannot be read, Runs says so, with Try again.
+
+- **The minimap shows each step in its kind's color.** In the flow builder, the minimap in the
+  corner paints starts green, scripts blue, branch, join and for each violet, and approvals amber,
+  so the shape of a large flow shows at a glance. A step with something to fix is outlined in red,
+  and the chosen step has a thicker outline. The minimap follows light and dark as soon as you
+  switch, and stays hidden on a phone as before.
+
+- **The flow builder's minimap no longer covers steps on a tablet.** Below 1024 px wide the map is
+  hidden, so no step sits under it after Fit or a change of direction. A map button on the zoom
+  controls shows it again when you want it, and the browser remembers the choice. On a wide screen
+  the map is always shown, as before; on a phone there is still none.
+
+- **The command palette's Try again can be reached by keyboard.** When a search fails, the palette says so at the top of its list, with the request ID, and offers **Try again** as the first of its own lines: Enter asks again, the arrow keys move to it and away, and the focus stays in the search. A screen reader hears that the search failed once, and reads the list as before.
+
+- The add-step picker lists the built-in steps in a group of their own. HTTP request, Send email, Read rows, Write a row and Publish an event are under **Built in**, between Your scripts and Flow, and are always listed in full. In 0.8.0 they came last in Your scripts, which shows only its first six scripts, so in a workspace with more scripts they appeared only when you searched for them. "N more. Type to find one." now counts only your workspace's scripts. If the built-in steps cannot be listed, their group says so, with **Try again**, and the rest of the picker is still offered.
+
+- **The add-step picker's Try again can be reached by keyboard.** When the picker cannot list your scripts or the built-in steps, the group says so and offers **Try again** as one of the picker's own tiles: the arrow keys reach it from the search, Enter asks again, and the focus stays in the search. Tab still closes the picker. A screen reader hears "Try again: List your scripts" or "Try again: List the built-in steps". The message that your scripts could not be listed is now inside Your scripts, as the built-in steps' is, instead of above the list.
+
+- **A schedule start gives `scheduled_for`, the time its run was due.** A flow started by a
+  schedule reads `trigger.scheduled_for`, in ISO 8601, and keeps the slot's time even when the run
+  started late, after a pause or an outage. A report for the day before the slot is
+  `timestamp(trigger.scheduled_for) - duration('24h')`, where `now` would give the day before the
+  late start. The editor completes and checks it, the start's Gives row shows it, and a misspelt
+  field of it is refused at deploy. Fired now, or in a test run, it is the time the run was asked
+  for, unless the test's input gives one.
+
+- **A Script step with no script says so as a For each does.** Its sentence reads "Runs **no
+  script yet**." with the gap in red, the Script box is marked, and the problem is said once,
+  under Runs.
+- **While the scripts are read, a Script step's Runs says "Reading the scripts…"**, and if they
+  cannot be read it says so, with Try again. A For each says the same words in the same place.
+
+- **A by-hand start's form is a list, one row per field.** Each row shows the label (with a dot
+  when it is required), `trigger · name` and the kind of answer, and for a pick its choices.
+  Clicking a row opens its editor beside it (a sheet on a phone): the label, the name in the flow,
+  the kind of answer as tiles (Text, Number, Whole no., Yes/no, Date, Pick one, Row of, List,
+  More…), and a follow-up question that changes with the kind. Renaming a field updates every step
+  that reads it, as one change to undo. Drag a row by its handle, or press Alt+↑/↓ on it, to put the
+  fields in order. **Preview** shows the form people will get. A form start uses the same list,
+  without Row of and List.
+- **A field can be a row of a table.** In YAML, give the field `x-row-of: <table>`; with the SDK,
+  `rowOf("<table>")` inside `trigger.manual({ input: z.object({ … }) })`. Start and Test run offer
+  that table's rows to pick from, later steps read the field as the table's row id, and a deploy
+  refuses a table that is not there. A field can also be a **List** of text or numbers.
+- **A schedule is chosen in plain terms.** Hourly, Daily, Weekly or Custom; the days; the time; the
+  time zone. The cron line it makes is shown for reference and is edited under Custom, where a line
+  that matches a plain choice reads as it. The next three runs are listed in the schedule's zone.
+  The Schedules screen uses the same piece.
+
+- **Every step's drawer in the flow builder reads like a sentence.** It starts with one line: the
+  step's kind, its name with a pencil to rename it, how many problems it has, a ⋯ menu with
+  Duplicate and Remove, and ×. Under it, a sentence says what the step does, written from its
+  settings ("Runs `inventory/quote` with `trigger · sku` and `trigger · quantity`. Then goes to
+  `route`."), and changes as you edit.
+- **The same sections in the same order for every kind:** Runs, Input, Gives, Then, and the
+  Options row. A section with nothing in it is left out.
+- **Gives lists what the step gives,** field by field, with its type, the value from the last
+  test run, and the steps that use it. **Reaches** is one row that opens to what the script may
+  reach.
+- **Then** has Next, If it fails ("Stop the run" or a step) and **+ Also go to**.
+- **Problems sit under the setting they are about,** in plain words, and the count in the header
+  takes you to the first.
+- **Fields · Expression is on the Input heading.** Switching keeps the value: the fields become
+  one map, and a map of fields is split back. An expression that is more than a map says so and
+  stays one expression. Each switch is undone by itself.
+- Help under a setting shows when it is empty, wrong or focused, not all the time.
+- Remove is no longer a red button at the bottom of the drawer: it is in the ⋯ menu.
+
+- **Each kind of step has its color, where you are looking.** Starts are green, scripts blue,
+  branch, join, for each and set values violet, approvals and waits amber, running another flow
+  or answering the request indigo, and a failure red. The flow canvas stays quiet at rest: a step
+  takes its color under the pointer, when you Tab to it and while it is chosen, and so does its
+  drawer. A data chip such as `trigger · sku` takes the color of where its value comes from. On a
+  phone, choosing a step is how its color shows. Every color comes with the kind's icon and
+  name, and the add-step picker uses the same colors.
+
+- **A step says how hard it tries.** A script step, and a For each that runs a script, can set its
+  own retries and time limit, in place of the script's: up to 10 retries and 3600 seconds. This is
+  how a built-in step such as **HTTP request**, which never retries and cannot be edited, is given
+  retries or more time. In a flow file, `retries: { limit: 3 }` and `timeoutSeconds: 120` on the
+  step (`delaySeconds` and `backoff` too, where the script's will not do); in code,
+  `step.script(path, { retries: { limit: 3 }, timeoutSeconds: 120 })`. For a For each they hold for
+  each item's run. Left out, the script's own hold, as before.
+- **A step's Options row.** A script or For each step's panel ends with one quiet **Options** row
+  that names only what differs from the defaults ("Defaults · no retries, 5 min limit", or
+  "4 at once · keeps going past a failed item"). It opens one editor for retries, the time limit
+  and, for a For each, how many items run at once and what a failed item does, which moved there
+  from the panel. On a phone it is a sheet from the bottom.
+- **A step's run says what it was held to.** The run page shows "3 retries, 120 s (set on the
+  step)", or that the limits are the script's own.
+
 ## 0.8.0, released 2026-11-30
 
 ### For operators
