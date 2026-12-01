@@ -752,7 +752,7 @@ test("POLISH-004: Chart: Measure, For each, the chart type and its colours are w
     .click();
   await expect(
     widget(/^Chart/)
-      .getByText("northside", { exact: true })
+      .getByText("Northside", { exact: true })
       .first(),
   ).toBeVisible();
   await tabOf("Display").click();
@@ -2612,12 +2612,12 @@ test("Acceptance, an analytics dashboard: a number, a chart by clinic and a date
     await expect(issued).toHaveValue(/./);
     await expect(issued.locator("option:checked")).toHaveText("Last 30 days");
     await expect(widget("Stat")).toContainText(String(within));
-    await expect(widget("Chart").getByText("hilltop", { exact: true })).toHaveCount(0);
-    await expect(widget("Chart").getByText("northside", { exact: true }).first()).toBeVisible();
+    await expect(widget("Chart").getByText("Hilltop", { exact: true })).toHaveCount(0);
+    await expect(widget("Chart").getByText("Northside", { exact: true }).first()).toBeVisible();
     // And back to all time: all six, and every clinic.
     await issued.selectOption({ label: "All time" });
     await expect(widget("Stat")).toContainText(String(INVOICES.length));
-    await expect(widget("Chart").getByText("hilltop", { exact: true }).first()).toBeVisible();
+    await expect(widget("Chart").getByText("Hilltop", { exact: true }).first()).toBeVisible();
     // Kept: a reload draws the saved dashboard, whose date filter starts at its default again.
     await expect
       .poll(async () => (await ok(owner, "GET", `${W}/dashboards/${made1.id}`)).body.widgets.length)
