@@ -8,6 +8,7 @@ import { portalUrl } from "../kernel/apps/address.js";
 import { actorOf, endAppSession, signInEndUser } from "../kernel/apps/sessions.js";
 import { ANONYMOUS, writeAudit } from "../kernel/audit.js";
 import {
+  attributeNames,
   changeEndUserPassword,
   checkEndUserPassword,
   cleanEmail,
@@ -36,7 +37,15 @@ import { access, guestLimit } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { requireEndUserPasswordAllowed } from "../kernel/sso/people.js";
 import { accessResource, freeKey, releaseOne } from "../kernel/tenant/releases.js";
-import { afterName, likeTerm, NamedListQuery, nameKey, PageQuery, pageOf } from "../pagination.js";
+import {
+  afterName,
+  likeTerm,
+  listOf,
+  NamedListQuery,
+  nameKey,
+  PageQuery,
+  pageOf,
+} from "../pagination.js";
 import {
   Id,
   iso,
@@ -50,6 +59,7 @@ import {
   Time,
   toPage,
   Waiting,
+  WorkspaceParams,
   waiting,
 } from "./shared.js";
 
@@ -268,6 +278,52 @@ export function endUserRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .execute();
         return toPage(rows, args, (row) => row.id, toEndUser);
       },
+    );
+
+    const AttributeNames = listOf(
+      Type.Object({
+        name: Type.String(),
+        count: Type.Integer({ description: "How many end users carry it." }),
+        builtIn: Type.Optional(
+          Type.Literal(true, {
+            description: "`email`: carried once a person's address is proved, set by no one.",
+          }),
+        ),
+      }),
+    );
+    const namesDescription =
+      "Each attribute name the tenant's end users carry, with how many carry it, the most carried " +
+      "first, and the built-in `email`. Names and counts only, never a value. End users are the " +
+      "only people with attributes: a member's or a service account's claim carries none.";
+
+    app.get(
+      "/tenants/:t/end-users/attribute-names",
+      {
+        config: { access: access.tenant("end_user:read") },
+        schema: {
+          summary: "The attribute names end users carry",
+          description: `${namesDescription} For the field where a person's attribute is named, so one attribute is spelt one way.`,
+          tags: ["end users"],
+          params: TenantParams,
+          response: { 200: AttributeNames },
+        },
+      },
+      async ({ params }) => ({ items: await attributeNames(db, params.t) }),
+    );
+
+    app.get(
+      "/tenants/:t/workspaces/:w/attribute-names",
+      {
+        config: { access: access.workspace("resource:write") },
+        schema: {
+          summary: "The attribute names a row rule can match",
+          description: `${namesDescription} For a row rule's \`attribute\`: it needs what changing a table's rules needs (\`resource:write\` in the workspace).`,
+          tags: ["data"],
+          params: WorkspaceParams,
+          response: { 200: AttributeNames },
+        },
+      },
+      async ({ params }) => ({ items: await attributeNames(db, params.t) }),
     );
 
     app.get(

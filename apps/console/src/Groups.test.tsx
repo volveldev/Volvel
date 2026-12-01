@@ -29,6 +29,15 @@ beforeEach(() => {
       return new Response(null, { status: 204 });
     }
     if (method === "PATCH") return json({});
+    if (address.endsWith("/end-users/attribute-names")) {
+      return json({
+        items: [
+          { name: "client_id", count: 3 },
+          { name: "email", count: 2, builtIn: true },
+          { name: "region", count: 1 },
+        ],
+      });
+    }
     if (/\/(groups|end-user-groups)\/g1$/.test(address)) return json({ members });
     if (/\/(members|end-users)\?/.test(address)) {
       return json({
@@ -123,6 +132,35 @@ test("attributes are saved together, and a row left empty is left out", async ()
     url: `/api/v1${base}/end-users/u1`,
     body: { attributes: { customer_id: "C-1", region: "north" } },
   });
+});
+
+test("an attribute's name offers the names people carry, without the built-in email (#297)", async () => {
+  show(
+    <AttributesDialog
+      open
+      base={base}
+      user={{ id: "u1", email: "ada@acme.test", attributes: {} }}
+      onClose={() => {}}
+      onSaved={() => {}}
+    />,
+  );
+  const name = screen.getByLabelText("Name", { selector: "#name-0" });
+  // Nothing is read until the field is used.
+  expect(calls.some((call) => call.url.includes("attribute-names"))).toBe(false);
+  fireEvent.keyDown(name, { key: "ArrowDown" });
+  await waitFor(() =>
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
+      "client_id3 people",
+      "region1 person",
+    ]),
+  );
+  expect(calls.some((call) => call.url === `/api/v1${base}/end-users/attribute-names`)).toBe(true);
+  // Typing narrows them, and a name no one has is kept as typed.
+  fireEvent.change(name, { target: { value: "reg" } });
+  await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+  fireEvent.change(name, { target: { value: "team" } });
+  await screen.findByText("No one has “team” yet. It is kept as typed.");
+  expect((name as HTMLInputElement).value).toBe("team");
 });
 
 test("a group of end users is renamed and described from its row", async () => {

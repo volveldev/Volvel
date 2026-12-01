@@ -1,6 +1,7 @@
 import { Button, ComboboxField, SelectField, showValue, TextField } from "@volvel/ui";
 import { useEffect, useMemo, useState } from "react";
 import { api, useLoad } from "../api.ts";
+import { AttributeNameField, attributeReach, useAttributeNames } from "../kit/attributeNames.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
@@ -160,6 +161,13 @@ export function RowRulesEditor({
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const identifying = columns.filter((column) => COMPARES.principal.includes(column.type));
+  // The attribute names people carry, read only once a rule matches an attribute.
+  const matchesAttribute = mode === "rules" && rules.some((rule) => "equals" in rule.when);
+  const namesPath = root ? `${root}/attribute-names` : null;
+  const names = {
+    path: namesPath,
+    ...useAttributeNames(matchesAttribute ? namesPath : null),
+  };
   // The tables the references point to, then the ones their references point to: a rule follows
   // at most two references (`pet.client.code`).
   const near = useReferenced(root, pointedTo(columns));
@@ -294,6 +302,10 @@ export function RowRulesEditor({
           {rules.map((rule, index) => {
             const kind = kindOf(rule.when);
             const column = "column" in rule.when ? rule.when.column : "";
+            const reach =
+              "equals" in rule.when && names.path
+                ? attributeReach(names, rule.when.equals.attribute)
+                : undefined;
             return (
               // biome-ignore lint/suspicious/noArrayIndexKey: a rule has no identity but its place while it is being written
               <fieldset key={index} className="m-0 rounded-control border border-line p-3">
@@ -344,15 +356,27 @@ export function RowRulesEditor({
                   )}
                   {"equals" in rule.when ? (
                     <div className={FIELD}>
-                      <TextField
-                        name={`attribute-${index}`}
-                        label="Attribute"
-                        value={rule.when.equals.attribute}
-                        placeholder="customer_id"
-                        onChange={(attribute) =>
-                          edit(index, { ...rule, when: { column, equals: { attribute } } })
-                        }
-                      />
+                      {names.path ? (
+                        <AttributeNameField
+                          path={names.path}
+                          id={`attribute-${index}`}
+                          label="Attribute"
+                          value={rule.when.equals.attribute}
+                          onChange={(attribute) =>
+                            edit(index, { ...rule, when: { column, equals: { attribute } } })
+                          }
+                        />
+                      ) : (
+                        <TextField
+                          name={`attribute-${index}`}
+                          label="Attribute"
+                          value={rule.when.equals.attribute}
+                          placeholder="customer_id"
+                          onChange={(attribute) =>
+                            edit(index, { ...rule, when: { column, equals: { attribute } } })
+                          }
+                        />
+                      )}
                     </div>
                   ) : null}
                   <div className={MAY}>
@@ -379,6 +403,14 @@ export function RowRulesEditor({
                     Remove
                   </Button>
                 </div>
+                {reach ? (
+                  // Under the row, not the field: the fields beside it keep their line.
+                  <p
+                    className={`mt-2 mb-0 text-body-sm ${reach.tone === "warn" ? "text-attention" : "text-ink-muted"}`}
+                  >
+                    {reach.text}
+                  </p>
+                ) : null}
               </fieldset>
             );
           })}

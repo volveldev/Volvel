@@ -2,6 +2,7 @@ import { Button, Closing, ComboboxField, Dialog, EmptyState, Notice, TextField }
 import { useEffect, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
+import { AttributeNameField } from "../kit/attributeNames.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { focusFirstInvalid } from "../kit/focus.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
@@ -648,12 +649,14 @@ export function AttributesDialog({
           // On a phone the name and the value stack, so a refusal under the name has the whole width.
           // biome-ignore lint/suspicious/noArrayIndexKey: a row has no identity but its place while its name is being typed
           <div key={index} className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-            <TextField
-              name={`name-${index}`}
+            {/* The names other people carry are offered, so one attribute is spelt one way. */}
+            <AttributeNameField
+              path={`${base}/end-users/attribute-names`}
+              id={`name-${index}`}
               label="Name"
               value={name}
+              builtIn={false}
               required={false}
-              placeholder="customer_id"
               {...(repeats.has(index)
                 ? { error: `${name.trim()} is given twice. Each name takes one value.` }
                 : reserved(name)

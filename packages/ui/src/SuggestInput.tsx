@@ -1,6 +1,7 @@
 import { Autocomplete as Base } from "@base-ui/react/autocomplete";
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, useEffect, useMemo, useState } from "react";
 import { localeOf } from "./dates.ts";
+import { FieldFrame } from "./Fields.tsx";
 
 /** A value the list offers: what is written (`value`), in its own words (`label`), with how many rows hold it. */
 export interface Suggestion {
@@ -52,6 +53,29 @@ export const commaList: SuggestSplit = (text) => {
 const whole: SuggestSplit = (text) => ({ head: "", term: text.trim() });
 
 /**
+ * What the list says, for a list that is not of a column's values (a person's attribute names,
+ * counted in people): each is optional, and the words for a column's values stand for the rest.
+ */
+export interface SuggestWords {
+  /** What a count counts: `["row", "rows"]`. */
+  unit?: readonly [one: string, many: string];
+  reading?: string;
+  failed?: string;
+  /** Nothing to list yet. */
+  empty?: string;
+  /** Nothing listed has what is typed. */
+  noMatch?: (term: string) => string;
+}
+
+const valueWords: Required<SuggestWords> = {
+  unit: ["row", "rows"],
+  reading: "Reading the values…",
+  failed: "The values could not be read. Type a value.",
+  empty: "This column has no values yet. Type one.",
+  noMatch: (term) => `No value has “${term}”. It is kept as typed.`,
+};
+
+/**
  * Text that may be typed freely, with the values it can take listed under it as soon as it is
  * shown: nothing has to be typed to see them. The first values (up to 50) come with the first
  * read; typing narrows them, here when that read had them all, else by asking `load` for those
@@ -80,6 +104,7 @@ export function SuggestInput({
   invalid = false,
   onKeyDown,
   placeholder,
+  words: given,
 }: {
   id: string;
   /** What a screen reader calls the field. */
@@ -98,7 +123,10 @@ export function SuggestInput({
   /** Keys pressed in the box, before the list takes them (a grid keeps its arrow keys from them). */
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   placeholder?: string;
+  /** What the list says, where it is not a column's values. */
+  words?: SuggestWords;
 }) {
+  const words = useMemo(() => ({ ...valueWords, ...given }), [given]);
   const [first, setFirst] = useState<Suggestions | "failed">();
   const [found, setFound] = useState<{ term: string; read: Suggestions | "failed" }>();
   const [open, setOpen] = useState(false);
@@ -136,11 +164,9 @@ export function SuggestInput({
   }, [asks, term, load]);
 
   const state = useMemo(() => {
-    if (first === undefined) return { values: [], status: "Reading the values…" };
-    if (first === "failed")
-      return { values: [], status: "The values could not be read. Type a value." };
-    if (first.values.length === 0)
-      return { values: [], status: "This column has no values yet. Type one." };
+    if (first === undefined) return { values: [], status: words.reading };
+    if (first === "failed") return { values: [], status: words.failed };
+    if (first.values.length === 0) return { values: [], status: words.empty };
     // Taken from the list as it is written: the whole list is offered again, to change it.
     const exact = term === "" || first.values.some((one) => one.value === term);
     if (!asks || exact) {
@@ -149,7 +175,7 @@ export function SuggestInput({
         values: values.slice(0, SUGGEST_LIMIT),
         status:
           values.length === 0
-            ? `No value has “${term}”. It is kept as typed.`
+            ? words.noMatch(term)
             : first.more && exact
               ? `Showing the first ${values.length.toLocaleString(localeOf())} values. Type to find others.`
               : "",
@@ -163,12 +189,12 @@ export function SuggestInput({
       values,
       status:
         values.length === 0
-          ? `No value has “${term}”. It is kept as typed.`
+          ? words.noMatch(term)
           : found.read.more
             ? `Showing the first ${values.length.toLocaleString(localeOf())} that match. Type more to narrow them.`
             : "",
     };
-  }, [first, found, term, asks]);
+  }, [first, found, term, asks, words]);
 
   const items = (
     <>
@@ -190,7 +216,8 @@ export function SuggestInput({
             </span>
             {one.count !== undefined ? (
               <span className="shrink-0 font-mono text-meta text-ink-muted tabular-nums">
-                {one.count.toLocaleString(localeOf())} {one.count === 1 ? "row" : "rows"}
+                {one.count.toLocaleString(localeOf())}{" "}
+                {one.count === 1 ? words.unit[0] : words.unit[1]}
               </span>
             ) : null}
           </Base.Item>
@@ -230,7 +257,12 @@ export function SuggestInput({
       {input}
       <Base.Portal>
         <Base.Positioner sideOffset={4} align="start" className="layer-popover">
-          <Base.Popup className={popupBox}>{items}</Base.Popup>
+          <Base.Popup className={popupBox}>
+            {items}
+            {/* Says to Base UI that a list with nothing in it still shows (its status), so the
+                first Escape closes the list and not the dialog or drawer the field is in (#297). */}
+            <Base.Empty className="hidden" />
+          </Base.Popup>
         </Base.Positioner>
       </Base.Portal>
     </Base.Root>
@@ -248,5 +280,32 @@ export function SuggestInput({
       {input}
       <div className="mt-1 rounded-control border border-line bg-surface">{items}</div>
     </Base.Root>
+  );
+}
+
+/**
+ * `SuggestInput` as a form's field: its label above, then what to know (`hint`) or what is wrong
+ * (`error`) under it, as every other field has them, read with the box by a screen reader.
+ */
+export function SuggestField({
+  label,
+  hint,
+  error,
+  required,
+  ...input
+}: ComponentProps<typeof SuggestInput> & {
+  hint?: string | undefined;
+  error?: string | undefined;
+  required?: boolean;
+}) {
+  return (
+    <FieldFrame
+      label={label}
+      {...(hint ? { hint } : {})}
+      error={error}
+      {...(required !== undefined ? { required } : {})}
+    >
+      <SuggestInput label={label} invalid={error !== undefined} {...input} />
+    </FieldFrame>
   );
 }
