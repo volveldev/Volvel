@@ -511,6 +511,7 @@ function serve(role: string, scope: Scope) {
         refusalsDays: 30,
         auditDays: 365,
         figuresDays: 90,
+        assistantDays: 90,
       };
       const bound = { min: 1, max: 3650 };
       return body({
@@ -523,6 +524,7 @@ function serve(role: string, scope: Scope) {
           refusalsDays: bound,
           auditDays: bound,
           figuresDays: bound,
+          assistantDays: bound,
         },
       });
     }

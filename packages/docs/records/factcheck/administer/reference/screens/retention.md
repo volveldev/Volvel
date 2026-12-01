@@ -15,3 +15,4 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | tenant:write or operator binding | `apps/console/src/screens/Retention.tsx:138` | second agent, code, 2026-11-23 | holds |
 | Periods, defaults, bounds; tenant:read to see and tenant:write or an operator's binding to change; Governance group; topic | `apps/control-plane/src/routes/tenants.ts:551`, `apps/console/src/nav.ts:213` | second agent, run, 2026-11-23 | holds |
 | Figures field, default 90, RETENTION_FIGURES_DAYS | `apps/console/src/screens/Retention.tsx:38`, `apps/control-plane/src/config.ts:323` | Claude, code, 2026-11-28 | holds |
+| Assistant conversations field, its about text, default 90, 1 to 3650, RETENTION_ASSISTANT_DAYS; the dialog's sentence for it | `apps/console/src/screens/Retention.tsx:50`, `apps/control-plane/src/config.ts:159,337` | Claude, code and run, 2026-12-01 | holds |

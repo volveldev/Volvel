@@ -7,26 +7,36 @@ import { answer, show } from "./testing.tsx";
 const base = "/tenants/t1";
 let sent: unknown[];
 
-const policy = (runsDays: number | null) => ({
+const policy = (runsDays: number | null, assistantDays: number | null = null) => ({
   runsDays,
   eventsDays: null,
   refusalsDays: null,
   figuresDays: null,
   auditDays: null,
+  assistantDays,
   effective: {
     runsDays: runsDays ?? 30,
     eventsDays: 30,
     refusalsDays: 7,
     auditDays: 400,
     figuresDays: 90,
+    assistantDays: assistantDays ?? 90,
   },
-  defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+  defaults: {
+    runsDays: 30,
+    eventsDays: 30,
+    refusalsDays: 7,
+    auditDays: 400,
+    figuresDays: 90,
+    assistantDays: 90,
+  },
   bounds: {
     runsDays: { min: 1, max: 3650 },
     eventsDays: { min: 1, max: 3650 },
     refusalsDays: { min: 1, max: 3650 },
     figuresDays: { min: 1, max: 3650 },
     auditDays: { min: 90, max: 3650 },
+    assistantDays: { min: 1, max: 3650 },
   },
 });
 
@@ -37,7 +47,10 @@ beforeEach(() => {
     if (init.method === "PUT") {
       const body = JSON.parse(init.body as string);
       sent.push(body);
-      current = policy(body.runsDays ?? null);
+      current = policy(
+        body.runsDays === undefined ? current.runsDays : body.runsDays,
+        body.assistantDays === undefined ? current.assistantDays : body.assistantDays,
+      );
     }
     return Response.json(current);
   });
@@ -60,6 +73,35 @@ test("each kind shows the instance's default, and only what changed is sent", as
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(sent).toEqual([{ runsDays: 90 }]));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("#261: assistant conversations have their own period, with the default, and clear back to it", async () => {
+  show(<RetentionSettings base={base} />);
+  const field = (await screen.findByLabelText(
+    /Assistant conversations \(days\)/,
+  )) as HTMLInputElement;
+  expect(field.placeholder).toBe("90, the instance's default");
+  expect(
+    screen.getByText(/conversations with the assistant, kept after their last message/),
+  ).toBeTruthy();
+  // The page's description names them among what is removed within minutes (POLISH-009).
+  expect(
+    screen.getByText(/figures and assistant conversations older than their period/),
+  ).toBeTruthy();
+
+  fireEvent.change(field, { target: { value: "365" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent).toEqual([{ assistantDays: 365 }]));
+  await waitFor(() => expect(field.value).toBe("365"));
+
+  // Back to the default, which is shorter: asked first, naming the kind.
+  fireEvent.change(field, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const said = await answer("Save and remove older history");
+  expect(said).toContain("Keep assistant conversations for less time?");
+  expect(said).toContain("Assistant conversations: from 365 days to 90.");
+  await waitFor(() => expect(sent).toEqual([{ assistantDays: 365 }, { assistantDays: null }]));
+  await waitFor(() => expect(field.value).toBe(""));
 });
 
 test("a shorter period asks first, naming each kind with its old and new days", async () => {

@@ -37,7 +37,14 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     metricsToken: undefined,
     telemetry: TELEMETRY_OFF,
     managedWorkerUser: "same",
-    retention: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+    retention: {
+      runsDays: 30,
+      eventsDays: 30,
+      refusalsDays: 7,
+      auditDays: 400,
+      figuresDays: 90,
+      assistantDays: 90,
+    },
     // The tests' stand-in services listen on this machine.
     egressAllow: { networks: ["127.0.0.0/8", "::1/128"], hosts: ["localhost"] },
     trustedProxies: 1,

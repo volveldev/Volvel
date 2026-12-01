@@ -1,6 +1,7 @@
 import { gunzipSync } from "node:zlib";
 import { newId, sql } from "@volvel/db";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { appendMessage } from "./kernel/conversations.js";
 import { ensureAuditPartitions, pruneOnce } from "./kernel/retention.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -184,9 +185,23 @@ describe("the policy", () => {
     const before = (await alice.get(`/tenants/${tenant}/retention`)).body;
     expect(before).toMatchObject({
       runsDays: null,
-      effective: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
-      defaults: { runsDays: 30, eventsDays: 30, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
-      bounds: { auditDays: { min: 90, max: 3650 } },
+      effective: {
+        runsDays: 30,
+        eventsDays: 30,
+        refusalsDays: 7,
+        auditDays: 400,
+        figuresDays: 90,
+        assistantDays: 90,
+      },
+      defaults: {
+        runsDays: 30,
+        eventsDays: 30,
+        refusalsDays: 7,
+        auditDays: 400,
+        figuresDays: 90,
+        assistantDays: 90,
+      },
+      bounds: { auditDays: { min: 90, max: 3650 }, assistantDays: { min: 1, max: 3650 } },
     });
     const set = await alice.put(`/tenants/${tenant}/retention`, { runsDays: 1 });
     expect(set.status, JSON.stringify(set.body)).toBe(200);
@@ -322,6 +337,85 @@ describe("a retention pass", () => {
       left.filter((row) => row.tenant_id === tenant).map((row) => row.bucket.getTime()),
     ).toEqual([bucket(5).getTime()]);
     expect(left.filter((row) => row.tenant_id === keeper)).toHaveLength(1);
+  });
+
+  test("#261: a conversation whose last message is older than the assistant's days goes whole, and one with a message today stays", async () => {
+    const set = await alice.put(`/tenants/${tenant}/retention`, { assistantDays: 1 });
+    expect(set.body).toMatchObject({ assistantDays: 1, effective: { assistantDays: 1 } });
+    expect((await alice.put(`/tenants/${tenant}/retention`, { assistantDays: 4000 })).status).toBe(
+      400,
+    );
+    const member = (
+      await t.db
+        .selectFrom("member")
+        .select("id")
+        .where("email", "=", "alice@acme.example")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const kim = (
+      await t.db
+        .selectFrom("member")
+        .select("id")
+        .where("email", "=", "kim@keeper.example")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const conversation = async (tenantId: string, memberId: string, days: number) => {
+      const id = newId();
+      await t.db
+        .insertInto("assistant_conversation")
+        .values({ id, tenant_id: tenantId, member_id: memberId, title: `${days} days` })
+        .execute();
+      await appendMessage(t.db, {
+        conversationId: id,
+        tenantId,
+        role: "user",
+        parts: [{ type: "text", text: "Hello" }],
+      });
+      await appendMessage(t.db, {
+        conversationId: id,
+        tenantId,
+        role: "assistant",
+        parts: [{ type: "text", text: "Hi" }],
+        usage: { input: 10, output: 2 },
+        stop: "end",
+      });
+      // Every message, and so the last one, was this long ago.
+      await t.db
+        .updateTable("assistant_message")
+        .set({ created_at: ago(days) })
+        .where("conversation_id", "=", id)
+        .execute();
+      await t.db
+        .updateTable("assistant_conversation")
+        .set({ created_at: ago(days + 1), last_message_at: ago(days) })
+        .where("id", "=", id)
+        .execute();
+      return id;
+    };
+    const old = await conversation(tenant, member, 2);
+    // Started long ago, and still going today.
+    const going = await conversation(tenant, member, 0);
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({ created_at: ago(30) })
+      .where("id", "=", going)
+      .execute();
+    // Another tenant's, as old, keeps its own period.
+    const kept = await conversation(keeper, kim, 2);
+
+    const pruned = await pruneOnce(t.kernel);
+    expect(pruned !== "busy" && pruned.conversations).toBe(1);
+    const left = (await t.db.selectFrom("assistant_conversation").select("id").execute()).map(
+      (row) => row.id,
+    );
+    expect(left).not.toContain(old);
+    expect(left).toEqual(expect.arrayContaining([going, kept]));
+    const messages = await t.db
+      .selectFrom("assistant_message")
+      .select("conversation_id")
+      .where("conversation_id", "in", [old, going])
+      .execute();
+    expect(messages.map((row) => row.conversation_id)).toEqual([going, going]);
   });
 
   test("one replica prunes at a time", async () => {

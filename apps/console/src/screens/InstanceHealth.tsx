@@ -47,6 +47,7 @@ export interface ReplicaSettings {
     refusalsDays: number;
     auditDays: number;
     figuresDays: number;
+    assistantDays: number;
   };
   mail: { from: string } | { capturedToFiles: true } | null;
   publicUrl: string;
@@ -307,6 +308,10 @@ function Replica() {
               { label: "Kept: refusals", value: days(s.retention.refusalsDays) },
               { label: "Kept: audit log", value: days(s.retention.auditDays) },
               { label: "Kept: figures", value: days(s.retention.figuresDays) },
+              {
+                label: "Kept: assistant conversations",
+                value: days(s.retention.assistantDays),
+              },
             ]}
           />
           <KeyValues

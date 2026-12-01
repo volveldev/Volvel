@@ -1,7 +1,7 @@
 ---
 title: Retention
 topic: tenant-retention
-description: "Every control, state and permission of the Retention screen: the five periods, their defaults and bounds, and what shortening one removes."
+description: "Every control, state and permission of the Retention screen: the six periods, their defaults and bounds, and what shortening one removes."
 subjects: [retention, audit]
 moved_from:
   - tenant/retention
@@ -20,8 +20,9 @@ Each field is labeled with the kind and "(days)", shows the instance's default a
 | **Refused requests (days)** | Webhook requests and SCIM pushes that were turned away. | 7 | 1 to 3650 |
 | **Audit log (days)** | Who changed what. | 400 | 90 to 3650 |
 | **Figures (days)** | Runs, waits, requests and refusals counted every five minutes, shown on the tenant's dashboard. | 90 | 1 to 3650 |
+| **Assistant conversations (days)** | Each person's conversations with the assistant, kept after their last message. A conversation goes whole, with all its messages, once its last message is older than the period. | 90 | 1 to 3650 |
 
-The defaults are those of an instance that has not changed them. An instance sets its own with the settings `RETENTION_RUNS_DAYS`, `RETENTION_EVENTS_DAYS`, `RETENTION_REFUSALS_DAYS`, `RETENTION_AUDIT_DAYS` and `RETENTION_FIGURES_DAYS`, and the placeholder and "Now" show what applies. A number outside the allowed range is refused at the field: "A whole number of days from 90 to 3650."
+The defaults are those of an instance that has not changed them. An instance sets its own with the settings `RETENTION_RUNS_DAYS`, `RETENTION_EVENTS_DAYS`, `RETENTION_REFUSALS_DAYS`, `RETENTION_AUDIT_DAYS`, `RETENTION_FIGURES_DAYS` and `RETENTION_ASSISTANT_DAYS`, and the placeholder and "Now" show what applies. A number outside the allowed range is refused at the field: "A whole number of days from 90 to 3650."
 
 Finished tasks of Volvel itself (reading schemas, sending alerts, trying connections) are kept 7 days, and there is no field for that. No hold exists that keeps one run or entry past its period.
 
@@ -31,7 +32,7 @@ The page is saved with the save bar. Making a period longer saves at once. Makin
 
 | Kind | What the dialog says |
 | --- | --- |
-| Runs, events, refused requests | They are removed within minutes of saving, and cannot be brought back. |
+| Runs, events, refused requests, figures, assistant conversations | They are removed within minutes of saving, and cannot be brought back. |
 | Audit log | Entries older than the new period stop showing at once, and are left out of the tenant's export. They are removed with their month, some time after, and then cannot be brought back. Until then, lengthening the period again shows them again. Files that rows replaced, or were deleted with, longer ago than the new period are deleted too. |
 
 The confirming button is **Save and remove older history**. After saving: "Retention saved." **Discard** puts the numbers back. See [How retention and the audit log work](../../explanation/sso/how-retention-and-the-audit-log-work) for why the audit log leaves late.

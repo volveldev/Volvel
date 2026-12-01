@@ -16,7 +16,14 @@ const settings: ReplicaSettings = {
   sqlStatementTimeoutMs: 30000,
   scheduleBacklogLimit: 0,
   triggersPausedByEnvironment: false,
-  retention: { runsDays: 30, eventsDays: 30, refusalsDays: 14, auditDays: 365, figuresDays: 90 },
+  retention: {
+    runsDays: 30,
+    eventsDays: 30,
+    refusalsDays: 14,
+    auditDays: 365,
+    figuresDays: 90,
+    assistantDays: 60,
+  },
   mail: { from: "volvel@example.test" },
   publicUrl: "https://volvel.example.test",
   appsAddress: "console",
@@ -74,6 +81,9 @@ test("Health says the version, the key's rotation, what the replica is set to an
   expect(await within(replica).findByText("Started in a worker host")).toBeTruthy();
   expect(within(replica).getByText("10.0.0.0/8")).toBeTruthy();
   expect(within(replica).getByText("365 days")).toBeTruthy();
+  // The assistant's conversations are named with the other kinds (#261, POLISH-013).
+  expect(within(replica).getByText("Kept: assistant conversations")).toBeTruthy();
+  expect(within(replica).getByText("60 days")).toBeTruthy();
   const metrics = screen.getByRole("region", { name: "Metrics" });
   expect(within(metrics).getByText(/Set \(METRICS_TOKEN\)/)).toBeTruthy();
 });

@@ -498,7 +498,14 @@ test("an operator turns workers off for a tenant and reads its retention from th
     return {};
   };
   routes[`GET ${base}/retention`] = () => ({
-    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+    effective: {
+      runsDays: 30,
+      eventsDays: 14,
+      refusalsDays: 7,
+      auditDays: 400,
+      figuresDays: 90,
+      assistantDays: 90,
+    },
   });
   const { Tenants } = await import("./screens/Tenants.tsx");
   show(<Tenants me={operatorMe} />);
@@ -515,6 +522,8 @@ test("an operator turns workers off for a tenant and reads its retention from th
   await within(await inspector()).findByText(/An operator turned this off/);
   const history = screen.getByRole("region", { name: "History kept" });
   await within(history).findByText(/Runs 30 days, events 14, refused requests 7, audit log 400/);
+  // The assistant's conversations are named with the rest (#261, POLISH-013).
+  await within(history).findByText(/assistant conversations 90 after their last message/);
   expect(await within(history).findByRole("button", { name: "Change how long" })).toBeTruthy();
 });
 
@@ -530,7 +539,14 @@ test("an operator turns the assistant off for a tenant and on again, from Tenant
     return {};
   };
   routes[`GET ${base}/retention`] = () => ({
-    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+    effective: {
+      runsDays: 30,
+      eventsDays: 14,
+      refusalsDays: 7,
+      auditDays: 400,
+      figuresDays: 90,
+      assistantDays: 90,
+    },
   });
   const { TenantPowers } = await import("./screens/TenantPowers.tsx");
   show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);
@@ -553,7 +569,14 @@ test("with ASSISTANT_OFF, Tenant powers says so and its button is disabled, with
     assistantOffByInstance: true,
   });
   routes[`GET ${base}/retention`] = () => ({
-    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+    effective: {
+      runsDays: 30,
+      eventsDays: 14,
+      refusalsDays: 7,
+      auditDays: 400,
+      figuresDays: 90,
+      assistantDays: 90,
+    },
   });
   const { TenantPowers } = await import("./screens/TenantPowers.tsx");
   show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);
@@ -570,7 +593,14 @@ test("Tenant powers says when the tenant could not be read, in the assistant's s
       status: 500,
     });
   routes[`GET ${base}/retention`] = () => ({
-    effective: { runsDays: 30, eventsDays: 14, refusalsDays: 7, auditDays: 400, figuresDays: 90 },
+    effective: {
+      runsDays: 30,
+      eventsDays: 14,
+      refusalsDays: 7,
+      auditDays: 400,
+      figuresDays: 90,
+      assistantDays: 90,
+    },
   });
   const { TenantPowers } = await import("./screens/TenantPowers.tsx");
   show(<TenantPowers tenant={{ id: "t1", name: "Acme" }} />);

@@ -10,6 +10,7 @@ import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { openAssistantKey } from "./kernel/assistant.js";
+import { appendMessage } from "./kernel/conversations.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { type ExportManifest, manifestText } from "./kernel/tenancy/export.js";
 import { removeExpiredImports, STAGE_DIR } from "./kernel/tenancy/staging.js";
@@ -37,6 +38,7 @@ let archive: Buffer;
 let manifest: ExportManifest;
 let fileId: string;
 let bobOnB: string;
+let conversationId: string;
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
 type Any = any;
@@ -306,6 +308,31 @@ beforeAll(async () => {
     enabled: true,
   });
   expect(assistant.status, JSON.stringify(assistant.body)).toBe(200);
+  // Bob's conversation with it, which travels only with history (#261).
+  conversationId = newId();
+  await a.db
+    .insertInto("assistant_conversation")
+    .values({ id: conversationId, tenant_id: tenant, member_id: bob.id, workspace_id: main })
+    .execute();
+  await appendMessage(a.db, {
+    conversationId,
+    tenantId: tenant,
+    role: "user",
+    parts: [{ type: "text", text: "How many orders today?" }],
+  });
+  await appendMessage(a.db, {
+    conversationId,
+    tenantId: tenant,
+    role: "assistant",
+    parts: [
+      { type: "reasoning", text: "Count them.", meta: { scripted: { signature: "kept" } } },
+      { type: "text", text: "Three." },
+    ],
+    provider: "scripted",
+    model: "scripted-quick",
+    usage: { input: 12, output: 3 },
+    stop: "end",
+  });
 
   // Main: the first definition with rows, then the second, so that a renamed and a retired column exist.
   await deploy(alice, main, bundle(ordersV1, "v1"));
@@ -1229,6 +1256,32 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
     );
   });
 
+  test("a conversation with the assistant arrives with history, named to the member here (#261)", async () => {
+    expect(manifest.counts).toMatchObject({ assistant_conversation: 1, assistant_message: 2 });
+    const here = await b.db
+      .selectFrom("assistant_conversation")
+      .selectAll()
+      .where("id", "=", conversationId)
+      .executeTakeFirstOrThrow();
+    expect(here).toMatchObject({
+      member_id: bobOnB,
+      title: "How many orders today?",
+      input_tokens: "12",
+      output_tokens: "3",
+    });
+    const reply = await b.db
+      .selectFrom("assistant_message")
+      .select("parts")
+      .where("conversation_id", "=", conversationId)
+      .where("seq", "=", 2)
+      .executeTakeFirstOrThrow();
+    expect(reply.parts[0]).toEqual({
+      type: "reasoning",
+      text: "Count them.",
+      meta: { scripted: { signature: "kept" } },
+    });
+  });
+
   test("every custom table has the same structure and the same rows, in the tenant's own database", async () => {
     for (const workspace of [main, dev]) {
       expect(await structure(dataB, workspace), workspace).toEqual(
@@ -1548,7 +1601,14 @@ describe("back again", () => {
     expect(light.history).toBe(false);
     expect(
       Object.keys(light.counts).some((name) =>
-        ["run", "run_log", "event", "flow_run"].includes(name),
+        [
+          "run",
+          "run_log",
+          "event",
+          "flow_run",
+          "assistant_conversation",
+          "assistant_message",
+        ].includes(name),
       ),
     ).toBe(false);
 

@@ -1215,6 +1215,42 @@ export interface TenantAssistantTable {
   updated_at: Generated<Date>;
 }
 
+export type AssistantRole = "user" | "assistant" | "tool";
+export type AssistantStop = "end" | "tool" | "length" | "refusal" | "error";
+
+/** One person's conversation with the assistant in one tenant (#261). Only they read it. */
+export interface AssistantConversationTable {
+  id: string;
+  tenant_id: string;
+  member_id: string;
+  workspace_id: string | null;
+  title: string | null;
+  created_at: Generated<Date>;
+  last_message_at: Generated<Date>;
+  /** Bigints, read as strings. */
+  input_tokens: ColumnType<string, number | undefined, number | string>;
+  output_tokens: ColumnType<string, number | undefined, number | string>;
+}
+
+/** One message of a conversation, in the neutral format of `@volvel/assistant` (#256, #261). */
+export interface AssistantMessageTable {
+  id: string;
+  conversation_id: string;
+  tenant_id: string;
+  seq: number;
+  role: AssistantRole;
+  /** The format's parts, provider data (`meta`) kept intact. */
+  parts: ColumnType<unknown[], string, string>;
+  context: ColumnType<Record<string, unknown> | null, string | null, string | null>;
+  provider: string | null;
+  model: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cached_tokens: number | null;
+  stop: AssistantStop | null;
+  created_at: Generated<Date>;
+}
+
 /** How long a tenant's history is kept. A null column takes the instance's default. */
 export interface TenantRetentionTable {
   tenant_id: string;
@@ -1223,6 +1259,7 @@ export interface TenantRetentionTable {
   refusals_days: number | null;
   audit_days: number | null;
   figures_days: number | null;
+  assistant_days: number | null;
   updated_at: Generated<Date>;
 }
 
@@ -1528,6 +1565,8 @@ export interface PlatformSchema {
   rate_limit: RateLimitTable;
   tenant_retention: TenantRetentionTable;
   tenant_assistant: TenantAssistantTable;
+  assistant_conversation: AssistantConversationTable;
+  assistant_message: AssistantMessageTable;
   task: TaskTable;
   dashboard_share: DashboardShareTable;
   health_check: HealthCheckTable;
