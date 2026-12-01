@@ -268,10 +268,14 @@ async function setUp(
       await sql`grant select, insert, update, delete on all tables in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
         trx,
       );
-      // The functions a row rule that follows a reference calls, the only ones a workspace has.
-      await sql`grant execute on all functions in schema ${sql.id(name)} to ${sql.id(role)}`.execute(
-        trx,
-      );
+      // The functions a row rule that follows a reference calls (`rr_…`, no arguments), and no others.
+      const rules = await sql<{ fn: string }>`
+        select p.proname as fn from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = ${name} and p.proname like 'rr\\_%' and p.pronargs = 0
+      `.execute(trx);
+      for (const { fn } of rules.rows) {
+        await sql`grant execute on function ${sql.id(name, fn)}() to ${sql.id(role)}`.execute(trx);
+      }
     }
     // A restore under another database name leaves each policy handed to the old name's role.
     const policies = await sql<{ schema: string; table: string; name: string }>`

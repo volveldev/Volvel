@@ -648,14 +648,17 @@ const attribute = (name: string) => sql`(${CLAIM} -> 'attrs' ->> ${sql.lit(name)
 
 /** A name in SQL written out by hand, for the body of a function. */
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
+/** A text value in SQL written out by hand, for the body of a function. */
+const literalText = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
 /**
  * The clause for a rule that reads a column of the row a reference points to, such as
  * `client.code`. The rows of the other table that match are found once for a statement, by a
  * function that reads that table as the platform does, past its own row rules: whether a person
  * may see the pet is the pet's rule, and must not depend on whether they may see the client. The
- * function returns only the IDs of the rows that match what the person holds, and nothing that
- * runs a tenant's SQL may call it (Decision 0003), so it tells nobody what the other table holds.
+ * function takes no argument: it reads who is asking from the signed claim, as a policy does, and
+ * returns only the IDs of the rows that person's own rule matches. Called any other way, it tells
+ * nobody more than their rule gives them.
  * The row is then kept when its reference is one of those IDs, which the reference's index finds.
  *
  * While the other table or its column is not in place, as part way through a deploy, the rule
@@ -694,26 +697,33 @@ async function throughReference(
         .executeTakeFirst()
     : undefined;
   if (!own || !target) return sql`false`;
-  const name = constraintName("rr", target.table_physical, target.column_physical);
+  // What the person holds is read inside the function, from the signed claim, as the policies
+  // read it: the function takes nothing from its caller, so whoever calls it, however, is
+  // answered only the rows their own rule would match. One for each column, kind of rule and
+  // attribute that rules read, shared by every rule that reads the same.
+  const kind =
+    "is" in when ? "principal" : "in" in when ? "groups" : `attr:${when.equals.attribute}`;
+  const name = constraintName("rr", target.table_physical, `${target.column_physical}.${kind}`);
   const fn = sql.id(schema, name);
-  // One function for each column of each table that rules read, shared by every rule that does.
+  const claim = "(select vx.claim())";
+  const column = `${quoted(target.column_physical)}::text`;
+  const said = (path: string) =>
+    `coalesce(${claim} ${path}, '') <> '' and ${column} = (${claim} ${path})`;
+  const matches =
+    "is" in when
+      ? said("->> 'principal'")
+      : "in" in when
+        ? `${column} in (select jsonb_array_elements_text(coalesce(${claim} -> 'groups', '[]'::jsonb)))`
+        : said(`-> 'attrs' ->> ${literalText(when.equals.attribute)}`);
   await sql`
-    create or replace function ${fn}(wanted text[]) returns setof uuid
+    create or replace function ${fn}() returns setof uuid
     language sql stable security definer set search_path = pg_catalog, pg_temp
-    as ${sql.raw(`$rr$ select id from ${quoted(schema)}.${quoted(target.table_physical)} where ${quoted(target.column_physical)}::text = any (wanted) $rr$`)}
+    as ${sql.raw(`$rr$ select id from ${quoted(schema)}.${quoted(target.table_physical)} where ${matches} $rr$`)}
   `.execute(trx);
-  await sql`revoke all on function ${fn}(text[]) from public`.execute(trx);
-  await sql`grant execute on function ${fn}(text[]) to ${sql.id(role)}`.execute(trx);
-  const column = sql.id(own.physical_name);
+  await sql`revoke all on function ${fn}() from public`.execute(trx);
+  await sql`grant execute on function ${fn}() to ${sql.id(role)}`.execute(trx);
   // Uncorrelated, so read once for the statement, not once for each row.
-  const matching = (wanted: typeof PRINCIPAL) =>
-    sql`${column} = any (array(select ${fn}(${wanted})))`;
-  if ("is" in when) {
-    return sql`(${SOMEONE} and ${matching(sql`array[${PRINCIPAL}]`)})`;
-  }
-  if ("in" in when) return matching(sql`array${GROUPS}`);
-  const wanted = attribute(when.equals.attribute);
-  return sql`(coalesce(${wanted}, '') <> '' and ${matching(sql`array[${wanted}]`)})`;
+  return sql`${sql.id(own.physical_name)} = any (array(select ${fn}()))`;
 }
 
 /**

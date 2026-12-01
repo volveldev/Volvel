@@ -292,9 +292,66 @@ describe("a row rule that follows a reference", () => {
     expect(privileges.rows.every((row) => !row.public)).toBe(true);
     // A query a person writes may not name it: functions are allowed by name, without a schema.
     const query = await alice.post(`${ws()}/queries/run`, {
-      sql: `select * from ${fn.rows[0]?.name}(array['C-1'])`,
+      sql: `select * from ${fn.rows[0]?.name}()`,
     });
     expect(query.status).not.toBe(200);
+  });
+
+  test("a rule's function takes nothing from its caller: called directly, it answers only what the person's own claim allows", async () => {
+    const schema = workspaceSchema(dev);
+    const functions = await sql<{ name: string; args: number; body: string }>`
+      select p.proname as name, p.pronargs as args, p.prosrc as body
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = ${schema} and p.prosecdef
+    `.execute(data);
+    // No argument at all: there is nothing to pass it but what the claim says.
+    expect(functions.rows.map((one) => Number(one.args))).toEqual([0, 0, 0]);
+    const byKind = (part: string) =>
+      functions.rows.find((one) => one.body.includes(part))?.name as string;
+    const groups = byKind("'groups'");
+    const attribute = byKind("'client_id'");
+    const principal = byKind("'principal'");
+    // What each ID is, read as the platform.
+    const codes = new Map<string, string>();
+    for (const table of ["clinics", "clients"]) {
+      const found = await sql<{ id: string; code: string }>`
+        select id, ${sql.id(await col(table, "code"))} as code from ${sql.id(schema, await physical(table))}
+      `.execute(data);
+      for (const row of found.rows) codes.set(row.id, row.code);
+    }
+    // Called by hand on the data role's connection, as each person.
+    const call = async (who: DataScope, name: string) =>
+      (
+        await withData(t.kernel, tenant, who, (trx) =>
+          sql<{ id: string }>`select * from ${sql.id(schema, name)}() as f(id)`.execute(trx),
+        )
+      ).rows
+        .map((row) => codes.get(row.id))
+        .sort();
+    const member = people.member as DataScope;
+    const endUser = people.endUser as DataScope;
+    const account = people.serviceAccount as DataScope;
+    const nobody = people.nobody as DataScope;
+    expect(await call(member, groups)).toEqual(["northside"]);
+    expect(await call(endUser, groups)).toEqual(["riverside"]);
+    expect(await call(account, groups)).toEqual([]);
+    expect(await call(nobody, groups)).toEqual([]);
+    expect(await call(endUser, attribute)).toEqual(["C-1"]);
+    expect(await call(member, attribute)).toEqual([]);
+    expect(await call(account, attribute)).toEqual([]);
+    expect(await call(account, principal)).toEqual(["C-2"]);
+    expect(await call(member, principal)).toEqual([]);
+    expect(await call(nobody, principal)).toEqual([]);
+    // A claim the connection writes itself is not believed: it is not signed.
+    const forged = withData(t.kernel, tenant, member, async (trx) => {
+      await sql`select set_config('app.claim', ${JSON.stringify({ principal: "x", groups: ["riverside"], attrs: { client_id: "C-2" } })}, true)`.execute(
+        trx,
+      );
+      return (
+        await sql<{ id: string }>`select * from ${sql.id(schema, groups)}() as f(id)`.execute(trx)
+      ).rows;
+    });
+    await expect(forged.then((rows) => rows.length)).rejects.toThrow();
   });
 
   test("writes are held to the rules through the reference, as reads are", async () => {
@@ -380,8 +437,7 @@ describe("a row rule that follows a reference", () => {
     };
     // George's client is found once for the statement (an InitPlan), never once for each pet
     // (a SubPlan), and the pets are read as the copied column's rule reads them.
-    const george = await plan({ ...(people.endUser as DataScope), groups: [] });
-    expect(george.text).toContain("InitPlan");
+    const george = await plan({ ...(people.endUser as DataScope), groups: [] });    expect(george.text).toContain("InitPlan");
     expect(george.text).not.toContain("SubPlan");
     const copiedTable = sql.id(schema, await physical("pets_copied"));
     expect(george.top).toBe((await plan(people.endUser as DataScope, copiedTable)).top);
