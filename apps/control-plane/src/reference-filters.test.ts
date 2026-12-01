@@ -43,6 +43,8 @@ const screen = {
               { name: "q", type: "search" },
               { name: "clinic", type: "choice", from: { table: "visits", column: "clinic" } },
               { name: "room", type: "choice", from: { table: "visits", column: "room" } },
+              { name: "status", type: "choice", from: { table: "visits", column: "status" } },
+              { name: "kind", type: "choice", from: { table: "visits", column: "kind" } },
             ],
           },
         },
@@ -63,6 +65,8 @@ const screen = {
                 { filter: "q", columns: ["number", "clinic"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "room", column: "room" },
+                { filter: "status", column: "status" },
+                { filter: "kind", column: "kind" },
               ],
             },
           },
@@ -112,6 +116,8 @@ function bundle(): Bundle {
           number: { type: "text", required: true },
           clinic: { type: "reference", references: "clinics" },
           room: { type: "reference", references: "rooms" },
+          status: { type: "enum", values: ["open", "closed"] },
+          kind: { type: "text" },
         },
         // Every visit is read by everyone: only the clinics' rules hide anything here.
         policy: { type: "rules", rules: [{ allow: "read", when: { everyone: true } }] },
@@ -189,9 +195,11 @@ let jon: Who;
 /** Ivy and Jon are end users: their calls go through the API's own address. */
 const prefixOf = (who: Who) => (who === alice ? "" : "/api/v1");
 
-const options = (who: Who, filter = "clinic") =>
+const options = (who: Who, filter = "clinic", set?: Record<string, unknown>) =>
   who.get(
-    `${prefixOf(who)}${ws()}/filter-options?of=interface&path=screens/visits&page=main&filter=${filter}`,
+    `${prefixOf(who)}${ws()}/filter-options?of=interface&path=screens/visits&page=main&filter=${filter}${
+      set ? `&filters=${encodeURIComponent(JSON.stringify(set))}` : ""
+    }`,
   );
 const rows = async (who: Who, filters: Record<string, unknown>) => {
   const params = new URLSearchParams({
@@ -255,11 +263,29 @@ beforeAll(async () => {
     rooms[row.name] = row.id;
   const visits = await alice.post(`${ws()}/rows/visits`, {
     rows: [
-      { number: "V-1", clinic: clinicIds.northside, room: rooms["Exam 1"] },
-      { number: "V-2", clinic: clinicIds.northside, room: rooms["Exam 2"] },
-      { number: "V-3", clinic: clinicIds.southside, room: rooms["Exam 1"] },
-      { number: "V-4", clinic: clinicIds.hilltop },
-      { number: "V-5" },
+      {
+        number: "V-1",
+        clinic: clinicIds.northside,
+        room: rooms["Exam 1"],
+        status: "open",
+        kind: "checkup",
+      },
+      {
+        number: "V-2",
+        clinic: clinicIds.northside,
+        room: rooms["Exam 2"],
+        status: "closed",
+        kind: "checkup",
+      },
+      {
+        number: "V-3",
+        clinic: clinicIds.southside,
+        room: rooms["Exam 1"],
+        status: "open",
+        kind: "surgery",
+      },
+      { number: "V-4", clinic: clinicIds.hilltop, status: "open", kind: "checkup" },
+      { number: "V-5", status: "closed" },
     ],
   });
   expect(visits.status, JSON.stringify(visits.body)).toBe(201);
@@ -347,5 +373,121 @@ describe("the names a confirmation's words read through a reference", () => {
     const read = await rows(jon, {});
     expect(Object.values(read.names.clinic)).toEqual(["Southside"]);
     expect(Object.values(read.names["clinic.code"])).toEqual(["southside"]);
+  });
+});
+
+describe("the counts a choice filter shows", () => {
+  test("come with an enum's values, in its order, and with a plain column's", async () => {
+    expect((await options(alice, "status")).body).toEqual({
+      values: ["open", "closed"],
+      labels: { open: "Open", closed: "Closed" },
+      counts: { open: 3, closed: 2 },
+    });
+    expect((await options(alice, "kind")).body).toEqual({
+      values: ["checkup", "surgery"],
+      counts: { checkup: 3, surgery: 1 },
+    });
+  });
+
+  test("follow the page's other filters, and keep the same choices", async () => {
+    // A reference, with an enum set: every clinic is still offered, Hilltop and Southside with none.
+    expect((await options(alice, "clinic", { status: "closed" })).body).toEqual({
+      values: ["hilltop", "northside", "southside"],
+      labels: { hilltop: "Hilltop", northside: "Northside", southside: "Southside" },
+      counts: { hilltop: 0, northside: 1, southside: 0 },
+    });
+    // An enum, with a reference set by its key.
+    expect((await options(alice, "status", { clinic: "northside" })).body.counts).toEqual({
+      open: 1,
+      closed: 1,
+    });
+    // A plain column, with a reference and a search set.
+    expect((await options(alice, "kind", { clinic: "northside", q: "V-2" })).body.counts).toEqual({
+      checkup: 1,
+      surgery: 0,
+    });
+    // A reference named by its display, with an enum set.
+    expect((await options(alice, "room", { status: "open" })).body.counts).toEqual({
+      "Exam 1": 2,
+      "Exam 2": 0,
+    });
+  });
+
+  test("leave out the filter's own value, so each choice keeps the count it would show", async () => {
+    expect((await options(alice, "clinic", { clinic: "northside" })).body.counts).toEqual({
+      hilltop: 1,
+      northside: 2,
+      southside: 1,
+    });
+  });
+
+  test("count only the rows the person may read through the other table", async () => {
+    // Jon reads every visit, and only Southside: a search for its name leaves V-3.
+    expect((await options(jon, "status", { q: "south" })).body.counts).toEqual({
+      open: 1,
+      closed: 0,
+    });
+    expect((await options(jon, "status", { q: "north" })).body.counts).toEqual({
+      open: 0,
+      closed: 0,
+    });
+  });
+
+  test("refuse filters that are not JSON, or name a filter the page lacks", async () => {
+    const bad = await alice.get(
+      `${ws()}/filter-options?of=interface&path=screens/visits&page=main&filter=clinic&filters=nope`,
+    );
+    expect(bad.status).toBe(400);
+    expect((await options(alice, "clinic", { nope: "x" })).status).toBe(400);
+  });
+});
+
+describe("the values the builder offers for a column", () => {
+  const values = (who: Who, column: string, search?: string) =>
+    who.get(
+      `${prefixOf(who)}${ws()}/column-values?table=visits&column=${column}${
+        search === undefined ? "" : `&search=${encodeURIComponent(search)}`
+      }`,
+    );
+
+  test("are a reference's rows, by their key and display, the most used first", async () => {
+    const read = await values(alice, "clinic");
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body).toEqual({
+      values: [
+        { value: "northside", label: "Northside", count: 2 },
+        { value: "hilltop", label: "Hilltop", count: 1 },
+        { value: "southside", label: "Southside", count: 1 },
+      ],
+      distinct: 3,
+      rows: 5,
+      empty: 1,
+    });
+    // A table named by its display needs no label.
+    expect((await values(alice, "room")).body.values).toEqual([
+      { value: "Exam 1", count: 2 },
+      { value: "Exam 2", count: 1 },
+    ]);
+  });
+
+  test("are searched by the server, in any case, by a reference's display or key", async () => {
+    expect((await values(alice, "clinic", "SOUTH")).body).toMatchObject({
+      values: [{ value: "southside", label: "Southside", count: 1 }],
+      distinct: 1,
+    });
+    expect((await values(alice, "kind", "surg")).body.values).toEqual([
+      { value: "surgery", count: 1 },
+    ]);
+    expect((await values(alice, "status", "clo")).body.values).toEqual([
+      { value: "closed", count: 2 },
+    ]);
+    // A `%` is looked for as it is, not as any text.
+    expect((await values(alice, "kind", "%")).body.values).toEqual([]);
+  });
+
+  test("never list a row the person's rules on the other table hide", async () => {
+    expect((await values(jon, "clinic")).body.values).toEqual([
+      { value: "southside", label: "Southside", count: 1 },
+    ]);
   });
 });

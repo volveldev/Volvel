@@ -4,7 +4,12 @@ import { sql } from "@volvel/db";
 import { displayGuess, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { loadCatalog, purgeRetired, workspaceSchema } from "../kernel/data/apply.js";
-import { columnCounts, columnValues, refuseColumn } from "../kernel/data/column-values.js";
+import {
+  columnCounts,
+  columnValues,
+  refuseColumn,
+  type Through,
+} from "../kernel/data/column-values.js";
 import {
   deleteRowKeepingFiles,
   deleteRowsKeepingFiles,
@@ -13,6 +18,7 @@ import {
   noteDroppedFiles,
   updateRowKeepingFiles,
 } from "../kernel/data/files.js";
+import { workspaceCatalog } from "../kernel/data/query/widget.js";
 import {
   aggregateQueryFrom,
   aggregateRows,
@@ -332,6 +338,39 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await ctx.allowed(`data_all:${verb}`, at),
       );
       return { target, scope };
+    }
+
+    /**
+     * The table a reference points to, for a list of its rows: the caller needs `data:read` there
+     * too, and whether its own rules may be passed over (`data_all:read`). Each row is named by
+     * the value a page filter names it by, and labelled by its display.
+     */
+    async function pointedTo(
+      ctx: RequestContext,
+      params: { t: string; w: string },
+      table: string,
+    ): Promise<{ through: Through; all: boolean } | undefined> {
+      const catalog = await workspaceCatalog(kernel, params.t, params.w);
+      const other = catalog.visual.get(table);
+      const found = catalog.tables.get(table);
+      if (!other?.key || !other.display || !found) return undefined;
+      const at = {
+        tenantId: params.t,
+        workspaceId: params.w,
+        resourceId: found.resourceId ?? undefined,
+      };
+      if (!(await ctx.allowed("data:read", at))) {
+        throw forbiddenBecause(`This needs the data:read permission on the table "${table}".`);
+      }
+      const data = (await kernel.data.forTenant(params.t)).owner;
+      const target = await describeTable(data, params.w, table);
+      const key = target.columns.find((one) => one.name === other.key);
+      const display = target.columns.find((one) => one.name === other.display);
+      if (!key || !display) return undefined;
+      return {
+        through: { target, key, display },
+        all: await ctx.allowed("data_all:read", at),
+      };
     }
 
     /**
@@ -761,7 +800,10 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "For an editor that offers a choice of a column's values. Read as the caller reads the " +
             "table (needs `data:read` there; its row policy applies, so two people may be given " +
             "different counts). At most 50 values, the most common first; an enum column lists all " +
-            "its values, in its own order, the ones no row has too. `distinct` counts the different " +
+            "its values, in its own order, the ones no row has too. A reference column lists the rows " +
+            "it points to that the caller may read in that table, each by the value a page filter " +
+            "names it by (its table's unique key, or else its display), with its display as `label`. " +
+            "`search` keeps the values that contain the text. `distinct` counts the different " +
             "values up to 1000, and `more` says there are more. At most 50,000 rows are looked at, " +
             "and `sampled` says the table had more. A json, files or list-of-choices column is refused.",
           tags: ["data"],
@@ -769,10 +811,23 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           querystring: Type.Object({
             table: Type.String({ minLength: 1, maxLength: 255 }),
             column: Type.String({ minLength: 1, maxLength: 100 }),
+            search: Type.Optional(
+              Type.String({
+                maxLength: 200,
+                description:
+                  "Only the values that contain this text, in any case: a reference's by its key or its display.",
+              }),
+            ),
           }),
           response: {
             200: Type.Object({
-              values: Type.Array(Type.Object({ value: Type.String(), count: Type.Integer() })),
+              values: Type.Array(
+                Type.Object({
+                  value: Type.String(),
+                  count: Type.Integer(),
+                  label: Type.Optional(Type.String()),
+                }),
+              ),
               distinct: Type.Integer(),
               more: Type.Optional(Type.Literal(true)),
               rows: Type.Integer(),
@@ -785,7 +840,16 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, query }) => {
         const entered = await enter(ctx, params, wildPath({ "*": query.table }), "read");
         const column = refuseColumn(entered.target, query.column);
-        return columnValues(kernel, params.t, entered.scope, entered.target, column);
+        const pointed = column.references
+          ? await pointedTo(ctx, params, column.references)
+          : undefined;
+        // Both tables are read in one statement: the other table's rules are passed over only
+        // where the caller may pass over them there too.
+        const scope = pointed && !pointed.all ? { ...entered.scope, all: false } : entered.scope;
+        return columnValues(kernel, params.t, scope, entered.target, column, {
+          ...(query.search !== undefined ? { search: query.search } : {}),
+          ...(pointed ? { through: pointed.through } : {}),
+        });
       },
     );
 

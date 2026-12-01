@@ -797,7 +797,7 @@ test("POLISH-004: Stat: a value, a condition, a title and a money format are wri
   const added = await addAndSave("charts", "blank", "Stat", "core/stat");
   await chooseSource("Invoices");
   await addCondition("Number", "contains", (open) =>
-    open.getByRole("textbox", { name: "Value" }).fill(PREFIX),
+    open.getByRole("combobox", { name: "Value" }).fill(PREFIX),
   );
   await setMeasure("Value", "Sum", "Total");
   await tabOf("Display").click();
@@ -827,7 +827,7 @@ test("POLISH-004: Stat: a value, a condition, a title and a money format are wri
 /** Narrows the open widget to the walk's own invoices, so what it counts is known. */
 const onlyTheWalks = () =>
   addCondition("Number", "contains", (open) =>
-    open.getByRole("textbox", { name: "Value" }).fill(PREFIX),
+    open.getByRole("combobox", { name: "Value" }).fill(PREFIX),
   );
 
 test("POLISH-004: Goal: a value, a goal and when it is reached are written, drawn as progress, and kept after a reload @fernhill @builder", async () => {

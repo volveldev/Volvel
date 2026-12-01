@@ -19,6 +19,8 @@ import {
   ActionError,
   AppSkeleton,
   AppView,
+  choicesOf,
+  type FilterOptions,
   helpingPage,
   type PageDataClient,
   setFrameSource,
@@ -88,12 +90,11 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
         throw error instanceof ApiError ? new WidgetReadError(error.message, error.status) : error;
       }
     },
-    async options(filter) {
+    async options(filter, filters) {
       const query = new URLSearchParams({ of: "interface", path, page, filter });
-      const found = await api.get<{ values: string[]; labels?: Record<string, string> }>(
-        `${workspaceApi()}/filter-options?${query}`,
-      );
-      return found.values.map((value) => ({ value, label: found.labels?.[value] ?? value }));
+      if (filters && Object.keys(filters).length > 0) query.set("filters", JSON.stringify(filters));
+      query.set("zone", Intl.DateTimeFormat().resolvedOptions().timeZone);
+      return choicesOf(await api.get<FilterOptions>(`${workspaceApi()}/filter-options?${query}`));
     },
     async act(widget, at, given) {
       try {

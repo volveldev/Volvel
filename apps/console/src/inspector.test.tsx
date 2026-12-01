@@ -91,7 +91,9 @@ function Harness({
   surface = "app",
   filters = [],
   groupKeys = [],
+  given = catalog,
 }: {
+  given?: Catalog;
   start: PageWidget;
   definition: WidgetDefinition | undefined;
   surface?: "app" | "dashboard";
@@ -106,7 +108,7 @@ function Harness({
         definition={definition}
         surface={surface}
         filters={filters}
-        catalog={catalog}
+        catalog={given}
         onChange={(next) => {
           written.push(next);
           setWidget(next);
@@ -314,6 +316,42 @@ test("a condition is added from the dashed chip as column, test and value", asyn
   fireEvent.click(editor.getByRole("button", { name: "Add" }));
   expect(queryOf(written.at(-1)).filters).toEqual([{ column: "status", op: "ne", value: "paid" }]);
   expect(screen.getByRole("button", { name: "Status is not Paid" })).toBeTruthy();
+});
+
+test("a text column's value lists what it holds with nothing typed, and the server finds the rest", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    const at = new URL(url, "http://here");
+    if (!at.pathname.endsWith("/column-values")) return new Response("{}", { status: 404 });
+    asked.push(at.searchParams.get("search") ?? "");
+    const search = at.searchParams.get("search");
+    const values = search
+      ? [{ value: "INV-117", count: 1 }]
+      : Array.from({ length: 50 }, (_, n) => ({ value: `INV-${n + 1}`, count: 1 }));
+    return Response.json({ values, distinct: search ? 1 : 120, rows: 120, empty: 0 });
+  });
+  show(
+    <Harness
+      start={chartWidget()}
+      definition={chart}
+      given={{ ...catalog, root: "/t/t/workspaces/w" }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Condition" }));
+  const editor = within(await screen.findByRole("dialog"));
+  fireEvent.change(editor.getByLabelText("Field"), { target: { value: "number" } });
+  // Nothing typed: the first 50 are listed, and it says there are more.
+  const listed = () => within(editor.getByRole("listbox")).queryAllByRole("option");
+  await waitFor(() => expect(listed()).toHaveLength(50));
+  expect(editor.getByText("Showing the first 50 values. Type to find others.")).toBeTruthy();
+  fireEvent.change(editor.getByLabelText("Value"), { target: { value: "117" } });
+  await waitFor(() => expect(listed()).toHaveLength(1));
+  expect(asked.at(-1)).toBe("117");
+  fireEvent.click(listed()[0] as HTMLElement);
+  fireEvent.click(editor.getByRole("button", { name: "Add" }));
+  expect(queryOf(written.at(-1)).filters).toEqual([
+    { column: "number", op: "eq", value: "INV-117" },
+  ]);
 });
 
 test("a setting that depends on another is shown only while it holds", () => {

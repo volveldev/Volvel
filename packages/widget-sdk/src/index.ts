@@ -676,6 +676,8 @@ export type DecideOutcome =
 export interface Choice {
   value: string;
   label: string;
+  /** How many rows hold it, where the host counted them: a choice filter shows it after the label. */
+  count?: number;
 }
 
 /** The props of a widget's view. */
@@ -765,7 +767,10 @@ export interface FilterHost {
   set: (name: string, value: unknown) => void;
   /** Puts every filter of this widget back to how it starts. */
   reset: () => void;
-  /** What a choice filter offers when it names the column its values come from, read for whoever is looking. */
+  /**
+   * What a choice filter offers when it names the column its values come from, read for whoever
+   * is looking, each with how many rows hold it under the page's other filters as they are set now.
+   */
   options?: (name: string, search: string) => Promise<readonly Choice[]>;
 }
 

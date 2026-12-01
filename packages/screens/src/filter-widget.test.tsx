@@ -216,7 +216,7 @@ describe("Search and filter, drawn where the widget sits", () => {
     render(<Page client={client} widgets={[filterWidget([clinic]), table]} filters={[clinic]} />);
     await screen.findByText("INV-1");
     await waitFor(() => expect(screen.getByLabelText("Clinic").tagName).toBe("SELECT"));
-    expect(options).toHaveBeenCalledWith("clinic");
+    expect(options).toHaveBeenCalledWith("clinic", {});
     const select = screen.getByLabelText("Clinic") as HTMLSelectElement;
     expect(
       within(select)
@@ -225,6 +225,55 @@ describe("Search and filter, drawn where the widget sits", () => {
     ).toEqual(["Any", "Hilltop", "Northside"]);
     fireEvent.change(select, { target: { value: "Northside" } });
     await waitFor(() => expect(lastRead(client)).toEqual({ clinic: "Northside" }));
+  });
+
+  test("a choice shows how many rows each value has, and reads them again under the other filters", async () => {
+    const clinic: PageFilter = {
+      name: "clinic",
+      type: "choice",
+      label: "Clinic",
+      from: { table: "visits", column: "clinic" },
+    };
+    const status: PageFilter = {
+      name: "status",
+      type: "choice",
+      label: "Status",
+      choices: ["open", "closed"],
+    };
+    const options = vi.fn(async (_name: string, set?: FilterValues) => [
+      { value: "northside", label: "Northside", count: set?.status === "open" ? 1 : 1204 },
+      { value: "hilltop", label: "Hilltop", count: set?.status === "open" ? 0 : 1 },
+    ]);
+    const client = clientOf({ options });
+    render(
+      <Page
+        client={client}
+        widgets={[filterWidget([clinic, status]), table]}
+        filters={[clinic, status]}
+      />,
+    );
+    await screen.findByText("INV-1");
+    await waitFor(() => expect(screen.getByLabelText("Clinic").tagName).toBe("SELECT"));
+    const select = screen.getByLabelText("Clinic") as HTMLSelectElement;
+    const shown = () =>
+      within(select)
+        .getAllByRole("option")
+        .map((one) => one.textContent);
+    expect(shown()).toEqual(["Any", "Northside (1,204)", "Hilltop (1)"]);
+    // A screen reader hears the name, then the count.
+    expect(within(select).getAllByRole("option")[1]?.getAttribute("aria-label")).toBe(
+      "Northside, 1,204 rows",
+    );
+    expect(within(select).getAllByRole("option")[2]?.getAttribute("aria-label")).toBe(
+      "Hilltop, 1 row",
+    );
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "open" } });
+    await waitFor(() => expect(shown()).toEqual(["Any", "Northside (1)", "Hilltop (0)"]));
+    expect(options).toHaveBeenLastCalledWith("clinic", { status: "open" });
+    // Its own value is not among what its counts are read under.
+    fireEvent.change(select, { target: { value: "northside" } });
+    await waitFor(() => expect(lastRead(client)).toEqual({ status: "open", clinic: "northside" }));
+    expect(options.mock.calls.every(([, set]) => set?.clinic === undefined)).toBe(true);
   });
 
   test("a choice whose values cannot be read is typed into", async () => {

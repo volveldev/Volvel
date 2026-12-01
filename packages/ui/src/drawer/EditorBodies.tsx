@@ -4,6 +4,7 @@ import { DateInput } from "../DateInput.tsx";
 import { localeOf } from "../dates.ts";
 import { MoneyField } from "../Fields.tsx";
 import { SegmentedControl } from "../Pickers.tsx";
+import { SuggestInput, type Suggestions } from "../SuggestInput.tsx";
 import { DashedAdd, type DrawerIcon } from "./Drawer.tsx";
 
 const control =
@@ -94,6 +95,7 @@ export function ConditionEditor({
   note,
   valueFrom,
   money,
+  suggest,
 }: {
   columns: readonly ConditionColumn[];
   /** The operator words for a column type. */
@@ -108,6 +110,11 @@ export function ConditionEditor({
   valueFrom?: (field: string) => ConditionValueFrom | undefined;
   /** For a money column, how it is kept: the value is typed as money. */
   money?: (field: string) => ConditionMoney | undefined;
+  /**
+   * For a column whose values are typed (text, a reference): how to read the values it holds,
+   * listed under the field to be taken (`SuggestInput`). Keep it the same function between draws.
+   */
+  suggest?: (field: string) => ((search: string) => Promise<Suggestions>) | undefined;
 }) {
   const id = useId();
   // What is typed after the words is kept in view: the list of words is long, the editor scrolls.
@@ -140,6 +147,11 @@ export function ConditionEditor({
     operator?.test !== "contains" &&
     operator?.test !== "in";
   const kept = input === "number" ? money?.(column.id) : undefined;
+  // Text compared with one value, or with several, is typed with the column's values listed.
+  const listed =
+    input === "text" && ["eq", "ne", "contains", "in"].includes(operator?.test ?? "")
+      ? suggest?.(column.id)
+      : undefined;
 
   const chooseField = (field: string) => {
     const next = columns.find((one) => one.id === field);
@@ -353,6 +365,18 @@ export function ConditionEditor({
                         id={`${id}-value`}
                         compact
                         value={current.value === undefined ? "" : String(current.value)}
+                        onChange={(text) => {
+                          const { value: _, ...rest } = current;
+                          onChange(text === "" ? rest : { ...rest, value: text });
+                        }}
+                      />
+                    ) : listed ? (
+                      <SuggestInput
+                        id={`${id}-value`}
+                        label="Value"
+                        value={current.value === undefined ? "" : String(current.value)}
+                        load={listed}
+                        list={operator?.test === "in"}
                         onChange={(text) => {
                           const { value: _, ...rest } = current;
                           onChange(text === "" ? rest : { ...rest, value: text });

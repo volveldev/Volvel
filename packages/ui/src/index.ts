@@ -115,6 +115,12 @@ export {
 } from "./SchemaForm.tsx";
 export { SideSheet, type SideSheetProps } from "./SideSheet.tsx";
 export { Sparkline } from "./Sparkline.tsx";
+export {
+  SUGGEST_LIMIT,
+  SuggestInput,
+  type Suggestion,
+  type Suggestions,
+} from "./SuggestInput.tsx";
 export { Avatar, initialsOf, Skeleton } from "./Surfaces.tsx";
 export { Switch } from "./Switch.tsx";
 export { type Column, Table } from "./Table.tsx";
