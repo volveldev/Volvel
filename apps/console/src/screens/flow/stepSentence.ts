@@ -106,7 +106,7 @@ function body(id: string, node: Settings, context: SentenceContext): SentencePar
     }
     case "script": {
       const script = str(node.script);
-      if (!script) return [t("Runs no script yet.")];
+      if (!script) return [t("Runs "), { gap: "no script yet" }, t(".")];
       const input = str(node.input);
       const inputs = Object.values((node.inputs as Record<string, string> | undefined) ?? {})
         .map(str)

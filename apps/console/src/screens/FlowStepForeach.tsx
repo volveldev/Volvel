@@ -1,9 +1,10 @@
-import { ComboboxField, type Option, SegmentedControl, Toggletip } from "@volvel/ui";
+import { type Option, SegmentedControl, Toggletip } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { CelField, useAnswer } from "./CelField.tsx";
 import { HEADING } from "./FlowInspector.tsx";
 import { ChildInput, type ChildState, InputBoxes, SubflowRuns } from "./FlowStepRunFlow.tsx";
 import { type PickableNode, RowMeta } from "./FlowSteps.tsx";
+import { ScriptChoice, type ScriptsState } from "./flow/ScriptChoice.tsx";
 
 /**
  * The For each step's drawer (board 10): RUNS a script or a flow (one flow, or one each item
@@ -49,9 +50,6 @@ export function switchRuns(node: Settings, to: ForeachRunsWhat): Settings {
   };
 }
 
-/** The scripts are still being read, or could not be (POLISH-001). */
-export type ScriptsState = { loading: true } | { failed: string } | undefined;
-
 /** RUNS of a For each: a script or a flow, which one, and the way to it. */
 export function ForeachRuns({
   node,
@@ -93,38 +91,14 @@ export function ForeachRuns({
         />
       </div>
       {what === "script" ? (
-        <>
-          <ComboboxField
-            field="script"
-            label="Script"
-            options={scripts}
-            value={(node.script as string | undefined) || undefined}
-            placeholder="Choose a script"
-            empty={scripts.length === 0 ? "This workspace has no scripts yet." : "Nothing matches."}
-            // With none, it is marked without words: they are said once, in the box under RUNS.
-            {...(node.script ? {} : { error: "" })}
-            onChange={(script) => onChange({ script })}
-          />
-          {scriptsState && "loading" in scriptsState ? (
-            <p className="m-0 text-meta text-ink-muted" role="status">
-              Reading the scripts…
-            </p>
-          ) : scriptsState && "failed" in scriptsState ? (
-            <p className="m-0 break-words text-meta text-danger" role="alert">
-              The scripts could not be read. {scriptsState.failed}{" "}
-              {onRetryScripts ? (
-                <button
-                  type="button"
-                  onClick={onRetryScripts}
-                  className="cursor-pointer bg-transparent p-0 text-action underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  Try again
-                </button>
-              ) : null}
-            </p>
-          ) : null}
-          {scriptNote}
-        </>
+        <ScriptChoice
+          scripts={scripts}
+          value={node.script as string | undefined}
+          state={scriptsState}
+          onRetry={onRetryScripts}
+          note={scriptNote}
+          onChange={(script) => onChange({ script })}
+        />
       ) : (
         // The same choice as a Run a flow step's: always one flow, or the one each item names.
         <SubflowRuns
