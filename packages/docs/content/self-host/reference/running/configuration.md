@@ -25,6 +25,7 @@ The Settings reference has a section for each group.
 | Workers | `MANAGED_WORKERS`, `WORKER_HOST_TOKEN`, `MANAGED_WORKER_USER`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX`, `RUN_SLOTS`, `RUN_MEMORY_FLOOR_MB`. |
 | Limits | `SCHEDULE_BACKLOG_LIMIT` (200), `TRIGGERS_PAUSED`, and the limits on tenant exports: `EXPORTS_AT_ONCE` (3), `EXPORTS_PER_TENANT` (1), `EXPORT_STALL_SECONDS` (60) and `EXPORT_MAX_MINUTES` (30; 0 is no limit). See [Move a tenant](../../how-to/instance/moving-a-tenant). |
 | Mail | `SMTP_URL` and `MAIL_FROM` together, and `MAIL_CAPTURE_DIR`. |
+| Assistant | `ASSISTANT_SCRIPTS_DIR`, for tests only: the assistant plays scripts from that folder in place of a provider. |
 | Retention | The four `RETENTION_` settings: [Retention](retention). |
 | Telemetry | The `OTEL_` settings and `METRICS_WORKSPACE_LABELS`. |
 | Network | `TRUSTED_PROXIES` (default `1`) and `EGRESS_ALLOW`. |
@@ -33,7 +34,7 @@ The Settings reference has a section for each group.
 
 ## What the Compose file passes
 
-`deploy/compose/compose.yaml` passes every variable of the table to the control plane except `HOST`, `PORT`, `MAIL_CAPTURE_DIR`, `CONSOLE_DIR` and `SCREENS_DIR`. A variable you leave out of `.env` is passed as an empty string, which the control plane reads as not set. The worker host reads an empty value as not set too, and Compose gives `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID` and `MANAGED_WORKER_USERS` their defaults, `10001`, `10001` and `256`.
+`deploy/compose/compose.yaml` passes every variable of the table to the control plane except `HOST`, `PORT`, `MAIL_CAPTURE_DIR`, `ASSISTANT_SCRIPTS_DIR`, `CONSOLE_DIR` and `SCREENS_DIR`. A variable you leave out of `.env` is passed as an empty string, which the control plane reads as not set. The worker host reads an empty value as not set too, and Compose gives `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID` and `MANAGED_WORKER_USERS` their defaults, `10001`, `10001` and `256`.
 
 `deploy/fly/fly.toml` sets `HOST = "::"`.
 

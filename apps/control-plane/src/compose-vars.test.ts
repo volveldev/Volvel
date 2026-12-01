@@ -19,6 +19,7 @@ const NOT_PASSED: Record<string, string> = {
   HOST: "the published port and the health check assume the image's address",
   PORT: "the published port and the health check assume 8080",
   MAIL_CAPTURE_DIR: "a test setting: it writes mail to a folder in the container",
+  ASSISTANT_SCRIPTS_DIR: "a test setting: the assistant plays scripts in place of a provider",
 };
 
 describe("compose lets what is running finish (HOST-10)", () => {

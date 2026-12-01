@@ -77,6 +77,11 @@ export interface Config {
    * being sent. Never in production.
    */
   mailCaptureDir: string | undefined;
+  /**
+   * For tests only: a folder of scripts for the assistant's scripted provider (#256). Only
+   * when it is set may a tenant choose the scripted provider. Never in production.
+   */
+  assistantScriptsDir: string | undefined;
   /** What the instance takes on at once, so that load makes work wait rather than fail. */
   limits: Limits;
 }
@@ -407,6 +412,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     screensDir: value("SCREENS_DIR"),
     appsUrl: appsUrl?.replace(/\/+$/, ""),
     mailCaptureDir,
+    assistantScriptsDir: value("ASSISTANT_SCRIPTS_DIR"),
     mail:
       smtpUrl !== undefined && mailFrom !== undefined
         ? { url: smtpUrl, from: mailFrom }

@@ -7,6 +7,9 @@
   "include": ["src"],
   "references": [
     {
+      "path": "../../packages/assistant"
+    },
+    {
       "path": "../../packages/db"
     },
     {

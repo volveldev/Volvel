@@ -48,6 +48,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     appsUrl: undefined,
     mail: undefined,
     mailCaptureDir: undefined,
+    assistantScriptsDir: undefined,
     limits: {
       runSlots: undefined,
       runMemoryFloorMb: undefined,

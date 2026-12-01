@@ -259,6 +259,13 @@ test("mail can be kept as files instead of sent, for development", () => {
   expect(loadConfig(valid).mailCaptureDir).toBeUndefined();
 });
 
+test("the assistant's scripted provider is offered only when a folder of scripts is named", () => {
+  expect(loadConfig({ ...valid, ASSISTANT_SCRIPTS_DIR: "/tmp/scripts" }).assistantScriptsDir).toBe(
+    "/tmp/scripts",
+  );
+  expect(loadConfig(valid).assistantScriptsDir).toBeUndefined();
+});
+
 describe("the table of settings", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const loader = readFileSync(join(here, "config.ts"), "utf8");

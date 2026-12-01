@@ -38,6 +38,9 @@
       "path": "packages/compose"
     },
     {
+      "path": "packages/assistant"
+    },
+    {
       "path": "packages/worker"
     },
     {

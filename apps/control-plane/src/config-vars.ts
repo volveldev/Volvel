@@ -26,6 +26,7 @@ export interface ConfigVar {
     | "Workers"
     | "Limits"
     | "Mail"
+    | "Assistant"
     | "Retention"
     | "Telemetry"
     | "Network"
@@ -249,6 +250,12 @@ export const CONFIG_VARS = {
   MAIL_CAPTURE_DIR: {
     group: "Mail",
     description: "A folder to write each mail to as a file, in place of sending it. For tests.",
+  },
+
+  ASSISTANT_SCRIPTS_DIR: {
+    group: "Assistant",
+    description:
+      "A folder of scripts the assistant's scripted provider plays, in place of a real provider, so tests and walks need no key. With it, a tenant admin may choose the scripted provider. For tests.",
   },
 
   RETENTION_RUNS_DAYS: {

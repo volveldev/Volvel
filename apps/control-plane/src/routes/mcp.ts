@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import { leanSchema, refers } from "@volvel/assistant";
 import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody } from "@volvel/manifest";
 import { Type } from "typebox";
@@ -50,40 +51,6 @@ const objectSchema = (schema: unknown): Record<string, unknown> => {
   const given = (schema ?? {}) as Record<string, unknown>;
   return given.type === "object" ? given : { type: "object", additionalProperties: true };
 };
-
-/**
- * A schema as an agent is best given it: without `$schema`, and without a
- * `pattern` that only restates the `format` beside it, which zod writes out as
- * a long regular expression, and without the bounds zod gives every integer,
- * which say only that it is a safe integer. Validation still uses the schema as declared.
- */
-export function leanSchema(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(leanSchema);
-  if (schema === null || typeof schema !== "object") return schema;
-  const given = schema as Record<string, unknown>;
-  const restated = typeof given.format === "string" && typeof given.pattern === "string";
-  return Object.fromEntries(
-    Object.entries(given)
-      .filter(
-        ([key, value]) =>
-          !(key === "$schema" && typeof value === "string") &&
-          !(key === "pattern" && restated) &&
-          !(
-            (key === "maximum" || key === "minimum") &&
-            Math.abs(value as number) === Number.MAX_SAFE_INTEGER
-          ),
-      )
-      .map(([key, value]) => [key, leanSchema(value)]),
-  );
-}
-
-/** Whether a schema refers to definitions elsewhere in its document, which do not travel. */
-const refers = (schema: unknown): boolean =>
-  Array.isArray(schema)
-    ? schema.some(refers)
-    : schema !== null &&
-      typeof schema === "object" &&
-      Object.entries(schema).some(([key, value]) => key === "$ref" || refers(value));
 
 /**
  * A name for the idempotency key argument that the tool's own input does not
