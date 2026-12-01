@@ -1,0 +1,28 @@
+{
+  "name": "@volvel/assistant",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The assistant's adapter contract: one interface every model provider is written against, the conversation format the control plane stores, and a scripted model so tests never need a key.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./contract": {
+      "types": "./dist/contract.d.ts",
+      "default": "./dist/contract.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@ai-sdk/provider": "4.0.40",
+    "@ai-sdk/provider-utils": "5.0.87"
+  },
+  "devDependencies": {
+    "ajv": "^8.20.0"
+  },
+  "sideEffects": false
+}

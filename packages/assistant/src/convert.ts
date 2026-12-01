@@ -1,0 +1,367 @@
+/**
+ * The one conversion every adapter shares: the neutral conversation to the provider spec's
+ * prompt, and the spec's stream parts to our events. A provider adapter is a model from its
+ * provider package under this conversion; so is the scripted model, so tests and walks run the
+ * code a provider runs.
+ */
+import type {
+  JSONValue,
+  LanguageModelV4,
+  LanguageModelV4Message,
+  LanguageModelV4Prompt,
+  LanguageModelV4StreamPart,
+  LanguageModelV4ToolResultOutput,
+  SharedV4ProviderMetadata,
+  SharedV4ProviderOptions,
+} from "@ai-sdk/provider";
+import type {
+  AdapterOptions,
+  KeyCheck,
+  ModelAdapterDefinition,
+  ProviderAdapter,
+  TurnRequest,
+} from "./adapter.js";
+import type { Message, ProviderMeta, ReasoningPart, TextPart } from "./conversation.js";
+import { type BodyCode, mapError, turnError } from "./errors.js";
+import type { StopReason, TurnEvent } from "./events.js";
+import { type Log, prepareTools, type TranslateSchema, translateSchema } from "./schema.js";
+
+type AssistantContent = Extract<LanguageModelV4Message, { role: "assistant" }>["content"];
+
+/** A part's provider data as provider options, only when it is this provider's own. */
+function own(meta: ProviderMeta | undefined, metaKey: string) {
+  const mine = meta?.[metaKey];
+  return mine ? { providerOptions: { [metaKey]: mine } } : {};
+}
+
+function resultOutput(content: JSONValue, isError: boolean): LanguageModelV4ToolResultOutput {
+  if (typeof content === "string") {
+    return isError ? { type: "error-text", value: content } : { type: "text", value: content };
+  }
+  return isError ? { type: "error-json", value: content } : { type: "json", value: content };
+}
+
+/**
+ * The conversation as the provider spec's prompt, for the provider whose data is filed under
+ * `metaKey`. Another provider's data is left behind: its `meta` is not sent, and a reasoning
+ * part with none of this provider's data is dropped, since it means nothing elsewhere. Text,
+ * tool calls and results always go, so a conversation goes on when the tenant changes provider.
+ */
+export function toPrompt(
+  system: string,
+  messages: readonly Message[],
+  metaKey: string,
+): LanguageModelV4Prompt {
+  const prompt: LanguageModelV4Prompt = [{ role: "system", content: system }];
+  for (const message of messages) {
+    if (message.role === "user") {
+      const content = message.parts.flatMap((p) =>
+        p.type === "text" ? [{ type: "text" as const, text: p.text }] : [],
+      );
+      if (content.length > 0) prompt.push({ role: "user", content });
+    } else if (message.role === "assistant") {
+      const content: AssistantContent = [];
+      for (const p of message.parts) {
+        if (p.type === "text")
+          content.push({ type: "text", text: p.text, ...own(p.meta, metaKey) });
+        else if (p.type === "reasoning") {
+          const mine = own(p.meta, metaKey);
+          if (mine.providerOptions) content.push({ type: "reasoning", text: p.text, ...mine });
+        } else if (p.type === "tool_call") {
+          content.push({
+            type: "tool-call",
+            toolCallId: p.id,
+            toolName: p.name,
+            input: p.input,
+            ...own(p.meta, metaKey),
+          });
+        }
+      }
+      if (content.length > 0) prompt.push({ role: "assistant", content });
+    } else {
+      const content = message.parts.flatMap((p) =>
+        p.type === "tool_result"
+          ? [
+              {
+                type: "tool-result" as const,
+                toolCallId: p.callId,
+                toolName: p.name,
+                output: resultOutput(p.content, p.isError),
+              },
+            ]
+          : [],
+      );
+      if (content.length > 0) prompt.push({ role: "tool", content });
+    }
+  }
+  return prompt;
+}
+
+/** How one provider's steps are taken, beyond its model. */
+export interface StepSettings {
+  metaKey: string;
+  providerOptions?: SharedV4ProviderOptions | undefined;
+  translateSchema?: TranslateSchema | undefined;
+  bodyCode?: BodyCode | undefined;
+  stopOf?: ((raw: string | undefined) => StopReason | undefined) | undefined;
+  log?: Log | undefined;
+}
+
+const metaOf = (...sources: (SharedV4ProviderMetadata | undefined)[]): ProviderMeta | undefined => {
+  const out: ProviderMeta = {};
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source ?? {})) out[key] = { ...out[key], ...value };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+function stopFor(
+  unified: string,
+  raw: string | undefined,
+  sawToolCall: boolean,
+  stopOf: StepSettings["stopOf"],
+): StopReason {
+  const told = stopOf?.(raw);
+  if (told) return told;
+  if (raw === "refusal") return "refusal";
+  switch (unified) {
+    case "tool-calls":
+      return "tool";
+    case "stop":
+      return sawToolCall ? "tool" : "end";
+    case "length":
+      return "length";
+    case "content-filter":
+      return "refusal";
+    default:
+      return "error";
+  }
+}
+
+const parseInput = (input: string): JSONValue => {
+  if (input.trim() === "") return {};
+  try {
+    return JSON.parse(input) as JSONValue;
+  } catch {
+    return input;
+  }
+};
+
+/**
+ * One model step, as our events. No retries: the loop owns time. Aborting `signal` ends the step
+ * at once with `canceled`, whatever the model is doing, and the model's request is aborted with it.
+ */
+export async function* streamTurn(
+  model: LanguageModelV4,
+  request: TurnRequest,
+  signal: AbortSignal,
+  settings: StepSettings,
+): AsyncGenerator<TurnEvent> {
+  const { bodyCode } = settings;
+  if (signal.aborted) {
+    yield { type: "stop", reason: "error", error: turnError("canceled") };
+    return;
+  }
+  const { tools } = prepareTools(
+    request.tools,
+    settings.translateSchema ?? translateSchema,
+    settings.log,
+  );
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  aborted.catch(() => {});
+  let reader: ReadableStreamDefaultReader<LanguageModelV4StreamPart> | undefined;
+  let answered = false;
+  const texts = new Map<string, { text: string; meta?: ProviderMeta | undefined }>();
+  const reasonings = new Map<string, { text: string; meta?: ProviderMeta | undefined }>();
+  let sawToolCall = false;
+  const whole = (
+    type: "text" | "reasoning",
+    held: { text: string; meta?: ProviderMeta | undefined },
+  ): TurnEvent => {
+    const part: TextPart | ReasoningPart = {
+      type,
+      text: held.text,
+      ...(held.meta ? { meta: held.meta } : {}),
+    };
+    return { type: "part", part };
+  };
+  try {
+    const result = await Promise.race([
+      model.doStream({
+        prompt: toPrompt(request.system, request.messages, settings.metaKey),
+        tools: tools.map((t) => ({
+          type: "function" as const,
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+        })),
+        maxOutputTokens: request.maxOutputTokens,
+        ...(settings.providerOptions ? { providerOptions: settings.providerOptions } : {}),
+        abortSignal: signal,
+      }),
+      aborted,
+    ]);
+    answered = true;
+    reader = result.stream.getReader();
+    for (;;) {
+      const { done, value: part } = await Promise.race([reader.read(), aborted]);
+      if (done) break;
+      switch (part.type) {
+        case "text-start":
+          texts.set(part.id, { text: "", meta: metaOf(part.providerMetadata) });
+          break;
+        case "text-delta": {
+          const held = texts.get(part.id) ?? { text: "" };
+          held.text += part.delta;
+          held.meta = metaOf(held.meta, part.providerMetadata);
+          texts.set(part.id, held);
+          if (part.delta) yield { type: "text", delta: part.delta };
+          break;
+        }
+        case "text-end": {
+          const held = texts.get(part.id);
+          texts.delete(part.id);
+          if (held)
+            yield whole("text", { ...held, meta: metaOf(held.meta, part.providerMetadata) });
+          break;
+        }
+        case "reasoning-start":
+          reasonings.set(part.id, { text: "", meta: metaOf(part.providerMetadata) });
+          break;
+        case "reasoning-delta": {
+          // Some providers send a signature on a delta with no text.
+          const held = reasonings.get(part.id) ?? { text: "" };
+          held.text += part.delta;
+          held.meta = metaOf(held.meta, part.providerMetadata);
+          reasonings.set(part.id, held);
+          break;
+        }
+        case "reasoning-end": {
+          const held = reasonings.get(part.id);
+          reasonings.delete(part.id);
+          if (held) {
+            yield whole("reasoning", { ...held, meta: metaOf(held.meta, part.providerMetadata) });
+          }
+          break;
+        }
+        case "tool-call": {
+          if (part.providerExecuted) break;
+          sawToolCall = true;
+          const meta = metaOf(part.providerMetadata);
+          yield {
+            type: "tool_call",
+            call: {
+              type: "tool_call",
+              id: part.toolCallId,
+              name: part.toolName,
+              input: parseInput(part.input),
+              ...(meta ? { meta } : {}),
+            },
+          };
+          break;
+        }
+        case "error":
+          yield {
+            type: "stop",
+            reason: "error",
+            error: mapError(part.error, signal, { bodyCode, answered: true }),
+          };
+          return;
+        case "finish": {
+          // A part the stream never closed is still kept.
+          for (const held of reasonings.values()) yield whole("reasoning", held);
+          for (const held of texts.values()) yield whole("text", held);
+          reasonings.clear();
+          texts.clear();
+          const { inputTokens, outputTokens } = part.usage;
+          yield {
+            type: "usage",
+            input: inputTokens.total ?? 0,
+            output: outputTokens.total ?? 0,
+            ...(inputTokens.cacheRead !== undefined ? { cached: inputTokens.cacheRead } : {}),
+          };
+          const { unified, raw } = part.finishReason;
+          const reason = stopFor(unified, raw, sawToolCall, settings.stopOf);
+          yield {
+            type: "stop",
+            reason,
+            ...(raw ? { raw } : {}),
+            ...(reason === "error" ? { error: turnError("provider_down") } : {}),
+          };
+          return;
+        }
+        default:
+          break;
+      }
+    }
+    // The stream closed without saying how the step ended.
+    yield {
+      type: "stop",
+      reason: "error",
+      error: signal.aborted ? turnError("canceled") : turnError("provider_down"),
+    };
+  } catch (error) {
+    yield { type: "stop", reason: "error", error: mapError(error, signal, { bodyCode, answered }) };
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+    reader?.cancel().catch(() => {});
+  }
+}
+
+/** The default key check: a key that can list the models works. */
+async function checkByListing(
+  list: () => Promise<unknown>,
+  signal: AbortSignal | undefined,
+  bodyCode: BodyCode | undefined,
+): Promise<KeyCheck> {
+  try {
+    await list();
+    return { status: "ok" };
+  } catch (error) {
+    const mapped = mapError(error, signal, { bodyCode });
+    return {
+      status: mapped.kind === "key_refused" ? "refused" : "unreachable",
+      words: mapped.words,
+    };
+  }
+}
+
+/** A provider's adapter, from its definition and the options every adapter is made with. */
+export function modelAdapter(
+  definition: ModelAdapterDefinition,
+  options: AdapterOptions,
+): ProviderAdapter {
+  const translate = definition.translateSchema ?? translateSchema;
+  return {
+    id: definition.id,
+    metaKey: definition.metaKey,
+    translateSchema: translate,
+    listModels: (key, signal) => definition.listModels(key, options, signal),
+    checkKey: (key, signal) =>
+      definition.checkKey
+        ? definition.checkKey(key, options, signal)
+        : checkByListing(
+            () => definition.listModels(key, options, signal),
+            signal,
+            definition.bodyCode,
+          ),
+    stream: (request, signal) =>
+      streamTurn(
+        definition.model({ ...options, key: request.key, model: request.model }),
+        request,
+        signal,
+        {
+          metaKey: definition.metaKey,
+          providerOptions: definition.providerOptions,
+          translateSchema: translate,
+          bodyCode: definition.bodyCode,
+          stopOf: definition.stopOf,
+          log: options.log,
+        },
+      ),
+  };
+}
