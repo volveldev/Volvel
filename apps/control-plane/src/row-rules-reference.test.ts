@@ -518,7 +518,12 @@ describe("a path that does not lead anywhere is refused", () => {
       owner: { type: "uuid" },
     });
     expect(renamed.status).toBe(400);
-    expect(renamed.body.detail).toContain('"pets": "client.code" reads "code"');
+    expect(renamed.body.detail).toContain(
+      'A row rule of "pets", "visits" reads a column through a reference',
+    );
+    expect(JSON.stringify(renamed.body.errors)).toContain(
+      '\\"pets\\": \\"client.code\\" reads \\"code\\"',
+    );
     // Nothing changed: the rules still decide as before.
     expect(await names(people.member as DataScope, "pets")).toEqual(
       expect.arrayContaining(["Biscuit"]),

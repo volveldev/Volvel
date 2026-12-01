@@ -1102,7 +1102,6 @@ export const myAccount = defineInterface({
                       do: "create",
                       table: "visit_requests",
                       set: {
-                        client_code: { record: "client_code", of: "event" },
                         pet: { record: "id", of: "event" },
                         clinic: { record: "clinic", of: "event" },
                         reason: { asked: "reason" },

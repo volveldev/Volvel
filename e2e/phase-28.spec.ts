@@ -2566,9 +2566,13 @@ test("Acceptance, the pet owners' portal: an owner signs in on a phone and sees 
     const after = (await ok(owner, "GET", `${W}/rows/visit_requests?limit=200`)).items as Wid[];
     expect(after.length).toBe(before + 1);
     for (const one of after) {
-      if (one.client_code === me?.code && one.pet === first.id) requested.push(one.id);
+      if (one.pet === first.id) requested.push(one.id);
     }
     expect(requested.length).toBeGreaterThan(0);
+    // The request is theirs by its pet: the rule reads the pet's client code (#274).
+    await expect(
+      person.getByRole("region", { name: "Visits you have asked for", exact: true }),
+    ).toContainText(String(first.name));
   } finally {
     for (const id of requested) await call(owner, "DELETE", `${W}/row/${id}/visit_requests`);
     await person.context().close();

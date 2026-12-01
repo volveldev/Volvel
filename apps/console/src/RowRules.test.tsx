@@ -253,3 +253,46 @@ test("a rule through a reference is said in words", () => {
     }),
   ).toBe("People whose client_id is in the code of its client may read the row.");
 });
+
+test("See it as names a referenced row by its display and an enum value by its label", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    asked.push(address);
+    const url = new URL(address, "http://x");
+    if (url.pathname === "/api/v1/tenants/t1/end-users")
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "u1", email: "george@x.test", name: "George", groups: [] }],
+          nextCursor: null,
+        }),
+      );
+    if (url.pathname === "/api/v1/tenants/t1/workspaces/w1/rows/visit_requests")
+      return new Response(
+        JSON.stringify({
+          items: [{ id: "r1", pet: "p1", clinic: "northside" }],
+          nextCursor: null,
+          expanded: { pet: { p1: "Willow (George Lewis)" } },
+        }),
+      );
+    return new Response(JSON.stringify({ items: [] }));
+  });
+  show(
+    <SeeItAs
+      root="/tenants/t1/workspaces/w1"
+      table="visit_requests"
+      usersPath="/tenants/t1/end-users"
+      columns={[
+        { name: "pet", type: "reference", references: "pets" },
+        { name: "clinic", type: "enum", values: [{ value: "northside", label: "Northside" }] },
+      ]}
+    />,
+  );
+  const box = await screen.findByRole("combobox", { name: "See it as" });
+  fireEvent.click(box);
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: /george@x.test/ }));
+  await screen.findByText("Willow (George Lewis)");
+  expect(screen.getByText("Northside")).toBeTruthy();
+  expect(asked.some((one) => one.includes("expand=pet"))).toBe(true);
+  vi.unstubAllGlobals();
+}, 30_000);

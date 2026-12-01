@@ -45,13 +45,43 @@ Choosing a person lets go of the group, and the other way round. The rows are wh
 
 The list of tables says "By 2 rules" for the table. Someone in `northside` sees and changes the rows of Northside and no others, and a client reads only the rows that carry their code. A person with `data_all:read` still sees every row, as you do on the **Rows** tab.
 
+## Read a column of the row a reference points to
+
+A rule can compare a column of the row that a reference column points to, in place of one of the row's own. Fernhill's visit requests have no client code of their own: each names its pet, and the pet holds its owner's code. Their rule reads the code through the pet.
+
+:::steps
+1. On the table's **Definition** tab, under **Who sees rows**, set a rule's **Who** to **People with a matching attribute**.
+2. Open **Column**. Under each reference column, such as "Through pet, a row of pets", are the columns of the table it points to. Choose `pet.client_code`.
+3. Set **Attribute** to `client_id` and **May** to **Read**. The heading says "People whose client_id is in the client_code of its pet may read the row."
+4. Press **Save who sees rows**.
+:::
+
+George Lewis now reads the visit requests for his pets, and no others. A rule reads one step through a reference: `pet.client_code`, not `pet.client.code`.
+
+The rule is decided by the row it is on. The other table's own rules do not change the answer: George sees his pets' requests whether or not a rule lets him read the pet itself. The rule reads the matching rows of the other table once for each request, by their keys, so it is as quick as a rule on a column of the row's own.
+
+In a table's file the rule names the path in `column`:
+
+```yaml
+policy:
+  type: rules
+  rules:
+    - allow: read
+      when:
+        column: pet.client_code
+        equals:
+          attribute: client_id
+```
+
+A deploy, and a save in the console, refuses a rule whose path does not lead to a column it can compare, and names the path: a reference the table does not have, a column that is not a reference, or a column the other table does not have. While a rule reads a column through a reference, that column cannot be removed or renamed from the other table: change the rule first, or in the same deploy.
+
 ## The rules, one by one
 
 | **Who** | The row is for | Column types |
 | --- | --- | --- |
 | **Everyone with access** | Everyone who may use the table at all. | None. |
 | **The person named in a column** | The person whose ID the column holds. | ID or text. |
-| **A group named in a column** | Everyone in the group the column names. | ID or text. |
+| **A group named in a column** | Everyone in the group the column names. | ID, text or enum. |
 | **People with a matching attribute** | Anyone whose attribute (the **Attribute**) equals the column's value. | ID, text or whole number. |
 
 - An attribute's name starts with a lowercase letter and holds lowercase letters, digits and underscores, up to 63 characters.
@@ -68,6 +98,8 @@ The list of tables says "By 2 rules" for the table. Someone in `northside` sees 
 - **The **See it as** list is empty, or it says "This tenant has no end users yet."** A table open to everyone has no **See it as**. A tenant without end users has none to pick: see the end users in the tenant's screens.
 - **"The groups could not be read. Asking for access to read groups lets you check one here."** You hold neither `end_user_group:read` nor `group:read`. Ask for one of them, or check as a person.
 - **"This person would see no rows." / "Someone in this group would see no rows."** No rule gives them a row. Check the column holds the group's key or the attribute's value exactly as it is written.
-- **A rule names a column that is not in the list.** Only ID and text columns are offered for a person, ID, text and enum columns for a group, and also whole-number columns for an attribute.
+- **A rule names a column that is not in the list.** Only ID and text columns are offered for a person, ID, text and enum columns for a group, and also whole-number columns for an attribute. The same holds for the columns offered under a reference.
+- **"The columns of … could not be read, so none of them is offered."** You may not read the definition of the table a reference points to. Ask for `resource:read` on it, or write the path, such as `pet.client_code`, in the table's file.
+- **"A row rule of "visit_requests" reads a column through a reference that no longer leads to one it can compare."** Under it is the path, such as `"visit_requests": "pet.client_code" reads "client_code", and "pets" has no such column`. Put the column back on the other table, or change the rule.
 - **The rows still show to someone who should not see them.** They hold `data_all:read`, or a rule that says "Everyone with access may read the row." is still there.
 - The console has no column masks and no way to hide one column of a row.

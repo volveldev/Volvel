@@ -727,6 +727,7 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
     (table) => table.status === "active",
   );
   const issues: { path: string; message: string }[] = [];
+  const refused = new Set<string>();
   const recompile: CatalogTable[] = [];
   for (const table of catalog) {
     const policy = table.policy as TablePolicy;
@@ -738,15 +739,18 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
       const { column, through } = rulePath(name);
       if (through === undefined) return;
       follows = true;
-      const at = `${table.name}: /body/policy/rules/${index}/when/column`;
+      const at = `/body/policy/rules/${index}/when/column`;
+      const refuse = (message: string) => {
+        refused.add(table.name);
+        issues.push({ path: at, message: `"${table.name}": ${message}` });
+      };
       const own = table.columns.find((one) => one.status === "active" && one.name === column);
-      if (!own || own.type !== "reference" || !own.referenceTable) {
-        issues.push({
-          path: at,
-          message: own
+      if (own?.type !== "reference" || !own.referenceTable) {
+        refuse(
+          own
             ? `"${name}" follows "${column}", which is a ${own.type} column, not a reference`
             : `"${name}" follows "${column}", and "${table.name}" has no such column`,
-        });
+        );
         return;
       }
       const target = catalog.find((one) => one.name === own.referenceTable);
@@ -761,15 +765,15 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
           ),
         },
       );
-      if (problem) issues.push({ path: at, message: problem });
+      if (problem) refuse(problem);
     });
     if (follows) recompile.push(table);
   }
   if (issues.length > 0) {
-    // Each refusal names the table and the path, as `"pets": "client.code" reads …`.
-    const said = issues.map((issue) => `"${issue.path.split(":")[0]}": ${issue.message}`);
+    // The tables here, and each issue the table and the path: `"pets": "client.code" reads …`.
+    const tables = [...refused].map((name) => `"${name}"`).join(", ");
     throw badRequest(
-      `A row rule cannot read through a reference as it is written. ${said.join("; ")}. Change the rule, or keep the column it reads.`,
+      `A row rule of ${tables} reads a column through a reference that no longer leads to one it can compare. Change the rule, or keep the column it reads.`,
       issues,
     );
   }
