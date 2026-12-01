@@ -1651,6 +1651,8 @@ export const operations = defineInterface({
           config: {
             pageSize: 15,
             stripes: true,
+            // Each clinic's stock together, under the clinic's name; the lowest first in each.
+            groupRows: { column: "clinic" },
             columns: [
               { column: "item" },
               { column: "clinic" },
@@ -1790,6 +1792,8 @@ export const operations = defineInterface({
           },
           config: {
             select: true,
+            // Each clinic calls its own: the queue is kept together by clinic, under its name.
+            groupRows: { column: "clinic" },
             empty: "Nobody is waiting for a call.",
             columns: [
               { column: "name" },

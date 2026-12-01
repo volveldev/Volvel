@@ -371,6 +371,12 @@ export function compileVisual(
 
   const selected: { sql: string; name: string }[] = [];
   const groups: string[] = [];
+  /**
+   * Where a group is a reference, what orders it when nothing else is asked: the name of the row
+   * it points to, read through the other table's view as the reader reads it, so a row its rules
+   * hide has no name and comes last. By group index.
+   */
+  const byName = new Map<number, string>();
   (query.groupBy ?? []).forEach((group, index) => {
     const at = column(group.column, `/groupBy/${index}/column`);
     if (at.type === "json" || at.type === "file" || at.type === "enum_list") {
@@ -395,6 +401,13 @@ export function compileVisual(
     }
     groups.push(expression);
     selected.push({ sql: expression, name: groupName(group) });
+    const display = at.references ? catalog.get(at.references)?.display : undefined;
+    if (at.type === "reference" && at.references && display) {
+      byName.set(
+        index,
+        `(select vx_n.${quoted(display)} from ${quoted(viewName(at.references))} as vx_n where vx_n.id = ${at.sql})`,
+      );
+    }
   });
 
   const measures = query.measures ?? [];
@@ -485,8 +498,14 @@ export function compileVisual(
     order.unshift(...leading(column(lead.column, "/groupRows/column").sql));
   }
   // Groups with no order asked for come in their own order, so a chart reads left to right.
+  // A group that is a reference comes by the name of the row it points to, then by its ID.
   if (order.length === 0 && groups.length > 0) {
-    order.push(...groups.map((_, index) => `${index + 1} asc nulls last`));
+    order.push(
+      ...groups.flatMap((_, index) => [
+        ...(byName.has(index) ? [`${byName.get(index)} asc nulls last`] : []),
+        `${index + 1} asc nulls last`,
+      ]),
+    );
   }
 
   const from = [
