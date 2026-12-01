@@ -20,5 +20,5 @@
 - **Fields · Expression is on the Input heading.** Switching keeps the value: the fields become
   one map, and a map of fields is split back. An expression that is more than a map says so and
   stays one expression. Each switch is undone by itself.
-- Help under a setting shows when it is empty, wrong, hovered or focused, not all the time.
+- Help under a setting shows when it is empty, wrong or focused, not all the time.
 - Remove is no longer a red button at the bottom of the drawer: it is in the ⋯ menu.

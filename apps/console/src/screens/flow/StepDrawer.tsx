@@ -16,7 +16,7 @@ import type { SentencePart } from "./stepSentence.ts";
  * 2. a summary sentence written from the settings;
  * 3. the same sections in the same order, Runs → Input → Gives → Then → Options, each left out
  *    when it has nothing; kind-specific settings (cases, the form, the schedule) take Runs;
- * 4. rows that show values, with their help shown only when a row is empty, wrong, hovered or
+ * 4. rows that show values, with their help shown only when a row is empty, wrong or
  *    focused (the `vx-drawer` rule in styles.css);
  * 6. problems on their section, in plain words, with no button to fix them.
  *
@@ -495,7 +495,7 @@ export function DrawerRow({
   expanded?: boolean | undefined;
   /** Drawn before the value. */
   icon?: ReactNode;
-  /** Shown only when the row is hovered or focused. */
+  /** Shown only when the row is empty, wrong or focused. */
   help?: string | undefined;
   /** What the row opened, under it. */
   children?: ReactNode;
