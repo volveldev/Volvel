@@ -1,6 +1,6 @@
 import { Combobox as Base } from "@base-ui/react/combobox";
 import { Check, X } from "lucide-react";
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useMemo, useRef, useState } from "react";
 import { FieldFrame } from "./Fields.tsx";
 
 export interface Option {
@@ -131,7 +131,11 @@ export function ComboboxField({
   labelHidden,
   empty = "Nothing matches.",
 }: ComboboxFieldProps) {
-  const chosen = options.find((option) => option.value === value) ?? null;
+  const found = options.find((option) => option.value === value);
+  // The same object while the chosen row and its name stay the same: a new one, made as a search
+  // changes the list, would put the chosen row's name back over what is being typed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: kept by its value and label
+  const chosen = useMemo(() => found ?? null, [found?.value, found?.label]);
   const [open, setOpen] = useState(false);
   const enter = useEnterCloses(open, () => setOpen(false));
   return (

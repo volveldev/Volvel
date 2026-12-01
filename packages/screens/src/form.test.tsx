@@ -561,7 +561,7 @@ describe("a chosen row past the first 50 is named (#300)", () => {
         ...(chosen ? { named } : {}),
       });
     });
-  const edit = (record: Record<string, unknown>, fields: string[]) => ({
+  const edit = (fields: string[]) => ({
     mode: "edit",
     fields: fields.map((column) => ({ column })),
   });
@@ -569,7 +569,7 @@ describe("a chosen row past the first 50 is named (#300)", () => {
   test("editing a record shows its client by name at once, with nothing typed", async () => {
     const { choices } = draw(
       { id: "r1", number: "INV-1", client: "c60" },
-      edit({}, ["number", "client"]),
+      edit(["number", "client"]),
     );
     serve(choices);
     await ready();
@@ -579,10 +579,26 @@ describe("a chosen row past the first 50 is named (#300)", () => {
     expect(choices.mock.calls.some((call) => call[2] !== "")).toBe(false);
   });
 
+  test("a search typed over the chosen row's name is kept while the list changes", async () => {
+    const { choices } = draw(
+      { id: "r1", number: "INV-1", client: "c60" },
+      edit(["number", "client"]),
+    );
+    serve(choices);
+    await ready();
+    const box = screen.getByPlaceholderText("Search client") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("Client 60"));
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.change(box, { target: { value: "client 0" } });
+    await waitFor(() => expect(choices).toHaveBeenCalledWith("record", "client", "client 0"));
+    expect(await screen.findByRole("option", { name: /Client 07/ })).toBeTruthy();
+    expect(box.value).toBe("client 0");
+  });
+
   test("a chosen row hidden by row rules is said in words, not by its ID", async () => {
     const { choices } = draw(
       { id: "r1", number: "INV-1", client: "c59" },
-      edit({}, ["number", "client"]),
+      edit(["number", "client"]),
     );
     serve(choices);
     await ready();
@@ -593,7 +609,7 @@ describe("a chosen row past the first 50 is named (#300)", () => {
   test("the several-choice field names its chips the same way", async () => {
     const { choices } = draw(
       { id: "r1", number: "INV-1", helpers: ["c3", "c60", "c59"] },
-      edit({}, ["number", "helpers"]),
+      edit(["number", "helpers"]),
     );
     serve(choices);
     await ready();
