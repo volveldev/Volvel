@@ -215,6 +215,27 @@ test("what each start sends marks a field one start lacks, and names the steps t
   expect(table?.rows.find((one) => one.field === "clinic")?.cells).toEqual(["sent", "sent"]);
 });
 
+test("a schedule start sends scheduled_for, and the table says which starts do not", () => {
+  const table = startsTable(
+    {
+      nodes: {
+        weekly: { type: "trigger", trigger: { type: "schedule", cron: "0 9 * * 1" } },
+        by_hand: { type: "trigger", trigger: { type: "manual", input: byHand } },
+        report: { type: "set", values: { due: "trigger.scheduled_for" } },
+      },
+      edges: [
+        { from: "weekly", to: "report" },
+        { from: "by_hand", to: "report" },
+      ],
+    } as unknown as FlowBody,
+    context,
+  );
+  const due = table?.rows.find((one) => one.field === "scheduled_for");
+  expect(due?.cells).toEqual(["sent", "missing"]);
+  expect(due?.missing).toEqual(["by_hand"]);
+  expect(due?.readers).toEqual(["report"]);
+});
+
 test("one start has no table, and a start that declares nothing is not said to miss a field", () => {
   const one = fixture();
   expect(

@@ -25,7 +25,8 @@ import {
   TagsField,
 } from "./FlowStepFields.tsx";
 import { FormDesigner, newForm, WebhookSettings } from "./FlowSteps.tsx";
-import { DrawerRow, DrawerRows, HEADING } from "./flow/StepDrawer.tsx";
+import { DrawerRow, HEADING } from "./flow/StepDrawer.tsx";
+import { GivesRows } from "./flow/StepGives.tsx";
 import { WhenFields } from "./ScheduleForm.tsx";
 import { type Sends, startsTable, typeWord } from "./startSends.ts";
 
@@ -123,7 +124,7 @@ const FIELDS_NOTE = "Dot = required. Later steps read each field as trigger · n
 /** What a start gives its steps, said once under the cards. */
 const givesOf = (type: string) =>
   type === "schedule"
-    ? "Gives nothing: the run keeps the time it was due."
+    ? "Gives scheduled_for: the time the run was due, even when it started late."
     : `Gives: ${FLOW_STARTS[type as StartKind].gives.replace(/`/g, "")}`;
 
 /**
@@ -547,11 +548,19 @@ export function StartPanel(props: StartPanelProps) {
           ) : null}
           <section aria-label="What the schedule gives" className="flex min-w-0 flex-col gap-2">
             <h3 className={HEADING}>Gives</h3>
-            <DrawerRows>
-              <p className="m-0 px-3 py-2 text-body-sm text-ink-muted">
-                Nothing: the run keeps the time it was due.
+            {(trigger as { source?: string }).source ? (
+              <p className="m-0 text-meta text-ink-muted">
+                Each thing the trigger source finds, as it gives it.
               </p>
-            </DrawerRows>
+            ) : (
+              <GivesRows
+                root={props.root}
+                id={id}
+                node={{ type: "trigger", trigger }}
+                nodes={props.nodes as Record<string, Record<string, unknown>>}
+                source="what a schedule always gives"
+              />
+            )}
           </section>
         </div>
       ) : null}
