@@ -87,6 +87,25 @@ const screen = {
             ],
           },
         },
+        {
+          // Visits counted by clinic: a summary broken down by a reference.
+          id: "bars",
+          type: "core/chart",
+          at: { x: 0, y: 8, w: 12, h: 6 },
+          data: {
+            rows: {
+              source: {
+                visual: {
+                  table: "visits",
+                  groupBy: [{ column: "clinic" }],
+                  measures: [{ fn: "count", as: "visits" }],
+                },
+              },
+              filters: [{ filter: "clinic", column: "clinic" }],
+            },
+          },
+          config: { mark: "bar" },
+        },
       ],
     },
   ],
@@ -201,12 +220,12 @@ const options = (who: Who, filter = "clinic", set?: Record<string, unknown>) =>
       set ? `&filters=${encodeURIComponent(JSON.stringify(set))}` : ""
     }`,
   );
-const rows = async (who: Who, filters: Record<string, unknown>) => {
+const rows = async (who: Who, filters: Record<string, unknown>, widget = "list") => {
   const params = new URLSearchParams({
     of: "interface",
     path: "screens/visits",
     page: "main",
-    widget: "list",
+    widget,
     filters: JSON.stringify(filters),
   });
   const read = await who.get(`${prefixOf(who)}${ws()}/widget-data?${params}`);
@@ -489,5 +508,24 @@ describe("the values the builder offers for a column", () => {
     expect((await values(jon, "clinic")).body.values).toEqual([
       { value: "southside", label: "Southside", count: 1 },
     ]);
+  });
+});
+
+describe("a summary broken down by a reference", () => {
+  test("names each group by its row's display, and gives its key, which the filter takes", async () => {
+    const read = await rows(alice, {}, "bars");
+    expect(read.shape).toBe("summary");
+    const north = clinicIds.northside as string;
+    expect(read.names.clinic[north]).toBe("Northside");
+    expect(read.keys.clinic[north]).toBe("northside");
+    // A group pressed hands on the key, and the page filter narrows by it.
+    const narrowed = await rows(alice, { clinic: read.keys.clinic[north] }, "bars");
+    expect(narrowed.rows.map((row: Any) => row.clinic)).toEqual([north]);
+  });
+
+  test("leaves out the names and keys of a row the person may not read", async () => {
+    const read = await rows(jon, {}, "bars");
+    expect(Object.values(read.names.clinic)).toEqual(["Southside"]);
+    expect(Object.values(read.keys.clinic)).toEqual(["southside"]);
   });
 });

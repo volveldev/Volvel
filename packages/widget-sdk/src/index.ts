@@ -568,6 +568,29 @@ export interface SummaryData {
   span?: { from: string; to: string };
   /** For a figure with a trend: its first value over the time it covers, oldest first. `at` is a day. */
   trend?: readonly { at: string; value: number }[];
+  /** For a breakdown by a reference column: the name of the row each id points to, by the id. */
+  names?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+  /**
+   * For a breakdown by a reference column: the key a link names each row by (a clinic's code), by
+   * the id. A group a view hands on (a pressed bar) names the row by it, so a page filter it narrows
+   * keeps an address that holds after the rows are made again.
+   */
+  keys?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
+/** A group of a summary as a view hands it on: a reference by its row's key where it has one. */
+export function groupOf(
+  summary: Pick<SummaryData, "keys">,
+  group: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(group)) {
+    out[name] =
+      value === null || value === undefined
+        ? value
+        : (summary.keys?.[name]?.[String(value)] ?? value);
+  }
+  return out;
 }
 
 /** What a widget that reads one record is given: its columns and its values. */

@@ -25,6 +25,14 @@ const catalog: Catalog = {
         { name: "status", type: "enum", references: null },
         { name: "issued", type: "date", references: null },
         { name: "notes", type: "text", references: null },
+        { name: "clinic", type: "reference", references: "clinics" },
+      ],
+    },
+    {
+      name: "clinics",
+      columns: [
+        { name: "code", type: "text", references: null },
+        { name: "name", type: "text", references: null },
       ],
     },
   ],
@@ -400,6 +408,13 @@ describe("list slots", () => {
     fireEvent.change(column, { target: { value: "status" } });
     expect(last().config?.groupRows).toEqual({ column: "status" });
     expect(within(editor).queryByRole("radio", { name: "Month" })).toBeNull();
+    // A reference, after the choices: its groups are headed and ordered by the rows' names.
+    expect(offered.indexOf("clinic")).toBeGreaterThan(offered.indexOf("status"));
+    fireEvent.change(column, { target: { value: "clinic" } });
+    expect(last().config?.groupRows).toEqual({ column: "clinic" });
+    expect(within(editor).getByText(/Each row it points to gets a heading, its name/)).toBeTruthy();
+    fireEvent.click(within(editor).getByRole("radio", { name: "Z to A" }));
+    expect(last().config?.groupRows).toEqual({ column: "clinic", descending: true });
     fireEvent.change(column, { target: { value: "" } });
     expect(last().config?.groupRows).toBeUndefined();
   });

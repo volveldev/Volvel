@@ -77,8 +77,8 @@ const NUMERIC = new Set(["integer", "number"]);
 const ORDERED = new Set(["integer", "number", "timestamp", "date", "text", "enum"]);
 const TEMPORAL = new Set(["timestamp", "date"]);
 
-/** What rows may be gathered under: a day, a choice, text or a yes or no. */
-const GROUPABLE = new Set(["date", "timestamp", "enum", "text", "boolean"]);
+/** What rows may be gathered under: a day, a choice, text, a yes or no, or the row a reference points to. */
+const GROUPABLE = new Set(["date", "timestamp", "enum", "text", "boolean", "reference"]);
 
 /** Rows kept together by one column, ahead of whatever else they are in order of. */
 export interface RowsGroup {
@@ -90,6 +90,24 @@ export interface RowsGroup {
   zone: string;
   /** For a choice: its values in the order its table lists them. */
   values?: readonly string[];
+  /**
+   * For a reference: the table it points to, when the reader may read it, and the column that
+   * names its rows. The groups are headed and ordered by that name. A row whose reference is
+   * empty, or points to a row the reader's rules there hide (or one with no name), is in one
+   * group with no key. Without it, every row is in that one group.
+   */
+  pointed?: { table: string; display: string };
+}
+
+/**
+ * A column of the row a reference points to, as the reader may read that row: through the other
+ * table's view, so that its rules decide, and only of a row that has a name. `undefined` when the
+ * reader may not read that table.
+ */
+function pointedColumn(group: RowsGroup, sql: string, column: string): string | undefined {
+  const pointed = group.pointed;
+  if (!pointed) return undefined;
+  return `(select vx_g.${quoted(column)} from ${quoted(viewName(pointed.table))} as vx_g where vx_g.id = ${sql} and vx_g.${quoted(pointed.display)} is not null)`;
 }
 
 /**
@@ -108,6 +126,8 @@ export function rowsGroupKey(
   if (type === "date" && group.by && group.by !== "day") {
     return `date_trunc('${group.by}', ${sql}::timestamp)::date`;
   }
+  // The ID of the row it points to, as far as the reader may read it and it has a name.
+  if (type === "reference") return pointedColumn(group, sql, "id") ?? "null::uuid";
   return sql;
 }
 
@@ -446,10 +466,14 @@ export function compileVisual(
       );
     }
     const direction = `${lead.descending ? "desc" : "asc"} nulls last`;
-    // Choices come as their table lists them, and one it no longer lists after them.
+    // Choices come as their table lists them, and one it no longer lists after them. The rows a
+    // reference points to come by their names, two of the same name each kept together by its ID.
     return (name) => [
       ...(at.type === "enum" && lead.values
         ? [`array_position(${bind([...lead.values])}::text[], ${name}::text) ${direction}`]
+        : []),
+      ...(at.type === "reference" && lead.pointed
+        ? [`${pointedColumn(lead, name, lead.pointed.display)} ${direction}`]
         : []),
       `${rowsGroupKey(lead, at.type, name, bind)} ${direction}`,
     ];

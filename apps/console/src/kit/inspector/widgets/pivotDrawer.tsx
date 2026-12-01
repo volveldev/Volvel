@@ -37,7 +37,7 @@ function headingOf(
   if (dated && /^\d{4}-\d{2}-\d{2}/.test(text) && (bucket === "month" || bucket === "quarter")) {
     return MONTHS[Number(text.slice(5, 7)) - 1] ?? text;
   }
-  return headingWords(summary.columns, name, value);
+  return headingWords(summary.columns, name, value, summary.names);
 }
 
 /** The grid the pivot draws, small: the first breakdown down the side, the last across, each cell shaded by its size. */
@@ -92,7 +92,9 @@ export function PivotPreview({
       ))}
       {rows.map((r) => (
         <div key={r} className="contents">
-          <span className="truncate pr-1">{headingWords(summary.columns, downName, r)}</span>
+          <span className="truncate pr-1">
+            {headingWords(summary.columns, downName, r, summary.names)}
+          </span>
           {columns.map((c) => (
             <span
               key={c}
