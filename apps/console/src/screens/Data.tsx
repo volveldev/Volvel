@@ -1073,7 +1073,14 @@ function ReferenceField({
   const heldRow = useLoad<DataRow>(
     root && table.data && held ? `${root}/row/${value}/${target}` : null,
   );
-  const heldLabel = heldRow.data ? labelOf(heldRow.data) : value;
+  // One the person may not read is said in words, never by its ID (#300).
+  const heldLabel = heldRow.data
+    ? labelOf(heldRow.data)
+    : heldRow.error
+      ? heldRow.error.status === 403 || heldRow.error.status === 404
+        ? "A row you can't see"
+        : value
+      : "Reading…";
   const offered = useMemo(
     () => (held ? [{ value, label: heldLabel }, ...options] : options),
     [held, value, heldLabel, options],

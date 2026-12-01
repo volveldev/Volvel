@@ -869,6 +869,23 @@ test("a reference is found by typing: the server is asked for the rows whose nam
   );
 });
 
+test("a row's reference past the first 50 shows by name, and one hidden by row rules in words (#300)", async () => {
+  const everyone = Array.from({ length: 50 }, (_, n) => ({ id: `c${n}`, name: `Customer ${n}` }));
+  routes[`GET /api/v1${root}/rows/customers`] = () => [200, { items: everyone, nextCursor: "NTA" }];
+  routes[`GET /api/v1${root}/row/c77/customers`] = () => [200, { id: "c77", name: "Late Corp" }];
+  routes[`GET /api/v1${root}/row/c88/customers`] = () => [
+    404,
+    { status: 404, detail: "Not found" },
+  ];
+  openOrderWithCustomerAndFile({ customer: "c77" });
+  const box = (await screen.findByRole("combobox")) as HTMLInputElement;
+  await waitFor(() => expect(box.value).toBe("Late Corp"));
+  cleanup();
+  openOrderWithCustomerAndFile({ customer: "c88" });
+  const hidden = (await screen.findByRole("combobox")) as HTMLInputElement;
+  await waitFor(() => expect(hidden.value).toBe("A row you can't see"));
+});
+
 test("a file in the inspector is replaced and removed after asking, and the old one is said to stay in history", async () => {
   routes[`POST /api/v1${root}/files`] = () => [201, { id: "f2", name: "new.txt" }];
   routes[`PATCH /api/v1${root}/row/r1/orders`] = (body) => [

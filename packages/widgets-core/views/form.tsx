@@ -759,6 +759,9 @@ function FormBody({
   );
 }
 
+/** A chosen row the person may not read: shown in words, never by its ID. */
+const HIDDEN_ROW = "A row you can't see";
+
 /**
  * A reference: the rows it may point to, searched on the server as the person
  * types. The names of what was read are kept, so a chosen row keeps its name
@@ -790,6 +793,10 @@ function ReferenceField({
   // What the last answer was for, and whether it held only the first of many.
   const [read, setRead] = useState<{ typed: string; more: boolean }>();
   const known = useRef(new Map<string, string>());
+  // Chosen rows asked for by ID, so each is asked once, and those the person may not read.
+  const asked = useRef(new Set<string>());
+  const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
+  const [, setNamed] = useState(0);
   const latest = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -823,15 +830,39 @@ function ReferenceField({
     ? Array.isArray(value)
       ? (value as string[])
       : []
-    : typeof value === "string"
+    : typeof value === "string" && value !== ""
       ? [value]
       : [];
+
+  // A chosen row not among those read (past the first 50, as when editing a record) is named by
+  // asking for it by ID. One the person may not read is not named, and says so in words (#300).
+  const unnamed = chosen.filter((one) => !known.current.has(one) && !asked.current.has(one));
+  const toName = unnamed.join(",");
+  useEffect(() => {
+    if (!choices || toName === "") return;
+    const ids = toName.split(",");
+    for (const one of ids) asked.current.add(one);
+    choices("record", column.name, "", ids).then(
+      (list) => {
+        for (const one of list) known.current.set(one.value, one.label);
+        for (const one of list.named ?? []) known.current.set(one.value, one.label);
+        const hidden = ids.filter((one) => !known.current.has(one));
+        if (hidden.length > 0) setUnseen((now) => new Set([...now, ...hidden]));
+        setNamed((count) => count + 1);
+      },
+      () => {
+        // Not named: the field shows what it holds, and the list says it could not be read.
+        for (const one of ids) known.current.set(one, one);
+        setNamed((count) => count + 1);
+      },
+    );
+  }, [choices, column.name, toName]);
+  // While its name is read, a chosen row says so rather than show its ID.
+  const nameOf = (one: string) =>
+    known.current.get(one) ?? (unseen.has(one) ? HIDDEN_ROW : choices ? "Reading…" : one);
   // Whatever is chosen keeps the name it was read with. The single field holds it in its list; the
   // multiple field draws it as a chip beside what the search found, so the list holds only that.
-  const named: Option[] = chosen.map((one) => ({
-    value: one,
-    label: known.current.get(one) ?? one,
-  }));
+  const named: Option[] = chosen.map((one) => ({ value: one, label: nameOf(one) }));
   const options: Option[] = [...found];
   if (!many) {
     for (const one of named) {

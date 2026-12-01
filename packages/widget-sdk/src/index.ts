@@ -706,8 +706,13 @@ export interface Choice {
 /**
  * What a column of a data input offers (`choices`): the first of them, at most 50, and `more`
  * when there are others, which a search finds. A plain list of choices is one with no more.
+ * `named` names the rows asked for as `chosen`, those the person may read: a chosen row past
+ * the first 50 is then shown by its name.
  */
-export type Choices = readonly Choice[] & { readonly more?: boolean };
+export type Choices = readonly Choice[] & {
+  readonly more?: boolean;
+  readonly named?: readonly Choice[];
+};
 
 /** The props of a widget's view. */
 export interface WidgetViewProps<Config = Record<string, unknown>> {
@@ -772,7 +777,12 @@ export interface WidgetViewProps<Config = Record<string, unknown>> {
   /** Whether the page does something when this event is raised: then the view draws it as pressable. */
   listens?: (event: string) => boolean;
   /** What a reference or choice column of a data input offers, read for whoever is looking. */
-  choices?: (input: string, column: string, search: string) => Promise<Choices>;
+  choices?: (
+    input: string,
+    column: string,
+    search: string,
+    chosen?: readonly string[],
+  ) => Promise<Choices>;
   /**
    * A container's (`role: "container"`): the host's drawing of the widgets placed in it, on
    * its grid; for a container with tabs, of those in `tab`. A view renders what it returns
