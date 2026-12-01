@@ -18,6 +18,13 @@ Fernhill runs three clinics in Portland, Oregon: Northside, Riverside and Hillto
 
 Who sees what is decided by the tables' rules, not by the apps. Front-desk staff see their own clinic's rows. Owners see their own. Managers, as tenant members, see everything. The same tables serve all three apps.
 
+## The tables
+
+- **A display column on each.** It is what stands for a row where another table points to it: a clinic and a client by `name`, a visit, an invoice and an order by `number`. Pet names and stock items repeat, so `pets` and `inventory` each have a `label` that tells their rows apart: "Biscuit (George Lewis)", "Canine DHPP vaccine, Northside".
+- **Enums for closed sets.** Every `clinic` (and a client's `home_clinic`), a visit's `status` and `reason`, an invoice's, an order's, a registration's and a visit request's `status`, `species`, and a stock line's `category`. Each is picked from a list in Add row, in filters and in a start form.
+- **References for links.** A visit points to its `pet`, an invoice to its `appointment`, an order to its stock `line`, a visit request to its `pet`. A visit no longer copies the pet's name or species: its `pet` shows them.
+- **What the rules read stays a value.** A rule compares a column with the person: a clinic's end-user group is named by its key (`northside`), which is a value of the `clinic` enum, and a pet owner's `client_id` attribute holds their client code (`C-1001`), which `client_code` holds. A rule cannot follow a reference to the row it points to, so `client_code` is the code, not a reference to `clients`.
+
 ## What is YAML, and what is code
 
 Fernhill is YAML first. Of its 93 resources, 63 are files under `platform/` (tables, events, variables, connections, roles, bindings, schedules, triggers, flows, a query, the theme, the console's apps) and 23 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.

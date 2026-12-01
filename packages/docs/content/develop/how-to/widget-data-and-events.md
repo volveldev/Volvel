@@ -176,7 +176,7 @@ onClick={() => frame.emit("clinicChosen", { group: { clinic: config.clinic } })}
          config:
            columns:
              - { column: starts_at, label: When }
-             - { column: pet_name, label: Pet }
+             - { column: pet, label: Pet }
              - { column: clinic }
              - { column: status }
    ```

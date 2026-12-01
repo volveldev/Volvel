@@ -706,7 +706,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             visual: { table: "appointments", measures: [{ fn: "count", as: "visits" }] },
           },
           filters: [
-            { filter: "q", columns: ["pet_name", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "client_code", "reason"] },
             { filter: "clinic", column: "clinic" },
             { filter: "when", column: "starts_at" },
           ],
@@ -730,7 +730,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             },
           },
           filters: [
-            { filter: "q", columns: ["pet_name", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "client_code", "reason"] },
             { filter: "clinic", column: "clinic" },
             { filter: "when", column: "starts_at" },
           ],
@@ -739,7 +739,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
       config: {
         columns: [
           { column: "starts_at", label: "When" },
-          { column: "pet_name", label: "Pet" },
+          { column: "pet", label: "Pet" },
           { column: "clinic" },
           { column: "reason" },
           {
@@ -779,7 +779,7 @@ await draftInSandbox("boards/clinic-visits", "dashboard", {
             },
           },
           filters: [
-            { filter: "q", columns: ["pet_name", "client_code", "reason"] },
+            { filter: "q", columns: ["number", "client_code", "reason"] },
             { filter: "when", column: "starts_at" },
           ],
         },
@@ -832,7 +832,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
                 visual: { table: "appointments", measures: [{ fn: "count", as: "visits" }] },
               },
               filters: [
-                { filter: "q", columns: ["pet_name", "client_code", "reason"] },
+                { filter: "q", columns: ["number", "client_code", "reason"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "when", column: "starts_at" },
               ],
@@ -849,7 +849,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
             rows: {
               source: { visual: { table: "appointments", sort: [{ by: "starts_at" }] } },
               filters: [
-                { filter: "q", columns: ["pet_name", "client_code", "reason"] },
+                { filter: "q", columns: ["number", "client_code", "reason"] },
                 { filter: "clinic", column: "clinic" },
                 { filter: "when", column: "starts_at" },
               ],
@@ -858,7 +858,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
           config: {
             columns: [
               { column: "starts_at", label: "When" },
-              { column: "pet_name", label: "Pet" },
+              { column: "pet", label: "Pet" },
               { column: "clinic" },
               { column: "reason" },
               {
@@ -884,7 +884,7 @@ await draftInSandbox("screens/front-desk-board", "interface", {
           at: { x: 8, y: 5, w: 4, h: 9 },
           data: { record: { source: { selected: "list" } } },
           config: {
-            heading: "pet_name",
+            heading: "pet",
             status: "status",
             across: 1,
             fields: [

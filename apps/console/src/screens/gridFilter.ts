@@ -5,8 +5,28 @@ export type Condition = { op: string; value: unknown } | { and: Condition[] } | 
 
 const RANGED = new Set(["integer", "number", "date", "timestamp"]);
 
+/** One value an enum column offers: what a row holds, and what people read. */
+export interface Choice {
+  value: string;
+  label?: string | undefined;
+}
+
+/**
+ * The value an enum holds for what was typed: a value as it is spelled, or the label people read
+ * in its cells ("Checked in" for `checked_in`), in any case. Anything else is kept as typed.
+ */
+function chosen(typed: string, choices: readonly Choice[] | undefined): string {
+  const wanted = typed.toLowerCase();
+  const found =
+    choices?.find((one) => one.value === typed) ??
+    choices?.find(
+      (one) => one.value.toLowerCase() === wanted || one.label?.toLowerCase() === wanted,
+    );
+  return found?.value ?? typed;
+}
+
 /** One test, with no `|`: text to look for, a comparison, a range, a negation, or empty. */
-function single(type: string, trimmed: string): Condition {
+function single(type: string, trimmed: string, choices?: readonly Choice[]): Condition {
   if (/^(!\s*empty|!\s*null|not\s+empty|not\s+null)$/i.test(trimmed))
     return { op: "is_null", value: false };
   if (/^(empty|null)$/i.test(trimmed)) return { op: "is_null", value: true };
@@ -21,12 +41,13 @@ function single(type: string, trimmed: string): Condition {
     if (type === "enum_list")
       throw new Error("A list cannot be searched with not. Search for a value it has.");
     if (type === "json") throw new Error("JSON can only be tested for empty.");
+    if (type === "enum") return { op: "ne", value: chosen((negated[1] as string).trim(), choices) };
     return { op: "ne", value: parseValue(type, negated[1] as string) };
   }
   if (type === "text") return { op: "contains", value: trimmed };
   // An enum is found by a value spelled out, a list by one value it has.
-  if (type === "enum") return { op: "eq", value: trimmed };
-  if (type === "enum_list") return { op: "has", value: trimmed };
+  if (type === "enum") return { op: "eq", value: chosen(trimmed, choices) };
+  if (type === "enum_list") return { op: "has", value: chosen(trimmed, choices) };
   const compared = /^(>=|<=|>|<)\s*(.+)$/.exec(trimmed);
   if (compared) {
     const op = { ">=": "gte", "<=": "lte", ">": "gt", "<": "lt" }[compared[1] as ">"];
@@ -52,15 +73,19 @@ function single(type: string, trimmed: string): Condition {
  * - `!x` for rows that are not exactly x; `!~x` for text that does not hold x
  * - `a | b` for rows that are a or b
  */
-export function toFilter(type: string, text: string): Condition | null {
+export function toFilter(
+  type: string,
+  text: string,
+  choices?: readonly Choice[],
+): Condition | null {
   const trimmed = text.trim();
   if (trimmed === "") return null;
   const alternatives = trimmed
     .split("|")
     .map((one) => one.trim())
     .filter(Boolean);
-  if (alternatives.length <= 1) return single(type, alternatives[0] ?? trimmed);
-  const each = alternatives.map((one) => single(type, one));
+  if (alternatives.length <= 1) return single(type, alternatives[0] ?? trimmed, choices);
+  const each = alternatives.map((one) => single(type, one, choices));
   // Values to be any of, for a kind that is compared whole: one test, not several.
   if (each.every((one) => "op" in one && one.op === "eq"))
     return { op: "in", value: each.map((one) => (one as { value: unknown }).value) };

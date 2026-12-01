@@ -356,7 +356,7 @@ export function Book({
                       ).toISOString(),
                     )}
                   </span>
-                  <span className="truncate text-ink-muted">{visit.vet ?? visit.pet_name}</span>
+                  <span className="truncate text-ink-muted">{visit.vet ?? visit.number}</span>
                 </li>
               ))}
             </ul>

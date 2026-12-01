@@ -783,10 +783,19 @@ function ConditionBody({
   const chosen = given.find((one) => one.name === draft.field);
   // The values the column holds, with how many rows each has, as the server counts them.
   const read = useColumnValues(root, table, chosen);
+  // An enum keeps its own values, labels and order, each with the count the server read.
   const columns = given.map((one) =>
-    one.name === draft.field && read && !(one.values && one.values.length > 0)
-      ? { ...one, values: read }
-      : one,
+    one.name !== draft.field || !read
+      ? one
+      : one.values && one.values.length > 0
+        ? {
+            ...one,
+            values: one.values.map((value) => {
+              const counted = read.find((found) => found.value === value.value)?.count;
+              return counted === undefined ? value : { ...value, count: counted };
+            }),
+          }
+        : { ...one, values: read },
   );
   const column = columns.find((one) => one.name === draft.field);
   return (

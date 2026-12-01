@@ -1,5 +1,11 @@
 import { defineScript, type Insert, z } from "@volvel/sdk";
-import { type Reason, TIME_ZONE, VISIT_MINUTES } from "./constants.ts";
+import {
+  type AppointmentStatus,
+  type ClinicCode,
+  type Reason,
+  TIME_ZONE,
+  VISIT_MINUTES,
+} from "./constants.ts";
 import { hoursOn, instantAt, wallClock } from "./time.ts";
 
 /** The same numbers every time, so two workspaces seeded alike look alike. */
@@ -14,7 +20,20 @@ function random(seed: number) {
   };
 }
 
-const CLINIC_ROWS = [
+type Species = Insert<"pets">["species"];
+
+/** How a clinic's code reads in a label: northside is Northside. */
+const clinicWord = (code: string) => code.charAt(0).toUpperCase() + code.slice(1);
+
+const CLINIC_ROWS: {
+  code: ClinicCode;
+  name: string;
+  phone: string;
+  address: string;
+  opens: string;
+  closes: string;
+  saturday_closes: string | null;
+}[] = [
   {
     code: "northside",
     name: "Fernhill Northside",
@@ -112,7 +131,7 @@ const LAST = [
   "Kowalski",
   "Byrne",
 ];
-const PETS: { species: string; names: string[]; breeds: string[]; weight: [number, number] }[] = [
+const PETS: { species: Species; names: string[]; breeds: string[]; weight: [number, number] }[] = [
   {
     species: "Dog",
     names: [
@@ -363,12 +382,19 @@ export const seedDemo = defineScript({
     await ctx.table("clinics").insertMany(CLINIC_ROWS);
 
     // Owners, numbered across the group, each registered at one clinic.
-    const owners: { code: string; name: string; phone: string; clinic: string }[] = [];
+    const owners: { code: string; name: string; phone: string; clinic: ClinicCode }[] = [];
+    const named = new Set<string>();
     let number = 1001;
     for (const clinic of CLINIC_ROWS) {
       for (let i = 0; i < input.clientsPerClinic; i += 1) {
         const first = pick(FIRST);
-        const last = pick(LAST);
+        let last = pick(LAST);
+        // A client is shown by name where a row points to them, so no two share one: a name
+        // already taken moves to the next surname on the list, without drawing a new number.
+        for (let step = 1; named.has(`${first} ${last}`) && step < LAST.length; step += 1) {
+          last = LAST[(LAST.indexOf(last) + 1) % LAST.length] as string;
+        }
+        named.add(`${first} ${last}`);
         // A few numbers TextLine refuses, so reminders have something to report.
         // Numbers in 555-0100 to 0199 are set aside for fiction. 0199 is a landline TextLine refuses,
         // so reminders have something to report.
@@ -390,6 +416,7 @@ export const seedDemo = defineScript({
 
     // One to three animals each.
     const petRows: Insert<"pets">[] = [];
+    const labels = new Set<string>();
     for (const owner of owners) {
       const count = rnd() < 0.55 ? 1 : rnd() < 0.75 ? 2 : 3;
       for (let i = 0; i < count; i += 1) {
@@ -401,8 +428,15 @@ export const seedDemo = defineScript({
           Date.UTC(2026 - age, Math.floor(rnd() * 12), 1 + Math.floor(rnd() * 27)),
         );
         const [low, high] = kind.weight;
+        const name = pick(kind.names);
+        // What tells the pet apart where a visit points to it: its name and its owner's.
+        let label = `${name} (${owner.name})`;
+        if (labels.has(label)) label = `${name} (${owner.name}, ${kind.species.toLowerCase()})`;
+        for (let n = 2; labels.has(label); n += 1) label = `${name} (${owner.name}) ${n}`;
+        labels.add(label);
         petRows.push({
-          name: pick(kind.names),
+          name,
+          label,
           species: kind.species,
           breed: pick(kind.breeds),
           born: born.toISOString().slice(0, 10),
@@ -415,10 +449,8 @@ export const seedDemo = defineScript({
     }
     const storedPets: {
       id: string;
-      name: string;
-      species: string;
       client_code: string;
-      clinic: string;
+      clinic: ClinicCode;
     }[] = [];
     await inChunks(petRows, async (chunk) => {
       storedPets.push(...((await ctx.table("pets").insertMany(chunk)) as typeof storedPets));
@@ -458,15 +490,13 @@ export const seedDemo = defineScript({
             visitRows.push({
               number: `A-${visitNumber}`,
               pet: pet.id,
-              pet_name: pet.name,
-              species: pet.species,
               client_code: pet.client_code,
               clinic: clinic.code,
               vet,
               starts_at: startsAt.toISOString(),
               minutes,
-              reason,
-              status,
+              reason: reason as Reason,
+              status: status as AppointmentStatus,
               checked_in_at:
                 status === "checked_in" || status === "in_exam" || status === "done"
                   ? new Date(startsAt.getTime() - Math.floor(rnd() * 15) * 60_000).toISOString()
@@ -485,7 +515,7 @@ export const seedDemo = defineScript({
       number: string;
       status: string;
       reason: string;
-      clinic: string;
+      clinic: ClinicCode;
       client_code: string;
       starts_at: string;
     }[] = [];
@@ -514,7 +544,7 @@ export const seedDemo = defineScript({
           client_code: visit.client_code,
           clinic: visit.clinic,
           total,
-          status: paid ? "paid" : "unpaid",
+          status: paid ? ("paid" as const) : ("unpaid" as const),
           issued_on: issued,
           paid_at: paid
             ? new Date(new Date(visit.starts_at).getTime() + rnd() * 3 * 86_400_000).toISOString()
@@ -526,14 +556,15 @@ export const seedDemo = defineScript({
     await inChunks(invoiceRows, (chunk) => ctx.table("invoices").insertMany(chunk));
 
     // Stock: each clinic holds every line. A few are low already.
-    const stockRows = CLINIC_ROWS.flatMap((clinic) =>
+    const stockRows: Insert<"inventory">[] = CLINIC_ROWS.flatMap((clinic) =>
       STOCK.map((line) => {
         const low = rnd() < 0.12;
         return {
+          label: `${line.item}, ${clinicWord(clinic.code)}`,
           clinic: clinic.code,
           sku: line.sku,
           item: line.item,
-          category: line.category,
+          category: line.category as Insert<"inventory">["category"],
           on_hand: low
             ? Math.floor(rnd() * line.reorderAt)
             : line.reorderAt + 2 + Math.floor(rnd() * line.qty),
@@ -544,17 +575,22 @@ export const seedDemo = defineScript({
         };
       }),
     );
-    await ctx.table("inventory").insertMany(stockRows);
+    const storedStock = (await ctx.table("inventory").insertMany(stockRows)) as {
+      id: string;
+      clinic: string;
+      sku: string;
+    }[];
 
-    // Orders the group placed before.
-    const poRows = Array.from({ length: 14 }, (_, index) => {
+    // Orders the group placed before, each for one of the clinic's stock lines.
+    const poRows: Insert<"purchase_orders">[] = Array.from({ length: 14 }, (_, index) => {
       const line = pick(STOCK);
       const clinic = pick(CLINIC_ROWS);
+      const stocked = storedStock.find((one) => one.clinic === clinic.code && one.sku === line.sku);
       return {
         number: `PO-${7100 + index}`,
+        line: stocked?.id ?? null,
         clinic: clinic.code,
         sku: line.sku,
-        item: line.item,
         quantity: line.qty,
         total: line.qty * line.cost,
         status: index === 3 ? "refused" : "placed",

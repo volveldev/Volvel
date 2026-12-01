@@ -22,6 +22,56 @@ export interface GridColumn {
   clearable?: boolean;
   sortable?: boolean;
   filterable?: boolean;
+  /** What the filter box offers to pick from as it is typed in, such as an enum's values. */
+  choices?: readonly string[] | undefined;
+}
+
+/**
+ * The box a column is filtered by, in both kinds of grid. A column with choices (an enum's values)
+ * offers them as it is typed in, from a list beside it.
+ */
+function FilterBox({
+  column,
+  value,
+  invalid,
+  onFilter,
+  height,
+  keepKeys = false,
+}: {
+  column: GridColumn;
+  value: string;
+  invalid: boolean;
+  onFilter: ((column: string, text: string) => void) | undefined;
+  height: string;
+  /** The grid moves by the arrow keys: the box keeps them while it is typed in. */
+  keepKeys?: boolean;
+}) {
+  const id = useId();
+  const choices = column.choices && column.choices.length > 0 ? column.choices : undefined;
+  return (
+    <>
+      <input
+        aria-label={`Filter by ${column.label ?? column.name}`}
+        aria-invalid={invalid ? true : undefined}
+        list={choices ? id : undefined}
+        placeholder="Filter"
+        value={value}
+        className={`${height} w-full min-w-20 rounded-inner border border-line-control bg-surface px-1.5 text-ink placeholder:text-ink-muted/60 aria-[invalid=true]:border-danger`}
+        onChange={(event) => onFilter?.(column.name, event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (keepKeys && keepsKey(event)) event.stopPropagation();
+          if (event.key === "Enter") event.currentTarget.blur();
+        }}
+      />
+      {choices ? (
+        <datalist id={id}>
+          {choices.map((choice) => (
+            <option key={choice} value={choice} />
+          ))}
+        </datalist>
+      ) : null}
+    </>
+  );
 }
 
 /**
@@ -645,19 +695,13 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                   className={`${head} pb-0.5 font-normal ${lockFirst && index === 0 ? `sticky ${checking ? "left-8" : "left-0"}` : ""}`}
                 >
                   {column.filterable ? (
-                    <input
-                      aria-label={`Filter by ${column.label ?? column.name}`}
-                      aria-invalid={
-                        props.filterErrors?.[column.name] !== undefined ? true : undefined
-                      }
-                      placeholder="Filter"
+                    <FilterBox
+                      column={column}
                       value={filters?.[column.name] ?? ""}
-                      className="h-6 w-full min-w-20 rounded-inner border border-line-control bg-surface px-1.5 text-ink placeholder:text-ink-muted/60 aria-[invalid=true]:border-danger"
-                      onChange={(event) => onFilter?.(column.name, event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (keepsKey(event)) event.stopPropagation();
-                        if (event.key === "Enter") event.currentTarget.blur();
-                      }}
+                      invalid={props.filterErrors?.[column.name] !== undefined}
+                      onFilter={onFilter}
+                      height="h-6"
+                      keepKeys
                     />
                   ) : null}
                 </td>
@@ -829,18 +873,12 @@ function PlainGrid<Row extends Record<string, unknown>>(props: GridProps<Row>) {
               {columns.map((column) => (
                 <th key={column.name} className={`${head} pb-2 font-normal`}>
                   {column.filterable ? (
-                    <input
-                      aria-label={`Filter by ${column.label ?? column.name}`}
-                      aria-invalid={
-                        props.filterErrors?.[column.name] !== undefined ? true : undefined
-                      }
-                      placeholder="Filter"
+                    <FilterBox
+                      column={column}
                       value={filters?.[column.name] ?? ""}
-                      className="h-7 w-full min-w-20 rounded-inner border border-line-control bg-surface px-1.5 text-ink placeholder:text-ink-muted/60 aria-[invalid=true]:border-danger"
-                      onChange={(event) => onFilter?.(column.name, event.currentTarget.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") event.currentTarget.blur();
-                      }}
+                      invalid={props.filterErrors?.[column.name] !== undefined}
+                      onFilter={onFilter}
+                      height="h-7"
                     />
                   ) : null}
                 </th>

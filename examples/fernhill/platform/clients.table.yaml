@@ -15,10 +15,18 @@ body:
       type: text
       required: true
     home_clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     notes:
       type: text
+  display: name
   policy:
     type: rules
     rules:

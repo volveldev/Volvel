@@ -53,6 +53,16 @@ async function clinicCalled(ctx: ScriptContext, code: string): Promise<ClinicRow
   return clinic;
 }
 
+/** The name of each pet a visit points to, by the pet's ID. A visit holds the pet, not its name. */
+async function petNames(ctx: ScriptContext, ids: string[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(ids)];
+  if (wanted.length === 0) return new Map();
+  const pets = await ctx
+    .table("pets")
+    .find({ filter: { column: "id", op: "in", value: wanted }, limit: wanted.length });
+  return new Map(pets.map((pet) => [pet.id, pet.name]));
+}
+
 /** The visits still to happen at a clinic on one of its days, by its own clock. */
 async function visitsOn(ctx: ScriptContext, clinic: string, date: string): Promise<Visit[]> {
   const from = instantAt(date, 0, TIME_ZONE);
@@ -94,7 +104,7 @@ function refusal(
   );
   const busyVet = vet ? meeting.find((other) => other.vet === vet) : undefined;
   if (busyVet) {
-    return `${vet} is with ${busyVet.pet_name} then (${busyVet.number}). Try another time or any vet.`;
+    return `${vet} has another visit then (${busyVet.number}). Try another time or any vet.`;
   }
   if (meeting.length >= ROOMS) return "Every consulting room is taken then. Try another time.";
   return null;
@@ -196,8 +206,6 @@ export const bookAppointment = defineScript({
     const row = await ctx.table("appointments").insert({
       number: shortNumber("A"),
       pet: pet.id,
-      pet_name: pet.name,
-      species: pet.species,
       client_code: pet.client_code,
       clinic: input.clinic,
       vet: input.vet ?? null,
@@ -227,7 +235,7 @@ export const setStatus = defineScript({
     notes: z.string().max(500).optional(),
   }),
   output: z.object({ id: z.string(), status: z.string() }),
-  tables: ["appointments"],
+  tables: ["appointments", "pets"],
   events: ["appointments/checked-in", "appointments/completed"],
   async run(input, ctx) {
     const who = ctx.run.startedBy;
@@ -247,11 +255,12 @@ export const setStatus = defineScript({
     if (input.status === "checked_in") changes.checked_in_at = new Date().toISOString();
     if (input.notes) changes.notes = input.notes;
     const updated = await table.update(visit.id, changes);
+    const pet = (await petNames(ctx, [visit.pet])).get(visit.pet) ?? "";
     if (input.status === "checked_in") {
       await ctx.events.publish("appointments/checked-in", {
         appointment: visit.id,
         clinic: visit.clinic,
-        pet: visit.pet_name,
+        pet,
       });
     }
     if (input.status === "done") {
@@ -259,7 +268,7 @@ export const setStatus = defineScript({
         appointment: visit.id,
         clinic: visit.clinic,
         client: visit.client_code,
-        pet: visit.pet_name,
+        pet,
         reason: visit.reason,
       });
     }
@@ -290,7 +299,7 @@ export const sendReminders = defineScript({
   description: "Texts every owner whose pet has a visit in the next day, once.",
   input: z.object({}),
   output: z.object({ sent: z.number(), failed: z.number() }),
-  tables: ["appointments", "clients"],
+  tables: ["appointments", "clients", "pets"],
   connections: ["sms"],
   variables: ["reminders/lead-hours"],
   timeoutSeconds: 300,
@@ -311,6 +320,10 @@ export const sendReminders = defineScript({
       },
       limit: 1000,
     });
+    const names = await petNames(
+      ctx,
+      due.map((visit) => visit.pet),
+    );
     const gateway = await ctx.connection("sms");
     let sent = 0;
     let failed = 0;
@@ -332,7 +345,7 @@ export const sendReminders = defineScript({
         "/messages",
         {
           to: owner.phone,
-          text: `Fernhill Vets: ${visit.pet_name} has a visit at our ${visit.clinic} clinic on ${when}. Reply C to cancel.`,
+          text: `Fernhill Vets: ${names.get(visit.pet) ?? "Your pet"} has a visit at our ${visit.clinic} clinic on ${when}. Reply C to cancel.`,
         },
         { allowFailure: true },
       );
@@ -375,7 +388,7 @@ export const createInvoice = defineScript({
     phone: z.string(),
     pet: z.string(),
   }),
-  tables: ["appointments", "invoices", "clients"],
+  tables: ["appointments", "invoices", "clients", "pets"],
   variables: ["billing/exam-fee"],
   async run(input, ctx) {
     const visit = await ctx.table("appointments").get(input.appointment);
@@ -387,6 +400,7 @@ export const createInvoice = defineScript({
       .table("clients")
       .find({ filter: { column: "code", value: visit.client_code }, limit: 1 });
     if (!owner) throw new Error(`No client has the code ${visit.client_code}.`);
+    const pet = (await petNames(ctx, [visit.pet])).get(visit.pet) ?? "";
     if (existing) {
       return {
         id: existing.id,
@@ -394,7 +408,7 @@ export const createInvoice = defineScript({
         total: existing.total,
         amount: dollars(existing.total),
         phone: owner.phone,
-        pet: visit.pet_name,
+        pet,
       };
     }
     const fee = Number(await ctx.variable("billing/exam-fee"));
@@ -417,7 +431,7 @@ export const createInvoice = defineScript({
       total,
       amount: dollars(total),
       phone: owner.phone,
-      pet: visit.pet_name,
+      pet,
     };
   },
 });
@@ -596,9 +610,9 @@ export const placeOrder = defineScript({
     ).json() as { reference: string };
     await ctx.table("purchase_orders").insert({
       number,
+      line: line.id,
       clinic: line.clinic,
       sku: line.sku,
-      item: line.item,
       quantity: input.quantity,
       total: input.total,
       status: "placed",
@@ -621,9 +635,9 @@ export const recordRefusedOrder = defineScript({
     const number = shortNumber("PO");
     await ctx.table("purchase_orders").insert({
       number,
+      line: line.id,
       clinic: line.clinic,
       sku: line.sku,
-      item: line.item,
       quantity: input.quantity,
       total: input.total,
       status: "refused",
@@ -791,7 +805,7 @@ export const clinicDay = defineScript({
     /** In cents. */
     paid: z.number(),
   }),
-  tables: ["appointments", "invoices"],
+  tables: ["appointments", "invoices", "pets"],
   async run(input, ctx) {
     const date = input.date ?? wallClock(new Date(), TIME_ZONE).date;
     const visits = await ctx.table("appointments").find({
@@ -814,6 +828,10 @@ export const clinicDay = defineScript({
     const late = visits.filter(
       (visit) => visit.status === "booked" && new Date(visit.starts_at).getTime() < Date.now(),
     );
+    const names = await petNames(
+      ctx,
+      late.map((visit) => visit.pet),
+    );
     const money = await ctx.table("invoices").aggregate({
       group: ["status"],
       measures: ["sum:total"],
@@ -834,7 +852,7 @@ export const clinicDay = defineScript({
       visits: counts,
       waiting: late.map((visit) => ({
         number: visit.number,
-        pet: visit.pet_name,
+        pet: names.get(visit.pet) ?? "",
         starts_at: visit.starts_at,
       })),
       invoiced: sum(),

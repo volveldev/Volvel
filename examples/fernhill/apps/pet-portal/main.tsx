@@ -367,10 +367,13 @@ function Home({ mine }: { mine: Mine }) {
 
 function VisitCard({
   visit,
+  pet,
   clinic,
   upcoming,
 }: {
   visit: Visit;
+  /** The pet the visit points to. */
+  pet: Pet | undefined;
   clinic: Clinic | undefined;
   upcoming: boolean;
 }) {
@@ -390,8 +393,8 @@ function VisitCard({
             </div>
             <div className="flex min-w-0 flex-col gap-1">
               <p className="m-0 flex items-center gap-1.5 font-semibold">
-                <SpeciesIcon species={visit.species ?? ""} />
-                {visit.pet_name} · {visit.reason}
+                <SpeciesIcon species={pet?.species ?? ""} />
+                {pet?.name ?? visit.number} · {visit.reason}
               </p>
               <p className="m-0 text-sm text-ink-muted">
                 {day(visit.starts_at)}, {time(visit.starts_at)} for {visit.minutes} minutes
@@ -417,6 +420,7 @@ function VisitCard({
 function Visits({ mine }: { mine: Mine }) {
   const now = Date.now();
   const clinicOf = (code: string) => mine.clinics.find((clinic) => clinic.code === code);
+  const petOf = (id: string) => mine.pets.find((pet) => pet.id === id);
   const upcoming = mine.visits
     .filter((visit) => UPCOMING.has(visit.status) && Date.parse(visit.starts_at) > now - 3_600_000)
     .sort((a, b) => a.starts_at.localeCompare(b.starts_at));
@@ -438,7 +442,13 @@ function Visits({ mine }: { mine: Mine }) {
         ) : (
           <ul className="m-0 grid list-none gap-3 p-0">
             {upcoming.map((visit) => (
-              <VisitCard key={visit.id} visit={visit} clinic={clinicOf(visit.clinic)} upcoming />
+              <VisitCard
+                key={visit.id}
+                visit={visit}
+                pet={petOf(visit.pet)}
+                clinic={clinicOf(visit.clinic)}
+                upcoming
+              />
             ))}
           </ul>
         )}
@@ -455,6 +465,7 @@ function Visits({ mine }: { mine: Mine }) {
               <VisitCard
                 key={visit.id}
                 visit={visit}
+                pet={petOf(visit.pet)}
                 clinic={clinicOf(visit.clinic)}
                 upcoming={false}
               />
@@ -693,6 +704,7 @@ const linesOf = (value: unknown): Line[] =>
 function InvoiceCard({ invoice, mine }: { invoice: Invoice; mine: Mine }) {
   const toast = useToast();
   const visit = mine.visits.find((one) => one.id === invoice.appointment);
+  const pet = visit ? mine.pets.find((one) => one.id === visit.pet) : undefined;
   const lines = linesOf(invoice.lines);
   const paid = invoice.status === "paid";
   return (
@@ -721,7 +733,7 @@ function InvoiceCard({ invoice, mine }: { invoice: Invoice; mine: Mine }) {
               <p className="m-0 font-semibold">{invoice.number}</p>
               <p className="m-0 text-sm text-ink-muted">
                 {longDate(invoice.issued_on)}
-                {visit ? ` · ${visit.pet_name}, ${visit.reason}` : ""}
+                {visit ? ` · ${pet?.name ?? visit.number}, ${visit.reason}` : ""}
               </p>
             </div>
           </div>

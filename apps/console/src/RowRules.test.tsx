@@ -12,6 +12,7 @@ const columns = [
   { name: "assignee", type: "uuid" },
   { name: "paid", type: "boolean" },
   { name: "total", type: "integer" },
+  { name: "clinic", type: "enum" },
 ];
 
 test("a policy and a rule are each said in words", () => {
@@ -45,11 +46,16 @@ test("rules are built from choices, and nothing is saved until every rule is who
   fireEvent.change(screen.getByLabelText("Who sees rows"), { target: { value: "rules" } });
   // It starts with one rule that changes nothing: everyone reads.
   fireEvent.change(screen.getByLabelText("Who"), { target: { value: "groups" } });
-  // A column that cannot hold a name or an ID is not offered.
-  const offered = [...(screen.getByLabelText("Column") as HTMLSelectElement).options].map(
-    (option) => option.value,
-  );
-  expect(offered).toEqual(["", "number", "team", "assignee"]);
+  // A column that cannot hold a name or an ID is not offered. An enum can hold a group's key.
+  const offered = () =>
+    [...(screen.getByLabelText("Column") as HTMLSelectElement).options].map(
+      (option) => option.value,
+    );
+  expect(offered()).toEqual(["", "number", "team", "assignee", "clinic"]);
+  // A person's ID is never one of an enum's values.
+  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "principal" } });
+  expect(offered()).toEqual(["", "number", "team", "assignee"]);
+  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "groups" } });
   fireEvent.change(screen.getByLabelText("Column"), { target: { value: "team" } });
 
   fireEvent.click(screen.getByRole("button", { name: "Add a rule" }));

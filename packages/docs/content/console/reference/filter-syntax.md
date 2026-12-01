@@ -24,6 +24,8 @@ What is typed is applied about 300 ms after you stop typing. It is kept in the a
 
 Dates are written `2026-01-31`, and a range of days `2026-01-01..2026-03-31`. A moment is written in your own clock, such as `2026-06-01 09:00`, or with a zone. A **Yes or no** column takes `yes`, `true`, `y` or `1`, and `no`, `false`, `n` or `0`.
 
+A **One of a list** or **Several of a list** column's box offers its values as you type, as its cells read them. A value is found by that label (`Checked in`) or as it is held (`checked_in`), ignoring case.
+
 A **Row of another table** column is found by the ID of the row it points to, or `empty`, or `!` with an ID. A name is refused. Open the row to copy its ID.
 
 ## Alternatives with `|`

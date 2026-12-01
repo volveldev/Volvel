@@ -6,14 +6,24 @@ body:
       type: text
       required: true
       unique: true
+    line:
+      type: reference
+      description: The stock line the order is for. Empty once the line is gone.
+      references: inventory
+      onDelete: set_null
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     sku:
       type: text
-      required: true
-    item:
-      type: text
+      description: The supplier's product code the order was placed for.
       required: true
     quantity:
       type: integer
@@ -22,10 +32,18 @@ body:
       type: integer
       required: true
     status:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: placed
+          label: Placed
+          color: green
+        - value: refused
+          label: Refused
+          color: red
     supplier_ref:
       type: text
+  display: number
   policy:
     type: rules
     rules:

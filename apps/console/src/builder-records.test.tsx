@@ -18,6 +18,7 @@ import {
   onThisRecord,
   type PageContext,
   startingFields,
+  statusColumn,
   submitAction,
   type TableInfo,
 } from "./screens/builder/records.ts";
@@ -730,4 +731,15 @@ test("a new form starts with what a person fills in, by a rule from the table's 
     ],
   };
   expect(startingFields(loose)).toEqual(["title", "kind"]);
+});
+
+test("a record's status chip is its enum called status, not the first enum (a clinic before it)", () => {
+  const columns = [
+    { name: "number", type: "text" },
+    { name: "clinic", type: "enum" },
+    { name: "status", type: "enum" },
+  ];
+  expect(statusColumn(columns)?.name).toBe("status");
+  expect(statusColumn(columns.slice(0, 2))?.name).toBe("clinic");
+  expect(statusColumn([{ name: "number", type: "text" }])).toBeUndefined();
 });

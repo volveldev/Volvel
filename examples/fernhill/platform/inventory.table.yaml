@@ -2,9 +2,21 @@ schemaVersion: 1
 body:
   description: What each clinic holds, and when to order more.
   columns:
-    clinic:
+    label:
       type: text
+      description: "The line as people pick it: the item and its clinic, such as Canine DHPP vaccine, Northside."
       required: true
+      unique: true
+    clinic:
+      type: enum
+      required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     sku:
       type: text
       required: true
@@ -12,8 +24,9 @@ body:
       type: text
       required: true
     category:
-      type: text
+      type: enum
       required: true
+      values: [Vaccines, Medicines, Anaesthesia, Consumables, Diets]
     on_hand:
       type: integer
       required: true
@@ -29,6 +42,7 @@ body:
     reorder_pending:
       type: boolean
       default: false
+  display: label
   policy:
     type: rules
     rules:

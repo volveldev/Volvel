@@ -98,7 +98,8 @@ const invoicesBy = (group: { column: string; bucket?: "week" }): Record<string, 
 });
 
 /** What the search of Visits looks in, on a visit: the pet, the owner's code and the reason. */
-const VISIT_SEARCH = ["pet_name", "client_code", "reason"];
+// A visit names its pet by reference, which a search does not read: search the visit itself.
+const VISIT_SEARCH = ["number", "client_code", "reason"];
 
 /** What Visits' bar narrows a visit by: the words typed, the clinic and the range of dates. */
 const visitFilters = () => [
@@ -142,6 +143,12 @@ const STOCK_SEARCH = ["item", "sku"];
 /** What Stock's bar narrows a line or an order by: the words typed, and the clinic. */
 const stockFilters = () => [
   { filter: "q", columns: STOCK_SEARCH },
+  { filter: "clinic", column: "clinic" },
+];
+
+/** What the bar narrows an order by: the words typed (its number or the supplier's code), and the clinic. */
+const orderFilters = () => [
+  { filter: "q", columns: ["number", "sku"] },
   { filter: "clinic", column: "clinic" },
 ];
 
@@ -606,7 +613,7 @@ export const performance = defineInterface({
               { column: "number" },
               { column: "starts_at", label: "When" },
               { column: "clinic" },
-              { column: "pet_name", label: "Pet" },
+              { column: "pet", label: "Pet" },
               { column: "vet" },
               { column: "reason" },
               { column: "status", as: "badge", badges: { ...VISIT_BADGES } },
@@ -633,7 +640,7 @@ export const performance = defineInterface({
             },
           },
           config: {
-            title: "pet_name",
+            title: "pet",
             subtitle: "reason",
             right: "starts_at",
             badge: "status",
@@ -759,14 +766,14 @@ export const performance = defineInterface({
                   sort: [{ by: "created_at", descending: true }],
                 },
               },
-              filters: stockFilters(),
+              filters: orderFilters(),
             },
           },
           config: {
             columns: [
               { column: "number" },
               { column: "clinic" },
-              { column: "item" },
+              { column: "line", label: "Stock line" },
               { column: "total", label: "Total", format: DOLLARS },
               { column: "status" },
             ],
@@ -996,7 +1003,7 @@ export const performance = defineInterface({
           at: { x: 0, y: 0, w: 12, h: 12 },
           data: { record: { source: { record: "this" } } },
           config: {
-            heading: "pet_name",
+            heading: "pet",
             status: "status",
             fields: [
               { column: "number", label: "Visit" },
@@ -1096,7 +1103,7 @@ export const myAccount = defineInterface({
                       table: "visit_requests",
                       set: {
                         client_code: { record: "client_code", of: "event" },
-                        pet_name: { record: "name", of: "event" },
+                        pet: { record: "id", of: "event" },
                         clinic: { record: "clinic", of: "event" },
                         reason: { asked: "reason" },
                         preferred_on: { asked: "preferred_on" },
@@ -1127,7 +1134,7 @@ export const myAccount = defineInterface({
           },
           config: {
             columns: [
-              { column: "pet_name", label: "Pet" },
+              { column: "pet", label: "Pet" },
               { column: "reason" },
               { column: "preferred_on", label: "Day" },
               { column: "status" },

@@ -9,21 +9,40 @@ body:
     appointment:
       type: reference
       references: appointments
+      onDelete: restrict
     client_code:
       type: text
+      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
       required: true
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     total:
       type: integer
       description: What is owed, in cents.
       required: true
     status:
-      type: text
-      description: Unpaid until the payment provider says it was paid.
+      type: enum
+      description: Unpaid until the payment provider says it was paid. Void when a manager cancels it.
       required: true
       default: unpaid
+      values:
+        - value: unpaid
+          label: Unpaid
+          color: amber
+        - value: paid
+          label: Paid
+          color: green
+        - value: void
+          label: Void
+          color: gray
     issued_on:
       type: date
       required: true
@@ -35,6 +54,7 @@ body:
       type: json
     chased_at:
       type: timestamp
+  display: number
   policy:
     type: rules
     rules:

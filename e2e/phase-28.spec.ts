@@ -718,7 +718,8 @@ test("POLISH-004: Chart: Measure, For each, the chart type and its colours are w
   await expect(settings()).toContainText("Reads as the sum of total for each clinic");
   // The chart is drawn with the clinics.
   const drawn = widget(/^Chart/);
-  for (const clinic of ["northside", "riverside", "hilltop"]) {
+  // An enum is drawn by its labels.
+  for (const clinic of ["Northside", "Riverside", "Hilltop"]) {
     await expect(drawn.getByText(clinic, { exact: true }).first()).toBeVisible();
   }
   // Display: a type that fits, the colours, and the number format.
@@ -751,7 +752,7 @@ test("POLISH-004: Chart: Measure, For each, the chart type and its colours are w
     .click();
   await expect(
     widget(/^Chart/)
-      .getByText("northside", { exact: true })
+      .getByText("Northside", { exact: true })
       .first(),
   ).toBeVisible();
   await tabOf("Display").click();
@@ -870,7 +871,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
   await owner.keyboard.press("Escape");
   const grid = widget(/^Pivot/);
   // The walk's invoices: northside has one unpaid and one paid; hilltop one unpaid and one void.
-  const northside = grid.getByRole("row", { name: /northside/ });
+  const northside = grid.getByRole("row", { name: /Northside/ });
   await expect(northside).toBeVisible();
   const cells = async (clinic: string) =>
     (
@@ -881,7 +882,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
     ).map((one) => one.trim());
   // The grid is drawn at once now (a new Pivot starts with two breakdowns), so the walk's own
   // counts are waited for, not read at the first sight of the row.
-  await expect.poll(() => cells("northside")).toEqual(expect.arrayContaining(["1"]));
+  await expect.poll(() => cells("Northside")).toEqual(expect.arrayContaining(["1"]));
   await tabOf("Display").click();
   await flip("Shade cells by size").check();
   const saved = (await settle("charts", "blank", added.id, (one) =>
@@ -895,7 +896,7 @@ test("POLISH-004: Pivot: a measure, rows and columns are written, drawn as a gri
   await pages()
     .getByRole("button", { name: /^Blank/ })
     .click();
-  await expect(widget(/^Pivot/).getByRole("row", { name: /northside/ })).toBeVisible();
+  await expect(widget(/^Pivot/).getByRole("row", { name: /Northside/ })).toBeVisible();
 });
 
 test("POLISH-004: List: a column is put in each named place, drawn in the rows, and Cards changes the look; kept after a reload @fernhill @builder", async () => {
@@ -916,7 +917,7 @@ test("POLISH-004: List: a column is put in each named place, drawn in the rows, 
   await owner.keyboard.press("Escape");
   const list = widget(/^List/);
   await expect(list).toContainText(made.a?.number ?? "");
-  await expect(list).toContainText("northside");
+  await expect(list).toContainText("Northside");
   await choose(settings().getByRole("group", { name: "Rows" }), "Cards").click();
   const saved = (await settle("records", "blank", added.id, (one) =>
     one.config?.look === "cards" ? one : undefined,
@@ -2371,7 +2372,8 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   await expect(sheet).toContainText(made.a?.number ?? "");
   // Edit in place: the clinic is changed where it stands, and the invoice has it.
   await sheet.getByRole("button", { name: "Edit Clinic" }).click();
-  await sheet.getByRole("textbox").first().fill("hilltop");
+  // The clinic is an enum: it is chosen from its values.
+  await sheet.getByRole("combobox", { name: "Clinic" }).selectOption("hilltop");
   await owner.keyboard.press("Enter");
   await expect
     .poll(async () => (await ok(owner, "GET", `${W}/row/${made.a?.id}/invoices`)).clinic, {
@@ -2396,10 +2398,10 @@ test("Acceptance, invoices: a table of invoices, a click that opens the record, 
   const number = `${PREFIX}-NEW`;
   await modal.getByRole("textbox", { name: "Number" }).fill(number);
   await modal.getByRole("textbox", { name: "Client code" }).fill(`CZ${stamp.toUpperCase()}NEW`);
-  await modal.getByRole("textbox", { name: "Clinic" }).fill("northside");
+  await modal.getByRole("combobox", { name: "Clinic" }).selectOption("northside");
   // Money kept in cents is typed as money: 42.00 is the 4200 cents the row keeps.
   await modal.getByRole("textbox", { name: "Total" }).fill("42.00");
-  await modal.getByRole("textbox", { name: "Status" }).fill("unpaid");
+  await modal.getByRole("combobox", { name: "Status" }).selectOption("unpaid");
   await modal.getByLabel("Issued on").fill(day(0));
   await modal.getByRole("button", { name: "Create invoice" }).click();
   await expect(modal).toHaveCount(0);
@@ -2444,17 +2446,17 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   await expect(widget("Search and filter")).toBeVisible();
   await publishThroughTheCheck();
 
-  // A person searches for a pet and the page narrows to its visits.
+  // A person searches for a visit by its number and the page narrows to it. (A visit points to its
+  // pet by reference, which a search does not look in.)
   const some = (await ok(owner, "GET", `${W}/rows/appointments?limit=200`)).items as Wid[];
-  const target = some.find((one) => one.pet_name)?.pet_name as string;
+  const target = some.find((one) => one.number)?.number as string;
   expect(target, "the sandbox has appointments to find").toBeTruthy();
-  // How many visits the pet has in all (the sample above is only the first 200 appointments): the
-  // first page of the list shows at most 25 of them.
+  // How many visits hold that number: one, as no number is part of another.
   const visits = (
     await ok(
       owner,
       "GET",
-      `${W}/rows/appointments?filter=${encodeURIComponent(JSON.stringify({ column: "pet_name", value: target }))}&limit=100`,
+      `${W}/rows/appointments?filter=${encodeURIComponent(JSON.stringify({ column: "number", op: "contains", value: target }))}&limit=100`,
     )
   ).items as Wid[];
   const howMany = Math.min(25, visits.length);
@@ -2465,8 +2467,7 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   const rowsOf = () => owner.getByRole("row");
   await expect.poll(async () => (await rowsOf().count()) > 5).toBe(true);
   await search.fill(target);
-  // Every row of the list, below its header, is a visit of that pet: the search looks in the pet's
-  // name, which the list draws. (A common name fills the page, so the count may not fall.)
+  // Every row of the list, below its header, is the visit with that number, which the list draws.
   await expect
     .poll(async () => {
       const count = await rowsOf().count();
@@ -2477,7 +2478,7 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   await expect(owner.getByText(target).first()).toBeVisible();
   expect(
     await rowsOf().count(),
-    "no more rows than the pet has visits, and its header",
+    "no more rows than visits with that number, and its header",
   ).toBeLessThanOrEqual(howMany + 1);
   await owner.reload();
   await expect(search).toHaveValue(target);
@@ -2565,7 +2566,7 @@ test("Acceptance, the pet owners' portal: an owner signs in on a phone and sees 
     const after = (await ok(owner, "GET", `${W}/rows/visit_requests?limit=200`)).items as Wid[];
     expect(after.length).toBe(before + 1);
     for (const one of after) {
-      if (one.client_code === me?.code && one.pet_name === first.name) requested.push(one.id);
+      if (one.client_code === me?.code && one.pet === first.id) requested.push(one.id);
     }
     expect(requested.length).toBeGreaterThan(0);
   } finally {
@@ -2592,7 +2593,7 @@ test("Acceptance, an analytics dashboard: a number, a chart by clinic and a date
     const open = await openRow("For each");
     await choose(open, /^Clinic\b/).click();
     await owner.keyboard.press("Escape");
-    for (const clinic of ["northside", "riverside", "hilltop"]) {
+    for (const clinic of ["Northside", "Riverside", "Hilltop"]) {
       await expect(widget("Chart").getByText(clinic, { exact: true }).first()).toBeVisible();
     }
     // A filter on the date the invoices were issued, which both follow.
@@ -2611,12 +2612,12 @@ test("Acceptance, an analytics dashboard: a number, a chart by clinic and a date
     await expect(issued).toHaveValue(/./);
     await expect(issued.locator("option:checked")).toHaveText("Last 30 days");
     await expect(widget("Stat")).toContainText(String(within));
-    await expect(widget("Chart").getByText("hilltop", { exact: true })).toHaveCount(0);
-    await expect(widget("Chart").getByText("northside", { exact: true }).first()).toBeVisible();
+    await expect(widget("Chart").getByText("Hilltop", { exact: true })).toHaveCount(0);
+    await expect(widget("Chart").getByText("Northside", { exact: true }).first()).toBeVisible();
     // And back to all time: all six, and every clinic.
     await issued.selectOption({ label: "All time" });
     await expect(widget("Stat")).toContainText(String(INVOICES.length));
-    await expect(widget("Chart").getByText("hilltop", { exact: true }).first()).toBeVisible();
+    await expect(widget("Chart").getByText("Hilltop", { exact: true }).first()).toBeVisible();
     // Kept: a reload draws the saved dashboard, whose date filter starts at its default again.
     await expect
       .poll(async () => (await ok(owner, "GET", `${W}/dashboards/${made1.id}`)).body.widgets.length)

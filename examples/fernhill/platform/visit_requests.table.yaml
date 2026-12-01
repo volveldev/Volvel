@@ -4,22 +4,38 @@ body:
   columns:
     client_code:
       type: text
+      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
       required: true
-    pet_name:
-      type: text
+    pet:
+      type: reference
       required: true
+      references: pets
+      onDelete: cascade
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     reason:
       type: text
+      description: Why the pet should come in, in the owner's words.
       required: true
     preferred_on:
       type: date
     status:
-      type: text
+      type: enum
       required: true
       default: asked
+      values:
+        - value: asked
+          label: Asked
+          color: blue
+  display: reason
   policy:
     type: rules
     rules:

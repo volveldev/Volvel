@@ -236,10 +236,10 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel title={`Coming up (${upcoming.length})`}>
-          <VisitList visits={upcoming} empty="Nothing booked." />
+          <VisitList visits={upcoming} pets={pets} empty="Nothing booked." />
         </Panel>
         <Panel title="Past visits">
-          <VisitList visits={past.slice(0, 15)} empty="No visits yet." />
+          <VisitList visits={past.slice(0, 15)} pets={pets} empty="No visits yet." />
         </Panel>
       </div>
     </div>
@@ -248,19 +248,24 @@ export function ClientDetail({ code, onBook }: { code: string; onBook: (code: st
 
 function VisitList({
   visits,
+  pets,
   empty,
 }: {
   visits: {
     id: string;
+    number: string;
     starts_at: string;
-    pet_name: string;
+    pet: string;
     reason: string;
     clinic: string;
     status: string;
   }[];
+  /** The owner's pets: a visit points to one by its ID. */
+  pets: { id: string; name: string }[];
   empty: string;
 }) {
   if (visits.length === 0) return <p className="m-0 text-ink-muted">{empty}</p>;
+  const nameOf = (id: string) => pets.find((pet) => pet.id === id)?.name;
   return (
     <ul className="m-0 flex list-none flex-col p-0">
       {visits.map((visit) => (
@@ -270,7 +275,7 @@ function VisitList({
         >
           <span className="flex min-w-0 flex-col">
             <span className="font-medium">
-              {visit.pet_name} · {visit.reason}
+              {nameOf(visit.pet) ?? visit.number} · {visit.reason}
             </span>
             <span className="font-mono text-meta text-ink-muted">
               {day(dayOf(visit.starts_at))} {clock(visit.starts_at)} · {visit.clinic}

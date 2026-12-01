@@ -379,7 +379,8 @@ test("New invoice makes a row with the same form, and the table shows it @fernhi
   expect((await call(owner, "GET", row(`${PREFIX}-NEW`))).body.items).toHaveLength(0);
   await form.getByLabel("Number").fill(`${PREFIX}-NEW`);
   await form.getByLabel("Client").fill("C-1002");
-  await form.getByLabel("Clinic").fill("northside");
+  // The clinic is an enum: it is chosen from its values.
+  await form.getByLabel("Clinic").selectOption("northside");
   // In dollars: the invoice keeps 5500 cents.
   await form.getByLabel("Total").fill("55.00");
   await form.getByLabel("Issued").fill(today);

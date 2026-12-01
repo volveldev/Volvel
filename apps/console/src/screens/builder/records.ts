@@ -61,6 +61,18 @@ interface RawTable {
   }[];
 }
 
+/**
+ * The column that says where a row stands: an enum called `status` or `state` when the table has
+ * one, else its first enum. A table with an enum of places (a clinic) before its status still
+ * shows the status as the chip.
+ */
+export function statusColumn<Column extends { name: string; type: string }>(
+  columns: readonly Column[],
+): Column | undefined {
+  const enums = columns.filter((column) => column.type === "enum");
+  return enums.find((column) => /^(status|state)$/.test(column.name)) ?? enums[0];
+}
+
 export function tableInfo(name: string, raw: RawTable): TableInfo {
   return {
     name,
@@ -275,7 +287,7 @@ export function detailWidget(
   const status =
     place("badge") ??
     [...carried.values()].find((spec) => spec.as === "badge" && spec.column !== heading_)?.column ??
-    table.columns.find((column) => column.type === "enum")?.name;
+    statusColumn(table.columns)?.name;
   const statusBadges = status ? carried.get(status)?.badges : undefined;
   const order = (column: InfoColumn) => {
     const at = [...carried.keys()].indexOf(column.name);
@@ -806,7 +818,7 @@ export function suggestionsFor(context: PageContext, table: TableInfo | undefine
       });
     }
   }
-  const status = table.columns.find((column) => column.type === "enum");
+  const status = statusColumn(table.columns);
   if (
     status &&
     !onRecord &&
