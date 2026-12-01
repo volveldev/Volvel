@@ -86,8 +86,13 @@ export function Board({
       {late.length > 0 && isToday ? (
         <Notice tone="attention">
           {late.length === 1 ? "One patient is" : `${late.length} patients are`} late:{" "}
-          {late.map((visit) => `${visit.pet_name} (${clock(visit.starts_at)})`).join(", ")}. Check
-          them in, or mark a no-show.
+          {late
+            .map(
+              (visit) =>
+                `${petById.get(visit.pet)?.name ?? visit.number} (${clock(visit.starts_at)})`,
+            )
+            .join(", ")}
+          . Check them in, or mark a no-show.
         </Notice>
       ) : null}
 
@@ -197,6 +202,8 @@ function VisitCard({
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
   const [problem, setProblem] = useState<string>();
+  // A visit points to its pet: its name is the pet's, read with the day's pets.
+  const name = pet?.name ?? visit.number;
   const move = async (status: string, label: string) => {
     setBusy(status);
     setProblem(undefined);
@@ -206,12 +213,12 @@ function VisitCard({
       setProblem(result.message);
       return;
     }
-    toast.success(`${visit.pet_name}: ${label.toLowerCase()}.`);
+    toast.success(`${name}: ${label.toLowerCase()}.`);
     onChanged();
   };
   return (
     <article
-      aria-label={`${clock(visit.starts_at)} ${visit.pet_name}`}
+      aria-label={`${clock(visit.starts_at)} ${name}`}
       className={`flex flex-col gap-2 rounded-control border bg-surface p-3 ${
         late ? "border-attention" : "border-line"
       }`}
@@ -222,11 +229,8 @@ function VisitCard({
             {clock(visit.starts_at)} · {visit.minutes} min
           </span>
           <span className="truncate font-semibold">
-            {visit.pet_name}
-            <span className="font-normal text-ink-muted">
-              {" "}
-              · {visit.species ?? pet?.species ?? "—"}
-            </span>
+            {name}
+            <span className="font-normal text-ink-muted"> · {pet?.species ?? "—"}</span>
           </span>
         </div>
         {late ? <Badge tone="attention">Late</Badge> : <StatusBadge status={visit.status} />}

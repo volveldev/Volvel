@@ -78,7 +78,11 @@ export function RowRulesEditor({
   const [saved, setSaved] = useState(false);
   // What can hold a person's or a group's ID or name, and what can hold an attribute's value.
   const identifying = columns.filter((column) => ["uuid", "text"].includes(column.type));
-  const comparable = columns.filter((column) => ["uuid", "text", "integer"].includes(column.type));
+  // A group's key or an attribute's value may be one of an enum's values: an enum is held as text.
+  const grouping = columns.filter((column) => ["uuid", "text", "enum"].includes(column.type));
+  const comparable = columns.filter((column) =>
+    ["uuid", "text", "integer", "enum"].includes(column.type),
+  );
   const options = (from: typeof columns) =>
     from.map((column) => ({ value: column.name, label: column.name }));
   const edit = (index: number, next: Rule) => {
@@ -184,7 +188,13 @@ export function RowRulesEditor({
                       value={column}
                       options={[
                         { value: "", label: "Choose" },
-                        ...options(kind === "attribute" ? comparable : identifying),
+                        ...options(
+                          kind === "attribute"
+                            ? comparable
+                            : kind === "groups"
+                              ? grouping
+                              : identifying,
+                        ),
                       ]}
                       onChange={(value) =>
                         edit(index, { ...rule, when: { ...rule.when, column: value } as Condition })

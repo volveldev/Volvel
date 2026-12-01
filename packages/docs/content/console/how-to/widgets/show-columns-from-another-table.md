@@ -18,7 +18,7 @@ By the end the Fernhill appointments Table shows a column of the pet each appoin
 
 :::steps
 1. Select the Table. On **Data**, under **Rows it uses**, find **Also from**. It has one chip for each table the source points to, here **Pets by pet**. A widget may follow up to six.
-2. Press the chip. It turns checked, and a second row of chips appears, one for each column of the pets table (**Id**, **Created at**, **Updated at**, **Name**, **Species**, **Breed**, **Born**, **Weight lb**, and so on). A column the source already has a column of the same name for is not offered: under **Name** the note says "Name is not offered: Appointments already has a column called pet_name, which this one would be called too."
+2. Press the chip. It turns checked, and a second row of chips appears, one for each column of the pets table (**Id**, **Created at**, **Updated at**, **Name**, **Label**, **Species**, **Breed**, **Born**, **Weight lb**, and so on). A column is called after the reference, then the column: **Name** would be `pet_name`. One that the source already has a column of that name for is not offered, and a note under it says so.
 3. Press **Breed**. It is checked.
 4. Open **Display**, press **+ Column** and choose **Pet breed**. The column is drawn after the others. A column of another table is named after the reference, then the column: **Pet breed**.
 5. The other table's columns are now also offered by **Only include**, **Sorted by**, **Group rows by** and, in a Chart, **For each** and the measures.

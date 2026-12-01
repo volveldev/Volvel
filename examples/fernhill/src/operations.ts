@@ -52,7 +52,8 @@ const at = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
 // ----- Page filters and how data follows them -----
 
 const INVOICE_SEARCH = ["number", "client_code", "payment_ref"];
-const VISIT_SEARCH = ["pet_name", "client_code", "reason"];
+// A visit names its pet by reference, which a search does not read: search the visit itself.
+const VISIT_SEARCH = ["number", "client_code", "reason"];
 const STOCK_SEARCH = ["item", "sku"];
 
 /** What the Money bar narrows an invoice by. */
@@ -72,6 +73,12 @@ const visitFilters = () => [
 
 const stockFilters = () => [
   { filter: "q", columns: STOCK_SEARCH },
+  { filter: "clinic", column: "clinic" },
+];
+
+/** What the bar narrows an order by: the words typed (its number or the supplier's code), and the clinic. */
+const orderFilters = () => [
+  { filter: "q", columns: ["number", "sku"] },
   { filter: "clinic", column: "clinic" },
 ];
 
@@ -488,7 +495,7 @@ export const operations = defineInterface({
             empty: "No visits in this range. Widen it under Filters.",
             columns: [
               { column: "starts_at", label: "When", sortable: true },
-              { column: "pet_name", label: "Pet" },
+              { column: "pet", label: "Pet" },
               { column: "clinic", phone: false },
               { column: "reason" },
               { column: "status", as: "badge", badges: { ...VISIT_BADGES } },
@@ -516,7 +523,7 @@ export const operations = defineInterface({
                 action: {
                   ...moveVisit("event", "no_show", "booked", "Marked as a no-show"),
                   confirm: {
-                    title: "Mark {pet_name} as a no-show?",
+                    title: "Mark visit {number} as a no-show?",
                     text: "The owner is not texted. You can book the visit again.",
                     button: "No-show",
                   },
@@ -547,7 +554,7 @@ export const operations = defineInterface({
           },
           config: {
             look: "cards",
-            title: "pet_name",
+            title: "pet",
             subtitle: "reason",
             right: "checked_in_at",
             badge: "status",
@@ -864,7 +871,7 @@ export const operations = defineInterface({
               { column: "number" },
               { column: "starts_at", label: "When", sortable: true },
               { column: "clinic" },
-              { column: "pet_name", label: "Pet" },
+              { column: "pet", label: "Pet" },
               { column: "vet", phone: false },
               { column: "reason", width: "fixed" },
               {
@@ -1707,7 +1714,7 @@ export const operations = defineInterface({
                   sort: [{ by: "created_at", descending: true }],
                 },
               },
-              filters: stockFilters(),
+              filters: orderFilters(),
             },
           },
           config: {
@@ -1715,7 +1722,7 @@ export const operations = defineInterface({
             columns: [
               { column: "number" },
               { column: "clinic" },
-              { column: "item" },
+              { column: "line", label: "Stock line" },
               { column: "quantity", format: COUNT, align: "right" },
               { column: "total", format: DOLLARS, align: "right", total: true },
               { column: "status" },
@@ -2048,7 +2055,7 @@ export const operations = defineInterface({
           at: at(0, 1, 12, 9),
           data: { record: { source: { record: "this" } } },
           config: {
-            heading: "pet_name",
+            heading: "pet",
             status: "status",
             statusBadges: { ...VISIT_BADGES },
             across: 2,
@@ -2298,8 +2305,7 @@ export const operations = defineInterface({
             columns: [
               { column: "starts_at", label: "When" },
               { column: "clinic" },
-              { column: "pet_name", label: "Pet" },
-              { column: "species" },
+              { column: "pet", label: "Pet" },
               { column: "vet" },
               { column: "reason" },
               { column: "minutes", label: "Minutes", format: COUNT, align: "right", total: true },
@@ -2325,7 +2331,7 @@ export const operations = defineInterface({
             mode: "create",
             fields: [
               { column: "client_code", label: "Client code", section: "Who" },
-              { column: "pet_name", label: "Pet", section: "Who" },
+              { column: "pet", label: "Pet", section: "Who" },
               { column: "clinic", section: "Where and when" },
               {
                 column: "preferred_on",
@@ -2342,9 +2348,10 @@ export const operations = defineInterface({
                   do: "create",
                   table: "visit_requests",
                   set: Object.fromEntries(
-                    ["client_code", "pet_name", "clinic", "preferred_on", "reason"].map(
-                      (column) => [column, { asked: column }],
-                    ),
+                    ["client_code", "pet", "clinic", "preferred_on", "reason"].map((column) => [
+                      column,
+                      { asked: column },
+                    ]),
                   ),
                 },
                 { do: "close" },

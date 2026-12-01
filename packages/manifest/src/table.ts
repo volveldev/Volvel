@@ -356,14 +356,17 @@ export function checkTable(body: TableBody): ManifestIssue[] {
         return;
       }
       // Each is compared as text: a person's ID, a group's ID or name, an attribute's value.
+      // An enum is held as text, so a group's key or an attribute can be one of its values.
       const fits =
         "equals" in rule.when
-          ? ["text", "uuid", "integer"].includes(column.type)
-          : ["text", "uuid"].includes(column.type);
+          ? ["text", "uuid", "integer", "enum"].includes(column.type)
+          : "in" in rule.when
+            ? ["text", "uuid", "enum"].includes(column.type)
+            : ["text", "uuid"].includes(column.type);
       if (!fits) {
         issues.push({
           path: at,
-          message: `a rule cannot compare the ${column.type} column "${name}": use a text or uuid column${"equals" in rule.when ? ", or an integer one" : ""}`,
+          message: `a rule cannot compare the ${column.type} column "${name}": use a text or uuid column${"equals" in rule.when ? ", or an integer or enum one" : "in" in rule.when ? ", or an enum one" : ""}`,
         });
       }
     });

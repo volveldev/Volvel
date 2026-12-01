@@ -1471,7 +1471,8 @@ describe("rows ruled by group and by attribute", () => {
     });
   const columns = {
     number: { type: "text", required: true },
-    team: { type: "text" },
+    // An enum, held as text: a group's key is one of its values.
+    team: { type: "enum", values: ["finance", "sales", "ops"] },
     customer: { type: "text" },
     assignee: { type: "uuid" },
     paid: { type: "boolean" },
@@ -1505,6 +1506,18 @@ describe("rows ruled by group and by attribute", () => {
     expect(wrongKind.status).toBe(400);
     expect(JSON.stringify(wrongKind.body.errors)).toContain(
       "a rule cannot compare the boolean column",
+    );
+    // An enum names a group or equals an attribute, but a person's ID is not one of its values.
+    const enumPerson = await table({
+      columns,
+      policy: {
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "team", is: "principal" } }],
+      },
+    });
+    expect(enumPerson.status).toBe(400);
+    expect(JSON.stringify(enumPerson.body.errors)).toContain(
+      "a rule cannot compare the enum column",
     );
     expect((await table({ columns, policy: { type: "rules", rules: [] } })).status).toBe(400);
   });

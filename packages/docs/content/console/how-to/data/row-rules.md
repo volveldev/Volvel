@@ -11,7 +11,7 @@ By the end you will have given each clinic's group the rows of its own clinic, l
 ## Before you start
 
 - The table was made in the console and you hold `resource:write`, as in [Change a table's columns](table-definition). The **Who sees rows** section is on the table's **Definition** tab.
-- The rows say whose they are in a column. Here, a text column `clinic` holds the key of a clinic's end-user group (`northside`, `riverside`, `hilltop`) and a text column `client_code` holds a client's code. A group is named in a uuid column by its ID, or in a text column by its key.
+- The rows say whose they are in a column. Here, a text column `clinic` holds the key of a clinic's end-user group (`northside`, `riverside`, `hilltop`) and a text column `client_code` holds a client's code. A group is named in a uuid column by its ID, or in a text or enum column by its key. In Fernhill's own tables `clinic` is an enum whose values are the groups' keys.
 - To check the result you need `data_all:read` on the table, `end_user:read` to pick an end user, `end_user_group:read` to list groups of end users and `group:read` to list groups of members. A tenant admin has them. See the [permissions reference](../../../administer/reference/permissions).
 - Fernhill is set up: see [Set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example).
 
@@ -68,6 +68,6 @@ The list of tables says "By 2 rules" for the table. Someone in `northside` sees 
 - **The **See it as** list is empty, or it says "This tenant has no end users yet."** A table open to everyone has no **See it as**. A tenant without end users has none to pick: see the end users in the tenant's screens.
 - **"The groups could not be read. Asking for access to read groups lets you check one here."** You hold neither `end_user_group:read` nor `group:read`. Ask for one of them, or check as a person.
 - **"This person would see no rows." / "Someone in this group would see no rows."** No rule gives them a row. Check the column holds the group's key or the attribute's value exactly as it is written.
-- **A rule names a column that is not in the list.** Only ID and text columns are offered for a person or a group, and also whole-number columns for an attribute.
+- **A rule names a column that is not in the list.** Only ID and text columns are offered for a person, ID, text and enum columns for a group, and also whole-number columns for an attribute.
 - **The rows still show to someone who should not see them.** They hold `data_all:read`, or a rule that says "Everyone with access may read the row." is still there.
 - The console has no column masks and no way to hide one column of a row.

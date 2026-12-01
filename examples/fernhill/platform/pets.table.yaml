@@ -5,9 +5,15 @@ body:
     name:
       type: text
       required: true
-    species:
+    label:
       type: text
+      description: "The pet as people pick it: its name and its owner's, such as Biscuit (George Lewis)."
       required: true
+      unique: true
+    species:
+      type: enum
+      required: true
+      values: [Dog, Cat, Rabbit, Bird, Other]
     breed:
       type: text
     born:
@@ -16,12 +22,21 @@ body:
       type: number
     client_code:
       type: text
+      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
       required: true
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     alert:
       type: text
+  display: label
   policy:
     type: rules
     rules:

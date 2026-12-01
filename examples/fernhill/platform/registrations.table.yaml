@@ -14,15 +14,31 @@ body:
       type: text
       required: true
     species:
-      type: text
+      type: enum
       required: true
+      values: [Dog, Cat, Rabbit, Bird, Other]
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     status:
-      type: text
+      type: enum
       required: true
       default: new
+      values:
+        - value: new
+          label: New
+          color: blue
+        - value: called back
+          label: Called back
+          color: green
+  display: name
   policy:
     type: rules
     rules:

@@ -10,17 +10,21 @@ body:
       type: reference
       required: true
       references: pets
-    pet_name:
-      type: text
-      required: true
-    species:
-      type: text
+      onDelete: restrict
     client_code:
       type: text
+      description: The owner's client code, such as C-1001. A pet owner's portal account holds it in its client_id attribute, which the rules below match.
       required: true
     clinic:
-      type: text
+      type: enum
       required: true
+      values:
+        - value: northside
+          label: Northside
+        - value: riverside
+          label: Riverside
+        - value: hilltop
+          label: Hilltop
     vet:
       type: text
     starts_at:
@@ -32,20 +36,41 @@ body:
       required: true
       default: 20
     reason:
-      type: text
-      description: Why the pet is coming in, in the owner's words.
+      type: enum
+      description: What the visit is for. It sets how long it is booked for and what the invoice adds.
       required: true
+      values: [Checkup, Vaccination, Dental, Surgery, Lameness, Skin, Follow-up]
     status:
-      type: text
+      type: enum
       description: "Where the visit stands: booked, checked in, with the vet, finished, or canceled."
       required: true
       default: booked
+      values:
+        - value: booked
+          label: Booked
+          color: blue
+        - value: checked_in
+          label: Checked in
+          color: amber
+        - value: in_exam
+          label: In exam
+          color: violet
+        - value: done
+          label: Done
+          color: green
+        - value: no_show
+          label: No-show
+          color: red
+        - value: cancelled
+          label: Canceled
+          color: gray
     checked_in_at:
       type: timestamp
     reminded_at:
       type: timestamp
     notes:
       type: text
+  display: number
   policy:
     type: rules
     rules:

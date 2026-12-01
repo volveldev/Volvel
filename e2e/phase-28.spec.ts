@@ -2444,17 +2444,17 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   await expect(widget("Search and filter")).toBeVisible();
   await publishThroughTheCheck();
 
-  // A person searches for a pet and the page narrows to its visits.
+  // A person searches for a visit by its number and the page narrows to it. (A visit points to its
+  // pet by reference, which a search does not look in.)
   const some = (await ok(owner, "GET", `${W}/rows/appointments?limit=200`)).items as Wid[];
-  const target = some.find((one) => one.pet_name)?.pet_name as string;
+  const target = some.find((one) => one.number)?.number as string;
   expect(target, "the sandbox has appointments to find").toBeTruthy();
-  // How many visits the pet has in all (the sample above is only the first 200 appointments): the
-  // first page of the list shows at most 25 of them.
+  // How many visits hold that number: one, as no number is part of another.
   const visits = (
     await ok(
       owner,
       "GET",
-      `${W}/rows/appointments?filter=${encodeURIComponent(JSON.stringify({ column: "pet_name", value: target }))}&limit=100`,
+      `${W}/rows/appointments?filter=${encodeURIComponent(JSON.stringify({ column: "number", op: "contains", value: target }))}&limit=100`,
     )
   ).items as Wid[];
   const howMany = Math.min(25, visits.length);
@@ -2465,8 +2465,7 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   const rowsOf = () => owner.getByRole("row");
   await expect.poll(async () => (await rowsOf().count()) > 5).toBe(true);
   await search.fill(target);
-  // Every row of the list, below its header, is a visit of that pet: the search looks in the pet's
-  // name, which the list draws. (A common name fills the page, so the count may not fall.)
+  // Every row of the list, below its header, is the visit with that number, which the list draws.
   await expect
     .poll(async () => {
       const count = await rowsOf().count();
@@ -2477,7 +2476,7 @@ test("Acceptance, appointments: a page started from the appointments table, its 
   await expect(owner.getByText(target).first()).toBeVisible();
   expect(
     await rowsOf().count(),
-    "no more rows than the pet has visits, and its header",
+    "no more rows than visits with that number, and its header",
   ).toBeLessThanOrEqual(howMany + 1);
   await owner.reload();
   await expect(search).toHaveValue(target);
@@ -2565,7 +2564,7 @@ test("Acceptance, the pet owners' portal: an owner signs in on a phone and sees 
     const after = (await ok(owner, "GET", `${W}/rows/visit_requests?limit=200`)).items as Wid[];
     expect(after.length).toBe(before + 1);
     for (const one of after) {
-      if (one.client_code === me?.code && one.pet_name === first.name) requested.push(one.id);
+      if (one.client_code === me?.code && one.pet === first.id) requested.push(one.id);
     }
     expect(requested.length).toBeGreaterThan(0);
   } finally {

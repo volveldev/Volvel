@@ -64,7 +64,7 @@ const body = {
             pageSize: 25,
             columns: [
               { column: "starts_at", label: "When", sortable: true },
-              { column: "pet_name", label: "Pet", sortable: true },
+              { column: "pet", label: "Pet", sortable: true },
               { column: "status" },
             ],
           },
@@ -75,7 +75,7 @@ const body = {
           title: "By clinic",
           at: { x: 0, y: 10, w: 12, h: 8 },
           data: { rows },
-          config: { title: "pet_name", right: "starts_at" },
+          config: { title: "pet", right: "starts_at" },
         },
       ],
     },

@@ -4,6 +4,7 @@ body:
   columns:
     code:
       type: text
+      description: What the clinic is called in other tables' clinic columns and in its front desk's group.
       required: true
       unique: true
     name:
@@ -25,6 +26,7 @@ body:
       default: 18:00
     saturday_closes:
       type: text
+  display: name
   policy:
     type: rules
     rules:
