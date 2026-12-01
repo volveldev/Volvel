@@ -2,8 +2,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
+import { Dialog } from "./Dialog.tsx";
 import { filterTerm } from "./Grid.tsx";
-import { SUGGEST_LIMIT, SuggestInput, type Suggestions } from "./SuggestInput.tsx";
+import {
+  SUGGEST_LIMIT,
+  SuggestField,
+  SuggestInput,
+  type Suggestions,
+  type SuggestWords,
+} from "./SuggestInput.tsx";
 
 afterEach(cleanup);
 
@@ -185,4 +192,74 @@ test("finds the value being typed in a filter box's text", () => {
   expect(filterTerm("a | !b")).toEqual({ head: "a | !", term: "b" });
   // A word that starts with "not" is a value, not a negation.
   expect(filterTerm("notes")).toEqual({ head: "", term: "notes" });
+});
+
+const people: SuggestWords = {
+  unit: ["person", "people"],
+  empty: "No one has an attribute yet. Type a name.",
+  noMatch: (term) => `No one has “${term}” yet. It is kept as typed.`,
+};
+
+test("as a field, says its own words for what it lists, under a label with its hint (#297)", async () => {
+  function Named({ load }: { load: (search: string) => Promise<Suggestions> }) {
+    const [value, setValue] = useState("");
+    return (
+      <SuggestField
+        id="a"
+        label="Attribute"
+        hint="A name people carry."
+        value={value}
+        load={load}
+        words={people}
+        onChange={setValue}
+      />
+    );
+  }
+  render(
+    <Named
+      load={async () => ({
+        values: [
+          { value: "client_id", count: 3 },
+          { value: "region", count: 1 },
+        ],
+        more: false,
+      })}
+    />,
+  );
+  await waitFor(() => expect(options()).toEqual(["client_id3 people", "region1 person"]));
+  const box = screen.getByLabelText("Attribute");
+  expect(screen.getByText("A name people carry.")).toBeTruthy();
+  fireEvent.change(box, { target: { value: "team" } });
+  await waitFor(() => expect(status()).toBe("No one has “team” yet. It is kept as typed."));
+  cleanup();
+  render(<Named load={async () => ({ values: [], more: false })} />);
+  await waitFor(() => expect(status()).toBe("No one has an attribute yet. Type a name."));
+});
+
+test("as a popup in a dialog, the first Escape closes the list even when it shows only its status (#297)", async () => {
+  const closed = vi.fn();
+  function InDialog() {
+    const [value, setValue] = useState("");
+    return (
+      <Dialog open onClose={closed} title="Attributes">
+        <SuggestInput
+          id="n"
+          label="Name"
+          value={value}
+          load={async () => clinics}
+          popup
+          onChange={setValue}
+        />
+      </Dialog>
+    );
+  }
+  render(<InDialog />);
+  const input = screen.getByLabelText("Name");
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  await waitFor(() => expect(options()).toHaveLength(2));
+  fireEvent.change(input, { target: { value: "nowhere" } });
+  await waitFor(() => expect(status()).toBe("No value has “nowhere”. It is kept as typed."));
+  fireEvent.keyDown(input, { key: "Escape" });
+  await waitFor(() => expect(status()).toBe(""));
+  expect(closed).not.toHaveBeenCalled();
 });

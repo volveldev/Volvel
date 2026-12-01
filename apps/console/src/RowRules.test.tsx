@@ -365,3 +365,92 @@ test("See it as names a referenced row by its display and an enum value by its l
   expect(asked.some((one) => one.includes("expand=pet"))).toBe(true);
   vi.unstubAllGlobals();
 }, 30_000);
+
+test("a rule's Attribute lists the names people have, narrows as typed, and keeps a new one with a warning (#297)", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (address: string) => {
+    const url = new URL(address, "http://x");
+    asked.push(url.pathname);
+    if (url.pathname === "/api/v1/tenants/t1/workspaces/w1/attribute-names") {
+      return new Response(
+        JSON.stringify({
+          items: [
+            { name: "client_id", count: 4 },
+            { name: "email", count: 4, builtIn: true },
+            { name: "clinic", count: 1 },
+          ],
+        }),
+      );
+    }
+    return new Response("{}", { status: 404 });
+  });
+  const saved: Policy[] = [];
+  show(
+    <RowRulesEditor
+      root="/tenants/t1/workspaces/w1"
+      policy={{ type: "rules", rules: [{ allow: "read", when: { everyone: true } }] }}
+      columns={columns}
+      onSave={async (policy) => void saved.push(policy)}
+    />,
+  );
+  // Nothing is read until a rule matches an attribute.
+  expect(asked.some((path) => path.endsWith("attribute-names"))).toBe(false);
+  fireEvent.change(screen.getByLabelText("Who"), { target: { value: "attribute" } });
+  const box = screen.getByLabelText("Attribute");
+  fireEvent.keyDown(box, { key: "ArrowDown" });
+  // Listed before anything is typed, the most carried first, with how many people carry each.
+  await waitFor(() =>
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
+      "client_id4 people",
+      "email (built in)email4 people",
+      "clinic1 person",
+    ]),
+  );
+  fireEvent.change(box, { target: { value: "cli" } });
+  await waitFor(() =>
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual([
+      "client_id4 people",
+      "clinic1 person",
+    ]),
+  );
+  fireEvent.change(box, { target: { value: "client_id" } });
+  await screen.findByText("4 people have client_id.");
+  // A misspelt or new name is kept, and said in words before it is saved.
+  fireEvent.change(box, { target: { value: "clientid" } });
+  await screen.findByText(
+    "No one has the attribute clientid yet. The rule lets no one in by it until someone does.",
+  );
+  fireEvent.keyDown(box, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Save who sees rows" }));
+  await waitFor(() => expect(saved).toHaveLength(1));
+  expect(saved[0]).toEqual({
+    type: "rules",
+    rules: [{ allow: "read", when: { column: "number", equals: { attribute: "clientid" } } }],
+  });
+  vi.unstubAllGlobals();
+}, 30_000);
+
+test("a rule's Attribute says when the names could not be read, and still takes one (#297)", async () => {
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response(JSON.stringify({ message: "No." }), { status: 403 }),
+  );
+  show(
+    <RowRulesEditor
+      root="/tenants/t1/workspaces/w1"
+      policy={{
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "number", equals: { attribute: "client_id" } } }],
+      }}
+      columns={columns}
+      onSave={async () => {}}
+    />,
+  );
+  await screen.findByText(
+    "The attribute names people have could not be read, so this one is not checked.",
+  );
+  fireEvent.keyDown(screen.getByLabelText("Attribute"), { key: "ArrowDown" });
+  await screen.findByText("The attribute names could not be read. Type a name.");
+  vi.unstubAllGlobals();
+}, 30_000);

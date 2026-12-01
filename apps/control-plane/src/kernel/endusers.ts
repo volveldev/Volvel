@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { newId } from "@volvel/db";
+import { newId, sql } from "@volvel/db";
 import { MIN_PASSWORD_LENGTH } from "../config.js";
 import type { Audit, Db, Trx } from "./audit.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
@@ -545,4 +545,42 @@ export function endUserAttributes(user: {
 }): Record<string, string> {
   const { email: _theirs, ...own } = user.attributes ?? {};
   return user.email_proved_at ? { ...own, email: user.email } : own;
+}
+
+/** An attribute's name, with how many of a tenant's end users carry it. */
+export interface AttributeName {
+  name: string;
+  count: number;
+  /** `email`: set by the platform once a person's address is proved, never by hand. */
+  builtIn?: true;
+}
+
+/**
+ * The names of the attributes a tenant's end users carry, each with how many carry it, the most
+ * carried first. These are what a row rule's `attribute` can match: end users are the only people
+ * with attributes (a member's or a service account's claim has none), and `email` is built in,
+ * carried by everyone whose address is proved (`endUserAttributes`). Names only, never a value.
+ */
+export async function attributeNames(db: Db | Trx, tenantId: string): Promise<AttributeName[]> {
+  const [own, proved] = await Promise.all([
+    sql<{ name: string; count: number }>`
+      select carried.key as name, count(*)::int as count
+      from end_user, jsonb_object_keys(
+        case when jsonb_typeof(end_user.attributes) = 'object'
+          then end_user.attributes else '{}'::jsonb end
+      ) as carried(key)
+      where end_user.tenant_id = ${tenantId} and carried.key <> 'email'
+      group by carried.key`.execute(db),
+    db
+      .selectFrom("end_user")
+      .select((eb) => eb.fn.countAll<string>().as("count"))
+      .where("tenant_id", "=", tenantId)
+      .where("email_proved_at", "is not", null)
+      .executeTakeFirst(),
+  ]);
+  const names: AttributeName[] = [
+    ...own.rows,
+    { name: "email", count: Number(proved?.count ?? 0), builtIn: true },
+  ];
+  return names.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }

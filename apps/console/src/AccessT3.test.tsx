@@ -145,13 +145,13 @@ test("ACC-33: an attribute name given twice is named at its field and nothing is
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: "Add an attribute" }));
-  fireEvent.change(screen.getByLabelText("Name", { selector: '[name="name-1"]' }), {
+  fireEvent.change(screen.getByLabelText("Name", { selector: "#name-1" }), {
     target: { value: " customer " },
   });
   expect(await screen.findByText(/customer is given twice/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(calls.some((c) => c.method === "PATCH")).toBe(false);
-  fireEvent.change(screen.getByLabelText("Name", { selector: '[name="name-1"]' }), {
+  fireEvent.change(screen.getByLabelText("Name", { selector: "#name-1" }), {
     target: { value: " region " },
   });
   fireEvent.change(screen.getByLabelText("Value", { selector: '[name="value-1"]' }), {
@@ -174,7 +174,7 @@ test("p31 fc: an attribute name that is not usable is refused at its field, in w
       onSaved={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Name", { selector: '[name="name-0"]' }), {
+  fireEvent.change(screen.getByLabelText("Name", { selector: "#name-0" }), {
     target: { value: "Bad Name" },
   });
   expect(await screen.findByText(/Bad Name cannot be a name/)).toBeTruthy();
@@ -184,7 +184,7 @@ test("p31 fc: an attribute name that is not usable is refused at its field, in w
   fireEvent.click(save);
   expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   // Round 5: the refusal takes the keyboard to the field that has the message, not leaves it on Save.
-  const field = screen.getByLabelText("Name", { selector: '[name="name-0"]' });
+  const field = screen.getByLabelText("Name", { selector: "#name-0" });
   await waitFor(() => expect(document.activeElement).toBe(field));
 });
 
@@ -198,7 +198,7 @@ test("an attribute named email is refused at its field with the server's words",
       onSaved={() => {}}
     />,
   );
-  fireEvent.change(screen.getByLabelText("Name", { selector: '[name="name-0"]' }), {
+  fireEvent.change(screen.getByLabelText("Name", { selector: "#name-0" }), {
     target: { value: "email" },
   });
   expect(

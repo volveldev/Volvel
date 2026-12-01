@@ -119,10 +119,12 @@ export { Sparkline } from "./Sparkline.tsx";
 export {
   commaList,
   SUGGEST_LIMIT,
+  SuggestField,
   SuggestInput,
   type Suggestion,
   type Suggestions,
   type SuggestSplit,
+  type SuggestWords,
 } from "./SuggestInput.tsx";
 export { Avatar, initialsOf, Skeleton } from "./Surfaces.tsx";
 export { Switch } from "./Switch.tsx";
