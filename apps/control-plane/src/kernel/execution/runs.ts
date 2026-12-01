@@ -905,11 +905,18 @@ export async function failRun(
     : await kernel.queue.complete(queue, run.queue_job_id as string);
   if (!taken) throw conflict("This attempt is no longer in progress. Its result is not recorded.");
   const state = retry ? await kernel.queue.state(queue, run.queue_job_id as string) : "failed";
-  if (state === "retry" || state === "created") {
+  // A retry that is due at once can be claimed between the queue taking the failure and the
+  // lines below: the job is then active again (or even done), and the run is that next attempt's.
+  // Ending the run there failed an attempt in progress, and putting it back in line left that
+  // attempt's report refused and its job held until it expired (#304).
+  if (state === "retry" || state === "created" || state === "active" || state === "completed") {
+    // Only the attempt that failed goes back in line: one a claim has started is left running.
     await kernel.db
       .updateTable("run")
       .set({ status: "queued", error: JSON.stringify(error), worker_id: null })
       .where("id", "=", run.id)
+      .where("status", "=", "running")
+      .where("attempt", "=", attempt)
       .execute();
     return { final: false };
   }
