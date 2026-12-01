@@ -20,6 +20,8 @@ const BY_NAME_NOTES = {
  * looked at by a person before it is added here.
  */
 export const NO_LICENSE_FILE = {
+  // The repository it is published from (vercel/ai) carries the Apache-2.0 license, "Copyright 2023 Vercel, Inc.".
+  "@ai-sdk/provider-utils": "Vercel, Inc.",
   "@aws-sdk/credential-provider-http": "Amazon.com, Inc. or its affiliates",
   "@aws-sdk/credential-provider-login": "Amazon.com, Inc. or its affiliates",
   "@aws-sdk/nested-clients": "Amazon.com, Inc. or its affiliates",
