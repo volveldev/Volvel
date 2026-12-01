@@ -129,16 +129,22 @@ function clientFor(path: string, page: string, record?: string): PageDataClient 
         throw refusal(error);
       }
     },
-    async choices(widget, input, column, search) {
+    async choices(widget, input, column, search, chosen) {
       const query = where(widget);
       query.set("input", input);
       query.set("column", column);
       query.set("search", search);
-      const found = await api.get<{ choices: { value: string; label: string }[]; more?: true }>(
-        `${workspaceApi()}/widget-choices?${query}`,
-      );
-      // The first 50, and whether a search would find others.
-      return Object.assign(found.choices, { more: found.more === true });
+      if (chosen && chosen.length > 0) query.set("chosen", chosen.join(","));
+      const found = await api.get<{
+        choices: { value: string; label: string }[];
+        more?: true;
+        named?: { value: string; label: string }[];
+      }>(`${workspaceApi()}/widget-choices?${query}`);
+      // The first 50, whether a search would find others, and the chosen rows' names.
+      return Object.assign(found.choices, {
+        more: found.more === true,
+        ...(found.named ? { named: found.named } : {}),
+      });
     },
     async behind(widget, input, group, filters) {
       const query = where(widget);

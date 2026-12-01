@@ -6,6 +6,7 @@ import { EyeOff, GripHorizontal } from "@volvel/ui/icons";
 import type {
   ActOutcome,
   Choice,
+  Choices,
   ColumnInfo,
   DecideOutcome,
   EventPayload,
@@ -811,8 +812,10 @@ function Cell({
                       input: string,
                       column: string,
                       search: string,
-                    ): Promise<readonly Choice[]> =>
-                      client.choices?.(widget.id, input, column, search) ?? Promise.resolve([]),
+                      chosen?: readonly string[],
+                    ): Promise<Choices> =>
+                      client.choices?.(widget.id, input, column, search, chosen) ??
+                      Promise.resolve([]),
                   }
                 : {})}
             />

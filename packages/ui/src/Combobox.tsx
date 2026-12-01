@@ -1,6 +1,6 @@
 import { Combobox as Base } from "@base-ui/react/combobox";
 import { Check, X } from "lucide-react";
-import { useState } from "react";
+import { type KeyboardEvent, useRef, useState } from "react";
 import { FieldFrame } from "./Fields.tsx";
 
 export interface Option {
@@ -75,6 +75,25 @@ function Items({ empty, status }: { empty: string; status?: string | undefined }
 }
 
 const same = (a: Option, b: Option) => a.value === b.value;
+
+/**
+ * Enter with the list open and no row highlighted closes the list, and does not send the form
+ * the field is in (#300). With a row highlighted, the combobox chooses it, as before.
+ */
+function useEnterCloses(open: boolean, close: () => void) {
+  const highlighted = useRef<Option | undefined>(undefined);
+  return {
+    onItemHighlighted: (item: Option | undefined) => {
+      highlighted.current = item;
+    },
+    onEnter: (event: KeyboardEvent<HTMLInputElement>) => {
+      if (event.key !== "Enter" || !open || highlighted.current !== undefined) return false;
+      event.preventDefault();
+      close();
+      return true;
+    },
+  };
+}
 const text = (option: Option) => option.label;
 
 export interface ComboboxFieldProps extends Common {
@@ -113,6 +132,8 @@ export function ComboboxField({
   empty = "Nothing matches.",
 }: ComboboxFieldProps) {
   const chosen = options.find((option) => option.value === value) ?? null;
+  const [open, setOpen] = useState(false);
+  const enter = useEnterCloses(open, () => setOpen(false));
   return (
     <FieldFrame
       label={label}
@@ -127,6 +148,9 @@ export function ComboboxField({
         onValueChange={(next: Option | null) => onChange(next?.value)}
         itemToStringLabel={text}
         isItemEqualToValue={same}
+        open={open}
+        onOpenChange={(next: boolean) => setOpen(next)}
+        onItemHighlighted={enter.onItemHighlighted}
         {...(onSearch
           ? { filter: null, onInputValueChange: (typed: string) => onSearch(typed) }
           : {})}
@@ -134,7 +158,11 @@ export function ComboboxField({
         {...(required ? { required: true } : {})}
       >
         <div className={box} {...(field ? { "data-field": field } : {})}>
-          <Base.Input className={input} {...(placeholder ? { placeholder } : {})} />
+          <Base.Input
+            className={input}
+            onKeyDown={enter.onEnter}
+            {...(placeholder ? { placeholder } : {})}
+          />
           <Base.Clear aria-label="Clear" className="px-1 text-ink-muted hover:text-ink">
             <X aria-hidden="true" size={14} />
           </Base.Clear>
@@ -210,6 +238,7 @@ export function MultiSelectField({
   // The list opens when the box takes the focus, not only when it is pressed. Esc closes the
   // list first, and keeps what was picked: the dialog around it stays until the next Esc.
   const [open, setOpen] = useState(false);
+  const enter = useEnterCloses(open, () => setOpen(false));
   const chosen = value
     .map(
       (one) =>
@@ -228,6 +257,7 @@ export function MultiSelectField({
         isItemEqualToValue={same}
         open={open}
         onOpenChange={(next: boolean) => setOpen(next)}
+        onItemHighlighted={enter.onItemHighlighted}
         autoHighlight
         {...(onSearch
           ? { filter: null, onInputValueChange: (typed: string) => onSearch(typed) }
@@ -259,6 +289,7 @@ export function MultiSelectField({
                   className={input}
                   onFocus={() => setOpen(true)}
                   onKeyDown={(event) => {
+                    if (enter.onEnter(event)) return;
                     if (event.key === "Escape" && open) {
                       event.preventDefault();
                       event.stopPropagation();

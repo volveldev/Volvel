@@ -545,6 +545,83 @@ describe("the reference picker with several choices (#296)", () => {
   });
 });
 
+describe("a chosen row past the first 50 is named (#300)", () => {
+  // Sixty clients: the first read holds fifty. c60 is past them; c59 is hidden by row rules.
+  const SIXTY: Choice[] = Array.from({ length: 60 }, (_, index) => ({
+    value: `c${index + 1}`,
+    label: `Client ${String(index + 1).padStart(2, "0")}`,
+  }));
+  const serve = (choices: Setup["choices"]) =>
+    choices.mockImplementation(async (_input, _column, search, chosen) => {
+      const found = SIXTY.filter((one) => one.label.toLowerCase().includes(search.toLowerCase()));
+      const list = found.length > 50 ? found.slice(0, 50) : found;
+      const named = SIXTY.filter((one) => chosen?.includes(one.value) && one.value !== "c59");
+      return Object.assign(list, {
+        ...(found.length > 50 ? { more: true } : {}),
+        ...(chosen ? { named } : {}),
+      });
+    });
+  const edit = (record: Record<string, unknown>, fields: string[]) => ({
+    mode: "edit",
+    fields: fields.map((column) => ({ column })),
+  });
+
+  test("editing a record shows its client by name at once, with nothing typed", async () => {
+    const { choices } = draw(
+      { id: "r1", number: "INV-1", client: "c60" },
+      edit({}, ["number", "client"]),
+    );
+    serve(choices);
+    await ready();
+    const box = screen.getByPlaceholderText("Search client") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("Client 60"));
+    expect(choices).toHaveBeenCalledWith("record", "client", "", ["c60"]);
+    expect(choices.mock.calls.some((call) => call[2] !== "")).toBe(false);
+  });
+
+  test("a chosen row hidden by row rules is said in words, not by its ID", async () => {
+    const { choices } = draw(
+      { id: "r1", number: "INV-1", client: "c59" },
+      edit({}, ["number", "client"]),
+    );
+    serve(choices);
+    await ready();
+    const box = screen.getByPlaceholderText("Search client") as HTMLInputElement;
+    await waitFor(() => expect(box.value).toBe("A row you can't see"));
+  });
+
+  test("the several-choice field names its chips the same way", async () => {
+    const { choices } = draw(
+      { id: "r1", number: "INV-1", helpers: ["c3", "c60", "c59"] },
+      edit({}, ["number", "helpers"]),
+    );
+    serve(choices);
+    await ready();
+    expect(await screen.findByLabelText("Remove Client 60")).toBeTruthy();
+    expect(screen.getByLabelText("Remove Client 03")).toBeTruthy();
+    expect(screen.getByLabelText("Remove A row you can't see")).toBeTruthy();
+    expect(screen.queryByText("c60")).toBeNull();
+  });
+
+  test("Enter with the list open and nothing highlighted closes it, and does not send the form", async () => {
+    const { act, choices } = draw(null, create);
+    serve(choices);
+    await ready();
+    type(/Number/, "INV-9");
+    const box = screen.getByPlaceholderText("Search client");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: /Client 01/ })).toBeTruthy();
+    // Up from the first row leaves the list open with no row highlighted.
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    expect(box.getAttribute("aria-expanded")).toBe("true");
+    expect(box.getAttribute("aria-activedescendant")).toBeNull();
+    const sent = fireEvent.keyDown(box, { key: "Enter" });
+    expect(sent).toBe(false); // the default (sending the form) was prevented
+    await waitFor(() => expect(box.getAttribute("aria-expanded")).toBe("false"));
+    expect(act).not.toHaveBeenCalled();
+  });
+});
+
 describe("while building", () => {
   test("the fields are drawn inert, with what they send", async () => {
     const { act, choices } = draw(null, create, { ok: true }, { building: true });

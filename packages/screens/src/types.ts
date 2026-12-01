@@ -154,7 +154,13 @@ export interface PageDataClient {
     by: string;
   }>;
   /** What a reference or choice column of a widget's data input offers. */
-  choices?(widget: string, input: string, column: string, search: string): Promise<Choices>;
+  choices?(
+    widget: string,
+    input: string,
+    column: string,
+    search: string,
+    chosen?: readonly string[],
+  ): Promise<Choices>;
   /**
    * The rows behind one group of a summary input, as `rows`, under the page's filters as
    * they are now.

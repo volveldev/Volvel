@@ -1432,6 +1432,29 @@ describe("what a field may be set to", () => {
     expect(narrowed.body.more).toBeUndefined();
   });
 
+  test("names the rows already chosen, past the first 50, and leaves out one the caller may not read (#300)", async () => {
+    const rows = (await alice.get(`${ws()}/rows/invoices?limit=1000&sort=number`)).body.items;
+    const byNumber = (number: string) => rows.find((row: Any) => row.number === number).id;
+    // B-119 sorts after the first 50; INV-3 is hidden from Ivy by the row rules.
+    const late = byNumber("B-119");
+    const hers = byNumber("INV-1");
+    const hidden = byNumber("INV-3");
+    const first = await choices(alice, "invoice", `&chosen=${late},${hers}`);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(labels(first)).not.toContain("B-119");
+    expect(first.body.named).toEqual(
+      expect.arrayContaining([
+        { value: late, label: "B-119" },
+        { value: hers, label: "INV-1" },
+      ]),
+    );
+    const ivys = await choices(ivy.browser, "invoice", `&chosen=${hers},${hidden}`, "/api/v1");
+    expect(ivys.body.named).toEqual([{ value: hers, label: "INV-1" }]);
+    // Without `chosen`, nothing is named; an ID that is not one is refused.
+    expect((await choices(alice, "invoice")).body.named).toBeUndefined();
+    expect((await choices(alice, "invoice", "&chosen=nope")).status).toBe(400);
+  });
+
   test("TAB2: a reference to rows named by a number is searched by that number, not refused", async () => {
     await alice.post(`${ws()}/rows/gadgets`, { rows: [{ serial: 1017 }, { serial: 2044 }] });
     const found = await choices(alice, "gadget", "&search=10");

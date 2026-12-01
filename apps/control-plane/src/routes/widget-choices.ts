@@ -50,6 +50,15 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             search: Type.Optional(Type.String({ maxLength: 200 })),
             record: Type.Optional(Type.String({ maxLength: 80 })),
             draft: Type.Optional(Type.String({ maxLength: 5 })),
+            chosen: Type.Optional(
+              Type.String({
+                maxLength: 37 * MAX_CHOICES,
+                description:
+                  "For a reference column: the IDs of rows already chosen, separated by commas, " +
+                  "at most 50. They are named in `named`, so a chosen row not among the 50 is " +
+                  "shown by its name. A row the caller may not read is left out.",
+              }),
+            ),
           }),
           response: {
             200: Type.Object({
@@ -57,6 +66,12 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               more: Type.Optional(
                 Type.Literal(true, {
                   description: "There are more than 50: a search finds the others.",
+                }),
+              ),
+              named: Type.Optional(
+                Type.Array(Type.Object({ value: Type.String(), label: Type.String() }), {
+                  description:
+                    "The rows asked for by `chosen` that the caller may read, by display name.",
                 }),
               ),
             }),
@@ -91,6 +106,17 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         if (!table || !column) throw notFound("The column");
         const search = (query.search ?? "").trim();
+        const chosen = [
+          ...new Set(
+            (query.chosen ?? "")
+              .split(",")
+              .map((one) => one.trim())
+              .filter((one) => one !== ""),
+          ),
+        ];
+        if (chosen.length > MAX_CHOICES || chosen.some((one) => !UUID.test(one))) {
+          throw badRequest(`\`chosen\` takes up to ${MAX_CHOICES} row IDs, separated by commas.`);
+        }
 
         if (!column.referenceTable) {
           const values = column.options?.values;
@@ -164,7 +190,30 @@ export function widgetChoicesRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const more =
           found.length > MAX_CHOICES ||
           (scanned ? read.items.length === SEARCHED_ROWS : read.items.length > MAX_CHOICES);
-        return { choices: found.slice(0, MAX_CHOICES), ...(more ? { more: true as const } : {}) };
+        // The rows already chosen, by name, read under the same rules: one the caller may not
+        // read is left out, and the field says so in words.
+        const named =
+          chosen.length === 0
+            ? undefined
+            : (
+                await withData(kernel, at.tenantId, scope, (data) =>
+                  findRows(data, described, {
+                    filter: { column: "id", op: "in", value: chosen },
+                    limit: chosen.length,
+                  }),
+                )
+              ).items.map((row) => ({
+                value: String(row.id),
+                label:
+                  row[display] === null || row[display] === undefined
+                    ? String(row.id)
+                    : String(row[display]),
+              }));
+        return {
+          choices: found.slice(0, MAX_CHOICES),
+          ...(more ? { more: true as const } : {}),
+          ...(named ? { named } : {}),
+        };
       },
     );
   };

@@ -118,13 +118,19 @@ export function pageClient(
         throw new ActionError(error.message, error.status);
       }
     },
-    choices: async (widget, input, column, search) => {
+    choices: async (widget, input, column, search, chosen) => {
       const params = page(new URLSearchParams({ widget, input, column, search }));
-      const found = await api.get<{ choices: { value: string; label: string }[]; more?: true }>(
-        `${root}/widget-choices?${params}`,
-      );
-      // The first 50, and whether a search would find others.
-      return Object.assign(found.choices, { more: found.more === true });
+      if (chosen && chosen.length > 0) params.set("chosen", chosen.join(","));
+      const found = await api.get<{
+        choices: { value: string; label: string }[];
+        more?: true;
+        named?: { value: string; label: string }[];
+      }>(`${root}/widget-choices?${params}`);
+      // The first 50, whether a search would find others, and the chosen rows' names.
+      return Object.assign(found.choices, {
+        more: found.more === true,
+        ...(found.named ? { named: found.named } : {}),
+      });
     },
     behind: async (widget, input, group, filters) => {
       const params = page(new URLSearchParams({ widget, input, behind: JSON.stringify(group) }));
