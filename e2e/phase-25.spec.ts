@@ -319,9 +319,9 @@ test("POLISH-002: a member's dashboard is built in the same editor, and Add to p
     .click();
   const offered = owner.getByRole("dialog");
   for (const one of ["Table", "List", "Stat", "Chart", "Pivot", "Text"]) {
-    await expect(offered.getByRole("button", { name: new RegExp(`^${one}`) })).toBeVisible();
+    await expect(offered.getByRole("button", { name: new RegExp(`^${one}\\b`) })).toBeVisible();
   }
-  await offered.getByRole("button", { name: /^Stat/ }).click();
+  await offered.getByRole("button", { name: /^Stat\b/ }).click();
   // Not yet told what to read, it is kept, and says what to do.
   await expect(owner.getByText("Choose what it shows in Data.")).toBeVisible();
   await expect(owner.getByText("Saved.")).toBeVisible({ timeout: 10_000 });

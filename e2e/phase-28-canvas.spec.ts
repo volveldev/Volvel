@@ -234,7 +234,7 @@ test("POLISH-008: a Section takes what is dragged on it, from above and held by 
     .toEqual({ widget: "sec" });
 
   await owner.getByRole("button", { name: "Add to page" }).click();
-  const card = owner.getByRole("dialog").getByRole("button", { name: /^Stat/ }).first();
+  const card = owner.getByRole("dialog").getByRole("button", { name: /^Stat\b/ }).first();
   await expect(card).toBeVisible();
   await owner.waitForTimeout(400);
   const from = await card.boundingBox();
