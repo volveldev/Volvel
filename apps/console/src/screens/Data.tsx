@@ -1736,7 +1736,7 @@ export function Tables({ root, link }: { root: string; link: string }) {
     <ListScreen<TableSummary>
       title="Tables"
       needs={{ base: root, permission: "resource:write", what: "this workspace's tables" }}
-      description="The data this workspace keeps. A change to a table's definition is a draft until it is deployed, as a script's or a flow's is; a table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
+      description="The data this workspace keeps. A table defined in the repository changes when a bundle is deployed. Nothing is ever dropped by a deploy: what leaves a definition is retired and its data kept."
       path={`${root}/tables?drafts=true`}
       rowKey={(row) => `${row.name}:${row.status}:${row.id ?? ""}`}
       columns={[
