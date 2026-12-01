@@ -72,7 +72,7 @@ const body = {
         {
           id: "list",
           type: "core/list",
-          title: "By clinic",
+          title: "By status",
           at: { x: 0, y: 10, w: 12, h: 8 },
           data: { rows },
           config: { title: "pet", right: "starts_at" },
@@ -174,12 +174,13 @@ test("POLISH-009: a Table's rows are grouped by day from the drawer, each day wi
 
 test("POLISH-009: a List is grouped by a choice, as cards too, and Nothing takes it off @fernhill @builder", async () => {
   await owner.goto(`${L}/screens/${PATH}`);
-  const editor = await groupBy("list", "clinic");
+  // A visit's status is an enum (a clinic is a reference, which rows are not grouped by).
+  const editor = await groupBy("list", "status");
   await owner.keyboard.press("Escape");
   await expect(editor).toBeHidden();
   // An enum's groups come in the order its values are offered, each under the label it reads as.
-  await expect(groups("list").first()).toHaveAttribute("data-row-group", "northside");
-  await expect(groups("list").first().getByRole("heading")).toContainText("Northside");
+  await expect(groups("list").first()).toHaveAttribute("data-row-group", "booked");
+  await expect(groups("list").first().getByRole("heading")).toContainText("Booked");
   await drawer().locator("label", { hasText: "Cards" }).click();
   await expect(groups("list").first().locator("ul.grid")).toBeVisible();
   const again = await groupBy("list", "");
