@@ -48,6 +48,7 @@ const columns = [
     values: [{ value: "late" }, { value: "vip", label: "VIP" }],
   }),
   col("scan", "file", "Scan"),
+  col("helpers", "reference", "Helpers", { references: "clients", multiple: true }),
 ];
 
 const wire = (record: Record<string, unknown> | null): WireData =>
@@ -480,6 +481,67 @@ describe("the reference picker", () => {
     await ready();
     const box = screen.getByPlaceholderText("Search client") as HTMLInputElement;
     await waitFor(() => expect(box.value).toBe("Grace Hopper"));
+  });
+});
+
+describe("the reference picker with several choices (#296)", () => {
+  // Sixty rows: the first read holds fifty, and says there are more.
+  const MANY: Choice[] = Array.from({ length: 60 }, (_, index) => ({
+    value: `h${index + 1}`,
+    label: `Helper ${String(index + 1).padStart(2, "0")}`,
+  }));
+  const several = { ...create, fields: [{ column: "number" }, { column: "helpers" }] };
+  const serve = (choices: Setup["choices"]) =>
+    choices.mockImplementation(async (_input, _column, search) => {
+      const found = MANY.filter((one) => one.label.toLowerCase().includes(search.toLowerCase()));
+      return found.length > 50 ? Object.assign(found.slice(0, 50), { more: true }) : found;
+    });
+  const box = () => screen.getByRole("combobox", { name: /Helpers/ }) as HTMLInputElement;
+
+  test("searches the server past the first 50, and a row found is added to the chosen", async () => {
+    const { act, choices } = draw(null, several);
+    serve(choices);
+    await ready();
+    type(/Number/, "INV-7");
+    fireEvent.focus(box());
+    expect(await screen.findByRole("option", { name: "Helper 01" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Helper 58" })).toBeNull();
+    expect(await screen.findByText("Showing the first 50. Type to find others.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Helper 02" }));
+    fireEvent.change(box(), { target: { value: "helper 58" } });
+    await waitFor(() => expect(choices).toHaveBeenCalledWith("record", "helpers", "helper 58"));
+    fireEvent.click(await screen.findByRole("option", { name: "Helper 58" }));
+    expect(screen.getByLabelText("Helper 02")).toBeTruthy();
+    expect(screen.getByLabelText("Helper 58")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice" }));
+    await waitFor(() => expect(act).toHaveBeenCalled());
+    expect(act.mock.calls[0]?.[1]?.inputs).toEqual({ number: "INV-7", helpers: ["h2", "h58"] });
+  });
+
+  test("rows already chosen stay shown and removable after a search, and the states are said", async () => {
+    const { act, choices } = draw(null, several);
+    serve(choices);
+    await ready();
+    type(/Number/, "INV-8");
+    fireEvent.focus(box());
+    fireEvent.click(await screen.findByRole("option", { name: "Helper 03" }));
+    fireEvent.change(box(), { target: { value: "helper 59" } });
+    fireEvent.click(await screen.findByRole("option", { name: "Helper 59" }));
+    // Choosing a row found by a search empties the box, and lists the first rows again.
+    await waitFor(() => expect(box().value).toBe(""));
+    // A search that finds neither: both chips are still there, under their names.
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: "zzz" } });
+    expect(await screen.findByText("Nothing has “zzz”.")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Helper 03" })).toBeNull();
+    expect(screen.getByLabelText("Helper 03")).toBeTruthy();
+    expect(screen.getByLabelText("Helper 59")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Remove Helper 03"));
+    expect(screen.queryByLabelText("Helper 03")).toBeNull();
+    fireEvent.keyDown(box(), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Create invoice" }));
+    await waitFor(() => expect(act).toHaveBeenCalled());
+    expect(act.mock.calls[0]?.[1]?.inputs).toEqual({ number: "INV-8", helpers: ["h59"] });
   });
 });
 

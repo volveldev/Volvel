@@ -826,11 +826,16 @@ function ReferenceField({
     : typeof value === "string"
       ? [value]
       : [];
-  // Whatever is chosen stays in the list, under the name it was read with.
+  // Whatever is chosen keeps the name it was read with. The single field holds it in its list; the
+  // multiple field draws it as a chip beside what the search found, so the list holds only that.
+  const named: Option[] = chosen.map((one) => ({
+    value: one,
+    label: known.current.get(one) ?? one,
+  }));
   const options: Option[] = [...found];
-  for (const one of chosen) {
-    if (!options.some((option) => option.value === one)) {
-      options.push({ value: one, label: known.current.get(one) ?? one });
+  if (!many) {
+    for (const one of named) {
+      if (!options.some((option) => option.value === one.value)) options.push(one);
     }
   }
   const problem = failed ? "The list could not be read. Try typing again." : error;
@@ -849,6 +854,10 @@ function ReferenceField({
         ? `Showing the first ${found.length}. Type to find others.`
         : `Showing the first ${found.length} that match. Type more to narrow them.`
       : undefined;
+  const onSearch = (typed: string) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => search(typed), PAUSE);
+  };
   const shared = {
     label,
     ...(hint ? { hint } : {}),
@@ -858,19 +867,17 @@ function ReferenceField({
     disabled,
     empty,
     placeholder: `Search ${label.toLowerCase()}`,
+    status,
+    onSearch,
   };
   return many ? (
-    <MultiSelectField {...shared} value={chosen} onChange={(next) => onChange(next)} />
-  ) : (
-    <ComboboxField
+    <MultiSelectField
       {...shared}
-      status={status}
-      value={chosen[0]}
+      chosen={named}
+      value={chosen}
       onChange={(next) => onChange(next)}
-      onSearch={(typed) => {
-        clearTimeout(timer.current);
-        timer.current = setTimeout(() => search(typed), PAUSE);
-      }}
     />
+  ) : (
+    <ComboboxField {...shared} value={chosen[0]} onChange={(next) => onChange(next)} />
   );
 }

@@ -154,6 +154,16 @@ export interface MultiSelectFieldProps extends Common {
    * instead of over it as a popup. For a field in a dialog, where a popup would cover the button.
    */
   inline?: boolean;
+  /**
+   * Called with what is typed, for a list the server searches: `options` are then shown as given,
+   * without being narrowed here. Pass `chosen` too, so a chip keeps its name when the row it
+   * names is not in what the search found.
+   */
+  onSearch?: (typed: string) => void;
+  /** The chosen options, for a list the server searches: `value`'s rows that `options` may not hold. */
+  chosen?: readonly Option[];
+  /** A line under the list, as `ComboboxField`'s: while it is read, or that it shows only the first of many. */
+  status?: string | undefined;
 }
 
 /** The list drawn in place, for a field whose popup would cover what follows it. */
@@ -193,12 +203,19 @@ export function MultiSelectField({
   required,
   empty = "Nothing matches.",
   inline = false,
+  onSearch,
+  chosen: named,
+  status,
 }: MultiSelectFieldProps) {
   // The list opens when the box takes the focus, not only when it is pressed. Esc closes the
   // list first, and keeps what was picked: the dialog around it stays until the next Esc.
   const [open, setOpen] = useState(false);
   const chosen = value
-    .map((one) => options.find((option) => option.value === one))
+    .map(
+      (one) =>
+        options.find((option) => option.value === one) ??
+        named?.find((option) => option.value === one),
+    )
     .filter((option): option is Option => option !== undefined);
   return (
     <FieldFrame label={label} {...(hint ? { hint } : {})} error={error} required={required}>
@@ -212,6 +229,9 @@ export function MultiSelectField({
         open={open}
         onOpenChange={(next: boolean) => setOpen(next)}
         autoHighlight
+        {...(onSearch
+          ? { filter: null, onInputValueChange: (typed: string) => onSearch(typed) }
+          : {})}
         {...(inline ? { inline: true } : {})}
         {...(disabled ? { disabled: true } : {})}
         {...(required ? { required: true } : {})}
@@ -252,7 +272,13 @@ export function MultiSelectField({
             )}
           </Base.Value>
         </Base.Chips>
-        {inline ? open ? <InlineItems empty={empty} /> : null : <Items empty={empty} />}
+        {inline ? (
+          open ? (
+            <InlineItems empty={empty} />
+          ) : null
+        ) : (
+          <Items empty={empty} status={status} />
+        )}
       </Base.Root>
     </FieldFrame>
   );
