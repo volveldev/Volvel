@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+import { readdirSync } from "node:fs";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { grants, PERMISSION_KINDS } from "@volvel/manifest";
 import type { ReactElement } from "react";
@@ -26,6 +26,12 @@ import { show } from "./testing.tsx";
 // of screens, the route it calls and what that route's access rule needs (`serves`); each is
 // rendered as every built-in role, and is offered exactly when the server would allow the call.
 // The roles are those of `builtinRoles.ts`, which a test of the control plane holds to the database.
+//
+// The families are dealt out over `GateRoles-1.test.tsx` to `GateRoles-<PARTS>.test.tsx`, family
+// `n` (counting from 0) to part `n % PARTS + 1`, so that the parts run side by side. Together they
+// render every family as every role.
+
+export const PARTS = 5;
 
 const base = "/tenants/t1";
 const root = "/tenants/t1/workspaces/w1";
@@ -545,20 +551,6 @@ function serve(role: string, scope: Scope) {
 }
 
 let pending = 0;
-beforeEach(() => {
-  history.replaceState(null, "", `${link}/flows`);
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
-
 const offered = (control: HTMLElement) =>
   !(control as HTMLButtonElement | HTMLInputElement).disabled &&
   !(control.closest("fieldset") as HTMLFieldSetElement | null)?.disabled &&
@@ -572,73 +564,101 @@ async function settled() {
   }
 }
 
-for (const family of FAMILIES) {
-  describe(family.family, () => {
-    for (const role of Object.keys(BUILTIN_ROLES)) {
-      for (const scope of family.scopes) {
-        const has: Held = (permission) => grants(BUILTIN_ROLES[role] as string[], permission);
-        const allowed = family.serves(has, scope);
-        test(`${family.route}: it ${allowed ? "is offered to" : "is not offered to"} ${role}, bound at the ${scope}`, async () => {
-          const answer = serve(role, scope);
-          vi.stubGlobal("fetch", async (address: string) => {
-            pending += 1;
-            try {
-              return answer(address);
-            } finally {
-              pending -= 1;
+/** Registers part `part` (1 to PARTS) of the families. */
+export function gateRolesSuite(part: number) {
+  beforeEach(() => {
+    history.replaceState(null, "", `${link}/flows`);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  for (const family of FAMILIES.filter((_, index) => (index % PARTS) + 1 === part)) {
+    describe(family.family, () => {
+      for (const role of Object.keys(BUILTIN_ROLES)) {
+        for (const scope of family.scopes) {
+          const has: Held = (permission) => grants(BUILTIN_ROLES[role] as string[], permission);
+          const allowed = family.serves(has, scope);
+          test(`${family.route}: it ${allowed ? "is offered to" : "is not offered to"} ${role}, bound at the ${scope}`, async () => {
+            const answer = serve(role, scope);
+            vi.stubGlobal("fetch", async (address: string) => {
+              pending += 1;
+              try {
+                return answer(address);
+              } finally {
+                pending -= 1;
+              }
+            });
+            show(family.draw());
+            if (family.role === "menuitem") {
+              // A row's menu: the item is there when it is offered, and left out when it is not.
+              const menu = await screen.findByRole("button", { name: /^Actions for/ });
+              await settled();
+              fireEvent.click(menu);
+              await screen.findAllByRole("menuitem", { name: "Open" });
+              expect(screen.queryAllByRole("menuitem", { name: family.control }).length > 0).toBe(
+                allowed,
+              );
+              return;
+            }
+            if (family.leftOut) {
+              await screen.findByText(/Rows of|Columns/i).catch(() => undefined);
+              await settled();
+            } else {
+              await screen.findAllByRole(family.role ?? "button", { name: family.control });
+              await settled();
+            }
+            // Looked up again: answering what the member holds can redraw the control. Every place
+            // the screen puts it (its header, its empty state) says the same.
+            const seen = screen
+              .queryAllByRole(family.role ?? "button", { name: family.control })
+              .map(offered);
+            if (family.leftOut && !allowed) {
+              expect(seen.some(Boolean)).toBe(false);
+            } else {
+              expect(seen.length).toBeGreaterThan(0);
+              expect(seen).toEqual(seen.map(() => allowed));
             }
           });
-          show(family.draw());
-          if (family.role === "menuitem") {
-            // A row's menu: the item is there when it is offered, and left out when it is not.
-            const menu = await screen.findByRole("button", { name: /^Actions for/ });
-            await settled();
-            fireEvent.click(menu);
-            await screen.findAllByRole("menuitem", { name: "Open" });
-            expect(screen.queryAllByRole("menuitem", { name: family.control }).length > 0).toBe(
-              allowed,
-            );
-            return;
-          }
-          if (family.leftOut) {
-            await screen.findByText(/Rows of|Columns/i).catch(() => undefined);
-            await settled();
-          } else {
-            await screen.findAllByRole(family.role ?? "button", { name: family.control });
-            await settled();
-          }
-          // Looked up again: answering what the member holds can redraw the control. Every place
-          // the screen puts it (its header, its empty state) says the same.
-          const seen = screen
-            .queryAllByRole(family.role ?? "button", { name: family.control })
-            .map(offered);
-          if (family.leftOut && !allowed) {
-            expect(seen.some(Boolean)).toBe(false);
-          } else {
-            expect(seen.length).toBeGreaterThan(0);
-            expect(seen).toEqual(seen.map(() => allowed));
-          }
-        });
+        }
       }
+    });
+  }
+
+  if (part !== 1) return;
+
+  test("every part of the families has its file, so every family is rendered", () => {
+    const here = readdirSync(import.meta.dirname).filter((name) =>
+      /^GateRoles-\d+\.test\.tsx$/.test(name),
+    );
+    expect(here.sort()).toEqual(
+      Array.from({ length: PARTS }, (_, index) => `GateRoles-${index + 1}.test.tsx`).sort(),
+    );
+  });
+
+  describe("Data sources: Edit, a link to the declaration", () => {
+    for (const [role, allowed] of [
+      ["viewer", false],
+      ["tenant_admin", true],
+    ] as const) {
+      test(`${allowed ? "is a link for" : "is switched off for"} ${role}`, async () => {
+        const answer = serve(role, "tenant");
+        vi.stubGlobal("fetch", async (address: string) => answer(address));
+        show(<Sources root={root} link={link} />);
+        const edit = await screen.findByLabelText("Edit erp");
+        await settled();
+        const now = screen.getByLabelText("Edit erp");
+        expect(now.tagName === "A").toBe(allowed);
+        if (!allowed) expect(offered(now)).toBe(false);
+        void edit;
+      });
     }
   });
 }
-
-describe("Data sources: Edit, a link to the declaration", () => {
-  for (const [role, allowed] of [
-    ["viewer", false],
-    ["tenant_admin", true],
-  ] as const) {
-    test(`${allowed ? "is a link for" : "is switched off for"} ${role}`, async () => {
-      const answer = serve(role, "tenant");
-      vi.stubGlobal("fetch", async (address: string) => answer(address));
-      show(<Sources root={root} link={link} />);
-      const edit = await screen.findByLabelText("Edit erp");
-      await settled();
-      const now = screen.getByLabelText("Edit erp");
-      expect(now.tagName === "A").toBe(allowed);
-      if (!allowed) expect(offered(now)).toBe(false);
-      void edit;
-    });
-  }
-});

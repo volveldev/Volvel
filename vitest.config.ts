@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { TimedSequencer } from "./scripts/unit-sequencer.mjs";
 
 export default defineConfig({
   oxc: { jsx: { runtime: "automatic", importSource: "react" } },
@@ -10,6 +11,8 @@ export default defineConfig({
     // A CI runner has four cores: more files at once than that only makes each slower, and
     // tests that wait on processes, builds and threads then pass on time or not by luck.
     maxWorkers: process.env.CI ? 4 : 8,
+    // `--shard` cuts the files by how long each takes (scripts/unit-shards.mjs).
+    sequence: { sequencer: TimedSequencer },
     // The console tests run on the editor's plain text box, never on Monaco (see the file).
     setupFiles: ["apps/console/src/vitest.setup.ts"],
     testTimeout: 30_000,
