@@ -27,7 +27,11 @@ test("a generated page that is not what the code says fails the check, with no r
   }
   const kept = readFileSync(generated, "utf8");
   try {
-    expect(run("--staleness").status).toBe(0);
+    // Only this page is asked about: packages/docs/src/generators.test.ts makes other generated
+    // pages old for a moment, and may do it at the same time in another worker.
+    expect(run("--staleness").stderr).not.toContain(
+      "generated/develop/reference/errors.md is not what the code says now",
+    );
     writeFileSync(generated, `${kept}\nA line the code does not say.\n`);
     const old = run("--staleness");
     expect(old.status).toBe(1);
