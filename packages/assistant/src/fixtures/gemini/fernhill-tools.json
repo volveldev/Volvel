@@ -1,0 +1,947 @@
+{
+  "recorded": "The tools MCP lists for Fernhill (examples/fernhill, its scripts and flows deployed) to an agent that may start every script and flow, decide approvals and read figures: every script's and flow start's input schema and the fixed tools' schemas, as MCP gives them. Recorded with tools/list on 2026-12-01; record again when Fernhill's inputs change.",
+  "tools": [
+    {
+      "name": "run_agent__clinic_day",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "YYYY-MM-DD. Default today."
+          },
+          "clinic": {
+            "enum": [
+              "northside",
+              "riverside",
+              "hilltop"
+            ],
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "clinic"
+        ],
+        "x-order": [
+          "clinic",
+          "date"
+        ]
+      }
+    },
+    {
+      "name": "run_agent__find_client",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 2,
+            "description": "A name, a phone number, a client code such as C-1042, or a pet's name."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "run_agent__low_stock",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clinic": {
+            "enum": [
+              "northside",
+              "riverside",
+              "hilltop"
+            ],
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        }
+      }
+    },
+    {
+      "name": "run_alerts__run_failed",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object",
+            "x-order": [
+              "id",
+              "script",
+              "attempt",
+              "error"
+            ],
+            "required": [
+              "id",
+              "script",
+              "attempt",
+              "error"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "error": {
+                "type": "string"
+              },
+              "script": {
+                "type": "string"
+              },
+              "attempt": {
+                "type": "number"
+              }
+            }
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "run"
+        ]
+      }
+    },
+    {
+      "name": "start_appointments__after_visit",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "run_appointments__book",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pet": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The pet's row ID."
+          },
+          "vet": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "A vet's name, when the owner asks for one."
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "clinic": {
+            "enum": [
+              "northside",
+              "riverside",
+              "hilltop"
+            ],
+            "type": "string",
+            "description": "Which clinic: northside, riverside or hilltop."
+          },
+          "reason": {
+            "enum": [
+              "Checkup",
+              "Vaccination",
+              "Dental",
+              "Surgery",
+              "Lameness",
+              "Skin",
+              "Follow-up"
+            ],
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 240,
+            "minimum": 10,
+            "description": "Default: what the reason usually takes."
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the visit starts: an ISO date and time with its offset, such as 2026-11-17T10:00:00-08:00."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "pet",
+          "clinic",
+          "starts_at",
+          "reason"
+        ],
+        "x-order": [
+          "pet",
+          "clinic",
+          "starts_at",
+          "minutes",
+          "reason",
+          "vet",
+          "notes"
+        ]
+      }
+    },
+    {
+      "name": "run_appointments__free_times",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vet": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "The day, YYYY-MM-DD, at the clinic."
+          },
+          "clinic": {
+            "enum": [
+              "northside",
+              "riverside",
+              "hilltop"
+            ],
+            "type": "string"
+          },
+          "minutes": {
+            "type": "integer",
+            "default": 20,
+            "maximum": 240,
+            "minimum": 10
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "clinic",
+          "date"
+        ],
+        "x-order": [
+          "clinic",
+          "date",
+          "minutes",
+          "vet"
+        ]
+      }
+    },
+    {
+      "name": "run_appointments__set_status",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "status": {
+            "enum": [
+              "booked",
+              "checked_in",
+              "in_exam",
+              "done",
+              "no_show",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "appointment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "appointment",
+          "status"
+        ],
+        "x-order": [
+          "appointment",
+          "status",
+          "notes"
+        ]
+      }
+    },
+    {
+      "name": "run_billing__chase_one",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "invoice"
+        ]
+      }
+    },
+    {
+      "name": "start_billing__chase_unpaid",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    {
+      "name": "run_billing__create_invoice",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appointment": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "appointment"
+        ]
+      }
+    },
+    {
+      "name": "run_billing__record_payment",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "payment.succeeded"
+          },
+          "amount": {
+            "type": "integer"
+          },
+          "invoice": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "type",
+          "invoice",
+          "amount",
+          "reference"
+        ],
+        "x-order": [
+          "type",
+          "invoice",
+          "amount",
+          "reference"
+        ]
+      }
+    },
+    {
+      "name": "run_core__publish_event",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "title": "Event",
+            "x-pick": "event",
+            "description": "The event to publish."
+          },
+          "payload": {
+            "type": "object",
+            "title": "Payload",
+            "description": "What the event carries."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_core__table_read",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Row ID",
+            "description": "Reads this one row. Leave empty to read several."
+          },
+          "sort": {
+            "title": "Sort",
+            "description": "Column names, as a list or separated by commas. A leading minus sorts downwards."
+          },
+          "limit": {
+            "type": "integer",
+            "title": "At most",
+            "default": 50,
+            "maximum": 1000,
+            "minimum": 1
+          },
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "x-pick": "table",
+            "description": "The table to read."
+          },
+          "filter": {
+            "type": "object",
+            "title": "Filter",
+            "description": "A condition, such as {\"column\": \"status\", \"op\": \"eq\", \"value\": \"open\"}."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_core__table_write",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Row ID",
+            "description": "The row to change or delete."
+          },
+          "table": {
+            "type": "string",
+            "title": "Table",
+            "x-pick": "table",
+            "description": "The table to write."
+          },
+          "values": {
+            "type": "object",
+            "title": "Values",
+            "description": "By column name."
+          },
+          "operation": {
+            "enum": [
+              "insert",
+              "update",
+              "delete"
+            ],
+            "type": "string",
+            "title": "What to do",
+            "default": "insert"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_inventory__check",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        }
+      }
+    },
+    {
+      "name": "run_inventory__place_order",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quantity": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "line",
+          "quantity",
+          "total"
+        ],
+        "x-order": [
+          "line",
+          "quantity",
+          "total"
+        ]
+      }
+    },
+    {
+      "name": "run_inventory__quote",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "sku",
+          "quantity"
+        ],
+        "x-order": [
+          "sku",
+          "quantity"
+        ]
+      }
+    },
+    {
+      "name": "run_inventory__record_refused",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "line",
+          "quantity",
+          "total"
+        ],
+        "x-order": [
+          "line",
+          "quantity",
+          "total"
+        ]
+      }
+    },
+    {
+      "name": "start_inventory__reorder",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "title": "SKU",
+            "description": "The supplier's product code, such as VAC-DHPP."
+          },
+          "item": {
+            "type": "string",
+            "title": "Item"
+          },
+          "line": {
+            "type": "string",
+            "title": "Stock line",
+            "format": "uuid",
+            "x-row-of": "inventory",
+            "description": "The stock line's row ID, from agent/low-stock."
+          },
+          "clinic": {
+            "enum": [
+              "northside",
+              "riverside",
+              "hilltop"
+            ],
+            "type": "string",
+            "title": "Clinic"
+          },
+          "on_hand": {
+            "type": "integer",
+            "title": "On hand"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity",
+            "description": "How many to order.",
+            "exclusiveMinimum": 0
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "line",
+          "clinic",
+          "sku",
+          "item",
+          "on_hand",
+          "quantity"
+        ],
+        "x-order": [
+          "line",
+          "clinic",
+          "sku",
+          "item",
+          "on_hand",
+          "quantity"
+        ]
+      }
+    },
+    {
+      "name": "run_inventory__reorder_line",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The stock line's row ID."
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "line"
+        ]
+      }
+    },
+    {
+      "name": "run_inventory__use",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100,
+            "minimum": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "line",
+          "quantity"
+        ],
+        "x-order": [
+          "line",
+          "quantity"
+        ]
+      }
+    },
+    {
+      "name": "run_messaging__send_sms",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "minLength": 5
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 480,
+            "minLength": 1
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ],
+        "x-order": [
+          "to",
+          "text"
+        ]
+      }
+    },
+    {
+      "name": "run_reminders__send",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        }
+      }
+    },
+    {
+      "name": "run_setup__seed_demo",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pastDays": {
+            "type": "integer",
+            "default": 42,
+            "maximum": 90,
+            "minimum": 7
+          },
+          "clientsPerClinic": {
+            "type": "integer",
+            "default": 24,
+            "maximum": 60,
+            "minimum": 5
+          },
+          "idempotencyKey": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "Optional. Calling again with the same key answers with the first run instead of starting another. Use one per request you are carrying out, so a retry cannot do it twice."
+          }
+        },
+        "x-order": [
+          "clientsPerClinic",
+          "pastDays"
+        ]
+      }
+    },
+    {
+      "name": "get_run",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "The runId a run tool returned."
+          }
+        },
+        "required": [
+          "runId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_flow_run",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flowRunId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "flowRunId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_approvals",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "decide_approval",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flowRunId": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "approve",
+              "reject"
+            ]
+          },
+          "comment": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "flowRunId",
+          "node",
+          "decision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_health",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_figures",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 50,
+            "description": "Figures to read, such as runs.ended, runs.failed_share, queue_wait.avg_ms, wait.slots, refused.count. An unknown name is answered with the list."
+          },
+          "every": {
+            "enum": [
+              "5m",
+              "hour",
+              "day",
+              "all"
+            ],
+            "description": "The length of each period, or all for one figure over the whole span. Default: hour."
+          },
+          "hours": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 720,
+            "description": "How many hours back to read, up to 720 (30 days). Default: 24."
+          },
+          "by": {
+            "enum": [
+              "workspace"
+            ],
+            "description": "Give a row for each workspace in each period."
+          }
+        },
+        "required": [
+          "names"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

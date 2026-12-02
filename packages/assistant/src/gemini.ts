@@ -1,0 +1,138 @@
+/**
+ * Google Gemini (#259), through the Gemini API with an API key (not Vertex AI). The model is
+ * `@ai-sdk/google`'s, made per request with the tenant's key and the `fetch` the control plane
+ * passes, so every call goes through the egress guard. The conversion to and from our events is
+ * the shared one (`streamTurn`).
+ *
+ * - Tools go as full JSON Schema in `parametersJsonSchema` (#289), through the default
+ *   `translateSchema`: trimmed by `leanSchema`, never translated to a subset; a schema with
+ *   `$ref` is left out.
+ * - The thought signature Gemini asks to have sent back arrives in a part's
+ *   `providerMetadata.google` and is kept, unchanged, as `meta.google` on that part.
+ * - The package has no model list, so `listModels` pages `GET /v1beta/models` itself.
+ */
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { APICallError } from "@ai-sdk/provider";
+import type {
+  AdapterOptions,
+  ModelAdapterDefinition,
+  ModelInfo,
+  ProviderAdapter,
+} from "./adapter.js";
+import { modelAdapter } from "./convert.js";
+import type { BodyCode } from "./errors.js";
+import type { StopReason } from "./events.js";
+
+/** The Gemini API's address. Settings may give another (a proxy, a test's fake). */
+export const GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
+/**
+ * The model a tenant admin is offered first: Gemini 4 Neon, the owner's choice (#259). Its id is
+ * the one `@ai-sdk/google` lists and the Gemini API answers to. It is marked suggested only when
+ * the key's own list has it.
+ */
+export const GEMINI_SUGGESTED_MODEL = "gemini-4-neon";
+
+/** The most pages of models read. The API gives up to 1000 a page, so this is never reached. */
+const MAX_PAGES = 20;
+
+/**
+ * Finish reasons the package folds into others, named here so a package upgrade cannot change
+ * what the person is told. A blocked prompt comes as `content-filter` from the package and is a
+ * refusal through the shared mapping.
+ */
+const REFUSED = new Set([
+  "SAFETY",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "RECITATION",
+  "IMAGE_SAFETY",
+  "IMAGE_PROHIBITED_CONTENT",
+  "IMAGE_RECITATION",
+]);
+
+const stopOf = (raw: string | undefined): StopReason | undefined => {
+  if (raw === undefined) return undefined;
+  if (REFUSED.has(raw)) return "refusal";
+  if (raw === "MAX_TOKENS") return "length";
+  if (raw === "MALFORMED_FUNCTION_CALL") return "error";
+  return undefined;
+};
+
+/** Gemini answers a key it does not know with a 400 whose body says `API_KEY_INVALID`. */
+const bodyCode: BodyCode = (_status, body) =>
+  body.includes("API_KEY_INVALID") ? "key_refused" : undefined;
+
+interface ModelsPage {
+  models?: {
+    name?: string;
+    displayName?: string;
+    supportedGenerationMethods?: string[];
+  }[];
+  nextPageToken?: string;
+}
+
+/**
+ * The models the key can generate content with, read live and paged with `pageToken`. The key
+ * goes in the `x-goog-api-key` header, never in the address. A refusal is thrown as an
+ * `APICallError`, so the shared mapper reads it as it reads a refused stream.
+ */
+async function listModels(
+  key: string,
+  options: AdapterOptions,
+  signal?: AbortSignal,
+): Promise<ModelInfo[]> {
+  const base = (options.baseURL ?? GEMINI_BASE_URL).replace(/\/+$/, "");
+  const out: ModelInfo[] = [];
+  let token: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const url = `${base}/models?pageSize=1000${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
+    const response = await options.fetch(url, {
+      headers: { "x-goog-api-key": key },
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) {
+      throw new APICallError({
+        message: `Listing the models answered ${response.status}`,
+        url,
+        requestBodyValues: {},
+        statusCode: response.status,
+        responseHeaders: Object.fromEntries(response.headers.entries()),
+        responseBody: await response.text().catch(() => ""),
+      });
+    }
+    const body = (await response.json()) as ModelsPage;
+    for (const model of body.models ?? []) {
+      if (!model.name || !model.supportedGenerationMethods?.includes("generateContent")) continue;
+      const id = model.name.replace(/^models\//, "");
+      out.push({
+        id,
+        name: model.displayName || id,
+        ...(id === GEMINI_SUGGESTED_MODEL ? { suggested: true } : {}),
+      });
+    }
+    token = body.nextPageToken || undefined;
+    if (!token) break;
+  }
+  return out;
+}
+
+export const geminiDefinition: ModelAdapterDefinition = {
+  id: "gemini",
+  metaKey: "google",
+  // The key is always given, so the package never reads `GOOGLE_GENERATIVE_AI_API_KEY`.
+  model: ({ key, model, fetch, baseURL }) =>
+    createGoogleGenerativeAI({
+      apiKey: key,
+      fetch,
+      baseURL: baseURL ?? GEMINI_BASE_URL,
+    }).languageModel(model),
+  listModels,
+  bodyCode,
+  stopOf,
+};
+
+/** The Gemini adapter, for `PROVIDER_ADAPTERS` (#260). */
+export const geminiAdapter = (options: AdapterOptions): ProviderAdapter =>
+  modelAdapter(geminiDefinition, options);

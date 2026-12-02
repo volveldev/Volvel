@@ -1,0 +1,24 @@
+{
+  "models": [
+    {
+      "name": "models/gemini-4-neon",
+      "displayName": "Gemini 4 Neon",
+      "supportedGenerationMethods": [
+        "generateContent",
+        "countTokens",
+        "createCachedContent",
+        "batchGenerateContent"
+      ]
+    },
+    {
+      "name": "models/gemini-embedding-001",
+      "displayName": "Gemini Embedding 001",
+      "supportedGenerationMethods": [
+        "embedContent",
+        "countTextTokens",
+        "countTokens"
+      ]
+    }
+  ],
+  "nextPageToken": "page/2=="
+}

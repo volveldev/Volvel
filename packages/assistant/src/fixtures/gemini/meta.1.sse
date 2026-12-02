@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Let me look.","thoughtSignature":"CiQBVKhc7text-thought-signature+/="}]},"index":0}],"modelVersion":"gemini-4-neon","responseId":"r-meta-1"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"get_run","args":{"runId":"01J"}},"thoughtSignature":"CiQBVKhc7call-thought-signature+/="}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":12,"totalTokenCount":92},"modelVersion":"gemini-4-neon","responseId":"r-meta-1"}
+
