@@ -416,8 +416,9 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       messages = [...messages, { role: "tool", parts: results }];
 
       if (waiting.length > 0) {
+        const summaries = await Promise.all(waiting.map((one) => summaryOf(one.tool, one.input)));
         const actions = waiting.map((one, position) => {
-          const { summary, diff } = summaryOf(one.tool, one.input);
+          const { summary, diff } = summaries[position] as (typeof summaries)[number];
           return {
             id: newId(),
             tenant_id: setup.tenantId,

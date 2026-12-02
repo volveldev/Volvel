@@ -313,13 +313,14 @@ const DecidedApproval = Type.Object({
       Type.Literal("console"),
       Type.Literal("api"),
       Type.Literal("mcp"),
+      Type.Literal("assistant"),
       Type.Literal("app"),
       Type.Literal("email"),
       Type.Literal("test"),
     ],
     {
       description:
-        "Where it was decided: the console, the API, MCP, an app, a link in the mail, or `test`: the person who started a test run, deciding it as themselves.",
+        "Where it was decided: the console, the API, MCP, the assistant (the person who decided it, through the assistant in the console), an app, a link in the mail, or `test`: the person who started a test run, deciding it as themselves.",
     },
   ),
   waitedSeconds: Type.Union([Type.Number(), Type.Null()]),
@@ -1697,6 +1698,7 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         | "console"
         | "api"
         | "mcp"
+        | "assistant"
         | "app"
         | "email"
         | "test",

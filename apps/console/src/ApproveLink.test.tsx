@@ -138,6 +138,50 @@ test("the decided list shows each decision's comment, and which were decided fro
   expect(screen.getByText(/decided from the mail/)).toBeTruthy();
 });
 
+test("the decided list says which were decided in the assistant, and leaves the others as they were", async () => {
+  const decided = (title: string, via: string, comment: string | null) => ({
+    flowRunId: `fr-${via}`,
+    workspaceId: "w1",
+    flow: "inventory/reorder",
+    node: "approve",
+    title,
+    approved: true,
+    comment,
+    decidedBy: { id: "m2", label: "bob@fernhill.example" },
+    decidedAt: "2026-11-15T10:05:00Z",
+    via,
+    waitedSeconds: 300,
+  });
+  vi.stubGlobal("fetch", async (address: string) => {
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (address.includes("/approvals/decided")) {
+      return json({
+        items: [
+          decided("Order 40 of SKU-118", "assistant", null),
+          decided("Order 12 of VAC-DHPP", "assistant", "Price checked"),
+          decided("Order 3 of SKU-200", "mcp", null),
+          decided("Order 5 of SKU-300", "console", "Fine"),
+        ],
+      });
+    }
+    if (address.endsWith("/workspaces")) {
+      return json({ items: [{ id: "w1", name: "Clinics", type: "production" }] });
+    }
+    return json({ items: [] });
+  });
+  const { ApprovalsQueue } = await import("./screens/Operate.tsx");
+  show(<ApprovalsQueue base="/tenants/t1" tenantId="t1" />);
+  fireEvent.click(await screen.findByRole("radio", { name: /Decided/ }));
+  expect(await screen.findByText("Order 40 of SKU-118")).toBeTruthy();
+  expect(screen.getAllByText(/decided in the assistant/)).toHaveLength(2);
+  expect(screen.getByText(/“Price checked”/).textContent).toBe(
+    "“Price checked” · decided in the assistant",
+  );
+  // A decision made over MCP or in the console says nothing more than before.
+  expect(screen.getByText(/“Fine”/).textContent).toBe("“Fine”");
+  expect(document.body.textContent).not.toMatch(/decided by an agent/);
+});
+
 test("WLK-15: the times on the page say their zone", async () => {
   show(<ApproveLink token="abc123abc123abc123abc123" />);
   await screen.findByRole("heading", { name: "Refund the Brooks family" });
