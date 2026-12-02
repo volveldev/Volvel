@@ -511,10 +511,14 @@ export const screens = (ctx: Polish) => [
   ["variables", `${ctx.ws}/variables`],
   ["alerts", `${ctx.ws}/alerts`],
   ["retention", `/t/${ctx.tenant.id}/retention`],
-  // The assistant's settings (#267), turned on with the scripted provider and a month's usage
-  // in a tenant of its own when the instance offers it (#270, `assistantTenant`); otherwise this
-  // tenant's, not set up yet.
-  ["tenant assistant", `/t/${(ctx.assistant?.tenant ?? ctx.tenant).id}/assistant`],
+  // The assistant's settings (#267): here, not set up; and turned on with the scripted provider
+  // and a month's usage, in a tenant of its own, when the instance offers it (#270,
+  // `assistantTenant`).
+  ["tenant assistant", `/t/${ctx.tenant.id}/assistant`],
+  [
+    "tenant assistant, turned on",
+    ctx.assistant ? `/t/${ctx.assistant.tenant.id}/assistant` : `/t/${ctx.tenant.id}/assistant`,
+  ],
   // The rest of the navigation, which had no finding against it but was never looked at.
   ["app builder", `${ctx.ws}/screens`],
   // The page editor (phase 25), of an app and of a dashboard: the same editor, so both are judged.
