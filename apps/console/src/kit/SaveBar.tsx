@@ -67,6 +67,27 @@ export function SaveBar({
     leaving.current = home;
     action();
   };
+  // Enter in a field saves, as in a form with a submit button: the bar's Save has the same
+  // standing as one. A form with a submit button of its own, a text area, a menu and a button
+  // keep what Enter means to them; a field in a sheet or dialog is not the page's.
+  useShortcut(
+    "save.enter",
+    (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || saving || readOnly) return false;
+      if (["checkbox", "radio", "button", "submit", "reset", "file", "color"].includes(field.type))
+        return false;
+      const page = bar.current?.parentElement;
+      if (!page?.contains(field) || bar.current?.contains(field)) return false;
+      if (field.closest('[role="dialog"], [role="combobox"], [role="listbox"], [aria-modal]'))
+        return false;
+      const form = field.form;
+      if (form && !form.contains(bar.current) && form.querySelector('[type="submit"]'))
+        return false;
+      use(onSave)();
+    },
+    { enabled: dirty && guard },
+  );
   if (!dirty) return null;
   return (
     <section

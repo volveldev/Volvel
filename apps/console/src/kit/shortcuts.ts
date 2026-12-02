@@ -21,6 +21,8 @@ export interface Shortcut {
   scope: Scope;
   /** Ignored while typing in a field, which has its own: undo, for one. */
   notInFields?: boolean;
+  /** A single key that works while typing in a field too: Enter saving a settings page. */
+  inFields?: boolean;
   /** A kit component that handles the keys itself, rather than through `useShortcut`. */
   handledBy?: string;
   /** Listed in the sheet only while something has it on: one a person may not be given. */
@@ -90,6 +92,13 @@ const declared = {
 
   "add.widget": { keys: ["a"], label: "Add to the page being built", scope: "Editors" },
   save: { keys: ["Mod+S"], label: "Save now", scope: "Editors" },
+  // The save bar's: Enter in a field of a settings page, which has no submit button of its own.
+  "save.enter": {
+    keys: ["Enter"],
+    label: "Save the settings, from a field",
+    scope: "Editors",
+    inFields: true,
+  },
   run: { keys: ["Mod+Enter"], label: "Run the draft", scope: "Editors" },
   rename: {
     keys: ["F2"],
