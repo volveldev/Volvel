@@ -77,35 +77,16 @@ const SHOWN = { 1: "", 2: "hidden sm:table-cell", 3: "hidden lg:table-cell" } as
  * screen and its third for a wider one, so its last column (the actions) is not under the panel.
  */
 const SHOWN_BESIDE = { 1: "", 2: "hidden xl:table-cell", 3: "hidden 2xl:table-cell" } as const;
-/**
- * The rem a column's own width class keeps at every width (`w-48`, `w-[12rem]`), when it has one.
- * A class only from a breakpoint up (`3xl:w-[20rem]`) or in percent keeps nothing fixed.
- */
-export function fixedRem(width: string | undefined): number | undefined {
-  const scale = /(?:^|\s)w-(\d+(?:\.\d+)?)(?=\s|$)/.exec(width ?? "");
-  if (scale) return Number(scale[1]) / 4;
-  const rem = /(?:^|\s)w-\[(\d+(?:\.\d+)?)rem\](?=\s|$)/.exec(width ?? "");
-  return rem ? Number(rem[1]) : undefined;
-}
-
-/**
- * The width, in rem, that each tier of columns needs: 7 for a column, or what its own width class
- * keeps when that is more (a `w-48` state column keeps 12), 14 for a `wide` one, and the check and
- * actions columns. Counting a fixed column as 7 let a tier show that left the column beside it a
- * few pixels: the runs' target, beside the assistant at 1440 px (#270).
- */
+/** The width, in rem, that each tier of columns needs: 7 for a column, 14 for a `wide` one, and the check and actions columns. */
 export function tableMinimums<Row>(
   columns: DataColumn<Row>[],
   extras: { checking: boolean; actions: boolean },
 ): [number, number, number] {
   return ([1, 2, 3] as const).map((level) => {
-    const rem = columns
+    const units = columns
       .filter((column) => (column.priority ?? 1) <= level)
-      .reduce(
-        (sum, column) => sum + (column.wide ? 14 : Math.max(7, fixedRem(column.width) ?? 0)),
-        0,
-      );
-    return rem + (extras.checking ? 2.5 : 0) + (extras.actions ? 3 : 0);
+      .reduce((sum, column) => sum + (column.wide ? 2 : 1), 0);
+    return units * 7 + (extras.checking ? 2.5 : 0) + (extras.actions ? 3 : 0);
   }) as [number, number, number];
 }
 

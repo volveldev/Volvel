@@ -207,20 +207,6 @@ test("round 5: the room a table has decides which tiers of columns it shows, and
   expect(fittingTier(638, mins)).toBe(1);
   expect(fittingTier(42 * 16, mins)).toBe(2);
   expect(fittingTier(1200, mins)).toBe(3);
-  // A column with a width of its own keeps it where it is more than 7rem: the runs' state column
-  // (`w-48`, 12rem) beside its target, a wide result and two narrower ones (#270).
-  const runs = [
-    { header: "State", width: "w-48", cell: () => "" },
-    { header: "Target", width: "3xl:w-[20rem]", cell: () => "" },
-    { header: "Result", priority: 2 as const, wide: true, cell: () => "" },
-    { header: "Started", priority: 2 as const, width: "w-32", cell: () => "" },
-    { header: "Duration", priority: 2 as const, width: "w-24", cell: () => "" },
-    { header: "Run ID", priority: 3 as const, width: "w-[12rem]", cell: () => "" },
-  ];
-  const runMins = tableMinimums(runs, { checking: true, actions: true });
-  expect(runMins).toEqual([24.5, 53.5, 65.5]);
-  // Beside the assistant at 1440 px the list has about 770 px: the result waits for more room.
-  expect(fittingTier(770, runMins)).toBe(1);
   // The tier of the actions column is the first: at the smallest room it is still there.
   vi.stubGlobal(
     "fetch",
