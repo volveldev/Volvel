@@ -148,7 +148,8 @@ const doneWords = (summary: string) => {
 /** What the stop says Auto did by itself in a task, once it ends (#288). */
 export function autoSummary(done: { summary: string }[]): string {
   if (done.length === 0) return "";
-  const shown = done.slice(0, 5).map((one) => doneWords(one.summary));
+  // Said as plain words under the reply: no code marks.
+  const shown = done.slice(0, 5).map((one) => doneWords(one.summary).replaceAll("`", ""));
   const more = done.length > 5 ? `; and ${done.length - 5} more` : "";
   return `Auto did ${done.length === 1 ? "this" : `these ${done.length} things`} by itself in this task: ${shown.join("; ")}${more}. Each is listed above, with Undo for a draft.`;
 }

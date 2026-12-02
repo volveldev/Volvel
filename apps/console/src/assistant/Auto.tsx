@@ -57,8 +57,10 @@ const ICONS = {
 /** What Auto did, as it is said in the list: "Save a draft" is "Saved a draft". */
 const PAST: Record<string, string> = { Save: "Saved", Run: "Ran", Start: "Started", Use: "Used" };
 export function doneWords(summary: string): string {
-  const verb = summary.split(" ")[0] ?? "";
-  return PAST[verb] ? `${PAST[verb]}${summary.slice(verb.length)}` : summary;
+  // The first sentence says what was done; what a deploy would change is said under it.
+  const first = summary.split(/(?<=\.) /)[0] ?? summary;
+  const verb = first.split(" ")[0] ?? "";
+  return PAST[verb] ? `${PAST[verb]}${first.slice(verb.length)}` : first;
 }
 
 /**
