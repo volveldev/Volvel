@@ -79,6 +79,7 @@ import { permissionRoutes } from "./routes/permissions.js";
 import { poolRoutes } from "./routes/pools.js";
 import { portabilityRoutes } from "./routes/portability.js";
 import { preferenceRoutes } from "./routes/preferences.js";
+import { presenceRoutes } from "./routes/presence.js";
 import { productDocsRoutes } from "./routes/product-docs.js";
 import { promotionRequestRoutes } from "./routes/promotion-requests.js";
 import { queryRoutes } from "./routes/queries.js";
@@ -380,6 +381,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(summaryRoutes(kernel));
       await api.register(operationsRoutes(kernel));
       await api.register(streamRoutes(kernel));
+      await api.register(presenceRoutes(kernel));
       await api.register(poolRoutes(kernel));
       await api.register(masterKeyRoutes(kernel));
       await api.register(instanceSettingsRoutes(kernel));

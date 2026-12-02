@@ -46,6 +46,8 @@ export interface Action {
   tool: string;
   summary: string;
   status: "pending" | "running" | "done" | "declined" | "failed" | "expired";
+  /** What it changes, when the tool says: for a draft, the change Apply lays on its editor. */
+  diff?: unknown;
 }
 
 export interface Conversation {
@@ -348,7 +350,8 @@ export async function decide(options: {
   tenantId: string;
   conversation: string;
   action: string;
-  decision: "do" | "decline";
+  /** `applied`: a draft's change the person applied in its open editor, which saves it. */
+  decision: "do" | "decline" | "applied";
   before: number;
 }): Promise<"accepted" | Failure> {
   const { tenantId, conversation } = options;

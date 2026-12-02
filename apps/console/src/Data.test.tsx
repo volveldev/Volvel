@@ -101,6 +101,9 @@ beforeEach(() => {
     [`GET /api/v1${root}/rows/orders`]: () => [200, { items: rows, nextCursor: "NTA" }],
   };
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     const url = new URL(address, "http://console.test");
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? JSON.parse(init.body) : undefined;

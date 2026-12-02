@@ -74,6 +74,7 @@ import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
+import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { retryAfter } from "../kit/retry.ts";
@@ -3069,6 +3070,7 @@ export function FlowEditor({
               >
                 {saveState}
               </span>
+              <DraftPresence root={root} path={opened} editing={!readOnly} noun="flow" />
               {gaveUp ? (
                 <Button
                   size="small"

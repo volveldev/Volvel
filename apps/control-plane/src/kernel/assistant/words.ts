@@ -61,7 +61,7 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
     case "waiting":
       return (detail.waiting ?? 1) > 1
         ? `The assistant proposed ${detail.waiting} changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't.`
-        : "The assistant proposed a change, and nothing is done yet. Press Do it to make it, or Don't.";
+        : "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't.";
     case "length":
       return "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.";
     case "refusal":

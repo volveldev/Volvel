@@ -892,7 +892,7 @@ describe("the words", () => {
     expect(words).toEqual({
       end: "",
       waiting:
-        "The assistant proposed a change, and nothing is done yet. Press Do it to make it, or Don't.",
+        "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't.",
       length:
         "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.",
       refusal: "ChatGPT declined to answer this. Ask in other words, or start a new chat.",

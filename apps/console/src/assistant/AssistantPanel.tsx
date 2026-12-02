@@ -7,6 +7,7 @@ import { type ApiError, useLoadOf } from "../api.ts";
 import { closeHelp, openAssistant, useHelp } from "../help/store.ts";
 import { useCan } from "../kit/Can.tsx";
 import { reducedMotion } from "../kit/motion.ts";
+import { applyInEditor, type DraftProposal, useEditorOpenFor } from "../kit/proposals.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import type { AssistantAccess } from "./access.ts";
@@ -123,23 +124,60 @@ function ToolNote({ children }: { children: ReactNode }) {
   return <p className="m-0 truncate text-meta text-ink-subtle">{children}</p>;
 }
 
+/** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
+const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
+  const one = diff as Partial<DraftProposal> | null | undefined;
+  return one &&
+    typeof one.path === "string" &&
+    (one.kind === "flow" || one.kind === "script" || one.kind === "table") &&
+    Array.isArray(one.parts) &&
+    one.body
+    ? (one as DraftProposal)
+    : undefined;
+};
+
 /**
  * A change the assistant proposed, kept minimal so the loop can be used: what it will do, and Do
  * it or Don't. #269 replaces it with the confirmation card (where, the details, the diff, and its
  * record once decided).
+ *
+ * A change to a draft whose editor is open in this tab is **Apply**, not Do it: it lands in the
+ * editor as one step to undo, and is never saved behind the person (decision 0010, 3). One open
+ * elsewhere, by someone else or in another tab, is refused at Do it and waits for Apply (#276).
  */
 function ActionBox({
   action,
   onDecide,
   deciding,
 }: {
-  action: Pick<Action, "id" | "summary"> & { status?: Action["status"] | undefined };
-  onDecide?: ((decision: "do" | "decline") => void) | undefined;
+  action: Pick<Action, "id" | "summary"> & {
+    status?: Action["status"] | undefined;
+    diff?: unknown;
+  };
+  onDecide?: ((decision: "do" | "decline" | "applied") => void) | undefined;
   deciding?: boolean;
 }) {
   const status = action.status ?? "pending";
+  const proposal = draftProposalOf(action.diff);
+  const here = useEditorOpenFor(proposal?.kind, proposal?.path);
+  const [refused, setRefused] = useState<string>();
+  const [applyingNow, setApplyingNow] = useState(false);
+  const apply = async () => {
+    if (!proposal || !onDecide) return;
+    setRefused(undefined);
+    setApplyingNow(true);
+    try {
+      const applied = await applyInEditor(proposal);
+      if (applied.applied) onDecide("applied");
+      else setRefused(applied.words);
+    } finally {
+      setApplyingNow(false);
+    }
+  };
   const done: Record<Action["status"], string> = {
-    pending: "Waits for you. Nothing is done until you press Do it.",
+    pending: here
+      ? `Waits for you. The ${proposal?.kind ?? "draft"} is open here: Apply puts the change in its editor as one step to undo.`
+      : "Waits for you. Nothing is done until you press Do it.",
     running: "Being done…",
     done: "Done.",
     declined: "You declined.",
@@ -153,16 +191,32 @@ function ActionBox({
     >
       <p className="m-0 text-body-sm">{action.summary}</p>
       <p className="m-0 text-meta text-ink-muted">{done[status]}</p>
+      {refused ? (
+        <p role="alert" className="m-0 text-meta text-danger">
+          {refused}
+        </p>
+      ) : null}
       {status === "pending" && onDecide ? (
         <div className="flex gap-2">
-          <Button
-            size="small"
-            variant="primary"
-            loading={deciding === true}
-            onClick={() => onDecide("do")}
-          >
-            Do it
-          </Button>
+          {here ? (
+            <Button
+              size="small"
+              variant="primary"
+              loading={deciding === true || applyingNow}
+              onClick={() => void apply()}
+            >
+              Apply
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              variant="primary"
+              loading={deciding === true}
+              onClick={() => onDecide("do")}
+            >
+              Do it
+            </Button>
+          )}
           <Button size="small" disabled={deciding === true} onClick={() => onDecide("decline")}>
             Don't
           </Button>
@@ -339,7 +393,7 @@ export function AssistantPanel({
     }
   };
 
-  const onDecide = async (action: string, decision: "do" | "decline") => {
+  const onDecide = async (action: string, decision: "do" | "decline" | "applied") => {
     if (!conversation || busy) return;
     setDeciding(action);
     try {
