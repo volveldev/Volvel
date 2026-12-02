@@ -1,0 +1,94 @@
+# TEMPORARY (#275): runs the publish check's browser test 20 times, five on each of four runners,
+# to show the fix holds on CI's runners. Removed before review.
+name: Repeat 275
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    name: POLISH-010 publish check, five times (runner ${{ matrix.runner }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: docker compose -f deploy/compose/compose.dev.yaml up -d --wait
+      - run: pnpm build
+      - name: The instance
+        run: |
+          mkdir -p /tmp/vx-mail
+          cat > /tmp/instance.env <<EOF
+          DATABASE_URL=postgres://platform:platform@localhost:54329/platform
+          PORT=8080
+          PUBLIC_URL=http://localhost:8080
+          S3_ENDPOINT=http://localhost:8333
+          S3_BUCKET=platform
+          S3_ACCESS_KEY_ID=platform
+          S3_SECRET_ACCESS_KEY=platform-dev-secret
+          AUTH_SECRET=$(openssl rand -hex 32)
+          MASTER_KEY=$(openssl rand -base64 32)
+          BOOTSTRAP_ADMIN_EMAIL=admin@example.com
+          BOOTSTRAP_ADMIN_PASSWORD=change-me-please
+          MANAGED_WORKERS=process
+          MANAGED_WORKER_USER=same
+          RUN_MEMORY_FLOOR_MB=512
+          EGRESS_ALLOW=127.0.0.0/8,::1,localhost
+          MAIL_CAPTURE_DIR=/tmp/vx-mail
+          EOF
+          sed -i 's/^ *//' /tmp/instance.env
+          nohup node --env-file=/tmp/instance.env apps/control-plane/dist/main.js > /tmp/instance.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/api/v1/readyz > /dev/null && exit 0
+            sleep 1
+          done
+          cat /tmp/instance.log
+          exit 1
+      - name: Seed Fernhill
+        run: |
+          node examples/fernhill/stand-ins/server.mjs > /tmp/stand-ins.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:4020/ > /dev/null && break
+            sleep 1
+          done
+          cd examples/fernhill
+          XDG_CONFIG_HOME="$RUNNER_TEMP/xdg" VOLVEL_URL=http://localhost:8080 node setup/setup.mjs
+      - name: The publish check, five times
+        env:
+          E2E_WORKERS: 1
+          E2E_MAIL_DIR: /tmp/vx-mail
+          E2E_SOURCE_URL: postgres://platform:platform@localhost:54329/platform
+          E2E_FERNHILL_TENANT: fernhill
+          E2E_FERNHILL: "1"
+          E2E_PHASE: main
+        run: |
+          passed=0
+          for i in 1 2 3 4 5; do
+            if pnpm exec playwright test -c e2e --retries=0 --output="results/try-$i" e2e/phase-28-2.spec.ts -g "POLISH-010: the publish check"; then
+              passed=$((passed + 1))
+              echo "Try $i passed."
+            else
+              echo "Try $i FAILED."
+            fi
+          done
+          echo "Passed ${passed} of 5." | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "${passed}" = 5 ]
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: repeat-275-${{ matrix.runner }}
+          path: e2e/results
+          retention-days: 7
+          if-no-files-found: ignore
