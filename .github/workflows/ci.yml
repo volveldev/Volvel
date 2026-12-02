@@ -4,8 +4,9 @@ name: CI
 #
 # A pull request runs the fast lane: lint, types, the build, the checks of schemas, docs,
 # migrations and licenses, the image, only the unit tests that the change reaches (Vitest
-# follows imports from what changed), on the newest Postgres, and only the browser specs that the
-# change reaches (scripts/browser-reach.mjs maps changed paths to the specs' tags).
+# follows imports from what changed) and the tests that read the repository's files instead of
+# importing them (scripts/source-readers.mjs), on the newest Postgres, and only the browser
+# specs that the change reaches (scripts/browser-reach.mjs maps changed paths to the specs' tags).
 #
 # The full suite runs on every push to main, every night, on a pull request that changes what
 # everything rests on (dependencies, migrations, CI, build settings), and on any pull request
@@ -137,11 +138,9 @@ jobs:
             # each tag maps to (scripts/browser-reach.mjs).
             reached=$(echo "${files}" | node scripts/browser-reach.mjs)
             # Tests that read files they do not import, which `vitest --changed` cannot follow
-            # (#87): the docs' pages, and the examples' resources and code.
-            echo "${files}" | grep -q '^packages/docs/content/' &&
-              reads="${reads} packages/docs-site/src/export.test.ts packages/docs/src/generators.test.ts packages/docs/src/rules.test.ts"
-            echo "${files}" | grep -q '^examples/' && reads="${reads} packages/cli/src/examples.test.ts"
-            echo "${files}" | grep -q '^e2e/' && reads="${reads} scripts/browser-groups.test.mjs"
+            # (#87, #333): the scans of the source and the quick readers on every run, the slower
+            # readers when what they read changed (scripts/source-readers.mjs).
+            reads=$(echo "${files}" | node scripts/source-readers.mjs plan)
           fi
           browser=false
           specs=""
@@ -280,7 +279,7 @@ jobs:
       - name: The tests the change reaches
         if: matrix.shard == 'changed'
         run: node scripts/quarantine.mjs vitest run --changed "${{ needs.scope.outputs.base }}" --passWithNoTests
-      - name: The tests that read what changed without importing it
+      - name: The tests that read the repository's files instead of importing them
         if: matrix.shard == 'changed' && needs.scope.outputs.reads != ''
         run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.reads }}
       - name: One shard of every test

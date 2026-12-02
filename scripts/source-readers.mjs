@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+/**
+ * The unit tests that read the repository's files instead of importing them (CONTRIBUTING.md,
+ * "How CI runs"). The fast lane runs the tests its change reaches with `vitest --changed`, which
+ * follows imports: a test that scans the source for a rule, reads an example, a fixture, the docs
+ * or a file of `deploy/`, or runs what the build made, is reached by none of what it reads (#333:
+ * two such tests failed on `main` after a pull request passed the fast lane).
+ *
+ * Each such test is listed here, with what it reads:
+ *   - `ALWAYS`: on every fast-lane run and every queued group, whatever changed. The tests that
+ *     scan the source, and every other reader that takes a few seconds.
+ *   - `WHEN`: when a changed path starts with one of the paths it reads. The readers that take
+ *     longer: the CLI's builds of the examples, and tests with a database.
+ *   - `NOT_READERS`: tests that look like readers and are not, and why.
+ * The full lane runs every test, whatever this says.
+ *
+ * A test looks like a reader when it, or a module it imports by a relative path, names a file by
+ * where it is: `import.meta.url`, `import.meta.dirname`, `__dirname`, `process.cwd()`, or a path
+ * of the repository beside a call that reads or runs files. `check` fails when one is in none of
+ * the three lists, so a new one cannot be missed. A reader further down its imports is not seen.
+ *
+ *   git diff --name-only origin/main...HEAD | node scripts/source-readers.mjs plan
+ *     Prints the readers to run for the change, separated by spaces.
+ *
+ *   node scripts/source-readers.mjs check
+ *     Fails if a test that looks like a reader is in no list, or a listed test does not exist.
+ */
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+export const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+/** Readers run on every fast-lane run and every queued group. */
+export const ALWAYS = [
+  // They scan the source for a rule.
+  "apps/console/src/Audit.test.tsx",
+  "apps/console/src/ListsPriority.test.ts",
+  "apps/console/src/enforce.test.ts",
+  "apps/console/src/keys.test.tsx",
+  "apps/control-plane/src/config.test.ts",
+  "apps/control-plane/src/guide.test.ts",
+  "apps/control-plane/src/kernel/flows/platform-event-names.test.ts",
+  "apps/control-plane/src/kernel/metric-list.test.ts",
+  "apps/control-plane/src/path-lookups.test.ts",
+  "apps/control-plane/src/platform-events.test.ts",
+  "apps/control-plane/src/product-words.test.ts",
+  "packages/docs/src/locks.test.ts",
+  "packages/docs/src/screenshots.test.ts",
+  "packages/manifest/src/name.test.ts",
+  "packages/sdk/src/pattern-examples.test.ts",
+  // They read a file of another package, the examples, deploy/, the docs or their fixtures.
+  "apps/console/src/SsoWords.test.tsx",
+  "apps/console/src/help/around.test.ts",
+  "apps/console/src/screens/CaseSentence.test.ts",
+  "apps/console/src/screens/flow/StepPicker.test.tsx",
+  "apps/console/src/screens/flow/kindFamily.test.ts",
+  "apps/control-plane/src/compose-vars.test.ts",
+  "apps/control-plane/src/image-node-cp.test.ts",
+  "packages/cli/src/clinic-load-booked.test.ts",
+  "packages/cli/src/dev-widgets.test.ts",
+  "packages/cli/src/schemas.test.ts",
+  "packages/cli/src/widget.test.ts",
+  "packages/docs-engine/src/seeds.test.ts",
+  "packages/docs-site/src/golden.test.ts",
+  "packages/docs-site/src/typed.test.ts",
+  "packages/docs/src/exports.test.ts",
+  "packages/manifest/src/flow-check.test.ts",
+  "packages/manifest/src/flow-schemas.test.ts",
+  "packages/manifest/src/flow-problems.test.ts",
+  "packages/manifest/src/flow-scope.test.ts",
+  "packages/manifest/src/manifest.test.ts",
+  "packages/markup/src/markup.test.ts",
+  "packages/ui/src/chartEngine.test.ts",
+  "packages/ui/src/contrast.test.ts",
+  "packages/ui/src/docColors.test.ts",
+  "packages/ui/src/forced-colors.test.tsx",
+  "packages/worker/src/firewall.test.ts",
+  "packages/worker/src/host-bin.test.ts",
+  "packages/worker/src/token.test.ts",
+  "packages/worker/src/version.test.ts",
+  // A module they import reads the repository's files.
+  "packages/docs/src/sdk.test.ts",
+  "scripts/browser-groups.test.mjs",
+  "scripts/load/observe.test.mjs",
+  "scripts/load/run.test.mjs",
+  "scripts/quarantine.test.mjs",
+  "scripts/release-version.test.mjs",
+  "scripts/source-readers.test.mjs",
+  "scripts/unit-shards.test.mjs",
+  "scripts/version-packages.test.mjs",
+];
+
+/** Readers run when a changed path starts with one of the paths they read. */
+export const WHEN = {
+  // The scans of a whole tree that also hold database tests.
+  "apps/control-plane/src/preferences.test.ts": ["apps/console/src/"],
+  "packages/db/src/router.test.ts": ["apps/", "packages/"],
+  "apps/control-plane/src/assistant-tools-drafts.test.ts": [
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/tools/",
+    "apps/control-plane/src/kernel/drafts.ts",
+  ],
+  // Imported by a URL Vitest cannot follow.
+  "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
+  "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],
+  // They run what the build made of their package.
+  "apps/control-plane/src/commands.test.ts": ["apps/control-plane/src/"],
+  "packages/compose/src/compose.test.ts": ["packages/sdk/"],
+  "packages/worker/src/host.test.ts": ["packages/worker/src/"],
+  "packages/worker/src/worker.test.ts": ["packages/worker/src/"],
+  // They read the docs, as written or as built.
+  "apps/console/src/help/Help.test.tsx": ["packages/docs/"],
+  "apps/control-plane/src/product-docs.test.ts": ["packages/docs/"],
+  "packages/docs-site/src/export.test.ts": ["packages/docs/"],
+  "packages/docs/src/generators.test.ts": ["packages/docs/", "schemas/", "CHANGELOG.md"],
+  "scripts/docs-check.test.mjs": ["packages/docs/"],
+  // They build, check or run the examples.
+  "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
+  "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
+  "packages/cli/src/dev-site.test.ts": ["examples/"],
+  "packages/cli/src/example.test.ts": ["examples/acme/", "packages/sdk/"],
+  "packages/cli/src/examples.test.ts": ["examples/"],
+  "packages/cli/src/local.test.ts": ["examples/acme/"],
+  "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
+  "packages/cli/src/release.test.ts": ["examples/acme/"],
+  "packages/cli/src/remote.test.ts": ["examples/acme/"],
+  "packages/cli/src/types.test.ts": ["examples/acme/", "packages/sdk/"],
+  // One file each, outside what they import.
+  "apps/console/src/Portal.test.tsx": ["packages/ui/src/tokens.css"],
+  "apps/control-plane/src/apps.test.ts": ["packages/ui/src/tokens.css"],
+  "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
+  "apps/control-plane/src/data-tab2.test.ts": ["schemas/"],
+  "packages/assistant/src/anthropic.test.ts": ["packages/assistant/"],
+  "packages/assistant/src/gemini.test.ts": ["packages/assistant/"],
+  "packages/assistant/src/openai.test.ts": ["packages/assistant/"],
+  // The migrations: a change to them runs the full lane anyway.
+  "apps/control-plane/src/planted-accounts.test.ts": ["packages/db/migrations/"],
+  "packages/db/src/migrate.test.ts": ["packages/db/migrations/"],
+  ...Object.fromEntries(
+    [1, 2, 3, 4, 5, 6].map((part) => [
+      `apps/control-plane/src/upgrade-${part}.test.ts`,
+      ["packages/db/migrations/"],
+    ]),
+  ),
+};
+
+/** Tests that look like readers and are not. */
+export const NOT_READERS = {
+  "scripts/third-party-notices.test.mjs":
+    "passes its own reader to collectEntries and checks fixed entries; it reads no file",
+  "apps/console/src/editor/nodeTypes.test.ts":
+    "runs the compiler from node_modules, which changes only with the lockfile (the full lane)",
+  "apps/control-plane/src/assistant-tools-operate.test.ts":
+    "reads kernel/tools/workspace-tools.ts, which it also imports",
+  "packages/cli/src/cli.test.ts": "reads only the folders it makes",
+  "packages/cli/src/pull.test.ts": "reads only the folders it makes",
+  "packages/cli/src/access.test.ts":
+    "imports cli.ts, which reads its own package.json for its version",
+  "packages/cli/src/tenant-move.test.ts":
+    "imports cli.ts, which reads its own package.json for its version",
+  "apps/control-plane/src/challenge.test.ts":
+    "imports kernel.ts, which names the screens' built runtime; it serves no screen",
+  "apps/control-plane/src/rekey.test.ts":
+    "imports kernel.ts, which names the screens' built runtime; it serves no screen",
+  ...Object.fromEntries(
+    [1, 2, 3, 4, 5, 6, 7, 8].map((part) => [
+      `apps/console/src/GateRoles-${part}.test.tsx`,
+      "its suite reads only the names of its parts, beside it",
+    ]),
+  ),
+};
+
+const ANCHOR = /import\.meta\.(?:url|dirname|filename)|__dirname|__filename|process\.cwd\(\)/;
+const REPO_PATH =
+  /["'`](?:\.\.?\/)*(?:apps|packages|examples|e2e|deploy|schemas|docs|scripts|\.github|\.changeset)\/[\w.-]/;
+const READS =
+  /\b(?:readFileSync|readFile|readdirSync|readdir|opendir|globSync|glob|existsSync|statSync|createReadStream|spawnSync|spawn|execFileSync|execFile|execSync)\s*\(/;
+
+/** Whether a test's text names a file by where it is, as a reader of the repository does. */
+export function looksLikeReader(text) {
+  return ANCHOR.test(text) || (REPO_PATH.test(text) && READS.test(text));
+}
+
+/**
+ * A test's text and the text of each module it imports by a relative path: what `looksLikeReader`
+ * is asked about.
+ */
+export function textsOf(file, root = ROOT) {
+  const text = readFileSync(join(root, file), "utf8");
+  const helpers = [...text.matchAll(/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g)].flatMap(([, spec]) => {
+    const path = join(root, dirname(file), spec);
+    const found = [path, path.replace(/\.js$/, ".ts"), path.replace(/\.js$/, ".tsx")].find(
+      (one) => existsSync(one) && statSync(one).isFile(),
+    );
+    return found ? [readFileSync(found, "utf8")] : [];
+  });
+  return [text, ...helpers];
+}
+
+/** The readers to run for these changed paths: every one of `ALWAYS`, and those `WHEN` reaches. */
+export function plan(changed, always = ALWAYS, when = WHEN) {
+  const reached = Object.entries(when)
+    .filter(([, paths]) => changed.some((file) => paths.some((path) => file.startsWith(path))))
+    .map(([test]) => test);
+  return [...new Set([...always, ...reached])].sort();
+}
+
+/** The unit test files, as vitest.config.ts includes them, relative to the repository's root. */
+export function testFiles(root = ROOT) {
+  const walk = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      if (entry.name === "node_modules" || entry.name === "dist") return [];
+      const path = join(dir, entry.name);
+      return entry.isDirectory() ? walk(path) : [path];
+    });
+  const under = (top) =>
+    existsSync(join(root, top))
+      ? readdirSync(join(root, top), { withFileTypes: true })
+          .filter((entry) => entry.isDirectory() && existsSync(join(root, top, entry.name, "src")))
+          .flatMap((entry) => walk(join(root, top, entry.name, "src")))
+      : [];
+  return [
+    ...[...under("apps"), ...under("packages")].filter((path) => /\.test\.tsx?$/.test(path)),
+    ...(existsSync(join(root, "scripts")) ? walk(join(root, "scripts")) : []).filter((path) =>
+      path.endsWith(".test.mjs"),
+    ),
+  ]
+    .map((path) => relative(root, path).split("\\").join("/"))
+    .sort();
+}
+
+/** What is wrong with the lists: a reader in none of them, or a listed test that is not there. */
+export function problems(
+  files,
+  read,
+  lists = { always: ALWAYS, when: WHEN, notReaders: NOT_READERS },
+) {
+  const listed = [...lists.always, ...Object.keys(lists.when), ...Object.keys(lists.notReaders)];
+  const found = [];
+  const seen = new Map();
+  for (const test of listed) seen.set(test, (seen.get(test) ?? 0) + 1);
+  for (const [test, count] of seen) {
+    if (count > 1) found.push(`${test} is in more than one list`);
+    if (!files.includes(test)) found.push(`${test} is listed, and there is no such test`);
+  }
+  for (const file of files) {
+    if (!seen.has(file) && [read(file)].flat().some(looksLikeReader)) {
+      found.push(
+        `${file} reads the repository's files: list it in scripts/source-readers.mjs (ALWAYS, WHEN or NOT_READERS)`,
+      );
+    }
+  }
+  return found;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [command] = process.argv.slice(2);
+  if (command === "plan") {
+    const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
+    console.log(plan(changed).join(" "));
+  } else if (command === "check") {
+    const files = testFiles();
+    const found = problems(files, (file) => textsOf(file));
+    if (found.length) {
+      for (const problem of found) console.error(problem);
+      process.exit(1);
+    }
+    const count = ALWAYS.length + Object.keys(WHEN).length;
+    console.log(`Each of the ${count} tests that read the repository's files is listed.`);
+  } else {
+    console.error("Usage: source-readers.mjs plan < changed paths | check");
+    process.exit(2);
+  }
+}
