@@ -64,3 +64,11 @@ test("a package that ships no license file gets the standard text under its hold
   expect(text).toContain("Copyright (c) Hannes Hörl");
   expect(text).toContain("Permission is hereby granted");
 });
+
+test("code written after another project carries its notice: Vercel AI Elements for the assistant (#268)", () => {
+  const text = formatNotices([entry()]);
+  expect(text).toContain("# Code written after other projects");
+  expect(text).toContain("## Vercel AI Elements");
+  expect(text).toContain("Copyright Vercel, Inc.");
+  expect(text).toContain("apps/console/src/assistant/AssistantPanel.tsx");
+});

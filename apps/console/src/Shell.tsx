@@ -16,14 +16,24 @@ import {
   PanelLeftOpen,
   Search,
   ShieldCheck,
+  Sparkles,
   Sun,
   UsersRound,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, isOperator, type Me, useLoad } from "./api.ts";
+import { useAssistantAccess } from "./assistant/access.ts";
+import { useAssistantInAddress } from "./assistant/address.ts";
 import { WorkspaceGlossary } from "./help/glossary.tsx";
-import { HelpDock, useHelpInAddress } from "./help/HelpDock.tsx";
-import { openHelp, setSectionTopic, toggleHelp, useHelp } from "./help/store.ts";
+import { SideDock, useHelpInAddress } from "./help/SideDock.tsx";
+import {
+  openAssistant,
+  openHelp,
+  setSectionTopic,
+  toggleAssistant,
+  toggleHelp,
+  useHelp,
+} from "./help/store.ts";
 import { BrandMark, useBrand } from "./kit/brand.tsx";
 import { useCanAtTenant } from "./kit/Can.tsx";
 import {
@@ -658,11 +668,14 @@ function useGoTo(
 function AccountMenu({
   me,
   tenantId,
+  assistant = false,
   onSignOut,
 }: {
   me: Me;
   /** The tenant the person is in, when they are in one. */
   tenantId?: string | undefined;
+  /** Whether the person has the assistant here. */
+  assistant?: boolean;
   onSignOut: () => void;
 }) {
   const name = me.principal.email ?? me.principal.name ?? "?";
@@ -697,6 +710,15 @@ function AccountMenu({
           icon: <CircleHelp aria-hidden="true" size={16} />,
           onSelect: () => openHelp(),
         },
+        ...(assistant
+          ? [
+              {
+                label: "Ask the assistant",
+                icon: <Sparkles aria-hidden="true" size={16} />,
+                onSelect: () => openAssistant(),
+              },
+            ]
+          : []),
         {
           label: "Keyboard shortcuts",
           icon: <Keyboard aria-hidden="true" size={16} />,
@@ -737,6 +759,12 @@ export function Shell({
   useShortcut("help", toggleHelp);
   useHelpInAddress();
   const help = useHelp();
+  // The assistant shares the help's slot, for a person given it in this tenant (owner decision 5).
+  const assistant = useAssistantAccess(tenantId ?? undefined);
+  useShortcut("assistant", toggleAssistant, { enabled: assistant.may });
+  useAssistantInAddress(tenantId ?? undefined);
+  const assistantShown = help.open && help.tab === "assistant" && Boolean(tenantId);
+  const helpShown = help.open && !assistantShown;
   const workspaceId = where.workspaceId;
   // One stream of run events for the tenant on screen, for every screen of the tab.
   useTenantStream(tenantId);
@@ -1057,7 +1085,12 @@ export function Shell({
         <div className="flex-1" />
         <ThemeMenu compact />
         <div className="mt-2">
-          <AccountMenu me={me} tenantId={tenantId} onSignOut={onSignOut} />
+          <AccountMenu
+            me={me}
+            tenantId={tenantId}
+            assistant={assistant.may}
+            onSignOut={onSignOut}
+          />
         </div>
       </nav>
 
@@ -1308,14 +1341,30 @@ export function Shell({
                 type="button"
                 onClick={toggleHelp}
                 aria-label="Help for this page"
-                aria-expanded={help.open}
+                aria-expanded={helpShown}
                 className={`flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
-                  help.open ? "bg-surface text-ink" : "text-ink-muted"
+                  helpShown ? "bg-surface text-ink" : "text-ink-muted"
                 }`}
               >
                 <CircleHelp aria-hidden="true" size={16} />
               </button>
             </Tooltip>
+            {assistant.may ? (
+              <Tooltip label="Ask the assistant" keys={formatCombo("Mod+J")}>
+                <button
+                  type="button"
+                  onClick={toggleAssistant}
+                  aria-label="Ask the assistant"
+                  aria-expanded={assistantShown}
+                  aria-keyshortcuts={isMac() ? "Meta+J" : "Control+J"}
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-control hover:bg-surface hover:text-ink md:size-7 ${
+                    assistantShown ? "bg-surface text-ink" : "text-ink-muted"
+                  }`}
+                >
+                  <Sparkles aria-hidden="true" size={16} />
+                </button>
+              </Tooltip>
+            ) : null}
             <button
               type="button"
               onClick={openPalette}
@@ -1376,7 +1425,13 @@ export function Shell({
         </main>
       </div>
 
-      <HelpDock tenantId={tenantId} workspaceId={workspaceId} />
+      <SideDock
+        tenantId={tenantId}
+        workspaceId={workspaceId}
+        workspaceSlug={workspace?.slug}
+        operator={operator}
+        assistant={assistant}
+      />
 
       <SideSheet
         open={drawer}
@@ -1403,7 +1458,12 @@ export function Shell({
           ) : null}
           {workspaceId && ws ? <ReleasePath counts={ws} /> : null}
           <div className="flex items-center gap-3 border-line border-t pt-3 md:hidden">
-            <AccountMenu me={me} tenantId={tenantId} onSignOut={onSignOut} />
+            <AccountMenu
+              me={me}
+              tenantId={tenantId}
+              assistant={assistant.may}
+              onSignOut={onSignOut}
+            />
             <span className="min-w-0 flex-1 truncate text-meta text-ink-muted">
               {me.principal.email ?? me.principal.name}
             </span>
@@ -1420,6 +1480,7 @@ export function Shell({
           tenantId={tenantId ?? undefined}
           workspaceId={workspaceId ?? undefined}
           workspaceType={workspace?.type}
+          assistant={assistant.may}
           workspaces={(workspaces.data?.items ?? []).map((one) => ({ id: one.id, name: one.name }))}
         />
       </ErrorBoundary>

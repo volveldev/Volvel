@@ -23,6 +23,8 @@ export interface Shortcut {
   notInFields?: boolean;
   /** A kit component that handles the keys itself, rather than through `useShortcut`. */
   handledBy?: string;
+  /** Listed in the sheet only while something has it on: one a person may not be given. */
+  onlyWhenOn?: boolean;
 }
 
 const declared = {
@@ -30,6 +32,15 @@ const declared = {
   sheet: { keys: ["?"], label: "These shortcuts", scope: "Everywhere" },
   search: { keys: ["/"], label: "Search this list", scope: "Everywhere" },
   help: { keys: ["F1", "Mod+/"], label: "Help for this page", scope: "Everywhere" },
+  // ⌘J and Ctrl+J are not among the keys a browser keeps from the page (Chrome keeps Ctrl+N, T and
+  // W, and their Shift forms): Chrome's own Ctrl+J, Downloads, gives way to a page that takes it.
+  assistant: {
+    keys: ["Mod+J"],
+    label: "Ask the assistant",
+    scope: "Everywhere",
+    // A person who has not been given the assistant has no such key, so the sheet leaves it out.
+    onlyWhenOn: true,
+  },
 
   "go.overview": { keys: ["g o"], label: "Overview", scope: "Go to" },
   "go.runs": { keys: ["g r"], label: "Runs", scope: "Go to" },

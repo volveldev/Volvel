@@ -84,6 +84,11 @@ interface Binding {
 }
 
 const bindings: Binding[] = [];
+
+/** Whether something on screen has this shortcut on now: for the sheet, which lists what works. */
+export const isShortcutOn = (id: ShortcutId) =>
+  bindings.some((binding) => binding.id === id && binding.on());
+
 let chord: { first: string; at: number } | undefined;
 let listening = false;
 const CHORD_MS = 1000;

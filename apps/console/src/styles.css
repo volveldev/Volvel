@@ -144,3 +144,39 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
   visibility: visible;
   transition: none;
 }
+
+/*
+ * The assistant's "Thinking…" while its first words are on their way: a light that passes over the
+ * words (after Vercel AI Elements' shimmer, as a keyframe of ours). Under reduced motion the words
+ * stand still, muted.
+ */
+.vx-shimmer {
+  color: var(--vx-ink-muted);
+  background:
+    linear-gradient(90deg, transparent 0%, var(--vx-ink) 50%, transparent 100%) -200% 0 / 50% 100%
+    no-repeat,
+    linear-gradient(var(--vx-ink-muted), var(--vx-ink-muted));
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: vx-shimmer 1.6s linear infinite;
+}
+@keyframes vx-shimmer {
+  to {
+    background-position:
+      300% 0,
+      0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .vx-shimmer {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+/* A reply sits in a narrow panel: its text at the panel's size, not a page's. */
+.vx-reply .vd-doc {
+  font-size: inherit;
+  line-height: 1.55;
+}

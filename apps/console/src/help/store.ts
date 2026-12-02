@@ -1,13 +1,13 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
 
 /**
- * Which help the screen has, and whether the help panel is open.
+ * The right-hand slot (#268): whether it is open, which of its two tabs shows (the help, or the
+ * assistant for a person who has it), and what each shows.
  *
- * Every screen has a topic from where it is in the navigation. A page, a pane
- * or a dialog can say a topic of its own with `useHelpTopic`, and the one said
- * last, which is the innermost, wins: a dialog over its page, a page over its
- * section. The panel shows that topic until the reader follows a link inside
- * it, and goes back to it when they move to another screen.
+ * Every screen has a help topic from where it is in the navigation. A page, a pane or a dialog can
+ * say a topic of its own with `useHelpTopic`, and the one said last, which is the innermost, wins:
+ * a dialog over its page, a page over its section. The help shows that topic until the reader
+ * follows a link inside it, and goes back to it when they move to another screen.
  */
 
 /**
@@ -16,22 +16,37 @@ import { useEffect, useId, useSyncExternalStore } from "react";
  */
 export type HelpTarget = string;
 
+/** The slot's two tabs. */
+export type SlotTab = "help" | "assistant";
+
 export interface HelpState {
   open: boolean;
+  /** Which tab shows. The assistant's only for a person who has it. */
+  tab: SlotTab;
   /** The screen's own topic, when it has one. */
   topic: string | undefined;
   /** What the reader went to from there. */
   target: HelpTarget | undefined;
+  /** The assistant's conversation. None: a new chat, made when its first message is sent. */
+  conversation: string | undefined;
 }
+
+const CLOSED: HelpState = {
+  open: false,
+  tab: "help",
+  topic: undefined,
+  target: undefined,
+  conversation: undefined,
+};
 
 let section: string | undefined;
 const declared: { owner: string; topic: string }[] = [];
-let state: HelpState = { open: false, topic: undefined, target: undefined };
+let state: HelpState = CLOSED;
 const listeners = new Set<() => void>();
 
 function set(next: Partial<HelpState>) {
   const merged = { ...state, ...next };
-  if (merged.open === state.open && merged.topic === state.topic && merged.target === state.target)
+  if ((Object.keys(merged) as (keyof HelpState)[]).every((key) => merged[key] === state[key]))
     return;
   state = merged;
   for (const listener of listeners) listener();
@@ -71,30 +86,67 @@ export function HelpTopic({ topic }: { topic: string }) {
   return null;
 }
 
-/** Where focus was when the panel opened, before the panel took it. */
+/**
+ * Where focus was when the slot opened, before the slot took it. Kept once for each opening, not
+ * for each tab: moving between the tabs keeps the first.
+ */
 let opener: Element | null = null;
 
-/** Opens the panel: at the screen's own help, or at something else. */
-export function openHelp(target?: HelpTarget) {
+function opening() {
   if (!state.open && typeof document !== "undefined") opener = document.activeElement;
-  set(target ? { open: true, target } : { open: true });
 }
 
-/** What had focus when the panel opened, once: for giving it back when the panel closes. */
+/** Opens the slot on the help: at the screen's own help, or at something else. */
+export function openHelp(target?: HelpTarget) {
+  opening();
+  set(target ? { open: true, tab: "help", target } : { open: true, tab: "help" });
+}
+
+/**
+ * Opens the slot on the assistant. A conversation's id opens that one, `null` a new chat, and
+ * nothing the one it had.
+ */
+export function openAssistant(conversation?: string | null) {
+  opening();
+  set({
+    open: true,
+    tab: "assistant",
+    ...(conversation === undefined ? {} : { conversation: conversation ?? undefined }),
+  });
+}
+
+/** The assistant's conversation is now this one: a new chat, once its first message made it. */
+export function setConversation(conversation: string | undefined) {
+  set({ conversation });
+}
+
+/** What had focus when the slot opened, once: for giving it back when the slot closes. */
 export function takeOpener(): Element | null {
   const was = opener;
   opener = null;
   return was;
 }
 
-/** Closes the panel. It keeps its place, for when it is opened again on the same screen. */
+/** Closes the slot. Each tab keeps its place, for when it is opened again on the same screen. */
 export function closeHelp() {
   set({ open: false });
 }
 
+/** The help's key: it closes the slot when the help shows, and shows the help otherwise. */
 export function toggleHelp() {
-  if (state.open) closeHelp();
+  if (state.open && state.tab === "help") closeHelp();
   else openHelp();
+}
+
+/** The assistant's key: it closes the slot when the assistant shows, and shows it otherwise. */
+export function toggleAssistant() {
+  if (state.open && state.tab === "assistant") closeHelp();
+  else openAssistant();
+}
+
+/** Shows a tab of the open slot. */
+export function showTab(tab: SlotTab) {
+  set({ tab });
 }
 
 /** Goes back to the screen's own help. */
@@ -105,6 +157,10 @@ export function showPageHelp() {
 /** The topic the screen has now, for a test or a caller outside a component. */
 export const getHelpTopic = () => state.topic;
 
+/** The slot as it is now, for a test or a caller outside a component. */
+export const getSlot = (): Readonly<HelpState> => state;
+
+/** The slot's state: whether it is open, its tab, and what each tab shows. */
 export function useHelp(): HelpState {
   return useSyncExternalStore(
     (listener) => {
@@ -120,6 +176,7 @@ export function useHelp(): HelpState {
 export function resetHelp() {
   section = undefined;
   declared.length = 0;
-  state = { open: false, topic: undefined, target: undefined };
+  opener = null;
+  state = CLOSED;
   for (const listener of listeners) listener();
 }
