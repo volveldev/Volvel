@@ -89,7 +89,10 @@
   chooses, and the tenant pays Anthropic for what it uses. Claude thinks before it answers when the
   model can (adaptive thinking), and its thinking is kept with the conversation so later turns
   work, but it is never shown. A refused key, a busy or failing Anthropic, and an answer Claude
-  declined each end the reply in plain words.
+  declined each end the reply in plain words. Each request uses Anthropic's prompt cache: the
+  tools, the instructions and the conversation so far are read back from it at each step of a
+  reply, at a fraction of the price, rather than sent again in full. The usage counts what was
+  read from the cache as cached, as it does for OpenAI and Gemini, which cache by themselves.
 - **OpenAI.** A tenant admin chooses `openai` with the tenant's own OpenAI key. Checking the key
   lists the ChatGPT models it can use, read live from OpenAI, so a new model appears without a
   Volvel release. `gpt-6.2-sol` (GPT-6.2 Sol) is suggested, or the newest Sol the key can use; any

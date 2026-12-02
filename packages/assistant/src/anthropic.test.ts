@@ -358,6 +358,94 @@ describe("The Anthropic adapter", () => {
     });
   });
 
+  test("usage counts a cache write as input, and only a cache read as cached", async () => {
+    const made = fake([stream("cached.sse")]);
+    const events = await run(made.adapter, [ask]);
+    // Input is the whole prompt: full price, written to the cache, and read from it.
+    expect(events.find((e) => e.type === "usage")).toEqual({
+      type: "usage",
+      input: 46 + 1210 + 8320,
+      output: 9,
+      cached: 8320,
+    });
+  });
+
+  test("the prompt cache is marked on the last tool, the system text and the last message, and nowhere else", async () => {
+    const tools: TurnRequest["tools"] = [
+      ...TOOLS,
+      {
+        name: "list_runs",
+        description: "Lists runs",
+        inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      },
+    ];
+    const made = fake([stream("thinking_tool_use.sse"), stream("after_tool.sse")]);
+    const step = async (messages: Message[]) => {
+      const events: TurnEvent[] = [];
+      for await (const event of made.adapter.stream(
+        { ...request(messages), tools },
+        new AbortController().signal,
+      ))
+        events.push(event);
+      return events;
+    };
+    const first = await step([ask]);
+    const call = kept(first).find((p): p is ToolCallPart => p.type === "tool_call");
+    const history = JSON.parse(
+      JSON.stringify([
+        ask,
+        { role: "assistant", parts: kept(first) },
+        {
+          role: "tool",
+          parts: [
+            {
+              type: "tool_result",
+              callId: call?.id,
+              name: "get_run",
+              content: { status: "succeeded", finishedAt: "12:00" },
+              isError: false,
+            },
+          ],
+        },
+      ]),
+    ) as Message[];
+    await step(history);
+
+    type Block = Record<string, unknown>;
+    interface Body {
+      tools: Block[];
+      system: Block[];
+      messages: { role: string; content: Block[] }[];
+    }
+    const [one, two] = made.requests().map((r) => JSON.parse(r.raw) as Body);
+    const ephemeral = { type: "ephemeral" };
+    for (const body of [one, two] as Body[]) {
+      expect(body.tools.map((t) => t.cache_control)).toEqual([undefined, ephemeral]);
+      expect(body.system).toEqual([
+        { type: "text", text: "You are the assistant.", cache_control: ephemeral },
+      ]);
+      const blocks = body.messages.flatMap((m) => m.content);
+      expect(blocks.at(-1)?.cache_control).toEqual(ephemeral);
+      for (const block of blocks.slice(0, -1)) expect(block).not.toHaveProperty("cache_control");
+    }
+    // Three breakpoints a request, of the four Anthropic takes.
+    for (const sent of made.requests()) expect(sent.raw.match(/"cache_control"/g)).toHaveLength(3);
+    // The second step's last block is the tool result, and its thinking went back unmarked.
+    expect((two as Body).messages.at(-1)?.content.at(-1)?.type).toBe("tool_result");
+    expect((two as Body).messages[1]?.content[0]?.type).toBe("thinking");
+
+    // What the first step sent is, without its markers, the start of what the second sent, to
+    // the byte: the second step reads the first's cache.
+    const unmarked = (raw: string) =>
+      JSON.parse(raw.replaceAll(/,"cache_control":\{"type":"ephemeral"\}/g, "")) as Body;
+    const [was, now] = made.requests().map((r) => unmarked(r.raw)) as [Body, Body];
+    expect(JSON.stringify(now.tools)).toBe(JSON.stringify(was.tools));
+    expect(JSON.stringify(now.system)).toBe(JSON.stringify(was.system));
+    expect(JSON.stringify(now.messages.slice(0, was.messages.length))).toBe(
+      JSON.stringify(was.messages),
+    );
+  });
+
   test("a refusal ends as a refusal; its category goes to the log and never to an event", async () => {
     const lines: { message: string; details: Record<string, unknown> }[] = [];
     const made = fake([stream("refusal.sse")], {
