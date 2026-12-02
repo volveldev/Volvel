@@ -380,16 +380,24 @@ jobs:
         # Fernhill is seeded with it, and specs in several groups deploy with it (widget-frame,
         # widget-dev).
         run: pnpm exec tsc -b
-      - name: Wait for the image
+      - name: Wait for the image, and download it
+        # Once its job has passed: the artifact is listed a moment before it can be downloaded.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for i in $(seq 1 180); do
-            found=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=volvel-e2e-image" --jq .total_count)
-            [ "${found}" != "0" ] && exit 0
             ended=$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json jobs \
               --jq '.jobs[] | select(.name == "The image the browser tests run") | .conclusion')
-            if [ -n "${ended}" ] && [ "${ended}" != "success" ]; then
+            if [ "${ended}" = "success" ]; then
+              for try in 1 2 3 4 5 6; do
+                gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+                  --name volvel-e2e-image --dir . && exit 0
+                sleep 10
+              done
+              echo "The image's job passed, and its image could not be downloaded."
+              exit 1
+            fi
+            if [ -n "${ended}" ]; then
               echo "The image's job ended without an image: ${ended}."
               exit 1
             fi
@@ -397,9 +405,6 @@ jobs:
           done
           echo "No image after 15 minutes."
           exit 1
-      - uses: actions/download-artifact@v8
-        with:
-          name: volvel-e2e-image
       - name: Load the image
         run: gunzip -c volvel-e2e.tar.gz | docker load
       - name: Run the image beside them
