@@ -47,6 +47,8 @@ test("Enter does nothing while nothing differs, while saving, or in a text area,
   }
   expect(onSave).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByLabelText("Plain"), { key: "Enter", shiftKey: true });
+  fireEvent.keyDown(screen.getByLabelText("Plain"), { key: "Enter", ctrlKey: true });
+  fireEvent.keyDown(screen.getByLabelText("Plain"), { key: "Enter", isComposing: true });
   expect(onSave).not.toHaveBeenCalled();
   fireEvent.keyDown(screen.getByLabelText("Plain"), { key: "Enter" });
   expect(onSave).toHaveBeenCalledTimes(1);

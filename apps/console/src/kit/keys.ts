@@ -115,7 +115,13 @@ function dispatch(event: KeyboardEvent) {
     const shortcut = SHORTCUTS[binding.id];
     for (const combo of shortcut.keys) {
       const single = isSingle(combo);
-      if (single && (typing || !singles || (secondOfChord && !combo.includes(" ")))) continue;
+      if (
+        single &&
+        ((typing && !shortcut.inFields) ||
+          (!singles && !shortcut.inFields) ||
+          (secondOfChord && !combo.includes(" ")))
+      )
+        continue;
       if (!single && typing && shortcut.notInFields) continue;
       const steps = combo.split(" ");
       if (steps.length === 2) {

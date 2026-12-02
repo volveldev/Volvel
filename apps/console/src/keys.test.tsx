@@ -52,6 +52,7 @@ const PRESSES: [ShortcutId, () => void][] = [
   ["go.triggers", () => chord("t")],
   ["go.approvals", () => chord("a")],
   ["save", () => press("s", { ctrlKey: true })],
+  ["save.enter", () => press("Enter")],
   ["run", () => press("Enter", { ctrlKey: true })],
   ["undo", () => press("z", { ctrlKey: true })],
   ["redo", () => press("z", { ctrlKey: true, shiftKey: true })],
