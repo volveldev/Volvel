@@ -1,6 +1,7 @@
 // Says when a rerun of a CI run passed what an earlier attempt of it failed: the same commit,
 // failed and then passed, is a flake, and the run's summary names it and the tests that failed.
 // A test that passes only on Playwright's own retry is reported by e2e/retry-report.ts.
+// (A comment for a measurement of the fast lane, #333; never merged.)
 //
 // Run by the "CI passed" job on a second or later attempt:
 //   node scripts/flake-report.mjs        (GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT; gh)
