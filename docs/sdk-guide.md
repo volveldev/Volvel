@@ -14,3 +14,4 @@ This guide moved to the documentation, which every instance serves at `/docs`, u
 | Components | `/docs/self-host/reference/console/component-kit`, `/docs/develop/how-to/docs/draw-a-diagram` |
 | Help from an app | `/docs/develop/reference/apps/app-client`, `/docs/develop/how-to/docs/run-a-docs-app-locally` |
 | What the build checks; what the build stops | `/docs/develop/reference/releases/refusals`, `/docs/develop/reference/documentation/links-pictures-and-moved-pages` |
+
