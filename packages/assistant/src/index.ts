@@ -25,11 +25,20 @@ export { modelAdapter, type StepSettings, streamTurn, toPrompt } from "./convert
 export { type BodyCode, errorWords, mapError, retryAfterOf, turnError } from "./errors.js";
 export {
   ERROR_KINDS,
+  type ErrorCause,
   type ErrorKind,
   type StopReason,
   type TurnError,
   type TurnEvent,
 } from "./events.js";
+export {
+  OPENAI_BASE_URL,
+  OPENAI_SUGGESTED_MODEL,
+  openaiAdapter,
+  openaiBodyCode,
+  openaiDefinition,
+  openaiSuggestedModel,
+} from "./openai.js";
 export {
   type JsonSchema,
   type Log,
