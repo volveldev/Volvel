@@ -139,12 +139,20 @@ const FLOW_ANSWER_SCHEMA: Record<string, unknown> = {
 };
 
 /** What working out the tools needs of a caller: who they are, and what they may do. */
-type Caller = Pick<
+export type Caller = Pick<
   RequestContext,
   "principal" | "allowed" | "allowedMany" | "authorize" | "mutate"
 >;
 
-async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): Promise<Tool[]> {
+/**
+ * The tools of one workspace for one caller: what MCP offers an agent, and what the assistant
+ * is given (#262). #265 moves it to the kernel as the one shared list.
+ */
+export async function toolsFor(
+  kernel: Kernel,
+  ctx: Caller,
+  workspace: WorkspaceRef,
+): Promise<Tool[]> {
   const { db } = kernel;
   const target = { tenantId: workspace.tenantId, workspaceId: workspace.id };
   const tools: Tool[] = [];
@@ -271,9 +279,12 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
         inputSchema: withKey(leanSchema(declared) as Record<string, unknown>, keyName),
         outputSchema: runAnswerSchema(body.output),
         failed: endedBadly,
-        call: async (args) => {
+        effect: "operate",
+        permission: "run:write",
+        call: async (args, options) => {
           await ctx.authorize("run:write", scope);
-          const { key, rest: input } = splitKey(args, keyName);
+          const { key: given, rest: input } = splitKey(args, keyName);
+          const key = given ?? options?.idempotencyKey;
           const idempotencyKey = key ? `mcp:${ctx.principal.id}:${key}` : undefined;
           // A repeat with the same key answers with the first run and changes nothing.
           const earlier = idempotencyKey
@@ -336,9 +347,12 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
         inputSchema: withKey(leanSchema(declared) as Record<string, unknown>, keyName),
         outputSchema: FLOW_ANSWER_SCHEMA,
         failed: endedBadly,
-        call: async (args) => {
+        effect: "operate",
+        permission: "flow_run:write",
+        call: async (args, options) => {
           await ctx.authorize("flow_run:write", scope);
-          const { key, rest: input } = splitKey(args, keyName);
+          const { key: given, rest: input } = splitKey(args, keyName);
+          const key = given ?? options?.idempotencyKey;
           const idempotencyKey = key ? `mcp:${ctx.principal.id}:${key}` : undefined;
           const earlier = idempotencyKey
             ? await db
@@ -406,6 +420,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
     ctx.principal.id !== null && startedById === ctx.principal.id;
   tools.push({
     name: "get_run",
+    effect: "read",
     description: "Reads a run of a script: its status, and its output or error once it has ended.",
     inputSchema: {
       type: "object",
@@ -422,6 +437,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
   });
   tools.push({
     name: "get_flow_run",
+    effect: "read",
     description:
       "Reads a flow run: its status, and its output or error once it has ended. A flow can wait a long time for an approval.",
     inputSchema: {
@@ -441,6 +457,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
   if (await ctx.allowed("approval:read", target)) {
     tools.push({
       name: "list_approvals",
+      effect: "read",
       description: "Lists what is waiting for a person's approval in this workspace.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       call: async () => {
@@ -494,6 +511,8 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
   if (await ctx.allowed("approval:write", target)) {
     tools.push({
       name: "decide_approval",
+      effect: "decide",
+      permission: "approval:write",
       description:
         "Approves or rejects a waiting approval. Approving lets the flow go on. Rejecting takes the flow down its refused path, or fails the flow if it has none. A rejection needs a comment that says why.",
       inputSchema: {
@@ -570,6 +589,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
   if (await ctx.allowed("figures:read", target)) {
     tools.push({
       name: "get_health",
+      effect: "read",
       description:
         "Reads the health of this workspace's tenant now: runs due and not taken, the oldest one's wait, the workers connected, and over the last 15 minutes the runs that ended, how many failed and why runs waited. `status` is ok, waiting or failing, and `reasons` says in words what to do about it.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -581,6 +601,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
     });
     tools.push({
       name: "get_figures",
+      effect: "read",
       description:
         "Reads the tenant's figures: how runs, requests and refusals went, and why runs waited, in periods, counted every five minutes. Name the figures to read; each is explained in the answer.",
       inputSchema: {
@@ -657,7 +678,7 @@ async function toolsFor(kernel: Kernel, ctx: Caller, workspace: WorkspaceRef): P
  * role given for the whole workspace lets it. That is enough to connect: the tools offered
  * are the ones it may start, and nothing of the workspace is read.
  */
-async function mayStartHere(
+export async function mayStartHere(
   allowed: (
     permission: string,
     target: { tenantId: string; workspaceId: string },

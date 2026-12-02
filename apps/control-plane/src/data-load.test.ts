@@ -33,6 +33,8 @@ beforeAll(async () => {
         exportStallSeconds: 60,
         exportMaxMinutes: 30,
         assistantOff: false,
+        assistantMaxSteps: 20,
+        assistantTurnSeconds: 300,
       },
     },
   });

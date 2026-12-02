@@ -1216,7 +1216,21 @@ export interface TenantAssistantTable {
 }
 
 export type AssistantRole = "user" | "assistant" | "tool";
-export type AssistantStop = "end" | "tool" | "length" | "refusal" | "error";
+/**
+ * Why a reply, or one step of it, ended: the provider's reasons (`end`, `tool`, `length`,
+ * `refusal`, `error`) and the loop's own (#262).
+ */
+export type AssistantStop =
+  | "end"
+  | "tool"
+  | "length"
+  | "refusal"
+  | "error"
+  | "waiting"
+  | "rate_limited"
+  | "cap_reached"
+  | "limit"
+  | "stopped";
 
 /** One person's conversation with the assistant in one tenant (#261). Only they read it. */
 export interface AssistantConversationTable {
@@ -1230,6 +1244,8 @@ export interface AssistantConversationTable {
   /** Bigints, read as strings. */
   input_tokens: ColumnType<string, number | undefined, number | string>;
   output_tokens: ColumnType<string, number | undefined, number | string>;
+  /** Set while a reply is being written (#262). */
+  replying_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /** One message of a conversation, in the neutral format of `@volvel/assistant` (#256, #261). */
@@ -1248,7 +1264,48 @@ export interface AssistantMessageTable {
   output_tokens: number | null;
   cached_tokens: number | null;
   stop: AssistantStop | null;
+  /** What the person was told when the reply ended. */
+  stop_message: ColumnType<string | null, string | null | undefined, string | null>;
   created_at: Generated<Date>;
+}
+
+export type AssistantActionStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "declined"
+  | "failed"
+  | "expired";
+
+/** A write the assistant proposed, waiting for the person to confirm it (#262). */
+export interface AssistantActionTable {
+  id: string;
+  tenant_id: string;
+  conversation_id: string;
+  message_id: string;
+  call_id: string;
+  position: number;
+  workspace_id: string | null;
+  tool: string;
+  input: ColumnType<unknown, string, string>;
+  permission: string | null;
+  summary: string;
+  diff: ColumnType<unknown, string | null, string | null>;
+  status: Generated<AssistantActionStatus>;
+  result: ColumnType<unknown, string | null, string | null>;
+  created_at: Generated<Date>;
+  decided_at: Date | null;
+}
+
+/** The tokens one person used in one tenant in one month (#262). Never lowered. */
+export interface AssistantUsageTable {
+  tenant_id: string;
+  member_id: string;
+  /** The month, `YYYY-MM`, in UTC. */
+  month: string;
+  /** Bigints, read as strings. */
+  input_tokens: ColumnType<string, number | undefined, number | string>;
+  output_tokens: ColumnType<string, number | undefined, number | string>;
 }
 
 /** How long a tenant's history is kept. A null column takes the instance's default. */
@@ -1567,6 +1624,8 @@ export interface PlatformSchema {
   tenant_assistant: TenantAssistantTable;
   assistant_conversation: AssistantConversationTable;
   assistant_message: AssistantMessageTable;
+  assistant_action: AssistantActionTable;
+  assistant_usage: AssistantUsageTable;
   task: TaskTable;
   dashboard_share: DashboardShareTable;
   health_check: HealthCheckTable;

@@ -267,6 +267,12 @@ async function pruneTenant(
     "assistant_conversation",
     deadline,
   );
+  // What each person used each month is kept 13 months after the month ends, whatever the
+  // conversations' retention: it is what the tenant spent, and the cap and the usage read it.
+  await sql`delete from assistant_usage where tenant_id = ${tenantId}
+    and month < to_char((now() at time zone 'UTC') - interval '13 months', 'YYYY-MM')`.execute(
+    kernel.db,
+  );
 }
 
 /** Deletes a tenant's figures older than `keepDays`, a batch at a time. */

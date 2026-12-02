@@ -348,6 +348,31 @@ export const ERROR_CODES = {
     "The assistant's provider could not be reached",
     "The key could not be checked, so it was not saved. Try again; if it goes on, an operator can check that the instance may reach the provider.",
   ),
+  assistant_off: code(
+    409,
+    "The assistant is turned off",
+    "The response says by whom: an operator for the whole instance or for this tenant, or a tenant admin under Settings › Assistant. Nothing was sent to a provider.",
+  ),
+  assistant_not_set_up: code(
+    409,
+    "The assistant is not set up",
+    "A tenant admin chooses a provider, a model and a key under Settings › Assistant. Nothing was sent to a provider.",
+  ),
+  cap_reached: code(
+    429,
+    "The tenant used its assistant allowance for this month",
+    "It starts again when the month turns, in UTC. A tenant admin can raise it under Settings › Assistant.",
+  ),
+  conversation_busy: code(
+    409,
+    "The assistant is still answering in this conversation",
+    "One reply at a time per conversation. Wait for it to end, or stop it, then send again.",
+  ),
+  action_closed: code(
+    409,
+    "That change is no longer waiting",
+    "It was already done, declined or failed, or it waited too long and expired. The response says which. Ask the assistant again if you still want it.",
+  ),
 
   // Moving a tenant.
   import_refused: code(

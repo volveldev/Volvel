@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolEffect } from "@volvel/assistant";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError } from "../kernel/errors.js";
 
@@ -10,9 +11,20 @@ export interface Tool {
   inputSchema: Record<string, unknown>;
   /** What the tool answers, as structured content alongside the text. */
   outputSchema?: Record<string, unknown>;
-  call: (input: Record<string, unknown>) => Promise<unknown>;
+  /**
+   * `idempotencyKey` makes a repeat answer with the first call's work, when the input names no
+   * key of its own: the assistant passes a confirmed action's id (#262).
+   */
+  call: (input: Record<string, unknown>, options?: { idempotencyKey?: string }) => Promise<unknown>;
   /** Whether an answer reports a failure: a run that failed or was canceled. */
   failed?: (answer: unknown) => boolean;
+  /**
+   * What a call does (decision 0010, 3), which every gate of the assistant reads: a `read` runs
+   * at once, anything else waits for the person. MCP does not read it.
+   */
+  effect: ToolEffect;
+  /** The permission a call needs, named when a confirmed call is refused for the want of it. */
+  permission?: string;
 }
 
 /**

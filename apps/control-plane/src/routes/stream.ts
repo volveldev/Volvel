@@ -1,14 +1,11 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
-import { fromSandbox, SANDBOX_CORS_HEADERS } from "../kernel/apps/sandbox-cors.js";
 import { HttpError, unauthenticated } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { MAX_OWN_STREAMS, MAX_STREAMS } from "../kernel/stream.js";
 import { TenantParams } from "./shared.js";
-
-/** A comment line now and then keeps proxies from closing a quiet stream. */
-const HEARTBEAT_MS = 20_000;
+import { startEventStream } from "./sse.js";
 
 /** The run event stream: what changes in a tenant's runs, as it happens. */
 export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
@@ -84,10 +81,9 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
 
         const raw = reply.raw;
-        const send = (event: string, data: unknown) => {
-          if (raw.writableEnded) return;
-          raw.write(`id: ${Date.now()}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        };
+        let stream: ReturnType<typeof startEventStream> | undefined;
+        const send = (event: string, data: unknown) =>
+          stream?.send(event, data, String(Date.now()));
         const unsubscribe = await kernel.stream.subscribe({
           tenantId: params.t,
           may,
@@ -107,23 +103,11 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           );
         }
 
-        reply.hijack();
-        raw.writeHead(200, {
-          "content-type": "text/event-stream; charset=utf-8",
-          "cache-control": "no-cache, no-transform",
-          connection: "keep-alive",
-          "x-accel-buffering": "no",
-          "x-request-id": request.id,
-          ...(fromSandbox(request.headers.origin) ? SANDBOX_CORS_HEADERS : {}),
-        });
-        raw.write("retry: 3000\n\n");
+        stream = startEventStream(request, reply, { retryMs: 3000 });
         // A browser that comes back after losing the stream may have missed events.
         send(request.headers["last-event-id"] ? "snapshot" : "ready", {});
-        const heartbeat = setInterval(() => {
-          if (!raw.writableEnded) raw.write(": ping\n\n");
-        }, HEARTBEAT_MS);
         const end = () => {
-          clearInterval(heartbeat);
+          stream?.quiet();
           unsubscribe();
         };
         request.raw.once("close", end);

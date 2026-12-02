@@ -581,9 +581,11 @@ describe("when a person leaves", () => {
 });
 
 describe("usage", () => {
-  test("three messages' tokens add up on the conversation and in the month's usage, per person and in total", async () => {
+  test("three messages' tokens add up on the conversation and in the month's usage, per person and in total, and deleting one keeps them", async () => {
     const uma = people.uma as { id: string; client: Client };
     const vic = people.vic as { id: string; client: Client };
+    // What the tests above used, counted from nothing here.
+    await t.db.deleteFrom("assistant_usage").where("tenant_id", "=", tenant).execute();
     const one = (await uma.client.post(conversations(), {})).body.id as string;
     await exchange(one, tenant, "first", { input: 100, output: 10 });
     await exchange(one, tenant, "second", { input: 200, output: 20 });
@@ -621,5 +623,12 @@ describe("usage", () => {
     const last = await alice.get(`/tenants/${tenant}/assistant/usage?month=2020-01`);
     expect(last.body).toEqual({ month: "2020-01", total: { input: 0, output: 0 }, people: [] });
     expect((await alice.get(`/tenants/${tenant}/assistant/usage?month=2020-13`)).status).toBe(400);
+
+    // Deleting a conversation does not lower the month's usage, so the cap cannot be dodged.
+    expect((await uma.client.delete(`${conversations()}/${one}`)).status).toBe(204);
+    expect((await alice.get(`/tenants/${tenant}/assistant/usage`)).body.total).toEqual({
+      input: 1300,
+      output: 31,
+    });
   });
 });

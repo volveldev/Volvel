@@ -402,6 +402,21 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["conversation_id", "seq"],
     export: "history",
   },
+  // The writes the assistant proposed, under their conversation (#262).
+  {
+    table: "assistant_action",
+    ofTenant: own,
+    key: ["id"],
+    export: "history",
+  },
+  // The tokens each person used each month. Deleting a conversation never lowers them, and they
+  // outlive a person's membership: they are what the tenant spent.
+  {
+    table: "assistant_usage",
+    ofTenant: own,
+    key: ["month", "member_id"],
+    export: "history",
+  },
   // Where members were last; this instance's to remember, not the tenant's to carry.
   { table: "member_recent_scope", ofTenant: own, key: ["member_id", "tenant_id"], export: "never" },
   {

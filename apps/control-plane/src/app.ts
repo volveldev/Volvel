@@ -42,6 +42,7 @@ import { approvalLinkRoutes } from "./routes/approval-links.js";
 import { appRoutes } from "./routes/apps.js";
 import { assistantRoutes } from "./routes/assistant.js";
 import { assistantConversationRoutes } from "./routes/assistant-conversations.js";
+import { assistantReplyRoutes } from "./routes/assistant-replies.js";
 import { authRoutes } from "./routes/auth.js";
 import { authoringRoutes } from "./routes/authoring.js";
 import { batchRoutes } from "./routes/batch.js";
@@ -338,6 +339,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(tenantRoutes(kernel));
       await api.register(assistantRoutes(kernel));
       await api.register(assistantConversationRoutes(kernel));
+      await api.register(assistantReplyRoutes(kernel));
       await api.register(permissionRoutes(kernel));
       await api.register(accessReleaseRoutes(kernel));
       await api.register(workspaceRoutes(kernel));

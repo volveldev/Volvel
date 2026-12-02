@@ -263,6 +263,18 @@ export const CONFIG_VARS = {
     description:
       "A folder of scripts the assistant's scripted provider plays, in place of a real provider, so tests and walks need no key. With it, a tenant admin may choose the scripted provider. For tests.",
   },
+  ASSISTANT_MAX_STEPS: {
+    group: "Assistant",
+    default: "20",
+    description:
+      "The most calls to the provider one reply of the assistant may make, from 1 to 200. Past it the reply stops and says so.",
+  },
+  ASSISTANT_TURN_SECONDS: {
+    group: "Assistant",
+    default: "300",
+    description:
+      "The most seconds one reply of the assistant may take, from 10 to 3600, not counting a confirmed change's own wait. Past it the reply stops and says so.",
+  },
 
   RETENTION_RUNS_DAYS: {
     group: "Retention",

@@ -273,6 +273,10 @@ export const PREFERENCE_ROUTES: ReadonlySet<string> = new Set([
   "PATCH /api/v1/tenants/:t/assistant/conversations/:id",
   "DELETE /api/v1/tenants/:t/assistant/conversations/:id",
   "DELETE /api/v1/tenants/:t/assistant/conversations",
+  // The assistant's replies keep the person's messages the same way. A change it makes is a
+  // tool's, through the write path, audited as the person (#262).
+  "POST /api/v1/tenants/:t/assistant/conversations/:id/messages",
+  "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId",
 ]);
 
 /** Installs the hooks that resolve the caller and enforce each route's declared access. */
