@@ -338,6 +338,7 @@ describe("small things the console shows", () => {
       "POST /api/v1/tenants/:t/assistant/conversations/:id/messages",
       "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId",
       "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId/undo",
+      "POST /api/v1/tenants/:t/assistant/conversations/:id/stop",
     ]);
     const app = Fastify();
     const build = async () => {

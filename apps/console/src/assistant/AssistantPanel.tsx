@@ -83,6 +83,8 @@ export function stopWords(reason: StopReason, message: string | null): string {
   switch (reason) {
     case "stopped":
       return "Stopped. What was written so far is kept, and nothing more was asked of the provider.";
+    case "cut_off":
+      return "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.";
     case "length":
       return "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.";
     case "refusal":
@@ -120,7 +122,7 @@ function StopLine({
       className={`flex flex-wrap items-center gap-2 text-meta ${FAILING.includes(reason) ? "text-danger" : "text-ink-muted"}`}
     >
       <span>{words}</span>
-      {reason === "length" && onContinue ? (
+      {(reason === "length" || reason === "cut_off") && onContinue ? (
         <Button size="small" onClick={onContinue}>
           Continue
         </Button>

@@ -1243,7 +1243,8 @@ export type AssistantStop =
   | "rate_limited"
   | "cap_reached"
   | "limit"
-  | "stopped";
+  | "stopped"
+  | "cut_off";
 
 /** One person's conversation with the assistant in one tenant (#261). Only they read it. */
 export interface AssistantConversationTable {
@@ -1261,6 +1262,8 @@ export interface AssistantConversationTable {
   replying_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** Every new chat asks first; the person turns Auto on for one chat (#288). */
   mode: Generated<AssistantMode>;
+  /** When the person last pressed Stop here: a reply closed after it was stopped, not cut off (#359). */
+  stop_asked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
 }
 
 /** One message of a conversation, in the neutral format of `@volvel/assistant` (#256, #261). */

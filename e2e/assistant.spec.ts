@@ -117,6 +117,21 @@ test("a question about the open flow is answered as it streams, and Stop ends on
   await expect(logOf(panel).getByText(/stopped before it ends\.$/)).toHaveCount(0);
   await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
 
+  // Stopped is kept as stopped. A reload while a reply is written cuts it off instead: it says
+  // so, not Stopped, and offers Continue (#359).
+  await ask(panel, "Tell me everything about Fernhill");
+  await expect(logOf(panel).getByText(/Fernhill runs three clinics/)).toHaveCount(2);
+  await expect(async () => {
+    await page.reload();
+    await expect(panel.locator("[data-stop='cut_off']")).toBeVisible({ timeout: 2000 });
+  }).toPass();
+  await expect(panel.locator("[data-stop='stopped']")).toHaveCount(1);
+  await expect(panel.locator("[data-stop='cut_off']")).toContainText(
+    "Cut off when the page closed",
+  );
+  await expect(panel.getByRole("button", { name: "Continue" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
+
   // A read runs at once: no change to confirm.
   await ask(panel, "Which stock is low?");
   await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();

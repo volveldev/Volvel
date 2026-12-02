@@ -111,11 +111,12 @@ const Message = Type.Object({
       Type.Literal("cap_reached"),
       Type.Literal("limit"),
       Type.Literal("stopped"),
+      Type.Literal("cut_off"),
       Type.Null(),
     ],
     {
       description:
-        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed, `waiting` it waits for the person to confirm a change, `rate_limited` the provider was busy, `cap_reached` the tenant used its monthly allowance, `limit` it reached the most steps or time one reply may take, `stopped` the person stopped it.",
+        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed, `waiting` it waits for the person to confirm a change, `rate_limited` the provider was busy, `cap_reached` the tenant used its monthly allowance, `limit` it reached the most steps or time one reply may take, `stopped` the person stopped it, `cut_off` its page was closed or its connection lost before it ended.",
     },
   ),
   stopMessage: Type.Union([Type.String(), Type.Null()], {

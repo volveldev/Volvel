@@ -23,6 +23,8 @@ let stream: {
   drop: () => void;
 } | null;
 let onAbort: (() => void) | undefined;
+/** Whether the reply's stream was aborted from the console. */
+let aborted = false;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -49,6 +51,7 @@ beforeEach(() => {
   posts = [];
   stream = null;
   onAbort = undefined;
+  aborted = false;
   seq = 0;
   sessionStorage.clear();
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -84,6 +87,7 @@ beforeEach(() => {
         },
       });
       init.signal?.addEventListener("abort", () => {
+        aborted = true;
         onAbort?.();
         control.error(new DOMException("Aborted", "AbortError"));
       });
@@ -94,6 +98,11 @@ beforeEach(() => {
         drop: () => control.error(new TypeError("network")),
       };
       return new Response(body$, { status: 200 });
+    }
+    if (url === `${BASE}/conversations/c1/stop` && method === "POST") {
+      // Stop is told to the instance while the reply is still open (#359).
+      posts.push({ url, body: { open: stream !== undefined && !aborted } });
+      return json({ asked: true });
     }
     return json({ detail: "Not found" }, 404);
   });
@@ -186,6 +195,22 @@ describe("a reply streams in (#268)", () => {
     await waitFor(() => expect(within(panel()).getByRole("button", { name: "Send" })).toBeTruthy());
     expect(within(log).getByText("Half of it")).toBeTruthy();
     expect(document.activeElement).toBe(composer());
+    // The instance was told before the stream closed, so it keeps the reply as stopped (#359).
+    expect(posts.filter((one) => one.url.endsWith("/c1/stop"))).toEqual([
+      { url: `${BASE}/conversations/c1/stop`, body: { open: true } },
+    ]);
+  });
+
+  test("a reply cut off by a closed page says so, not Stopped, and offers Continue (#359)", async () => {
+    await ask("Go on and on");
+    act(() => stream?.push("text", { delta: "Part" }));
+    await within(panel()).findByText("Part");
+    act(() => stream?.drop());
+    act(() => keep("assistant", "Part", "cut_off"));
+    await within(panel()).findByText(/^Cut off when the page closed or the connection was lost\./);
+    expect(within(panel()).queryByText(/^Stopped\./)).toBeNull();
+    expect(within(panel()).getByRole("button", { name: "Continue" })).toBeTruthy();
+    expect(posts.some((one) => one.url.endsWith("/stop"))).toBe(false);
   });
 
   test("a dropped connection says Reconnecting while the conversation is read again, until the reply is kept", async () => {

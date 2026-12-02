@@ -13,7 +13,13 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { fitHistory, loadHistory } from "./kernel/assistant/loop.js";
 import { type AssistantTool, TOOL_SOURCES } from "./kernel/assistant/tools.js";
-import { CUT_WORDS, capWords, REPLY_STOPS, stopWords } from "./kernel/assistant/words.js";
+import {
+  CUT_OFF_WORDS,
+  CUT_WORDS,
+  capWords,
+  REPLY_STOPS,
+  stopWords,
+} from "./kernel/assistant/words.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { addUsage, thisMonth } from "./kernel/conversations.js";
 import { HttpError } from "./kernel/errors.js";
@@ -821,7 +827,17 @@ describe("limits", () => {
     }
   });
 
-  test("closing the connection aborts the adapter's signal; the message keeps the text so far, stopped", async () => {
+  /** Waits for the last message kept in the conversation to end with `reason`. */
+  const endedAs = async (id: string, reason: string) => {
+    let rows = await stored(id);
+    for (let i = 0; i < 100 && rows.at(-1)?.stop !== reason; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      rows = await stored(id);
+    }
+    return rows;
+  };
+
+  test("a closed connection aborts the adapter's signal; the message keeps the text so far, cut off, not stopped (#359)", async () => {
     const id = await conversation();
     const reply = ask(id, "tell a long story");
     await reply.next((one) => one.event === "text" && reply.events.length > 5);
@@ -829,19 +845,49 @@ describe("limits", () => {
     reply.close();
     await reply.done();
     // The reply is kept once it notices.
-    let rows = await stored(id);
-    for (let i = 0; i < 100 && rows.at(-1)?.stop !== "stopped"; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      rows = await stored(id);
-    }
+    const rows = await endedAs(id, "cut_off");
     expect(signal?.aborted).toBe(true);
     const last = rows.at(-1) as Any;
-    expect(last.stop).toBe("stopped");
+    expect(last.stop).toBe("cut_off");
+    expect(last.stop_message).toBe(CUT_OFF_WORDS);
     expect(last.parts[0].text.startsWith("Once upon a time")).toBe(true);
     expect(last.parts[0].text.length).toBeLessThan("Once upon a time ".repeat(200).length);
     // And the conversation is free again.
     await settled();
     expect((await ask(id, "hello").done()).status).toBe(200);
+  });
+
+  test("Stop, asked before the connection closes, keeps the reply as stopped; the next reply is not (#359)", async () => {
+    await settled();
+    const id = await conversation();
+    const path = `/tenants/${tenant}/assistant/conversations/${id}/stop`;
+    const uma = people.uma?.client as Client;
+    // Nothing is being written: nothing is noted.
+    expect((await uma.post(path, {})).body).toEqual({ asked: false });
+    const reply = ask(id, "tell a long story");
+    await reply.next((one) => one.event === "text" && reply.events.length > 5);
+    // Only the person whose conversation it is stops it.
+    expect((await people.ray?.client.post(path, {}))?.status).toBe(404);
+    expect((await uma.post(path, {})).body).toEqual({ asked: true });
+    reply.close();
+    await reply.done();
+    const last = (await endedAs(id, "stopped")).at(-1) as Any;
+    expect(last.stop).toBe("stopped");
+    expect(last.stop_message).toBe(stopWords("stopped"));
+    await settled();
+    const row = await t.db
+      .selectFrom("assistant_conversation")
+      .select("stop_asked_at")
+      .where("id", "=", id)
+      .executeTakeFirstOrThrow();
+    expect(row.stop_asked_at).toBeNull();
+    // A later reply closed without Stop is cut off: the earlier Stop is not carried over.
+    const again = ask(id, "tell a long story");
+    await again.next((one) => one.event === "text" && again.events.length > 5);
+    again.close();
+    await again.done();
+    expect((await endedAs(id, "cut_off")).at(-1)?.stop).toBe("cut_off");
+    await settled();
   });
 });
 
@@ -918,6 +964,8 @@ describe("the words", () => {
         "The assistant took 20 steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS.",
       stopped:
         "Stopped. What was written so far is kept, and nothing more was asked of the provider.",
+      cut_off:
+        "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.",
     });
     expect(stopWords("end", { cut: true })).toBe(CUT_WORDS);
     expect(stopWords("limit", { limit: { kind: "time", seconds: 300 } })).toContain(
