@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 /**
  * What the page on screen shows, and what can be done with it, for the
@@ -66,6 +66,9 @@ export function useCurrentObject(object: CurrentObject | undefined) {
   );
 }
 
+/** What the page on screen shows now, for a caller outside a component: the assistant's context. */
+export const getCurrent = (): CurrentObject | undefined => current;
+
 /** What the page on screen shows, if it said. */
 export function useCurrent(): CurrentObject | undefined {
   return useSyncExternalStore(
@@ -76,6 +79,28 @@ export function useCurrent(): CurrentObject | undefined {
     () => current,
     () => undefined,
   );
+}
+
+/**
+ * Registers the one thing an editor has open, by its kind and name, as its page does: the
+ * palette offers to pin it, and the assistant is told what is open (#263). Nothing while a new
+ * one has no name yet. `root` is the workspace's API address.
+ */
+export function useEditedObject(
+  heading: string,
+  root: string,
+  kind: string,
+  ref: string | undefined,
+) {
+  const workspaceId = root.split("/workspaces/")[1] ?? null;
+  const object = useMemo<CurrentObject | undefined>(
+    () =>
+      ref
+        ? { heading, commands: [], pin: { kind, ref, id: ref, workspaceId, title: ref } }
+        : undefined,
+    [heading, workspaceId, kind, ref],
+  );
+  useCurrentObject(object);
 }
 
 /** Registers the object from inside a page's JSX, where its actions are already defined. */

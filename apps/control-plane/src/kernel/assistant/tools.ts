@@ -11,6 +11,7 @@ import { boundInside } from "../authorize.js";
 import { isSecretKey, REDACTED } from "../execution/redact.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { docsAndScreenTools } from "./docs-tools.js";
 
 export type { Caller };
 
@@ -35,11 +36,18 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks">> = {
 export const asks = (tool: Pick<Tool, "effect">, mode: ChatMode = "ask_first"): boolean =>
   GATE[mode][tool.effect] !== "runs";
 
+/** The conversation a reply is in, for the tools that read what it keeps (#263's `where_am_i`). */
+export interface ToolChat {
+  conversationId: string;
+  tenantId: string;
+}
+
 /** One place the assistant's tools come from, for a person in a workspace (or none). */
 export type ToolSource = (
   kernel: Kernel,
   caller: Caller,
   workspace: WorkspaceRef | undefined,
+  chat?: ToolChat,
 ) => Promise<AssistantTool[]>;
 
 /**
@@ -61,16 +69,17 @@ const workspaceTools: ToolSource = async (kernel, caller, workspace) => {
 };
 
 /** Where the assistant's tools come from. The tools of #263 to #266 are added here; tests add their own. */
-export const TOOL_SOURCES: ToolSource[] = [workspaceTools];
+export const TOOL_SOURCES: ToolSource[] = [workspaceTools, docsAndScreenTools];
 
 /** The person's tools now: the first of each name, from every source. */
 export async function assistantTools(
   kernel: Kernel,
   caller: Caller,
   workspace: WorkspaceRef | undefined,
+  chat?: ToolChat,
 ): Promise<AssistantTool[]> {
   const all = (
-    await Promise.all(TOOL_SOURCES.map((source) => source(kernel, caller, workspace)))
+    await Promise.all(TOOL_SOURCES.map((source) => source(kernel, caller, workspace, chat)))
   ).flat();
   const seen = new Set<string>();
   return all.filter((tool) => !seen.has(tool.name) && seen.add(tool.name));
