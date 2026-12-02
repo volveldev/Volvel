@@ -35,11 +35,13 @@ CI has two speeds, so that a small change is checked in minutes. One check, **CI
 | **Nothing** | A pull request that changes only `docs/`, `.changeset/`, issue templates and Markdown at the root | The summary |
 | **Fast** | Any other pull request | Lint, types, the build, the checks above, the image, and the unit tests the change reaches (`vitest --changed`, which follows imports), on the newest Postgres. Browser tests only if `e2e/` changed |
 | **Release** | Each update of the release pull request (`changeset-release/main`), until it is labeled `full-ci` | Lint, types, the build and the checks above, and the release's rehearsal (every published package packed and checked as npm would); `main`'s run has tested the same code in full. `release.yml` itself runs only for a tag |
-| **Full** | Every push to `main`, every night, a pull request that changes dependencies, migrations, `ci.yml` or the build settings, and any pull request labeled `full-ci`, the release pull request among them | Every unit test in four shards on the oldest supported Postgres and the newest, and every browser test |
+| **Full** | Every push to `main`, every night, a pull request that changes dependencies, migrations, `ci.yml` or the build settings, and any pull request labeled `full-ci`, the release pull request among them | Every unit test in six shards cut by measured time, on the oldest supported Postgres and the newest, and every browser test |
 
 - **`main` may break; a release may not.** A bug that only an unrelated test catches is found on `main` after the merge. When `main` or the nightly run fails, CI opens an issue titled "main is failing" (or adds to it). The release pull request is updated by every push to `main`, and `main`'s own run is the full suite of the same code, so each update runs only lint, types, the build and the checks. Before it is merged, it is labeled `full-ci` and its run is started again (`gh run rerun`), so nothing ships that has not passed the full suite.
 - **To run the full suite on a pull request**, add the `full-ci` label, then re-run the workflow (or push). Do it for a change whose reach imports do not show: configuration read at run time, SQL, a change to something many screens share.
-- **Locally**, `pnpm test` is the full unit suite. `pnpm exec vitest run --changed origin/main` is the fast lane's.
+- **Unit shards are cut by time, not by count.** `scripts/unit-times.json` holds how long each test file took on `main`; the shards (`UNIT_SHARDS` in `ci.yml`) are dealt the files longest first, each to the shard with the least time so far, so they finish together. A new file counts as the average until it is measured. Every full run uploads its times (`unit-times-*`); when the shards drift apart, refresh them from a run of `main` with `node scripts/unit-shards.mjs record <run id>` and commit the file. CI checks that every test file is in exactly one shard (`node scripts/unit-shards.mjs check 6`).
+- **One file is never longer than a shard should be.** A shard cannot finish before its longest file, so a test file that takes more than about a minute and a half on CI is split. `upgrade.test.ts` and `GateRoles.test.tsx` became `upgrade.suite.ts` and `GateRoles.suite.tsx`, each dealt out over numbered `*-N.test.*` files that run side by side, with a test that every part has its file.
+- **Locally**, `pnpm test` is the full unit suite. `pnpm exec vitest run --changed origin/main` is the fast lane's, and `pnpm exec vitest run --shard=2/6` runs one shard as CI cuts it.
 
 ### Flaky tests
 
@@ -147,7 +149,7 @@ The control plane knows nothing about TypeScript. It depends on the manifest for
 - Anything a workspace can start by itself must respect `triggers_paused`. A clone and an imported tenant rely on it.
 - A tenant's custom tables and their catalog may be in another database. Reach them through `kernel.data`, never through `kernel.db`. Inside a write, use `kernel.data.within(trx, tenantId)`, so that the change commits with the rest.
 - The catalog exists in two places: the platform's migrations and the bootstrap in `packages/db/src/datastore.ts`. Change both. A test holds them to each other.
-- A migration must work on a database from any earlier release, with data in it. `upgrade.test.ts` tries every level. If a migration needs rows to look a certain way, it makes them so itself.
+- A migration must work on a database from any earlier release, with data in it. `upgrade.suite.ts` (run by `upgrade-1.test.ts` to `upgrade-6.test.ts`) tries every level. If a migration needs rows to look a certain way, it makes them so itself.
 - Raising `OLDEST_SUPPORTED_BUNDLE_CORE` strands tenants' deployed bundles. It is the owner's decision and needs a deprecation period.
 
 ## Interface

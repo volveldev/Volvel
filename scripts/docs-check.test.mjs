@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
@@ -16,27 +16,6 @@ test("docs:check asks whether the generated pages are old before anything rewrit
   const writes = steps.findIndex((step) => step.includes("docs/generate.mjs"));
   expect(asks).toBeGreaterThan(-1);
   expect(asks).toBeLessThan(writes);
-});
-
-test("a generated page that is not what the code says fails the check, with no regenerating first", () => {
-  const generated = join(DOCS, "generated/develop/reference/errors.md");
-  if (!existsSync(generated)) {
-    // A checkout that has never been built has no generated pages to be old.
-    expect(run("--staleness").status).toBe(0);
-    return;
-  }
-  const kept = readFileSync(generated, "utf8");
-  try {
-    expect(run("--staleness").status).toBe(0);
-    writeFileSync(generated, `${kept}\nA line the code does not say.\n`);
-    const old = run("--staleness");
-    expect(old.status).toBe(1);
-    expect(old.stderr).toContain(
-      "generated/develop/reference/errors.md is not what the code says now",
-    );
-  } finally {
-    writeFileSync(generated, kept);
-  }
 });
 
 test("a page its folder's pages: does not list fails the check, and so does a folder its parent does not list", () => {

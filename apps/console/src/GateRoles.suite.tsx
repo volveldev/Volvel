@@ -1,4 +1,4 @@
-// @vitest-environment happy-dom
+import { readdirSync } from "node:fs";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { grants, PERMISSION_KINDS } from "@volvel/manifest";
 import type { ReactElement } from "react";
@@ -26,6 +26,13 @@ import { show } from "./testing.tsx";
 // of screens, the route it calls and what that route's access rule needs (`serves`); each is
 // rendered as every built-in role, and is offered exactly when the server would allow the call.
 // The roles are those of `builtinRoles.ts`, which a test of the control plane holds to the database.
+//
+// The rows (a family, a role, a scope) are dealt out over `GateRoles-1.test.tsx` to
+// `GateRoles-<PARTS>.test.tsx`, row `n` (counting from 0) to part `n % PARTS + 1`, so that the parts
+// run side by side and a slow family is shared among them. Together they render every family as
+// every role.
+
+export const PARTS = 8;
 
 const base = "/tenants/t1";
 const root = "/tenants/t1/workspaces/w1";
@@ -545,20 +552,6 @@ function serve(role: string, scope: Scope) {
 }
 
 let pending = 0;
-beforeEach(() => {
-  history.replaceState(null, "", `${link}/flows`);
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    matches: true,
-    media: query,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-  }));
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
-
 const offered = (control: HTMLElement) =>
   !(control as HTMLButtonElement | HTMLInputElement).disabled &&
   !(control.closest("fieldset") as HTMLFieldSetElement | null)?.disabled &&
@@ -572,10 +565,33 @@ async function settled() {
   }
 }
 
-for (const family of FAMILIES) {
-  describe(family.family, () => {
-    for (const role of Object.keys(BUILTIN_ROLES)) {
-      for (const scope of family.scopes) {
+/** Registers part `part` (1 to PARTS) of the rows. */
+export function gateRolesSuite(part: number) {
+  beforeEach(() => {
+    history.replaceState(null, "", `${link}/flows`);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  let row = -1;
+  for (const family of FAMILIES) {
+    const mine = Object.keys(BUILTIN_ROLES).flatMap((role) =>
+      family.scopes.flatMap((scope) => {
+        row += 1;
+        return (row % PARTS) + 1 === part ? [{ role, scope }] : [];
+      }),
+    );
+    if (mine.length === 0) continue;
+    describe(family.family, () => {
+      for (const { role, scope } of mine) {
         const has: Held = (permission) => grants(BUILTIN_ROLES[role] as string[], permission);
         const allowed = family.serves(has, scope);
         test(`${family.route}: it ${allowed ? "is offered to" : "is not offered to"} ${role}, bound at the ${scope}`, async () => {
@@ -620,25 +636,36 @@ for (const family of FAMILIES) {
           }
         });
       }
+    });
+  }
+
+  if (part !== 1) return;
+
+  test("every part of the rows has its file, so every family is rendered as every role", () => {
+    const here = readdirSync(import.meta.dirname).filter((name) =>
+      /^GateRoles-\d+\.test\.tsx$/.test(name),
+    );
+    expect(here.sort()).toEqual(
+      Array.from({ length: PARTS }, (_, index) => `GateRoles-${index + 1}.test.tsx`).sort(),
+    );
+  });
+
+  describe("Data sources: Edit, a link to the declaration", () => {
+    for (const [role, allowed] of [
+      ["viewer", false],
+      ["tenant_admin", true],
+    ] as const) {
+      test(`${allowed ? "is a link for" : "is switched off for"} ${role}`, async () => {
+        const answer = serve(role, "tenant");
+        vi.stubGlobal("fetch", async (address: string) => answer(address));
+        show(<Sources root={root} link={link} />);
+        const edit = await screen.findByLabelText("Edit erp");
+        await settled();
+        const now = screen.getByLabelText("Edit erp");
+        expect(now.tagName === "A").toBe(allowed);
+        if (!allowed) expect(offered(now)).toBe(false);
+        void edit;
+      });
     }
   });
 }
-
-describe("Data sources: Edit, a link to the declaration", () => {
-  for (const [role, allowed] of [
-    ["viewer", false],
-    ["tenant_admin", true],
-  ] as const) {
-    test(`${allowed ? "is a link for" : "is switched off for"} ${role}`, async () => {
-      const answer = serve(role, "tenant");
-      vi.stubGlobal("fetch", async (address: string) => answer(address));
-      show(<Sources root={root} link={link} />);
-      const edit = await screen.findByLabelText("Edit erp");
-      await settled();
-      const now = screen.getByLabelText("Edit erp");
-      expect(now.tagName === "A").toBe(allowed);
-      if (!allowed) expect(offered(now)).toBe(false);
-      void edit;
-    });
-  }
-});
