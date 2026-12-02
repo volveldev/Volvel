@@ -205,9 +205,7 @@ async function startersOf(
     if (row.started_by_type === "member" && row.started_by_id) {
       return names.get(row.started_by_id) ?? "a member";
     }
-    return row.started_by_type === "system"
-      ? "Volvel"
-      : row.started_by_type.replace(/_/g, " ");
+    return row.started_by_type === "system" ? "Volvel" : row.started_by_type.replace(/_/g, " ");
   };
 }
 
