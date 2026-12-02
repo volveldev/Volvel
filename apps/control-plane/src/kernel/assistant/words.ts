@@ -43,7 +43,7 @@ export interface StopDetail {
 }
 
 export const CAP_WORDS =
-  "This tenant has used its assistant allowance for this month. A tenant admin can raise it under Settings › Assistant.";
+  "This tenant has used its assistant allowance for this month. A tenant admin can raise it under Governance › AI assistant.";
 
 export const CUT_WORDS =
   "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view.";

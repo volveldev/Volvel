@@ -603,9 +603,16 @@ describe("usage", () => {
     // A tenant admin reads it with assistant_settings:read; a person using the assistant does not.
     const usage = await alice.get(`/tenants/${tenant}/assistant/usage?month=${thisMonth()}`);
     expect(usage.status, JSON.stringify(usage.body)).toBe(200);
+    // The conversations still kept that were started this month: the tests above made some too.
+    const kept = await t.db
+      .selectFrom("assistant_conversation")
+      .select((eb) => eb.fn.countAll<string>().as("n"))
+      .where("tenant_id", "=", tenant)
+      .executeTakeFirstOrThrow();
     expect(usage.body).toEqual({
       month: thisMonth(),
       total: { input: 1300, output: 31 },
+      conversations: Number(kept.n),
       people: [
         { memberId: vic.id, name: "vic", email: "vic@chats.example", input: 1000, output: 1 },
         { memberId: uma.id, name: "uma", email: "uma@chats.example", input: 300, output: 30 },
@@ -621,14 +628,19 @@ describe("usage", () => {
 
     // Another month has none.
     const last = await alice.get(`/tenants/${tenant}/assistant/usage?month=2020-01`);
-    expect(last.body).toEqual({ month: "2020-01", total: { input: 0, output: 0 }, people: [] });
+    expect(last.body).toEqual({
+      month: "2020-01",
+      total: { input: 0, output: 0 },
+      conversations: 0,
+      people: [],
+    });
     expect((await alice.get(`/tenants/${tenant}/assistant/usage?month=2020-13`)).status).toBe(400);
 
     // Deleting a conversation does not lower the month's usage, so the cap cannot be dodged.
     expect((await uma.client.delete(`${conversations()}/${one}`)).status).toBe(204);
-    expect((await alice.get(`/tenants/${tenant}/assistant/usage`)).body.total).toEqual({
-      input: 1300,
-      output: 31,
-    });
+    const after = (await alice.get(`/tenants/${tenant}/assistant/usage`)).body;
+    expect(after.total).toEqual({ input: 1300, output: 31 });
+    // The conversation itself is no longer counted: only what is kept is.
+    expect(after.conversations).toBe(Number(kept.n) - 1);
   });
 });

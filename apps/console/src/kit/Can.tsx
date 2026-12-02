@@ -80,6 +80,32 @@ export function useCan(
   return either.some((one) => heldAtTenant(held.data as Held, one));
 }
 
+/**
+ * For several permissions at one tenant (`/tenants/<id>`): whether each is held there, as `useCan`
+ * answers one, from the same reads. Yes while that is not known: the server decides again. With
+ * no `base` nothing is asked and every answer is yes. For the navigation, whose entries each name
+ * what they need.
+ */
+export function useCanAtTenant(base: string | null): (permission: string) => boolean {
+  const known = useKnownAtTenant(base);
+  return (permission) => known(permission) ?? true;
+}
+
+/**
+ * As `useCanAtTenant`, but undefined while it is not known, for a screen that asks the server for
+ * something only a holder may ask, and should not ask before it knows.
+ */
+export function useKnownAtTenant(base: string | null): (permission: string) => boolean | undefined {
+  const me = useLoad<Me>(base === null ? null : "/me");
+  const id = me.data?.principal?.id;
+  const held = useLoad<Held>(base !== null && id ? `${base}/access/member/${id}` : null);
+  return (permission) => {
+    if (base === null) return true;
+    if (!Array.isArray(held.data?.permissions)) return undefined;
+    return heldAtTenant(held.data as Held, permission);
+  };
+}
+
 /** A resource of a workspace, by its kind and path: a grant given on it alone counts for it. */
 export interface Resource {
   kind: string;

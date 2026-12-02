@@ -424,6 +424,9 @@ export const screens = (ctx: Polish) => [
   ["variables", `${ctx.ws}/variables`],
   ["alerts", `${ctx.ws}/alerts`],
   ["retention", `/t/${ctx.tenant.id}/retention`],
+  // The assistant's settings (#267). The instance the suites run on offers no scripted provider,
+  // so it is measured as a tenant that has not set it up: the form, the usage and who can use it.
+  ["tenant assistant", `/t/${ctx.tenant.id}/assistant`],
   // The rest of the navigation, which had no finding against it but was never looked at.
   ["app builder", `${ctx.ws}/screens`],
   // The page editor (phase 25), of an app and of a dashboard: the same editor, so both are judged.

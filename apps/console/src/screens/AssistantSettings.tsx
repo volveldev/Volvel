@@ -1,0 +1,717 @@
+import { Button, CheckboxField, Notice, SelectField, TextField } from "@volvel/ui";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, api, type Loaded, useLoad } from "../api.ts";
+import { ask, failureText, notify } from "../ask.tsx";
+import { openHelp } from "../help/store.ts";
+import { NotAllowed, useCan, useKnownAtTenant } from "../kit/Can.tsx";
+import { ago, count, counted } from "../kit/format.ts";
+import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
+import { SectionLabel } from "../kit/layout.tsx";
+import { SaveBar } from "../kit/SaveBar.tsx";
+import { SecretField } from "../kit/SecretField.tsx";
+import { Page } from "../ListScreen.tsx";
+import { Link } from "../router.tsx";
+import { GiveAccess } from "./GiveAccess.tsx";
+
+type Provider = "anthropic" | "openai" | "gemini" | "scripted";
+
+/** What each provider is called in the list, with the product people know it by. */
+const PROVIDER_LABEL: Record<Provider, string> = {
+  anthropic: "Anthropic (Claude)",
+  openai: "OpenAI (ChatGPT)",
+  gemini: "Google Gemini",
+  scripted: "Scripted, for tests",
+};
+/** What a provider is called in a sentence. */
+const PROVIDER_NAME: Record<Provider, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  gemini: "Google Gemini",
+  scripted: "the scripted provider",
+};
+
+interface Settings {
+  provider: Provider | null;
+  model: string | null;
+  enabled: boolean;
+  monthlyCapTokens: number | null;
+  keySet: boolean;
+  keySetAt: string | null;
+  keySetBy: string | null;
+  lastCheck: { result: CheckResult; at: string; words: string } | null;
+  blockedByOperator: boolean;
+  offByInstance: boolean;
+  providers: Provider[];
+  /** Members who may use it: given `assistant:write` at the tenant. */
+  members: number;
+}
+
+interface Usage {
+  month: string;
+  total: { input: number; output: number };
+  conversations: number;
+  people: {
+    memberId: string;
+    name: string | null;
+    email: string | null;
+    input: number;
+    output: number;
+  }[];
+}
+
+type CheckResult = "ok" | "refused" | "unreachable";
+interface Model {
+  id: string;
+  name: string;
+  suggested: boolean;
+}
+/** A test of a key: what the provider said, for which provider and key ("" for the saved one). */
+interface Tested {
+  result: CheckResult | "failed";
+  words: string;
+  models: Model[];
+  provider: Provider;
+  key: string;
+}
+
+/** What was changed and not saved. Undefined: as saved. */
+interface Draft {
+  provider?: Provider | undefined;
+  key: string;
+  keyRemoved: boolean;
+  /** Null: chosen to be cleared, with a change of provider. */
+  model?: string | null | undefined;
+  enabled?: boolean | undefined;
+  cap?: string | undefined;
+}
+const NOTHING: Draft = { key: "", keyRemoved: false };
+
+const MAX_CAP = 1_000_000_000_000;
+/** The people listed by what they used; the rest are counted. */
+const TOP = 5;
+
+/** The 1st of the month after `month` (`YYYY-MM`, in UTC), as a day: "2027-01-01". */
+function nextMonthStarts(month: string): string {
+  const [year, number] = month.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(year, number, 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * The words of a check as this screen says them: a sentence that sends the reader to this screen
+ * is left out, and so is one that only says again what the line already says.
+ */
+function here(words: string, said?: string): string {
+  return words
+    .split(/(?<=\.)\s+/)
+    .filter((one) => !one.includes("Governance › AI assistant") && one !== said)
+    .join(" ");
+}
+
+/** A cap as typed, without the separators a person may put in a long number. */
+const capOf = (text: string) => text.replace(/[\s,._]/g, "");
+
+/**
+ * The assistant's settings for one tenant (#267): the provider, its key and the model, on or off,
+ * a monthly cap, what it has used this month, and who can use it. Each tenant brings its own key.
+ */
+export function AssistantSettings({ base, tenantId }: { base: string; tenantId: string }) {
+  const loaded = useLoad<Settings>(`${base}/assistant/settings`);
+  const usage = useLoad<Usage>(loaded.data ? `${base}/assistant/usage` : null);
+  const known = useKnownAtTenant(base)("assistant_settings:write");
+  const mayGive = useCan(base, "binding:write");
+  const [draft, setDraft] = useState<Draft>(NOTHING);
+  const [tested, setTested] = useState<Tested>();
+  const [testing, setTesting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  /** What the last save was refused for, said where it belongs. */
+  const [refused, setRefused] = useState<{ at: "key" | "form"; words: string; down?: boolean }>();
+  const [giving, setGiving] = useState(false);
+  const data = loaded.data;
+  const killed = data ? data.offByInstance || data.blockedByOperator : false;
+  const editable = known !== false && !killed;
+
+  const testWith = async (provider: Provider, key: string) => {
+    setTesting(true);
+    try {
+      const answer = await api.post<Omit<Tested, "provider" | "key">>(
+        `${base}/assistant/settings/check`,
+        key ? { provider, key } : { provider },
+      );
+      setTested({ ...answer, provider, key });
+      return answer;
+    } catch (error) {
+      setTested({ result: "failed", words: failureText(error), models: [], provider, key });
+      return undefined;
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  // The saved key's models are read once the screen knows the person may ask: the picker is
+  // filled from what the key can use now, and a refused key shows as one.
+  const listedFor = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: asked again only for another saved key
+  useEffect(() => {
+    if (!data?.provider || !data.keySet || killed || known !== true) return;
+    const of = `${data.provider} ${data.keySetAt ?? ""}`;
+    if (listedFor.current === of) return;
+    listedFor.current = of;
+    void testWith(data.provider, "");
+  }, [data?.provider, data?.keySet, data?.keySetAt, killed, known]);
+
+  if (loaded.error) return <ErrorState error={loaded.error} onRetry={loaded.reload} />;
+  if (!data) return <Pending of={loaded} />;
+
+  const provider = draft.provider ?? data.provider;
+  const providerChanged = draft.provider !== undefined && draft.provider !== data.provider;
+  const name = provider ? PROVIDER_NAME[provider] : "";
+  /** The provider at the start of a sentence. */
+  const Name = name.charAt(0).toUpperCase() + name.slice(1);
+  const keyStored = data.keySet && !providerChanged;
+  const typed = draft.key.trim();
+  const keyAfter = typed !== "" ? true : draft.keyRemoved ? false : keyStored;
+  const model = draft.model !== undefined ? draft.model : providerChanged ? null : data.model;
+  const enabled = draft.keyRemoved ? false : (draft.enabled ?? data.enabled);
+  const capText =
+    draft.cap ?? (data.monthlyCapTokens === null ? "" : String(data.monthlyCapTokens));
+
+  // What is known of the key that would be saved: the typed one's test, or the saved one's.
+  const check =
+    tested && tested.provider === provider && tested.key === typed && (typed !== "" || keyStored)
+      ? tested
+      : undefined;
+  const keyRefused = check?.result === "refused";
+  const models = check?.result === "ok" ? check.models : undefined;
+  const offered = models?.some((one) => one.id === model) ?? true;
+
+  const capProblem = (() => {
+    const text = capOf(capText);
+    if (text === "") return undefined;
+    const n = Number(text);
+    return Number.isInteger(n) && n >= 1 && n <= MAX_CAP
+      ? undefined
+      : `A whole number of tokens from 1 to ${count(MAX_CAP)}, or empty for no cap.`;
+  })();
+  const missing = [
+    !keyAfter || keyRefused ? "a working key" : null,
+    model ? null : "a model",
+  ].filter(Boolean);
+  const enabledProblem =
+    enabled && missing.length > 0 ? `Turning it on needs ${missing.join(" and ")}.` : undefined;
+
+  const dirty =
+    draft.provider !== undefined ||
+    typed !== "" ||
+    draft.keyRemoved ||
+    draft.model !== undefined ||
+    draft.enabled !== undefined ||
+    draft.cap !== undefined;
+
+  const change = (next: Partial<Draft>) => {
+    setRefused(undefined);
+    setDraft((was) => ({ ...was, ...next }));
+  };
+
+  const test = async () => {
+    if (!provider) return;
+    setRefused(undefined);
+    const answer = await testWith(provider, typed);
+    // The suggested model is offered first, when none is chosen yet.
+    const suggested = answer?.models.find((one) => one.suggested);
+    if (answer?.result === "ok" && !model && suggested) change({ model: suggested.id });
+  };
+
+  const save = async () => {
+    if (!dirty || busy || !provider) return;
+    if (providerChanged && data.keySet && typed === "") {
+      setRefused({
+        at: "key",
+        words: `A key for ${name} is needed: a key is never sent to another provider.`,
+      });
+      return;
+    }
+    if (typed !== "" && keyRefused && check) {
+      setRefused({ at: "key", words: here(check.words) });
+      return;
+    }
+    if (capProblem || enabledProblem) return;
+
+    // What reaches other people is said before it is saved.
+    const wasOn = data.enabled;
+    const said: string[] = [];
+    if (providerChanged && data.provider) {
+      said.push(
+        data.keySet
+          ? `The stored key for ${PROVIDER_NAME[data.provider]} is removed, and ${name} is used from now on with the key you gave.`
+          : `${Name} is used from now on in place of ${PROVIDER_NAME[data.provider]}.`,
+      );
+    }
+    if (draft.keyRemoved) {
+      said.push(
+        `The stored key for ${PROVIDER_NAME[data.provider ?? provider]} is removed, and the assistant is turned off.`,
+      );
+    }
+    if (wasOn && !enabled) {
+      said.push(
+        `${counted(data.members, "member")} ${data.members === 1 ? "loses" : "lose"} the assistant until it is turned on again. Their conversations are kept.`,
+      );
+    } else if (wasOn && providerChanged) {
+      said.push(
+        `${counted(data.members, "member")} who use the assistant go on with ${name} from their next message. Their conversations are kept.`,
+      );
+    }
+    if (said.length > 0) {
+      const title =
+        said.length > 1
+          ? "Save these changes to the assistant?"
+          : draft.keyRemoved
+            ? "Remove the key?"
+            : wasOn && !enabled
+              ? "Turn the assistant off?"
+              : `Change the provider to ${name}?`;
+      const sure = await ask.confirm({
+        title,
+        text: (
+          <ul className="m-0 flex flex-col gap-1 pl-5">
+            {said.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        ),
+        action: "Save",
+        danger: true,
+      });
+      if (!sure) return;
+    }
+
+    const body: Record<string, unknown> = {};
+    if (draft.provider !== undefined && draft.provider !== data.provider) body.provider = provider;
+    if (typed !== "") body.key = typed;
+    else if (draft.keyRemoved) body.key = null;
+    if (model !== data.model) body.model = model;
+    if (enabled !== data.enabled && !draft.keyRemoved) body.enabled = enabled;
+    if (draft.cap !== undefined) {
+      const text = capOf(draft.cap);
+      const cap = text === "" ? null : Number(text);
+      if (cap !== data.monthlyCapTokens) body.monthlyCapTokens = cap;
+    }
+    if (Object.keys(body).length === 0) {
+      setDraft(NOTHING);
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.put(`${base}/assistant/settings`, body);
+      // The key just tested is the saved one now: its models stay in the picker.
+      if (tested && typed !== "" && tested.key === typed) setTested({ ...tested, key: "" });
+      listedFor.current = null;
+      setDraft(NOTHING);
+      await loaded.reload();
+      void usage.reload();
+      notify.success("The assistant's settings are saved.");
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "assistant_key_refused") {
+        setRefused({ at: "key", words: here(error.message) });
+      } else if (error instanceof ApiError && error.code === "assistant_provider_unreachable") {
+        setRefused({
+          at: "key",
+          down: true,
+          words: `${Name} didn't answer, so the key could not be tested. Nothing was saved; try again. ${here(error.message)}`,
+        });
+      } else {
+        notify.error(error);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** What is known of the key, in a line under it: the test just made, or the saved key's last. */
+  const keyLine = (() => {
+    if (!provider || draft.keyRemoved) return null;
+    if (refused?.at === "key") {
+      return <Notice tone={refused.down ? "attention" : "danger"}>{refused.words}</Notice>;
+    }
+    if (testing) {
+      return (
+        <p role="status" className="m-0 text-body-sm text-ink-muted">
+          Testing the key with {name}…
+        </p>
+      );
+    }
+    const saved = !check && keyStored && typed === "" ? data.lastCheck : null;
+    const last = check ?? saved;
+    if (!last) return null;
+    const when = saved ? ` (tested ${ago(saved.at)})` : "";
+    if (last.result === "ok") {
+      return (
+        <Notice tone="success">
+          {last.words}
+          {when}
+        </Notice>
+      );
+    }
+    if (last.result === "refused") {
+      return (
+        <Notice tone="danger">
+          {Name} refused the key{when}. {here(last.words, "The provider refused the key.")} Replace
+          it with one that works.
+        </Notice>
+      );
+    }
+    if (last.result === "unreachable") {
+      return (
+        <Notice tone="attention">
+          {Name} didn't answer.{" "}
+          {keyStored && typed === ""
+            ? "The settings are saved; try Test key again."
+            : "Try Test key again."}{" "}
+          {here(last.words)}
+        </Notice>
+      );
+    }
+    return <Notice tone="attention">The key could not be tested. {here(last.words)}</Notice>;
+  })();
+
+  /** The model picker: what the key can use, with what is chosen kept whatever the list says. */
+  const modelField = (() => {
+    const chosen = model ?? "";
+    const keep = chosen ? [{ value: chosen, label: chosen }] : [];
+    if (!provider) {
+      return {
+        options: [{ value: "", label: "Choose a provider first" }],
+        hint: "The models come from the provider, for the key you give it.",
+        disabled: true,
+      };
+    }
+    if (testing) {
+      return {
+        options: [...keep, ...(chosen ? [] : [{ value: "", label: "Loading the models…" }])],
+        hint: `Reading the models this key can use from ${name}…`,
+        disabled: true,
+      };
+    }
+    if (models) {
+      const list = models.map((one) => ({
+        value: one.id,
+        label: one.suggested ? `${one.name} (Suggested)` : one.name,
+      }));
+      return {
+        options: [
+          ...(chosen ? [] : [{ value: "", label: "Choose a model" }]),
+          ...(chosen && !offered ? [{ value: chosen, label: `${chosen} (not offered)` }] : []),
+          ...list,
+        ],
+        hint: chosen
+          ? `${Name}'s id for it: ${chosen}.`
+          : "Read from the provider for this key, so new models appear without an update.",
+        error:
+          chosen && !offered ? `This key can no longer use ${chosen}. Choose another.` : undefined,
+        disabled: false,
+      };
+    }
+    if (check && check.result !== "ok") {
+      return {
+        options: chosen ? keep : [{ value: "", label: "No models to choose from" }],
+        hint: `The list of models could not be read, so the saved model is kept. ${here(check.words)}`,
+        disabled: !chosen,
+      };
+    }
+    if (!keyAfter) {
+      return {
+        options: chosen ? keep : [{ value: "", label: "Give a key first" }],
+        hint: "Give a key and test it to see the models it can use.",
+        disabled: true,
+      };
+    }
+    return {
+      options: chosen ? keep : [{ value: "", label: "Test the key first" }],
+      hint: "Press Test key to see the models this key can use.",
+      disabled: !chosen,
+    };
+  })();
+
+  const providers = [
+    ...data.providers,
+    ...(data.provider && !data.providers.includes(data.provider) ? [data.provider] : []),
+  ];
+
+  const status = killed ? (
+    <Notice tone="attention">
+      The instance's operator has turned the assistant off
+      {data.offByInstance
+        ? ", for every tenant on this instance."
+        : " for this tenant. Only an operator can turn it on again."}{" "}
+      Nobody can use it, and these settings can't be changed until it is back.
+    </Notice>
+  ) : !data.provider ? (
+    <Notice tone="info">
+      The assistant isn't set up yet. Choose a provider, paste its key and test it, then choose a
+      model and turn it on.
+    </Notice>
+  ) : data.enabled ? (
+    <Notice tone="success">
+      On, with {PROVIDER_NAME[data.provider]}
+      {data.model ? ` and ${data.model}` : ""}. {counted(data.members, "member")} can use it.
+    </Notice>
+  ) : (
+    <Notice tone="plain">
+      Set up, and turned off. Nobody can use the assistant until it is turned on.
+    </Notice>
+  );
+
+  return (
+    <Page
+      title="AI assistant"
+      description="Choose the provider, give its key and choose a model, turn the assistant on, and set a monthly cap if you want one. The tenant uses its own key, and pays its own provider."
+    >
+      <div className="flex max-w-2xl flex-col gap-6">
+        {status}
+        {known === false ? (
+          <NotAllowed permission="assistant_settings:write" what="the assistant's settings" />
+        ) : null}
+        <form
+          className="flex max-w-xl flex-col gap-4"
+          aria-label="The assistant's settings"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <fieldset disabled={!editable} className="contents">
+            <SelectField
+              name="provider"
+              label="Provider"
+              value={provider ?? ""}
+              options={[
+                ...(provider ? [] : [{ value: "", label: "Choose a provider" }]),
+                ...providers.map((one) => ({ value: one, label: PROVIDER_LABEL[one] })),
+              ]}
+              hint={
+                providerChanged && data.keySet && data.provider
+                  ? `The stored key for ${PROVIDER_NAME[data.provider]} is removed when you save. Give ${name}'s key below.`
+                  : "Whose models the assistant uses. Each tenant brings its own key."
+              }
+              onChange={(next) => {
+                const chosen = (next || undefined) as Provider | undefined;
+                change({
+                  provider: chosen === data.provider ? undefined : chosen,
+                  model: chosen === data.provider ? undefined : null,
+                  key: "",
+                  keyRemoved: false,
+                });
+              }}
+            />
+            <div className="flex flex-col gap-2">
+              <SecretField
+                label="Key"
+                name="assistantKey"
+                stored={keyStored}
+                setAt={keyStored ? data.keySetAt : null}
+                setBy={keyStored ? data.keySetBy : null}
+                value={draft.key}
+                onChange={(next) => change({ key: next })}
+                removed={draft.keyRemoved}
+                {...(editable
+                  ? { onRemove: (removed: boolean) => change({ keyRemoved: removed }) }
+                  : {})}
+                disabled={!editable || !provider}
+                hint={
+                  provider
+                    ? `${Name}'s API key. It is tested with ${name} before it is saved, stored encrypted, and never shown again.`
+                    : "Choose a provider first."
+                }
+              />
+              {editable && provider && !draft.keyRemoved && (typed !== "" || keyStored) ? (
+                <span>
+                  <Button size="small" loading={testing} onClick={() => void test()}>
+                    Test key
+                  </Button>
+                </span>
+              ) : null}
+              <div aria-live="polite">{keyLine}</div>
+            </div>
+            <SelectField
+              name="model"
+              label="Model"
+              value={model ?? ""}
+              options={modelField.options}
+              hint={modelField.hint}
+              {...(modelField.error ? { error: modelField.error } : {})}
+              disabled={modelField.disabled}
+              onChange={(next) =>
+                change({
+                  model: next === (data.model ?? "") && !providerChanged ? undefined : next || null,
+                })
+              }
+            />
+            <CheckboxField
+              name="enabled"
+              label="Turned on"
+              checked={enabled}
+              disabled={draft.keyRemoved}
+              hint={
+                draft.keyRemoved
+                  ? "Removing the key turns it off."
+                  : "While it is on, members given the assistant can use it."
+              }
+              {...(enabledProblem ? { error: enabledProblem } : {})}
+              onChange={(next) => change({ enabled: next === data.enabled ? undefined : next })}
+            />
+            <TextField
+              name="monthlyCapTokens"
+              label="Monthly cap (tokens)"
+              value={capText}
+              placeholder="No cap"
+              required={false}
+              hint="Tokens a month, sent and written together. Empty means no cap. Past it, the assistant says so and stops until the 1st (UTC)."
+              {...(capProblem ? { error: capProblem } : {})}
+              onChange={(next) =>
+                change({
+                  cap:
+                    capOf(next) ===
+                    (data.monthlyCapTokens === null ? "" : String(data.monthlyCapTokens))
+                      ? undefined
+                      : next,
+                })
+              }
+            />
+          </fieldset>
+        </form>
+
+        <UsageThisMonth usage={usage} cap={data.monthlyCapTokens} tenantId={tenantId} />
+
+        <section aria-label="Who can use it" className="flex flex-col gap-2">
+          <SectionLabel>Who can use it</SectionLabel>
+          <p className="m-0">
+            {counted(data.members, "member")} can use the assistant
+            {data.enabled && !killed ? "." : " when it is on."}
+          </p>
+          <p className="m-0 text-body-sm text-ink-muted">
+            Using the assistant is its own permission. A tenant admin doesn't have it until they
+            give it to themselves: the role <code className="font-mono">assistant_user</code>, or a
+            role that names <code className="font-mono">assistant:write</code>.
+          </p>
+          <span className="flex flex-wrap items-center gap-3">
+            {mayGive ? (
+              <Button size="small" onClick={() => setGiving(true)}>
+                Give it to someone
+              </Button>
+            ) : null}
+            <Link to={`/t/${tenantId}/members`} className="text-body-sm text-action">
+              Members &amp; access
+            </Link>
+          </span>
+        </section>
+
+        <p className="m-0">
+          <Button
+            size="small"
+            variant="quiet"
+            className="-ml-2"
+            onClick={() =>
+              openHelp("volvel-tenant-assistant#what-the-assistant-sends-to-the-provider")
+            }
+          >
+            What the assistant sends to the provider
+          </Button>
+        </p>
+      </div>
+      {editable ? (
+        <SaveBar
+          dirty={dirty}
+          saving={busy}
+          onSave={() => void save()}
+          onDiscard={() => {
+            setRefused(undefined);
+            setDraft(NOTHING);
+          }}
+          what="the assistant's settings"
+        />
+      ) : null}
+      <GiveAccess
+        base={base}
+        open={giving}
+        startRole="assistant_user"
+        onClose={() => setGiving(false)}
+        onGiven={() => void loaded.reload()}
+      />
+    </Page>
+  );
+}
+
+/** Tokens in and out this month against the cap, the conversations, and who used the most. */
+function UsageThisMonth({
+  usage,
+  cap,
+  tenantId,
+}: {
+  usage: Loaded<Usage>;
+  cap: number | null;
+  tenantId: string;
+}) {
+  const body = (() => {
+    if (usage.error) {
+      return (
+        <ErrorState error={usage.error} what="what the assistant used" onRetry={usage.reload} />
+      );
+    }
+    const data = usage.data;
+    if (!data) return <Loading what="what the assistant used" />;
+    const used = data.total.input + data.total.output;
+    const over = cap !== null && used >= cap;
+    const top = data.people.slice(0, TOP);
+    return (
+      <>
+        <p className="m-0">
+          {count(used)} tokens{cap !== null ? ` of a cap of ${count(cap)}` : ", with no cap"}:{" "}
+          {count(data.total.input)} sent and {count(data.total.output)} written.{" "}
+          {counted(data.conversations, "conversation")} started this month.
+        </p>
+        {over ? (
+          <Notice tone="attention">
+            Stopped for this month. The assistant starts again on {nextMonthStarts(data.month)}{" "}
+            (UTC), or when the cap is raised.
+          </Notice>
+        ) : null}
+        {top.length === 0 ? (
+          <p className="m-0 text-body-sm text-ink-muted">Nobody has used it this month.</p>
+        ) : (
+          <ul aria-label="Who used the most" className="m-0 flex list-none flex-col gap-1 p-0">
+            {top.map((one) => (
+              <li
+                key={one.memberId}
+                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-line border-b py-1 last:border-b-0 max-sm:flex-col"
+              >
+                {one.name !== null || one.email !== null ? (
+                  <Link
+                    to={`/t/${tenantId}/members/${one.memberId}`}
+                    className="min-w-0 break-words text-action"
+                  >
+                    {one.name ?? one.email}
+                  </Link>
+                ) : (
+                  <span className="text-ink-muted">Someone no longer on the instance</span>
+                )}
+                <span className="text-body-sm tabular-nums text-ink-muted">
+                  {count(one.input)} sent · {count(one.output)} written
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {data.people.length > TOP ? (
+          <p className="m-0 text-body-sm text-ink-muted">
+            And {counted(data.people.length - TOP, "other person", "other people")}.
+          </p>
+        ) : null}
+      </>
+    );
+  })();
+  return (
+    <section aria-label="Usage this month" className="flex flex-col gap-2">
+      <SectionLabel>Usage this month</SectionLabel>
+      {body}
+    </section>
+  );
+}

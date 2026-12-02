@@ -1,0 +1,406 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { AssistantSettings } from "./screens/AssistantSettings.tsx";
+import { answer, show } from "./testing.tsx";
+
+const base = "/tenants/t1";
+const settingsPath = `${base}/assistant/settings`;
+let routes: Record<string, (body: unknown) => unknown>;
+let calls: { method: string; url: string; body: unknown }[];
+
+const MODELS = [
+  { id: "claude-opus-5-5", name: "Claude Opus 5.5", suggested: true },
+  { id: "claude-haiku-5", name: "Claude Haiku 5", suggested: false },
+];
+
+type Settings = Record<string, unknown>;
+const notSetUp = (): Settings => ({
+  provider: null,
+  model: null,
+  enabled: false,
+  monthlyCapTokens: null,
+  keySet: false,
+  keySetAt: null,
+  keySetBy: null,
+  lastCheck: null,
+  blockedByOperator: false,
+  offByInstance: false,
+  providers: ["anthropic", "openai", "gemini"],
+  members: 0,
+});
+const setUp = (more: Settings = {}): Settings => ({
+  ...notSetUp(),
+  provider: "anthropic",
+  model: "claude-opus-5-5",
+  enabled: true,
+  keySet: true,
+  keySetAt: new Date().toISOString(),
+  keySetBy: "Ada",
+  lastCheck: { result: "ok", at: new Date().toISOString(), words: "The key works." },
+  members: 3,
+  ...more,
+});
+const usage = (input = 0, output = 0, people: unknown[] = []) => ({
+  month: "2026-12",
+  total: { input, output },
+  conversations: people.length,
+  people,
+});
+
+/** What the person holds at the tenant, as the access route answers it. */
+const holds = (...permissions: string[]) => ({
+  sources: [{ id: "s1", scope: { type: "tenant" } }],
+  permissions: permissions.map((permission) => ({ permission, sources: ["s1"] })),
+});
+
+let settings: Settings;
+
+beforeEach(() => {
+  calls = [];
+  settings = notSetUp();
+  routes = {
+    "GET /me": () => ({
+      principal: { type: "member", id: "m1", name: "Ada", email: "ada@acme.test" },
+      instancePermissions: [],
+      tenants: [{ id: "t1", slug: "acme", name: "Acme" }],
+    }),
+    [`GET ${base}/access/member/m1`]: () =>
+      holds("assistant_settings:read", "assistant_settings:write", "binding:write"),
+    [`GET ${settingsPath}`]: () => settings,
+    [`GET ${base}/assistant/usage`]: () => usage(),
+    [`POST ${settingsPath}/check`]: (body) =>
+      (body as { key?: string }).key === "bad"
+        ? { result: "refused", words: "invalid x-api-key", models: [] }
+        : { result: "ok", words: "The key works. It can use 2 models.", models: MODELS },
+    [`PUT ${settingsPath}`]: (body) => {
+      const sent = body as Settings & { key?: string | null };
+      const { key, ...rest } = sent;
+      settings = {
+        ...settings,
+        ...rest,
+        ...(typeof key === "string"
+          ? { keySet: true, keySetAt: new Date().toISOString(), keySetBy: "Ada" }
+          : key === null
+            ? { keySet: false, keySetAt: null, keySetBy: null, enabled: false }
+            : {}),
+      };
+      return settings;
+    },
+  };
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    calls.push({ method, url: address, body });
+    const path = address.replace("/api/v1", "").split("?")[0] as string;
+    const route = routes[`${method} ${path}`];
+    const value = route ? route(body) : { title: "Not found", status: 404 };
+    if (value instanceof Response) return value;
+    return new Response(JSON.stringify(value), {
+      status: route ? 200 : 404,
+      headers: { "content-type": "application/json" },
+    });
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const checks = () => calls.filter((call) => call.url.endsWith("/settings/check"));
+const puts = () => calls.filter((call) => call.method === "PUT");
+const save = () => fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+test("not set up: a tenant admin chooses Anthropic, tests a key, takes the suggested model, turns it on and saves", async () => {
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/The assistant isn't set up yet/)).toBeTruthy();
+  // Nothing to test or choose before a provider.
+  expect(screen.queryByRole("button", { name: "Test key" })).toBeNull();
+  expect((screen.getByLabelText("Model") as HTMLSelectElement).disabled).toBe(true);
+
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "anthropic" } });
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk-ant-good" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  expect(await screen.findByText("The key works. It can use 2 models.")).toBeTruthy();
+  expect(checks()[0]?.body).toEqual({ provider: "anthropic", key: "sk-ant-good" });
+  // The suggested model is marked, and chosen when none was.
+  const model = screen.getByLabelText("Model") as HTMLSelectElement;
+  expect(model.value).toBe("claude-opus-5-5");
+  expect(within(model).getByRole("option", { name: "Claude Opus 5.5 (Suggested)" })).toBeTruthy();
+
+  fireEvent.click(screen.getByLabelText("Turned on"));
+  save();
+  await waitFor(() =>
+    expect(puts()[0]?.body).toEqual({
+      provider: "anthropic",
+      key: "sk-ant-good",
+      model: "claude-opus-5-5",
+      enabled: true,
+    }),
+  );
+  // Nothing anyone used is taken away, so nothing is asked first.
+  expect(screen.queryByRole("dialog")).toBeNull();
+  // Read again: on, with the key stored by the one who saved it, never shown.
+  expect(await screen.findByText(/On, with Anthropic and claude-opus-5-5/)).toBeTruthy();
+  expect(document.body.textContent).toMatch(/set .* by Ada/);
+  expect(document.body.innerHTML).not.toContain("sk-ant-good");
+  expect(screen.getByRole("button", { name: "Replace the key" })).toBeTruthy();
+});
+
+test("a refused key: Test says the provider's words under the key, and Save is refused with the same words", async () => {
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "anthropic" } });
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "bad" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test key" }));
+  expect(await screen.findByText(/Anthropic refused the key\. invalid x-api-key/)).toBeTruthy();
+  save();
+  expect(await screen.findByText("invalid x-api-key")).toBeTruthy();
+  expect(puts()).toEqual([]);
+});
+
+test("a key the server refuses on save is said under the key, and nothing is saved", async () => {
+  routes[`PUT ${settingsPath}`] = () =>
+    new Response(
+      JSON.stringify({ status: 400, code: "assistant_key_refused", detail: "invalid x-api-key" }),
+      { status: 400, headers: { "content-type": "application/problem+json" } },
+    );
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "anthropic" } });
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "untested" } });
+  save();
+  expect(await screen.findByText("invalid x-api-key")).toBeTruthy();
+});
+
+test("the provider not answering is the provider down, not a bad key, and the saved model is kept", async () => {
+  settings = setUp();
+  routes[`POST ${settingsPath}/check`] = () => ({
+    result: "unreachable",
+    words: "The instance could not reach the provider.",
+    models: [],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  // The saved key's models are read when the screen opens.
+  expect(
+    await screen.findByText(
+      /Anthropic didn't answer\. The settings are saved; try Test key again\./,
+    ),
+  ).toBeTruthy();
+  expect(checks()[0]?.body).toEqual({ provider: "anthropic" });
+  expect(screen.queryByText(/refused the key/)).toBeNull();
+  const model = screen.getByLabelText("Model") as HTMLSelectElement;
+  expect(model.value).toBe("claude-opus-5-5");
+  expect(
+    screen.getByText(/The list of models could not be read, so the saved model is kept/),
+  ).toBeTruthy();
+});
+
+test("a saved key the provider now refuses shows on the key row, with Replace", async () => {
+  settings = setUp();
+  routes[`POST ${settingsPath}/check`] = () => ({
+    result: "refused",
+    words:
+      "The provider refused the key. A tenant admin can change it in Governance › AI assistant.",
+    models: [],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  const line = await screen.findByText(/Anthropic refused the key/);
+  expect(line.closest("[role=alert]")).toBeTruthy();
+  // Not said twice, and not sent to the screen it is said on.
+  expect(line.textContent?.replace(/\s+/g, " ")).toBe(
+    "Anthropic refused the key. Replace it with one that works.",
+  );
+  expect(screen.getByRole("button", { name: "Replace the key" })).toBeTruthy();
+});
+
+test("a model the key no longer offers is said, with a prompt to choose another", async () => {
+  settings = setUp({ model: "claude-opus-4" });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText("This key can no longer use claude-opus-4. Choose another."),
+  ).toBeTruthy();
+  expect(screen.getByRole("option", { name: "claude-opus-4 (not offered)" })).toBeTruthy();
+});
+
+test("turning it off says who loses it first; canceling saves nothing", async () => {
+  settings = setUp();
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  await screen.findByText(/On, with Anthropic/);
+  fireEvent.click(screen.getByLabelText("Turned on"));
+  save();
+  const said = await answer("Cancel");
+  expect(said).toContain("Turn the assistant off?");
+  expect(said).toContain(
+    "3 members lose the assistant until it is turned on again. Their conversations are kept.",
+  );
+  expect(puts()).toEqual([]);
+  save();
+  await answer("Save");
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ enabled: false }));
+});
+
+test("removing the key says so first, and turns it off", async () => {
+  settings = setUp();
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove the key" }));
+  expect((screen.getByLabelText("Turned on") as HTMLInputElement).checked).toBe(false);
+  save();
+  const said = await answer("Save");
+  expect(said).toContain(
+    "The stored key for Anthropic is removed, and the assistant is turned off.",
+  );
+  expect(said).toContain("3 members lose the assistant");
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ key: null }));
+});
+
+test("changing the provider asks for its key, clears the model, and says the old key goes", async () => {
+  settings = setUp({ enabled: false });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  await screen.findByText(/Set up, and turned off/);
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "openai" } });
+  expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe("");
+  // The new provider's key is asked for at once: the stored one is never sent to it.
+  expect(screen.queryByRole("button", { name: "Replace the key" })).toBeNull();
+  save();
+  expect(
+    await screen.findByText("A key for OpenAI is needed: a key is never sent to another provider."),
+  ).toBeTruthy();
+  expect(puts()).toEqual([]);
+
+  fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk-openai" } });
+  save();
+  const said = await answer("Save");
+  expect(said).toContain("The stored key for Anthropic is removed");
+  await waitFor(() =>
+    expect(puts()[0]?.body).toEqual({ provider: "openai", key: "sk-openai", model: null }),
+  );
+});
+
+test("turning it on without a key and a model is refused on the row, and nothing is sent", async () => {
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  fireEvent.change(await screen.findByLabelText("Provider"), { target: { value: "gemini" } });
+  fireEvent.click(screen.getByLabelText("Turned on"));
+  expect(screen.getByText("Turning it on needs a working key and a model.")).toBeTruthy();
+  save();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(puts()).toEqual([]);
+});
+
+test("the cap: empty is no cap, and a cap below this month's use stops it at once", async () => {
+  settings = setUp({ monthlyCapTokens: 5_000_000 });
+  routes[`GET ${base}/assistant/usage`] = () =>
+    usage(1200, 300, [
+      { memberId: "m2", name: "Bo", email: "bo@acme.test", input: 1200, output: 300 },
+    ]);
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/1,500 tokens of a cap of 5,000,000/)).toBeTruthy();
+  expect(screen.queryByText(/Stopped for this month/)).toBeNull();
+  // Each person leads to their page.
+  expect(screen.getByRole("link", { name: "Bo" }).getAttribute("href")).toBe("/t/t1/members/m2");
+
+  const cap = screen.getByLabelText("Monthly cap (tokens)");
+  fireEvent.change(cap, { target: { value: "abc" } });
+  expect(screen.getByText(/A whole number of tokens from 1/)).toBeTruthy();
+  fireEvent.change(cap, { target: { value: "" } });
+  save();
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ monthlyCapTokens: null }));
+  expect(await screen.findByText(/with no cap/)).toBeTruthy();
+
+  fireEvent.change(screen.getByLabelText("Monthly cap (tokens)"), { target: { value: "1,000" } });
+  save();
+  await waitFor(() => expect(puts()[1]?.body).toEqual({ monthlyCapTokens: 1000 }));
+  expect(
+    await screen.findByText(/Stopped for this month\. The assistant starts again on/),
+  ).toBeTruthy();
+});
+
+test("Give it to someone opens Give access with assistant_user chosen, and the count goes up without a reload", async () => {
+  settings = setUp();
+  routes[`GET ${base}/roles`] = () => ({
+    items: [
+      { id: "r1", name: "viewer", workspaceId: null },
+      { id: "r9", name: "assistant_user", workspaceId: null },
+    ],
+  });
+  routes[`GET ${base}/principals`] = () => ({
+    items: [{ type: "member", id: "m7", label: "bob@acme.test", detail: "Bob" }],
+  });
+  routes[`POST ${base}/bindings`] = () => {
+    settings = { ...settings, members: 4 };
+    return {};
+  };
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/3 members can use the assistant\./)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Give it to someone" }));
+  const role = (await screen.findByLabelText("Role")) as HTMLSelectElement;
+  await waitFor(() => expect(role.value).toBe("r9"));
+  const who = screen.getByLabelText("Who");
+  fireEvent.click(who);
+  fireEvent.keyDown(who, { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("option", { name: /bob@acme\.test/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Give access" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.url.endsWith("/bindings"))?.body).toEqual({
+      principalType: "member",
+      principalId: "m7",
+      roleId: "r9",
+    }),
+  );
+  expect(await screen.findByText(/4 members can use the assistant\./)).toBeTruthy();
+});
+
+test("read only: a viewer sees the settings, told once, with no Save, Test key or Replace, and nothing is tested", async () => {
+  settings = setUp();
+  routes[`GET ${base}/access/member/m1`] = () => holds("assistant_settings:read");
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText(/You can see the assistant's settings, not change it/),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Test key" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Replace the key" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Give it to someone" })).toBeNull();
+  expect(
+    (screen.getByLabelText("Provider").closest("fieldset") as HTMLFieldSetElement).disabled,
+  ).toBe(true);
+  await new Promise((done) => setTimeout(done, 20));
+  expect(checks()).toEqual([]);
+  expect(screen.queryByRole("region", { name: "Unsaved changes" })).toBeNull();
+});
+
+test("turned off by the instance: the notice, and the form read only", async () => {
+  settings = setUp({ offByInstance: true });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText(
+      /The instance's operator has turned the assistant off, for every tenant/,
+    ),
+  ).toBeTruthy();
+  expect(
+    (screen.getByLabelText("Provider").closest("fieldset") as HTMLFieldSetElement).disabled,
+  ).toBe(true);
+  expect(screen.queryByRole("button", { name: "Test key" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Replace the key" })).toBeNull();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(checks()).toEqual([]);
+});
+
+test("turned off for this tenant by an operator says only an operator turns it on", async () => {
+  settings = setUp({ blockedByOperator: true });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText(/for this tenant\. Only an operator can turn it on again\./),
+  ).toBeTruthy();
+});
+
+test("without assistant_settings:read, the address answers with the refusal", async () => {
+  routes[`GET ${settingsPath}`] = () =>
+    new Response(
+      JSON.stringify({
+        status: 403,
+        detail: "This needs the assistant_settings:read permission.",
+      }),
+      { status: 403, headers: { "content-type": "application/problem+json" } },
+    );
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/This needs the assistant_settings:read permission/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});

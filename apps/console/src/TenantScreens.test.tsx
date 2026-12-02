@@ -638,3 +638,59 @@ test("someone who may not change the tenant is not offered the switch", async ()
   await screen.findByRole("heading", { name: "Acme" });
   expect(screen.queryByRole("button", { name: /code in the console/ })).toBeNull();
 });
+
+test("#267: the AI assistant's address opens its settings in the tenant", async () => {
+  routes[`GET ${base}`] = () => ({ name: "Acme", slug: "acme" });
+  routes[`GET ${base}/assistant/settings`] = () => ({
+    provider: null,
+    model: null,
+    enabled: false,
+    monthlyCapTokens: null,
+    keySet: false,
+    keySetAt: null,
+    keySetBy: null,
+    lastCheck: null,
+    blockedByOperator: false,
+    offByInstance: false,
+    providers: ["anthropic", "openai", "gemini"],
+    members: 0,
+  });
+  routes[`GET ${base}/assistant/usage`] = () => ({
+    month: "2026-12",
+    total: { input: 0, output: 0 },
+    conversations: 0,
+    people: [],
+  });
+  show(<Tenant tenantId="t1" me={me} path="/t/t1/assistant" />);
+  expect(await screen.findByRole("heading", { name: "AI assistant" })).toBeTruthy();
+  expect(await screen.findByText(/The assistant isn't set up yet/)).toBeTruthy();
+});
+
+test("POLISH-013: Give access opened elsewhere still starts with no role chosen; a starting role is chosen and can be changed", async () => {
+  routes[`GET ${base}/roles`] = () => ({
+    items: [
+      { id: "r1", name: "viewer", workspaceId: null },
+      { id: "r9", name: "assistant_user", workspaceId: null },
+    ],
+  });
+  const { GiveAccess } = await import("./screens/GiveAccess.tsx");
+  const { unmount } = show(<GiveAccess base={base} open onClose={() => {}} onGiven={() => {}} />);
+  const plain = (await screen.findByLabelText("Role")) as HTMLSelectElement;
+  await screen.findByRole("option", { name: "assistant_user" });
+  expect(plain.value).toBe("");
+  unmount();
+
+  show(
+    <GiveAccess
+      base={base}
+      open
+      startRole="assistant_user"
+      onClose={() => {}}
+      onGiven={() => {}}
+    />,
+  );
+  const role = (await screen.findByLabelText("Role")) as HTMLSelectElement;
+  await waitFor(() => expect(role.value).toBe("r9"));
+  fireEvent.change(role, { target: { value: "r1" } });
+  expect(role.value).toBe("r1");
+});

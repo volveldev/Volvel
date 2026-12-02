@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import type { AssistantProvider } from "@volvel/db";
+import { type AssistantProvider, sql } from "@volvel/db";
 import type { FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import {
@@ -88,6 +88,10 @@ const Settings = Type.Object({
   providers: Type.Array(Provider, {
     description: "The providers this instance offers, in the order to show them.",
   }),
+  members: Type.Integer({
+    description:
+      "Members of the tenant who may use the assistant: those given `assistant:write` at the tenant, themselves or through a group, and not suspended or disabled.",
+  }),
 });
 
 const State = Type.Object({
@@ -123,7 +127,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const base = "/tenants/:t/assistant";
 
     const settingsOf = async (tenantId: string) => {
-      const [row, tenant] = await Promise.all([
+      const [row, tenant, users] = await Promise.all([
         db
           .selectFrom("tenant_assistant")
           .selectAll()
@@ -134,6 +138,23 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .select("assistant_blocked")
           .where("id", "=", tenantId)
           .executeTakeFirst(),
+        // `assistant:write` is explicit: only a role that names it gives it, never a wildcard.
+        sql<{ n: string }>`
+          select count(*) as n from tenant_member tm
+          join member m on m.id = tm.member_id and m.disabled_at is null
+          where tm.tenant_id = ${tenantId} and tm.suspended_at is null
+            and exists (
+              select 1 from binding b join role r on r.id = b.role_id
+              where b.tenant_id = ${tenantId} and b.scope_type = 'tenant'
+                and 'assistant:write' = any(r.permissions)
+                and (
+                  (b.principal_type = 'member' and b.principal_id = tm.member_id)
+                  or (b.principal_type = 'group' and b.principal_id in (
+                    select group_id from group_member where member_id = tm.member_id
+                  ))
+                )
+            )
+        `.execute(db),
       ]);
       const stamp = (await credentialSetters(db, [row]))(row);
       return {
@@ -148,6 +169,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         blockedByOperator: tenant?.assistant_blocked ?? false,
         offByInstance: kernel.config.limits.assistantOff,
         providers: offeredProviders(kernel),
+        members: Number(users.rows[0]?.n ?? 0),
       };
     };
 

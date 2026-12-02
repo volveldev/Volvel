@@ -197,6 +197,10 @@ describe("the permission: no wildcard and no existing role gives the assistant",
   });
 
   test("a tenant admin gives assistant_user to a member and to a group; a workspace admin cannot give it", async () => {
+    // The settings count who may use it (#267): ursula and nadia so far. Not evan's `*:*`, nor
+    // wanda's binding in a workspace.
+    const members = async () => (await alice.get(settings())).body.members;
+    expect(await members()).toBe(2);
     const mo = await person("mo", []);
     const bound = await alice.post(`/tenants/${tenant}/bindings`, {
       principalType: "member",
@@ -205,6 +209,7 @@ describe("the permission: no wildcard and no existing role gives the assistant",
     });
     expect(bound.status, JSON.stringify(bound.body)).toBe(201);
     expect((await stateOf(mo.client)).state).not.toBe("no_permission");
+    expect(await members()).toBe(3);
 
     const group = await alice.post(`/tenants/${tenant}/groups`, { name: "Chatters" });
     expect(group.status, JSON.stringify(group.body)).toBe(201);
@@ -217,6 +222,7 @@ describe("the permission: no wildcard and no existing role gives the assistant",
     });
     expect(toGroup.status, JSON.stringify(toGroup.body)).toBe(201);
     expect((await stateOf(gus.client)).state).not.toBe("no_permission");
+    expect(await members()).toBe(4);
 
     // The workspace admin holds binding:* in the workspace, and not the assistant.
     const rowan = await person("rowan", [

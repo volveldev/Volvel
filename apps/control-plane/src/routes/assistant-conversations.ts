@@ -500,6 +500,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             200: Type.Object({
               month: Type.String(),
               total: Tokens,
+              conversations: Type.Integer({
+                description:
+                  "Conversations started in the month that are still kept. One deleted, or past the tenant's retention, is not counted; its tokens still are.",
+              }),
               people: Type.Array(
                 Type.Object({
                   memberId: Id,
@@ -531,6 +535,14 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .where("u.tenant_id", "=", params.t)
           .where("u.month", "=", month)
           .execute();
+        const [year, number] = month.split("-").map(Number) as [number, number];
+        const started = await db
+          .selectFrom("assistant_conversation")
+          .select((eb) => eb.fn.countAll<string>().as("n"))
+          .where("tenant_id", "=", params.t)
+          .where("created_at", ">=", new Date(Date.UTC(year, number - 1, 1)))
+          .where("created_at", "<", new Date(Date.UTC(year, number, 1)))
+          .executeTakeFirst();
         const people = rows
           .map((row) => ({
             memberId: row.member_id,
@@ -551,6 +563,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             input: people.reduce((sum, one) => sum + one.input, 0),
             output: people.reduce((sum, one) => sum + one.output, 0),
           },
+          conversations: Number(started?.n ?? 0),
           people,
         };
       },

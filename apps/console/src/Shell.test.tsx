@@ -120,6 +120,53 @@ test("in a tenant the sections are the tenant's, the open one is marked, and cou
   expect(within(sections).queryByText(/active/)).toBeNull();
 });
 
+test("#267: AI assistant is under Governance after Retention, and left out of the sections and the palette for someone without assistant_settings:read", async () => {
+  expect(whereIs("/t/t1/assistant", false)).toMatchObject({
+    area: "tenant",
+    section: "assistant",
+    help: "volvel-tenant-assistant",
+  });
+  // While what the person holds is not known, the entry is there: the server decides.
+  const first = show(
+    <Shell me={me} path="/t/t1/members" tenantId="t1" onSignOut={() => {}}>
+      <p>Screen</p>
+    </Shell>,
+  );
+  const governance = () =>
+    [
+      ...(screen
+        .getByRole("navigation", { name: "Sections" })
+        .querySelectorAll<HTMLAnchorElement>("a[href^='/t/t1/']") ?? []),
+    ].map((link) => link.getAttribute("href"));
+  const order = governance();
+  expect(order.indexOf("/t/t1/assistant")).toBe(order.indexOf("/t/t1/retention") + 1);
+  first.unmount();
+
+  // Someone who holds only what a workspace gave them reads nothing of the assistant.
+  answers["/api/v1/me"] = me;
+  answers["/api/v1/tenants/t1/access/member/m1"] = {
+    sources: [{ id: "s1", scope: { type: "workspace" } }],
+    permissions: [{ permission: "assistant_settings:read", sources: ["s1"] }],
+  };
+  show(
+    <Shell me={me} path="/t/t1/members" tenantId="t1" onSignOut={() => {}}>
+      <p>Screen</p>
+    </Shell>,
+  );
+  await waitFor(() => expect(governance()).not.toContain("/t/t1/assistant"));
+  expect(governance()).toContain("/t/t1/retention");
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const search = await screen.findByRole("combobox", { name: /Find anything/ });
+  fireEvent.change(search, { target: { value: "AI assis" } });
+  await waitFor(() =>
+    expect(
+      screen.queryAllByRole("option").some((one) => /AI assistant/.test(one.textContent ?? "")),
+    ).toBe(false),
+  );
+  delete answers["/api/v1/me"];
+  delete answers["/api/v1/tenants/t1/access/member/m1"];
+});
+
 test("in a workspace the rail shows its areas, a flow run counts as a run, and the header says what needs attention", async () => {
   show(
     <Shell me={me} path="/t/t1/workspaces/w2/flow-runs/r1" tenantId="t1" onSignOut={() => {}}>

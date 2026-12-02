@@ -62,6 +62,7 @@ export function GiveAccess({
   onGiven,
   who,
   inWorkspace,
+  startRole,
 }: {
   /** The tenant's API address. */
   base: string;
@@ -75,6 +76,11 @@ export function GiveAccess({
    * the roles and the people to choose from are read at the workspace.
    */
   inWorkspace?: { id: string; name: string };
+  /**
+   * The role chosen when the sheet opens, by its name, such as `assistant_user` from the assistant's
+   * settings. It can still be changed. Left out, the role starts unchosen.
+   */
+  startRole?: string;
 }) {
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
@@ -83,7 +89,8 @@ export function GiveAccess({
   const workspaceId = inWorkspace?.id ?? chosenWorkspace;
   const at = inWorkspace ? `&workspaceId=${inWorkspace.id}` : "";
   const [thing, setThing] = useState(WHOLE_WORKSPACE);
-  const [roleId, setRoleId] = useState<string>();
+  // Null until the person chooses: until then the starting role, when there is one, is chosen.
+  const [choice, setRoleId] = useState<string | undefined | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   useEffect(() => {
@@ -109,13 +116,17 @@ export function GiveAccess({
   const usable = (roles.data?.items ?? [])
     .filter((role) => !role.workspaceId || role.workspaceId === workspaceId)
     .filter((role) => chosen !== ANYONE || givesAppPermissions(role));
+  const roleId =
+    choice === null
+      ? usable.find((one) => startRole !== undefined && one.name === startRole)?.id
+      : choice;
   const described = usable.find((one) => one.id === roleId)?.description || undefined;
   const close = () => {
     setTyped("");
     setPrincipal(undefined);
     setWorkspaceId("");
     setThing(WHOLE_WORKSPACE);
-    setRoleId(undefined);
+    setRoleId(null);
     setProblem(undefined);
     onClose();
   };
@@ -163,7 +174,7 @@ export function GiveAccess({
                   ...(workspaceId ? { workspaceId } : {}),
                   ...(workspaceId && thing ? { resourceId: thing } : {}),
                 });
-                const role = usable.find((one) => one.id === roleId)?.name ?? "the role";
+                const given = usable.find((one) => one.id === roleId)?.name ?? "the role";
                 const name =
                   who?.label ?? options.find((one) => one.value === chosen)?.label ?? "They";
                 const where =
@@ -171,7 +182,7 @@ export function GiveAccess({
                   workspaces.data?.items.find((one) => one.id === workspaceId)?.name;
                 const one = things.data?.items.find((item) => item.id === thing);
                 notify.success(
-                  `${name} holds ${role}${
+                  `${name} holds ${given}${
                     one
                       ? ` on ${one.kind} ${one.path} in ${where}`
                       : where
