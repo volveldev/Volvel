@@ -129,6 +129,10 @@ export interface Limits {
    * provider. The operator's switch for the whole instance (#260).
    */
   assistantOff: boolean;
+  /** The most provider calls one reply of the assistant may make (#262). */
+  assistantMaxSteps: number;
+  /** The most seconds one reply of the assistant may take, outside a confirmed change's own wait. */
+  assistantTurnSeconds: number;
 }
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -369,6 +373,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     exportStallSeconds: whole("EXPORT_STALL_SECONDS", 1, 86_400) ?? 60,
     exportMaxMinutes: whole("EXPORT_MAX_MINUTES", 0, 10_080) ?? 30,
     assistantOff: (value("ASSISTANT_OFF") ?? "false") === "true",
+    assistantMaxSteps: whole("ASSISTANT_MAX_STEPS", 1, 200) ?? 20,
+    assistantTurnSeconds: whole("ASSISTANT_TURN_SECONDS", 10, 3600) ?? 300,
   };
   const docsUrl = value("DOCS_URL");
   url("DOCS_URL", docsUrl, ["http:", "https:"]);

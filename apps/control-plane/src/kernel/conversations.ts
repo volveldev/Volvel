@@ -1,6 +1,6 @@
-import type { Message, Part, StopReason } from "@volvel/assistant";
-import { newId, sql } from "@volvel/db";
-import type { Db } from "./audit.js";
+import type { Message, Part } from "@volvel/assistant";
+import { type AssistantStop, newId, sql } from "@volvel/db";
+import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
 
 /**
@@ -85,7 +85,9 @@ export interface NewMessage {
   provider?: string | null;
   model?: string | null;
   usage?: Usage | null;
-  stop?: StopReason | null;
+  stop?: AssistantStop | null;
+  /** What the person was told when the reply ended. */
+  stopMessage?: string | null;
 }
 
 /**
@@ -101,7 +103,7 @@ export async function appendMessage(
   return db.transaction().execute(async (trx) => {
     const conversation = await trx
       .selectFrom("assistant_conversation")
-      .select(["id", "title"])
+      .select(["id", "title", "member_id"])
       .where("id", "=", message.conversationId)
       .where("tenant_id", "=", message.tenantId)
       .forUpdate()
@@ -132,8 +134,15 @@ export async function appendMessage(
         output_tokens: output,
         cached_tokens: message.usage?.cached ?? null,
         stop: message.stop ?? null,
+        stop_message: message.stopMessage ?? null,
       })
       .execute();
+    if (input !== null || output !== null) {
+      await addUsage(trx, message.tenantId, conversation.member_id, {
+        input: input ?? 0,
+        output: output ?? 0,
+      });
+    }
     const title =
       conversation.title === null && message.role === "user" ? titleFrom(textOf(parts)) : null;
     await trx
@@ -184,15 +193,82 @@ export function readableParts(parts: unknown[]): ReadablePart[] {
   return readable;
 }
 
-/** The first day of a month (`YYYY-MM`, UTC) and of the month after it. */
-export function monthBounds(month: string): { from: Date; to: Date } {
-  const [year, number] = month.split("-").map(Number) as [number, number];
-  return {
-    from: new Date(Date.UTC(year, number - 1, 1)),
-    to: new Date(Date.UTC(year, number, 1)),
-  };
-}
-
 /** This month, as `YYYY-MM` in UTC. */
 export const thisMonth = (now = new Date()) =>
   `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
+
+/**
+ * Adds to what a person used this month, in the counter the cap and the usage read (#262). It
+ * is only ever added to: deleting a conversation does not lower it.
+ */
+export async function addUsage(
+  db: Db | Trx,
+  tenantId: string,
+  memberId: string,
+  usage: { input: number; output: number },
+  now = new Date(),
+): Promise<void> {
+  await db
+    .insertInto("assistant_usage")
+    .values({
+      tenant_id: tenantId,
+      member_id: memberId,
+      month: thisMonth(now),
+      input_tokens: usage.input,
+      output_tokens: usage.output,
+    })
+    .onConflict((oc) =>
+      oc.columns(["tenant_id", "month", "member_id"]).doUpdateSet({
+        input_tokens: sql`assistant_usage.input_tokens + ${usage.input}`,
+        output_tokens: sql`assistant_usage.output_tokens + ${usage.output}`,
+      }),
+    )
+    .execute();
+}
+
+/** The tokens, in and out together, a tenant used in a month (this one by default). */
+export async function tenantMonthTokens(
+  db: Db | Trx,
+  tenantId: string,
+  month = thisMonth(),
+): Promise<number> {
+  const row = await sql<{ tokens: string | null }>`
+    select sum(input_tokens + output_tokens) as tokens from assistant_usage
+    where tenant_id = ${tenantId} and month = ${month}
+  `.execute(db);
+  return Number(row.rows[0]?.tokens ?? 0);
+}
+
+/**
+ * Adds tool results to a `tool` message already kept, as the writes of a step are decided one
+ * at a time. A result for a call already answered is not added twice.
+ */
+export async function addResults(
+  db: Db,
+  messageId: string,
+  results: Extract<Part, { type: "tool_result" }>[],
+): Promise<void> {
+  if (results.length === 0) return;
+  await db.transaction().execute(async (trx) => {
+    const row = await trx
+      .selectFrom("assistant_message")
+      .select(["parts"])
+      .where("id", "=", messageId)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!row) return;
+    const parts = row.parts as Part[];
+    const answered = new Set(
+      parts.flatMap((part) => (part.type === "tool_result" ? [part.callId] : [])),
+    );
+    const added = boundParts(
+      "tool",
+      results.filter((one) => !answered.has(one.callId)),
+    );
+    await trx
+      .updateTable("assistant_message")
+      .set({ parts: JSON.stringify([...parts, ...added]) })
+      .where("id", "=", messageId)
+      .execute();
+  });
+}

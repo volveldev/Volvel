@@ -1,0 +1,647 @@
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import type { JSONValue } from "@volvel/assistant";
+import type { FastifyReply, FastifyRequest } from "fastify";
+import { Type } from "typebox";
+import {
+  ACTION_TTL_MS,
+  answerCall,
+  callTool,
+  type Ended,
+  type ReplyEvent,
+  runReply,
+} from "../kernel/assistant/loop.js";
+import { screenContext, systemText } from "../kernel/assistant/system.js";
+import {
+  type AssistantTool,
+  assistantCaller,
+  assistantTools,
+  inputProblem,
+} from "../kernel/assistant/tools.js";
+import {
+  CAP_WORDS,
+  CLOSED_WORDS,
+  DECLINED_RESULT,
+  EXPIRED_RESULT,
+  stopWords,
+} from "../kernel/assistant/words.js";
+import { assistantAdapter, assistantStateOf, openAssistantKey } from "../kernel/assistant.js";
+import type { Db } from "../kernel/audit.js";
+import { appendMessage, PERSON_TEXT_MAX, tenantMonthTokens } from "../kernel/conversations.js";
+import { conflict, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
+import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
+import type { Kernel } from "../kernel/kernel.js";
+import { AnyObject, Id } from "./shared.js";
+import { startEventStream } from "./sse.js";
+
+const WRITE = "assistant:write";
+
+/** Replies one person may have running at once, across their conversations. */
+export const MAX_REPLIES_PER_PERSON = 2;
+
+/** Messages and decisions one person may send in a minute, both routes together. */
+const REPLY_LIMIT = {
+  max: 60,
+  timeWindow: "1 minute",
+  hook: "preHandler" as const,
+  keyGenerator: (request: FastifyRequest) =>
+    `assistant-reply:${request.ctx?.principal.type}:${request.ctx?.principal.id ?? request.ip}`,
+};
+
+const STREAM_DESCRIPTION =
+  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take) or `stopped`; `message` says what happened and what to do, empty when nothing needs saying. Closing the connection stops the reply and keeps what was written. Proxies in front must not buffer the response.";
+
+const Stream = Type.String({ description: STREAM_DESCRIPTION });
+
+/** The words for a conversation that is not the caller's, or no longer there. */
+const gone = () =>
+  new HttpError(404, "not_found", "This conversation was deleted or is not yours.");
+
+/**
+ * The assistant's replies (#262, decision 0010): a message, and the person's decision on a change
+ * the assistant proposed, each answered as a stream. Every write is a tool's, made as the person
+ * once they confirm it, and audited as theirs with `via: "assistant"`. The messages are the
+ * person's own data, kept without an audit entry, as their conversations are.
+ */
+export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
+  return async (app) => {
+    const { db } = kernel;
+    const base = "/tenants/:t/assistant/conversations/:id";
+
+    const personOf = (ctx: RequestContext): string => {
+      const principal = ctx.principal;
+      if (principal.type !== "member" || principal.appTenantId !== undefined || !principal.id) {
+        throw forbidden(WRITE);
+      }
+      return principal.id;
+    };
+
+    /** The conversation, if it is the caller's. */
+    const conversationOf = async (tenantId: string, member: string, id: string) => {
+      const row = await db
+        .selectFrom("assistant_conversation")
+        .select(["id", "workspace_id"])
+        .where("id", "=", id)
+        .where("tenant_id", "=", tenantId)
+        .where("member_id", "=", member)
+        .executeTakeFirst();
+      if (!row) throw gone();
+      return row;
+    };
+
+    /**
+     * Whether the assistant may answer in this tenant now, as an ordinary error before any stream
+     * opens: the instance's switch, the operator's, the tenant's settings and its key.
+     */
+    const readySettings = async (tenantId: string) => {
+      const state = await assistantStateOf(kernel, db, tenantId);
+      if (state.state === "off") {
+        throw new HttpError(
+          409,
+          "assistant_off",
+          state.offBy === "tenant"
+            ? "The assistant is turned off for this tenant. A tenant admin can turn it on under Settings › Assistant."
+            : state.offBy === "operator"
+              ? "An operator of this instance turned the assistant off for this tenant. Only an operator can turn it on again."
+              : "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF. Only an operator can turn it on again.",
+        );
+      }
+      if (state.state === "not_set_up") {
+        throw new HttpError(
+          409,
+          "assistant_not_set_up",
+          "The assistant is not set up in this tenant yet. A tenant admin chooses a provider, a model and a key under Settings › Assistant.",
+        );
+      }
+      const settings = await db
+        .selectFrom("tenant_assistant")
+        .select(["provider", "model", "credential", "monthly_cap_tokens"])
+        .where("tenant_id", "=", tenantId)
+        .executeTakeFirstOrThrow();
+      return {
+        provider: settings.provider,
+        model: settings.model as string,
+        sealed: settings.credential as Buffer,
+        cap: settings.monthly_cap_tokens === null ? null : Number(settings.monthly_cap_tokens),
+      };
+    };
+
+    const capReached = async (tenantId: string, cap: number | null) =>
+      cap !== null && (await tenantMonthTokens(db, tenantId)) >= cap;
+
+    /** A reply is taken as over when it has run this long, as if its replica went away. */
+    const staleAfterMs = () => (kernel.config.limits.assistantTurnSeconds + 600) * 1000;
+
+    /**
+     * Marks the conversation as answering, at most one reply at a time in it and at most
+     * `MAX_REPLIES_PER_PERSON` at once for the person, on every replica.
+     */
+    const claim = (ctx: RequestContext, member: string, conversationId: string) =>
+      ctx.keepPreference((keep) =>
+        keep.transaction().execute(async (trx) => {
+          await trx
+            .selectFrom("member")
+            .select("id")
+            .where("id", "=", member)
+            .forUpdate()
+            .executeTakeFirst();
+          const since = new Date(Date.now() - staleAfterMs());
+          const busy = await trx
+            .selectFrom("assistant_conversation")
+            .select(["id"])
+            .where("member_id", "=", member)
+            .where("replying_since", ">", since)
+            .execute();
+          if (busy.some((one) => one.id === conversationId)) {
+            throw new HttpError(
+              409,
+              "conversation_busy",
+              "The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again.",
+            );
+          }
+          if (busy.length >= MAX_REPLIES_PER_PERSON) {
+            throw new HttpError(
+              429,
+              "too_many_streams",
+              `The assistant writes at most ${MAX_REPLIES_PER_PERSON} replies at once for one person. Wait for one to end, or stop it.`,
+              undefined,
+              { "retry-after": "5" },
+            );
+          }
+          await trx
+            .updateTable("assistant_conversation")
+            .set({ replying_since: new Date() })
+            .where("id", "=", conversationId)
+            .execute();
+        }),
+      );
+
+    const release = (ctx: RequestContext, conversationId: string) =>
+      ctx.keepPreference((keep) =>
+        keep
+          .updateTable("assistant_conversation")
+          .set({ replying_since: null })
+          .where("id", "=", conversationId)
+          .execute(),
+      );
+
+    /** The workspace the tools work in: the screen's, when it names one of the tenant's, or the conversation's. */
+    const workspaceOf = async (
+      tenantId: string,
+      wanted: string | null | undefined,
+    ): Promise<(WorkspaceRef & { name: string }) | undefined> => {
+      if (!wanted || !/^[0-9a-f-]{36}$/i.test(wanted)) return undefined;
+      const row = await db
+        .selectFrom("workspace")
+        .select(["id", "tenant_id", "slug", "name"])
+        .where("id", "=", wanted)
+        .where("tenant_id", "=", tenantId)
+        .executeTakeFirst();
+      return row
+        ? { id: row.id, tenantId: row.tenant_id, slug: row.slug, name: row.name }
+        : undefined;
+    };
+
+    /** The instructions for this person, here. */
+    const systemFor = async (
+      tenantId: string,
+      member: string,
+      workspace: { name: string; slug: string } | undefined,
+      screen: Record<string, unknown> | null,
+    ) => {
+      const [person, tenant] = await Promise.all([
+        db
+          .selectFrom("member")
+          .select(["name", "email"])
+          .where("id", "=", member)
+          .executeTakeFirstOrThrow(),
+        db
+          .selectFrom("tenant")
+          .select(["name", "slug"])
+          .where("id", "=", tenantId)
+          .executeTakeFirstOrThrow(),
+      ]);
+      return systemText({ person, tenant, workspace, screen });
+    };
+
+    /**
+     * Opens the stream and runs the reply on it, until it ends: the person's Stop or a lost
+     * connection ends it at once, as the time limit does.
+     */
+    const stream = async (
+      request: FastifyRequest,
+      reply: FastifyReply,
+      ctx: RequestContext,
+      run: (io: {
+        emit: (event: ReplyEvent) => void;
+        signal: AbortSignal;
+        ended: () => { why: Ended; seconds: number };
+        /** Starts the reply's clock: after a confirmed change's own wait. */
+        startClock: () => void;
+      }) => Promise<void>,
+      conversationId: string,
+    ) => {
+      const sse = startEventStream(request, reply);
+      const controller = new AbortController();
+      const seconds = kernel.config.limits.assistantTurnSeconds;
+      let why: Ended = "stopped";
+      let clock: NodeJS.Timeout | undefined;
+      // A lost connection, or the dock's Stop, is the reply's end.
+      reply.raw.once("close", () => {
+        if (!controller.signal.aborted) controller.abort();
+      });
+      let stopped = false;
+      try {
+        await run({
+          emit: (event) => {
+            const { type, ...data } = event;
+            if (type === "stop") stopped = true;
+            sse.send(type, data);
+          },
+          signal: controller.signal,
+          ended: () => ({ why, seconds }),
+          startClock: () => {
+            clock = setTimeout(() => {
+              why = "limit";
+              controller.abort();
+            }, seconds * 1000);
+          },
+        });
+      } catch (error) {
+        request.log.error({ err: error }, "The assistant's reply failed");
+        // A failure on the instance ends the reply, saying so.
+        if (!stopped) sse.send("stop", { reason: "error", message: stopWords("error") });
+      } finally {
+        clearTimeout(clock);
+        await release(ctx, conversationId).catch((error) =>
+          request.log.error({ err: error }, "The assistant's reply could not be marked as over"),
+        );
+        sse.end();
+      }
+    };
+
+    /** Everything a reply runs with, for this person, in this conversation. */
+    const replySetup = async (
+      ctx: RequestContext,
+      tenantId: string,
+      member: string,
+      conversationId: string,
+      settings: Awaited<ReturnType<typeof readySettings>>,
+      workspace: (WorkspaceRef & { name: string }) | undefined,
+      screen: Record<string, unknown> | null,
+    ) => {
+      const [key, tools, system] = await Promise.all([
+        openAssistantKey(kernel, db, tenantId, settings.sealed),
+        assistantTools(kernel, assistantCaller(ctx, { conversationId }), workspace),
+        systemFor(tenantId, member, workspace, screen),
+      ]);
+      return { key, tools, system };
+    };
+
+    /** Expires the changes still waiting in a conversation, and tells the model they were not done. */
+    const expire = async (ctx: RequestContext, conversationId: string, olderThan?: Date) => {
+      const expired = await ctx.keepPreference((keep) =>
+        keep
+          .updateTable("assistant_action")
+          .set({ status: "expired", decided_at: new Date() })
+          .where("conversation_id", "=", conversationId)
+          .where("status", "=", "pending")
+          .$if(olderThan !== undefined, (q) => q.where("created_at", "<", olderThan as Date))
+          .returning(["id", "message_id", "call_id", "tool"])
+          .execute(),
+      );
+      for (const action of expired) {
+        await ctx.keepPreference((keep) =>
+          answerCall(keep, conversationId, action, EXPIRED_RESULT, true),
+        );
+      }
+      return expired;
+    };
+
+    app.post(
+      `${base}/messages`,
+      {
+        config: { access: access.tenant(WRITE), preference: true, rateLimit: REPLY_LIMIT },
+        schema: {
+          summary: "Ask the assistant, and read its reply as it is written",
+          description:
+            "Keeps the caller's message in one of their own conversations and answers with the assistant's reply as a stream. The assistant acts as the caller: it reads what they may read, and any change it wants waits as an `action` for the caller to confirm, so nothing is written by this request. A change still waiting from before is not done once a new message is sent. Refused as an ordinary error, before any stream opens, when the assistant is off (`assistant_off`), not set up (`assistant_not_set_up`), past the tenant's monthly cap (`cap_reached`), still answering in this conversation (`conversation_busy`), or writing two replies for the caller already (`too_many_streams`). Needs `assistant:write`, which no wildcard gives.",
+          tags: ["assistant"],
+          produces: ["text/event-stream"],
+          params: Type.Object({ t: Id, id: Id }),
+          body: Type.Object({
+            text: Type.String({
+              minLength: 1,
+              maxLength: PERSON_TEXT_MAX * 2,
+              description: `What the person says, up to ${PERSON_TEXT_MAX.toLocaleString("en")} characters.`,
+            }),
+            context: Type.Optional(
+              Type.Union([AnyObject, Type.Null()], {
+                description:
+                  "Where the person is in the console (#263): plain values, each string cut to 300 characters. `workspaceId` chooses the workspace the assistant's tools work in; otherwise it is the conversation's. It grants nothing.",
+              }),
+            ),
+          }),
+          response: { 200: Stream },
+        },
+      },
+      async (request, reply) => {
+        const { ctx, params, body } = request;
+        const member = personOf(ctx);
+        const conversation = await conversationOf(params.t, member, params.id);
+        if (body.text.trim() === "")
+          throw new HttpError(400, "bad_request", "Say something to the assistant.");
+        const settings = await readySettings(params.t);
+        if (await capReached(params.t, settings.cap)) {
+          throw new HttpError(429, "cap_reached", CAP_WORDS);
+        }
+        const screen = screenContext(body.context ?? null);
+        const wanted =
+          typeof body.context?.workspaceId === "string"
+            ? body.context.workspaceId
+            : conversation.workspace_id;
+        const workspace = await workspaceOf(params.t, wanted);
+        await claim(ctx, member, params.id);
+        let setup: Awaited<ReturnType<typeof replySetup>>;
+        try {
+          // What waited for the person is not done once they move on.
+          await expire(ctx, params.id);
+          await ctx.keepPreference((keep) =>
+            appendMessage(keep, {
+              conversationId: params.id,
+              tenantId: params.t,
+              role: "user",
+              parts: [{ type: "text", text: body.text }],
+              context: screen,
+            }),
+          );
+          setup = await replySetup(ctx, params.t, member, params.id, settings, workspace, screen);
+        } catch (error) {
+          await release(ctx, params.id);
+          throw error;
+        }
+        await stream(
+          request,
+          reply,
+          ctx,
+          async ({ emit, signal, ended, startClock }) => {
+            startClock();
+            await runReply({
+              db,
+              keep: (change) => ctx.keepPreference(change),
+              tenantId: params.t,
+              conversationId: params.id,
+              workspaceId: workspace?.id ?? null,
+              provider: settings.provider,
+              adapter: assistantAdapter(kernel, settings.provider, signal),
+              key: setup.key,
+              model: settings.model,
+              system: setup.system,
+              tools: setup.tools,
+              maxSteps: kernel.config.limits.assistantMaxSteps,
+              signal,
+              ended,
+              capReached: () => capReached(params.t, settings.cap),
+              emit,
+            });
+          },
+          params.id,
+        );
+      },
+    );
+
+    app.post(
+      `${base}/actions/:actionId`,
+      {
+        config: { access: access.tenant(WRITE), preference: true, rateLimit: REPLY_LIMIT },
+        schema: {
+          summary:
+            "Do, or decline, a change the assistant proposed, and read the reply that follows",
+          description:
+            '`do` makes the change as the caller, checking their permission again now, and audits it as theirs with `via: "assistant"`, the conversation and the action. `decline` does nothing and writes nothing. Either way the assistant goes on from there, answered as a stream like a message\'s; while other changes of the same reply still wait, it ends with `stop: waiting`. A change is decided once: pressing it again, from this tab or another, answers 409 `action_closed`, as does one that waited 30 minutes or was left when a new message was sent. Changes are decided in the order they were proposed. Needs `assistant:write`.',
+          tags: ["assistant"],
+          produces: ["text/event-stream"],
+          params: Type.Object({ t: Id, id: Id, actionId: Id }),
+          body: Type.Object({
+            decision: Type.Union([Type.Literal("do"), Type.Literal("decline")], {
+              description: "`do` makes the change; `decline` leaves it undone.",
+            }),
+          }),
+          response: { 200: Stream },
+        },
+      },
+      async (request, reply) => {
+        const { ctx, params, body } = request;
+        const member = personOf(ctx);
+        await conversationOf(params.t, member, params.id);
+        const settings = await readySettings(params.t);
+        const action = await db
+          .selectFrom("assistant_action")
+          .selectAll()
+          .where("id", "=", params.actionId)
+          .where("conversation_id", "=", params.id)
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        if (!action) throw notFound("The change");
+        const closed = (status: keyof typeof CLOSED_WORDS) =>
+          new HttpError(409, "action_closed", CLOSED_WORDS[status]);
+        if (action.status !== "pending") throw closed(action.status);
+        if (action.created_at.getTime() < Date.now() - ACTION_TTL_MS) {
+          await expire(ctx, params.id, new Date(Date.now() - ACTION_TTL_MS));
+          throw closed("expired");
+        }
+        const before = await db
+          .selectFrom("assistant_action")
+          .select("id")
+          .where("message_id", "=", action.message_id)
+          .where("position", "<", action.position)
+          .where("status", "=", "pending")
+          .executeTakeFirst();
+        if (before) {
+          throw conflict(
+            "Decide the change proposed before this one first: they are decided in order.",
+          );
+        }
+
+        const workspace = await workspaceOf(params.t, action.workspace_id);
+        let tool: AssistantTool | undefined;
+        if (body.decision === "do") {
+          // The permission is checked again now, not when the change was proposed.
+          const caller = assistantCaller(ctx, { conversationId: params.id, actionId: action.id });
+          tool = (await assistantTools(kernel, caller, workspace)).find(
+            (one) => one.name === action.tool,
+          );
+          if (!tool) {
+            throw action.permission
+              ? new HttpError(
+                  403,
+                  "forbidden",
+                  `This needs the ${action.permission} permission, which you no longer hold here, so it was not done.`,
+                )
+              : forbiddenBecause(
+                  "You may no longer do this here, or it is gone, so it was not done.",
+                );
+          }
+        }
+        await claim(ctx, member, params.id);
+        // Moved once: a double press or a second tab finds it no longer pending.
+        let moved: { id: string } | undefined;
+        try {
+          moved = await ctx.keepPreference((keep) =>
+            keep
+              .updateTable("assistant_action")
+              .set({
+                status: body.decision === "do" ? "running" : "declined",
+                ...(body.decision === "decline" ? { decided_at: new Date() } : {}),
+              })
+              .where("id", "=", action.id)
+              .where("status", "=", "pending")
+              .returning("id")
+              .executeTakeFirst(),
+          );
+        } catch (error) {
+          await release(ctx, params.id);
+          throw error;
+        }
+        if (!moved) {
+          await release(ctx, params.id);
+          const now = await db
+            .selectFrom("assistant_action")
+            .select("status")
+            .where("id", "=", action.id)
+            .executeTakeFirstOrThrow();
+          throw closed(now.status === "pending" ? "running" : now.status);
+        }
+
+        await stream(
+          request,
+          reply,
+          ctx,
+          async ({ emit, signal, ended, startClock }) => {
+            const keep = <T>(change: (one: Db) => Promise<T>) => ctx.keepPreference(change);
+            if (body.decision === "decline") {
+              await keep((one) => answerCall(one, params.id, action, DECLINED_RESULT, true));
+            } else {
+              await doAction(action, tool as AssistantTool, emit, keep);
+            }
+            const waiting = await db
+              .selectFrom("assistant_action")
+              .select(["id"])
+              .where("message_id", "=", action.message_id)
+              .where("status", "=", "pending")
+              .execute();
+            if (waiting.length > 0) {
+              emit({
+                type: "stop",
+                reason: "waiting",
+                message:
+                  waiting.length > 1
+                    ? `${waiting.length} more changes wait for you. Press Do it on each to make it, in order, or Don't.`
+                    : "One more change waits for you. Press Do it to make it, or Don't.",
+              });
+              return;
+            }
+            // The reply's clock starts after the confirmed change's own wait.
+            startClock();
+            const setup = await replySetup(
+              ctx,
+              params.t,
+              member,
+              params.id,
+              settings,
+              workspace,
+              null,
+            );
+            await runReply({
+              db,
+              keep,
+              tenantId: params.t,
+              conversationId: params.id,
+              workspaceId: workspace?.id ?? null,
+              provider: settings.provider,
+              adapter: assistantAdapter(kernel, settings.provider, signal),
+              key: setup.key,
+              model: settings.model,
+              system: setup.system,
+              tools: setup.tools,
+              maxSteps: kernel.config.limits.assistantMaxSteps,
+              signal,
+              ended,
+              capReached: () => capReached(params.t, settings.cap),
+              emit,
+            });
+          },
+          params.id,
+        );
+      },
+    );
+
+    /**
+     * Makes a confirmed change: the tool's own call, as the person, with the action's id as its
+     * idempotency key. Its result is kept, and sent back to the model.
+     */
+    async function doAction(
+      action: {
+        id: string;
+        message_id: string;
+        call_id: string;
+        tool: string;
+        input: unknown;
+        conversation_id: string;
+      },
+      tool: AssistantTool,
+      emit: (event: ReplyEvent) => void,
+      keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,
+    ) {
+      const input = action.input as Record<string, unknown>;
+      const settle = async (status: "done" | "failed", content: JSONValue, isError: boolean) => {
+        await keep((one) =>
+          one
+            .updateTable("assistant_action")
+            .set({ status, result: JSON.stringify(content), decided_at: new Date() })
+            .where("id", "=", action.id)
+            .execute(),
+        );
+        await keep((one) => answerCall(one, action.conversation_id, action, content, isError));
+      };
+      // A schema that changed since the change was proposed is the tool's refusal, in words.
+      const problem = inputProblem(tool, input as JSONValue);
+      if (problem) {
+        emit({
+          type: "tool",
+          id: action.call_id,
+          name: tool.name,
+          phase: "failed",
+          summary: problem,
+        });
+        return settle("failed", problem, true);
+      }
+      emit({
+        type: "tool",
+        id: action.call_id,
+        name: tool.name,
+        phase: "running",
+        summary: `Doing it: ${tool.name}…`,
+      });
+      try {
+        const answer = await callTool(tool, input, { idempotencyKey: action.id });
+        emit({
+          type: "tool",
+          id: action.call_id,
+          name: tool.name,
+          phase: answer.isError ? "failed" : "done",
+          summary: answer.isError
+            ? `${tool.name} did not work${answer.words ? `: ${answer.words}` : "."}`
+            : `Done: ${tool.name}.`,
+        });
+        await settle(answer.isError ? "failed" : "done", answer.content, answer.isError);
+      } catch (error) {
+        await settle(
+          "failed",
+          "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+          true,
+        );
+        throw error;
+      }
+    }
+  };
+}

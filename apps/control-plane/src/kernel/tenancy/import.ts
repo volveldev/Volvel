@@ -521,6 +521,7 @@ export async function importTenant(
       scim_group_member: ["group_id", "scim_group"],
       dashboard_share: ["dashboard_id", "member_dashboard"],
       assistant_message: ["conversation_id", "assistant_conversation"],
+      assistant_action: ["conversation_id", "assistant_conversation"],
     };
     const owning = await sql<{ table: string; column: string }>`
       select table_name as "table", column_name as "column" from information_schema.columns

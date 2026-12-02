@@ -96,6 +96,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
   return [
     {
       name: "get_instance_health",
+      effect: "read",
       description:
         "Reads whether the instance is whole: the database and the object store, how far it is migrated, the workers and the runs waiting, background steps that ran late, and the tenants that are not well, each with what to do. `status` is ok, waiting or failing, and `reasons` says in words what to do.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
@@ -106,6 +107,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
     },
     {
       name: "list_tenants",
+      effect: "read",
       description:
         "Lists the instance's tenants by slug, with each one's health status now (ok, waiting or failing). Name part of a slug or a name to narrow it.",
       inputSchema: {
@@ -146,6 +148,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
     },
     {
       name: "get_tenant_health",
+      effect: "read",
       description:
         "Reads one tenant's health now: runs due and not taken, the oldest one's wait, the workers connected, and over the last 15 minutes the runs that ended, how many failed and why runs waited. `status` is ok, waiting or failing, and `reasons` says in words what to do.",
       inputSchema: {
@@ -161,6 +164,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
     },
     {
       name: "get_tenant_figures",
+      effect: "read",
       description:
         "Reads one tenant's figures: how runs, requests and refusals went, and why runs waited, in periods, counted every five minutes. Counts and times, never a row.",
       inputSchema: figuresInput("workspace", tenantArg),
@@ -175,6 +179,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
     },
     {
       name: "get_instance_figures",
+      effect: "read",
       description:
         "Reads every tenant's figures together, or a row for each tenant with by=tenant, in periods, counted every five minutes. Counts and times, never a row.",
       inputSchema: figuresInput("tenant"),
@@ -188,6 +193,7 @@ export function instanceTools(kernel: Kernel, ctx: Caller): Tool[] {
     },
     {
       name: "why_runs_wait",
+      effect: "read",
       description:
         "Says why one tenant's runs wait: what its health says to do, how many are due and for how long, and in the last hour how often runs waited for no free slot, their fair share, memory, the workspace's limit, and how long they waited on average.",
       inputSchema: {

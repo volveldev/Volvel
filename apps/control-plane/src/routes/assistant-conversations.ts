@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { Type } from "typebox";
-import { monthBounds, readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
+import { readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
 import { badRequest, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -93,14 +93,46 @@ const Message = Type.Object({
       Type.Literal("length"),
       Type.Literal("refusal"),
       Type.Literal("error"),
+      Type.Literal("waiting"),
+      Type.Literal("rate_limited"),
+      Type.Literal("cap_reached"),
+      Type.Literal("limit"),
+      Type.Literal("stopped"),
       Type.Null(),
     ],
     {
       description:
-        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed.",
+        "Why the reply ended: `end` it finished, `tool` it asked for a tool, `length` it ran out of room, `refusal` the provider declined, `error` it failed, `waiting` it waits for the person to confirm a change, `rate_limited` the provider was busy, `cap_reached` the tenant used its monthly allowance, `limit` it reached the most steps or time one reply may take, `stopped` the person stopped it.",
+    },
+  ),
+  stopMessage: Type.Union([Type.String(), Type.Null()], {
+    description: "What the person was told when the reply ended. Null when nothing needed saying.",
+  }),
+  createdAt: Time,
+});
+
+const Action = Type.Object({
+  id: Id,
+  messageId: Type.String({ description: "The assistant's message that proposed it." }),
+  tool: Type.String(),
+  summary: Type.String({ description: "What it will do, or did, in plain words." }),
+  diff: Type.Unknown({ description: "What it changes, when the tool says. Null otherwise." }),
+  status: Type.Union(
+    [
+      Type.Literal("pending"),
+      Type.Literal("running"),
+      Type.Literal("done"),
+      Type.Literal("declined"),
+      Type.Literal("failed"),
+      Type.Literal("expired"),
+    ],
+    {
+      description:
+        "`pending` waits for the person's Do it; `running`, `done` and `failed` once pressed; `declined` they said no; `expired` it waited 30 minutes, or a new message was sent.",
     },
   ),
   createdAt: Time,
+  decidedAt: Type.Union([Time, Type.Null()]),
 });
 
 const Month = Type.String({
@@ -292,7 +324,14 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           tags: ["assistant"],
           params: Params,
           response: {
-            200: Type.Object({ ...Conversation.properties, messages: Type.Array(Message) }),
+            200: Type.Object({
+              ...Conversation.properties,
+              messages: Type.Array(Message),
+              actions: Type.Array(Action, {
+                description:
+                  "The changes the assistant proposed in it, in the order they are decided. A pending one waits for the person.",
+              }),
+            }),
           },
         },
       },
@@ -306,6 +345,24 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .where("conversation_id", "=", params.id)
           .where("tenant_id", "=", params.t)
           .orderBy("seq")
+          .execute();
+        const actions = await db
+          .selectFrom("assistant_action as a")
+          .innerJoin("assistant_message as m", "m.id", "a.message_id")
+          .select([
+            "a.id",
+            "a.message_id",
+            "a.tool",
+            "a.summary",
+            "a.diff",
+            "a.status",
+            "a.created_at",
+            "a.decided_at",
+          ])
+          .where("a.conversation_id", "=", params.id)
+          .where("a.tenant_id", "=", params.t)
+          .orderBy("m.seq")
+          .orderBy("a.position")
           .execute();
         return {
           ...conversationOf(row),
@@ -322,7 +379,18 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
                 ? null
                 : { input: message.input_tokens ?? 0, output: message.output_tokens ?? 0 },
             stop: message.stop,
+            stopMessage: message.stop_message,
             createdAt: iso(message.created_at),
+          })),
+          actions: actions.map((action) => ({
+            id: action.id,
+            messageId: action.message_id,
+            tool: action.tool,
+            summary: action.summary,
+            diff: action.diff ?? null,
+            status: action.status,
+            createdAt: iso(action.created_at),
+            decidedAt: action.decided_at ? iso(action.decided_at) : null,
           })),
         };
       },
@@ -424,7 +492,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
         schema: {
           summary: "The tokens the assistant used in a month",
           description:
-            "In total and per person, from what each provider reported, counted by when each message was kept. Never what anyone said. A conversation that was deleted no longer counts.",
+            "In total and per person, from what each provider reported, counted when each provider call ended. Never what anyone said. Deleting a conversation does not lower it, so the monthly cap cannot be dodged. Kept 13 months.",
           tags: ["assistant"],
           params: TenantParams,
           querystring: Type.Object({ month: Type.Optional(Month) }),
@@ -435,8 +503,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
               people: Type.Array(
                 Type.Object({
                   memberId: Id,
-                  name: Type.String(),
-                  email: Type.String(),
+                  name: Type.Union([Type.String(), Type.Null()], {
+                    description: "Null for someone no longer on the instance.",
+                  }),
+                  email: Type.Union([Type.String(), Type.Null()]),
                   ...Tokens.properties,
                 }),
                 { description: "Everyone who used any, the most first." },
@@ -447,22 +517,19 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
       },
       async ({ params, query }) => {
         const month = query.month ?? thisMonth();
-        const { from, to } = monthBounds(month);
+        // The counter, not the messages still kept: a deleted conversation still counts.
         const rows = await db
-          .selectFrom("assistant_message as m")
-          .innerJoin("assistant_conversation as c", "c.id", "m.conversation_id")
-          .innerJoin("member", "member.id", "c.member_id")
-          .select((eb) => [
-            "c.member_id",
+          .selectFrom("assistant_usage as u")
+          .leftJoin("member", "member.id", "u.member_id")
+          .select([
+            "u.member_id",
             "member.name",
             "member.email",
-            eb.fn.coalesce(eb.fn.sum<string>("m.input_tokens"), eb.lit(0)).as("input"),
-            eb.fn.coalesce(eb.fn.sum<string>("m.output_tokens"), eb.lit(0)).as("output"),
+            "u.input_tokens as input",
+            "u.output_tokens as output",
           ])
-          .where("m.tenant_id", "=", params.t)
-          .where("m.created_at", ">=", from)
-          .where("m.created_at", "<", to)
-          .groupBy(["c.member_id", "member.name", "member.email"])
+          .where("u.tenant_id", "=", params.t)
+          .where("u.month", "=", month)
           .execute();
         const people = rows
           .map((row) => ({
@@ -474,7 +541,9 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           }))
           .filter((one) => one.input + one.output > 0)
           .sort(
-            (a, b) => b.input + b.output - (a.input + a.output) || a.email.localeCompare(b.email),
+            (a, b) =>
+              b.input + b.output - (a.input + a.output) ||
+              (a.email ?? "").localeCompare(b.email ?? ""),
           );
         return {
           month,

@@ -93,6 +93,8 @@ describe("configuration", () => {
         exportStallSeconds: 60,
         exportMaxMinutes: 30,
         assistantOff: false,
+        assistantMaxSteps: 20,
+        assistantTurnSeconds: 300,
       },
     });
   });
@@ -286,6 +288,18 @@ test("ASSISTANT_OFF turns the assistant off for every tenant, and is true or fal
   expect(loadConfig(valid).limits.assistantOff).toBe(false);
   expect(() => loadConfig({ ...valid, ASSISTANT_OFF: "yes" })).toThrow(
     /ASSISTANT_OFF must be true or false/,
+  );
+});
+
+test("ASSISTANT_MAX_STEPS and ASSISTANT_TURN_SECONDS bound one reply, within bounds", () => {
+  const set = loadConfig({ ...valid, ASSISTANT_MAX_STEPS: "8", ASSISTANT_TURN_SECONDS: "60" });
+  expect(set.limits.assistantMaxSteps).toBe(8);
+  expect(set.limits.assistantTurnSeconds).toBe(60);
+  expect(() => loadConfig({ ...valid, ASSISTANT_MAX_STEPS: "0" })).toThrow(
+    /ASSISTANT_MAX_STEPS must be a whole number from 1 to 200/,
+  );
+  expect(() => loadConfig({ ...valid, ASSISTANT_TURN_SECONDS: "5" })).toThrow(
+    /ASSISTANT_TURN_SECONDS must be a whole number from 10 to 3600/,
   );
 });
 

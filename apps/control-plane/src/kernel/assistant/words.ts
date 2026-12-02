@@ -1,0 +1,102 @@
+/**
+ * What the person reads when a reply of the assistant ends (#262, POLISH-009): what happened,
+ * what they can do, and the setting or permission that decides it. One place, so the stream, the
+ * stored message and the tests say the same.
+ */
+import type { TurnError } from "@volvel/assistant";
+import type { AssistantProvider, AssistantStop } from "@volvel/db";
+
+/** Why a reply ended, as the stream says it. A step's `tool` is never a reply's end. */
+export type ReplyStop = Exclude<AssistantStop, "tool">;
+
+export const REPLY_STOPS: readonly ReplyStop[] = [
+  "end",
+  "waiting",
+  "length",
+  "refusal",
+  "error",
+  "rate_limited",
+  "cap_reached",
+  "limit",
+  "stopped",
+];
+
+/** What each provider's model is called when it declines. */
+export const MODEL_NAMES: Record<AssistantProvider, string> = {
+  anthropic: "Claude",
+  openai: "ChatGPT",
+  gemini: "Gemini",
+  scripted: "The scripted provider",
+};
+
+/** What ended a reply, beyond its reason, for its words. */
+export interface StopDetail {
+  provider?: AssistantProvider | undefined;
+  /** The adapter's error, for `error` and `rate_limited`: its words are the provider's case. */
+  error?: TurnError | undefined;
+  /** Which limit: the steps (`ASSISTANT_MAX_STEPS`) or the time (`ASSISTANT_TURN_SECONDS`). */
+  limit?: { kind: "steps"; steps: number } | { kind: "time"; seconds: number } | undefined;
+  /** How many changes wait for the person, for `waiting`. */
+  waiting?: number | undefined;
+  /** Older messages were left out of what was sent, for `end`. */
+  cut?: boolean | undefined;
+}
+
+export const CAP_WORDS =
+  "This tenant has used its assistant allowance for this month. A tenant admin can raise it under Settings › Assistant.";
+
+export const CUT_WORDS =
+  "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view.";
+
+const duration = (seconds: number) =>
+  seconds % 60 === 0
+    ? `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}`
+    : `${seconds} seconds`;
+
+/** The words for a reply's end. `end` says nothing, unless older messages were left out. */
+export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
+  switch (reason) {
+    case "end":
+      return detail.cut ? CUT_WORDS : "";
+    case "waiting":
+      return (detail.waiting ?? 1) > 1
+        ? `The assistant proposed ${detail.waiting} changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't.`
+        : "The assistant proposed a change, and nothing is done yet. Press Do it to make it, or Don't.";
+    case "length":
+      return "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.";
+    case "refusal":
+      return `${MODEL_NAMES[detail.provider ?? "scripted"]} declined to answer this. Ask in other words, or start a new chat.`;
+    case "rate_limited":
+      return detail.error?.words ?? "The provider is busy. Try again in a minute.";
+    case "error":
+      return (
+        detail.error?.words ??
+        "Something went wrong on the instance while the assistant answered. Try again; if it goes on, an operator can find what happened in the instance's logs."
+      );
+    case "cap_reached":
+      return CAP_WORDS;
+    case "limit":
+      return detail.limit?.kind === "time"
+        ? `The reply took ${duration(detail.limit.seconds)}, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_TURN_SECONDS.`
+        : `The assistant took ${detail.limit?.steps ?? 20} steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS.`;
+    case "stopped":
+      return "Stopped. What was written so far is kept, and nothing more was asked of the provider.";
+  }
+}
+
+/** What the model is told of a change the person declined. */
+export const DECLINED_RESULT =
+  "The person declined this, so it was not done. Do not propose it again unless they ask for it.";
+
+/** What the model is told of a change that was never confirmed. */
+export const EXPIRED_RESULT =
+  "This was not done: the person did not confirm it in time, or moved on. Do not say it was done.";
+
+/** What the person reads when they press a change that is no longer waiting. */
+export const CLOSED_WORDS = {
+  running: "This is being done now.",
+  done: "This was already done.",
+  declined: "This was declined, so it was not done.",
+  failed: "This was tried, and it failed. Ask again if you still want it.",
+  expired: "This was not done. Ask again if you still want it.",
+} as const;

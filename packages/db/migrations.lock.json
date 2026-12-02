@@ -111,5 +111,6 @@
   "0110_step_input.sql": "359260f5525463a1370f969f71e7b244832fe9a062de204d874071a882dfe301",
   "0111_approval_outcomes.sql": "4e0383578b0f773e0ff86ea29004a7112336995c2a407f3253ca693cb831dc0c",
   "0112_assistant.sql": "5135c4678db5003bd8047e579bfff4f91717c94db9eed45727cdbd895a5f7046",
-  "0113_assistant_conversations.sql": "75f62f9b73c49e2e3fd8f1aebbc561e4fde474d5c364e1cf25ac453e8ff13f55"
+  "0113_assistant_conversations.sql": "75f62f9b73c49e2e3fd8f1aebbc561e4fde474d5c364e1cf25ac453e8ff13f55",
+  "0114_assistant_loop.sql": "2f729c9c411eb0a03089c211e86d3ac7d50f71206f54a3cf729020de01d6d85c"
 }
