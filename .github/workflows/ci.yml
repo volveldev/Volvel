@@ -511,7 +511,8 @@ jobs:
         # server all reach each other and Keycloak at localhost, as its realm expects. The
         # instance refuses loopback addresses for tenants unless allowed, and starts workers
         # beside itself only for code the operator writes unless told everyone is trusted:
-        # both are what a developer's machine sets, as .env.example does.
+        # both are what a developer's machine sets, as .env.example does. The assistant's
+        # scripted provider plays Fernhill's scripts, so its specs and measures need no key.
         run: |
           mkdir -p /tmp/vx-mail && chmod 777 /tmp/vx-mail
           docker run -d --name platform --network host \
@@ -525,6 +526,8 @@ jobs:
             -e RUN_MEMORY_FLOOR_MB=512 \
             -e EGRESS_ALLOW=127.0.0.0/8,::1,localhost \
             -e MAIL_CAPTURE_DIR=/mail -v /tmp/vx-mail:/mail \
+            -e ASSISTANT_SCRIPTS_DIR=/assistant-scripts \
+            -v "$PWD/examples/fernhill/setup/assistant-scripts:/assistant-scripts:ro" \
             volvel/volvel:e2e
           for i in $(seq 1 60); do
             curl -fsS http://localhost:8080/api/v1/readyz > /dev/null && exit 0

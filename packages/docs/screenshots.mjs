@@ -9,6 +9,7 @@ import { join } from "node:path";
 import access from "./shots/access.mjs";
 import appBuilder from "./shots/app-builder.mjs";
 import apps from "./shots/apps.mjs";
+import assistant from "./shots/assistant.mjs";
 import basics from "./shots/basics.mjs";
 import { PHONE, THEMES, TIMES, VIEW } from "./shots/common.mjs";
 import configure from "./shots/configure.mjs";
@@ -167,6 +168,7 @@ export const SHOTS = [
   ...appBuilder,
   ...apps,
   ...basics,
+  ...assistant,
   ...configure,
   ...docs,
   ...extensions,

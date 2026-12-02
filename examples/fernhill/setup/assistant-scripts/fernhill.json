@@ -1,0 +1,264 @@
+{
+  "turns": [
+    {
+      "when": "contains",
+      "text": "what does this flow do",
+      "events": [
+        { "type": "tool_call", "name": "where_am_i" },
+        { "type": "usage", "input": 1840, "output": 12 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what does this flow do",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_resource",
+          "input": { "path": "{{where_am_i.object.ref}}" }
+        },
+        { "type": "usage", "input": 2110, "output": 18 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what does this flow do",
+      "events": [
+        {
+          "type": "text",
+          "text": "This flow orders stock that is running low. It asks the supplier for a quote, and an order that costs more than the approval threshold waits for a practice manager to approve it before it is placed.\n\nIt starts by itself when the stock check finds a low line, or by hand with the line, the clinic and the quantity."
+        },
+        { "type": "usage", "input": 3260, "output": 64 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "how do approvals work",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "search_docs",
+          "input": { "query": "approval", "limit": 3 }
+        },
+        { "type": "usage", "input": 1790, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "how do approvals work",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_doc_page",
+          "input": { "path": "{{search_docs.pages.0.path}}" }
+        },
+        { "type": "usage", "input": 2050, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "how do approvals work",
+      "events": [
+        {
+          "type": "text",
+          "text": "An approval step stops a flow until one of the people it names approves or rejects it. They decide it on the Approvals screen, or from the mail it sends them. Approving lets the flow go on; rejecting takes it down its refused path."
+        },
+        { "type": "usage", "input": 4120, "output": 52 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "which stock is low",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": {
+            "table": "inventory",
+            "sort": ["on_hand"],
+            "columns": ["sku", "item", "on_hand", "reorder_at"],
+            "limit": 5
+          }
+        },
+        { "type": "usage", "input": 1880, "output": 22 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "which stock is low",
+      "events": [
+        {
+          "type": "text",
+          "text": "These are the five stock lines with the least on hand, lowest first. Each one at or under its reorder level can be reordered: ask me to reorder the lowest line and I will prepare it for you to confirm."
+        },
+        { "type": "usage", "input": 2640, "output": 48 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "reorder the lowest line",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": { "table": "inventory", "sort": ["on_hand"], "limit": 1 }
+        },
+        { "type": "usage", "input": 1900, "output": 20 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "reorder the lowest line",
+      "events": [
+        { "type": "text", "text": "I can start the reorder flow for that line. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "start_inventory__reorder",
+          "input": {
+            "line": "{{read_rows.rows.0.id}}",
+            "clinic": "northside",
+            "sku": "{{read_rows.rows.0.sku}}",
+            "item": "{{read_rows.rows.0.item}}",
+            "on_hand": "{{read_rows.rows.0.on_hand}}",
+            "quantity": 500
+          }
+        },
+        { "type": "usage", "input": 2380, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "reorder the lowest line",
+      "events": [
+        {
+          "type": "text",
+          "text": "The reorder has started. An order this large waits for a practice manager's approval before it is placed."
+        },
+        { "type": "usage", "input": 2920, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "order more of the lowest line",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": { "table": "inventory", "sort": ["on_hand"], "limit": 1 }
+        },
+        { "type": "usage", "input": 1900, "output": 20 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "order more of the lowest line",
+      "events": [
+        { "type": "text", "text": "I can start the reorder flow for ten more. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "start_inventory__reorder",
+          "input": {
+            "line": "{{read_rows.rows.0.id}}",
+            "clinic": "northside",
+            "sku": "{{read_rows.rows.0.sku}}",
+            "item": "{{read_rows.rows.0.item}}",
+            "on_hand": "{{read_rows.rows.0.on_hand}}",
+            "quantity": 10
+          }
+        },
+        { "type": "usage", "input": 2380, "output": 58 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "order more of the lowest line",
+      "events": [
+        {
+          "type": "text",
+          "text": "Understood. Nothing was started, and I won't ask for it again."
+        },
+        { "type": "usage", "input": 2700, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "approve the stock order",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "decide_approval",
+          "input": {
+            "flowRunId": "{{start_inventory__reorder.flowRunId}}",
+            "node": "approve",
+            "decision": "approve"
+          }
+        },
+        { "type": "usage", "input": 3100, "output": 26 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "approve the stock order",
+      "events": [
+        {
+          "type": "text",
+          "text": "Approved. The flow goes on and places the order with the supplier."
+        },
+        { "type": "usage", "input": 3400, "output": 18 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a flow for large orders",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here is a draft of a flow that asks a practice manager to approve a large order."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_flow",
+          "input": {
+            "path": "assistant/large-orders",
+            "title": "Large orders",
+            "body": {
+              "nodes": {
+                "by_hand": { "type": "trigger", "trigger": { "type": "manual" } },
+                "approve": {
+                  "type": "approval",
+                  "title": "Approve a large order",
+                  "approvers": { "groups": ["practice-managers"] }
+                }
+              },
+              "edges": [{ "from": "by_hand", "to": "approve" }]
+            }
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 140 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a flow for large orders",
+      "events": [
+        {
+          "type": "text",
+          "text": "The draft is saved. Nothing is deployed: open it in the flow editor to test it, and deploy it from there when it is right."
+        },
+        { "type": "usage", "input": 3050, "output": 34 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "tell me everything",
+      "delayMs": 120,
+      "events": [
+        {
+          "type": "text",
+          "text": "Fernhill runs three clinics, Northside, Riverside and Hilltop. Each has its own appointments, stock and invoices, and the practice managers decide the orders that cost more than the threshold. The front desk books visits, checks pets in and takes payments. The reminders go out the day before each visit, and unpaid invoices are chased every Monday. The stock check runs every half hour and starts a reorder for each line at or under its level. This answer is long on purpose, so that it can be stopped before it ends."
+        },
+        { "type": "usage", "input": 1500, "output": 120 }
+      ]
+    }
+  ]
+}

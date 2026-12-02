@@ -182,7 +182,7 @@ describe("a reply streams in (#268)", () => {
     const log = within(panel()).getByRole("log", { name: "Conversation" });
     await within(log).findByText("Half of it");
     fireEvent.click(within(panel()).getByRole("button", { name: "Stop" }));
-    await within(panel()).findByText("Stopped");
+    await within(panel()).findByText(/^Stopped\. What was written so far is kept/);
     await waitFor(() => expect(within(panel()).getByRole("button", { name: "Send" })).toBeTruthy());
     expect(within(log).getByText("Half of it")).toBeTruthy();
     expect(document.activeElement).toBe(composer());
@@ -222,10 +222,14 @@ describe("what a failure says, with the typed words kept (POLISH-001, -009, -012
   });
 
   test("over the monthly cap: the line says when it starts again, and there is no composer", async () => {
-    await refused({ status: 429, code: "cap_reached", detail: "Used." });
-    await within(panel()).findByText(
-      /used its assistant allowance for the month\. It starts again on/,
-    );
+    // The instance's words, which it says during a reply too.
+    await refused({
+      status: 429,
+      code: "cap_reached",
+      detail:
+        "Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on 2027-01-01 (UTC), or when a tenant admin raises the cap under Governance › AI assistant.",
+    });
+    await within(panel()).findByText(/^Stopped for this month: .* starts again on 2027-01-01/);
     expect(within(panel()).queryByRole("textbox", { name: "Message the assistant" })).toBeNull();
     // The words are kept for the conversation, for when it can be sent.
     expect(sessionStorage.getItem("vx.assistant.draft:t1:c1")).toBe("Keep these words");
@@ -265,11 +269,15 @@ describe("the assistant's states, from what the instance says (#260)", () => {
 
   test("off for the tenant, and off by the operator", async () => {
     expect((await blocked({ state: "off", offBy: "tenant" })).textContent).toBe(
-      "The assistant is off for this tenant.",
+      "The assistant is turned off for this tenant. A tenant admin can turn it on under Governance › AI assistant.",
+    );
+    cleanup();
+    expect((await blocked({ state: "off", offBy: "operator" })).textContent).toBe(
+      "An operator of this instance turned the assistant off for this tenant. Only an operator can turn it on again.",
     );
     cleanup();
     expect((await blocked({ state: "off", offBy: "instance" })).textContent).toBe(
-      "The instance's operator has turned the assistant off.",
+      "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF. Only an operator can turn it on again.",
     );
   });
 
@@ -317,7 +325,7 @@ describe("a kept conversation", () => {
     act(() => openAssistant("c1"));
     await within(panel()).findByRole("heading", { name: "Reorders" });
     expect(
-      within(panel()).getAllByText("The reply was cut off at the model's limit."),
+      within(panel()).getAllByText(/^The reply reached the most the model may write at once/),
     ).toHaveLength(2);
     expect(within(panel()).getByText(/Claude declined to answer this/)).toBeTruthy();
     expect(within(panel()).getByText(/Anthropic is limiting requests/)).toBeTruthy();

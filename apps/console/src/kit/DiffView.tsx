@@ -41,6 +41,10 @@ export function DiffView({
       ) : (
         <pre
           data-testid={testId}
+          // A box that scrolls is reached by the keyboard to scroll it: a narrow panel (the
+          // assistant's card on a phone, #270) scrolls a long line sideways.
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
+          tabIndex={0}
           style={{ maxHeight }}
           className="m-0 overflow-auto rounded-control border border-line bg-sunken p-3 font-mono text-code-sm leading-5"
         >

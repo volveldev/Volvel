@@ -31,6 +31,7 @@ import {
   closeHelp,
   getSlot,
   HelpTopic,
+  helpKey,
   openHelp,
   resetHelp,
   setSectionTopic,
@@ -755,6 +756,24 @@ describe("a field of a form written by hand", () => {
 
 test("help is on F1 everywhere, a field included, and on ⌘/", () => {
   expect(SHORTCUTS.help.keys).toEqual(["F1", "Mod+/"]);
+});
+
+test("F1 from inside the assistant opens the help about the assistant; anywhere else, the screen's (#270)", () => {
+  resetHelp();
+  const panel = document.createElement("aside");
+  panel.id = "slot-panel-assistant";
+  const composer = document.createElement("textarea");
+  panel.append(composer);
+  document.body.append(panel);
+  act(() => helpKey({ target: composer }));
+  expect(getSlot()).toMatchObject({ open: true, tab: "help", target: "volvel-assistant" });
+  resetHelp();
+  act(() => helpKey({ target: document.body }));
+  expect(getSlot()).toMatchObject({ open: true, tab: "help" });
+  expect(getSlot().target).toBeUndefined();
+  act(() => helpKey({ target: document.body }));
+  expect(getSlot().open).toBe(false);
+  panel.remove();
 });
 
 describe("the right-hand slot: the help and the assistant, two tabs of one dock (#268)", () => {

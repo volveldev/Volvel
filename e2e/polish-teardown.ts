@@ -10,10 +10,12 @@ import { sharedFile } from "./polish-setup.ts";
 export default async function teardown() {
   const file = sharedFile(process.pid);
   if (!existsSync(file)) return;
-  const { tenant, W, waitingRun } = JSON.parse(readFileSync(file, "utf8")) as {
+  const { tenant, W, waitingRun, assistant } = JSON.parse(readFileSync(file, "utf8")) as {
     tenant: { id: string; slug: string };
     W?: string;
     waitingRun?: string;
+    /** The assistant's own tenant (#270), when the instance offered the scripted provider. */
+    assistant?: { tenant: { id: string; slug: string } };
   };
   const base = process.env.E2E_URL ?? "http://localhost:8080";
   // The auth library refuses a sign-in that does not say where it comes from.
@@ -36,6 +38,15 @@ export default async function teardown() {
       console.warn(
         `The polish tenant ${tenant.slug} was not deleted: ${deleted.status()} ${await deleted.text()}`,
       );
+    if (signedIn.ok() && assistant) {
+      const gone = await api.post(`/api/v1/tenants/${assistant.tenant.id}/deletion`, {
+        data: { confirm: assistant.tenant.slug },
+      });
+      if (!gone.ok())
+        console.warn(
+          `The polish tenant ${assistant.tenant.slug} was not deleted: ${gone.status()} ${await gone.text()}`,
+        );
+    }
   } finally {
     await api.dispose();
     rmSync(file, { force: true });

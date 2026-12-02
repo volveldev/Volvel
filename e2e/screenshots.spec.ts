@@ -4,6 +4,7 @@ import { CLOCK, fileName, missing, SHOTS, writeIndex } from "../packages/docs/sc
 import { scenes as access } from "./scenes/access.ts";
 import { scenes as appBuilder } from "./scenes/app-builder.ts";
 import { scenes as apps } from "./scenes/apps.ts";
+import { scenes as assistant } from "./scenes/assistant.ts";
 import { scenes as basics } from "./scenes/basics.ts";
 import { scenes as configure } from "./scenes/configure.ts";
 import { scenes as docs } from "./scenes/docs.ts";
@@ -61,6 +62,7 @@ const SCENES: Record<string, Scene> = {
   ...access,
   ...appBuilder,
   ...apps,
+  ...assistant,
   ...basics,
   ...configure,
   ...docs,
@@ -88,6 +90,8 @@ type Look = {
 };
 type Step = Look & {
   press?: string;
+  /** Text typed into what has the focus, as a person types it. */
+  type?: string;
   focus?: string;
   click?: { role: string; name: string | RegExp };
 };
@@ -118,6 +122,7 @@ const ready = async (page: Page, looks: Look[]) => {
 /** One thing a person does before the picture. */
 const act = async (page: Page, step: Step) => {
   if (step.focus) await page.locator(step.focus).focus();
+  else if (step.type !== undefined) await page.keyboard.type(step.type);
   else if (step.press) await page.keyboard.press(step.press);
   else if (step.click)
     await page.getByRole(step.click.role as never, { name: step.click.name }).click();

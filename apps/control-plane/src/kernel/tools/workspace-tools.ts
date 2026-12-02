@@ -23,6 +23,7 @@ import { flowKnown } from "../flows/known.js";
 import { tenantHealth } from "../health.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { rowsInWords } from "./row-words.js";
 import { inputWords, shortened } from "./words.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */
@@ -174,11 +175,11 @@ export async function workspaceTools(
   const keyed = (schema: Record<string, unknown>, keyName: string) =>
     ownKey ? withKey(schema, keyName) : schema;
   /** What a run or a start will be given, in words, without the retry key. */
-  const given = (args: Record<string, unknown>, keyName: string) => {
-    const { [keyName]: _key, ...input } = args;
-    return inputWords(input);
-  };
   const target = { tenantId: workspace.tenantId, workspaceId: workspace.id };
+  const given = async (args: Record<string, unknown>, keyName: string, schema: unknown) => {
+    const { [keyName]: _key, ...input } = args;
+    return inputWords(await rowsInWords(kernel, ctx, workspace, schema, input));
+  };
   const tools: Tool[] = [];
   const resources = await db
     .selectFrom("resource")
@@ -305,7 +306,9 @@ export async function workspaceTools(
         failed: endedBadly,
         effect: "operate",
         permission: "run:write",
-        describe: (args) => ({ summary: `Run \`${resource.path}\`${given(args, keyName)}.` }),
+        describe: async (args) => ({
+          summary: `Run \`${resource.path}\`${await given(args, keyName, declared)}.`,
+        }),
         call: async (args, options) => {
           await ctx.authorize("run:write", scope);
           const { key: given, rest: input } = splitKey(args, keyName);
@@ -374,7 +377,9 @@ export async function workspaceTools(
         failed: endedBadly,
         effect: "operate",
         permission: "flow_run:write",
-        describe: (args) => ({ summary: `Start \`${resource.path}\`${given(args, keyName)}.` }),
+        describe: async (args) => ({
+          summary: `Start \`${resource.path}\`${await given(args, keyName, declared)}.`,
+        }),
         call: async (args, options) => {
           await ctx.authorize("flow_run:write", scope);
           const { key: given, rest: input } = splitKey(args, keyName);

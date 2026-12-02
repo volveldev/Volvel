@@ -1,0 +1,70 @@
+// The pictures of the area "assistant". Each entry is described at SHOTS in ../screenshots.mjs;
+// its `setup` names a scene of e2e/scenes/assistant.ts (or "handbook", "visit-notes", "fernhill").
+import { PHONE, THEMES, TIMES, VIEW } from "./common.mjs";
+
+const MAYA = "fernhill:maya.brooks@fernhill.example";
+const COMPOSER = { role: "textbox", name: "Message the assistant" };
+
+const shot = (name, address, setup, ready, extra = {}) => ({
+  name,
+  address,
+  as: MAYA,
+  setup,
+  themes: THEMES,
+  viewport: VIEW,
+  ready,
+  steps: [],
+  // When a thing was used or said is the day the pictures are taken.
+  mask: [...TIMES, "text=/^\\d{4}-\\d\\d-\\d\\d$/"],
+  ...extra,
+});
+
+/** Asks the assistant a question as a person does: type it, press Enter. */
+const ask = (text) => [{ type: text }, { press: "Enter" }];
+
+export default [
+  // The tenant admin's screen, with the assistant turned on and the scripted provider.
+  shot(
+    "console/assistant-settings",
+    "assistant",
+    "assistant-settings",
+    [
+      { role: "region", name: "Who can use it" },
+      { role: "region", name: "Usage this month" },
+    ],
+    {
+      // Tall, so that the usage and who can use it are on the picture.
+      viewport: { width: 1440, height: 1250 },
+      // What was used grows with every conversation the pictures and the tests start.
+      mask: [...TIMES, "text=/tokens, with/", "text=/ sent · /"],
+    },
+  ),
+  // Beside the work, with a change waiting for Do it or Don't. Nothing is pressed.
+  shot(
+    "console/assistant-change",
+    "flows/inventory/reorder?assistant=",
+    "assistant-sandbox",
+    [COMPOSER],
+    {
+      steps: [
+        ...ask("Order more of the lowest line"),
+        { role: "button", name: "Do it" },
+        { role: "button", name: "Don't" },
+      ],
+    },
+  ),
+  // At a phone's width the assistant takes the whole screen.
+  shot(
+    "console/assistant-phone",
+    "flows/inventory/reorder?assistant=",
+    "assistant-sandbox",
+    [COMPOSER],
+    {
+      viewport: PHONE,
+      steps: [
+        ...ask("How do approvals work?"),
+        { within: { role: "log", name: "Conversation" }, text: "An approval step stops a flow" },
+      ],
+    },
+  ),
+];

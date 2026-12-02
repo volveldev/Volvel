@@ -9,6 +9,7 @@ pages:
   - scripts
   - apps
   - docs
+  - assistant
   - app-builder
   - operate
   - configure

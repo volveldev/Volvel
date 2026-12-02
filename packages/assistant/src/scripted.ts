@@ -10,6 +10,9 @@
  *   the first answers the message, the second answers after the first's tool results, and so on;
  * - otherwise the turns without `when` are played in order through the conversation: the first
  *   answers the first step, the second the next step, whoever asked.
+ *
+ * A string `{{tool_name.path}}` in a tool call's input is what that tool last returned in the
+ * conversation, at that path (`resolveInput`).
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -104,6 +107,60 @@ export function turnFor(script: Script, prompt: LanguageModelV4Prompt): [ScriptT
   }
   const ordered = script.turns.filter((t) => t.when === undefined);
   return [ordered[steps] ?? NO_TURN, steps];
+}
+
+/** `{{tool_name.path.to.value}}`: a value an earlier tool of the conversation returned. */
+const REFERENCE = /^\{\{([A-Za-z0-9_-]+)((?:\.[^.{}]+)*)\}\}$/;
+
+/** What each tool last returned in the conversation, by the tool's name. */
+function resultsIn(prompt: LanguageModelV4Prompt): Map<string, unknown> {
+  const results = new Map<string, unknown>();
+  for (const message of prompt) {
+    if (message.role !== "tool") continue;
+    for (const part of message.content) {
+      if (part.type !== "tool-result") continue;
+      const output = part.output as { type: string; value?: unknown };
+      let value = output.value;
+      if (typeof value === "string") {
+        try {
+          value = JSON.parse(value);
+        } catch {
+          // Text that is not JSON is the value itself.
+        }
+      }
+      results.set(part.toolName, value);
+    }
+  }
+  return results;
+}
+
+/**
+ * A tool call's input with each `{{tool_name.path}}` string replaced by what that tool last
+ * returned at that path (`rows.0.id`), so a script can act on what it read: start a flow for the
+ * row it found, or approve the run it started. A reference that finds nothing is left as written.
+ */
+export function resolveInput(input: JSONValue, prompt: LanguageModelV4Prompt): JSONValue {
+  const results = resultsIn(prompt);
+  const resolve = (value: JSONValue): JSONValue => {
+    if (typeof value === "string") {
+      const found = REFERENCE.exec(value);
+      if (!found || !results.has(found[1] as string)) return value;
+      let at: unknown = results.get(found[1] as string);
+      for (const key of (found[2] ?? "").split(".").slice(1)) {
+        if (at === null || typeof at !== "object") return value;
+        at = (at as Record<string, unknown>)[key];
+      }
+      return at === undefined ? value : (at as JSONValue);
+    }
+    if (Array.isArray(value)) return value.map(resolve);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, one]) => [key, resolve(one as JSONValue)]),
+      );
+    }
+    return value;
+  };
+  return resolve(input);
 }
 
 function failure(event: Extract<ScriptEvent, { type: "error" }>): Error {
@@ -202,7 +259,7 @@ export function scriptedModel(script: Script, options: ScriptedModelOptions = {}
                     type: "tool-call",
                     toolCallId: event.id ?? `call_${id}`,
                     toolName: event.name,
-                    input: JSON.stringify(event.input ?? {}),
+                    input: JSON.stringify(resolveInput(event.input ?? {}, call.prompt)),
                     ...withMeta(event.meta),
                   });
                   break;

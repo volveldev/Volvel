@@ -19,8 +19,8 @@ import {
   inputProblem,
 } from "../kernel/assistant/tools.js";
 import {
-  CAP_WORDS,
   CLOSED_WORDS,
+  capWords,
   DECLINED_RESULT,
   EXPIRED_RESULT,
   stopWords,
@@ -381,7 +381,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           throw new HttpError(400, "bad_request", "Say something to the assistant.");
         const settings = await readySettings(params.t);
         if (await capReached(params.t, settings.cap)) {
-          throw new HttpError(429, "cap_reached", CAP_WORDS);
+          throw new HttpError(429, "cap_reached", capWords());
         }
         const screen = screenContext(body.context ?? null);
         const named = body.context?.workspaceId;

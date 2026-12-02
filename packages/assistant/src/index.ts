@@ -69,6 +69,7 @@ export {
 } from "./schema.js";
 export {
   loadScripts,
+  resolveInput,
   SCRIPTED_KEY,
   SCRIPTED_META_KEY,
   SCRIPTED_MODELS,

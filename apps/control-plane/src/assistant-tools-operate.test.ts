@@ -43,6 +43,7 @@ let dev: string;
 let alice: Client;
 let worker: Worker;
 let working: Promise<unknown>;
+let line: string;
 const people: Record<string, { id: string; client: Client }> = {};
 
 // ---------------------------------------------------------------- the stand-in provider
@@ -90,12 +91,42 @@ const ORDER_INPUT = {
   additionalProperties: false,
 };
 
+const RESTOCK_INPUT = {
+  type: "object",
+  properties: {
+    line: { type: "string", format: "uuid", "x-row-of": "stock_lines", title: "Stock line" },
+    quantity: { type: "integer" },
+  },
+  required: ["line", "quantity"],
+};
+
 function bundle(): Bundle {
   const unsigned = {
     formatVersion: 5 as const,
     sdkVersion: "0.5.0",
     core: { min: "0.0.0", below: "99.0.0" },
     manifests: [
+      {
+        kind: "table",
+        schemaVersion: 1,
+        path: "stock_lines",
+        ownership: "code" as const,
+        body: { columns: { name: { type: "text", required: true } }, display: "name" },
+      },
+      {
+        kind: "flow",
+        schemaVersion: 1,
+        path: "inventory/restock",
+        ownership: "code" as const,
+        body: {
+          description: "Restocks one line of stock.",
+          nodes: {
+            by_hand: { type: "trigger", trigger: { type: "manual", input: RESTOCK_INPUT } },
+            place: { type: "set", values: { placed: "trigger.quantity" } },
+          },
+          edges: [{ from: "by_hand", to: "place" }],
+        },
+      },
       script("inventory/quote", "quote", {
         description: "Asks the supplier what an order would cost.",
         input: ORDER_INPUT,
@@ -282,6 +313,13 @@ beforeAll(async () => {
   const deployed = await alice.post(`${ws()}/deployments`, { bundleId: uploaded.body.id });
   expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
 
+  const lines = await alice.post(`${ws()}/rows/stock_lines`, {
+    rows: [{ name: "Gastrointestinal diet, canine, 27.5 lb bag" }],
+  });
+  expect(lines.status, JSON.stringify(lines.body)).toBe(201);
+  line = lines.body.items?.[0]?.id ?? lines.body.rows?.[0]?.id;
+  expect(line, JSON.stringify(lines.body)).toBeTruthy();
+
   const role = async (name: string, permissions: string[]) => {
     const made = await alice.post(`/tenants/${tenant}/roles`, { name, permissions });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
@@ -346,6 +384,18 @@ beforeAll(async () => {
     [{ type: "text", text: "The order is placed." }],
   );
   say(
+    "restock the stock line",
+    [
+      {
+        type: "tool_call",
+        id: "call_restock",
+        name: "start_inventory__restock",
+        input: { line, quantity: 5 },
+      },
+    ],
+    [{ type: "text", text: "Restocked." }],
+  );
+  say(
     "quote SKU-118",
     [
       {
@@ -389,6 +439,7 @@ describe("the shared list", () => {
       "run_inventory__quote",
       "run_inventory__supplier_check",
       "start_inventory__reorder",
+      "start_inventory__restock",
     ]);
     expect(tools.find((tool) => tool.name === "decide_approval")?.effect).toBe("decide");
     for (const tool of tools) {
@@ -445,6 +496,66 @@ describe("what each write says it will do", () => {
     expect(
       await mcp?.describe?.({ sku: "SKU-118", quantity: 40, idempotencyKey: "retry-1" }),
     ).toEqual({ summary: "Run `inventory/quote` with sku SKU-118, quantity 40." });
+  });
+
+  test("a row named by its ID is said by its display value; a row that is not found keeps its ID", async () => {
+    const restock = (await toolsOf("uma")).find((tool) => tool.name === "start_inventory__restock");
+    expect(await restock?.describe?.({ line, quantity: 5 })).toEqual({
+      summary:
+        "Start `inventory/restock` with line Gastrointestinal diet, canine, 27.5 lb bag, quantity 5.",
+    });
+    const gone = "01a235a7-82da-720f-8e35-ac24bda0179e";
+    expect(await restock?.describe?.({ line: gone, quantity: 5 })).toEqual({
+      summary: `Start \`inventory/restock\` with line ${gone}, quantity 5.`,
+    });
+    // Someone who may not read the table keeps the ID.
+    const blind = await workspaceTools(
+      t.kernel,
+      { ...callerOf("uma"), allowed: async (permission) => permission === "flow_run:write" },
+      workspace(),
+      ASSISTANT,
+    );
+    expect(
+      await blind
+        .find((tool) => tool.name === "start_inventory__restock")
+        ?.describe?.({
+          line,
+          quantity: 5,
+        }),
+    ).toEqual({ summary: `Start \`inventory/restock\` with line ${line}, quantity 5.` });
+  });
+
+  test("the card and its details name the row by its display value, and still do when it is read again", async () => {
+    const id = await conversation("uma");
+    const asked = await ask("uma", id, "restock the stock line");
+    const action = actionOf(asked.events);
+    expect(action.summary).toBe(
+      "Start `inventory/restock` with line Gastrointestinal diet, canine, 27.5 lb bag, quantity 5.",
+    );
+    const read = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
+    const shown = read?.body.actions.find((one: Any) => one.id === action.id);
+    expect(shown.inputs).toEqual([
+      { name: "line", value: "Gastrointestinal diet, canine, 27.5 lb bag" },
+      { name: "quantity", value: "5" },
+    ]);
+    // What is kept to run is the ID, untouched.
+    const kept = await t.db
+      .selectFrom("assistant_action")
+      .select("input")
+      .where("id", "=", action.id)
+      .executeTakeFirstOrThrow();
+    expect(kept.input).toEqual({ line, quantity: 5 });
+    // A row that is not there keeps its ID in the details.
+    await t.db
+      .updateTable("assistant_action")
+      .set({ input: JSON.stringify({ line: "01a235a7-82da-720f-8e35-ac24bda0179e", quantity: 5 }) })
+      .where("id", "=", action.id)
+      .execute();
+    const again = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
+    expect(again?.body.actions[0].inputs[0]).toEqual({
+      name: "line",
+      value: "01a235a7-82da-720f-8e35-ac24bda0179e",
+    });
   });
 
   test("a secret-named input is redacted, a long one shortened, and nothing is raw JSON", async () => {

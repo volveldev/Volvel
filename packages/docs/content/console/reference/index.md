@@ -10,6 +10,7 @@ pages:
   - app-builder
   - operate
   - queries
+  - assistant
 ---
 
 - [Screens](screens/index): what each screen shows and does.

@@ -2,13 +2,16 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { Type } from "typebox";
 import { ACTION_TTL_MS } from "../kernel/assistant/loop.js";
+import { assistantCaller } from "../kernel/assistant/tools.js";
 import { WROTE_AGAIN } from "../kernel/assistant/words.js";
 import { readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
 import { badRequest, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { effectivePolicy } from "../kernel/retention.js";
+import { rowsInWords } from "../kernel/tools/row-words.js";
 import { valueWords } from "../kernel/tools/words.js";
+import { workspaceTools } from "../kernel/tools/workspace-tools.js";
 import { PageQuery, pageOf } from "../pagination.js";
 import {
   AnyObject,
@@ -412,6 +415,47 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .orderBy("m.seq")
           .orderBy("a.position")
           .execute();
+        // A row an input names by ID is shown by its display value, as this person may read it: the
+        // tool's schema says which inputs name rows, so the tools of the action's workspace are read.
+        const tools = new Map<string, Awaited<ReturnType<typeof workspaceTools>>>();
+        const shown = new Map<string, Record<string, unknown>>();
+        for (const action of actions) {
+          const input = action.input;
+          if (!action.workspace_id || !action.workspace_slug) continue;
+          if (input === null || typeof input !== "object" || Array.isArray(input)) continue;
+          if (
+            !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(
+              JSON.stringify(input),
+            )
+          )
+            continue;
+          const workspace = {
+            id: action.workspace_id,
+            tenantId: params.t,
+            slug: action.workspace_slug,
+          };
+          const caller = assistantCaller(ctx, { conversationId: params.id });
+          let offered = tools.get(workspace.id);
+          if (!offered) {
+            offered = await workspaceTools(kernel, caller, workspace, {
+              via: "assistant",
+              mask: "always",
+            });
+            tools.set(workspace.id, offered);
+          }
+          const tool = offered.find((one) => one.name === action.tool);
+          if (!tool) continue;
+          shown.set(
+            action.id,
+            await rowsInWords(
+              kernel,
+              caller,
+              workspace,
+              tool.inputSchema,
+              input as Record<string, unknown>,
+            ),
+          );
+        }
         return {
           ...conversationOf(row),
           messages: messages.map((message) => ({
@@ -439,9 +483,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             status: action.status,
             callId: action.call_id,
             inputs: Object.entries(
-              action.input && typeof action.input === "object" && !Array.isArray(action.input)
-                ? (action.input as Record<string, unknown>)
-                : {},
+              shown.get(action.id) ??
+                (action.input && typeof action.input === "object" && !Array.isArray(action.input)
+                  ? (action.input as Record<string, unknown>)
+                  : {}),
             ).map(([name, value]) => ({ name, value: valueWords(name, value) })),
             workspace:
               action.workspace_id && action.workspace_slug && action.workspace_name

@@ -2,7 +2,6 @@ import { useSyncExternalStore } from "react";
 import { ApiError, api, apiFetch, invalidatePrefix, read, setRead } from "../api.ts";
 import { setConversation } from "../help/store.ts";
 import { fetchStream } from "../kit/fetchStream.ts";
-import { day } from "../kit/format.ts";
 import type { AssistantContext } from "./context.ts";
 
 /**
@@ -154,12 +153,6 @@ export function useChat(tenantId: string, conversation: string | undefined): Cha
 export const conversationPath = (tenantId: string, id: string) =>
   `/tenants/${tenantId}/assistant/conversations/${id}`;
 
-/** The first day of next month, when a monthly allowance starts again (UTC, as it is counted). */
-export function nextMonth(now = new Date()): string {
-  // The first of the month as a day on the calendar, written as the console writes days.
-  return day(new Date(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-}
-
 /** What a refusal before the stream opened means for the panel. */
 export function failureOf(error: unknown): Failure {
   if (error instanceof ApiError) {
@@ -180,12 +173,8 @@ function kindOf(error: ApiError): Failure {
       words: "You don't have the assistant. A tenant admin can give it to you.",
     };
   }
-  if (error.code === "cap_reached") {
-    return {
-      kind: "cap",
-      words: `This tenant has used its assistant allowance for the month. It starts again on ${nextMonth()}.`,
-    };
-  }
+  // The instance's words, the same before a reply and during one (#270).
+  if (error.code === "cap_reached") return { kind: "cap", words: error.message };
   if (error.code === "assistant_off") return { kind: "off", words: error.message };
   if (error.code === "assistant_not_set_up") return { kind: "not_set_up", words: error.message };
   if (error.status === 404) {

@@ -75,21 +75,22 @@ function useDraft(key: string): [string, (text: string) => void] {
 /** What the person reads when a reply ends other than plainly (#262's words, when it sent some). */
 export function stopWords(reason: StopReason, message: string | null): string {
   if (message) return message;
+  // The instance's own words (kernel/assistant/words.ts), for a reply kept without them (#270).
   switch (reason) {
     case "stopped":
-      return "Stopped";
+      return "Stopped. What was written so far is kept, and nothing more was asked of the provider.";
     case "length":
-      return "The reply was cut off at the model's limit.";
+      return "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time.";
     case "refusal":
-      return "The model declined to answer this.";
+      return "The model declined to answer this. Ask in other words, or start a new chat.";
     case "rate_limited":
-      return "The provider is limiting requests. Try again in a minute.";
+      return "The provider is busy. Try again in a minute.";
     case "error":
-      return "Something went wrong while the assistant answered. Try again.";
+      return "Something went wrong on the instance while the assistant answered. Try again; if it goes on, an operator can find what happened in the instance's logs.";
     case "limit":
-      return "The reply took the most steps or time one reply may take, and was stopped.";
+      return "The reply took the most steps or time one reply may take, and was stopped. Ask it to go on, or ask for less at a time.";
     case "waiting":
-      return "A change waits for you. Nothing is done until you press Do it.";
+      return "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't.";
     default:
       return "";
   }
@@ -316,10 +317,13 @@ export function AssistantPanel({
   ) : capped ? (
     failure.words
   ) : state === "off" ? (
+    // Who turned it off, in the instance's words when it refuses a message (#270).
     access.state?.state === "off" && access.state.offBy === "tenant" ? (
-      "The assistant is off for this tenant."
+      "The assistant is turned off for this tenant. A tenant admin can turn it on under Governance › AI assistant."
+    ) : access.state?.state === "off" && access.state.offBy === "operator" ? (
+      "An operator of this instance turned the assistant off for this tenant. Only an operator can turn it on again."
     ) : (
-      "The instance's operator has turned the assistant off."
+      "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF. Only an operator can turn it on again."
     )
   ) : state === "not_set_up" ? (
     <>

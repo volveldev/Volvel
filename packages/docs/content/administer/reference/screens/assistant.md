@@ -18,7 +18,7 @@ Each tenant brings its own key and pays its own provider. Using the assistant is
 | **Test key** | Asks the provider whether the key works, and which models it can use. The answer is a line under the key: "The key works. It can use 14 models.", or why it did not: the key refused, the provider busy, or the provider not answering. A tenant can test a key at most 20 times a minute. |
 | **Model** | The models the key can use, read from the provider, so new models appear without an update to Volvel. The one to start with is marked "(Suggested)": Claude `claude-opus-5-5`, ChatGPT `gpt-6.2-sol` (Sol), Gemini `gemini-4-neon` (Neon). A model the key can no longer use is shown as "(not offered)", with "This key can no longer use <model>. Choose another." |
 | **Turned on** | Turns the assistant on for the people who have it. It can only be turned on with a working key and a model: otherwise the field says "Turning it on needs a working key and a model." Removing the key turns it off. |
-| **Monthly cap (tokens)** | Tokens a month, sent and written together. Empty means no cap; otherwise a whole number from 1 to 1,000,000,000,000, or the field says "A whole number of tokens from 1 to 1,000,000,000,000, or empty for no cap." Past it, the assistant says so to whoever uses it and stops until the 1st of the next month (UTC). A cap below what was used this month is accepted, and stops it at once. |
+| **Monthly cap (tokens)** | Tokens a month, sent and written together. Empty means no cap; otherwise a whole number from 1 to 1,000,000,000,000, or the field says "A whole number of tokens from 1 to 1,000,000,000,000, or empty for no cap." Past it, the assistant says so to whoever uses it, in "Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on <YYYY-MM-DD> (UTC), or when a tenant admin raises the cap under Governance › AI assistant.", and stops until the 1st of the next month (UTC). A cap below what was used this month is accepted, and stops it at once. |
 
 ## Usage this month
 
@@ -67,7 +67,7 @@ After saving: "The assistant's settings are saved." **Discard** puts everything 
 | Provider busy | "The provider is busy. Try again in a minute.", or in the time the provider asked for. |
 | Model list not read | The picker keeps the saved model and says why the list could not be read. |
 | Over the cap | "Stopped for this month.", with the date it starts again. |
-| Turned off by the instance | "The instance's operator has turned the assistant off…", for every tenant (`ASSISTANT_OFF`) or for this one. The form can't be changed until an operator turns it back on. |
+| Turned off by the instance | "An operator of this instance turned the assistant off for this tenant." or "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF.", then "Only an operator can turn it on again. Nobody can use it, and these settings can't be changed until it is back." |
 | Read only | "You can see the assistant's settings, not change it. It needs `assistant_settings:write`." There is no **Save**, **Test key** or **Replace**. |
 | Not allowed | Without `assistant_settings:read` the screen is not in the navigation, and its address says the permission is missing. |
 
@@ -84,3 +84,6 @@ After saving: "The assistant's settings are saved." **Discard** puts everything 
 
 - [Retention](retention): how long assistant conversations are kept.
 - [Members and access](members)
+- [Set up the AI assistant](../../how-to/assistant/set-up-the-assistant): the steps, from a provider's API key to giving it to people.
+- [What the assistant sends to its provider](../../explanation/assistant/what-the-assistant-sends)
+- [What the assistant costs](../../explanation/assistant/what-it-costs): tokens, usage and the monthly cap.

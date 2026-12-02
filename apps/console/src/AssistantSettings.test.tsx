@@ -371,7 +371,7 @@ test("turned off by the instance: the notice, and the form read only", async () 
   show(<AssistantSettings base={base} tenantId="t1" />);
   expect(
     await screen.findByText(
-      /The instance's operator has turned the assistant off, for every tenant/,
+      /An operator turned the assistant off for this whole instance, with ASSISTANT_OFF\./,
     ),
   ).toBeTruthy();
   expect(

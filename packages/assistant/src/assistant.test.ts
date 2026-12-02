@@ -17,6 +17,7 @@ import { ERROR_KINDS, type TurnEvent } from "./events.js";
 import { leanSchema, prepareTools, translateSchema } from "./schema.js";
 import {
   loadScripts,
+  resolveInput,
   SCRIPTED_KEY,
   type Script,
   scriptedAdapter,
@@ -145,6 +146,59 @@ describe("a scripted conversation", () => {
     expect(said(turnFor(script, prompt([...later, ...later.slice(1)])))).toContain(
       "no turn for this message",
     );
+  });
+
+  test("a tool call's input can name what an earlier tool returned", () => {
+    const messages: Message[] = [
+      ask("Reorder the low line"),
+      { role: "assistant", parts: [{ type: "tool_call", id: "a", name: "read_rows", input: {} }] },
+      {
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: "a",
+            name: "read_rows",
+            content: { rows: [{ id: "row-1", on_hand: 2 }] },
+            isError: false,
+          },
+        ],
+      },
+      { role: "assistant", parts: [{ type: "tool_call", id: "b", name: "start", input: {} }] },
+      {
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: "b",
+            name: "start",
+            content: JSON.stringify({ flowRunId: "fr-9" }),
+            isError: false,
+          },
+        ],
+      },
+    ];
+    const prompt = toPrompt("s", messages, "scripted");
+    expect(
+      resolveInput(
+        {
+          line: "{{read_rows.rows.0.id}}",
+          on_hand: "{{read_rows.rows.0.on_hand}}",
+          run: ["{{start.flowRunId}}"],
+          missing: "{{read_rows.rows.5.id}}",
+          unknown: "{{get_run.id}}",
+          plain: "SKU-118",
+        },
+        prompt,
+      ),
+    ).toEqual({
+      line: "row-1",
+      on_hand: 2,
+      run: ["fr-9"],
+      missing: "{{read_rows.rows.5.id}}",
+      unknown: "{{get_run.id}}",
+      plain: "SKU-118",
+    });
   });
 
   test("aborting mid-reply ends with canceled within 100 ms and aborts the model's request", async () => {
