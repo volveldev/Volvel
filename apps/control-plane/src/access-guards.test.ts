@@ -594,11 +594,13 @@ describe("the last person who can administer stays (ACC-09, ACC-10, GOV-04)", ()
 
   test("an admin removed while their own removal of the other waited is refused, not told they are the last", async () => {
     const a = await tenantWith("race2", ["rex", "sal"]);
-    // Hold the tenant's lock, the one the guard takes, until both removals are in and waiting on
-    // it: both were let in, and only one may act once its turn comes.
+    // Hold the tenant's access lock, the one every change to its access takes (#327), until both
+    // removals are in and waiting on it: both were let in, and only one may act once its turn comes.
     let both: Promise<{ status: number }[]> | undefined;
     await t.db.transaction().execute(async (trx) => {
-      await sql`select id from tenant where id = ${a.id} for update`.execute(trx);
+      await sql`select pg_advisory_xact_lock(hashtext('volvel:access'), hashtext(${a.id}))`.execute(
+        trx,
+      );
       both = Promise.all([
         (a.clients.rex as Client).delete(`/tenants/${a.id}/members/${a.members.sal}`),
         (a.clients.sal as Client).delete(`/tenants/${a.id}/members/${a.members.rex}`),
@@ -608,7 +610,7 @@ describe("the last person who can administer stays (ACC-09, ACC-10, GOV-04)", ()
           const waiting = await sql<{ n: number }>`
             select count(*)::int as n from pg_stat_activity
             where datname = current_database() and wait_event_type = 'Lock'
-              and query like '%from tenant where id = % for update%'`.execute(t.db);
+              and wait_event = 'advisory'`.execute(t.db);
           expect(waiting.rows[0]?.n).toBeGreaterThanOrEqual(2);
         },
         { timeout: 10_000, interval: 20 },

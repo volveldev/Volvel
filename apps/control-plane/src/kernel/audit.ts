@@ -39,6 +39,11 @@ export interface Actor {
   ipAddress?: string | undefined;
   userAgent?: string | undefined;
   requestId?: string | undefined;
+  /**
+   * Asks again, inside a write's transaction, what let the request in, under the access lock
+   * (`access-lock.ts`, #327). Set by the request's context; `mutate` calls it first.
+   */
+  again?: ((trx: Trx) => Promise<void>) | undefined;
 }
 
 export interface AuditInput {
@@ -102,6 +107,8 @@ export async function mutate<T>(
     // and by whom a credential was set. It lasts for this transaction only.
     await sql`select set_config('vx.actor_type', ${actor.principal.type}, true),
       set_config('vx.actor_id', ${actor.principal.id ?? ""}, true)`.execute(trx);
+    // Whoever lost the access that let them in while this waited changes nothing.
+    await actor.again?.(trx);
     let entries = 0;
     const result = await change(trx, async (input) => {
       await writeAudit(trx, actor, input);
