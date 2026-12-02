@@ -2,6 +2,8 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { JSONValue } from "@volvel/assistant";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { ANSWER_MAX, ASK_PERSON, answerResult, SKIPPED_RESULT } from "../kernel/assistant/ask.js";
+import type { DraftProposal } from "../kernel/assistant/draft-tools.js";
 import {
   ACTION_TTL_MS,
   answerCall,
@@ -13,8 +15,6 @@ import {
 } from "../kernel/assistant/loop.js";
 import { ScreenContext } from "../kernel/assistant/screen.js";
 import { screenContext, systemText } from "../kernel/assistant/system.js";
-import type { DraftProposal } from "../kernel/assistant/draft-tools.js";
-import { ANSWER_MAX, ASK_PERSON, answerResult, SKIPPED_RESULT } from "../kernel/assistant/ask.js";
 import {
   type AssistantTool,
   assistantCaller,
@@ -713,7 +713,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         schema: {
           summary: "Undo a draft the assistant saved by itself in Auto",
           description:
-            'Puts the draft back as it was before the assistant saved it: the draft it had, or none, when there was none, so what is deployed shows again. Only for a draft Auto saved by itself (`auto`), once, and only while nobody saved the draft since: someone\'s later work is never lost (`draft_changed`). A draft open in an editor is undone there, with the editor\'s own Undo (`draft_open`). Made as the caller, with the editor\'s checks, and audited as theirs with `via: "assistant"`. The assistant is told, so it does not count on the draft. Needs `assistant:write`.',
+            "Puts the draft back as it was before the assistant saved it: the draft it had, or none, when there was none, so what is deployed shows again. Only for a draft Auto saved by itself (`auto`), once, and only while nobody saved the draft since: someone's later work is never lost (`draft_changed`). A draft open in an editor is undone there, with the editor's own Undo (`draft_open`). Made as the caller, with the editor's checks, and audited as theirs with `via: \"assistant\"`. The assistant is told, so it does not count on the draft. Needs `assistant:write`.",
           tags: ["assistant"],
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
           response: { 200: Type.Object({ undone: Type.Literal(true), link: Type.String() }) },
@@ -876,7 +876,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
 
     /** The person's answer to a question the assistant asked: the call's result (#288). */
     async function settleAnswer(
-      action: { id: string; message_id: string; call_id: string; tool: string; conversation_id: string },
+      action: {
+        id: string;
+        message_id: string;
+        call_id: string;
+        tool: string;
+        conversation_id: string;
+      },
       answer: string,
       emit: (event: ReplyEvent) => void,
       keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,

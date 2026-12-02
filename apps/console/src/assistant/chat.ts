@@ -59,7 +59,14 @@ export interface Action {
   /** When it stops waiting: Do it after this is refused as expired. */
   expiresAt?: string;
   decidedAt?: string | null;
+  /** Auto did it by itself, with no card (#288): listed quietly, with Undo for a draft. */
+  auto?: boolean;
+  /** When the person undid a draft Auto saved. */
+  undoneAt?: string | null;
 }
+
+/** How a chat runs the assistant's tools (#288). */
+export type ChatMode = "ask_first" | "auto";
 
 /** Why Do it or Apply on one card was not taken, said on that card (#269). */
 export interface Refusal {
@@ -71,6 +78,8 @@ export interface Refusal {
 export interface Conversation {
   id: string;
   title: string | null;
+  /** Ask first, or Auto (#288). */
+  mode?: ChatMode;
   workspace: { id: string; slug: string; name: string } | null;
   messages: Message[];
   actions: Action[];
@@ -329,6 +338,8 @@ export async function send(options: {
   workspaceId: string | undefined;
   /** How many messages the conversation holds now. */
   before: number;
+  /** For a new chat: Auto, when the person turned it on before their first message (#288). */
+  mode?: ChatMode | undefined;
 }): Promise<"accepted" | Failure> {
   const { tenantId, text, context } = options;
   let id = options.conversation;
@@ -339,7 +350,10 @@ export async function send(options: {
       const response = await apiFetch(`/tenants/${tenantId}/assistant/conversations`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+        body: JSON.stringify({
+          ...(options.workspaceId ? { workspaceId: options.workspaceId } : {}),
+          ...(options.mode === "auto" ? { mode: "auto" } : {}),
+        }),
       });
       id = (await read<{ id: string }>(response)).id;
     } catch (error) {
@@ -367,8 +381,12 @@ export async function decide(options: {
   tenantId: string;
   conversation: string;
   action: string;
-  /** `applied`: a draft's change the person applied in its open editor, which saves it. */
-  decision: "do" | "decline" | "applied";
+  /**
+   * `applied`: a draft's change the person applied in its open editor, which saves it. `answer`:
+   * the person's answer to a question the assistant asked (#288), in `answer`.
+   */
+  decision: "do" | "decline" | "applied" | "answer";
+  answer?: string;
   before: number;
 }): Promise<"accepted" | Failure> {
   const { tenantId, conversation } = options;
@@ -389,7 +407,10 @@ export async function decide(options: {
     conversation,
     key,
     `${conversationPath(tenantId, conversation)}/actions/${options.action}`,
-    { decision: options.decision },
+    {
+      decision: options.decision,
+      ...(options.decision === "answer" ? { answer: options.answer } : {}),
+    },
   );
   if (answer !== "accepted") {
     // Said on the card it was pressed on, not under the composer. One that is no longer waiting
@@ -403,6 +424,48 @@ export async function decide(options: {
     invalidatePrefix(conversationPath(tenantId, conversation));
   }
   return answer;
+}
+
+/**
+ * Turns Auto on or off for one chat (#288). The conversation is read again, so every tab shows
+ * what holds. Resolves with the refusal's words, if it was refused.
+ */
+export async function setMode(
+  tenantId: string,
+  conversation: string,
+  mode: ChatMode,
+): Promise<string | undefined> {
+  const path = conversationPath(tenantId, conversation);
+  try {
+    await api.patch(path, { mode });
+    return undefined;
+  } catch (error) {
+    return error instanceof ApiError ? error.message : "It could not be changed. Try again.";
+  } finally {
+    invalidatePrefix(path);
+  }
+}
+
+/**
+ * Undoes a draft Auto saved by itself (#288): the draft goes back as it was. Resolves with the
+ * refusal, said on its line, if it was refused.
+ */
+export async function undo(
+  tenantId: string,
+  conversation: string,
+  action: string,
+): Promise<Refusal | undefined> {
+  const path = conversationPath(tenantId, conversation);
+  try {
+    await api.post(`${path}/actions/${action}/undo`, {});
+    return undefined;
+  } catch (error) {
+    return error instanceof ApiError
+      ? { code: error.code ?? "refused", words: error.message }
+      : { code: "offline", words: "The instance could not be reached. Try again." };
+  } finally {
+    invalidatePrefix(path);
+  }
 }
 
 /** Says on a card why it was not taken. */

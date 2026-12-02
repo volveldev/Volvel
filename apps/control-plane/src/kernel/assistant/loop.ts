@@ -335,7 +335,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       if (mode === "auto") {
         // Auto's own limit is the task's, and stands in for the reply's (#288).
         const most = setup.autoSteps ?? AUTO_STEPS;
-        if (taskSteps >= most) return await finish("limit", { limit: { kind: "auto", steps: most } });
+        if (taskSteps >= most)
+          return await finish("limit", { limit: { kind: "auto", steps: most } });
       } else if (steps >= setup.maxSteps) {
         return await finish("limit", { limit: { kind: "steps", steps: setup.maxSteps } });
       }
@@ -444,11 +445,13 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       // What the gate says of each: a read runs now; in Auto, a draft or a listed run runs by
       // itself once its card's words are written; anything else waits on a card.
       const reads = new Set(
-        decided.filter(valid).flatMap((one) =>
-          one.tool.effect === "read" && gateOf(one.tool, mode, listed) === "runs"
-            ? [one.call.id]
-            : [],
-        ),
+        decided
+          .filter(valid)
+          .flatMap((one) =>
+            one.tool.effect === "read" && gateOf(one.tool, mode, listed) === "runs"
+              ? [one.call.id]
+              : [],
+          ),
       );
       const asking = decided.filter(valid).filter((one) => !reads.has(one.call.id));
       // What each change will do, for its card or Auto's list. A tool may refuse here, before

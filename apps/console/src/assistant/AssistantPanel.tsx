@@ -11,9 +11,11 @@ import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import { ActionCard, type ActionResult, announcement, cardState } from "./ActionCard.tsx";
 import { AssistantChats } from "./AssistantChats.tsx";
+import { AutoLine, AutoSwitch, QuestionCard } from "./Auto.tsx";
 import type { AssistantAccess } from "./access.ts";
 import {
   type Action,
+  type ChatMode,
   type Conversation,
   clearRefusal,
   conversationPath,
@@ -24,8 +26,10 @@ import {
   refuse,
   type StopReason,
   send,
+  setMode,
   stop,
   type Turn,
+  undo,
   useChat,
 } from "./chat.ts";
 import { assistantContext } from "./context.ts";
@@ -275,6 +279,10 @@ export function AssistantPanel({
   const composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [deciding, setDeciding] = useState<string>();
+  /** Auto for a chat not made yet, sent when it is made (#288). */
+  const [newMode, setNewMode] = useState<ChatMode>("ask_first");
+  /** Why turning Auto on or off was refused, said under the switch. */
+  const [modeRefused, setModeRefused] = useState<string>();
   /** The panel shows the conversation, or the person's past chats. */
   const [view, setView] = useState<"chat" | "chats">(() =>
     access.state?.state === "no_permission" && access.state.readChats && !conversation
@@ -339,6 +347,24 @@ export function AssistantPanel({
     </>
   ) : undefined;
 
+  // Auto is offered while a tenant admin allows it; a chat in Auto shows it, kept on the chat (#288).
+  const autoAllowed = access.state?.state === "ready" && access.state.auto !== false;
+  const mode: ChatMode = conversation ? (read.data?.mode ?? "ask_first") : newMode;
+  const auto = autoAllowed && mode === "auto";
+  const changeMode = async (on: boolean) => {
+    const next: ChatMode = on ? "auto" : "ask_first";
+    setModeRefused(undefined);
+    if (!conversation) {
+      setNewMode(next);
+      return;
+    }
+    const refused = await setMode(tenantId, conversation, next);
+    if (refused) {
+      setModeRefused(refused);
+      void reload();
+    }
+  };
+
   const messages = read.data?.messages ?? [];
   const kept = turn ? messages.slice(0, turn.before) : messages;
   const actions = read.data?.actions ?? [];
@@ -376,7 +402,9 @@ export function AssistantPanel({
       }),
       workspaceId,
       before: messages.length,
+      mode: conversation ? undefined : newMode,
     });
+    if (answer === "accepted" && !conversation) setNewMode("ask_first");
     // Not taken: the words go back where they were written, unless something new was typed.
     if (answer !== "accepted") {
       const now = composer.current?.value ?? "";
@@ -385,15 +413,33 @@ export function AssistantPanel({
     }
   };
 
-  const onDecide = async (action: string, decision: "do" | "decline" | "applied") => {
+  const onDecide = async (
+    action: string,
+    decision: "do" | "decline" | "applied" | "answer",
+    answer?: string,
+  ) => {
     if (!conversation || busy || deciding) return;
     clearRefusal(tenantId, conversation, action);
     setDeciding(action);
     try {
-      await decide({ tenantId, conversation, action, decision, before: messages.length });
+      await decide({
+        tenantId,
+        conversation,
+        action,
+        decision,
+        ...(answer !== undefined ? { answer } : {}),
+        before: messages.length,
+      });
     } finally {
       setDeciding(undefined);
     }
+  };
+
+  const onUndo = async (action: string) => {
+    if (!conversation) return;
+    clearRefusal(tenantId, conversation, action);
+    const refused = await undo(tenantId, conversation, action);
+    if (refused) refuse(tenantId, conversation, action, refused);
   };
 
   const title = noPermission
@@ -450,35 +496,70 @@ export function AssistantPanel({
         </Notice>
       );
     }
-    if (conversation && !read.data) return <Skeleton lines={4} label="Loading the conversation" />;
+    // A reply under way in a chat just made is drawn at once, not after the chat is read.
+    if (conversation && !read.data && !turn)
+      return <Skeleton lines={4} label="Loading the conversation" />;
     if (kept.length === 0 && !turn) {
       return (
         <div className="flex flex-col gap-1 py-6 text-body-sm">
           <p className="m-0 font-medium">Ask about this screen or the product</p>
           <p className="m-0 text-ink-muted">
-            The assistant reads the product's documentation and knows the screen you are on. It acts
-            as you, and changes nothing until you confirm.
+            {auto
+              ? "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, approving or removing anything."
+              : "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm."}
           </p>
         </div>
       );
     }
-    const card = (action: Action) => (
-      <ActionCard
-        key={action.id}
-        tenantId={tenantId}
-        action={action}
-        result={results.get(action.callId ?? "")}
-        refusal={chat.refusals?.[action.id]}
-        deciding={deciding === action.id}
-        onDecide={
-          blocked || !conversation ? undefined : (decision) => void onDecide(action.id, decision)
-        }
-        onRefused={
-          conversation ? (refusal) => refuse(tenantId, conversation, action.id, refusal) : undefined
-        }
-        onAskAgain={blocked || busy ? undefined : () => void submit(askAgainText(action))}
-      />
-    );
+    const card = (action: Action) =>
+      action.auto ? (
+        <AutoLine
+          key={action.id}
+          tenantId={tenantId}
+          action={action}
+          result={results.get(action.callId ?? "")}
+          refusal={chat.refusals?.[action.id]}
+          onUndo={blocked || busy || !conversation ? undefined : () => onUndo(action.id)}
+        />
+      ) : action.tool === "ask_person" ? (
+        <QuestionCard
+          key={action.id}
+          action={action}
+          result={results.get(action.callId ?? "")}
+          state={cardState(action, {
+            now: Date.now(),
+            refusal: chat.refusals?.[action.id],
+            ...(results.get(action.callId ?? "")
+              ? { result: results.get(action.callId ?? "") }
+              : {}),
+          })}
+          answering={deciding === action.id}
+          onAnswer={
+            blocked || !conversation
+              ? undefined
+              : (answer) => void onDecide(action.id, "answer", answer)
+          }
+          onSkip={blocked || !conversation ? undefined : () => void onDecide(action.id, "decline")}
+        />
+      ) : (
+        <ActionCard
+          key={action.id}
+          tenantId={tenantId}
+          action={action}
+          result={results.get(action.callId ?? "")}
+          refusal={chat.refusals?.[action.id]}
+          deciding={deciding === action.id}
+          onDecide={
+            blocked || !conversation ? undefined : (decision) => void onDecide(action.id, decision)
+          }
+          onRefused={
+            conversation
+              ? (refusal) => refuse(tenantId, conversation, action.id, refusal)
+              : undefined
+          }
+          onAskAgain={blocked || busy ? undefined : () => void submit(askAgainText(action))}
+        />
+      );
     // What the assistant read, as quiet lines; reads in a row, across its steps, fold into one.
     const drawn: ReactNode[] = [];
     let reads: ToolCall[] = [];
@@ -546,7 +627,11 @@ export function AssistantPanel({
                 .map((tool) => ({
                   id: tool.id,
                   name: tool.name,
-                  words: tool.phase === "failed" ? tool.summary : toolWords(tool.name, undefined),
+                  // What Auto does by itself is said in the card's words, not the tool's (#288).
+                  words:
+                    tool.phase === "failed" || /^(Doing it|Done) by itself: /.test(tool.summary)
+                      ? tool.summary
+                      : toolWords(tool.name, undefined),
                   state: tool.phase,
                 }))}
             />
@@ -557,13 +642,21 @@ export function AssistantPanel({
                 <span className="vx-shimmer">Thinking…</span>
               </p>
             ) : null}
-            {turn.actions.map((action) => (
-              <ActionCard
-                key={action.id}
-                tenantId={tenantId}
-                action={{ ...action, messageId: "", status: "pending" }}
-              />
-            ))}
+            {turn.actions.map((action) =>
+              action.tool === "ask_person" ? (
+                <QuestionCard
+                  key={action.id}
+                  action={{ ...action, messageId: "", status: "pending" }}
+                  state="waiting"
+                />
+              ) : (
+                <ActionCard
+                  key={action.id}
+                  tenantId={tenantId}
+                  action={{ ...action, messageId: "", status: "pending" }}
+                />
+              ),
+            )}
             {turn.phase === "reconnecting" ? <Reconnecting show /> : null}
             {turn.stop && turn.stop.reason !== "end" ? (
               <StopLine reason={turn.stop.reason} message={turn.stop.message || null} />
@@ -756,6 +849,16 @@ export function AssistantPanel({
             </div>
           </form>
         )}
+        {autoAllowed && !blocked ? (
+          <div className="mt-2 flex flex-col gap-1">
+            <AutoSwitch on={mode === "auto"} onChange={(on) => void changeMode(on)} />
+            {modeRefused ? (
+              <p role="alert" className="m-0 text-meta text-danger">
+                {modeRefused}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );

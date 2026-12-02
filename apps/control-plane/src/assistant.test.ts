@@ -433,7 +433,10 @@ describe("the settings", () => {
       });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       expect(moved.body).toMatchObject({ provider: "openai", model: "sol", keySet: true });
-      expect(await stateOf(people.ursula?.client as Client)).toEqual({ state: "ready", auto: true });
+      expect(await stateOf(people.ursula?.client as Client)).toEqual({
+        state: "ready",
+        auto: true,
+      });
       const back = await alice.put(settings(), {
         provider: "scripted",
         key: SCRIPTED_KEY,

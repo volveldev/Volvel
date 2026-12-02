@@ -56,7 +56,8 @@ const askPerson: AssistantTool = {
         type: "array",
         items: { type: "string", minLength: 1, maxLength: CHOICE_MAX },
         maxItems: CHOICES_MAX,
-        description: "The answers to offer, if the answer is one of a few. The person may still write their own.",
+        description:
+          "The answers to offer, if the answer is one of a few. The person may still write their own.",
       },
     },
     required: ["question"],
