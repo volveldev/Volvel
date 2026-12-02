@@ -69,7 +69,7 @@ function record(outputDir: string, file: string, part: Part) {
 }
 
 /** The numbers as they stand, written beside the results for the phase's record. */
-test("the first row's top of every workbench is recorded", async ({ polish }, info) => {
+test("the first row's top of every workbench is recorded @polish", async ({ polish }, info) => {
   await polish.page.setViewportSize({ width: 1440, height: 900 });
   const tops: Record<string, number | null> = {};
   for (const [name, path] of workbenchesOf(polish, WORKBENCH_NAMES)) {
@@ -90,7 +90,7 @@ test("the first row's top of every workbench is recorded", async ({ polish }, in
 
 SCREEN_GROUPS.forEach((names, group) => {
   WIDTHS.forEach((width, at) => {
-    test(`what draws over what is recorded for ${groupLabel(group)} at ${width} px`, async ({
+    test(`what draws over what is recorded for ${groupLabel(group)} at ${width} px @polish`, async ({
       polish,
     }, info) => {
       await polish.page.setViewportSize({ width, height: 900 });
@@ -107,7 +107,9 @@ SCREEN_GROUPS.forEach((names, group) => {
       });
     });
   });
-  test(`what sits in what is recorded for ${groupLabel(group)}`, async ({ polish }, info) => {
+  test(`what sits in what is recorded for ${groupLabel(group)} @polish`, async ({
+    polish,
+  }, info) => {
     await polish.page.setViewportSize({ width: 1440, height: 900 });
     const boxes: Record<string, string[]> = {};
     for (const [name, path] of screensOf(polish, names)) {

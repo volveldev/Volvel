@@ -21,7 +21,7 @@ import { expect } from "./test.ts";
 // Each test stands alone on its worker's tenant, so a file's tests spread over the workers.
 test.describe.configure({ mode: "parallel" });
 
-test("every workbench's first row starts within 160 px of the top", async ({ polish }) => {
+test("every workbench's first row starts within 160 px of the top @polish", async ({ polish }) => {
   await polish.page.setViewportSize({ width: 1440, height: 900 });
   // Every workbench is measured before anything is said, so one over its limit does not hide the others.
   // As a returning member sees it: a description shown on the first visit folds after it. The
@@ -46,7 +46,7 @@ test("every workbench's first row starts within 160 px of the top", async ({ pol
 
 /** A2-08: a table's rows, and its definition, scroll in one place, and the page does not. */
 for (const width of [1440, 768, 390]) {
-  test(`a table's screen has one scroller, and its page does not scroll, at ${width} px`, async ({
+  test(`a table's screen has one scroller, and its page does not scroll, at ${width} px @polish`, async ({
     polish,
   }) => {
     await polish.page.setViewportSize({ width, height: 900 });
@@ -80,7 +80,7 @@ for (const width of [1440, 768, 390]) {
 
 SCREEN_GROUPS.forEach((names, group) => {
   for (const width of WIDTHS) {
-    test(`no text draws over what is beside it, at ${width} px, on ${groupLabel(group)}`, async ({
+    test(`no text draws over what is beside it, at ${width} px, on ${groupLabel(group)} @polish`, async ({
       polish,
     }) => {
       await polish.page.setViewportSize({ width, height: 900 });
@@ -97,7 +97,7 @@ SCREEN_GROUPS.forEach((names, group) => {
  * Operators, Database locations) wrap inside their cell; none reaches past the table's edge.
  */
 for (const width of WIDTHS) {
-  test(`a list's row actions stay inside the table at ${width} px`, async ({ polish }) => {
+  test(`a list's row actions stay inside the table at ${width} px @polish`, async ({ polish }) => {
     const over: string[] = [];
     await polish.page.setViewportSize({ width, height: 900 });
     for (const path of [
@@ -131,7 +131,7 @@ for (const width of WIDTHS) {
  * Phase 31 (cols): at 390 px a table's Definition tab shows each column's rules and default under
  * its name, and its "Actions for <column>" menu is in the window at first view, no sideways scroll.
  */
-test("a table's definition shows each column's rules and actions at first view at 390 px", async ({
+test("a table's definition shows each column's rules and actions at first view at 390 px @polish", async ({
   polish,
 }) => {
   await polish.page.setViewportSize({ width: 390, height: 900 });
@@ -155,7 +155,7 @@ test("a table's definition shows each column's rules and actions at first view a
  * Phase 30 re-walk E: a documentation page whose title is one long unbroken name
  * (`@volvel/widgets/action`) breaks inside it at 390 px, and the page does not scroll sideways.
  */
-test("a documentation page with a long unbroken title does not scroll sideways at 390 px", async ({
+test("a documentation page with a long unbroken title does not scroll sideways at 390 px @polish", async ({
   polish,
 }) => {
   await polish.page.setViewportSize({ width: 390, height: 900 });
@@ -174,7 +174,9 @@ test("a documentation page with a long unbroken title does not scroll sideways a
 });
 
 SCREEN_GROUPS.forEach((names, group) => {
-  test(`no bordered box sits inside another, on ${groupLabel(group)}`, async ({ polish }) => {
+  test(`no bordered box sits inside another, on ${groupLabel(group)} @polish`, async ({
+    polish,
+  }) => {
     await polish.page.setViewportSize({ width: 1440, height: 900 });
     // Every screen is measured before anything is said, so one finding does not hide the next.
     const found: Record<string, string[]> = {};
@@ -187,7 +189,7 @@ SCREEN_GROUPS.forEach((names, group) => {
   });
 });
 
-test("a flow run's timeline puts each label above its bar and keeps its ticks apart at 390 px", async ({
+test("a flow run's timeline puts each label above its bar and keeps its ticks apart at 390 px @polish", async ({
   polish,
 }) => {
   await polish.page.setViewportSize({ width: 390, height: 900 });
