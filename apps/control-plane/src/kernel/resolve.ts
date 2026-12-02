@@ -194,3 +194,17 @@ export function aliasHeaders(alias: AliasUse): Record<string, string> {
 export async function removeExpiredAliases(kernel: { db: Db }): Promise<void> {
   await kernel.db.deleteFrom("resource_alias").where("expires_at", "<=", new Date()).execute();
 }
+
+/**
+ * The resources deployed in a workspace, by path, of one kind or of all: the resources list,
+ * and what the assistant lists (#264).
+ */
+export function resourcesOf(db: Db | Trx, workspaceId: string, kind?: string) {
+  return db
+    .selectFrom("resource")
+    .selectAll()
+    .where("workspace_id", "=", workspaceId)
+    .$if(kind !== undefined, (query) => query.where("kind", "=", kind as string))
+    .orderBy("path")
+    .execute();
+}

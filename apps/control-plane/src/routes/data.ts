@@ -1,15 +1,16 @@
 import { Readable } from "node:stream";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { sql } from "@volvel/db";
 import { displayGuess, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
-import { loadCatalog, purgeRetired, workspaceSchema } from "../kernel/data/apply.js";
+import { purgeRetired } from "../kernel/data/apply.js";
+import { columnCounts, columnValues, refuseColumn } from "../kernel/data/column-values.js";
 import {
-  columnCounts,
-  columnValues,
-  refuseColumn,
-  type Through,
-} from "../kernel/data/column-values.js";
+  enterTable,
+  pointedFor as sharedPointedFor,
+  pointedTo as sharedPointedTo,
+  tableDetail,
+  tableList,
+} from "../kernel/data/enter.js";
 import {
   deleteRowKeepingFiles,
   deleteRowsKeepingFiles,
@@ -18,18 +19,13 @@ import {
   noteDroppedFiles,
   updateRowKeepingFiles,
 } from "../kernel/data/files.js";
-import { workspaceCatalog } from "../kernel/data/query/widget.js";
 import {
   aggregateQueryFrom,
   aggregateRows,
   type DataScope,
-  describeTable,
   findRows,
   getRow,
   groupValues,
-  namedReferences,
-  type PointedTable,
-  type PointedTables,
   type Row,
   type RowTarget,
   scopeFor,
@@ -37,9 +33,8 @@ import {
 } from "../kernel/data/rows.js";
 import { badRequest, forbiddenBecause } from "../kernel/errors.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
-import { access, findWorkspace, guestLimit, type RequestContext } from "../kernel/http.js";
+import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { findAlias } from "../kernel/resolve.js";
 import { AnyObject, Id, NoContent, NullableString, WorkspaceParams } from "./shared.js";
 
 const pathPattern = new RegExp(PATH_PATTERN);
@@ -273,143 +268,21 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const { db } = kernel;
     const base = "/tenants/:t/workspaces/:w";
 
-    /**
-     * A table asked for by a path it had before it was renamed still answers, and says so.
-     * One place for every route that finds a table by its name.
-     */
-    async function currentName(
-      ctx: RequestContext,
-      params: { t: string; w: string },
-      table: string,
-    ): Promise<string> {
-      const data = (await kernel.data.forTenant(params.t)).owner;
-      const active = await data
-        .selectFrom("data_table")
-        .select("id")
-        .where("workspace_id", "=", params.w)
-        .where("tenant_id", "=", params.t)
-        .where("name", "=", table)
-        .where("status", "=", "active")
-        .executeTakeFirst();
-      if (active) return table;
-      const alias = await findAlias(kernel.db, params.w, table, ["table"]);
-      const now = alias
-        ? await kernel.db
-            .selectFrom("resource")
-            .select("path")
-            .where("id", "=", alias.resource_id)
-            .executeTakeFirst()
-        : undefined;
-      if (!alias || !now) return table;
-      ctx.moved = {
-        path: table,
-        now: now.path,
-        createdAt: alias.created_at,
-        expiresAt: alias.expires_at,
-      };
-      return now.path;
-    }
-
-    /** Checks the caller may touch this table's rows, and says how much of it they may see. */
-    async function enter(
+    const enter = (
       ctx: RequestContext,
       params: { t: string; w: string },
       table: string,
       verb: "read" | "write",
-    ) {
-      await findWorkspace(kernel, params.t, params.w);
-      const data = (await kernel.data.forTenant(params.t)).owner;
-      // The permission may be held at the workspace or at this one table.
-      const lookUp = (name: string) =>
-        data
-          .selectFrom("data_table")
-          .select("resource_id")
-          .where("workspace_id", "=", params.w)
-          .where("tenant_id", "=", params.t)
-          .where("name", "=", name)
-          .where("status", "=", "active")
-          .executeTakeFirst();
-      table = await currentName(ctx, params, table);
-      const known = await lookUp(table);
-      const at = {
-        tenantId: params.t,
-        workspaceId: params.w,
-        resourceId: known?.resource_id ?? undefined,
-      };
-      await ctx.authorize(`data:${verb}`, at);
-      const target = await describeTable(data, params.w, table);
-      const scope: DataScope = await scopeFor(
-        kernel,
-        params.t,
-        ctx.principal,
-        await ctx.allowed(`data_all:${verb}`, at),
-      );
-      return { target, scope };
-    }
-
-    /**
-     * The table a reference points to, for a list of its rows: the caller needs `data:read` there
-     * too, and whether its own rules may be passed over (`data_all:read`). Each row is named by
-     * the value a page filter names it by, and labelled by its display.
-     */
-    async function pointedTo(
-      ctx: RequestContext,
-      params: { t: string; w: string },
-      table: string,
-    ): Promise<{ through: Through; all: boolean } | undefined> {
-      const catalog = await workspaceCatalog(kernel, params.t, params.w);
-      const other = catalog.visual.get(table);
-      const found = catalog.tables.get(table);
-      if (!other?.key || !other.display || !found) return undefined;
-      const at = {
-        tenantId: params.t,
-        workspaceId: params.w,
-        resourceId: found.resourceId ?? undefined,
-      };
-      if (!(await ctx.allowed("data:read", at))) {
-        throw forbiddenBecause(`This needs the data:read permission on the table "${table}".`);
-      }
-      const data = (await kernel.data.forTenant(params.t)).owner;
-      const target = await describeTable(data, params.w, table);
-      const key = target.columns.find((one) => one.name === other.key);
-      const display = target.columns.find((one) => one.name === other.display);
-      if (!key || !display) return undefined;
-      return {
-        through: { target, key, display },
-        all: await ctx.allowed("data_all:read", at),
-      };
-    }
-
-    /**
-     * For a filter that finds a reference by the row it points to (its name or key, not its ID):
-     * the tables those columns point to, read in the same statement. The caller needs `data:read`
-     * on each. Where they may pass over the first table's rules but not another's, both are read
-     * under the rules, as `column-values` does.
-     */
-    async function pointedFor(
+    ) => enterTable(kernel, ctx, params, table, verb);
+    const pointedTo = (ctx: RequestContext, params: { t: string; w: string }, table: string) =>
+      sharedPointedTo(kernel, ctx, params, table);
+    const pointedFor = (
       ctx: RequestContext,
       params: { t: string; w: string },
       target: RowTarget,
       filter: unknown,
       scope: DataScope,
-    ): Promise<{ pointed: PointedTables; scope: DataScope }> {
-      const pointed: Record<string, PointedTable> = {};
-      let all = scope.all;
-      for (const name of namedReferences(target, filter)) {
-        const table = target.columns.find((one) => one.name === name)?.references;
-        const found = table ? await pointedTo(ctx, params, table) : undefined;
-        if (!found) continue;
-        const { through } = found;
-        pointed[name] = {
-          schema: through.target.schema,
-          table: through.target.table,
-          key: through.key.physicalName,
-          display: through.display.physicalName,
-        };
-        if (!found.all) all = false;
-      }
-      return { pointed, scope: all === scope.all ? scope : { ...scope, all } };
-    }
+    ) => sharedPointedFor(kernel, ctx, params, target, filter, scope);
 
     /**
      * The scope to read with when the caller asks to look through an end user's
@@ -518,36 +391,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }) => {
-        const data = (await kernel.data.forTenant(params.t)).owner;
-        const catalog = await loadCatalog(data, params.w);
-        const resources = await db
-          .selectFrom("resource")
-          .select(["path", "body", "ownership"])
-          .where("workspace_id", "=", params.w)
-          .where("kind", "=", "table")
-          .execute();
-        const schema = workspaceSchema(params.w);
-        const items = [];
-        for (const table of catalog) {
-          const resource =
-            table.status === "active"
-              ? resources.find((candidate) => candidate.path === table.name)
-              : undefined;
-          const count = await sql<{
-            n: string;
-          }>`select count(*) as n from ${sql.id(schema, table.physicalName)}`.execute(data);
-          items.push({
-            id: table.id,
-            name: table.name,
-            description:
-              (resource?.body as { description?: string } | undefined)?.description ?? "",
-            status: table.status,
-            managedIn: resource?.ownership ?? table.managedIn ?? "code",
-            columnCount: table.columns.filter((column) => column.status === "active").length,
-            rowCount: Number(count.rows[0]?.n ?? 0),
-            policy: table.policy as Record<string, unknown>,
-          });
-        }
+        const items = await tableList(kernel, params);
         // The drafts of tables, to someone who may read drafts: a table waiting to change says so.
         if (!(await ctx.allowed("resource:read", { tenantId: params.t, workspaceId: params.w }))) {
           return { items };
@@ -650,96 +494,8 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           },
         },
       },
-      async ({ ctx, params, query }) => {
-        const name = await currentName(ctx, params, wildPath(params));
-        const data = (await kernel.data.forTenant(params.t)).owner;
-        const catalog = await loadCatalog(data, params.w);
-        const table = query.id
-          ? catalog.find((candidate) => candidate.name === name && candidate.id === query.id)
-          : (catalog.find(
-              (candidate) => candidate.name === name && candidate.status === "active",
-            ) ?? catalog.find((candidate) => candidate.name === name));
-        if (!table) return describeTable(data, params.w, name) as never;
-        const resource = await db
-          .selectFrom("resource")
-          .select(["ownership", "body"])
-          .where("workspace_id", "=", params.w)
-          .where("kind", "=", "table")
-          .where("path", "=", name)
-          .executeTakeFirst();
-        // What the table and its columns are for is in its definition, not in the catalog.
-        const defined = (resource?.body ?? {}) as {
-          description?: string;
-          columns?: Record<string, { description?: string }>;
-          indexes?: string[][];
-        };
-        const schema = workspaceSchema(params.w);
-        // A retired table has no definition, but the indexes the platform made on it are still
-        // there. They are read from where they are, so that bringing the table back keeps them.
-        if (!resource && table.status === "retired") {
-          const kept = await sql<{ columns: string[] }>`
-            select array_agg(a.attname::text order by k.ord) as columns
-            from pg_index i
-            join pg_class c on c.oid = i.indrelid
-            join pg_class ic on ic.oid = i.indexrelid
-            join pg_namespace n on n.oid = c.relnamespace
-            cross join lateral unnest(i.indkey) with ordinality as k(attnum, ord)
-            join pg_attribute a on a.attrelid = c.oid and a.attnum = k.attnum
-            where n.nspname = ${schema} and c.relname = ${table.physicalName}
-              and ic.relname like 'ix\\_%'
-            group by ic.relname
-            order by ic.relname
-          `.execute(data);
-          const names = new Map(table.columns.map((column) => [column.physicalName, column]));
-          const found = kept.rows
-            .map((row) => row.columns.map((physical) => names.get(physical)))
-            .filter((list) => list.every((column) => column?.status === "active"))
-            .map((list) => list.map((column) => (column as { name: string }).name));
-          if (found.length > 0) defined.indexes = found;
-        }
-        const count = await sql<{
-          n: string;
-        }>`select count(*) as n from ${sql.id(schema, table.physicalName)}`.execute(data);
-        const held = new Map<string, number>();
-        for (const column of table.columns.filter((candidate) => candidate.status === "retired")) {
-          const kept = await sql<{
-            n: string;
-          }>`select count(${sql.ref(column.physicalName)}) as n from ${sql.id(schema, table.physicalName)}`.execute(
-            data,
-          );
-          held.set(column.id, Number(kept.rows[0]?.n ?? 0));
-        }
-        return {
-          id: table.id,
-          name,
-          ...(defined.description ? { description: defined.description } : {}),
-          status: table.status,
-          managedIn: (table.status === "active" ? resource?.ownership : table.managedIn) ?? "code",
-          policy: table.policy as Record<string, unknown>,
-          display: table.display ?? null,
-          ...(defined.indexes && defined.indexes.length > 0 ? { indexes: defined.indexes } : {}),
-          rowCount: Number(count.rows[0]?.n ?? 0),
-          stored: { schema, table: table.physicalName },
-          columns: table.columns.map((column) => ({
-            id: column.id,
-            name: column.name,
-            ...(defined.columns?.[column.name]?.description
-              ? { description: defined.columns[column.name]?.description as string }
-              : {}),
-            type: column.type,
-            required: column.required,
-            unique: column.unique,
-            default: column.default ?? null,
-            references: column.referenceTable,
-            ...(column.referenceTable ? { onDelete: column.onDelete ?? "restrict" } : {}),
-            ...(column.options?.values
-              ? { values: column.options.values, retiredValues: column.options.retired ?? [] }
-              : {}),
-            status: column.status,
-            held: held.get(column.id) ?? null,
-          })),
-        };
-      },
+      async ({ ctx, params, query }) =>
+        tableDetail(kernel, ctx, params, wildPath(params), query.id),
     );
 
     app.post(
