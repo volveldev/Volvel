@@ -4,10 +4,11 @@
  */
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { anthropicAdapter, type TurnEvent, type TurnRequest } from "@volvel/assistant";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import { guarded, PROVIDER_ADAPTERS } from "./assistant.js";
+import { anthropicAdapter, errorWords, type TurnEvent, type TurnRequest } from "@volvel/assistant";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { assistantAdapter, guarded, PROVIDER_ADAPTERS } from "./assistant.js";
 import { configureEgress } from "./egress.js";
+import type { Kernel } from "./kernel.js";
 
 const KEY = "sk-ant-api03-MARKER-guarded-0000";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -151,4 +152,65 @@ test("an address the guard refuses ends as unreachable, and its words go only to
     },
   ]);
   expect(await adapter.checkKey(KEY, loop.signal)).toMatchObject({ status: "unreachable" });
+});
+
+test("why a provider refused a request is logged at warn with the tenant and conversation, never the key or what was sent", async () => {
+  configureEgress({ networks: ["127.0.0.0/8"], hosts: [] });
+  const refusing = createServer(async (req, res) => {
+    for await (const _ of req) {
+      // drained
+    }
+    res.writeHead(400, { "content-type": "application/json" });
+    res.end(
+      JSON.stringify({
+        type: "error",
+        error: {
+          type: "invalid_request_error",
+          message: `tools.3.custom.input_schema: JSON schema is invalid (key ${KEY})`,
+        },
+      }),
+    );
+  });
+  await new Promise<void>((done) => refusing.listen(0, "127.0.0.1", done));
+  const at = `http://127.0.0.1:${(refusing.address() as AddressInfo).port}/v1`;
+  const warn = vi.fn();
+  const kernel = { config: {}, log: { warn } } as unknown as Kernel;
+  const registered = PROVIDER_ADAPTERS.anthropic ?? anthropicAdapter;
+  PROVIDER_ADAPTERS.anthropic = (options) => anthropicAdapter({ ...options, baseURL: at });
+  try {
+    const loop = new AbortController();
+    const adapter = assistantAdapter(kernel, "anthropic", loop.signal, {
+      tenantId: "ten_1",
+      conversationId: "conv_1",
+    });
+    const events: TurnEvent[] = [];
+    for await (const event of adapter.stream(request, loop.signal)) events.push(event);
+    // The person reads the same words as before.
+    expect(events.at(-1)).toMatchObject({
+      type: "stop",
+      reason: "error",
+      error: { kind: "bad_request", words: errorWords("bad_request") },
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      {
+        kind: "bad_request",
+        status: 400,
+        errorType: "invalid_request_error",
+        error: "tools.3.custom.input_schema: JSON schema is invalid (key [key])",
+        provider: "anthropic",
+        tenantId: "ten_1",
+        conversationId: "conv_1",
+      },
+      "The provider answered with an error",
+    );
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).not.toContain("MARKER");
+    expect(logged).not.toContain("Write slowly.");
+    expect(logged).not.toContain("You are the assistant.");
+  } finally {
+    PROVIDER_ADAPTERS.anthropic = registered;
+    refusing.closeAllConnections();
+    await new Promise<void>((done) => refusing.close(() => done()));
+  }
 });

@@ -7,6 +7,7 @@ import {
   anthropicAdapter,
   type FetchFunction,
   geminiAdapter,
+  type Log,
   loadScripts,
   type ModelInfo,
   mapError,
@@ -99,26 +100,47 @@ export function guarded(signal: AbortSignal | undefined): FetchFunction {
   };
 }
 
+/** Where an adapter's log lines come from, so an operator can find the conversation. */
+export interface AdapterWhere {
+  tenantId?: string;
+  conversationId?: string;
+}
+
+/**
+ * The adapter's log, at warn on the instance's log (#357): why a provider refused a request (its
+ * status, error type and message), a tool whose schema lost keywords once a reply, a refusal's
+ * category, the egress guard's refusal. Each with the provider, the tenant and the conversation.
+ * An adapter never puts the key, the request or a person's words in a line.
+ */
+export const adapterLog =
+  (kernel: Kernel, provider: string, where: AdapterWhere): Log =>
+  (message, details) =>
+    kernel.log.warn({ ...details, provider, ...where }, message);
+
 /**
  * The adapter for `provider` (#256's contract), with `fetch` bound to the egress guard and
- * `signal`. The scripted provider is offered only when `ASSISTANT_SCRIPTS_DIR` names its
- * scripts; anything else this instance does not offer is refused as a bad request.
+ * `signal`, and the instance's log. The scripted provider is offered only when
+ * `ASSISTANT_SCRIPTS_DIR` names its scripts; anything else this instance does not offer is
+ * refused as a bad request.
  */
 export function assistantAdapter(
   kernel: Kernel,
   provider: string,
   signal?: AbortSignal,
+  where: AdapterWhere = {},
 ): ProviderAdapter {
   const offered = requireOffered(kernel, provider);
   const fetch = guarded(signal);
+  const log = adapterLog(kernel, offered, where);
   if (offered === "scripted") {
     return scriptedAdapter({
       script: loadScripts(kernel.config.assistantScriptsDir as string),
       fetch,
+      log,
     });
   }
   const make = PROVIDER_ADAPTERS[offered] as (options: AdapterOptions) => ProviderAdapter;
-  return make({ fetch });
+  return make({ fetch, log });
 }
 
 export interface KeyCheckResult {
