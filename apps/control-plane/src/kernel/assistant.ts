@@ -8,6 +8,7 @@ import {
   loadScripts,
   type ModelInfo,
   mapError,
+  openaiAdapter,
   type ProviderAdapter,
   scriptedAdapter,
 } from "@volvel/assistant";
@@ -42,7 +43,9 @@ export const PROVIDER_NAMES: Record<AssistantProvider, string> = {
  */
 export const PROVIDER_ADAPTERS: Partial<
   Record<Exclude<AssistantProvider, "scripted">, (options: AdapterOptions) => ProviderAdapter>
-> = {};
+> = {
+  openai: openaiAdapter,
+};
 
 /** The providers this instance offers: the real ones it has an adapter for, and the scripted one only for tests. */
 export function offeredProviders(kernel: Kernel): AssistantProvider[] {

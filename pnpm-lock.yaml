@@ -355,6 +355,9 @@ importers:
 
   packages/assistant:
     dependencies:
+      '@ai-sdk/openai':
+        specifier: 4.0.127
+        version: 4.0.127(zod@4.6.7)
       '@ai-sdk/provider':
         specifier: 4.0.40
         version: 4.0.40
@@ -717,6 +720,12 @@ importers:
         version: 10.6.1
 
 packages:
+
+  '@ai-sdk/openai@4.0.127':
+    resolution: {integrity: sha512-PaHEWnldgPuWD2nvWf7oWO6wmxnRrcOqHfzlA23vp/RurkDT/78okV6vUYT49/B5pER7rwEpyQmF/Hl78HFuhQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      zod: ^3.25.76 || ^4.1.8
 
   '@ai-sdk/provider-utils@5.0.87':
     resolution: {integrity: sha512-sBCPLn2nKKgBw6p5Fn/w5CmNnBQaKfAcsQYe4MC2oNur87lz8/ZtwT/EM1lEqzFkqLyK4HQGxfjz+pPRkzmCzQ==}
@@ -3947,6 +3956,12 @@ packages:
         optional: true
 
 snapshots:
+
+  '@ai-sdk/openai@4.0.127(zod@4.6.7)':
+    dependencies:
+      '@ai-sdk/provider': 4.0.40
+      '@ai-sdk/provider-utils': 5.0.87(zod@4.6.7)
+      zod: 4.6.7
 
   '@ai-sdk/provider-utils@5.0.87(zod@4.6.7)':
     dependencies:

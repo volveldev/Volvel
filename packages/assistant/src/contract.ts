@@ -45,6 +45,12 @@ export interface ContractHarness {
   model?: string;
   /** How soon a canceled step must end. */
   cancelWithinMs?: number;
+  /**
+   * Provider data the provider package keeps on a part but deliberately does not send back, such
+   * as OpenAI's function-call item ids, which with `store: false` refer to nothing OpenAI kept.
+   * Everything else in a part's `meta` must be sent back.
+   */
+  unsent?: readonly string[];
   setup(which: ContractCase, context: { log: Log }): ContractSetup | Promise<ContractSetup>;
 }
 
@@ -269,7 +275,10 @@ export function adapterContract(name: string, harness: ContractHarness): void {
       const second = await run(stored);
       noKey(second);
       const sent = setup.lastSent();
-      for (const value of data) expect(sent).toContain(JSON.stringify(value).slice(1, -1));
+      const unsent = new Set(harness.unsent ?? []);
+      const sentBack = data.filter((value) => !unsent.has(value));
+      expect(sentBack.length).toBeGreaterThan(0);
+      for (const value of sentBack) expect(sent).toContain(JSON.stringify(value).slice(1, -1));
     });
   });
 }
