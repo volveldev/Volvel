@@ -118,7 +118,7 @@ export class ApiError extends Error {
  * proxy with its own error page, can answer with HTML: that is an `ApiError`
  * that says so, not a parse failure.
  */
-async function read<T>(response: Response): Promise<T> {
+export async function read<T>(response: Response): Promise<T> {
   const text = await response.text();
   const requestId = response.headers.get("x-request-id");
   let parsed: unknown = null;
@@ -268,6 +268,11 @@ export function afterWrite(path: string) {
   // Remembering where someone is, or their own keys, changes nothing anyone else shows.
   else if (path === "/me" || path.startsWith("/me/")) invalidatePrefix("/me");
   else invalidatePrefix("");
+}
+
+/** Puts an answer read outside a screen into the page's cache, so the screens showing it have it at once. */
+export function setRead<T>(path: string, data: T) {
+  active?.setQueryData([path], data);
 }
 
 /** Marks every read whose path is `prefix`, or under it, as out of date. */

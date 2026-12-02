@@ -457,6 +457,9 @@ export const screens = (ctx: Polish) => [
   ["kit", "/instance/kit"],
   // A flow run, whose timeline is judged again at 390 px below.
   ["a flow run", `${ctx.ws}/runs/${ctx.waitingRun}`],
+  // The right-hand slot on its assistant's tab (#268), opened by its address: the list beside it
+  // at every width. The polish member is not given the assistant, so it holds the line that says so.
+  ["the assistant beside a list", `${ctx.ws}/flows?assistant=`],
 ];
 
 /**

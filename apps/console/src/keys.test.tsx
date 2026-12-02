@@ -44,6 +44,7 @@ const PRESSES: [ShortcutId, () => void][] = [
   ["sheet", () => press("?", { shiftKey: true })],
   ["search", () => press("/")],
   ["help", () => press("F1")],
+  ["assistant", () => press("j", { ctrlKey: true })],
   ["go.overview", () => chord("o")],
   ["go.runs", () => chord("r")],
   ["go.flows", () => chord("f")],
@@ -135,18 +136,43 @@ test("keys are written as a Mac and as everything else write them", () => {
   expect(formatCombo("?", true)).toBe("?");
 });
 
+/** The assistant's key, bound as the shell binds it: on only for a person who has the assistant. */
+function AssistantKey({ on }: { on: boolean }) {
+  useShortcut("assistant", () => {}, { enabled: on });
+  return null;
+}
+
 test("the sheet lists every shortcut, opens from outside, and turns single keys off", async () => {
-  show(<ShortcutSheet />);
+  show(
+    <>
+      <AssistantKey on />
+      <ShortcutSheet />
+    </>,
+  );
   act(() => openShortcuts());
   const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
   for (const shortcut of Object.values(SHORTCUTS)) {
     expect(sheet.textContent).toContain(shortcut.label);
   }
+  expect(sheet.textContent).toContain(`${formatCombo("Mod+J")}Ask the assistant`);
   const switchOff = screen.getByLabelText("Single-key shortcuts") as HTMLInputElement;
   expect(switchOff.checked).toBe(true);
   fireEvent.click(switchOff);
   expect((screen.getByLabelText("Single-key shortcuts") as HTMLInputElement).checked).toBe(false);
   expect(sheet.textContent).toContain("Search this list (off)");
+});
+
+test("the sheet leaves out the assistant's key for a person who has not been given it", async () => {
+  show(
+    <>
+      <AssistantKey on={false} />
+      <ShortcutSheet />
+    </>,
+  );
+  act(() => openShortcuts());
+  const sheet = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
+  expect(sheet.textContent).toContain("Help for this page");
+  expect(sheet.textContent).not.toContain("Ask the assistant");
 });
 
 const here = dirname(fileURLToPath(import.meta.url));

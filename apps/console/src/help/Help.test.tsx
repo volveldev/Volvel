@@ -9,6 +9,7 @@ import { Dialog, Notice, TextField } from "@volvel/ui";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { ApiError } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
+import type { AssistantAccess } from "../assistant/access.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { SHORTCUTS } from "../kit/shortcuts.ts";
 import {
@@ -24,14 +25,17 @@ import { around } from "./around.ts";
 import { forgetHelp } from "./content.ts";
 import { FieldAbout, forgetFields } from "./FieldAbout.tsx";
 import { AttachedPages, WorkspaceGlossary } from "./glossary.tsx";
-import { HelpDock, useHelpInAddress } from "./HelpDock.tsx";
 import { pageFor } from "./HelpPanel.tsx";
+import { SideDock, useHelpInAddress } from "./SideDock.tsx";
 import {
   closeHelp,
+  getSlot,
   HelpTopic,
   openHelp,
   resetHelp,
   setSectionTopic,
+  toggleAssistant,
+  toggleHelp,
   useHelp,
   useHelpTopic,
 } from "./store.ts";
@@ -201,7 +205,7 @@ describe("the help panel", () => {
     return (
       <>
         <PageHeader title="Tables" description="Rows the workspace owns." />
-        <HelpDock />
+        <SideDock />
       </>
     );
   }
@@ -578,7 +582,7 @@ describe("what the reader's own team has added", () => {
   });
 
   test("the help for a screen ends with the team's own notes on it, and no other screen's", async () => {
-    show(<HelpDock tenantId="acme" workspaceId="dev" />);
+    show(<SideDock tenantId="acme" workspaceId="dev" />);
     act(() => setSectionTopic("data-tables"));
     act(() => openHelp());
     const panel = screen.getByRole("complementary", { name: "Help" });
@@ -596,7 +600,7 @@ describe("what the reader's own team has added", () => {
   });
 
   test("outside a workspace the help has only the product's own", async () => {
-    show(<HelpDock />);
+    show(<SideDock />);
     act(() => setSectionTopic("data-tables"));
     act(() => openHelp());
     const panel = screen.getByRole("complementary", { name: "Help" });
@@ -639,7 +643,7 @@ describe("what an error means", () => {
     show(
       <>
         <Topic />
-        <HelpDock />
+        <SideDock />
       </>,
     );
     act(() => {
@@ -667,7 +671,7 @@ describe("what an error means", () => {
         <Topic />
         <Notice tone="danger">{failureText(err)}</Notice>
         <Notice tone="danger">An invented sentence.</Notice>
-        <HelpDock />
+        <SideDock />
       </>,
     );
     const asks = screen.getAllByRole("button", { name: "What does this mean?" });
@@ -690,7 +694,7 @@ describe("what an error means", () => {
           <TextField name="name" label="Name" value="" onChange={() => {}} />
           <Notice tone="danger">{failureText(err)}</Notice>
         </Dialog>
-        <HelpDock />
+        <SideDock />
       </>,
     );
     const dialog = await screen.findByRole("dialog", { name: "Create table" });
@@ -753,10 +757,125 @@ test("help is on F1 everywhere, a field included, and on ⌘/", () => {
   expect(SHORTCUTS.help.keys).toEqual(["F1", "Mod+/"]);
 });
 
+describe("the right-hand slot: the help and the assistant, two tabs of one dock (#268)", () => {
+  const given: AssistantAccess = {
+    may: true,
+    state: { state: "ready" },
+    loading: false,
+    reload: async () => {},
+  };
+  function Screen({ access }: { access?: AssistantAccess }) {
+    return (
+      <>
+        <button type="button">Opener</button>
+        <PageHeader title="Tables" description="Rows the workspace owns." />
+        <SideDock tenantId="t1" {...(access ? { assistant: access } : {})} />
+        <Topic />
+      </>
+    );
+  }
+  const slotTab = () => ({ open: getSlot().open, tab: getSlot().tab });
+
+  test("each tab's key shows its tab, or closes the slot when it already shows", () => {
+    show(<Screen access={given} />);
+    act(() => toggleAssistant());
+    expect(slotTab()).toEqual({ open: true, tab: "assistant" });
+    act(() => toggleHelp());
+    expect(slotTab()).toEqual({ open: true, tab: "help" });
+    act(() => toggleHelp());
+    expect(slotTab().open).toBe(false);
+    act(() => openHelp());
+    act(() => toggleAssistant());
+    act(() => toggleAssistant());
+    expect(slotTab().open).toBe(false);
+  });
+
+  test("the strip is drawn only for a person who has the assistant, and the help is as before for everyone else", async () => {
+    show(<Screen />);
+    act(() => setSectionTopic("data-tables"));
+    act(() => openHelp());
+    await within(helpPanel()).findByText(/A table holds rows the workspace owns/);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    cleanup();
+    show(<Screen access={given} />);
+    act(() => openHelp());
+    const strip = screen.getByRole("tablist", { name: "Beside the work" });
+    expect(within(strip).getByRole("tab", { name: "Help" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    fireEvent.click(within(strip).getByRole("tab", { name: "Assistant" }));
+    expect(screen.getByRole("complementary", { name: "Assistant" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Assistant" }).dataset.assistantPanel).toBe(
+      "docked",
+    );
+  });
+
+  test("moving between the tabs keeps each one's place, and the opener is kept once for the opening", async () => {
+    show(<Screen access={given} />);
+    act(() => setSectionTopic("data-tables"));
+    const opener = screen.getByRole("button", { name: "Opener" });
+    opener.focus();
+    act(() => openHelp("start/explanation/concepts"));
+    await within(helpPanel()).findByRole("heading", { level: 2, name: "Concepts" });
+    act(() => toggleAssistant());
+    // The help is still there, out of sight, at the page it was on.
+    expect(screen.queryByRole("complementary", { name: "Help" })).toBeNull();
+    expect(document.querySelector('[data-slot-tab="help"]')?.hasAttribute("hidden")).toBe(true);
+    const composer = await screen.findByRole("textbox", { name: "Message the assistant" });
+    fireEvent.change(composer, { target: { value: "What does this flow do?" } });
+    act(() => toggleHelp());
+    expect(within(helpPanel()).getByRole("heading", { level: 2, name: "Concepts" })).toBeTruthy();
+    act(() => toggleAssistant());
+    expect(
+      (screen.getByRole("textbox", { name: "Message the assistant" }) as HTMLTextAreaElement).value,
+    ).toBe("What does this flow do?");
+    // Focus moved into the slot as the tabs changed; closing gives it back to the first opener.
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Message the assistant" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    expect(document.activeElement).toBe(opener);
+  });
+
+  test("Escape in the composer leaves the slot open while text is selected", () => {
+    show(<Screen access={given} />);
+    act(() => toggleAssistant());
+    const composer = screen.getByRole("textbox", {
+      name: "Message the assistant",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(composer, { target: { value: "Some words" } });
+    composer.setSelectionRange(0, 4);
+    fireEvent.keyDown(composer, { key: "Escape" });
+    expect(slotTab().open).toBe(true);
+    composer.setSelectionRange(4, 4);
+    fireEvent.keyDown(composer, { key: "Escape" });
+    expect(slotTab().open).toBe(false);
+  });
+
+  test("on a laptop the assistant lies over the edge as the help does, and takes a phone's screen", () => {
+    width = 1100;
+    show(<Screen access={given} />);
+    act(() => toggleAssistant());
+    const aside = screen.getByRole("complementary", { name: "Assistant" });
+    expect(aside.dataset.assistantPanel).toBe("over");
+    cleanup();
+    width = 390;
+    show(<Screen access={given} />);
+    expect(screen.getByRole("complementary", { name: "Assistant" }).dataset.assistantPanel).toBe(
+      "full",
+    );
+    expect(
+      screen.getByRole("complementary", { name: "Assistant" }).parentElement?.className,
+    ).toContain("fixed inset-0");
+  });
+});
+
+const helpPanel = () => screen.getByRole("complementary", { name: "Help" });
+
 describe("where the help panel's page is, and where it leads", () => {
   function Screen() {
     useHelpInAddress();
-    return <HelpDock />;
+    return <SideDock />;
   }
   const panel = () => screen.getByRole("complementary", { name: "Help" });
   const url = (path: string) =>
