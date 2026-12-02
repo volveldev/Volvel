@@ -64,7 +64,7 @@ export const TAGS = {
     `${ROUTE}(apps|interfaces|widgets|widget-choices|widget-data|dashboards|flows|flow-samples|authoring|page-actions|page-approvals|icons)\\.ts$`,
   ),
   "@data": any(
-    `${SCREEN}(Data|Queries|ColumnControls|RowRules|Figures|Files|ConnectionWizard|gridFilter)\\.tsx?$`,
+    `${SCREEN}(Data|Table\\w*|Queries|ColumnControls|RowRules|Figures|Files|ConnectionWizard|gridFilter)\\.tsx?$`,
     `${ROUTE}(data|queries|sources|figures|search)\\.ts$`,
   ),
   "@access": any(
