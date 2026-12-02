@@ -1,13 +1,18 @@
 import {
   APPROVAL_OUTCOME_WORDS,
   checkExpression,
+  type DetailRow,
+  detailProblems,
   type FlowScope,
+  MAX_APPROVAL_TITLE,
+  MAX_DETAIL_ROWS,
+  readDetail,
   schemaToScopeType,
   stepOutputSchema,
+  writeDetail,
 } from "@volvel/manifest";
 import { Button, JsonView, SelectField, TextField } from "@volvel/ui";
 import { useEffect, useMemo, useState } from "react";
-import { cel, isNode, type Node } from "../flowRename.ts";
 import { describeType } from "../kit/celScope.ts";
 import { CelField, useAnswer } from "./CelField.tsx";
 import { typeWords } from "./CelPreview.tsx";
@@ -24,107 +29,13 @@ import { detailSummary } from "./Operate.tsx";
  * detail that is anything else is shown as an expression and left alone.
  */
 
-/** The most rows of the detail, as a set step's values. */
-export const MAX_DETAIL_ROWS = 50;
+/**
+ * The detail's rows, read and written as the flow stores them, and what is wrong with them: in
+ * `@volvel/manifest`, with the flow's other problems (#266, POLISH-013).
+ */
+export { type DetailRow, detailProblems, MAX_DETAIL_ROWS, readDetail, writeDetail };
 /** The longest title of an approval. */
-export const MAX_TITLE = 200;
-
-export interface DetailRow {
-  label: string;
-  /** A CEL expression; empty while the row is new. */
-  value: string;
-}
-
-const quote = (label: string) =>
-  `'${label.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n").replace(/\r/g, "\\r")}'`;
-
-/**
- * The rows as the map the flow stores, or nothing for no rows. A row with no value yet is written
- * as empty text, so that the map still parses and the row is still there to be filled: it is
- * said to be unfinished, as an empty value of a set step is.
- */
-export function writeDetail(rows: readonly DetailRow[]): string | undefined {
-  if (rows.length === 0) return undefined;
-  return `{${rows.map((row) => `${quote(row.label)}: ${row.value.trim() === "" ? "''" : row.value.trim()}`).join(", ")}}`;
-}
-
-/**
- * The rows of a detail that is a map literal with plain string keys, or `null` for anything else
- * (a call, a variable, a key that is computed): that is left to be written as an expression. No
- * detail is no rows.
- */
-export function readDetail(expression: string | undefined): DetailRow[] | null {
-  const text = (expression ?? "").trim();
-  if (text === "") return [];
-  if (!text.startsWith("{") || !text.endsWith("}")) return null;
-  let ast: unknown;
-  try {
-    ast = cel.parse(text).ast;
-  } catch {
-    return null;
-  }
-  if (!isNode(ast) || ast.op !== "map" || !Array.isArray(ast.args)) return null;
-  const entries = ast.args as [Node, Node][];
-  if (entries.length > MAX_DETAIL_ROWS) return null;
-  const rows: DetailRow[] = [];
-  for (let at = 0; at < entries.length; at++) {
-    const [key] = entries[at] as [Node, Node];
-    if (!isNode(key) || key.op !== "value" || typeof key.args !== "string") return null;
-    // The value is the text between its key's colon and the next key (or the closing brace):
-    // a range of the parser's covers a value that ends in a parenthesis short.
-    const next = entries[at + 1];
-    const end = next ? next[0].range.start : text.length - 1;
-    const between = text.slice(key.range.end, end);
-    const colon = between.match(/^\s*:/);
-    if (!colon) return null;
-    const value = between
-      .slice(colon[0].length)
-      .replace(/\s*,\s*$/, "")
-      .trim();
-    if (value !== "") {
-      try {
-        cel.parse(value);
-      } catch {
-        return null;
-      }
-    }
-    rows.push({ label: key.args, value: value === "''" ? "" : value });
-  }
-  // What was read must write back to the same map, or it is not one this panel may rewrite.
-  const again = writeDetail(rows);
-  try {
-    const parsed = again ? cel.parse(again).ast : undefined;
-    if (!isNode(parsed) || !Array.isArray(parsed.args) || parsed.args.length !== rows.length)
-      return rows.length === 0 ? rows : null;
-  } catch {
-    return null;
-  }
-  return rows;
-}
-
-/** What is wrong with an approval's fields, as the words and the field they are about. */
-export function detailProblems(id: string, node: Record<string, unknown>): { message: string }[] {
-  const rows = readDetail(typeof node.detail === "string" ? node.detail : undefined);
-  if (!rows) return [];
-  const found: { message: string }[] = [];
-  const seen = new Set<string>();
-  for (const row of rows) {
-    if (row.label.trim() === "") {
-      found.push({ message: `${id} shows the approver a field with no label.` });
-      continue;
-    }
-    if (seen.has(row.label)) {
-      found.push({
-        message: `${id} shows the approver "${row.label}" twice. Each field needs its own label.`,
-      });
-    }
-    seen.add(row.label);
-    if (row.value === "") {
-      found.push({ message: `${id} shows the approver "${row.label}" with no value yet.` });
-    }
-  }
-  return found;
-}
+export const MAX_TITLE = MAX_APPROVAL_TITLE;
 
 const nextLabel = (rows: readonly DetailRow[]) => {
   let label = `Field ${rows.length + 1}`;

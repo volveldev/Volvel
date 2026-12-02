@@ -1,4 +1,4 @@
-import { stepOutputSchema } from "@volvel/manifest";
+import { JOIN_PROBLEM, stepOutputSchema } from "@volvel/manifest";
 import { FileCode2 } from "lucide-react";
 import { useMemo } from "react";
 import { contextFromContracts } from "../kit/celScope.ts";
@@ -38,7 +38,7 @@ const ROUTE_WORDS: Record<Route, { text: string; tone: string }> = {
 };
 
 /** The problem of a join with fewer than two paths, as its drawer and the flow's list say it. */
-export const JOIN_PROBLEM = "A join needs two or more paths. With one, it does nothing.";
+export { JOIN_PROBLEM };
 
 /** A step as a chip: its kind's icon and its name, the kind's colour on hover and focus. */
 function StepChip({ id, type }: { id: string; type: string | undefined }) {

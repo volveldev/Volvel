@@ -162,25 +162,29 @@ interface Step {
   stop?: { reason: string; error?: TurnError | undefined };
 }
 
+/** A refusal under 500, as a tool's result for the model and its words for the person. */
+function refusalOf(error: HttpError): { content: JSONValue; words: string } {
+  return {
+    content: {
+      error: error.message,
+      ...(error.issues?.length ? { problems: error.issues as unknown as JSONValue } : {}),
+    },
+    words: error.message,
+  };
+}
+
 /** What a tool said, as its result for the model. A refusal under 500 is its answer, in words. */
 export async function callTool(
   tool: AssistantTool,
   input: Record<string, unknown>,
-  options?: { idempotencyKey?: string },
+  options?: { idempotencyKey?: string; proposal?: unknown },
 ): Promise<{ content: JSONValue; isError: boolean; words?: string }> {
   try {
     const answer = (await tool.call(input, options)) as JSONValue;
     return { content: answer ?? null, isError: tool.failed?.(answer) ?? false };
   } catch (error) {
     if (error instanceof HttpError && error.statusCode < 500) {
-      return {
-        content: {
-          error: error.message,
-          ...(error.issues?.length ? { problems: error.issues as unknown as JSONValue } : {}),
-        },
-        isError: true,
-        words: error.message,
-      };
+      return { ...refusalOf(error), isError: true };
     }
     throw error;
   }
@@ -361,13 +365,34 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         if (problem) return { call, tool, result: { content: problem, isError: true } } as const;
         return { call, tool, input: call.input as Record<string, unknown> } as const;
       });
-      const waiting = decided.filter(
+      const asking = decided.filter(
         (
           one,
         ): one is (typeof decided)[number] & {
           tool: AssistantTool;
           input: Record<string, unknown>;
         } => "input" in one && one.tool !== undefined && asks(one.tool),
+      );
+      // What each change will do, for its card. A tool may refuse here, before anything is
+      // proposed (a draft in a production workspace, a body that is not a flow): the model is
+      // told why, in the editor's words, and no card is drawn (#266).
+      const proposed = await Promise.all(
+        asking.map(async (one) => {
+          try {
+            return { one, summary: await summaryOf(one.tool, one.input) };
+          } catch (error) {
+            if (error instanceof HttpError && error.statusCode < 500) {
+              return { one, refused: refusalOf(error) };
+            }
+            throw error;
+          }
+        }),
+      );
+      const refusedBefore = new Map(
+        proposed.flatMap((each) => ("refused" in each ? [[each.one.call.id, each.refused]] : [])),
+      );
+      const waiting = proposed.flatMap((each) =>
+        "summary" in each && each.summary ? [{ ...each.one, summary: each.summary }] : [],
       );
       const assistantId = await keepMessage("assistant", step.parts, {
         usage: step.usage,
@@ -384,6 +409,24 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             callId: one.call.id,
             name: one.call.name,
             content: one.result.content,
+            isError: true,
+          });
+          continue;
+        }
+        const refused = refusedBefore.get(one.call.id);
+        if (refused) {
+          emit({
+            type: "tool",
+            id: one.call.id,
+            name: one.call.name,
+            phase: "failed",
+            summary: toolLine(one.call.name, "failed", refused.words),
+          });
+          results.push({
+            type: "tool_result",
+            callId: one.call.id,
+            name: one.call.name,
+            content: refused.content,
             isError: true,
           });
           continue;
@@ -416,9 +459,8 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       messages = [...messages, { role: "tool", parts: results }];
 
       if (waiting.length > 0) {
-        const summaries = await Promise.all(waiting.map((one) => summaryOf(one.tool, one.input)));
         const actions = waiting.map((one, position) => {
-          const { summary, diff } = summaries[position] as (typeof summaries)[number];
+          const { summary, diff } = one.summary;
           return {
             id: newId(),
             tenant_id: setup.tenantId,

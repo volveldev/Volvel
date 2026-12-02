@@ -1,3 +1,4 @@
+import { childFlowProblems } from "@volvel/manifest";
 import { ComboboxField, MultiSelectField, type Option, SegmentedControl } from "@volvel/ui";
 import { useState } from "react";
 import { type FlowContracts, useFlowContracts } from "../kit/flowContracts.ts";
@@ -52,40 +53,8 @@ export function useChildFlow(root: string, path: string | undefined): ChildState
   };
 }
 
-/** What is wrong with the flow a step runs, as the flow's problems list says it. */
-export function childFlowProblems(
-  id: string,
-  node: Settings,
-  flows: ReadonlyMap<string, { starts: string[] }> | undefined,
-): { message: string; field: string }[] {
-  if (!flows || (node.type !== "subflow" && node.type !== "foreach")) return [];
-  if (node.flowFrom !== undefined) {
-    return ((node.allow as string[] | undefined) ?? [])
-      .filter((path) => flows.has(path) && !flows.get(path)?.starts.includes("manual"))
-      .map((path) => ({
-        message: `${id} may start ${path}, which has no manual start, so it cannot be started from another flow.`,
-        field: "allow",
-      }));
-  }
-  const path = typeof node.flow === "string" ? node.flow : "";
-  if (!path) return [];
-  const child = flows.get(path);
-  if (!child)
-    return [
-      {
-        message: `${id} runs ${path}, which is not a flow of this workspace. It may have been removed.`,
-        field: "flow",
-      },
-    ];
-  if (!child.starts.includes("manual"))
-    return [
-      {
-        message: `${id} runs ${path}, which has no manual start, so it cannot be started from another flow.`,
-        field: "flow",
-      },
-    ];
-  return [];
-}
+/** What is wrong with the flow a step runs: in `@volvel/manifest`, with the flow's other problems (#266). */
+export { childFlowProblems };
 
 /** What is said under the chosen flow: what it is, and anything that stops it being started. */
 export function ChildFlowNote({ child, link }: { child: ChildState; link: string }) {

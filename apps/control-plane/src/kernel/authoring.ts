@@ -84,11 +84,11 @@ export interface DraftInput {
   replace?: boolean | undefined;
 }
 
-const PRODUCTION_REFUSAL =
+export const PRODUCTION_REFUSAL =
   "Resources are edited in a dev workspace and reach production by promotion.";
 
 /** Drafts are for dev workspaces: production changes by deploy and promotion only. */
-async function devWorkspace(db: Db | Trx, workspace: WorkspaceRef) {
+export async function devWorkspace(db: Db | Trx, workspace: WorkspaceRef) {
   const row = await db
     .selectFrom("workspace")
     .select(["type", "active_bundle_id"])
@@ -448,80 +448,27 @@ async function holdWorkspace(trx: Trx, workspaceId: string) {
     .execute();
 }
 
-export async function saveDraft(
+/** The refusal of a create at a path that holds something, in the editor's words. */
+export function pathTaken(path: string, kind: string): HttpError {
+  return new HttpError(
+    409,
+    "path_taken",
+    `${path} is the path of ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind.replaceAll("_", " ")}. Choose another path, or open that one.`,
+  );
+}
+
+/**
+ * A draft's body as it is saved, checked as `saveDraft` checks it: the kind's schema, a flow or a
+ * page held with only unfinished steps, and a table as its deploy checks it. Throws the editor's
+ * refusal. The assistant's draft tools check a body with this before proposing it (#266).
+ */
+export function checkedDraftBody(
   kernel: Kernel,
-  trx: Trx,
-  audit: Audit,
   workspace: WorkspaceRef,
-  principal: Principal,
-  input: DraftInput,
-) {
-  await holdWorkspace(trx, workspace.id);
-  await devWorkspace(trx, workspace);
-  if (input.path.startsWith(CORE_PREFIX)) {
-    throw badRequest("The manifest is not valid.", [
-      {
-        path: "/path",
-        message: `paths under ${CORE_PREFIX} are kept for Volvel's own nodes. Choose another path`,
-      },
-    ]);
-  }
-  const resource = await trx
-    .selectFrom("resource")
-    .select(["kind", "ownership", "key"])
-    .where("workspace_id", "=", workspace.id)
-    .where("path", "=", input.path)
-    .executeTakeFirst();
-  const existing = await trx
-    .selectFrom("resource_draft")
-    .selectAll()
-    .where("workspace_id", "=", workspace.id)
-    .where("path", "=", input.path)
-    .forUpdate()
-    .executeTakeFirst();
-  // A create never overwrites: the path must hold neither a draft nor a deployed resource.
-  if (input.create && (existing || resource)) {
-    const kind = existing?.kind ?? resource?.kind ?? input.kind;
-    throw new HttpError(
-      409,
-      "path_taken",
-      `${input.path} is the path of ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind.replaceAll("_", " ")}. Choose another path, or open that one.`,
-    );
-  }
-  // The draft is of the resource at its path, or of a new one that takes the path as its key.
-  const key = existing?.key ?? resource?.key ?? input.path;
-  // A rename: the draft moves to the path the resource is to have. Nothing else may be there.
-  const path = input.moveTo ?? input.path;
-  if (path !== input.path) {
-    if (path.startsWith(CORE_PREFIX)) {
-      throw badRequest("The manifest is not valid.", [
-        {
-          path: "/path",
-          message: `paths under ${CORE_PREFIX} are kept for Volvel's own nodes`,
-        },
-      ]);
-    }
-    const there =
-      (await trx
-        .selectFrom("resource")
-        .select(["kind", "key"])
-        .where("workspace_id", "=", workspace.id)
-        .where("path", "=", path)
-        .executeTakeFirst()) ??
-      (await trx
-        .selectFrom("resource_draft")
-        .select(["kind", "key"])
-        .where("workspace_id", "=", workspace.id)
-        .where("path", "=", path)
-        .executeTakeFirst());
-    if (there && there.key !== key) {
-      throw new HttpError(
-        409,
-        "path_taken",
-        `${path} is the path of ${/^[aeiou]/.test(there.kind) ? "an" : "a"} ${there.kind.replaceAll("_", " ")}. Choose another, or rename that one first.`,
-      );
-    }
-  }
+  input: Pick<DraftInput, "kind" | "schemaVersion" | "body" | "deleted" | "path">,
+  key: string,
+): Record<string, unknown> {
+  const path = input.path;
   // Code is named in the bundle by the key, so that a rename leaves it as it is.
   const body = isCodeKind(input.kind)
     ? { ...input.body, entry: entryFor(input.kind, key) }
@@ -569,6 +516,80 @@ export async function saveDraft(
       if (issues.length > 0) throw badRequest("The table's definition is not valid.", issues);
     }
   }
+
+  return body;
+}
+
+export async function saveDraft(
+  kernel: Kernel,
+  trx: Trx,
+  audit: Audit,
+  workspace: WorkspaceRef,
+  principal: Principal,
+  input: DraftInput,
+) {
+  await holdWorkspace(trx, workspace.id);
+  await devWorkspace(trx, workspace);
+  if (input.path.startsWith(CORE_PREFIX)) {
+    throw badRequest("The manifest is not valid.", [
+      {
+        path: "/path",
+        message: `paths under ${CORE_PREFIX} are kept for Volvel's own nodes. Choose another path`,
+      },
+    ]);
+  }
+  const resource = await trx
+    .selectFrom("resource")
+    .select(["kind", "ownership", "key"])
+    .where("workspace_id", "=", workspace.id)
+    .where("path", "=", input.path)
+    .executeTakeFirst();
+  const existing = await trx
+    .selectFrom("resource_draft")
+    .selectAll()
+    .where("workspace_id", "=", workspace.id)
+    .where("path", "=", input.path)
+    .forUpdate()
+    .executeTakeFirst();
+  // A create never overwrites: the path must hold neither a draft nor a deployed resource.
+  if (input.create && (existing || resource)) {
+    throw pathTaken(input.path, existing?.kind ?? resource?.kind ?? input.kind);
+  }
+  // The draft is of the resource at its path, or of a new one that takes the path as its key.
+  const key = existing?.key ?? resource?.key ?? input.path;
+  // A rename: the draft moves to the path the resource is to have. Nothing else may be there.
+  const path = input.moveTo ?? input.path;
+  if (path !== input.path) {
+    if (path.startsWith(CORE_PREFIX)) {
+      throw badRequest("The manifest is not valid.", [
+        {
+          path: "/path",
+          message: `paths under ${CORE_PREFIX} are kept for Volvel's own nodes`,
+        },
+      ]);
+    }
+    const there =
+      (await trx
+        .selectFrom("resource")
+        .select(["kind", "key"])
+        .where("workspace_id", "=", workspace.id)
+        .where("path", "=", path)
+        .executeTakeFirst()) ??
+      (await trx
+        .selectFrom("resource_draft")
+        .select(["kind", "key"])
+        .where("workspace_id", "=", workspace.id)
+        .where("path", "=", path)
+        .executeTakeFirst());
+    if (there && there.key !== key) {
+      throw new HttpError(
+        409,
+        "path_taken",
+        `${path} is the path of ${/^[aeiou]/.test(there.kind) ? "an" : "a"} ${there.kind.replaceAll("_", " ")}. Choose another, or rename that one first.`,
+      );
+    }
+  }
+  const body = checkedDraftBody(kernel, workspace, { ...input, path }, key);
 
   if (resource && resource.kind !== input.kind) {
     throw conflict(`${input.path} is a ${resource.kind}. A resource cannot change kind.`);
