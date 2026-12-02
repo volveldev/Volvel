@@ -39,9 +39,9 @@ describe("browser groups cut by time", () => {
     }
   });
 
-  test("the groups are expected to end within two minutes of each other", () => {
+  test("the groups are expected to end within a minute of each other", () => {
     const seconds = groupsOf(COUNT).map((one) => one.seconds);
-    expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(120);
+    expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(60);
   });
 
   test("a spec that walks Fernhill is listed as one", () => {
@@ -61,34 +61,45 @@ describe("browser groups cut by time", () => {
   });
 
   test("the longest specs go first, each to the group it ends soonest in", () => {
-    // Four workers a group: a takes 100 s whatever runs beside it, and b, c and d end sooner
-    // together (60 s, their 150 s spread over the workers) than beside a.
-    const times = { "a.spec.ts": 100, "b.spec.ts": 60, "c.spec.ts": 50, "d.spec.ts": 40 };
+    // A runner gets 2.5 workers' work done: a takes 100 s whatever runs beside it, and b, c and d
+    // end sooner together (60 s, their 150 s spread over the work) than beside a.
+    const times = {
+      "a.spec.ts": 100,
+      "b.spec.ts": 60,
+      "c.spec.ts": 50,
+      "d.spec.ts": 40,
+    };
     const groups = cut(Object.keys(times), times, 2);
     expect(groups.map((one) => one.files)).toEqual([
       ["a.spec.ts"],
       ["b.spec.ts", "c.spec.ts", "d.spec.ts"],
     ]);
     // With more work than four workers hold, the next spec goes to the group that ends sooner.
-    const more = { ...times, "e.spec.ts": 90, "f.spec.ts": 90, "g.spec.ts": 90 };
+    const more = {
+      ...times,
+      "e.spec.ts": 90,
+      "f.spec.ts": 90,
+      "g.spec.ts": 90,
+    };
     const split = cut(Object.keys(more), more, 2);
-    expect(split.map((one) => one.seconds)).toEqual([100, 95]);
+    expect(split.map((one) => one.seconds)).toEqual([112, 96]);
   });
 
   test("a group's Fernhill specs are one line, its seed comes first, and alone comes last", () => {
     const cost = (file) => ({ "phase-22.spec.ts": 100, "phase-23.spec.ts": 100 })[file] ?? 40;
-    // 50 s of seed, then the two Fernhill specs one after the other (200 s), with the 4 × 40 s of
-    // the rest on the other workers beside them, then 40 s alone.
+    // 50 s of seed, then the two Fernhill specs one after the other (200 s, a tenth slower beside
+    // the others), with the 4 × 40 s of the rest beside them, then 40 s alone.
     expect(
       estimate(
         ["phase-22.spec.ts", "phase-23.spec.ts", "a.spec.ts", "b.spec.ts", "redesign.spec.ts"],
         cost,
       ),
-    ).toBe(50 + 200 + 40);
-    // Without Fernhill, no seed, and the work is spread over four workers.
-    expect(estimate(["a.spec.ts", "b.spec.ts", "c.spec.ts", "d.spec.ts"], () => 40)).toBe(40);
-    // A spec whose tests spread over the workers is not one long line.
-    expect(estimate(["polish.spec.ts"], () => 400, ["polish.spec.ts"])).toBe(100);
+    ).toBe(50 + 220 + 40);
+    // Without Fernhill, no seed, and the work is spread over what a runner gets done: 160 / 2.5.
+    expect(estimate(["a.spec.ts", "b.spec.ts", "c.spec.ts", "d.spec.ts"], () => 40)).toBe(64);
+    // A spec whose tests spread over the workers is not one long line, and counts for less
+    // beside the others (400 × 0.64 / 2.5).
+    expect(estimate(["polish.spec.ts"], () => 400, ["polish.spec.ts"])).toBe(102);
   });
 
   test("the plan runs only the groups that have a spec of the change, and seeds only where needed", () => {

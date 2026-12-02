@@ -50,6 +50,18 @@ export const FERNHILL =
 
 /** A runner's workers (E2E_WORKERS in CI). */
 export const WORKERS = 4;
+/**
+ * What the four workers get done as one: the runner has fewer cores than workers, so specs
+ * walking side by side slow each other. Fitted to the groups' walks on 13 runs of `main`.
+ */
+export const POOL = 2.5;
+/** The Fernhill line's pace beside the others' load: its recorded seconds, and a tenth more. */
+export const LINE = 1.1;
+/**
+ * What a spec whose tests spread over every worker counts for in the others' load: its recorded
+ * seconds sum every worker's, which each ran slowed by the others, so it costs the others less.
+ */
+export const SPREAD = 0.64;
 /** The seed step of a group that seeds Fernhill (measured: 44 to 59 seconds). */
 export const SEED = 50;
 
@@ -98,13 +110,17 @@ export function estimate(files, cost, parallel = []) {
   const fernhill = files.filter(isFernhill);
   const alone = files.filter((file) => !isFernhill(file) && isAlone(file));
   const rest = files.filter((file) => !isFernhill(file) && !isAlone(file));
+  const weight = (file) => cost(file) * (parallel.includes(file) ? SPREAD : 1);
   const sum = (list) => list.reduce((total, file) => total + cost(file), 0);
-  const line = sum(fernhill);
+  const line = sum(fernhill) * LINE;
+  const load =
+    fernhill.reduce((total, file) => total + cost(file), 0) +
+    rest.reduce((t, f) => t + weight(f), 0);
   const longest = Math.max(
     line,
-    ...rest.map((file) => (parallel.includes(file) ? cost(file) / WORKERS : cost(file))),
+    ...rest.map((file) => (parallel.includes(file) ? weight(file) / WORKERS : cost(file))),
   );
-  const sideBySide = Math.max((line + sum(rest)) / WORKERS, longest);
+  const sideBySide = Math.max(load / POOL, longest);
   return Math.round((fernhill.length ? SEED : 0) + sideBySide + sum(alone));
 }
 
@@ -181,7 +197,11 @@ export function plan(count, specs = chosen(), dir = E2E) {
   }
   return groups
     .filter((one) => one.files.length > 0)
-    .map((one) => ({ group: one.group, of: String(groups.length), fernhill: one.fernhill }));
+    .map((one) => ({
+      group: one.group,
+      of: String(groups.length),
+      fernhill: one.fernhill,
+    }));
 }
 
 /** The times the groups of one run wrote. Each spec runs in one group: a second value is averaged. */

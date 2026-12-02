@@ -471,13 +471,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A call that fails on the API's 5xx or on the network is tried again; any other
+          # failure (a 404, a bad token) stops the step.
+          transient='HTTP 5[0-9][0-9]|timeout|timed out|connection|EOF|temporary|network|TLS|no such host'
           for i in $(seq 1 180); do
-            ended=$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json jobs \
-              --jq '.jobs[] | select(.name == "The image the browser tests run") | .conclusion')
+            if ! ended=$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json jobs \
+              --jq '.jobs[] | select(.name == "The image the browser tests run") | .conclusion' \
+              2>/tmp/gh-error); then
+              cat /tmp/gh-error
+              if grep -Eiq "${transient}" /tmp/gh-error; then
+                echo "The run could not be read (a 5xx or the network): trying again."
+                sleep 5
+                continue
+              fi
+              exit 1
+            fi
             if [ "${ended}" = "success" ]; then
               for try in 1 2 3 4 5 6; do
                 gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-                  --name volvel-e2e-image --dir . && exit 0
+                  --name volvel-e2e-image --dir . 2>/tmp/gh-error && exit 0
+                cat /tmp/gh-error
                 sleep 10
               done
               echo "The image's job passed, and its image could not be downloaded."
