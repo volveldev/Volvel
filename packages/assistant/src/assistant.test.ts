@@ -469,7 +469,7 @@ describe("errors", () => {
   test("the words for each kind say what to do next and who can do it", () => {
     for (const kind of ERROR_KINDS) expect(errorWords(kind)).toMatch(/\.$/);
     expect(errorWords("key_refused")).toContain(
-      "A tenant admin can change it in Settings › Assistant",
+      "A tenant admin can change it in Governance › AI assistant",
     );
     expect(errorWords("bad_request")).toContain("a tenant admin");
     expect(errorWords("unreachable")).toContain("an operator");

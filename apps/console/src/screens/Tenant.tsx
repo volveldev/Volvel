@@ -24,6 +24,7 @@ import { EffectiveAccess, MemberPage } from "./Access.tsx";
 import { type KeyRow, keyColumns, keyExpiryField, newKeyBody, showNewKey } from "./Account.tsx";
 import { AgentAccess } from "./AgentAccess.tsx";
 import { Apps } from "./Apps.tsx";
+import { AssistantSettings } from "./AssistantSettings.tsx";
 import { AuditTable } from "./Audit.tsx";
 import type { CodeKind } from "./Authoring.tsx";
 import { Branding } from "./Branding.tsx";
@@ -456,6 +457,8 @@ export function Tenant({ tenantId, me, path }: { tenantId: string; me: Me; path:
         <ExportSection base={base} />
       ) : section === "retention" ? (
         <RetentionSettings base={base} />
+      ) : section === "assistant" ? (
+        <AssistantSettings base={base} tenantId={tenantId} />
       ) : section === "audit" ? (
         <AuditTable
           title="Audit log"

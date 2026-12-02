@@ -22,11 +22,11 @@ export type BodyCode = (
  */
 export function errorWords(kind: ErrorKind, retryAfter?: number, cause?: ErrorCause): string {
   if (cause === "out_of_credit") {
-    return "The provider account has run out of credit. A tenant admin can add credit with the provider, or change the key in Settings › Assistant.";
+    return "The provider account has run out of credit. A tenant admin can add credit with the provider, or change the key in Governance › AI assistant.";
   }
   switch (kind) {
     case "key_refused":
-      return "The provider refused the key. A tenant admin can change it in Settings › Assistant.";
+      return "The provider refused the key. A tenant admin can change it in Governance › AI assistant.";
     case "rate_limited":
       return retryAfter !== undefined && retryAfter > 0
         ? `The provider is busy. Try again in ${seconds(retryAfter)}.`
@@ -36,7 +36,7 @@ export function errorWords(kind: ErrorKind, retryAfter?: number, cause?: ErrorCa
         ? `The provider is having trouble. Try again in ${seconds(retryAfter)}.`
         : "The provider is having trouble. Try again in a few minutes; if it goes on, the provider's status page says why.";
     case "bad_request":
-      return "The provider could not take this request. Try again in a new chat; if it goes on, a tenant admin can choose another model in Settings › Assistant.";
+      return "The provider could not take this request. Try again in a new chat; if it goes on, a tenant admin can choose another model in Governance › AI assistant.";
     case "unreachable":
       return "The instance could not reach the provider. Try again; if it goes on, an operator can check that the instance may reach it.";
     case "canceled":

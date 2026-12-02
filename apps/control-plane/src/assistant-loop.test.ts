@@ -716,9 +716,9 @@ describe("before any stream opens", () => {
       t.kernel.config.limits.assistantOff = false;
     }
     await settings({ enabled: false });
-    await expectRefused("assistant_off", /Settings › Assistant/);
+    await expectRefused("assistant_off", /Governance › AI assistant/);
     await settings({ key: null });
-    await expectRefused("assistant_not_set_up", /Settings › Assistant/);
+    await expectRefused("assistant_not_set_up", /Governance › AI assistant/);
     await settings({ key: SCRIPTED_KEY, model: "scripted-quick", enabled: true });
     expect((await ask(id, "hello").done()).status).toBe(200);
   });

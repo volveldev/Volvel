@@ -25,6 +25,7 @@ import { WorkspaceGlossary } from "./help/glossary.tsx";
 import { HelpDock, useHelpInAddress } from "./help/HelpDock.tsx";
 import { openHelp, setSectionTopic, toggleHelp, useHelp } from "./help/store.ts";
 import { BrandMark, useBrand } from "./kit/brand.tsx";
+import { useCanAtTenant } from "./kit/Can.tsx";
 import {
   CommandPalette,
   type Destination,
@@ -158,6 +159,8 @@ function panelFor(
   workspaceType?: string,
   /** The person reaches only what was given to them inside: no section of the workspace is theirs to open. */
   onlyInside?: boolean,
+  /** The tenant's sections left out, for a permission the person does not hold there. */
+  hidden: readonly string[] = [],
 ): { title: string; groups: { label?: string; entries: Entry[] }[] } {
   const { tenantId } = where;
   const workspaceId = reveal?.workspaceId ?? where.workspaceId;
@@ -210,14 +213,16 @@ function panelFor(
       title: tenant?.name ?? "Tenant",
       groups: TENANT_GROUPS.map(([label, sections]) => ({
         label,
-        entries: sections.map((section) => ({
-          key: section.slug,
-          label: section.label,
-          icon: section.icon,
-          to: `/t/${tenantId}/${section.slug}`,
-          current: where.section === section.slug,
-          count: countOf[section.slug],
-        })),
+        entries: sections
+          .filter((section) => !hidden.includes(section.slug))
+          .map((section) => ({
+            key: section.slug,
+            label: section.label,
+            icon: section.icon,
+            to: `/t/${tenantId}/${section.slug}`,
+            current: where.section === section.slug,
+            count: countOf[section.slug],
+          })),
       })),
     };
   }
@@ -751,6 +756,12 @@ export function Shell({
     tenantId && workspaceId ? `/tenants/${tenantId}/workspaces/${workspaceId}/summary` : null,
   );
   const tenantCounts = useLoad<TenantCounts>(tenantId ? `/tenants/${tenantId}/summary` : null);
+  // A section that needs a permission the person does not hold at the tenant is not offered.
+  const mayAtTenant = useCanAtTenant(tenantId ? `/tenants/${tenantId}` : null);
+  const hiddenSections = TENANT_SECTIONS.filter(
+    (section) => section.needs !== undefined && !mayAtTenant(section.needs),
+  ).map((section) => section.slug);
+  const hiddenKey = hiddenSections.join(" ");
 
   // Counts move as work is done: ask again on each new screen.
   const reloadWs = wsCounts.reload;
@@ -789,6 +800,7 @@ export function Shell({
     workspaces.data?.items.find((one) => one.id === (reveal?.workspaceId ?? workspaceId))?.type,
     workspaces.data?.items.find((one) => one.id === (reveal?.workspaceId ?? workspaceId))
       ?.onlyInside,
+    hiddenSections,
   );
   // The overview is one screen, and an editor wants the width: neither has a panel.
   const hasPanel = where.area !== "overview" && !where.editor;
@@ -907,7 +919,9 @@ export function Shell({
           to: `/t/${tenantId}/workspaces/${one.id}/overview`,
           icon: AREA_ICON.overview,
         });
-      for (const section of TENANT_SECTIONS)
+      for (const section of TENANT_SECTIONS.filter(
+        (one) => !hiddenKey.split(" ").includes(one.slug),
+      ))
         list.push({
           key: `t-${section.slug}`,
           label: section.label,
@@ -958,6 +972,7 @@ export function Shell({
     tenant?.name,
     me.tenants,
     operator,
+    hiddenKey,
   ]);
 
   const rail = (onGo?: () => void, inDrawer = false) => (

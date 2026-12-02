@@ -100,7 +100,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           409,
           "assistant_off",
           state.offBy === "tenant"
-            ? "The assistant is turned off for this tenant. A tenant admin can turn it on under Settings › Assistant."
+            ? "The assistant is turned off for this tenant. A tenant admin can turn it on under Governance › AI assistant."
             : state.offBy === "operator"
               ? "An operator of this instance turned the assistant off for this tenant. Only an operator can turn it on again."
               : "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF. Only an operator can turn it on again.",
@@ -110,7 +110,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         throw new HttpError(
           409,
           "assistant_not_set_up",
-          "The assistant is not set up in this tenant yet. A tenant admin chooses a provider, a model and a key under Settings › Assistant.",
+          "The assistant is not set up in this tenant yet. A tenant admin chooses a provider, a model and a key under Governance › AI assistant.",
         );
       }
       const settings = await db

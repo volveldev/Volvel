@@ -17,6 +17,7 @@ pages:
   - workers
   - audit-log
   - retention
+  - assistant
   - export
   - groups
   - roles
@@ -42,4 +43,5 @@ People, access, and how a tenant's work is delivered.
 - [Workers](workers): Where the tenant's scripts run: workers the instance manages, or the tenant's own on its network.
 - [Audit log](audit-log): Who changed what, and when.
 - [Retention](retention): How long runs, logs and audit entries are kept.
+- [AI assistant](assistant): The provider, key and model the assistant uses, its monthly cap, what it used, and who can use it.
 - [Export](export): The whole tenant as one file, to keep or to move to another instance.

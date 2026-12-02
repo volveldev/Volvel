@@ -351,17 +351,17 @@ export const ERROR_CODES = {
   assistant_off: code(
     409,
     "The assistant is turned off",
-    "The response says by whom: an operator for the whole instance or for this tenant, or a tenant admin under Settings › Assistant. Nothing was sent to a provider.",
+    "The response says by whom: an operator for the whole instance or for this tenant, or a tenant admin under Governance › AI assistant. Nothing was sent to a provider.",
   ),
   assistant_not_set_up: code(
     409,
     "The assistant is not set up",
-    "A tenant admin chooses a provider, a model and a key under Settings › Assistant. Nothing was sent to a provider.",
+    "A tenant admin chooses a provider, a model and a key under Governance › AI assistant. Nothing was sent to a provider.",
   ),
   cap_reached: code(
     429,
     "The tenant used its assistant allowance for this month",
-    "It starts again when the month turns, in UTC. A tenant admin can raise it under Settings › Assistant.",
+    "It starts again when the month turns, in UTC. A tenant admin can raise it under Governance › AI assistant.",
   ),
   conversation_busy: code(
     409,

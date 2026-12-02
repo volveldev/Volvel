@@ -38,6 +38,7 @@ import {
   Shapes,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Table2,
   Upload,
   UserRound,
@@ -102,6 +103,12 @@ export interface Section {
   icon: LucideIcon;
   /** The topic of the help for this screen. Every screen has one, and `pnpm docs:check` finds its page. */
   help: string;
+  /**
+   * A tenant permission the person must hold at the tenant to see the entry. Without it the entry
+   * is left out of the navigation and the palette, and its address answers with the server's
+   * refusal. Left off where everyone in the tenant may read the screen.
+   */
+  needs?: string;
 }
 
 /**
@@ -214,6 +221,13 @@ export const TENANT_GROUPS: readonly (readonly [label: string, sections: readonl
     [
       { slug: "audit", label: "Audit log", icon: ScrollText, help: "tenant-audit" },
       { slug: "retention", label: "Retention", icon: History, help: "tenant-retention" },
+      {
+        slug: "assistant",
+        label: "AI assistant",
+        icon: Sparkles,
+        help: "volvel-tenant-assistant",
+        needs: "assistant_settings:read",
+      },
       { slug: "export", label: "Export", icon: Download, help: "tenant-export" },
     ],
   ],
