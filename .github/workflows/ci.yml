@@ -18,7 +18,9 @@ name: CI
 # tested in full. The full suite is every unit test, in six shards cut by measured time (scripts/unit-shards.mjs), on the oldest supported Postgres and
 # the newest, and every browser test, in six groups cut by measured time (scripts/browser-groups.mjs).
 #
-# A change to docs, changesets or issue templates alone runs nothing but the summary.
+# A change to docs, changesets or issue templates alone runs nothing but the summary, and the few
+# tests that read those files: the company's name in every tracked file, SECURITY.md, CHANGELOG.md
+# (DOCS_ONLY in scripts/source-readers.mjs), in seconds, with no build unless one needs it.
 #
 # A pull request merges through the merge queue, which runs this on `merge_group`: the queued pull
 # requests together on top of main, in the lane a pull request of their combined changes would
@@ -67,6 +69,8 @@ jobs:
       specs: ${{ steps.decide.outputs.specs }}
       unit: ${{ steps.decide.outputs.unit }}
       reads: ${{ steps.decide.outputs.reads }}
+      docs_reads: ${{ steps.decide.outputs.docs_reads }}
+      docs_built: ${{ steps.decide.outputs.docs_built }}
       base: ${{ steps.decide.outputs.base }}
       release: ${{ steps.decide.outputs.release }}
     steps:
@@ -87,6 +91,8 @@ jobs:
           mode=full
           reason="${EVENT}"
           reads=""
+          docs_reads=""
+          docs_built=false
           base=""
           release=false
           reached='{"all":true,"specs":[],"why":[]}'
@@ -141,6 +147,11 @@ jobs:
             # (#87, #333): the scans of the source and the quick readers on every run, the slower
             # readers when what they read changed (scripts/source-readers.mjs).
             reads=$(echo "${files}" | node scripts/source-readers.mjs plan)
+            # A change to docs and the like alone runs only the readers of what it can touch.
+            if [ "${mode}" = "none" ]; then
+              docs_reads=$(echo "${files}" | node scripts/source-readers.mjs docs-plan)
+              docs_built=$(echo "${files}" | node scripts/source-readers.mjs docs-built)
+            fi
           fi
           browser=false
           specs=""
@@ -170,6 +181,8 @@ jobs:
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
           echo "unit=${unit}" >> "$GITHUB_OUTPUT"
           echo "reads=${reads# }" >> "$GITHUB_OUTPUT"
+          echo "docs_reads=${docs_reads}" >> "$GITHUB_OUTPUT"
+          echo "docs_built=${docs_built}" >> "$GITHUB_OUTPUT"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
           echo "release=${release}" >> "$GITHUB_OUTPUT"
           {
@@ -298,6 +311,42 @@ jobs:
           path: unit-times.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # A change to docs, changesets, templates and root Markdown alone: the tests that read those
+  # files (scripts/source-readers.mjs, DOCS_ONLY). The build and the database are for the ones
+  # that need them; the company's name needs neither.
+  docs-readers:
+    name: Tests that read the changed docs
+    needs: scope
+    if: needs.scope.outputs.mode == 'none' && needs.scope.outputs.docs_reads != ''
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build what they run
+        if: needs.scope.outputs.docs_built == 'true'
+        run: pnpm build
+      - name: The tests that read the changed files
+        run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.docs_reads }}
 
   image:
     name: Image and single-host stack
@@ -529,7 +578,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [scope, static, unit, image, e2e-image, browser]
+    needs: [scope, static, unit, docs-readers, image, e2e-image, browser]
     if: always()
     runs-on: ubuntu-latest
     permissions:

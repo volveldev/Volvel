@@ -22,6 +22,10 @@
  *   git diff --name-only origin/main...HEAD | node scripts/source-readers.mjs plan
  *     Prints the readers to run for the change, separated by spaces.
  *
+ *   git diff --name-only origin/main...HEAD | node scripts/source-readers.mjs docs-plan
+ *     The same for a change to docs, changesets, templates and root Markdown alone (`DOCS_ONLY`);
+ *     `docs-built` says whether one of them needs the build and a database.
+ *
  *   node scripts/source-readers.mjs check
  *     Fails if a test that looks like a reader is in no list, or a listed test does not exist.
  */
@@ -145,6 +149,27 @@ export const WHEN = {
   ),
 };
 
+/**
+ * The readers a change to docs, changesets, issue templates and the root's Markdown alone can
+ * touch (the paths ci.yml's "Decide" step calls docs-only, which otherwise run no test): the paths
+ * each reads among those, `""` for every file. Each is also in `ALWAYS` or `WHEN`, so that the
+ * fast lane and the full lane run it too. `DOCS_ONLY_BUILT` is those that need the build and a
+ * database.
+ *   - `name.test.ts` reads every tracked file, for the company's name.
+ *   - `console-session.test.ts` reads SECURITY.md.
+ *   - `generators.test.ts` reads CHANGELOG.md.
+ * A new reader of those paths is added here, or it is the one that missed it (#337).
+ */
+export const DOCS_ONLY = {
+  "packages/manifest/src/name.test.ts": [""],
+  "apps/control-plane/src/console-session.test.ts": ["SECURITY.md"],
+  "packages/docs/src/generators.test.ts": ["CHANGELOG.md"],
+};
+export const DOCS_ONLY_BUILT = new Set([
+  "apps/control-plane/src/console-session.test.ts",
+  "packages/docs/src/generators.test.ts",
+]);
+
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
   "scripts/third-party-notices.test.mjs":
@@ -206,6 +231,14 @@ export function plan(changed, always = ALWAYS, when = WHEN) {
   return [...new Set([...always, ...reached])].sort();
 }
 
+/** The readers to run when only docs-only paths changed: those whose paths the change touches. */
+export function docsOnlyPlan(changed, only = DOCS_ONLY) {
+  return Object.entries(only)
+    .filter(([, paths]) => changed.some((file) => paths.some((path) => file.startsWith(path))))
+    .map(([test]) => test)
+    .sort();
+}
+
 /** The unit test files, as vitest.config.ts includes them, relative to the repository's root. */
 export function testFiles(root = ROOT) {
   const walk = (dir) =>
@@ -259,6 +292,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (command === "plan") {
     const changed = readFileSync(0, "utf8").split("\n").filter(Boolean);
     console.log(plan(changed).join(" "));
+  } else if (command === "docs-plan" || command === "docs-built") {
+    const tests = docsOnlyPlan(readFileSync(0, "utf8").split("\n").filter(Boolean));
+    console.log(
+      command === "docs-plan" ? tests.join(" ") : String(tests.some((t) => DOCS_ONLY_BUILT.has(t))),
+    );
   } else if (command === "check") {
     const files = testFiles();
     const found = problems(files, (file) => textsOf(file));
@@ -269,7 +307,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const count = ALWAYS.length + Object.keys(WHEN).length;
     console.log(`Each of the ${count} tests that read the repository's files is listed.`);
   } else {
-    console.error("Usage: source-readers.mjs plan < changed paths | check");
+    console.error(
+      "Usage: source-readers.mjs plan | docs-plan | docs-built < changed paths | check",
+    );
     process.exit(2);
   }
 }

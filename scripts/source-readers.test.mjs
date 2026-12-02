@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
   ALWAYS,
+  DOCS_ONLY,
+  DOCS_ONLY_BUILT,
+  docsOnlyPlan,
   looksLikeReader,
   NOT_READERS,
   plan,
@@ -32,6 +35,22 @@ describe("the tests that read the repository's files", () => {
       "c.test.ts",
     ]);
     expect(plan(["examples/fernhill/x.ts"], always, when)).toEqual(["a.test.ts"]);
+  });
+
+  test("a docs-only change runs just the readers of its paths (#337)", () => {
+    expect(docsOnlyPlan(["docs/adr/0001.md", ".changeset/a.md"])).toEqual([
+      "packages/manifest/src/name.test.ts",
+    ]);
+    expect(docsOnlyPlan(["SECURITY.md"])).toEqual([
+      "apps/control-plane/src/console-session.test.ts",
+      "packages/manifest/src/name.test.ts",
+    ]);
+    expect(docsOnlyPlan(["CHANGELOG.md"])).toContain("packages/docs/src/generators.test.ts");
+    expect(docsOnlyPlan([])).toEqual([]);
+    for (const test of Object.keys(DOCS_ONLY)) {
+      expect(ALWAYS.includes(test) || test in WHEN).toBe(true);
+    }
+    for (const test of DOCS_ONLY_BUILT) expect(test in DOCS_ONLY).toBe(true);
   });
 
   test("a test that names a file by where it is looks like a reader", () => {
