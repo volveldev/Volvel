@@ -6,9 +6,9 @@ subjects: [assistant, access]
 
 ## Ask the assistant
 
-By the end you have asked the assistant a question about the screen you are on, and you know how to let it do something, or stop it.
+By the end you have asked the assistant a question about the screen you are on, and you know how to let it do something, let it work through a task by itself, or stop it.
 
-The assistant is a chat in the console. It uses your tenant's own API key with a provider (Anthropic, OpenAI or Google Gemini), and it acts as you: it reads what you may read, and it can do nothing you could not do yourself.
+The assistant is a chat in the console. It uses your tenant's own API key with a provider (Anthropic, OpenAI or Google Gemini), and it acts as you: it reads what you may read, and it can do nothing you could not do yourself. By default every change waits for you. You can turn on [Auto](#let-it-work-through-a-task-auto) for one chat.
 
 ## Before you start
 
@@ -36,12 +36,13 @@ The reply is written as it arrives. With each message the console tells the assi
 
 - **Answer from the documentation and from your screen.** It searches the product's documentation and links the pages it used. A link to a page opens in the **Help** tab.
 - **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. If you may not read something, it says what you lack.
-- **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. Each waits for you: see below.
-- **Draft flows, scripts and tables.** It saves a draft, the same one the editor would save. It never deploys: a person deploys from the editor or the **Deploy** screen.
+- **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
+- **Draft flows, scripts and tables.** It saves a draft, the same one the editor would save. It never deploys: a person deploys from the editor or the **Deploy** screen. In Auto it saves the draft by itself, with **Undo**.
+- **Ask you a question.** When it is not sure what you meant, it asks, and waits for your answer.
 
 ## Confirm or decline a change
 
-When the assistant wants to change something, it does not do it. It shows a card, "A change the assistant asks to make". It says what will happen, such as "Start `inventory/reorder` with sku SKU-118, quantity 40.", and where: the workspace, with a production tag when it is production. Under it are the details it was given, and, for a draft, what changes, folded to a height. Press **Show all** to read all of it. Under that: "Nothing is done until you press Do it." The card does not take focus, and :kbd[Enter] in the message box never presses its buttons.
+In **Ask first**, the way every new chat starts, when the assistant wants to change something, it does not do it. It shows a card, "A change the assistant asks to make". It says what will happen, such as "Start `inventory/reorder` with sku SKU-118, quantity 40.", and where: the workspace, with a production tag when it is production. Under it are the details it was given, and, for a draft, what changes, folded to a height. Press **Show all** to read all of it. Under that: "Nothing is done until you press Do it." The card does not take focus, and :kbd[Enter] in the message box never presses its buttons.
 
 :::steps
 1. Read the sentence and the details. They say what will happen, and to what.
@@ -66,6 +67,50 @@ When the change is a draft of a flow, script or table that is open in the editor
 ### What it read
 
 Under a reply, each thing the assistant read is a quiet line in plain words, such as "Searched the docs for 'approval'" or "Read 20 rows of `orders`". Several in a row fold into "Read 6 things". Press a line to open it: it shows the tool, its arguments and a short summary of what came back.
+
+## Let it work through a task: Auto
+
+In Ask first every change waits on a card. For a task of many steps, such as drafting a flow and the script it needs, you can turn on **Auto** and the assistant goes on by itself, as far as what you can undo.
+
+:::steps
+1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, approving or removing anything." With it off: "Off: every change waits for you to press Do it."
+2. Send your message. The assistant works through the task. What it did by itself is a quiet line under the reply.
+3. When the task ends, read the lines, and press **Undo** on a draft you do not want.
+:::
+
+The switch holds for that chat, and stays on after a reload. Every new chat starts in Ask first. If a tenant admin turned Auto off for the tenant, there is no switch.
+
+### What the assistant does by itself
+
+| What it does | Ask first | Auto |
+| --- | --- | --- |
+| Reads (docs, rows, runs, definitions) | Runs | Runs |
+| Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
+| Decides an approval | Card | Card |
+| Removes or discards anything | Card | Card |
+| Asks you a question | Waits for your answer | Waits for your answer |
+
+Never in either mode: deploy, change permissions or settings, or reach a secret.
+
+A draft that is open in an editor, yours in another tab or someone else's, still waits on a card for **Apply** in Auto: an open editor wins.
+
+### What Auto did
+
+Each thing Auto did is a quiet line under the reply, in the past tense, such as "Saved a draft of the flow `inventory/large-orders` (new)." Under it is the result, "Saved as a draft. Nothing is deployed." with **Open the draft**, and **Undo** for a draft.
+
+- **Undo** puts the draft back as it was. The line then says "You undid this" and the time, and "The flow is back as it was."
+- **Undo** is refused, and the line says why, when someone saved the draft since: "This flow was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there." It is refused too when the draft is open in an editor: open it there and use the editor's Undo, or close it and press **Undo** again.
+
+When the task ends, the line under the reply sums up: "Auto did these 3 things by itself in this task: … Each is listed above, with Undo for a draft."
+
+### When Auto stops
+
+Auto stops after 25 steps on one task, and says so: "Auto took 25 steps on this task, the most it takes by itself, and stopped. What it did is listed above. Say how to go on, and it takes up to 25 more. An operator sets the limit with ASSISTANT_AUTO_STEPS."
+
+### A question from the assistant
+
+In either mode, when it is not sure what you meant, the assistant shows a card, "A question from the assistant", with the question. Choose one of the answers, each a button, or write your own in **Your answer** and press **Answer**. **Don't answer** leaves it. The reply waits for you, also after a reload. The card then says "You answered:" and your answer, or "You did not answer", "Not answered: you wrote again" or "Not answered in time".
 
 ## Stop a reply
 
@@ -97,7 +142,7 @@ Only you read your chats: no one else can, a tenant admin included. They are kep
 
 ## The result
 
-The assistant answered in the panel beside your screen. Anything it asked to change waited for your **Do it**, or for your **Don't**.
+The assistant answered in the panel beside your screen. Anything it asked to change waited for your **Do it**, or for your **Don't**. In Auto, what it did by itself is listed under its reply, with **Undo** for a draft.
 
 ## If it does not work
 
@@ -109,6 +154,9 @@ The assistant answered in the panel beside your screen. Anything it asked to cha
 - **"Stopped for this month: this tenant has used its monthly cap of tokens."** The line goes on: "The assistant starts again on <date> (UTC), or when a tenant admin raises the cap under Governance › AI assistant." A tenant admin can raise it.
 - **A message you sent was not taken.** It goes back into the box, with a line under it saying why. Send it again.
 - **"The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again."** A chat has one reply at a time, and a person has two at once.
+- **"A tenant admin turned Auto off for this tenant, so every change waits on a card for you."** You turned Auto on in a chat after a tenant admin turned it off. There is no switch until they allow it again under Governance › AI assistant.
+- **"Auto took 25 steps on this task…"** It reached the most it takes by itself. Say how to go on and it takes up to 25 more.
+- **Undo is refused.** The line says why: the draft was saved again since, or it is open in an editor.
 - **The reply was cut off.** The line says so and offers **Continue**.
 
 Every line the panel can show is in [The assistant](../../reference/assistant).

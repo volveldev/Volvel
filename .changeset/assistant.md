@@ -7,8 +7,8 @@
 - **Volvel has a built-in AI assistant, and each tenant brings its own key.** A tenant admin
   chooses Anthropic (Claude), OpenAI (ChatGPT) or Google Gemini, pastes the tenant's own key and
   pays that provider; the instance holds no key of its own and pays for nothing. The assistant acts
-  as the person who asks, with their permissions, and every change it makes waits for them to
-  press **Do it**. Nothing is sent anywhere until a tenant admin sets it up and turns it on. The
+  as the person who asks, with their permissions. Every change waits for them to
+  press **Do it**, unless they turn on Auto, where only what can be undone runs by itself. Nothing is sent anywhere until a tenant admin sets it up and turns it on. The
   rules are decision 0010 (`docs/adr/0010-the-assistant-acts-as-the-person.md`), and the
   documentation explains what the assistant sends to a provider, what never leaves the instance,
   and what it costs.
@@ -44,12 +44,15 @@
   the tenant stream sends a `presence` event (`{k, w, p}`, never who) to callers who may read the
   workspace's drafts.
 
+- **Tenant admins have two new settings** under Governance › AI assistant: whether Auto may be used (allowed by default; turning it off turns Auto off in every chat), and the flows and scripts the assistant may run without asking in Auto (empty by default). Both are audited, and travel with a tenant export.
+- **`ASSISTANT_AUTO_STEPS`** (default 25, from 1 to 200) sets the most provider calls Auto makes by itself on one task.
+
 ### For tenant developers
 
 - **An AI assistant beside your work, with your tenant's own key.** Ask it about Volvel or the
   screen you are on, have it read your data, run a script, start a flow or decide an approval, or
   draft a flow, a script or a table. It acts as you, with your permissions, and nothing changes
-  until you press **Do it**. It never deploys. The documentation has "Set up the AI assistant" for a
+  until you press **Do it**, or, in Auto, only what can be undone runs by itself. It never deploys. The documentation has "Set up the AI assistant" for a
   tenant admin and "Ask the assistant" for everyone given it.
 
 - **Set up the AI assistant on one screen.** A tenant admin opens **AI assistant**, under
@@ -253,3 +256,10 @@
   turns it on with the scripted provider, which needs no key. Maya, Rowan and Devi are given
   `assistant_user` on any instance; Amara is not, so a walk has someone who sees none of it.
   `.platform/demo.json` says whether it was turned on and who holds it.
+
+- **Auto: the assistant works through a task by itself, and still asks before what it can't undo.** Turn on **Auto** beside the chat's composer, for that chat; every new chat starts in **Ask first**, where every change waits on a card. In Auto, reads and saving drafts run at once, and so does running a flow or script a tenant admin listed. Running anything else, deciding an approval, and removing or discarding anything still wait on a card. It never deploys, changes access or settings, or reaches a secret, in either mode. A draft open in someone's editor still waits for **Apply** there.
+- **What Auto did is listed quietly in the chat**, each with its result and a link, and **Undo** on a draft it saved: the draft goes back as it was, unless someone saved it since. When the task ends, the chat sums up what changed.
+- **The assistant asks when it isn't sure.** It asks a question, often with answers to choose, and waits for yours, in both modes and after a reload. You can choose, write your own, or not answer.
+- **Auto stops after 25 steps on one task** and says so; say how to go on and it takes up to 25 more.
+- **The audit marks what Auto did by itself** with `mode: "auto"` beside `via: "assistant"`, and a run it started carries the same in its trigger.
+- **API:** a conversation has `mode` (`ask_first` or `auto`), set on create or with `PATCH`, refused with `auto_off` when a tenant admin turned Auto off. Its actions have `auto` and `undoneAt`, and `POST …/actions/:id/undo` undoes a draft Auto saved. A question is answered with `POST …/actions/:id` and `{decision: "answer", answer}`. `GET /tenants/:t/assistant` adds `auto` to `ready`.

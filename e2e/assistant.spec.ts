@@ -344,3 +344,72 @@ test("on a phone, a question, a confirmed start and a draft, end to end @fernhil
   await expect(cardOf(panel).getByRole("link", { name: "Open the draft" })).toBeVisible();
   await page.context().close();
 });
+
+test("in Auto, drafts are saved by themselves with Undo, while a start and an approval still wait on a card, and a question waits for its answer @fernhill @builder", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const panel = await newChat(page, `${where.console}/flows`);
+  // The switch is pressed by its words: a click on the control inside its label would be doubled.
+  const label = panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true });
+  const auto = panel.getByRole("switch", { name: /^Auto/ });
+  await expect(auto).not.toBeChecked();
+  await label.click();
+  await expect(auto).toBeChecked();
+
+  // Drafts can be undone, so they are saved without a card, each as a quiet line.
+  await ask(panel, "In Auto, draft the large orders flow");
+  await expect(logOf(panel).getByText(/Both drafts are saved/)).toBeVisible({ timeout: 60_000 });
+  await expect(
+    panel.getByRole("region", { name: "A change the assistant asks to make" }),
+  ).toHaveCount(0);
+  const done = logOf(panel).locator("[data-auto-action=done]");
+  await expect(done).toHaveCount(2);
+  await expect(logOf(panel).getByText(/Auto did these 2 things by itself/)).toBeVisible();
+  expect((await get(page, `${where.api}/drafts/assistant/auto-large-orders`)).status).toBe(200);
+  expect((await get(page, `${where.api}/drafts/assistant/auto-quote`)).status).toBe(200);
+  await expectNoAxeViolations(page, "the assistant after Auto saved two drafts");
+
+  // A reload draws the switch and the lines again.
+  await page.reload();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+  await expect(done).toHaveCount(2);
+
+  // Undo puts the first draft back as it was: the flow it created is gone again.
+  await done.first().getByRole("button", { name: "Undo" }).click();
+  await expect(logOf(panel).locator("[data-auto-action=undone]")).toHaveCount(1);
+  await expect(done).toHaveCount(1);
+  await expect
+    .poll(async () => (await get(page, `${where.api}/drafts/assistant/auto-large-orders`)).status)
+    .toBe(404);
+  // The second is undone too, so a rerun on the same instance finds nothing taken.
+  await done.first().getByRole("button", { name: "Undo" }).click();
+  await expect(logOf(panel).locator("[data-auto-action=undone]")).toHaveCount(2);
+
+  // A start is not on Auto's list: it still waits on its card, and so does an approval.
+  await ask(panel, "In Auto, restock the lowest line");
+  await expect(cardOf(panel)).toContainText(/^Start inventory\/reorder with line /);
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/The reorder has started/)).toBeVisible({ timeout: 60_000 });
+  await ask(panel, "In Auto, sign off the stock order");
+  await expect(cardOf(panel)).toContainText(
+    /^Approve "Approve a stock order" in inventory\/reorder/,
+  );
+  await expect(panel.getByRole("button", { name: "Do it" })).toBeVisible();
+  // Declined, so the approval is left to the people it names.
+  await panel.getByRole("button", { name: "Don't" }).click();
+  await expect(cardOf(panel).locator("[data-outcome='declined']")).toContainText(/^You declined/);
+
+  // A question waits for the answer; a choice answers it, and the reply goes on.
+  await ask(panel, "Which clinic is it for?");
+  const question = logOf(panel).getByRole("region", { name: "A question from the assistant" });
+  await expect(question).toContainText("Which clinic is the flow for?");
+  await question.getByRole("button", { name: "Riverside" }).click();
+  await expect(question).toContainText("You answered: Riverside");
+  await expect(logOf(panel).getByText("Thanks.")).toBeVisible();
+
+  // Turned off again, so a chat made later starts from asking first.
+  await label.click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
+  await page.context().close();
+});

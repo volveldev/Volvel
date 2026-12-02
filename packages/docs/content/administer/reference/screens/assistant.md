@@ -5,7 +5,7 @@ description: "Every control, state and permission of the AI assistant screen: th
 subjects: [access]
 ---
 
-The **AI assistant** screen sets up the assistant for the tenant: which provider it uses, the provider's key, the model, whether it is on, and a monthly cap. It also shows what the assistant used this month and who can use it. The screen is under **Tenant**, in the group **Governance**. F1 opens the help topic `volvel-tenant-assistant`.
+The **AI assistant** screen sets up the assistant for the tenant: which provider it uses, the provider's key, the model, whether it is on, whether Auto is allowed and what it may run without asking, and a monthly cap. It also shows what the assistant used this month and who can use it. The screen is under **Tenant**, in the group **Governance**. F1 opens the help topic `volvel-tenant-assistant`.
 
 Each tenant brings its own key and pays its own provider. Using the assistant is a separate permission, given to members or groups.
 
@@ -18,6 +18,8 @@ Each tenant brings its own key and pays its own provider. Using the assistant is
 | **Test key** | Asks the provider whether the key works, and which models it can use. The answer is a line under the key: "The key works. It can use 14 models.", or why it did not: the key refused, the provider busy, or the provider not answering. A tenant can test a key at most 20 times a minute. |
 | **Model** | The models the key can use, read from the provider, so new models appear without an update to Volvel. The one to start with is marked "(Suggested)": Claude `claude-opus-5-5`, ChatGPT `gpt-6.2-sol` (Sol), Gemini `gemini-4-neon` (Neon). A model the key can no longer use is shown as "(not offered)", with "This key can no longer use <model>. Choose another." |
 | **Turned on** | Turns the assistant on for the people who have it. It can only be turned on with a working key and a model: otherwise the field says "Turning it on needs a working key and a model." Removing the key turns it off. |
+| **Auto allowed** | A checkbox, on by default. "In Auto the assistant works through a task by itself. It runs what can be undone, such as reads and drafts, and still asks before running anything else, deciding an approval or removing anything. Turning this off turns Auto off in every chat." While it is off, members have no **Auto** switch, and a chat that was in Auto goes back to asking for every change. |
+| **Runs the assistant may start without asking** | The flows and scripts the assistant starts by itself in Auto, none by default. While Auto is allowed: "In Auto, the assistant starts these flows and scripts without waiting for a person. Every other run waits for one." While it is not: "This applies only while Auto is allowed. Auto is turned off, so every run waits for a person." Empty: "None are listed, so every run waits for a person." Each row shows Flow or Script, the path, the title and "in <workspace>", with **Remove**. **Add a flow or script** opens **Workspace** and **Flow or script**, to choose from what is deployed, with **Add** and **Cancel**. A workspace with nothing left says "Nothing deployed here is left to add: no flows or scripts, or all are listed already." |
 | **Monthly cap (tokens)** | Tokens a month, sent and written together. Empty means no cap; otherwise a whole number from 1 to 1,000,000,000,000, or the field says "A whole number of tokens from 1 to 1,000,000,000,000, or empty for no cap." Past it, the assistant says so to whoever uses it, in "Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on <YYYY-MM-DD> (UTC), or when a tenant admin raises the cap under Governance › AI assistant.", and stops until the 1st of the next month (UTC). A cap below what was used this month is accepted, and stops it at once. |
 
 ## Usage this month
@@ -52,6 +54,8 @@ The page is saved with the save bar. A change that reaches other people asks fir
 | Turning it off | "N members lose the assistant until it is turned on again. Their conversations are kept." |
 | Removing the key | The stored key is removed, and the assistant is turned off. |
 | Changing the provider | The stored key for the old provider is removed, and the new one is used from now on. While it is on: "N members who use the assistant go on with <provider> from their next message. Their conversations are kept." |
+
+Both Auto settings are saved with the screen's save bar, and each change is recorded in the audit log as `assistant.settings_changed`, with `autoAllowed` and `runWithoutAsking`.
 
 After saving: "The assistant's settings are saved." **Discard** puts everything back.
 

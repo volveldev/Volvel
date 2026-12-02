@@ -53,6 +53,23 @@ export default [
       ],
     },
   ),
+  // Auto on: the drafts it saved by itself, listed quietly with Undo, and its sum-up.
+  shot(
+    "console/assistant-auto",
+    "flows/inventory/reorder?assistant=",
+    "assistant-sandbox",
+    [COMPOSER],
+    {
+      steps: [
+        { click: { role: "switch", name: "Auto" } },
+        ...ask("In Auto, draft the large orders flow"),
+        {
+          within: { role: "log", name: "Conversation" },
+          text: "Auto did these 2 things by itself",
+        },
+      ],
+    },
+  ),
   // At a phone's width the assistant takes the whole screen.
   shot(
     "console/assistant-phone",
