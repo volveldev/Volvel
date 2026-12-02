@@ -1,3 +1,4 @@
+import { MAX_AT_ONCE } from "@volvel/manifest";
 import { type Option, SegmentedControl, Toggletip } from "@volvel/ui";
 import type { ReactNode } from "react";
 import { CelField, useAnswer } from "./CelField.tsx";
@@ -17,7 +18,7 @@ type Settings = Record<string, unknown>;
 /** The most items a For each goes through, as the engine allows. */
 export const MAX_ITEMS = 1000;
 /** The most items that run at once, as the console offers. */
-export const MAX_AT_ONCE = 20;
+export { MAX_AT_ONCE };
 
 export type ForeachRunsWhat = "script" | "flow" | "chosen";
 

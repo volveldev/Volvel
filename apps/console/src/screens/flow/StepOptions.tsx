@@ -1,3 +1,4 @@
+import { MAX_AT_ONCE } from "@volvel/manifest";
 import { CheckboxField, Dialog, NumberField, Popover, SegmentedControl } from "@volvel/ui";
 import { ChevronRight, Clock, Ellipsis, Repeat, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
@@ -26,7 +27,8 @@ export const MAX_LIMIT_SECONDS = 3600;
 /** The longest wait before a retry, in seconds. */
 export const MAX_RETRY_DELAY = 3600;
 /** The most items a For each runs at once. */
-export const MAX_AT_ONCE = 20;
+export { MAX_AT_ONCE };
+
 /** How many at once, as the segments offer it; any other number is typed. */
 const AT_ONCE = ["1", "2", "4", "8", "20"] as const;
 

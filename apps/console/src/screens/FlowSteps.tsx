@@ -1,4 +1,4 @@
-import { FORM_RESERVED_NAMES, type ScopeKind } from "@volvel/manifest";
+import { FORM_RESERVED_NAMES, missingInputs, type ScopeKind } from "@volvel/manifest";
 import {
   CheckboxField,
   ComboboxField,
@@ -136,14 +136,8 @@ export const wholeOf = (inputs: Record<string, string>): string =>
     .map(([name, expression]) => `${quoted(name)}: ${expression}`)
     .join(", ")}}`;
 
-/** The fields of a node's input that must be given and are not. */
-export function missingInputs(spec: PickableNode, node: FlowNode): string[] {
-  if (node.input !== undefined) return [];
-  const inputs = (node.inputs as Record<string, string> | undefined) ?? {};
-  return (spec.input.required ?? [])
-    .filter((name) => !(inputs[name] ?? "").trim())
-    .map((name) => spec.input.properties?.[name]?.title ?? name);
-}
+/** The fields of a node's input that must be given and are not: in `@volvel/manifest` (#266). */
+export { missingInputs };
 
 /** The fields of a one-expression input that is only a literal map, as `wholeOf` writes it; nothing when it is more than that. */
 export function fieldsOfWhole(expression: string | undefined): Record<string, string> | undefined {

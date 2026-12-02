@@ -13,9 +13,14 @@ export interface Tool {
   outputSchema?: Record<string, unknown>;
   /**
    * `idempotencyKey` makes a repeat answer with the first call's work, when the input names no
-   * key of its own: the assistant passes a confirmed action's id (#262).
+   * key of its own: the assistant passes a confirmed action's id (#262). `proposal` is the change
+   * the person confirmed, as `describe` wrote it: a draft tool saves over the revision it read
+   * then (#266).
    */
-  call: (input: Record<string, unknown>, options?: { idempotencyKey?: string }) => Promise<unknown>;
+  call: (
+    input: Record<string, unknown>,
+    options?: { idempotencyKey?: string; proposal?: unknown },
+  ) => Promise<unknown>;
   /** Whether an answer reports a failure: a run that failed or was canceled. */
   failed?: (answer: unknown) => boolean;
   /**

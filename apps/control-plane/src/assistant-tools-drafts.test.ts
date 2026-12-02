@@ -1,0 +1,675 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { request as httpRequest, type IncomingMessage } from "node:http";
+import {
+  type AdapterOptions,
+  type ProviderAdapter,
+  SCRIPTED_KEY,
+  type ScriptEvent,
+  type ScriptTurn,
+  scriptedAdapter,
+} from "@volvel/assistant";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { changedLines, refusalWords } from "./kernel/assistant/draft-tools.js";
+import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
+import { type Client, startTestApp, type TestApp } from "./testing.js";
+
+/**
+ * The assistant drafts flows, scripts and tables (#266, decision 0010, 4): through the editors'
+ * own save, with every check it makes, each change shown as a diff and saved only at Do it, over
+ * the revision it read; and it never deploys.
+ */
+
+const PASSWORD = "a-good-long-password";
+const PRODUCTION_WORDS =
+  "Resources are edited in a dev workspace and reach production by promotion.";
+const CHANGED_WORDS =
+  "Someone else saved this draft after you opened it. Reload it, then make your change again.";
+
+// biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
+type Any = any;
+
+let t: TestApp;
+let url: string;
+let tenant: string;
+let dev: string;
+let prod: string;
+let alice: Client;
+const people: Record<string, { id: string; client: Client }> = {};
+
+// ---------------------------------------------------------------- the stand-in provider
+
+const turns: ScriptTurn[] = [];
+const say = (text: string, ...steps: ScriptEvent[][]) => {
+  for (const events of steps) turns.push({ when: "contains", text, events });
+};
+const calls: { tools?: unknown[] }[] = [];
+const standIn = (options: AdapterOptions): ProviderAdapter => ({
+  ...scriptedAdapter({
+    script: { turns },
+    fetch: options.fetch,
+    onCall: (c) => calls.push(c as { tools?: unknown[] }),
+  }),
+  id: "anthropic",
+});
+const offered = () => (calls.at(-1)?.tools ?? []).map((tool) => (tool as { name: string }).name);
+const callOf = (id: string, name: string, input: Record<string, unknown>): ScriptEvent[] => [
+  { type: "tool_call", id, name, input: input as never },
+];
+
+// ---------------------------------------------------------------- what is there
+
+const LARGE_ORDERS = {
+  nodes: {
+    by_hand: {
+      type: "trigger",
+      trigger: {
+        type: "manual",
+        input: {
+          type: "object",
+          properties: { total: { type: "number" } },
+          required: ["total"],
+        },
+      },
+    },
+    check: { type: "branch", cases: [{ name: "large", when: "trigger.total > 5000" }] },
+    approve: {
+      type: "approval",
+      title: "Approve a large order",
+      approvers: { groups: ["practice-managers"] },
+    },
+  },
+  edges: [
+    { from: "by_hand", to: "check" },
+    { from: "check", to: "approve", output: "large" },
+  ],
+};
+const REORDER = {
+  nodes: {
+    by_hand: { type: "trigger", trigger: { type: "manual" } },
+    place: { type: "set", values: { placed: "true" } },
+  },
+  edges: [{ from: "by_hand", to: "place" }],
+};
+
+// ---------------------------------------------------------------- the stream
+
+interface Sent {
+  event: string;
+  data: Any;
+}
+
+async function post(client: Client, path: string, body: unknown) {
+  const events: Sent[] = [];
+  const payload = JSON.stringify(body);
+  const req = httpRequest(`${url}/api/v1${path}`, {
+    method: "POST",
+    headers: {
+      ...client.headers,
+      origin: t.config.publicUrl,
+      "content-type": "application/json",
+      "content-length": Buffer.byteLength(payload),
+    },
+  });
+  let response: IncomingMessage | undefined;
+  let text = "";
+  await new Promise<void>((resolve, reject) => {
+    req.on("response", (res) => {
+      response = res;
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        text += chunk;
+      });
+      res.on("end", resolve);
+      res.on("error", () => resolve());
+    });
+    req.on("error", reject);
+    req.end(payload);
+  });
+  for (const block of text.split("\n\n")) {
+    const event = block.match(/^event: (.*)$/m)?.[1];
+    const data = block.match(/^data: (.*)$/m)?.[1];
+    if (event && data) events.push({ event, data: JSON.parse(data) });
+  }
+  return { status: response?.statusCode, events };
+}
+
+const clientOf = (who: string) => (who === "alice" ? alice : (people[who]?.client as Client));
+const conversation = async (who: string, workspaceId = dev) => {
+  const made = await clientOf(who).post(`/tenants/${tenant}/assistant/conversations`, {
+    workspaceId,
+  });
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return made.body.id as string;
+};
+const ask = (who: string, id: string, text: string, workspaceId = dev) =>
+  post(clientOf(who), `/tenants/${tenant}/assistant/conversations/${id}/messages`, {
+    text,
+    context: { area: "build", workspaceId },
+  });
+const decide = (who: string, id: string, actionId: string) =>
+  post(clientOf(who), `/tenants/${tenant}/assistant/conversations/${id}/actions/${actionId}`, {
+    decision: "do",
+  });
+const actionOf = (events: Sent[]) => events.find((one) => one.event === "action")?.data;
+const toolEvents = (events: Sent[]) =>
+  events.filter((one) => one.event === "tool").map((one) => one.data);
+/** What the confirmed tool answered, as it was kept for the model. */
+const resultOf = async (actionId: string) =>
+  (await t.db
+    .selectFrom("assistant_action")
+    .select(["status", "result"])
+    .where("id", "=", actionId)
+    .executeTakeFirstOrThrow()) as Any;
+
+const ws = (id = dev) => `/tenants/${tenant}/workspaces/${id}`;
+const activeBundle = async () =>
+  (
+    await t.db
+      .selectFrom("workspace")
+      .select("active_bundle_id")
+      .where("id", "=", dev)
+      .executeTakeFirstOrThrow()
+  ).active_bundle_id;
+const columnsOf = async (name: string) =>
+  ((await alice.get(`${ws()}/tables/${name}`)).body.columns as { name: string; status: string }[])
+    .filter((column) => column.status === "active")
+    .map((column) => column.name)
+    .sort();
+
+// ---------------------------------------------------------------- setup
+
+beforeAll(async () => {
+  PROVIDER_ADAPTERS.anthropic = standIn;
+  t = await startTestApp();
+  url = await t.app.listen({ host: "127.0.0.1", port: 0 });
+  const roles = Object.fromEntries(
+    (
+      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+    ).map((row) => [row.name, row.id]),
+  );
+  tenant = (await t.admin.post("/tenants", { slug: "fernhill", name: "Fernhill" })).body.id;
+  const grant = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+    reason: "Setup",
+    roleId: roles.tenant_admin,
+  });
+  const made = await t.admin.post(`/tenants/${tenant}/members`, {
+    email: "alice@fernhill.example",
+    name: "alice",
+    password: PASSWORD,
+  });
+  for (const roleId of [roles.tenant_admin, roles.assistant_user]) {
+    await t.admin.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId,
+    });
+  }
+  await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
+  alice = await t.signIn("alice@fernhill.example", PASSWORD);
+  dev = (
+    await alice.post(`/tenants/${tenant}/workspaces`, { slug: "dev", name: "Dev", type: "dev" })
+  ).body.id;
+  prod = (
+    await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug: "prod",
+      name: "Production",
+      type: "production",
+    })
+  ).body.id;
+
+  // Fernhill's suppliers, and a flow made in the console, deployed.
+  const saved = [
+    await alice.put(`${ws()}/drafts/suppliers`, {
+      kind: "table",
+      schemaVersion: 1,
+      body: { columns: { name: { type: "text" } } },
+      create: true,
+    }),
+    await alice.put(`${ws()}/drafts/inventory/reorder`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: REORDER,
+      create: true,
+    }),
+  ];
+  for (const one of saved) expect(one.status, JSON.stringify(one.body)).toBe(200);
+  const deployed = await alice.post(`${ws()}/changes/deploy`, {});
+  expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+
+  const role = async (name: string, permissions: string[]) => {
+    const made = await alice.post(`/tenants/${tenant}/roles`, { name, permissions });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    return made.body.id as string;
+  };
+  const builder = await role("builder", [
+    "*:read",
+    "resource:write",
+    "code:write",
+    "deployment:read",
+  ]);
+  const flowsOnly = await role("flow_builder", ["*:read", "resource:write"]);
+  const reader = await role("reader", ["*:read"]);
+  const person = async (name: string, roleId: string) => {
+    const member = await alice.post(`/tenants/${tenant}/members`, {
+      email: `${name}@fernhill.example`,
+      name,
+      password: PASSWORD,
+    });
+    expect(member.status, JSON.stringify(member.body)).toBe(201);
+    for (const binding of [{ roleId: roles.assistant_user }, { roleId, workspaceId: dev }]) {
+      const bound = await alice.post(`/tenants/${tenant}/bindings`, {
+        principalType: "member",
+        principalId: member.body.id,
+        ...binding,
+      });
+      expect(bound.status, JSON.stringify(bound.body)).toBe(201);
+    }
+    people[name] = {
+      id: member.body.id as string,
+      client: await t.signIn(`${name}@fernhill.example`, PASSWORD),
+    };
+  };
+  await person("bea", builder); // builds: flows, scripts and tables, and reads deployments
+  await person("dan", flowsOnly); // writes resources, but not code
+  await person("vic", reader); // reads only
+
+  await alice.put(`/tenants/${tenant}/assistant/settings`, {
+    provider: "anthropic",
+    key: SCRIPTED_KEY,
+    model: "scripted-quick",
+    enabled: true,
+  });
+
+  say(
+    "make a flow that asks a manager to approve orders over 5000",
+    callOf("call_flow", "draft_flow", {
+      path: "inventory/large-orders",
+      title: "Large orders",
+      body: LARGE_ORDERS,
+      create: true,
+    }),
+    [{ type: "text", text: "The draft is saved. Open it to review and deploy it." }],
+  );
+  say(
+    "make reorder place two",
+    callOf("call_reorder", "draft_flow", {
+      path: "inventory/reorder",
+      body: {
+        ...REORDER,
+        nodes: { ...REORDER.nodes, place: { type: "set", values: { placed: "2" } } },
+      },
+    }),
+    [{ type: "text", text: "Someone saved it since. Shall I propose it again from theirs?" }],
+  );
+  say(
+    "write a script that adds one",
+    callOf("call_script", "draft_script", {
+      path: "maths/add-one",
+      source: "export default { execute: async (input: { n: number }) => ({ n: input.n + 1 }) };\n",
+    }),
+    [{ type: "text", text: "Done." }],
+  );
+  say(
+    "add a notes column to suppliers",
+    callOf("call_table", "draft_table", {
+      name: "suppliers",
+      body: { columns: { name: { type: "text" }, notes: { type: "text" } } },
+    }),
+    [{ type: "text", text: "The draft is saved; deploy it to add the column." }],
+  );
+  say(
+    "draft everything in production",
+    [
+      ...callOf("call_p1", "draft_flow", { path: "inventory/p", body: REORDER, create: true }),
+      ...callOf("call_p2", "draft_script", { path: "maths/p", source: "export default {};\n" }),
+      ...callOf("call_p3", "draft_table", {
+        name: "p",
+        body: { columns: { a: { type: "text" } } },
+      }),
+    ],
+    [{ type: "text", text: "Drafts are made in a dev workspace." }],
+  );
+  say(
+    "a flow that is not a flow",
+    callOf("call_bad", "draft_flow", {
+      path: "inventory/bad",
+      body: {
+        nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
+        edges: [{ to: 7 }],
+      },
+    }),
+    [{ type: "text", text: "That was not a flow." }],
+  );
+}, 90_000);
+
+afterAll(async () => {
+  Reflect.deleteProperty(PROVIDER_ADAPTERS, "anthropic");
+  await t?.stop();
+});
+
+// ---------------------------------------------------------------- drafting a flow
+
+describe("draft_flow", () => {
+  test("a new flow: a card with the new file, nothing saved until Do it, then a draft and a link, never a deploy", async () => {
+    const before = await activeBundle();
+    const id = await conversation("bea");
+    const asked = await ask(
+      "bea",
+      id,
+      "make a flow that asks a manager to approve orders over 5000",
+    );
+    expect(offered()).toEqual(
+      expect.arrayContaining(["draft_flow", "draft_script", "draft_table"]),
+    );
+    const action = actionOf(asked.events);
+    expect(action).toMatchObject({
+      tool: "draft_flow",
+      summary:
+        "Save a draft of the flow `inventory/large-orders` (new). Nothing changes in the running workspace until someone deploys it.",
+    });
+    expect(action.diff).toMatchObject({
+      kind: "flow",
+      path: "inventory/large-orders",
+      before: "",
+      beforeLabel: "Nothing yet",
+      base: { revision: null, create: true },
+    });
+    expect(action.diff.file).toMatch(/inventory\/large-orders.*\.yaml$/);
+    expect(action.diff.after).toContain("approve:");
+    // Before Do it, no draft exists.
+    expect((await alice.get(`${ws()}/drafts/inventory/large-orders`)).status).toBe(404);
+
+    const done = await decide("bea", id, action.id);
+    expect(done.status).toBe(200);
+    expect(toolEvents(done.events).map((one) => one.phase)).toEqual(["running", "done"]);
+    const draft = await alice.get(`${ws()}/drafts/inventory/large-orders`);
+    expect(draft.status).toBe(200);
+    expect(draft.body).toMatchObject({
+      change: "create",
+      title: "Large orders",
+      updatedByType: "member",
+      updatedById: people.bea?.id,
+    });
+    const { status, result } = await resultOf(action.id);
+    expect(status).toBe("done");
+    expect(result.deployed).toBe(false);
+    expect(result.saved).toMatchObject({ kind: "flow", path: "inventory/large-orders", new: true });
+    // The group is not the tenant's: the editor's own words, at its step, which the link opens.
+    expect(result.problems).toContainEqual({
+      message:
+        "approve asks the group practice-managers, which this tenant does not have. Choose another group, or ask a tenant admin to make it.",
+      step: "approve",
+    });
+    expect(result.link).toBe(
+      `/t/${tenant}/workspaces/${dev}/flows/edit/inventory/large-orders?step=approve`,
+    );
+    expect(typeof result.deploy?.possible).toBe("boolean");
+    // Nothing was deployed: the same bundle runs, and the draft waits on the Deploy screen.
+    expect(await activeBundle()).toBe(before);
+    expect(
+      (await alice.get(`${ws()}/drafts`)).body.items.map((one: { path: string }) => one.path),
+    ).toContain("inventory/large-orders");
+    // Audited as the person, through the assistant.
+    const entry = await t.db
+      .selectFrom("audit_entry")
+      .selectAll()
+      .where("action", "=", "resource.draft_saved")
+      .where("target_id", "=", "inventory/large-orders")
+      .executeTakeFirstOrThrow();
+    expect(entry).toMatchObject({ actor_type: "member", actor_id: people.bea?.id });
+    expect(entry.details).toMatchObject({
+      via: "assistant",
+      conversationId: id,
+      actionId: action.id,
+    });
+    // The preview's dry run left no deployment behind.
+    expect(
+      await t.db
+        .selectFrom("audit_entry")
+        .select("id")
+        .where("workspace_id", "=", dev)
+        .where("action", "like", "deployment.%")
+        .where("actor_id", "=", people.bea?.id as string)
+        .execute(),
+    ).toEqual([]);
+  }, 60_000);
+
+  test("a draft that moved between the proposal and Do it answers the editor's words, and saves nothing", async () => {
+    const first = await alice.put(`${ws()}/drafts/inventory/reorder`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: REORDER,
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "make reorder place two");
+    const action = actionOf(asked.events);
+    expect(action.summary).toMatch(
+      /^Save a draft of `inventory\/reorder`: \d+ lines? changed\. Nothing changes in the running workspace until someone deploys it\.$/,
+    );
+    expect(action.diff.base).toEqual({ revision: first.body.revision, create: false });
+    expect(action.diff.parts).toEqual(["nodes/place"]);
+
+    // Alice saves in the editor meanwhile.
+    const mine = {
+      ...REORDER,
+      nodes: { ...REORDER.nodes, place: { type: "set", values: { placed: "3" } } },
+    };
+    const second = await alice.put(`${ws()}/drafts/inventory/reorder`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: mine,
+      revision: first.body.revision,
+    });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+
+    const done = await decide("bea", id, action.id);
+    expect(done.status).toBe(200);
+    expect(toolEvents(done.events).at(-1)).toMatchObject({
+      phase: "failed",
+      summary: `draft_flow did not work: ${CHANGED_WORDS}`,
+    });
+    const now = (await alice.get(`${ws()}/drafts/inventory/reorder`)).body;
+    expect(now.revision).toBe(second.body.revision);
+    expect(now.body.nodes.place.values.placed).toBe("3");
+    expect((await resultOf(action.id)).status).toBe("failed");
+  }, 60_000);
+
+  test("a change applied in the open editor is settled as applied, and nothing is saved on the server", async () => {
+    const before = (await alice.get(`${ws()}/drafts/inventory/reorder`)).body;
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "make reorder place two")).events);
+    // The diff carries what the editor needs to apply it: the parts, and the bodies.
+    expect(action.diff.body.after.nodes.place).toEqual({ type: "set", values: { placed: "2" } });
+    const applied = await post(
+      clientOf("bea"),
+      `/tenants/${tenant}/assistant/conversations/${id}/actions/${action.id}`,
+      { decision: "applied" },
+    );
+    expect(applied.status).toBe(200);
+    expect(toolEvents(applied.events)).toContainEqual(
+      expect.objectContaining({ name: "draft_flow", phase: "done" }),
+    );
+    const { status, result } = await resultOf(action.id);
+    expect(status).toBe("done");
+    expect(result).toMatchObject({ applied: "in the editor", deployed: false });
+    // The editor's autosave keeps it: the server saved nothing for the assistant.
+    expect((await alice.get(`${ws()}/drafts/inventory/reorder`)).body.revision).toBe(
+      before.revision,
+    );
+    // Decided once.
+    const again = await post(
+      clientOf("bea"),
+      `/tenants/${tenant}/assistant/conversations/${id}/actions/${action.id}`,
+      { decision: "do" },
+    );
+    expect(again.status).toBe(409);
+  }, 60_000);
+
+  test("a body that is not a flow is refused before anything is proposed", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "a flow that is not a flow");
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect(toolEvents(asked.events)).toContainEqual(
+      expect.objectContaining({
+        name: "draft_flow",
+        phase: "failed",
+        summary: "draft_flow did not work: The manifest is not valid.",
+      }),
+    );
+    expect((await alice.get(`${ws()}/drafts/inventory/bad`)).status).toBe(404);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- scripts, and who may
+
+describe("draft_script and who is offered the tools", () => {
+  test("a script: the diff is of its source; Do it saves it and says its schemas are read from the code", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "write a script that adds one");
+    const action = actionOf(asked.events);
+    expect(action).toMatchObject({
+      tool: "draft_script",
+      summary:
+        "Save a draft of the script `maths/add-one` (new). Nothing changes in the running workspace until someone deploys it.",
+    });
+    expect(action.diff).toMatchObject({ file: "maths/add-one.ts", before: "" });
+    expect(action.diff.after).toContain("input.n + 1");
+    const done = await decide("bea", id, action.id);
+    expect(done.status).toBe(200);
+    const { result } = await resultOf(action.id);
+    expect(result.link).toBe(`/t/${tenant}/workspaces/${dev}/scripts/edit/maths/add-one`);
+    expect((await alice.get(`${ws()}/drafts/maths/add-one`)).status).toBe(200);
+  }, 60_000);
+
+  test("a member without code:write is refused draft_script in the editor's words; one without resource:write is not offered the tools", async () => {
+    const id = await conversation("dan");
+    const asked = await ask("dan", id, "write a script that adds one");
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect(toolEvents(asked.events)).toContainEqual(
+      expect.objectContaining({
+        name: "draft_script",
+        phase: "failed",
+        summary: expect.stringContaining("code:write"),
+      }),
+    );
+
+    const other = await conversation("vic");
+    await ask("vic", other, "write a script that adds one");
+    expect(offered()).not.toContain("draft_flow");
+    expect(offered()).not.toContain("draft_script");
+    expect(offered()).not.toContain("draft_table");
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- tables
+
+describe("draft_table", () => {
+  test("a column added is a draft: not in the database until someone deploys it from the Deploy screen", async () => {
+    const before = await activeBundle();
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "add a notes column to suppliers");
+    const action = actionOf(asked.events);
+    expect(action.summary).toBe(
+      "Save a draft that adds the column `notes` to `suppliers`. Nothing changes in the database until it is deployed.",
+    );
+    expect(action.diff).toMatchObject({
+      kind: "table",
+      beforeLabel: "Deployed",
+      parts: ["columns/notes"],
+    });
+    expect(action.diff.after).toContain("notes");
+    const done = await decide("bea", id, action.id);
+    expect(done.status).toBe(200);
+    expect((await resultOf(action.id)).result.link).toBe(
+      `/t/${tenant}/workspaces/${dev}/tables/suppliers?view=definition`,
+    );
+    expect(await columnsOf("suppliers")).toEqual(["name"]);
+    expect(await activeBundle()).toBe(before);
+    const drafts = (await alice.get(`${ws()}/drafts`)).body.items;
+    expect(drafts).toContainEqual(expect.objectContaining({ path: "suppliers", kind: "table" }));
+
+    // Deployed by a person from the Deploy screen: the column is made.
+    const deployed = await alice.post(`${ws()}/changes/deploy`, { paths: ["suppliers"] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect(await columnsOf("suppliers")).toEqual(["name", "notes"]);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- production
+
+describe("a production workspace", () => {
+  test("every draft tool is refused in the production words, and nothing is proposed", async () => {
+    const id = await conversation("alice", prod);
+    const asked = await ask("alice", id, "draft everything in production", prod);
+    expect(actionOf(asked.events)).toBeUndefined();
+    const failed = toolEvents(asked.events).filter((one) => one.phase === "failed");
+    expect(failed.map((one) => one.name).sort()).toEqual([
+      "draft_flow",
+      "draft_script",
+      "draft_table",
+    ]);
+    for (const one of failed) expect(one.summary).toContain(PRODUCTION_WORDS);
+    expect(
+      await t.db
+        .selectFrom("assistant_action")
+        .select("id")
+        .where("conversation_id", "=", id)
+        .execute(),
+    ).toEqual([]);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- never a deploy
+
+describe("never a deploy", () => {
+  test("no assistant tool reaches the deploy code except through the preview's dry run", () => {
+    const sources = [
+      ...readdirSync(new URL("./kernel/assistant/", import.meta.url)).map(
+        (name) => new URL(`./kernel/assistant/${name}`, import.meta.url),
+      ),
+      ...readdirSync(new URL("./kernel/tools/", import.meta.url)).map(
+        (name) => new URL(`./kernel/tools/${name}`, import.meta.url),
+      ),
+    ].filter((file) => file.pathname.endsWith(".ts") && !file.pathname.endsWith(".test.ts"));
+    expect(sources.length).toBeGreaterThan(4);
+    for (const file of sources) {
+      const text = readFileSync(file, "utf8");
+      for (const word of [
+        "deployDrafts",
+        "deployBundle",
+        "deployConsoleManaged",
+        "changes/deploy",
+        "promote(",
+        "/promotions",
+      ]) {
+        expect(text.includes(word), `${file.pathname} names ${word}`).toBe(false);
+      }
+    }
+    // The one way in is the preview, which always throws its dry run away.
+    const drafts = readFileSync(new URL("./kernel/drafts.ts", import.meta.url), "utf8");
+    const preview = drafts.slice(drafts.indexOf("export async function previewDrafts"));
+    expect(preview.indexOf("deployDrafts(")).toBeGreaterThan(0);
+    expect(preview.indexOf("throw new DryRun()")).toBeGreaterThan(preview.indexOf("deployDrafts("));
+    expect(drafts.match(/deployDrafts\(/g)).toHaveLength(1);
+  });
+
+  test("lines changed, as the diff counts them", () => {
+    expect(changedLines("", "a\nb")).toBe(2);
+    expect(changedLines("a\nb\nc", "a\nB\nc")).toBe(2);
+    expect(changedLines("a\nb", "a\nb")).toBe(0);
+    expect(changedLines("a\nb\nc", "a\nc")).toBe(1);
+  });
+
+  test("a deploy's refusal, said as the editor says it", () => {
+    expect(
+      refusalWords({
+        path: "inventory/large-orders (flow) /body/nodes/approve/title",
+        message: "must NOT have fewer than 1 characters",
+      }),
+    ).toBe("inventory/large-orders: approve, title: must NOT have fewer than 1 characters");
+    expect(refusalWords({ path: "/body/edges/0", message: "names nothing" })).toBe(
+      "Connection 1: names nothing",
+    );
+  });
+});

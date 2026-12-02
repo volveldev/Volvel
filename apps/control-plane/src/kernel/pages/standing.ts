@@ -88,7 +88,7 @@ async function keptAt(
  * A role is the tenant's to write; a binding is held at the workspace it is in.
  */
 export async function requireAccessKindStanding(
-  ctx: RequestContext,
+  ctx: Pick<RequestContext, "authorize">,
   workspace: { id: string; tenantId: string },
   kinds: Iterable<string | undefined>,
 ): Promise<void> {
@@ -105,7 +105,7 @@ export async function requireAccessKindStanding(
 /** Throws 403 naming the permission the caller lacks. */
 export async function requireStanding(
   kernel: Kernel,
-  ctx: RequestContext,
+  ctx: Pick<RequestContext, "authorize" | "principal">,
   workspace: { id: string; tenantId: string },
   changes: readonly PageChange[],
   options: { deploying?: boolean } = {},

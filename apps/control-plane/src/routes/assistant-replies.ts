@@ -426,9 +426,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           produces: ["text/event-stream"],
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
           body: Type.Object({
-            decision: Type.Union([Type.Literal("do"), Type.Literal("decline")], {
-              description: "`do` makes the change; `decline` leaves it undone.",
-            }),
+            decision: Type.Union(
+              [Type.Literal("do"), Type.Literal("decline"), Type.Literal("applied")],
+              {
+                description:
+                  "`do` makes the change; `decline` leaves it undone. `applied` says a draft's change was applied in its open editor by the person's Apply, which the editor's own save keeps: nothing is saved here (decision 0010, 3).",
+              },
+            ),
           }),
           response: { 200: Stream },
         },
@@ -468,7 +472,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
 
         const workspace = await workspaceOf(params.t, action.workspace_id);
         let tool: AssistantTool | undefined;
-        if (body.decision === "do") {
+        if (body.decision !== "decline") {
           // The permission is checked again now, not when the change was proposed.
           const chat = { conversationId: params.id, tenantId: params.t, actionId: action.id };
           tool = (await assistantTools(kernel, assistantCaller(ctx, chat), workspace, chat)).find(
@@ -485,6 +489,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
                   "You may no longer do this here, or it is gone, so it was not done.",
                 );
           }
+          // Only a draft is applied in its editor: anything else is made here, at Do it.
+          if (body.decision === "applied" && tool.effect !== "draft") {
+            throw conflict("Only a change to a draft is applied in its editor. Press Do it.");
+          }
         }
         await claim(ctx, member, params.id);
         // Moved once: a double press or a second tab finds it no longer pending.
@@ -494,7 +502,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             keep
               .updateTable("assistant_action")
               .set({
-                status: body.decision === "do" ? "running" : "declined",
+                status: body.decision === "decline" ? "declined" : "running",
                 ...(body.decision === "decline" ? { decided_at: new Date() } : {}),
               })
               .where("id", "=", action.id)
@@ -524,6 +532,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             const keep = <T>(change: (one: Db) => Promise<T>) => ctx.keepPreference(change);
             if (body.decision === "decline") {
               await keep((one) => answerCall(one, params.id, action, DECLINED_RESULT, true));
+            } else if (body.decision === "applied") {
+              await settleApplied(action, tool as AssistantTool, emit, keep);
             } else {
               await doAction(action, tool as AssistantTool, emit, keep);
             }
@@ -580,6 +590,48 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     );
 
     /**
+     * A draft's change the person applied in its open editor: the editor checked it against what
+     * they changed since, made it one step to undo, and saves it with its own autosave, as any
+     * change of theirs. The action is done, and the model is told so.
+     */
+    async function settleApplied(
+      action: {
+        id: string;
+        message_id: string;
+        call_id: string;
+        tool: string;
+        diff: unknown;
+        conversation_id: string;
+      },
+      tool: AssistantTool,
+      emit: (event: ReplyEvent) => void,
+      keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,
+    ) {
+      const link = (action.diff as { link?: unknown } | null)?.link;
+      const content: JSONValue = {
+        applied: "in the editor",
+        deployed: false,
+        said: "The person applied the change in the open editor, as one step to undo. The editor saves it as a draft; nothing is deployed.",
+        ...(typeof link === "string" ? { link } : {}),
+      };
+      await keep((one) =>
+        one
+          .updateTable("assistant_action")
+          .set({ status: "done", result: JSON.stringify(content), decided_at: new Date() })
+          .where("id", "=", action.id)
+          .execute(),
+      );
+      await keep((one) => answerCall(one, action.conversation_id, action, content, false));
+      emit({
+        type: "tool",
+        id: action.call_id,
+        name: tool.name,
+        phase: "done",
+        summary: `Applied in the editor: ${tool.name}.`,
+      });
+    }
+
+    /**
      * Makes a confirmed change: the tool's own call, as the person, with the action's id as its
      * idempotency key. Its result is kept, and sent back to the model.
      */
@@ -590,6 +642,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         call_id: string;
         tool: string;
         input: unknown;
+        diff: unknown;
         conversation_id: string;
       },
       tool: AssistantTool,
@@ -627,7 +680,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         summary: `Doing it: ${tool.name}…`,
       });
       try {
-        const answer = await callTool(tool, input, { idempotencyKey: action.id });
+        // A draft is saved over what was read when it was proposed: the change the person saw.
+        const answer = await callTool(tool, input, {
+          idempotencyKey: action.id,
+          ...(action.diff !== null && action.diff !== undefined ? { proposal: action.diff } : {}),
+        });
         emit({
           type: "tool",
           id: action.call_id,
