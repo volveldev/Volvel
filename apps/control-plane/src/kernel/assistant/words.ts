@@ -19,6 +19,7 @@ export const REPLY_STOPS: readonly ReplyStop[] = [
   "cap_reached",
   "limit",
   "stopped",
+  "cut_off",
 ];
 
 /** What each provider's model is called when it declines. */
@@ -65,6 +66,13 @@ export const capWords = (now = new Date()): string =>
 export const CUT_WORDS =
   "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view.";
 
+/**
+ * A reply whose page was closed or reloaded, or whose connection was lost, before it ended: not the
+ * person's Stop (#359). The console says the same for a reply kept without words.
+ */
+export const CUT_OFF_WORDS =
+  "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on.";
+
 const duration = (seconds: number) =>
   seconds % 60 === 0
     ? `${seconds / 60} ${seconds === 60 ? "minute" : "minutes"}`
@@ -106,6 +114,8 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
         : `The assistant took ${detail.limit?.steps ?? 20} steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS.`;
     case "stopped":
       return "Stopped. What was written so far is kept, and nothing more was asked of the provider.";
+    case "cut_off":
+      return CUT_OFF_WORDS;
   }
 }
 

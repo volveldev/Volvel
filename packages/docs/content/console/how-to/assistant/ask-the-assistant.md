@@ -116,6 +116,8 @@ In either mode, when it is not sure what you meant, the assistant shows a card, 
 
 While a reply is being written, the **Send** button is **Stop**. Press it. What was written so far stays, and the line under it says "Stopped. What was written so far is kept, and nothing more was asked of the provider."
 
+Reloading the page, closing the tab or losing the connection also ends the reply, and keeps what was written. That is not a Stop, so the line says "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on." Press **Continue** under it to have the assistant go on.
+
 ## Start a new chat
 
 Press **New chat**, the pencil button at the top of the panel. If a reply is being written, it is stopped. The old chat is kept for you, and is in **Chats**.

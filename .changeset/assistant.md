@@ -113,6 +113,8 @@
   assistant itself. Nobody else sees any of it, a tenant admin who was not given the role
   included.
 - **The reply is written as it arrives, and Stop ends it.** What arrived stays, marked as stopped.
+  A reply cut short by a reload, a closed tab or a lost connection is not marked as stopped: it
+  says it was cut off when the page closed, keeps what was written, and offers Continue.
   Links that leave the instance are marked, pictures in a reply are never loaded, and HTML is shown
   as words.
 - **A failure says what happened, and keeps what was typed.** The provider's refusals, a busy
@@ -247,7 +249,7 @@
   - `usage` `{input, output}` after each call to the provider;
   - `saved` `{messageId}` once the reply is kept;
   - and last `stop` `{reason, message}`. `reason` is `end`, `waiting`, `length`, `refusal`,
-    `error`, `rate_limited`, `cap_reached`, `limit` or `stopped`, and `message` says what happened
+    `error`, `rate_limited`, `cap_reached`, `limit`, `stopped` or `cut_off`, and `message` says what happened
     and what to do.
 - **Reads run at once; nothing is written until you press Do it.** A change waits as an action, and
   `POST /tenants/{t}/assistant/conversations/{id}/actions/{actionId}` with `{ decision: "do" }` or
@@ -259,8 +261,10 @@
 - **Refusals come before any stream opens,** as ordinary errors: `assistant_off`,
   `assistant_not_set_up`, `cap_reached`, `forbidden`, `conversation_busy` (one reply at a time per
   conversation) and `too_many_streams` (two replies at once per person).
-- **Closing the connection stops the reply** and keeps what was written so far, with
-  `stop: stopped`. A conversation read back has each message's `stopMessage` and the changes
+- **Closing the connection ends the reply** and keeps what was written so far. To stop it, call
+  `POST /tenants/{t}/assistant/conversations/{id}/stop` first, then close: the reply ends with
+  `stop: stopped`. A connection closed without it, as when a page is reloaded or the network goes,
+  ends it with `stop: cut_off`. A conversation read back has each message's `stopMessage` and the changes
   proposed in it, as `actions`.
 - **API:** `GET /tenants/:t/assistant/conversations/:id` gives each action its `callId`, its `inputs` in words, its `workspace`, `wroteAgain` and `expiresAt`. The list of conversations gives `keptDays`. `GET /tenants/:t/assistant` adds `readChats: true` to `no_permission` for someone who keeps `assistant:read`. A change still waiting when a new message is sent is now `declined` with `wroteAgain: true`, not `expired`.
 

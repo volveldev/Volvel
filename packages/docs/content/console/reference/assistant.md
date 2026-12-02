@@ -237,6 +237,7 @@ A reply that ends other than plainly has a line under it. The line is the words 
 | Ends with | The line |
 | --- | --- |
 | You pressed **Stop** | "Stopped. What was written so far is kept, and nothing more was asked of the provider." |
+| The page closed first | "Cut off when the page closed or the connection was lost. What was written so far is kept. Ask it to go on." with **Continue**. For a reload, a closed tab or a lost connection while the reply was being written. |
 | A change waits | "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't." With more than one: "The assistant proposed N changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't." |
 | The model's limit | "The reply reached the most the model may write at once, and was cut. Ask it to go on, or ask for less at a time." with **Continue**. |
 | The model declined | "Claude declined to answer this. Ask in other words, or start a new chat." (ChatGPT or Gemini for the other providers). In red. |

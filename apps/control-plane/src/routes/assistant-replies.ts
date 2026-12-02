@@ -67,7 +67,7 @@ const REPLY_LIMIT = {
 };
 
 const STREAM_DESCRIPTION =
-  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take) or `stopped`; `message` says what happened and what to do, empty when nothing needs saying. Closing the connection stops the reply and keeps what was written. Proxies in front must not buffer the response.";
+  "A `text/event-stream`. Each event's `data` is JSON: `text` `{delta}` as the reply is written; `tool` `{id, name, phase, summary}` as a tool runs (`running`, `done` or `failed`), in words, never its input; `action` `{id, tool, summary, diff?}` for a change that waits for the person; `usage` `{input, output}` after each call to the provider; `saved` `{messageId}` once the reply is kept; and last `stop` `{reason, message}`. `reason` is `end`, `waiting` (a change waits for Do it), `length`, `refusal`, `error`, `rate_limited`, `cap_reached`, `limit` (the most steps or time one reply may take), `stopped` or `cut_off`; `message` says what happened and what to do, empty when nothing needs saying. Closing the connection ends the reply and keeps what was written: `stopped` when the caller asked first with `/stop`, `cut_off` otherwise, as when the page closes or the network goes. Proxies in front must not buffer the response.";
 
 const Stream = Type.String({ description: STREAM_DESCRIPTION });
 
@@ -189,7 +189,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           }
           await trx
             .updateTable("assistant_conversation")
-            .set({ replying_since: new Date() })
+            .set({ replying_since: new Date(), stop_asked_at: null })
             .where("id", "=", conversationId)
             .execute();
         }),
@@ -199,10 +199,20 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       ctx.keepPreference((keep) =>
         keep
           .updateTable("assistant_conversation")
-          .set({ replying_since: null })
+          .set({ replying_since: null, stop_asked_at: null })
           .where("id", "=", conversationId)
           .execute(),
       );
+
+    /** Whether the person pressed Stop during the reply being written now (#359). */
+    const stopAsked = async (conversationId: string) => {
+      const row = await db
+        .selectFrom("assistant_conversation")
+        .select("stop_asked_at")
+        .where("id", "=", conversationId)
+        .executeTakeFirst();
+      return Boolean(row?.stop_asked_at);
+    };
 
     /** The workspace the tools work in: the screen's, when it names one of the tenant's, or the conversation's. */
     const workspaceOf = async (
@@ -264,11 +274,20 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       const sse = startEventStream(request, reply);
       const controller = new AbortController();
       const seconds = kernel.config.limits.assistantTurnSeconds;
-      let why: Ended = "stopped";
+      let why: Ended = "cut_off";
       let clock: NodeJS.Timeout | undefined;
-      // A lost connection, or the dock's Stop, is the reply's end.
+      let over = false;
+      // A closed connection is the reply's end. The dock's Stop asks first (`/stop`), so a reply
+      // closed after that was stopped; a page closed or reloaded, or a lost network, cut it off (#359).
       reply.raw.once("close", () => {
-        if (!controller.signal.aborted) controller.abort();
+        if (over || controller.signal.aborted) return;
+        void stopAsked(conversationId)
+          .catch(() => false)
+          .then((asked) => {
+            if (controller.signal.aborted) return;
+            if (asked) why = "stopped";
+            controller.abort();
+          });
       });
       let stopped = false;
       let waiting = false;
@@ -296,6 +315,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         // A failure on the instance ends the reply, saying so.
         if (!stopped) sse.send("stop", { reason: "error", message: stopWords("error") });
       } finally {
+        over = true;
         clearTimeout(clock);
         // The reply is over: the assistant reads no draft any more. A change it prepared that
         // waits for the person is still shown being prepared, until it is decided (#276).
@@ -482,6 +502,34 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           },
           params.id,
         );
+      },
+    );
+
+    app.post(
+      `${base}/stop`,
+      {
+        config: { access: access.tenant(WRITE), preference: true, rateLimit: REPLY_LIMIT },
+        schema: {
+          summary: "Stop the reply being written",
+          description:
+            "Notes that the caller stopped the reply being written in one of their own conversations, whichever replica writes it. Then close the reply's stream: it ends `stopped`, keeping what was written. A stream closed without this first, when the page is closed or reloaded or the connection is lost, ends `cut_off`. `asked` is false when no reply was being written. Needs `assistant:write`.",
+          tags: ["assistant"],
+          params: Type.Object({ t: Id, id: Id }),
+          response: { 200: Type.Object({ asked: Type.Boolean() }) },
+        },
+      },
+      async ({ ctx, params }) => {
+        const member = personOf(ctx);
+        await conversationOf(params.t, member, params.id);
+        const marked = await ctx.keepPreference((keep) =>
+          keep
+            .updateTable("assistant_conversation")
+            .set({ stop_asked_at: new Date() })
+            .where("id", "=", params.id)
+            .where("replying_since", "is not", null)
+            .executeTakeFirst(),
+        );
+        return { asked: Number(marked.numUpdatedRows) > 0 };
       },
     );
 

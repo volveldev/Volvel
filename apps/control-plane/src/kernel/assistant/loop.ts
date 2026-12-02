@@ -69,8 +69,11 @@ export const ACTION_TTL_MS = 30 * 60_000;
 /** The most steps Auto takes on one task, from the person's last message, unless set (#288). */
 export const AUTO_STEPS = 25;
 
-/** Why the signal ended a reply. */
-export type Ended = "stopped" | "limit";
+/**
+ * Why the signal ended a reply: the person's Stop, the time limit, or a connection that closed
+ * without a Stop, when the page was closed or reloaded or the network went (#359).
+ */
+export type Ended = "stopped" | "limit" | "cut_off";
 
 export interface ReplySetup {
   db: Db;
@@ -319,7 +322,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
 
   const endedWords = (): [ReplyStop, StopDetail] => {
     const { why, seconds } = setup.ended();
-    return why === "limit" ? ["limit", { limit: { kind: "time", seconds } }] : ["stopped", {}];
+    return why === "limit" ? ["limit", { limit: { kind: "time", seconds } }] : [why, {}];
   };
 
   const specs = setup.tools.map(({ name, description, inputSchema }) => ({

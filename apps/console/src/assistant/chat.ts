@@ -27,7 +27,8 @@ export type StopReason =
   | "rate_limited"
   | "cap_reached"
   | "limit"
-  | "stopped";
+  | "stopped"
+  | "cut_off";
 
 export interface Message {
   id: string;
@@ -485,10 +486,23 @@ export function clearRefusal(tenantId: string, conversation: string, action: str
   });
 }
 
-/** Stop: ends the reply being written in this conversation. */
+/**
+ * Stop: ends the reply being written in this conversation. The instance is told first, so the reply
+ * is kept as stopped, not as cut off by a closed page (#359); it ends here whether that arrives or not.
+ */
 export function stop(tenantId: string, conversation: string | undefined) {
-  controllers.get(keyOf(tenantId, conversation))?.abort();
+  const controller = controllers.get(keyOf(tenantId, conversation));
+  if (!controller) return;
+  if (!conversation) {
+    controller.abort();
+    return;
+  }
+  const told = api.post(`${conversationPath(tenantId, conversation)}/stop`, {}).catch(() => {});
+  void Promise.race([told, wait(STOP_TELL_MS)]).then(() => controller.abort());
 }
+
+/** How long Stop waits for the instance to note it before the reply is ended anyway. */
+const STOP_TELL_MS = 2000;
 
 /** Puts away the line that said why the last message was not taken. */
 export function dismissFailure(tenantId: string, conversation: string | undefined) {
