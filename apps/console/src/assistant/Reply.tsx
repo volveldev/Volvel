@@ -56,6 +56,7 @@ function ReplyLink({
         if (help) {
           // A page of the help opens in the slot's Help tab, beside the screen.
           event.preventDefault();
+          // docs:dynamic a page the assistant linked to: pageFor answers for one it does not know
           openHelp(decodeURIComponent(help));
         } else if (inConsole) {
           event.preventDefault();
