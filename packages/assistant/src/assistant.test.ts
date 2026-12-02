@@ -314,6 +314,71 @@ describe("provider data", () => {
     });
   });
 
+  test("goes back as the same bytes when the store gives a call's input and a result in another key order", () => {
+    // Postgres `jsonb` keeps keys in its own order, and Anthropic refuses a thinking block whose
+    // history before it changed ("bound to a different conversation").
+    const history = (input: Record<string, unknown>, content: Record<string, unknown>) =>
+      [
+        ask("Read the flow"),
+        {
+          role: "assistant",
+          parts: [{ type: "tool_call", id: "c1", name: "read_resource", input }],
+        },
+        {
+          role: "tool",
+          parts: [
+            { type: "tool_result", callId: "c1", name: "read_resource", content, isError: false },
+          ],
+        },
+      ] as Message[];
+    const first = toPrompt(
+      "s",
+      history(
+        { workspace: "sandbox", path: "billing/chase-unpaid" },
+        { workspace: "sandbox", path: "p", kind: "flow", deployed: [{ file: "f", content: "c" }] },
+      ),
+      "anthropic",
+    );
+    const replayed = toPrompt(
+      "s",
+      history(
+        { path: "billing/chase-unpaid", workspace: "sandbox" },
+        { kind: "flow", path: "p", deployed: [{ content: "c", file: "f" }], workspace: "sandbox" },
+      ),
+      "anthropic",
+    );
+    expect(JSON.stringify(replayed)).toBe(JSON.stringify(first));
+  });
+
+  test("with onlyCurrentReasoning (Anthropic), reasoning goes back for the reply in progress only", () => {
+    const thought = (text: string) =>
+      ({ type: "reasoning", text, meta: { anthropic: { signature: text } } }) as Part;
+    const prompt = toPrompt(
+      "s",
+      [
+        ask("First"),
+        { role: "assistant", parts: [thought("old"), { type: "text", text: "One." }] },
+        ask("Second"),
+        {
+          role: "assistant",
+          parts: [thought("new"), { type: "tool_call", id: "c1", name: "get_run", input: {} }],
+        },
+        {
+          role: "tool",
+          parts: [
+            { type: "tool_result", callId: "c1", name: "get_run", content: {}, isError: false },
+          ],
+        },
+      ],
+      "anthropic",
+      true,
+    );
+    const reasoning = prompt.flatMap((m) =>
+      m.role === "assistant" ? m.content.filter((p) => p.type === "reasoning") : [],
+    );
+    expect(reasoning.map((p) => (p as { text: string }).text)).toEqual(["new"]);
+  });
+
   test("is dropped when the conversation goes to another provider; calls and results still go", async () => {
     const { conversation } = await firstStep();
     const calls: LanguageModelV4CallOptions[] = [];

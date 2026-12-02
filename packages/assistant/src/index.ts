@@ -28,7 +28,7 @@ export {
   type ToolCallPart,
   type ToolResultPart,
 } from "./conversation.js";
-export { modelAdapter, type StepSettings, streamTurn, toPrompt } from "./convert.js";
+export { canonical, modelAdapter, type StepSettings, streamTurn, toPrompt } from "./convert.js";
 export { type BodyCode, errorWords, mapError, retryAfterOf, turnError } from "./errors.js";
 export {
   ERROR_KINDS,

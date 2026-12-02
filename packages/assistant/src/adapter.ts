@@ -92,4 +92,11 @@ export interface ModelAdapterDefinition {
    * map Anthropic's `refusal` to `content-filter` and `pause_turn` to `stop`, for example.
    */
   stopOf?: (raw: string | undefined) => StopReason | undefined;
+  /**
+   * Whether an earlier reply's reasoning is left out, and only the reply in progress keeps its
+   * own. Anthropic binds a thinking block to the instructions and history it was made with, and
+   * refuses a request whose old block no longer matches them; the instructions change between
+   * messages (the screen the person is on, Auto).
+   */
+  onlyCurrentReasoning?: boolean;
 }
