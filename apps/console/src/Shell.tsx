@@ -27,6 +27,7 @@ import { useAssistantInAddress } from "./assistant/address.ts";
 import { WorkspaceGlossary } from "./help/glossary.tsx";
 import { SideDock, useHelpInAddress } from "./help/SideDock.tsx";
 import {
+  helpKey,
   openAssistant,
   openHelp,
   setSectionTopic,
@@ -756,7 +757,7 @@ export function Shell({
   const where = base;
   // The help follows where the reader is. A page or a dialog can say its own over this.
   useEffect(() => setSectionTopic(where.help), [where.help]);
-  useShortcut("help", toggleHelp);
+  useShortcut("help", helpKey);
   useHelpInAddress();
   const help = useHelp();
   // The assistant shares the help's slot, for a person given it in this tenant (owner decision 5).

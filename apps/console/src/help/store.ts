@@ -138,6 +138,17 @@ export function toggleHelp() {
   else openHelp();
 }
 
+/**
+ * F1 (and ⌘/): from inside the assistant, the help about the assistant (#270); anywhere else,
+ * the help's key.
+ */
+export function helpKey(event: Pick<Event, "target">) {
+  const target =
+    typeof Element !== "undefined" && event.target instanceof Element ? event.target : null;
+  if (target?.closest("#slot-panel-assistant")) openHelp("volvel-assistant");
+  else toggleHelp();
+}
+
 /** The assistant's key: it closes the slot when the assistant shows, and shows it otherwise. */
 export function toggleAssistant() {
   if (state.open && state.tab === "assistant") closeHelp();

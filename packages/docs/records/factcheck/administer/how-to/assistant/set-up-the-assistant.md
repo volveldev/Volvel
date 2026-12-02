@@ -21,3 +21,4 @@ Checked by: writer, code, 2026-12-02. The steps were run on a throwaway instance
 | Operator-off words "The instance's operator has turned the assistant off…"; form can't be changed | `apps/console/src/screens/AssistantSettings.tsx:428`, `:119` | writer, code, 2026-12-02 | holds |
 | Refused key: **Replace**; provider "didn't answer"; busy | `apps/console/src/screens/AssistantSettings.tsx:343`, `:304`, `:351` | writer, code, 2026-12-02 | holds |
 | Permissions: `assistant_settings:write`, `binding:write` | `apps/control-plane/src/routes/assistant.ts:227`, `apps/console/src/screens/AssistantSettings.tsx:109` | writer, code, 2026-12-02 | holds |
+| The off lines the screen shows when an operator turned the assistant off | apps/console/src/screens/AssistantSettings.tsx:438, :443 | writer, code, 2026-12-02 | holds |

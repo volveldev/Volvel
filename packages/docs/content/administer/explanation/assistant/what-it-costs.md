@@ -32,7 +32,7 @@ The model you choose decides the price per token, and the provider sets it.
 
 **Monthly cap (tokens)** is optional. It counts tokens sent and written together, for the whole tenant, in a month. Empty means no cap.
 
-The cap is checked before each call to the provider. Past it, the person who sends a message reads "This tenant has used its assistant allowance for the month. It starts again on <date>." A reply that is already being written when the cap is reached stops with "This tenant has used its assistant allowance for this month. A tenant admin can raise it under Governance › AI assistant." The assistant is stopped for everyone in the tenant until the 1st of the next month (UTC), or until a tenant admin raises the cap. The settings screen says "Stopped for this month." with the date it starts again.
+The cap is checked before each call to the provider. Past it, the person who sends a message reads "Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on <YYYY-MM-DD> (UTC), or when a tenant admin raises the cap under Governance › AI assistant.", and a reply that is already being written when the cap is reached stops with the same words. The assistant is stopped for everyone in the tenant until the 1st of the next month (UTC), or until a tenant admin raises the cap. The settings screen says "Stopped for this month." with the date it starts again.
 
 A cap set below what was already used this month stops the assistant at once.
 

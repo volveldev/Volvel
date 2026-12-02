@@ -13,7 +13,7 @@ import {
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { fitHistory, loadHistory } from "./kernel/assistant/loop.js";
 import { type AssistantTool, TOOL_SOURCES } from "./kernel/assistant/tools.js";
-import { CAP_WORDS, CUT_WORDS, REPLY_STOPS, stopWords } from "./kernel/assistant/words.js";
+import { CUT_WORDS, capWords, REPLY_STOPS, stopWords } from "./kernel/assistant/words.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { addUsage, thisMonth } from "./kernel/conversations.js";
 import { HttpError } from "./kernel/errors.js";
@@ -773,7 +773,7 @@ describe("before any stream opens", () => {
       await addUsage(t.db, tenant, people.uma?.id as string, { input: 1, output: 0 });
       const refused = await ask(id, "hello").done();
       expect(refused.status).toBe(429);
-      expect(refused.json).toMatchObject({ code: "cap_reached", detail: CAP_WORDS });
+      expect(refused.json).toMatchObject({ code: "cap_reached", detail: capWords() });
     } finally {
       await settings({ monthlyCapTokens: null });
     }
@@ -789,7 +789,7 @@ describe("limits", () => {
       const before = calls.length;
       const { events } = await ask(id, "costly").done();
       expect(calls.length).toBe(before + 1);
-      expect(stopOf(events)).toEqual({ reason: "cap_reached", message: CAP_WORDS });
+      expect(stopOf(events)).toEqual({ reason: "cap_reached", message: capWords() });
     } finally {
       await settings({ monthlyCapTokens: null });
     }
@@ -913,7 +913,7 @@ describe("the words", () => {
       refusal: "ChatGPT declined to answer this. Ask in other words, or start a new chat.",
       error: "The provider is having trouble. Try again.",
       rate_limited: "The provider is having trouble. Try again.",
-      cap_reached: CAP_WORDS,
+      cap_reached: capWords(),
       limit:
         "The assistant took 20 steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS.",
       stopped:

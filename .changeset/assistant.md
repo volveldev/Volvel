@@ -106,8 +106,9 @@
   button beside Help in the header, ⌘J or Ctrl+J, an entry in the palette and one in the account
   menu. It opens as a second tab of the panel where Help opens: docked beside the work on a wide
   screen, over the edge on a tablet, and the whole screen on a phone. F1 and ⌘J move between the two
-  tabs, and each keeps its place. Nobody else sees any of it, a tenant admin who was not given the
-  role included.
+  tabs, and each keeps its place; F1 pressed inside the assistant opens the help about the
+  assistant itself. Nobody else sees any of it, a tenant admin who was not given the role
+  included.
 - **The reply is written as it arrives, and Stop ends it.** What arrived stays, marked as stopped.
   Links that leave the instance are marked, pictures in a reply are never loaded, and HTML is shown
   as words.
@@ -117,6 +118,7 @@
   back into the composer.
 - **A reload or a shared link opens the same conversation.** The address says `?assistant=<id>`
   while the panel is open, and what is typed but not sent is kept for the tab.
+- **Past chats are under Chats in the panel's header.** They are listed newest first, can be searched by title, opened, renamed in place and deleted, one at a time or all together, each with a confirm that says it can't be undone. The list says how long chats are kept. Someone who keeps `assistant:read` without `assistant:write` can still open the panel to read, rename and delete their own chats, but not send.
 - **The assistant answers questions about Volvel from Volvel's own documentation, and links to the
   page.** It searches the documentation this instance carries and reads the pages, then links to
   each one so it opens in the help panel beside your screen. A page that moved is found where it is
@@ -152,6 +154,10 @@
   "Order 40 × SKU-118" in `inventory/reorder`, step `approve` with the comment "Price too high"."),
   and nothing starts or is decided until you press **Do it**. A value under a secret-named key shows
   as `[redacted]` on the card, and a long one is shortened.
+- **Every change the assistant wants waits on a card in the chat.** The card says what will happen first ("Start `inventory/reorder` with sku A-102, quantity 40."), then where (a production workspace is marked as production), what it is given (a row named by its ID is shown as its table shows it, such as the stock line's item, when you may read it), and for a draft the change as a diff. Nothing is written until you press **Do it**; **Don't** leaves it undone. Neither button is focused for you, Enter in the composer never presses one, and Do it pressed twice writes once. A change to a draft that is open in an editor in your tab is **Apply**, which lands in the editor as one step to undo.
+- **The card stays as the record.** It reads "Done by you", "You declined", "Refused:" with the instance's words (for example when your access was removed after the card was drawn), "Expired: ask again" after 30 minutes, or "Declined: you wrote again" when you sent a new message instead of deciding. A card that waits is drawn again after a reload, and a "Waiting for you" marker beside the composer leads to it.
+- **What was made is a link.** A started run shows its state while it goes and links to its page; a decided approval links to its run; a draft has **Open the draft**, to its editor, where deploying stays your own act.
+- **What the assistant read is shown quietly.** Each read is one muted line in plain words ("Searched the docs for 'approval'", "Read 20 rows of `orders`"), and reads in a row fold into "Read 3 things". Opening one shows the tool, its arguments and what came back, masked as the instance returned it.
 - **Runs and approvals say they came from the assistant.** A run or flow run it started has
   `via: "assistant"`, the conversation's id and the action's id in its `trigger`. An approval it
   decided has `via: "assistant"` in `GET …/approvals/decided`, and the console's approvals history
@@ -188,6 +194,7 @@
   (`draft_open`), and nothing is saved behind them. With the flow open in the tab you chat in, the
   card offers **Apply**, which lays the change on the editor as one step to undo, and the editor
   saves it.
+- **The assistant never changes a draft someone has open.** The script and table editors now take the assistant's change by Apply, as the flow editor does, and Do it on a script or table that is open elsewhere waits for Apply there.
 - **What an editor has open can be pinned to the palette.** In the editor of a script, a flow, a
   table, an app, a connection, a variable, an event, a schedule, a trigger or a data source, ⌘K now
   offers to pin it, as the script and flow pages already did.
@@ -239,6 +246,7 @@
 - **Closing the connection stops the reply** and keeps what was written so far, with
   `stop: stopped`. A conversation read back has each message's `stopMessage` and the changes
   proposed in it, as `actions`.
+- **API:** `GET /tenants/:t/assistant/conversations/:id` gives each action its `callId`, its `inputs` in words, its `workspace`, `wroteAgain` and `expiresAt`. The list of conversations gives `keptDays`. `GET /tenants/:t/assistant` adds `readChats: true` to `no_permission` for someone who keeps `assistant:read`. A change still waiting when a new message is sent is now `declined` with `wroteAgain: true`, not `expired`.
 
 - **The Fernhill example turns the assistant on for walks.** On an instance with
   `ASSISTANT_SCRIPTS_DIR` set to `examples/fernhill/setup/assistant-scripts/`, `setup/setup.mjs`

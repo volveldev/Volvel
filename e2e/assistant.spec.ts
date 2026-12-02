@@ -10,10 +10,10 @@ import { expectNoAxeViolations } from "./visual.ts";
  * Rowan and Devi; Amara has none of it. What each message is answered with is in
  * `examples/fernhill/setup/assistant-scripts/fernhill.json`, matched on the words sent.
  *
- * The specs hold to what #269 (the cards, their results and the past chats) must keep: the
- * composer "Message the assistant", Send and Stop, the change's **Do it** and **Don't**, New chat,
- * the "Assistant" panel and its `data-assistant-panel` placement. The run link, "Open the draft",
- * the activity lines and the chats list are #269's to add here.
+ * A change waits on its card (#269), "A change the assistant asks to make", with **Do it** and
+ * **Don't**; once decided the card stays as its record ("Done by you", "You declined", "Declined:
+ * you wrote again"), with a link to what was made. What the assistant read is a quiet line that
+ * opens, and past chats are under **Chats** in the panel's header.
  */
 
 const TENANT = fernhillTenant();
@@ -63,6 +63,10 @@ async function ask(panel: Locator, text: string) {
   await composer.fill(text);
   await composer.press("Enter");
 }
+
+/** The change waiting, or decided, in the conversation: its card. */
+const cardOf = (panel: Locator) =>
+  logOf(panel).getByRole("region", { name: "A change the assistant asks to make" }).last();
 
 /** The new chat's address: the panel opens a conversation once its first message made it. */
 async function newChat(page: Page, at: string) {
@@ -117,6 +121,14 @@ test("a question about the open flow is answered as it streams, and Stop ends on
   await ask(panel, "Which stock is low?");
   await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();
   await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
+  // What it read is one quiet line, closed; opened, it shows the tool and what it was given.
+  const read = logOf(panel).getByRole("button", { name: /Read 5 rows of/ });
+  await expect(read).toHaveAttribute("aria-expanded", "false");
+  await read.click();
+  await expect(read).toHaveAttribute("aria-expanded", "true");
+  await expect(logOf(panel).getByText("read_rows", { exact: true })).toBeVisible();
+  await expect(logOf(panel).getByText("table: inventory")).toBeVisible();
+  await expectNoAxeViolations(page, "the assistant with a read opened");
   await page.context().close();
 });
 
@@ -128,7 +140,9 @@ test("a start waits for Do it, and the approval it waits on is decided the same 
   await ask(panel, "Reorder the lowest line");
   const doIt = panel.getByRole("button", { name: "Do it" });
   await expect(doIt).toBeVisible();
-  await expect(logOf(panel).getByText(/^Start `inventory\/reorder` with line /)).toBeVisible();
+  await expect(cardOf(panel)).toContainText(/^Start inventory\/reorder with line /);
+  // The row is named as people know it, not by its ID.
+  await expect(cardOf(panel)).not.toContainText(/line [0-9a-f]{8}-[0-9a-f]{4}-/);
   // Nothing is pressed for the person: neither button has the focus.
   await expect(doIt).not.toBeFocused();
   await expectNoAxeViolations(page, "the assistant with a change waiting");
@@ -142,6 +156,7 @@ test("a start waits for Do it, and the approval it waits on is decided the same 
     timeout: 60_000,
   });
   await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
+  await expect(cardOf(panel).locator("[data-outcome='done']")).toContainText(/^Done by you · /);
 
   // The run is Maya's, started from the assistant.
   const conversation = new URL(page.url()).searchParams.get("assistant");
@@ -154,19 +169,25 @@ test("a start waits for Do it, and the approval it waits on is decided the same 
 
   // An order this large waits for a practice manager: Maya is one.
   await ask(panel, "Approve the stock order");
-  await expect(
-    logOf(panel).getByText(/^Approve "Approve a stock order" in `inventory\/reorder`/),
-  ).toBeVisible();
+  await expect(cardOf(panel)).toContainText(
+    /^Approve "Approve a stock order" in inventory\/reorder/,
+  );
   await panel.getByRole("button", { name: "Do it" }).click();
   await expect(logOf(panel).getByText(/Approved\. The flow goes on/)).toBeVisible({
     timeout: 60_000,
   });
+  await expect(cardOf(panel)).toContainText("Approved.");
   // Approved, the flow places the order and ends.
   await expect
     .poll(async () => (await get(page, `${where.api}/flow-runs/${started.id}`)).body?.status, {
       timeout: 60_000,
     })
     .toBe("succeeded");
+  // The card's link opens the run.
+  await cardOf(panel)
+    .getByRole("link", { name: /^Open the run/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${started.id}`));
   await page.context().close();
 });
 
@@ -178,10 +199,21 @@ test("a declined change starts nothing @fernhill @operate", async ({ browser }) 
   await ask(panel, "Order more of the lowest line");
   await panel.getByRole("button", { name: "Don't" }).click();
   await expect(logOf(panel).getByText(/Understood\. Nothing was started/)).toBeVisible();
-  await expect(logOf(panel).getByText("You declined.")).toBeVisible();
+  await expect(cardOf(panel).locator("[data-outcome='declined']")).toContainText(
+    /^You declined · /,
+  );
   const after = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body
     .items.length;
   expect(after).toBe(before);
+
+  // Writing again while a card waits declines it, and its record says so.
+  await ask(panel, "Order more of the lowest line");
+  await expect(panel.getByRole("button", { name: "Do it" })).toBeVisible();
+  await ask(panel, "Which stock is low?");
+  await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();
+  await expect(cardOf(panel).locator("[data-outcome='declined']")).toHaveText(
+    "Declined: you wrote again",
+  );
   await page.context().close();
 });
 
@@ -189,15 +221,62 @@ test("a flow is drafted, and nothing is deployed @fernhill @builder", async ({ b
   const { page, where } = await as(browser, "maya");
   const panel = await newChat(page, `${where.console}/flows`);
   await ask(panel, "Draft a flow for large orders");
-  await expect(
-    logOf(panel).getByText(/^Save a draft of (the flow )?`assistant\/large-orders`/),
-  ).toBeVisible();
+  await expect(cardOf(panel)).toContainText(/^Save a draft of (the flow )?assistant\/large-orders/);
   await panel.getByRole("button", { name: "Do it" }).click();
   await expect(logOf(panel).getByText(/The draft is saved\. Nothing is deployed/)).toBeVisible();
+  await expect(cardOf(panel)).toContainText("Saved as a draft. Nothing is deployed.");
   const draft = await get(page, `${where.api}/drafts/assistant/large-orders`);
   expect(draft.status).toBe(200);
   const live = await get(page, `${where.api}/resources/assistant/large-orders`);
   expect(live.status).toBe(404);
+  // "Open the draft" opens it in the flow editor, where deploying stays the person's own act.
+  await cardOf(panel).getByRole("link", { name: "Open the draft" }).click();
+  await expect(page).toHaveURL(/\/flows\/edit\/assistant\/large-orders/);
+  // Leaving the editor says so at once, so the next change to this draft is not held for Apply.
+  await page.goto(`${where.console}/runs`);
+  await expect(page.locator("main").first()).toBeVisible();
+  await page.context().close();
+});
+
+test("past chats are found under Chats, renamed in place and deleted @fernhill @builder", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const stamp = Date.now().toString(36);
+  const panel = await newChat(page, `${where.console}/runs`);
+  await ask(panel, `How do approvals work? (${stamp})`);
+  await expect(logOf(panel).getByText(/An approval step stops a flow/)).toBeVisible();
+  const first = `How do approvals work? (${stamp})`;
+
+  await panel.getByRole("button", { name: "Chats" }).click();
+  const list = panel.getByRole("list", { name: "Your chats" });
+  await expect(list.getByText(first)).toBeVisible();
+  await expectNoAxeViolations(page, "the assistant's past chats");
+
+  // Renamed in place: Enter keeps it, and a reload still shows it.
+  const renamed = `Approvals, explained ${stamp}`;
+  await panel.getByRole("button", { name: `Rename ${first}` }).click();
+  const title = panel.getByRole("textbox", { name: `Title of ${first}` });
+  await title.fill(renamed);
+  await title.press("Enter");
+  await expect(list.getByText(renamed)).toBeVisible();
+  await page.reload();
+  await panel.getByRole("button", { name: "Chats" }).click();
+  await expect(panel.getByRole("list", { name: "Your chats" }).getByText(renamed)).toBeVisible();
+
+  // Deleted, after a confirm that says it is for good.
+  await panel.getByRole("button", { name: `Delete ${renamed}` }).click();
+  const confirm = page.getByRole("dialog", { name: "Delete this chat? It is removed for good." });
+  await confirm.getByRole("button", { name: "Delete chat" }).click();
+  await expect(panel.getByRole("list", { name: "Your chats" }).getByText(renamed)).toHaveCount(0);
+
+  // Escape, from inside the list, goes back to the chat; F1 from inside the panel opens the help
+  // about the assistant.
+  await panel.getByRole("searchbox", { name: "Search your chats by title" }).press("Escape");
+  await expect(panel.getByRole("textbox", { name: "Message the assistant" })).toBeVisible();
+  await panel.getByRole("textbox", { name: "Message the assistant" }).press("F1");
+  const help = page.getByRole("complementary", { name: "Help" });
+  await expect(help.getByRole("heading", { name: "The assistant", exact: true })).toBeVisible();
   await page.context().close();
 });
 
@@ -262,5 +341,6 @@ test("on a phone, a question, a confirmed start and a draft, end to end @fernhil
   await expectNoAxeViolations(page, "a change waiting, on a phone");
   await panel.getByRole("button", { name: "Do it" }).click();
   await expect(logOf(panel).getByText(/The draft is saved/)).toBeVisible();
+  await expect(cardOf(panel).getByRole("link", { name: "Open the draft" })).toBeVisible();
   await page.context().close();
 });

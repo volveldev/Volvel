@@ -1,6 +1,6 @@
 ---
 title: Ask the assistant
-description: "Open the AI assistant beside your work, ask it a question, and confirm or decline the change it proposes. Covers who has it, what it can do, stopping a reply and coming back to a chat."
+description: "Open the AI assistant beside your work, ask it a question, and confirm or decline the change it asks to make. Covers who has it, what it can do, stopping a reply, coming back to a chat, and finding, renaming and deleting your chats."
 subjects: [assistant, access]
 ---
 
@@ -30,7 +30,7 @@ The panel has two tabs, **Help** and **Assistant**. :kbd[F1] shows the help and 
 
 The reply is written as it arrives. With each message the console tells the assistant where you are: the screen, the workspace, what you have open and the step selected in the flow editor. So "this step" means the one you are looking at. It does not send what you typed in a field, or the rows on screen.
 
-::screenshot{name=console/assistant-phone alt="The assistant on a phone, filling the screen: the Help and Assistant tabs, the question How do approvals work?, the lines Used search_docs and Used read_doc_page, the answer, and the box Message the assistant with Send."}
+::screenshot{name=console/assistant-phone alt="The assistant on a phone, filling the screen: the Help and Assistant tabs, the question How do approvals work?, the lines Searched the docs for 'approval' and Read the help page, the answer, and the box Message the assistant with Send."}
 
 ## What it can do
 
@@ -41,27 +41,53 @@ The reply is written as it arrives. With each message the console tells the assi
 
 ## Confirm or decline a change
 
-When the assistant wants to change something, it does not do it. It shows a box labeled **A change the assistant proposes**, with a sentence on what it will do, such as "Start `inventory/reorder` with sku SKU-118, quantity 40." Under it: "Waits for you. Nothing is done until you press Do it."
+When the assistant wants to change something, it does not do it. It shows a card, "A change the assistant asks to make". It says what will happen, such as "Start `inventory/reorder` with sku SKU-118, quantity 40.", and where: the workspace, with a production tag when it is production. Under it are the details it was given, and, for a draft, what changes, folded to a height. Press **Show all** to read all of it. Under that: "Nothing is done until you press Do it." The card does not take focus, and :kbd[Enter] in the message box never presses its buttons.
 
 :::steps
-1. Read the sentence. It says what will happen, and to what.
-2. Press **Do it** to make the change as you. The box then says "Done." If it failed, it says "It was tried, and it failed."
-3. Or press **Don't**. Nothing is written, and the box says "You declined." The assistant is told you declined and does not propose it again unless you ask.
+1. Read the sentence and the details. They say what will happen, and to what.
+2. Press **Do it** to make the change as you. The card then says "Done by you" and the time. Pressed twice, it still writes once.
+3. Or press **Don't**. Nothing is written, and the card says "You declined" and the time. The assistant is told you declined and does not propose it again unless you ask.
 :::
 
-Your permission is checked again when you press **Do it**. A change waits 30 minutes, or until you send another message. After that the box says "Not done: it waited too long, or you wrote again." and you ask again.
+Your permission is checked again when you press **Do it**. A change waits 30 minutes. After that the card says "Expired: ask again", and **Ask again** sends the request again. If you send another message while it waits, the card says "Declined: you wrote again". If the server refuses it, or it was tried and failed with no run to show, the card says "Refused:" and the reason.
 
-::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the lines Used read_rows and Used start_inventory__reorder, and a box that says what it will start, Waits for you, with the buttons Do it and Don't."}
+The card stays in the conversation as the record of what happened. A card that is waiting is still there after you reload the page, and **Waiting for you**, above the message box, takes you to it.
 
-When the change is a draft of a flow, script or table that is open in the editor in this tab, the box says "Waits for you. The flow is open here: Apply puts the change in its editor as one step to undo." and its button is **Apply** instead of **Do it**. **Apply** puts the change in the editor, where you save it as you save your own changes. If the draft is open in someone else's editor or in another tab, **Do it** is refused, and nothing is saved behind them.
+::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the lines Read 20 rows of orders and Start inventory/reorder, and a card that says what it will start, with the buttons Do it and Don't."}
+
+When the change is a draft of a flow, script or table that is open in the editor in this tab, the card says "The flow is open here: Apply puts the change in its editor as one step to undo." and its button is **Apply** instead of **Do it**. **Apply** puts the change in the editor, where you save it as you save your own changes. If the draft is open in someone else's editor or in another tab, **Do it** is refused, and nothing is saved behind them.
+
+### What a done card links to
+
+- A run it started shows the run's state and "Open the run" with its ID. The state is read again until the run ends.
+- An approval it decided says "Approved." or "Rejected.", with "Open the run".
+- A draft says "Saved as a draft. Nothing is deployed." or, after **Apply**, "Applied in the editor. Nothing is deployed.", with **Open the draft**. Deploying is still yours to do.
+
+### What it read
+
+Under a reply, each thing the assistant read is a quiet line in plain words, such as "Searched the docs for 'approval'" or "Read 20 rows of `orders`". Several in a row fold into "Read 6 things". Press a line to open it: it shows the tool, its arguments and a short summary of what came back.
 
 ## Stop a reply
 
-While a reply is being written, the **Send** button is **Stop**. Press it. What was written so far stays, and the line under it says "Stopped". Nothing more is asked of the provider.
+While a reply is being written, the **Send** button is **Stop**. Press it. What was written so far stays, and the line under it says "Stopped. What was written so far is kept, and nothing more was asked of the provider."
 
 ## Start a new chat
 
-Press **New chat**, the pencil button at the top of the panel. If a reply is being written, it is stopped. The old chat is kept for you.
+Press **New chat**, the pencil button at the top of the panel. If a reply is being written, it is stopped. The old chat is kept for you, and is in **Chats**.
+
+## Find, rename and delete your chats
+
+Press **Chats**, the clock button at the top of the panel. The panel shows your chats, newest first, each with its title and when its last message was. Press one to open it.
+
+:::steps
+1. To find a chat, type in **Search your chats by title**. The list narrows as you type. Press the X to clear the box. If it says "No chat's title has '…'.", press **Clear search**. When more chats are still to load, only the ones already shown are searched: press **Load more** first.
+2. To rename a chat, press the pencil, **Rename** with its title. Type the new title and press :kbd[Enter]. Press :kbd[Escape] to keep the old one. A blank title is refused: "A chat needs a title: type a word or press Escape to keep its name."
+3. To delete a chat, press the bin, **Delete** with its title, and then **Delete chat** in "Delete this chat? It is removed for good." There is no undo.
+4. To delete them all, press **Delete all my chats** and confirm "Delete all N of your chats? They are removed for good."
+5. Press **Back to the chat**, or :kbd[Esc], to return to the conversation.
+:::
+
+The foot of the view says "Chats are kept for N days after their last message." With only `assistant:read`, you can read, rename and delete your chats, but not send: the panel opens on this view, and a tenant admin gives you `assistant:write` to send.
 
 ## Come back to a chat
 
@@ -71,16 +97,16 @@ Only you read your chats: no one else can, a tenant admin included. They are kep
 
 ## The result
 
-The assistant answered in the panel beside your screen. Anything it proposed waited for your **Do it**, or for your **Don't**.
+The assistant answered in the panel beside your screen. Anything it asked to change waited for your **Do it**, or for your **Don't**.
 
 ## If it does not work
 
 - **There is no Ask the assistant button.** You were not given `assistant:write`. Ask a tenant admin. A tenant admin who wants it gives it to themselves.
 - **"You don't have the assistant. A tenant admin can give it to you."** Your access was taken away, or never given.
 - **"The assistant isn't set up for this tenant. A tenant admin can set it up in AI assistant under Governance."** No provider, key and model yet.
-- **"The assistant is off for this tenant."** A tenant admin turned it off.
-- **"The instance's operator has turned the assistant off."** An operator turned it off, for this tenant or for the whole instance. Only an operator turns it on again.
-- **"This tenant has used its assistant allowance for the month. It starts again on …"** The tenant's monthly cap of tokens is reached. A tenant admin can raise it.
+- **"The assistant is turned off for this tenant. A tenant admin can turn it on under Governance › AI assistant."** A tenant admin turned it off.
+- **"An operator of this instance turned the assistant off for this tenant."** or **"An operator turned the assistant off for this whole instance, with ASSISTANT_OFF."** Only an operator turns it on again.
+- **"Stopped for this month: this tenant has used its monthly cap of tokens."** The line goes on: "The assistant starts again on <date> (UTC), or when a tenant admin raises the cap under Governance › AI assistant." A tenant admin can raise it.
 - **A message you sent was not taken.** It goes back into the box, with a line under it saying why. Send it again.
 - **"The assistant is still answering in this conversation. Wait for it to end, or stop it, then send again."** A chat has one reply at a time, and a person has two at once.
 - **The reply was cut off.** The line says so and offers **Continue**.

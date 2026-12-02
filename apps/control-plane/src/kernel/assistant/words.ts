@@ -42,8 +42,16 @@ export interface StopDetail {
   cut?: boolean | undefined;
 }
 
-export const CAP_WORDS =
-  "This tenant has used its assistant allowance for this month. A tenant admin can raise it under Governance › AI assistant.";
+/** The first day of the next month, as `2027-01-01`: when a monthly cap starts again (UTC). */
+export const nextMonthStarts = (now = new Date()): string =>
+  new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+
+/**
+ * What the person reads past the tenant's monthly cap, before a reply and during one, in the
+ * settings screen's words ("Stopped for this month.").
+ */
+export const capWords = (now = new Date()): string =>
+  `Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on ${nextMonthStarts(now)} (UTC), or when a tenant admin raises the cap under Governance › AI assistant.`;
 
 export const CUT_WORDS =
   "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view.";
@@ -74,7 +82,7 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
         "Something went wrong on the instance while the assistant answered. Try again; if it goes on, an operator can find what happened in the instance's logs."
       );
     case "cap_reached":
-      return CAP_WORDS;
+      return capWords();
     case "limit":
       return detail.limit?.kind === "time"
         ? `The reply took ${duration(detail.limit.seconds)}, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_TURN_SECONDS.`

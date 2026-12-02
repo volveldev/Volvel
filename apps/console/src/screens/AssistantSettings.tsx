@@ -438,11 +438,11 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
 
   const status = killed ? (
     <Notice tone="attention">
-      The instance's operator has turned the assistant off
       {data.offByInstance
-        ? ", for every tenant on this instance."
-        : " for this tenant. Only an operator can turn it on again."}{" "}
-      Nobody can use it, and these settings can't be changed until it is back.
+        ? "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF."
+        : "An operator of this instance turned the assistant off for this tenant."}{" "}
+      Only an operator can turn it on again. Nobody can use it, and these settings can't be changed
+      until it is back.
     </Notice>
   ) : !data.provider ? (
     <Notice tone="info">

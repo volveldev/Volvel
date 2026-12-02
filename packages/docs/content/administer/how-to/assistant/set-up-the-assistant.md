@@ -12,7 +12,7 @@ The assistant answers from the documentation and from the screen a person is on,
 ### Before you start
 
 - You need `assistant_settings:write` to change the settings and `binding:write` to give the assistant to people. A tenant admin has both.
-- The instance's operator has not turned the assistant off. If they have, the screen says "The instance's operator has turned the assistant off…" and the form cannot be changed.
+- The instance's operator has not turned the assistant off. If they have, the screen says "An operator of this instance turned the assistant off for this tenant." or "An operator turned the assistant off for this whole instance, with ASSISTANT_OFF." and the form cannot be changed.
 - You have, or can make, an account with one of the three providers. You pay that provider for what the assistant uses. See [What the assistant costs](../../explanation/assistant/what-it-costs).
 - You have read [What the assistant sends](../../explanation/assistant/what-the-assistant-sends). The provider you choose receives what that page lists.
 
