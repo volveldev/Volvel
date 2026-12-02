@@ -9,7 +9,12 @@ import {
   scriptedAdapter,
 } from "@volvel/assistant";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { changedLines, refusalWords } from "./kernel/assistant/draft-tools.js";
+import {
+  changedLines,
+  followOrder,
+  refusalWords,
+  sameJson,
+} from "./kernel/assistant/draft-tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -89,6 +94,29 @@ const REORDER = {
     place: { type: "set", values: { placed: "true" } },
   },
   edges: [{ from: "by_hand", to: "place" }],
+};
+
+/** A value with every object's keys, and a flow's edges, in the opposite order: the same flow. */
+const backwards = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(backwards);
+  if (value === null || typeof value !== "object") return value;
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(record)
+      .reverse()
+      .map((key) => [
+        key,
+        key === "edges" ? (backwards(record[key]) as unknown[]).reverse() : backwards(record[key]),
+      ]),
+  );
+};
+const BIG_ORDERS_BACKWARDS = backwards(LARGE_ORDERS) as typeof LARGE_ORDERS;
+const BIG_ORDERS_RETITLED = {
+  ...BIG_ORDERS_BACKWARDS,
+  nodes: {
+    ...BIG_ORDERS_BACKWARDS.nodes,
+    approve: { ...BIG_ORDERS_BACKWARDS.nodes.approve, title: "Approve a big order" },
+  },
 };
 
 // ---------------------------------------------------------------- the stream
@@ -235,6 +263,14 @@ beforeAll(async () => {
   for (const one of saved) expect(one.status, JSON.stringify(one.body)).toBe(200);
   const deployed = await alice.post(`${ws()}/changes/deploy`, {});
   expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+  // A flow drafted in the editor, in its author's order, which the assistant rewrites (#356).
+  const big = await alice.put(`${ws()}/drafts/inventory/big-orders`, {
+    kind: "flow",
+    schemaVersion: 1,
+    body: LARGE_ORDERS,
+    create: true,
+  });
+  expect(big.status, JSON.stringify(big.body)).toBe(200);
 
   const role = async (name: string, permissions: string[]) => {
     const made = await alice.post(`/tenants/${tenant}/roles`, { name, permissions });
@@ -300,6 +336,22 @@ beforeAll(async () => {
       },
     }),
     [{ type: "text", text: "Someone saved it since. Shall I propose it again from theirs?" }],
+  );
+  say(
+    "write big orders backwards",
+    callOf("call_backwards", "draft_flow", {
+      path: "inventory/big-orders",
+      body: BIG_ORDERS_BACKWARDS,
+    }),
+    [{ type: "text", text: "Nothing changed." }],
+  );
+  say(
+    "retitle the big orders approval",
+    callOf("call_retitle", "draft_flow", {
+      path: "inventory/big-orders",
+      body: BIG_ORDERS_RETITLED,
+    }),
+    [{ type: "text", text: "Retitled." }],
   );
   say(
     "write a script that adds one",
@@ -560,6 +612,76 @@ describe("draft_script and who is offered the tools", () => {
     expect(offered()).not.toContain("draft_script");
     expect(offered()).not.toContain("draft_table");
   }, 60_000);
+});
+
+describe("a draft keeps the file's order (#356)", () => {
+  test("the same flow written in another order changes nothing: no lines, no parts", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "write big orders backwards")).events);
+    expect(action.summary).toBe(
+      "Save a draft of `inventory/big-orders` as it is: nothing in it changes. Nothing changes in the running workspace until someone deploys it.",
+    );
+    expect(action.diff.parts).toEqual([]);
+    expect(action.diff.after).toBe(action.diff.before);
+    // What would be saved is in the file's order too.
+    expect(Object.keys(action.diff.body.after.nodes)).toEqual(["by_hand", "check", "approve"]);
+    expect(action.diff.body.after.edges).toEqual(LARGE_ORDERS.edges);
+  }, 60_000);
+
+  test("a one-field edit in another order shows as the one line it changes", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "retitle the big orders approval")).events);
+    expect(action.summary).toBe(
+      "Save a draft of `inventory/big-orders`: 2 lines changed. Nothing changes in the running workspace until someone deploys it.",
+    );
+    expect(action.diff.parts).toEqual(["nodes/approve"]);
+    const before = (action.diff.before as string).split("\n");
+    const after = (action.diff.after as string).split("\n");
+    expect(after).toHaveLength(before.length);
+    const differ = after.filter((line, index) => line !== before[index]);
+    expect(differ).toEqual([expect.stringContaining("title: Approve a big order")]);
+  }, 60_000);
+
+  test("keys follow the base, new keys last; lists with ids follow the base's ids; other lists keep their order", () => {
+    const base = {
+      a: 1,
+      b: { x: 1, y: 2 },
+      items: [{ id: "one" }, { id: "two" }],
+      cases: [{ name: "first" }, { name: "second" }],
+    };
+    const proposed = {
+      cases: [{ name: "second" }, { name: "first" }],
+      items: [{ id: "three" }, { id: "two" }, { id: "one" }],
+      new: true,
+      b: { y: 2, x: 1 },
+      a: 1,
+    };
+    const out = followOrder(base, proposed) as Record<string, unknown>;
+    expect(JSON.stringify(out)).toBe(
+      JSON.stringify({
+        a: 1,
+        b: { x: 1, y: 2 },
+        items: [{ id: "one" }, { id: "two" }, { id: "three" }],
+        cases: [{ name: "second" }, { name: "first" }],
+        new: true,
+      }),
+    );
+    // A flow's edges say nothing by their order: the base's order of the same edges.
+    const edges = [
+      { from: "a", to: "b" },
+      { from: "b", to: "c", output: "yes" },
+    ];
+    expect(
+      followOrder(
+        { edges },
+        { edges: [{ to: "d", from: "c" }, { output: "yes", to: "c", from: "b" }, edges[0]] },
+        true,
+      ),
+    ).toEqual({ edges: [edges[0], edges[1], { to: "d", from: "c" }] });
+    expect(sameJson({ a: 1, b: { c: 2, d: 3 } }, { b: { d: 3, c: 2 }, a: 1 })).toBe(true);
+    expect(sameJson({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+    expect(sameJson({ a: 1 }, { a: 1, b: undefined })).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------- tables

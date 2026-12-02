@@ -147,7 +147,94 @@ function fileOf(kind: string, path: string, body: Record<string, unknown> | null
   return { file: main?.path ?? "", content: main?.content ?? "" };
 }
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** A value as JSON with every object's keys sorted, so two orders of the same keys read alike. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value)
+      .filter((key) => value[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Whether two values are the same, whatever order their keys are in (#356). */
+export const sameJson = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+/** What an item of a list is known by: its `id`, when it has one. */
+const idOf = (item: unknown) =>
+  isRecord(item) && typeof item.id === "string" ? item.id : undefined;
+
+/**
+ * A list's items in the order the base list has them, matched by `key`: the items the base has
+ * first, in its order, then the new ones in the order they came.
+ */
+function followList(
+  base: unknown[],
+  proposed: unknown[],
+  key: (item: unknown) => string,
+): unknown[] {
+  const place = new Map<string, number>();
+  base.forEach((item, index) => {
+    const k = key(item);
+    if (!place.has(k)) place.set(k, index);
+  });
+  const known: { at: number; item: unknown }[] = [];
+  const added: unknown[] = [];
+  const taken = new Set<number>();
+  for (const item of proposed) {
+    const at = place.get(key(item));
+    if (at === undefined || taken.has(at)) added.push(item);
+    else {
+      taken.add(at);
+      known.push({ at, item: followOrder(base[at], item) });
+    }
+  }
+  return [...known.sort((a, b) => a.at - b.at).map((one) => one.item), ...added];
+}
+
+/**
+ * The proposed body in the base body's order (#356): an object's keys in the order the base has
+ * them, new keys last; a list whose items all have an `id`, in the base list's order of ids, new
+ * items last; and a flow's `edges`, whose order says nothing, in the base's order of the same
+ * edges. A model that writes the same flow in another order then changes nothing, and the diff
+ * on the card shows only what it did change. Nothing is added, removed or changed.
+ *
+ * A list without ids may mean its order (a branch's cases), so each of its items stays where it
+ * is, and only the keys inside it follow the base.
+ */
+export function followOrder(base: unknown, proposed: unknown, flow = false): unknown {
+  if (isRecord(base) && isRecord(proposed)) {
+    const keys = [
+      ...Object.keys(base).filter((key) => key in proposed),
+      ...Object.keys(proposed).filter((key) => !(key in base)),
+    ];
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      const was = base[key];
+      const now = proposed[key];
+      out[key] =
+        flow && key === "edges" && Array.isArray(was) && Array.isArray(now)
+          ? followList(was, now, canonical)
+          : followOrder(was, now);
+    }
+    return out;
+  }
+  if (Array.isArray(base) && Array.isArray(proposed)) {
+    const withIds = (list: unknown[]) =>
+      list.length > 0 && list.every((item) => idOf(item) !== undefined);
+    if (withIds(base) && withIds(proposed)) {
+      return followList(base, proposed, (item) => idOf(item) as string);
+    }
+    return proposed.map((item, index) => followOrder(base[index], item));
+  }
+  return proposed;
+}
 
 /** The keys of two maps whose values differ, or that one has and the other does not. */
 const changedKeys = (before: Record<string, unknown>, after: Record<string, unknown>) =>
@@ -336,12 +423,16 @@ export function makeDraftTools(
     const given = makeBody(now);
     await requireStanding(kernel, caller, workspace, [{ kind, path, body: given }]);
     const key = draft?.key ?? resource?.key ?? path;
-    const body = checkedDraftBody(
+    const checked = checkedDraftBody(
       kernel,
       workspace,
       { kind, schemaVersion: 1, path, body: given },
       key,
     );
+    // In the order of what is there, so a change that only reorders it shows as none (#356).
+    const body = now
+      ? (followOrder(now, checked, kind === "flow") as Record<string, unknown>)
+      : checked;
 
     const isNew = !draft && !resource;
     const source = (one: Record<string, unknown> | null) =>
@@ -394,6 +485,8 @@ export function makeDraftTools(
           : `Save a draft of the table \`${path}\`: ${lines(changed)} changed. ${NOT_IN_DATABASE}`;
     } else if (isNew) {
       summary = `Save a draft of the ${kind} \`${path}\` (new). ${NOT_DEPLOYED}`;
+    } else if (changed === 0 && proposal.parts.length === 0) {
+      summary = `Save a draft of \`${path}\` as it is: nothing in it changes. ${NOT_DEPLOYED}`;
     } else {
       summary = `Save a draft of \`${path}\`: ${lines(changed)} changed. ${NOT_DEPLOYED}`;
     }
