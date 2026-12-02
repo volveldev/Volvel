@@ -20,6 +20,8 @@ import { expect, test } from "vitest";
 const ALLOWED: Record<string, number> = {
   "kernel/apps/front.ts": 1,
   "kernel/authoring.ts": 2,
+  // The table's definition by the name already followed through renames (moved from routes/data.ts).
+  "kernel/data/enter.ts": 1,
   "kernel/execution/runs.ts": 1,
   "kernel/execution/triggers.ts": 2,
   // The path of the change being compared: what is there now.
@@ -30,7 +32,6 @@ const ALLOWED: Record<string, number> = {
   // Phase 24 M2: the doc writer's deploy exception looked a table up by path; it is now the shared
   // `fits` check, so one of the two is gone.
   "routes/authoring.ts": 1,
-  "routes/data.ts": 1,
   "routes/execution.ts": 1,
   "routes/flows.ts": 3,
   "routes/interfaces.ts": 1,
