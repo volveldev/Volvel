@@ -4,10 +4,12 @@
  */
 import {
   type AdapterOptions,
+  anthropicAdapter,
   type FetchFunction,
   loadScripts,
   type ModelInfo,
   mapError,
+  openaiAdapter,
   type ProviderAdapter,
   scriptedAdapter,
 } from "@volvel/assistant";
@@ -42,7 +44,10 @@ export const PROVIDER_NAMES: Record<AssistantProvider, string> = {
  */
 export const PROVIDER_ADAPTERS: Partial<
   Record<Exclude<AssistantProvider, "scripted">, (options: AdapterOptions) => ProviderAdapter>
-> = {};
+> = {
+  anthropic: anthropicAdapter,
+  openai: openaiAdapter,
+};
 
 /** The providers this instance offers: the real ones it has an adapter for, and the scripted one only for tests. */
 export function offeredProviders(kernel: Kernel): AssistantProvider[] {
@@ -80,7 +85,7 @@ const list = (providers: AssistantProvider[]) => {
  * The `fetch` every adapter is made with: the egress guard's, ended by `signal` as well as by
  * the request's own. An adapter never reaches the network another way.
  */
-function guarded(signal: AbortSignal | undefined): FetchFunction {
+export function guarded(signal: AbortSignal | undefined): FetchFunction {
   return (input, init) => {
     const url = typeof input === "string" || input instanceof URL ? input : input.url;
     const signals = [init?.signal, signal].filter((one): one is AbortSignal => !!one);

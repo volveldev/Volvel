@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { type ProviderAdapter, SCRIPTED_KEY, scriptedAdapter } from "@volvel/assistant";
 import { grants } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openAssistantKey, PROVIDER_ADAPTERS, sealAssistantKey } from "./kernel/assistant.js";
+import {
+  ASSISTANT_PROVIDERS,
+  openAssistantKey,
+  PROVIDER_ADAPTERS,
+  sealAssistantKey,
+} from "./kernel/assistant.js";
 import type { Principal } from "./kernel/audit.js";
 import { check } from "./kernel/authorize.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -40,6 +45,21 @@ const standIn = (id: string, good: string) => (): ProviderAdapter => ({
     key === good ? { status: "ok" } : { status: "refused", words: "The provider refused the key." },
   listModels: async () => [{ id: "sol", name: "Sol", suggested: true }],
 });
+
+/** The adapters this version registers, put back after a test stands in for them. */
+const REGISTERED = { ...PROVIDER_ADAPTERS };
+/** The real providers this version offers, in the order the settings list them. */
+const REAL = ASSISTANT_PROVIDERS.filter((provider) => provider in REGISTERED);
+/** As an instance with no real provider's adapter answers, whichever this version registers. */
+function noRealProviders() {
+  for (const provider of Object.keys(PROVIDER_ADAPTERS)) {
+    Reflect.deleteProperty(PROVIDER_ADAPTERS, provider);
+  }
+}
+function restoreAdapters() {
+  noRealProviders();
+  Object.assign(PROVIDER_ADAPTERS, REGISTERED);
+}
 
 async function person(
   name: string,
@@ -251,7 +271,7 @@ describe("the settings", () => {
       keySetBy: null,
       blockedByOperator: false,
       offByInstance: false,
-      providers: ["scripted"],
+      providers: [...REAL, "scripted"],
     });
     expect((await stateOf(people.ursula?.client as Client)).state).toBe("not_set_up");
   });
@@ -276,11 +296,16 @@ describe("the settings", () => {
   });
 
   test("a provider the instance does not offer is refused, in words that say which it does", async () => {
-    const anthropic = await alice.put(settings(), { provider: "anthropic", key: "sk-ant-x" });
-    expect(anthropic.status).toBe(400);
-    expect(anthropic.body.detail).toBe(
-      "Anthropic is not offered by this version of Volvel yet. Choose the scripted provider.",
-    );
+    noRealProviders();
+    try {
+      const anthropic = await alice.put(settings(), { provider: "anthropic", key: "sk-ant-x" });
+      expect(anthropic.status).toBe(400);
+      expect(anthropic.body.detail).toBe(
+        "Anthropic is not offered by this version of Volvel yet. Choose the scripted provider.",
+      );
+    } finally {
+      restoreAdapters();
+    }
   });
 
   test("turning it on with no key or no model is refused with what is missing", async () => {
@@ -404,8 +429,7 @@ describe("the settings", () => {
       });
       expect(back.status, JSON.stringify(back.body)).toBe(200);
     } finally {
-      Reflect.deleteProperty(PROVIDER_ADAPTERS, "openai");
-      Reflect.deleteProperty(PROVIDER_ADAPTERS, "gemini");
+      restoreAdapters();
     }
   });
 
@@ -465,6 +489,7 @@ describe("the settings", () => {
   test("the scripted provider is not offered on an instance not set up for tests", async () => {
     const saved = t.kernel.config.assistantScriptsDir;
     t.kernel.config.assistantScriptsDir = undefined;
+    noRealProviders();
     try {
       const refused = await alice.put(settings(), { provider: "scripted", key: SCRIPTED_KEY });
       expect(refused.status).toBe(400);
@@ -474,6 +499,7 @@ describe("the settings", () => {
       expect(await stateOf(people.ursula?.client as Client)).toEqual({ state: "not_set_up" });
     } finally {
       t.kernel.config.assistantScriptsDir = saved;
+      restoreAdapters();
     }
   });
 });
@@ -524,9 +550,10 @@ describe("the audit and the key", () => {
       );
       PROVIDER_ADAPTERS.openai = standIn("openai", "sk-openai-ok");
       answers.push((await alice.put(settings(), { provider: "openai", key: MARKER })).body);
-      Reflect.deleteProperty(PROVIDER_ADAPTERS, "openai");
+      restoreAdapters();
       answers.push((await alice.get(settings())).body);
     } finally {
+      restoreAdapters();
       process.stdout.write = out;
       process.stderr.write = err;
     }

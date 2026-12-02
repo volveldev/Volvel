@@ -132,16 +132,38 @@ function describeTable(before: Body, after: Body): string[] {
   const was = (before?.columns ?? {}) as Record<string, Record<string, unknown>>;
   const now = (after?.columns ?? {}) as Record<string, Record<string, unknown>>;
   const out: string[] = [];
-  const added = Object.keys(now).filter((name) => !(name in was));
-  const removed = Object.keys(was).filter((name) => !(name in now));
-  const changed = Object.keys(now).filter((name) => name in was && !same(was[name], now[name]));
+  // A column that names the one it was is that column renamed, with its values: not one added
+  // and one retired.
+  const renamed = Object.keys(now).filter((name) => {
+    const from = now[name]?.renamedFrom;
+    return !(name in was) && typeof from === "string" && from in was && !(from in now);
+  });
+  const from = new Set(renamed.map((name) => now[name]?.renamedFrom as string));
+  const added = Object.keys(now).filter((name) => !(name in was) && !renamed.includes(name));
+  const removed = Object.keys(was).filter((name) => !(name in now) && !from.has(name));
+  const changed = Object.keys(now).filter((name) => {
+    if (!(name in was)) return false;
+    const { renamedFrom: _a, ...a } = was[name] as Record<string, unknown>;
+    const { renamedFrom: _b, ...b } = now[name] as Record<string, unknown>;
+    return !same(a, b);
+  });
   if (added.length) out.push(`Adds the column${added.length > 1 ? "s" : ""} ${list(added)}.`);
+  for (const name of renamed)
+    out.push(`Renames the column ${now[name]?.renamedFrom} to ${name}; its values are kept.`);
   if (removed.length)
     out.push(
-      `Retires the column${removed.length > 1 ? "s" : ""} ${list(removed)}; their data is kept.`,
+      `Retires the column${removed.length > 1 ? "s" : ""} ${list(removed)}; ${removed.length > 1 ? "their" : "its"} data is kept.`,
     );
   if (changed.length)
     out.push(`Changes the column${changed.length > 1 ? "s" : ""} ${list(changed)}.`);
+  if (!same(before?.description, after?.description)) out.push("Changes what it says it holds.");
+  if (!same(before?.display, after?.display))
+    out.push(
+      typeof after?.display === "string"
+        ? `Shows ${after.display} where another table points to a row.`
+        : "Shows a row's ID where another table points to it.",
+    );
+  if (!same(before?.indexes, after?.indexes)) out.push("Changes its indexes.");
   if (!same(before?.policy, after?.policy)) out.push("Changes who sees which rows.");
   return out;
 }

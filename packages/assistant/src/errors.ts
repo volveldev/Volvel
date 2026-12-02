@@ -4,17 +4,26 @@
  * say which kind a provider's own error code is (`BodyCode`).
  */
 import { APICallError } from "@ai-sdk/provider";
-import type { ErrorKind, TurnError } from "./events.js";
+import type { ErrorCause, ErrorKind, TurnError } from "./events.js";
 
 /**
  * An adapter's reading of a provider's own error code in a response body, such as OpenAI's
  * `insufficient_quota` or Gemini's `API_KEY_INVALID`, which the status alone does not tell.
- * Answers a kind, or nothing to let the status decide.
+ * Answers a kind, a kind with a cause that changes its words, or nothing to let the status decide.
  */
-export type BodyCode = (status: number | undefined, body: string) => ErrorKind | undefined;
+export type BodyCode = (
+  status: number | undefined,
+  body: string,
+) => ErrorKind | { kind: ErrorKind; cause: ErrorCause } | undefined;
 
-/** The words for each kind. Each says what happened, what to do next and who can do it. */
-export function errorWords(kind: ErrorKind, retryAfter?: number): string {
+/**
+ * The words for each kind. Each says what happened, what to do next and who can do it. A cause
+ * changes them where waiting would not help, such as a provider account out of credit.
+ */
+export function errorWords(kind: ErrorKind, retryAfter?: number, cause?: ErrorCause): string {
+  if (cause === "out_of_credit") {
+    return "The provider account has run out of credit. A tenant admin can add credit with the provider, or change the key in Settings › Assistant.";
+  }
   switch (kind) {
     case "key_refused":
       return "The provider refused the key. A tenant admin can change it in Settings › Assistant.";
@@ -42,14 +51,29 @@ const seconds = (n: number) => {
   return `${minutes} minutes`;
 };
 
-export function turnError(kind: ErrorKind, status?: number, retryAfter?: number): TurnError {
+export function turnError(
+  kind: ErrorKind,
+  status?: number,
+  retryAfter?: number,
+  cause?: ErrorCause,
+): TurnError {
+  // Waiting does not help an account out of credit, so no wait is given with it.
+  const wait = cause === "out_of_credit" ? undefined : retryAfter;
   return {
     kind,
     ...(status !== undefined ? { status } : {}),
-    ...(retryAfter !== undefined ? { retryAfter } : {}),
-    words: errorWords(kind, retryAfter),
+    ...(wait !== undefined ? { retryAfter: wait } : {}),
+    ...(cause !== undefined ? { cause } : {}),
+    words: errorWords(kind, wait, cause),
   };
 }
+
+const reading = (coded: ReturnType<BodyCode>) =>
+  coded === undefined
+    ? undefined
+    : typeof coded === "string"
+      ? { kind: coded, cause: undefined }
+      : coded;
 
 const isAbort = (error: unknown) =>
   error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError");
@@ -98,21 +122,23 @@ export function mapError(
   if (APICallError.isInstance(error)) {
     const status = error.statusCode;
     const retryAfter = retryAfterOf(error.responseHeaders);
-    const coded =
+    const coded = reading(
       options.bodyCode && error.responseBody !== undefined
         ? options.bodyCode(status, error.responseBody)
-        : undefined;
-    const kind = coded ?? (status === undefined ? "unreachable" : kindOfStatus(status));
+        : undefined,
+    );
+    const kind = coded?.kind ?? (status === undefined ? "unreachable" : kindOfStatus(status));
     return turnError(
       kind,
       status,
       kind === "rate_limited" || kind === "provider_down" ? retryAfter : undefined,
+      coded?.cause,
     );
   }
   if (options.answered) {
     const body = safeJson(error);
-    const coded = body !== undefined ? options.bodyCode?.(undefined, body) : undefined;
-    return turnError(coded ?? "provider_down");
+    const coded = reading(body !== undefined ? options.bodyCode?.(undefined, body) : undefined);
+    return turnError(coded?.kind ?? "provider_down", undefined, undefined, coded?.cause);
   }
   return turnError("unreachable");
 }

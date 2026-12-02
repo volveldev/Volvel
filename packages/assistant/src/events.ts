@@ -28,8 +28,16 @@ export const ERROR_KINDS: readonly ErrorKind[] = [
   "canceled",
 ];
 
+/**
+ * What changes an error's words beyond its kind: `out_of_credit` is a provider account with no
+ * credit left (OpenAI's `insufficient_quota`), which waiting does not fix.
+ */
+export type ErrorCause = "out_of_credit";
+
 export interface TurnError {
   kind: ErrorKind;
+  /** Set when the words differ from the kind's own. */
+  cause?: ErrorCause;
   /** The provider's HTTP status, when it answered. */
   status?: number;
   /** Seconds to wait before trying again, when the provider said. */

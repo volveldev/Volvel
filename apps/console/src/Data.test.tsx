@@ -259,7 +259,7 @@ test("a table made in the console is changed by saving its definition", async ()
   };
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
   routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body }];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, {}];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, {}];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
   const saved = () =>
@@ -277,7 +277,7 @@ test("a table made in the console is changed by saving its definition", async ()
       amount: { type: "number", default: 0, renamedFrom: "total" },
     }),
   );
-  expect(saved().ownership).toBe("ui");
+  expect(saved()).toMatchObject({ kind: "table", schemaVersion: 1 });
 
   fireEvent.click(screen.getAllByRole("button", { name: "Retire" })[1] as HTMLElement);
   await answer("Retire");
@@ -302,7 +302,7 @@ test("a table made in the console is changed by saving its definition", async ()
     expect(saved().body.columns.paid).toEqual({ type: "boolean", default: false, unique: true }),
   );
   // It says what was made, not only that something was.
-  expect(await screen.findByText("The column paid was added.")).toBeTruthy();
+  expect(await screen.findByText("The column paid is added in a draft.")).toBeTruthy();
 });
 
 test("a refused save of an enum's values or a reference's rule keeps its dialog open, with what was typed", async () => {
@@ -343,7 +343,7 @@ test("a refused save of an enum's values or a reference's rule keeps its dialog 
       },
     },
   ];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [
     400,
     { status: 400, code: "invalid", detail: "A row rule needs the value open." },
   ];
@@ -375,7 +375,7 @@ test("a refused save of an enum's values or a reference's rule keeps its dialog 
   ).toBe("cascade");
 
   // Saved, it closes.
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, {}];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, {}];
   fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
@@ -634,7 +634,6 @@ test("a table made in the console is renamed and described where it is edited", 
     { kind: "table", schemaVersion: 1, key: "k1", title: null, body },
   ];
   routes[`GET /api/v1${root}/drafts/orders`] = () => [404, { status: 404, detail: "none" }];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, {}];
   routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { revision: 1 }];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
@@ -653,8 +652,9 @@ test("a table made in the console is renamed and described where it is edited", 
   fireEvent.click(within(dialog).getByRole("button", { name: "Save as a draft" }));
   await waitFor(() =>
     expect(
-      calls.find((call) => call.method === "PUT" && call.url === `/api/v1${root}/drafts/orders`)
-        ?.body,
+      calls
+        .filter((call) => call.method === "PUT" && call.url === `/api/v1${root}/drafts/orders`)
+        .at(-1)?.body,
     ).toMatchObject({
       kind: "table",
       path: "purchases",
@@ -670,7 +670,7 @@ test("a change to a table's definition is taken back and made again, a rename in
   let stored: Record<string, unknown> = structuredClone(start);
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
   routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body: stored }];
-  routes[`PUT /api/v1${root}/resources/orders`] = (sent) => {
+  routes[`PUT /api/v1${root}/drafts/orders`] = (sent) => {
     stored = (sent as { body: Record<string, unknown> }).body;
     return [200, {}];
   };
@@ -956,7 +956,7 @@ test("TAB-06: a column is not renamed, added or brought back over one that has t
   };
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
   routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body, version: 3 }];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, { version: 4 }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { version: 4 }];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
   const puts = () => calls.filter((call) => call.method === "PUT");
@@ -974,29 +974,57 @@ test("TAB-06: a column is not renamed, added or brought back over one that has t
   expect(puts()).toHaveLength(0);
 });
 
-test("TAB-12: a save names the version it read, and an undo after someone else's change is refused", async () => {
-  let stored: Record<string, unknown> = {
+test("TAB-12: a save names the draft it read, and an undo after someone else's save is refused", async () => {
+  const deployed = {
     columns: { number: { type: "text" }, total: { type: "number" }, owner_id: { type: "uuid" } },
   };
-  let version = 1;
-  const refuse = false;
+  let draft: { body: Record<string, unknown>; revision: number } | undefined;
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
-  routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body: stored, version }];
-  routes[`PUT /api/v1${root}/resources/orders`] = (sent) => {
-    const asked = sent as { body: Record<string, unknown>; version?: number };
-    if (refuse || asked.version !== version)
+  routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body: deployed }];
+  routes[`GET /api/v1${root}/drafts`] = () => [
+    200,
+    {
+      items: draft
+        ? [
+            {
+              path: "orders",
+              kind: "table",
+              deleted: false,
+              revision: draft.revision,
+              change: "update",
+            },
+          ]
+        : [],
+    },
+  ];
+  routes[`GET /api/v1${root}/drafts/orders`] = () =>
+    draft
+      ? [
+          200,
+          {
+            path: "orders",
+            kind: "table",
+            schemaVersion: 1,
+            deleted: false,
+            change: "update",
+            ...draft,
+          },
+        ]
+      : [404, { status: 404, detail: "No draft" }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = (sent) => {
+    const asked = sent as { body: Record<string, unknown>; revision?: number };
+    if (asked.revision !== draft?.revision)
       return [
         409,
         {
           status: 409,
           code: "draft_changed",
           detail:
-            "Someone else saved orders after you opened it. Reload it, then make your change again.",
+            "Someone else saved this draft after you opened it. Reload it, then make your change again.",
         },
       ];
-    stored = asked.body;
-    version += 1;
-    return [200, { version }];
+    draft = { body: asked.body, revision: (draft?.revision ?? 0) + 1 };
+    return [200, { path: "orders", kind: "table", ...draft }];
   };
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
@@ -1005,14 +1033,21 @@ test("TAB-12: a save names the version it read, and an undo after someone else's
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /^Undo/ }).hasAttribute("disabled")).toBe(false),
   );
-  expect(calls.filter((call) => call.method === "PUT")[0]?.body).toMatchObject({ version: 1 });
-  // Someone else saves in between.
-  version += 1;
+  // The first draft over what is deployed names no revision; the live table is not written.
+  const puts = calls.filter((call) => call.method === "PUT");
+  expect(puts[0]?.url).toBe(`/api/v1${root}/drafts/orders`);
+  expect(puts[0]?.body).not.toHaveProperty("revision");
+  expect(calls.some((call) => call.method === "PUT" && call.url.includes("/resources/"))).toBe(
+    false,
+  );
+  // Someone else saves the draft in between.
+  draft = { body: { ...(draft?.body ?? {}), description: "Theirs" }, revision: 2 };
   fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
   // The page is read again, so it already shows their change: it is not told to reload.
   expect(await screen.findByText(/Someone else changed orders after you opened it/)).toBeTruthy();
   expect(screen.queryByText(/Reload it/)).toBeNull();
-  expect(Object.keys((stored as { columns: object }).columns)).toContain("amount");
+  expect(Object.keys((draft?.body.columns ?? {}) as object)).toContain("amount");
+  expect(draft?.body.description).toBe("Theirs");
   await waitFor(() =>
     expect(screen.getByRole("button", { name: /^Undo/ }).hasAttribute("disabled")).toBe(true),
   );
@@ -1033,7 +1068,7 @@ test("TAB-11: undoing a renamed choice puts the old spelling back on the rows th
 
 test("TAB-05: Create table asks for a new table, so a name in use is refused and not replaced", async () => {
   routes[`GET /api/v1${root}/tables`] = () => [200, { items: [] }];
-  routes[`PUT /api/v1${root}/resources/codes`] = () => [
+  routes[`PUT /api/v1${root}/drafts/codes`] = () => [
     409,
     { status: 409, code: "path_taken", detail: 'Something is already at "codes".' },
   ];
@@ -1111,7 +1146,7 @@ test("TAB-20: a filter that cannot be read asks for nothing and exports nothing,
 
 test("TAB-18: Create table sends the values of a list it makes, and says why when it is refused", async () => {
   routes[`GET /api/v1${root}/tables`] = () => [200, { items: [] }];
-  routes[`PUT /api/v1${root}/resources/states`] = () => [
+  routes[`PUT /api/v1${root}/drafts/states`] = () => [
     400,
     {
       status: 400,
@@ -1371,9 +1406,9 @@ function editable(extra: Record<string, object> = {}, columns: object[] = []) {
   (table.columns as object[]).push(...columns);
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
   routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body, version: 3 }];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, { version: 4 }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { version: 4 }];
   return () =>
-    calls.filter((call) => call.method === "PUT" && call.url.endsWith("/resources/orders")).at(-1)
+    calls.filter((call) => call.method === "PUT" && call.url.endsWith("/drafts/orders")).at(-1)
       ?.body as {
       body: { columns: Record<string, Record<string, unknown>>; indexes?: string[][] };
     };
@@ -1413,7 +1448,7 @@ test("TAB-P1 and TAB-P2: a column's required, no-two-alike and default are chang
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
   // Unique on a column whose rows share values is refused, and the refusal is read in the dialog.
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [
     409,
     {
       status: 409,
@@ -1597,7 +1632,7 @@ test("TAB-P4: a read stopped for taking too long links to the indexes of a table
 test("TAB-P6: a retired table of the console is brought back from its own screen, with the definition it had", async () => {
   const retired = { ...orders("ui"), status: "retired", display: "number" };
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, retired];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => [200, { version: 1 }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { version: 1 }];
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   expect(await screen.findByText(/This table is retired/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Bring back" }));
@@ -1605,7 +1640,6 @@ test("TAB-P6: a retired table of the console is brought back from its own screen
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       kind: "table",
       schemaVersion: 1,
-      ownership: "ui",
       body: {
         columns: {
           number: { type: "text", required: true, unique: true },
@@ -1617,7 +1651,13 @@ test("TAB-P6: a retired table of the console is brought back from its own screen
       },
     }),
   );
-  expect(await screen.findByText("The table orders is back, with its rows.")).toBeTruthy();
+  // A draft, deployed as any other change.
+  expect(calls.find((call) => call.method === "PUT")?.url).toBe(`/api/v1${root}/drafts/orders`);
+  expect(
+    await screen.findByText(
+      "A draft brings orders back, with its rows. Deploy it to use the table again.",
+    ),
+  ).toBeTruthy();
 });
 
 test("TAB-P6: a retired table of the repository says a deploy brings it back, and has no button", async () => {
@@ -1685,7 +1725,7 @@ test("TAB-P5: Create table takes a description, several columns, a reference, an
       ],
     },
   ];
-  routes[`PUT /api/v1${root}/resources/visits`] = () => [201, {}];
+  routes[`PUT /api/v1${root}/drafts/visits`] = () => [201, {}];
   show(<Tables root={root} link="/t/t1/workspaces/w1" />);
   fireEvent.click(
     (await screen.findAllByRole("button", { name: "Create table" }))[0] as HTMLElement,
@@ -1720,7 +1760,6 @@ test("TAB-P5: Create table takes a description, several columns, a reference, an
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       kind: "table",
       schemaVersion: 1,
-      ownership: "ui",
       create: true,
       body: {
         description: "Who came in.",
@@ -2268,7 +2307,7 @@ test("item 29: Add row's file column is the inspector's button and name, not the
 
 test("Phase 30 walk-fix F: a refusal with a code shown in Create table's dialog offers what the code means", async () => {
   routes[`GET /api/v1${root}/tables`] = () => [200, { items: [] }];
-  routes[`PUT /api/v1${root}/resources/codes`] = () => [
+  routes[`PUT /api/v1${root}/drafts/codes`] = () => [
     409,
     { status: 409, code: "path_taken", detail: 'Something is already at "codes".' },
   ];
@@ -2324,7 +2363,7 @@ test("m1fix: Who sees rows says it is saved in rules mode as in owner mode, when
   const table = orders("ui");
   (table as { policy: unknown }).policy = { type: "open" };
   routes[`GET /api/v1${root}/tables/orders`] = () => [200, table];
-  routes[`PUT /api/v1${root}/resources/orders`] = (body) => {
+  routes[`PUT /api/v1${root}/drafts/orders`] = (body) => {
     const policy = (body as { body: { policy: { rules?: { allow: string; when: object }[] } } })
       .body.policy;
     // The store keeps an object's keys in an order of its own: `when` comes before `allow`.
@@ -2349,7 +2388,7 @@ test("m1fix: a table's description past 500 characters is refused at the field, 
   const long = "x".repeat(501);
   // Create table.
   routes[`GET /api/v1${root}/tables`] = () => [200, { items: [] }];
-  routes[`PUT /api/v1${root}/resources/visits`] = () => [201, {}];
+  routes[`PUT /api/v1${root}/drafts/visits`] = () => [201, {}];
   show(<Tables root={root} link="/t/t1/workspaces/w1" />);
   fireEvent.click(
     (await screen.findAllByRole("button", { name: "Create table" }))[0] as HTMLElement,
@@ -2440,13 +2479,30 @@ test("p31 fc: a source page whose read answers only 'Internal Server Error' whil
 
 test("a table in code is taken over in the console, after saying what that means, and then edited", async () => {
   const body = { columns: { number: { type: "text", required: true } } };
-  let ownership = "code";
-  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders(ownership)];
+  // Taken over by a draft: the table stays the repository's until the draft is deployed, and is
+  // edited here as that draft.
+  let drafted = false;
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("code")];
   routes[`GET /api/v1${root}`] = () => [200, { id: "w1", type: "dev" }];
-  routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body, version: 3 }];
-  routes[`PUT /api/v1${root}/resources/orders`] = () => {
-    ownership = "ui";
-    return [200, { version: 4 }];
+  routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body }];
+  routes[`GET /api/v1${root}/drafts`] = () => [
+    200,
+    {
+      items: drafted
+        ? [{ path: "orders", kind: "table", deleted: false, revision: 1, change: "take_over" }]
+        : [],
+    },
+  ];
+  routes[`GET /api/v1${root}/drafts/orders`] = () =>
+    drafted
+      ? [
+          200,
+          { path: "orders", kind: "table", schemaVersion: 1, deleted: false, revision: 1, body },
+        ]
+      : [404, { status: 404, detail: "none" }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => {
+    drafted = true;
+    return [200, { path: "orders", revision: 1 }];
   };
   show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
   fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
@@ -2464,10 +2520,7 @@ test("a table in code is taken over in the console, after saying what that means
     expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
       kind: "table",
       schemaVersion: 1,
-      ownership: "ui",
-      takeOver: true,
       body,
-      version: 3,
     }),
   );
   expect(await screen.findByRole("button", { name: "Add column" })).toBeTruthy();
@@ -2503,4 +2556,96 @@ test("a table's description that names a column between backticks shows it as co
   await screen.findByRole("link", { name: "clients" });
   expect(await screen.findByText("code", { selector: "code" })).toBeTruthy();
   expect(document.body.textContent).not.toContain("`");
+});
+
+test("#272: a table with a draft says so, what it changes and what deploying hides, and shows the draft's definition", async () => {
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/drafts`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "orders",
+          kind: "table",
+          deleted: false,
+          revision: 2,
+          change: "update",
+          about: ["Adds the column shelf.", "Retires the column total; its data is kept."],
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/drafts/orders`] = () => [
+    200,
+    {
+      path: "orders",
+      kind: "table",
+      schemaVersion: 1,
+      deleted: false,
+      revision: 2,
+      body: {
+        columns: { number: { type: "text" }, owner_id: { type: "uuid" }, shelf: { type: "text" } },
+        policy: { type: "owner", column: "owner_id" },
+      },
+    },
+  ];
+  routes[`GET /api/v1${root}/changes/preview`] = () => [
+    200,
+    {
+      possible: true,
+      refusal: null,
+      summary: {
+        cautions: [
+          { path: "orders", message: "The column total of orders holds a value in 2 rows." },
+        ],
+      },
+    },
+  ];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  // Over the rows it is one line, which opens the definition, where the draft is shown whole.
+  const line = await screen.findByRole("region", { name: "Draft of this table" });
+  expect(within(line).getByText("Draft waiting")).toBeTruthy();
+  expect(within(line).queryByRole("button", { name: "Deploy" })).toBeNull();
+  fireEvent.click(within(line).getByRole("button", { name: "Review the draft" }));
+  const notice = await screen.findByRole("region", { name: "Draft of this table" });
+  expect(await within(notice).findByText("Adds the column shelf.")).toBeTruthy();
+  expect(within(notice).getByText("Adds the column shelf.")).toBeTruthy();
+  expect(await within(notice).findByText(/holds a value in 2 rows/)).toBeTruthy();
+  expect(within(notice).getByRole("button", { name: "Discard draft" })).toBeTruthy();
+  expect(
+    calls.some((call) => call.url.startsWith(`/api/v1${root}/changes/preview?paths=orders`)),
+  ).toBe(true);
+  // The definition is the draft's.
+  expect((await screen.findAllByText("shelf")).length).toBeGreaterThan(0);
+});
+
+test("#272: a table only a draft makes shows its definition, and no rows", async () => {
+  routes[`GET /api/v1${root}/tables/visits`] = () => [404, { status: 404, detail: "none" }];
+  routes[`GET /api/v1${root}/drafts`] = () => [
+    200,
+    { items: [{ path: "visits", kind: "table", deleted: false, revision: 1, change: "create" }] },
+  ];
+  routes[`GET /api/v1${root}/drafts/visits`] = () => [
+    200,
+    {
+      path: "visits",
+      kind: "table",
+      schemaVersion: 1,
+      deleted: false,
+      revision: 1,
+      body: { description: "Who came in", columns: { pet: { type: "text" } } },
+    },
+  ];
+  routes[`GET /api/v1${root}/changes/preview`] = () => [
+    200,
+    { possible: false, refusal: { detail: "Not yet.", errors: [] }, summary: null },
+  ];
+  show(<TableView root={root} name="visits" link="/t/t1/workspaces/w1" />);
+  const notice = await screen.findByRole("region", { name: "Draft of this table" });
+  expect(within(notice).getByText("Draft, never deployed")).toBeTruthy();
+  expect(await within(notice).findByText(/It cannot be deployed yet\./)).toBeTruthy();
+  expect((await screen.findAllByText("pet")).length).toBeGreaterThan(0);
+  expect(screen.queryByRole("button", { name: "Rows" })).toBeNull();
+  expect(screen.queryByText("Where it is stored")).toBeNull();
+  expect(calls.some((call) => call.url.includes("/rows/visits"))).toBe(false);
 });

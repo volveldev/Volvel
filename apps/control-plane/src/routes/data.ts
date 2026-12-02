@@ -472,6 +472,15 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "Each table with its columns, who manages it, how many rows it holds and its policy.",
           tags: ["data"],
           params: WorkspaceParams,
+          querystring: Type.Object({
+            drafts: Type.Optional(
+              Type.Boolean({
+                description:
+                  "Also list the tables a draft makes and that are not deployed yet, as `status` " +
+                  "`draft`. Only for a caller who may read the workspace's resources.",
+              }),
+            ),
+          }),
           response: {
             200: Type.Object({
               items: Type.Array(
@@ -488,13 +497,27 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   columnCount: Type.Integer(),
                   rowCount: Type.Integer(),
                   policy: AnyObject,
+                  draft: Type.Optional(
+                    Type.Union(
+                      [
+                        Type.Literal("new"),
+                        Type.Literal("changed"),
+                        Type.Literal("removed"),
+                        Type.Null(),
+                      ],
+                      {
+                        description:
+                          "Whether a draft waits to change it: `new`, `changed` or `removed`. Given to a caller who may read the workspace's resources.",
+                      },
+                    ),
+                  ),
                 }),
               ),
             }),
           },
         },
       },
-      async ({ params }) => {
+      async ({ ctx, params, query }) => {
         const data = (await kernel.data.forTenant(params.t)).owner;
         const catalog = await loadCatalog(data, params.w);
         const resources = await db
@@ -525,7 +548,60 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             policy: table.policy as Record<string, unknown>,
           });
         }
-        return { items };
+        // The drafts of tables, to someone who may read drafts: a table waiting to change says so.
+        if (!(await ctx.allowed("resource:read", { tenantId: params.t, workspaceId: params.w }))) {
+          return { items };
+        }
+        const drafts = await db
+          .selectFrom("resource_draft")
+          .leftJoin("resource", (join) =>
+            join
+              .onRef("resource.workspace_id", "=", "resource_draft.workspace_id")
+              .onRef("resource.key", "=", "resource_draft.key"),
+          )
+          .select([
+            "resource_draft.path",
+            "resource_draft.body",
+            "resource_draft.deleted",
+            "resource.path as live",
+          ])
+          .where("resource_draft.workspace_id", "=", params.w)
+          .where("resource_draft.kind", "=", "table")
+          .execute();
+        const withDrafts: (Omit<(typeof items)[number], "status"> & {
+          status: string;
+          draft: "new" | "changed" | "removed" | null;
+        })[] = items.map((item) => {
+          const draft =
+            item.status === "active" ? drafts.find((one) => one.live === item.name) : undefined;
+          return {
+            ...item,
+            draft: draft ? (draft.deleted ? "removed" : "changed") : null,
+          };
+        });
+        if (query.drafts) {
+          for (const draft of drafts) {
+            if (draft.live || draft.deleted) continue;
+            const body = draft.body as {
+              description?: string;
+              columns?: Record<string, unknown>;
+              policy?: Record<string, unknown>;
+            };
+            withDrafts.push({
+              id: `draft:${draft.path}`,
+              name: draft.path,
+              description: body.description ?? "",
+              status: "draft",
+              managedIn: "ui",
+              columnCount: Object.keys(body.columns ?? {}).length,
+              rowCount: 0,
+              policy: body.policy ?? { type: "open" },
+              draft: "new",
+            });
+          }
+          withDrafts.sort((a, b) => a.name.localeCompare(b.name));
+        }
+        return { items: withDrafts };
       },
     );
 
