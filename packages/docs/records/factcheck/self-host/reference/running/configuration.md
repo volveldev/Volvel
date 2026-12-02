@@ -20,3 +20,13 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | `APPS_URL` is optional; `APPS_ON_CONSOLE_ADDRESS` is not a setting. | `apps/control-plane/src/config-vars.ts`; `pnpm docs:generate` output | writer, read in code, not run, 2026-11-28 | holds |
+
+## The assistant's provider hosts and the kill switch (#270), 2026-12-02
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| ASSISTANT_OFF is the instance kill switch: true turns the assistant off for every tenant | apps/control-plane/src/config.ts:375; apps/control-plane/src/routes/tenants.ts:75 | writer, code, 2026-12-02 | holds |
+| Tenant powers turns it off for one tenant | apps/console/src/screens/TenantPowers.tsx:54 | writer, code, 2026-12-02 | holds |
+| The control plane calls api.anthropic.com, api.openai.com and generativelanguage.googleapis.com for a tenant that chose that provider, with the tenant's key, through the egress guard | docs/adr/0010-the-assistant-acts-as-the-person.md section 6; .changeset/assistant-anthropic.md; .changeset/assistant-openai.md:13; .changeset/assistant-gemini.md | writer, code, 2026-12-02 | holds |
+| A provider key or base address in the instance's environment is never read | .changeset/assistant-anthropic.md; .changeset/assistant-openai.md:13; .changeset/assistant-gemini.md | writer, code, 2026-12-02 | holds |
+| Testing a key sends it to its own provider; no conversation is sent while the assistant is off | packages/docs/content/administer/reference/screens/assistant.md; apps/control-plane/src/config.ts:128 | writer, code, 2026-12-02 | holds |

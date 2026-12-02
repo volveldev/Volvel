@@ -20,6 +20,15 @@ On 29 November 2026, against WCAG 2.2 A and AA:
 - **By keyboard:** signing in, a table, the command palette, a create dialog and an app's form. No control was out of reach, and focus was never trapped.
 - **By script:** target size (2.5.8) on 15 screens; focus not hidden by a sticky header (2.4.11); reflow at 320 px (1.4.10) on 16 screens, with no page scrolling sideways; and text spacing (1.4.12) on 6 screens.
 
+## The assistant
+
+For a person who has been given the assistant (see [The assistant](../../console/reference/assistant)):
+
+- **Keys.** :kbd[⌘J] (:kbd[Ctrl+J]) opens the assistant beside the work and closes it again. :kbd[F1] opens the help in the same panel. :kbd[⌘J] and :kbd[F1] move between the **Help** and **Assistant** tabs, and so do :kbd[←] and :kbd[→] on the tabs. :kbd[Enter] sends a message, :kbd[Shift+Enter] adds a line, and :kbd[Esc] closes the panel and gives focus back to where it was. The header button **Ask the assistant** says the shortcut to assistive technology and whether the panel is open.
+- **Focus.** When the panel opens, focus is in the box **Message the assistant**. The panel does not trap focus, and nothing behind it is made unreachable.
+- **How a reply is announced.** The conversation is a log region named **Conversation**. A reply is not read word by word as it arrives. Each paragraph is said once, when it is whole, and the last one when the reply ends. The region can be reached by keyboard, to scroll it.
+- **Failures and states.** A message that was not taken, and why, is an alert and is said at once. A line that says the assistant is blocked, and **Reconnecting…**, are status messages. Your own messages are read with "You:" before them.
+
 ## Known not to meet it
 
 - **Contrast (1.4.3).** The labels of the console's left rail, on every tenant screen, in both themes. Some counts on filters, empty cells of tables, colors in the script editor, and one link inside text.

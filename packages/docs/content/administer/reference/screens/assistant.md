@@ -84,3 +84,6 @@ After saving: "The assistant's settings are saved." **Discard** puts everything 
 
 - [Retention](retention): how long assistant conversations are kept.
 - [Members and access](members)
+- [Set up the AI assistant](../../how-to/assistant/set-up-the-assistant): the steps, from a provider's API key to giving it to people.
+- [What the assistant sends to its provider](../../explanation/assistant/what-the-assistant-sends)
+- [What the assistant costs](../../explanation/assistant/what-it-costs): tokens, usage and the monthly cap.

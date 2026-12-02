@@ -937,6 +937,42 @@ await admin.patch(`${T}/domains/${domain.id}`, { enabled: true });
 await admin.put(`${T}/portal`, { signUp: false });
 await admin.upload(`${T}/portal/logo`, readFileSync(join(HERE, "setup/logo.png")), "image/png");
 
+// The assistant (0.9), for walks and the browser suite: on with the scripted provider, which
+// plays examples/fernhill/setup/assistant-scripts/ in place of a real one, so nobody needs a
+// provider's key. An instance offers that provider only when ASSISTANT_SCRIPTS_DIR names the
+// folder (test and walk instances do); elsewhere the assistant is left for a tenant admin to set
+// up with a real key. Maya, Rowan and Devi are given it either way; Amara is not, so a walk has
+// someone who sees none of it.
+const ASSISTANT_HOLDERS = [
+  "maya.brooks@fernhill.example",
+  "rowan.ellis@fernhill.example",
+  "devi.shah@fernhill.example",
+];
+step("Giving Maya, Rowan and Devi the assistant");
+for (const email of ASSISTANT_HOLDERS) {
+  await admin.post(`${T}/bindings`, {
+    principalType: "member",
+    principalId: members[email],
+    roleId: builtin.assistant_user,
+  });
+}
+const offered = (await admin.get(`${T}/assistant/settings`)).providers ?? [];
+let assistantOn = false;
+if (offered.includes("scripted")) {
+  step("Turning the assistant on, with the scripted provider");
+  await admin.put(`${T}/assistant/settings`, {
+    provider: "scripted",
+    key: "scripted-ok",
+    model: "scripted-quick",
+    enabled: true,
+  });
+  assistantOn = true;
+} else {
+  console.log(
+    "  This instance offers no scripted provider (ASSISTANT_SCRIPTS_DIR is not set), so the assistant is left unset. A tenant admin sets it up with a provider's key on AI assistant, under Governance.",
+  );
+}
+
 step("Ending operator access");
 await admin.delete(`${T}/access-grants/${grant.id}`);
 
@@ -971,6 +1007,11 @@ const demo = {
     key: assistantKey.token,
   },
   standIns: `${STAND_INS}/`,
+  assistant: {
+    on: assistantOn,
+    provider: assistantOn ? "scripted" : null,
+    holders: ASSISTANT_HOLDERS,
+  },
 };
 if (IS_COPY) {
   console.log(`\nDone. The copy "${SLUG}" is made; demo.json is the first Fernhill's, unchanged.`);

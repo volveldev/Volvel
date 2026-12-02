@@ -83,7 +83,51 @@ export type Polish = {
   sourceBound: boolean;
   /** The dashboard "Clinic visits": the page editor of a dashboard is measured on it. */
   board: string;
+  /**
+   * A conversation with the assistant, with a reply in it: the dock is measured holding it. None
+   * when the instance offers no scripted provider (`ASSISTANT_SCRIPTS_DIR`), and the dock is
+   * measured on a new chat.
+   */
+  chat?: string | undefined;
 };
+
+/**
+ * The assistant (#270), on with the scripted provider when the instance offers it, as CI's and
+ * the walks' instances do: the operator is made a member of the tenant and given
+ * `assistant_user` (a grant alone holds no conversations), and asks one question, so the settings
+ * screen is measured turned on with usage, and the dock with a reply in it.
+ */
+async function turnOnTheAssistant(page: Page, tenantId: string, workspaceId: string) {
+  const T = `/tenants/${tenantId}`;
+  const settings = await call(page, "GET", `${T}/assistant/settings`);
+  if (!settings.providers.includes("scripted")) return undefined;
+  await call(page, "PUT", `${T}/assistant/settings`, {
+    provider: "scripted",
+    key: "scripted-ok",
+    model: "scripted-quick",
+    enabled: true,
+  });
+  const roles = (await call(page, "GET", `${T}/roles`)).items as { id: string; name: string }[];
+  const role = roles.find((one) => one.name === "assistant_user");
+  await call(page, "POST", `${T}/members`, {
+    email: ADMIN.email,
+    bindings: [{ roleId: role?.id }],
+  });
+  const chat = await call(page, "POST", `${T}/assistant/conversations`, { workspaceId });
+  // The reply is a stream of events; the call reads it to its end.
+  await page.evaluate(
+    async ([path, workspaceId]) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: "How do approvals work?", context: { workspaceId } }),
+      });
+      await response.text();
+    },
+    [`${T}/assistant/conversations/${chat.id}/messages`, workspaceId] as const,
+  );
+  return chat.id as string;
+}
 
 /** Signs in and seeds a tenant; `part` names the worker, so each worker has a tenant of its own. */
 export async function setUpPolishTenant(browser: Browser, part: string): Promise<Polish> {
@@ -360,7 +404,19 @@ export async function setUpPolishTenant(browser: Browser, part: string): Promise
       { timeout: RUNS_WAIT },
     )
     .toBe(true);
-  return { page, tenant, ws, W, prodWs, failedRun, waitingRun, sourceBound, board: board.id };
+  const chat = await turnOnTheAssistant(page, tenant.id, dev.id);
+  return {
+    page,
+    tenant,
+    ws,
+    W,
+    prodWs,
+    failedRun,
+    waitingRun,
+    sourceBound,
+    board: board.id,
+    chat,
+  };
 }
 
 /**
@@ -424,8 +480,8 @@ export const screens = (ctx: Polish) => [
   ["variables", `${ctx.ws}/variables`],
   ["alerts", `${ctx.ws}/alerts`],
   ["retention", `/t/${ctx.tenant.id}/retention`],
-  // The assistant's settings (#267). The instance the suites run on offers no scripted provider,
-  // so it is measured as a tenant that has not set it up: the form, the usage and who can use it.
+  // The assistant's settings (#267), turned on with the scripted provider and a month's usage
+  // when the instance offers it (#270, `turnOnTheAssistant`); otherwise not set up yet.
   ["tenant assistant", `/t/${ctx.tenant.id}/assistant`],
   // The rest of the navigation, which had no finding against it but was never looked at.
   ["app builder", `${ctx.ws}/screens`],
@@ -457,9 +513,10 @@ export const screens = (ctx: Polish) => [
   ["kit", "/instance/kit"],
   // A flow run, whose timeline is judged again at 390 px below.
   ["a flow run", `${ctx.ws}/runs/${ctx.waitingRun}`],
-  // The right-hand slot on its assistant's tab (#268), opened by its address: the list beside it
-  // at every width. The polish member is not given the assistant, so it holds the line that says so.
-  ["the assistant beside a list", `${ctx.ws}/flows?assistant=`],
+  // The right-hand slot on its assistant's tab (#268), opened by its address over the runs: the
+  // list beside it at every width, the dock holding a conversation with a reply (#270). Without
+  // the scripted provider the operator is not given it, and it holds the line that says so.
+  ["assistant dock", `${ctx.ws}/runs?assistant=${ctx.chat ?? ""}`],
 ];
 
 /**
