@@ -216,18 +216,18 @@ export function SideDock({
   // trap: a click on it closes the slot, but the keyboard and the page behind stay as they were.
   return (
     <>
-      {tablet ? (
-        <Appear
-          open={open}
-          data-help-scrim=""
-          aria-hidden="true"
-          onClick={() => closeHelp()}
-          // overlay-allowed: the scrim is drawn by the kit's Appear, which carries the motion.
-          className="fixed inset-0 layer-sheet bg-scrim transition-opacity motion-slow data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
-        >
-          {null}
-        </Appear>
-      ) : null}
+      {/* Always there, and open only beside a tablet's slot: a window made narrower than a tablet
+          takes the scrim away with its motion, as closing does. */}
+      <Appear
+        open={open && tablet}
+        data-help-scrim=""
+        aria-hidden="true"
+        onClick={() => closeHelp()}
+        // overlay-allowed: the scrim is drawn by the kit's Appear, which carries the motion.
+        className="fixed inset-0 layer-sheet bg-scrim transition-opacity motion-slow data-[ending-style]:opacity-0 data-[starting-style]:opacity-0"
+      >
+        {null}
+      </Appear>
       <Appear
         open={open}
         ref={shell}
