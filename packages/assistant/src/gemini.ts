@@ -72,6 +72,15 @@ export const geminiBodyCode: BodyCode = (_status, body) => {
   return undefined;
 };
 
+/**
+ * Models that generate content but do not chat (#355): speech (TTS), images ("Nano Banana",
+ * Imagen), audio and music (Lyria), video (Veo) and embeddings. Google's list says only which
+ * methods a model takes, and some of these take `generateContent` too, so they are told by their
+ * id or their name.
+ */
+const NOT_FOR_CHAT =
+  /(^|[-_. ])(tts|image|imagen|audio|music|lyria|veo|embedding|nano[- ]banana)([-_. ]|$)/i;
+
 interface ModelsPage {
   models?: {
     name?: string;
@@ -82,7 +91,8 @@ interface ModelsPage {
 }
 
 /**
- * The models the key can generate content with, read live and paged with `pageToken`. The key
+ * The models the key can generate content with, read live and paged with `pageToken`; those that
+ * cannot chat are marked `chat: false`, for `pickerModels`. The key
  * goes in the `x-goog-api-key` header, never in the address. A refusal is thrown as an
  * `APICallError`, so the shared mapper reads it as it reads a refused stream.
  */
@@ -114,10 +124,12 @@ async function listModels(
     for (const model of body.models ?? []) {
       if (!model.name || !model.supportedGenerationMethods?.includes("generateContent")) continue;
       const id = model.name.replace(/^models\//, "");
+      const name = model.displayName || id;
       out.push({
         id,
-        name: model.displayName || id,
+        name,
         ...(id === GEMINI_SUGGESTED_MODEL ? { suggested: true } : {}),
+        ...(NOT_FOR_CHAT.test(id) || NOT_FOR_CHAT.test(name) ? { chat: false as const } : {}),
       });
     }
     token = body.nextPageToken || undefined;

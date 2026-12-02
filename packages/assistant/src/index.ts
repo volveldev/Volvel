@@ -45,6 +45,7 @@ export {
   geminiBodyCode,
   geminiDefinition,
 } from "./gemini.js";
+export { pickerModels } from "./models.js";
 export {
   OPENAI_BASE_URL,
   OPENAI_SUGGESTED_MODEL,

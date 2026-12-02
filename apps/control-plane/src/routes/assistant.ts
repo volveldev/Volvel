@@ -376,7 +376,12 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // The key is checked before anything is written, outside the transaction: a refused key saves nothing.
         let checked: Awaited<ReturnType<typeof checkAssistantKey>> | undefined;
         if (typeof body.key === "string") {
-          checked = await checkAssistantKey(kernel, provider, body.key);
+          checked = await checkAssistantKey(
+            kernel,
+            provider,
+            body.key,
+            body.model ?? (providerChanged ? null : existing?.model),
+          );
           if (checked.result === "refused") {
             throw new HttpError(400, "assistant_key_refused", checked.words);
           }
@@ -552,12 +557,12 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const provider: AssistantProvider = requireOffered(kernel, body.provider);
         let key = body.key;
         const saved = key === undefined;
+        const row = await db
+          .selectFrom("tenant_assistant")
+          .select(["provider", "model", "credential"])
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
         if (key === undefined) {
-          const row = await db
-            .selectFrom("tenant_assistant")
-            .select(["provider", "credential"])
-            .where("tenant_id", "=", params.t)
-            .executeTakeFirst();
           if (!row?.credential || row.provider !== provider) {
             throw badRequest(
               `No key for ${PROVIDER_NAMES[provider]} is saved. Send the key to check.`,
@@ -565,7 +570,9 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }
           key = await openAssistantKey(kernel, db, params.t, row.credential);
         }
-        const checked = await checkAssistantKey(kernel, provider, key);
+        // The model the tenant chose stays listed, even one the list would leave out (#355).
+        const chosen = row?.provider === provider ? row.model : null;
+        const checked = await checkAssistantKey(kernel, provider, key, chosen);
         await ctx.mutate(async (trx, audit) => {
           if (saved) {
             await trx

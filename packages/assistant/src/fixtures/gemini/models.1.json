@@ -18,6 +18,41 @@
         "countTextTokens",
         "countTokens"
       ]
+    },
+    {
+      "name": "models/gemini-3.8-flash-preview-tts",
+      "displayName": "Gemini 3.8 Flash Preview TTS",
+      "supportedGenerationMethods": [
+        "countTokens",
+        "generateContent"
+      ]
+    },
+    {
+      "name": "models/gemini-3.8-pro-preview-tts",
+      "displayName": "Gemini 3.8 Pro Preview TTS",
+      "supportedGenerationMethods": [
+        "countTokens",
+        "generateContent",
+        "batchGenerateContent"
+      ]
+    },
+    {
+      "name": "models/gemini-3-pro-image-preview",
+      "displayName": "Nano Banana Pro",
+      "supportedGenerationMethods": [
+        "generateContent",
+        "countTokens",
+        "batchGenerateContent"
+      ]
+    },
+    {
+      "name": "models/nano-banana-pro-preview",
+      "displayName": "Nano Banana Pro",
+      "supportedGenerationMethods": [
+        "generateContent",
+        "countTokens",
+        "batchGenerateContent"
+      ]
     }
   ],
   "nextPageToken": "page/2=="

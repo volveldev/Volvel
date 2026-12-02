@@ -57,8 +57,9 @@
 
 - **Set up the AI assistant on one screen.** A tenant admin opens **AI assistant**, under
   Governance, chooses Anthropic, OpenAI or Google Gemini, pastes the provider's key and presses
-  **Test key**, then chooses a model from the ones that key can use (the suggested one is marked),
-  turns it on and saves. The key is stored encrypted and never shown again. A monthly cap in tokens
+  **Test key**, then chooses a model from the ones that key can chat with (the suggested one
+  first, and marked), turns it on and saves. Speech, image, music, realtime and embedding models
+  are left out, except one already chosen, which stays listed. The key is stored encrypted and never shown again. A monthly cap in tokens
   is optional: past it, the assistant says so and stops until the 1st. The same screen shows what
   the assistant used this month and who used the most, and how many members can use it.
 - **The screen says what will happen first.** Turning the assistant off, removing the key and
@@ -102,7 +103,8 @@
 - **Google Gemini.** A tenant admin sets the provider `gemini` with a Gemini API key from Google AI
   Studio (not Vertex AI). The key is checked by listing the models it can use, read live from
   Google, so a new model appears without a Volvel release; Gemini 4 Neon (`gemini-4-neon`) is the
-  one suggested. The assistant's tools go to Gemini with their input schemas whole, as JSON Schema.
+  one suggested. Speech (TTS), image ("Nano Banana") and music models are left out, and a name
+  Google gives more than one model is shown with the model's id. The assistant's tools go to Gemini with their input schemas whole, as JSON Schema.
 
 - **The assistant opens beside the work, in the help's slot.** A member given the assistant (the
   `assistant_user` role, or a role that names `assistant:write`) has an **Ask the assistant**

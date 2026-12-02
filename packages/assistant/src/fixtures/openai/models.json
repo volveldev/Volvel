@@ -66,6 +66,24 @@
       "object": "model",
       "created": 1744225351,
       "owned_by": "system"
+    },
+    {
+      "id": "gpt-live",
+      "object": "model",
+      "created": 1763000000,
+      "owned_by": "system"
+    },
+    {
+      "id": "gpt-audio-mini",
+      "object": "model",
+      "created": 1759500000,
+      "owned_by": "system"
+    },
+    {
+      "id": "gpt-6.2-sol-search-api",
+      "object": "model",
+      "created": 1762300000,
+      "owned_by": "system"
     }
   ]
 }
