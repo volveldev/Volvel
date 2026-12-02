@@ -21,6 +21,8 @@ import { createHash } from "node:crypto";
 export const HEARTBEAT_MS = 10_000;
 /** How long one who stopped saying so is still shown. Three heartbeats. */
 export const EXPIRY_MS = 30_000;
+/** The longest the assistant is shown in a draft: as long as a change it proposed may wait. */
+export const ASSISTANT_MAX_MS = 30 * 60_000;
 /** The channel every replica listens on. */
 export const PRESENCE_CHANNEL = "vx_presence";
 
@@ -85,7 +87,10 @@ const keyOf = (session: string) =>
 export class Presence {
   readonly #drafts = new Map<string, { place: DraftPlace; entries: Map<string, Entry> }>();
   /** The assistant's presences this replica runs, said again on each heartbeat. */
-  readonly #ours = new Map<string, { place: DraftPlace; entry: Omit<Entry, "until"> }>();
+  readonly #ours = new Map<
+    string,
+    { place: DraftPlace; entry: Omit<Entry, "until">; since: number }
+  >();
   readonly #announce: (payload: string) => Promise<void>;
   readonly #changed: (place: DraftPlace) => void;
   #sweeper: NodeJS.Timeout | undefined;
@@ -180,16 +185,24 @@ export class Presence {
       }
     }
     const entry = { session, who: chat.who, name: chat.name, state, assistant: true };
-    this.#ours.set(`${session}\u0000${placeKey(place)}`, { place, entry });
+    this.#ours.set(`${session}\u0000${placeKey(place)}`, { place, entry, since: this.#now() });
     this.#repeat();
     await this.#say(place, entry);
   }
 
-  /** The assistant's reply in this conversation ended: it is in no draft. */
-  async assistantDone(conversationId: string): Promise<void> {
+  /**
+   * The assistant's reply in this conversation ended: it reads no draft. A change it prepared that
+   * waits for the person (`keepPreparing`) stays shown, "preparing a change", until they decide it
+   * and that reply ends, or for as long as a change may wait.
+   */
+  async assistantDone(
+    conversationId: string,
+    options: { keepPreparing?: boolean } = {},
+  ): Promise<void> {
     const session = `assistant:${conversationId}`;
     for (const [key, ours] of [...this.#ours]) {
       if (ours.entry.session !== session) continue;
+      if (options.keepPreparing && ours.entry.state === "preparing") continue;
       this.#ours.delete(key);
       this.#apply({ ...this.#base(ours.place, session), st: null });
       await this.#send({ ...this.#base(ours.place, session), st: null });
@@ -311,7 +324,17 @@ export class Presence {
         this.#repeater = undefined;
         return;
       }
-      for (const { place, entry } of this.#ours.values()) void this.#say(place, entry);
+      const now = this.#now();
+      for (const [key, { place, entry, since }] of [...this.#ours]) {
+        // A change waits for the person at most this long; then it is not being prepared.
+        if (now - since > ASSISTANT_MAX_MS) {
+          this.#ours.delete(key);
+          this.#apply({ ...this.#base(place, entry.session), st: null });
+          void this.#send({ ...this.#base(place, entry.session), st: null });
+          continue;
+        }
+        void this.#say(place, entry);
+      }
     }, HEARTBEAT_MS);
     this.#repeater.unref?.();
   }

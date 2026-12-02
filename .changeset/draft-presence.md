@@ -6,10 +6,11 @@
 
 - **Every editor shows who else is in the draft, the assistant included.** Beside the save state
   of the flow, script, table, query, app, dashboard, page and settings editors, a quiet line says
-  "Maya Brooks is editing", "Vic Reader is viewing", "You have this flow open in another tab", or
-  "The assistant is reading this flow" and then "…preparing a change to this flow". It updates
-  live, says nothing when you are alone, and is announced to screen readers only when someone
-  comes, goes or starts doing something else. Only people who may read the draft see it, and only
+  "Maya Brooks is editing", "Amara Okafor is viewing", "You have this flow open in another tab",
+  or "Devi Shah's assistant is reading this flow", then "…is preparing a change to this flow"
+  while its change waits for Devi, then nothing once he decides it. It updates live, says nothing
+  when you are alone, and is announced to screen readers only when someone comes, goes or starts
+  doing something else. Only people who may read the draft see it, and only
   by name. Someone who closes the tab is gone at once; a tab that stops answering is gone within
   30 seconds.
 - **The assistant's change to a flow someone has open waits for Apply.** When the flow is open in

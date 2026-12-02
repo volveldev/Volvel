@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { SideDock } from "../help/SideDock.tsx";
 import { openAssistant, resetHelp, setSectionTopic } from "../help/store.ts";
+import { useProposalApplier } from "../kit/proposals.tsx";
 import { show } from "../testing.tsx";
 import { useAssistantAccess } from "./access.ts";
 import { useAssistantInAddress } from "./address.ts";
@@ -382,5 +383,103 @@ describe("the streaming text's repair (#289)", () => {
   test("whole text is left as it is", () => {
     const whole = "A **b** `c` [d](https://e.test)\n\n```\nf\n```";
     expect(repairStreaming(whole)).toBe(whole);
+  });
+});
+
+describe("a change to a draft open in an editor (#266, #276)", () => {
+  const BODY = { nodes: { approve: { type: "approval", title: "Old" } }, edges: [] };
+  const AFTER = { nodes: { approve: { type: "approval", title: "New" } }, edges: [] };
+  const proposal = {
+    kind: "flow",
+    path: "inventory/reorder",
+    file: "inventory/reorder.flow.yaml",
+    before: "",
+    after: "",
+    beforeLabel: "Draft",
+    afterLabel: "The assistant's draft",
+    base: { revision: 1, create: false },
+    parts: ["nodes/approve"],
+    body: { before: BODY, after: AFTER },
+    link: "/t/t1/workspaces/w1/flows/edit/inventory/reorder",
+  };
+  const waiting = () => {
+    kept = { id: "c1", title: "Reorder", workspace: null, messages: [], actions: [] };
+    keep("user", "Rename the approval", null);
+    keep("assistant", "", "waiting", "The assistant proposed a change.");
+    kept.actions.push({
+      id: "a1",
+      messageId: `m${seq}`,
+      tool: "draft_flow",
+      summary: "Save a draft of `inventory/reorder`: 2 lines changed.",
+      status: "pending",
+      diff: proposal,
+    });
+  };
+  let decided: Record<string, unknown>[];
+  let refuse: { status: number; code: string; detail: string } | undefined;
+  beforeEach(() => {
+    decided = [];
+    refuse = undefined;
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (String(input) === `${BASE}/conversations/c1/actions/a1`) {
+        decided.push(JSON.parse(String(init.body)));
+        if (refuse) return json(refuse, refuse.status);
+        return new Response('event: stop\ndata: {"reason":"end","message":""}\n\n', {
+          status: 200,
+        });
+      }
+      return inner(input, init);
+    });
+  });
+
+  let written: Record<string, unknown> | undefined;
+  function Editor() {
+    useProposalApplier({
+      kind: "flow",
+      path: "inventory/reorder",
+      read: () => structuredClone(BODY),
+      write: (body) => {
+        written = body;
+      },
+    });
+    return null;
+  }
+
+  test("with the flow open in this tab, the card offers Apply, which lays it on the editor and says so", async () => {
+    waiting();
+    written = undefined;
+    show(
+      <>
+        <Screen />
+        <Editor />
+      </>,
+    );
+    act(() => openAssistant("c1"));
+    const apply = await within(panel()).findByRole("button", { name: "Apply" });
+    expect(within(panel()).queryByRole("button", { name: "Do it" })).toBeNull();
+    fireEvent.click(apply);
+    await waitFor(() => expect(decided).toEqual([{ decision: "applied" }]));
+    expect(written).toEqual(AFTER);
+  });
+
+  test("open nowhere here, Do it is pressed; open elsewhere, it is refused in words and still waits", async () => {
+    waiting();
+    refuse = {
+      status: 409,
+      code: "draft_open",
+      detail:
+        "Maya Brooks has this flow open, so the change is not saved behind them. Open the flow here and press Apply: it lands in your editor as one step to undo, and they see it when they next save.",
+    };
+    show(<Screen />);
+    act(() => openAssistant("c1"));
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Do it" }));
+    await waitFor(() => expect(decided).toEqual([{ decision: "do" }]));
+    expect(
+      await within(panel()).findByText(
+        /^Maya Brooks has this flow open, so the change is not saved/,
+      ),
+    ).toBeTruthy();
+    expect(within(panel()).getByRole("button", { name: "Do it" })).toBeTruthy();
   });
 });

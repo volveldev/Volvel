@@ -251,11 +251,15 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         if (!controller.signal.aborted) controller.abort();
       });
       let stopped = false;
+      let waiting = false;
       try {
         await run({
           emit: (event) => {
             const { type, ...data } = event;
-            if (type === "stop") stopped = true;
+            if (event.type === "stop") {
+              stopped = true;
+              waiting = event.reason === "waiting";
+            }
             sse.send(type, data);
           },
           signal: controller.signal,
@@ -273,8 +277,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         if (!stopped) sse.send("stop", { reason: "error", message: stopWords("error") });
       } finally {
         clearTimeout(clock);
-        // The reply is over: the assistant is in no draft's editor any more (#276).
-        await kernel.stream.presence.assistantDone(conversationId).catch(() => undefined);
+        // The reply is over: the assistant reads no draft any more. A change it prepared that
+        // waits for the person is still shown being prepared, until it is decided (#276).
+        await kernel.stream.presence
+          .assistantDone(conversationId, { keepPreparing: waiting })
+          .catch(() => undefined);
         await release(ctx, conversationId).catch((error) =>
           request.log.error({ err: error }, "The assistant's reply could not be marked as over"),
         );
@@ -632,7 +639,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           : others.length === 2
             ? `${others[0]} and ${others[1]} have`
             : `${others[0]} and ${others.length - 1} others have`;
-      return `${names} this ${noun} open, so the change is not saved behind them. Open the ${noun} here and press Apply: it lands in your editor as one step to undo, and they see it when they next save.`;
+      const where = editors.some((one) => one.who === me)
+        ? `Press Apply with the ${noun} open, in your other tab or here`
+        : `Open the ${noun} here and press Apply`;
+      return `${names} this ${noun} open, so the change is not saved behind them. ${where}: it lands in your editor as one step to undo, and they see it when they next save.`;
     }
 
     /**

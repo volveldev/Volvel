@@ -146,6 +146,9 @@ describe("presence on one replica, and between two", () => {
     expect(b.list(place, { who: "member:maya" })[0]?.state).toBe("preparing");
     // The assistant is not an editor: it never makes a change wait.
     expect(b.editors(place)).toEqual([]);
+    // A reply that ends with the change waiting for the person keeps it shown being prepared.
+    await a.assistantDone("c1", { keepPreparing: true });
+    expect(b.list(place, { who: "member:maya" })[0]?.state).toBe("preparing");
     const other = { ...place, path: "inventory/quote" };
     await a.assistant(other, chat, "reading");
     expect(b.list(place, { who: "member:maya" })).toEqual([]);
@@ -473,9 +476,18 @@ describe("presence through the API", () => {
       ["inventory/reorder", "preparing"],
     ]);
     said.mockRestore();
-    // Preparing the change is said while the card is made, and the reply's end says it is over.
+    // Reading is over with the reply; the change it prepared waits for Alice, and is still shown
+    // being prepared until she decides it.
     const list = (await maya().get(`${at()}?session=maya-tab-4`)).body.people;
-    expect(assistantAt(list)).toEqual([]);
+    expect(list.filter((one: Any) => one.assistant)).toEqual([
+      {
+        key: expect.any(String),
+        name: "Alice Admin",
+        state: "preparing",
+        assistant: true,
+        you: false,
+      },
+    ]);
     const action = asked.events.find((one) => one.event === "action")?.data;
     expect(action?.diff?.path).toBe("inventory/reorder");
 
@@ -516,5 +528,7 @@ describe("presence through the API", () => {
     expect(done.status, done.text).toBe(200);
     const draft = await alice.get(`${ws()}/drafts/inventory/reorder`);
     expect(draft.body.body.nodes.place.values.placed).toBe("2");
+    // Decided, and the reply after it over: the assistant is in the flow no more.
+    expect((await alice.get(at())).body.people).toEqual([]);
   });
 });

@@ -237,22 +237,21 @@ export function DraftPresence({
     <span
       data-draft-presence=""
       className={words ? "flex min-w-0 max-w-full items-center gap-1.5" : "sr-only"}
-      title={said || undefined}
     >
       {words ? (
-        <span aria-hidden="true" className="flex shrink-0 items-center -space-x-1.5">
+        <span aria-hidden="true" className="flex shrink-0 items-center gap-0.5">
           {shown.map((one) => (
-            <span key={one.key} className="rounded-full ring-2 ring-surface">
+            <span key={one.key} className="flex">
               <Avatar name={one.name} size="small" decorative />
             </span>
           ))}
           {faces.length > shown.length ? (
-            <span className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-meta text-ink-muted ring-2 ring-surface">
+            <span className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-meta text-ink-muted">
               +{faces.length - shown.length}
             </span>
           ) : null}
           {assistant ? (
-            <span className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-ink-muted ring-2 ring-surface">
+            <span className="inline-flex size-7 items-center justify-center rounded-full bg-sunken text-ink-muted">
               <Sparkles size={14} />
             </span>
           ) : null}
@@ -262,7 +261,7 @@ export function DraftPresence({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        className={`min-w-0 truncate text-meta ${stale ? "text-ink-subtle" : "text-ink-muted"}`}
+        className={`min-w-0 break-words text-meta ${stale ? "text-ink-subtle" : "text-ink-muted"}`}
       >
         {said}
       </span>
