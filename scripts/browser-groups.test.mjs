@@ -1,0 +1,201 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+  cut,
+  E2E,
+  estimate,
+  groupsOf,
+  isAlone,
+  isFernhill,
+  merge,
+  plan,
+  readTimes,
+  specFiles,
+} from "./browser-groups.mjs";
+import { reach, specTags, TAGS } from "./browser-reach.mjs";
+
+/** CI's number of groups (BROWSER_GROUPS in ci.yml). */
+const COUNT = Number(
+  readFileSync(join(E2E, "../.github/workflows/ci.yml"), "utf8").match(
+    /BROWSER_GROUPS: (\d+)/,
+  )?.[1],
+);
+const specs = specFiles();
+
+describe("browser groups cut by time", () => {
+  test("CI's count of groups is read from ci.yml", () => {
+    expect(COUNT).toBeGreaterThan(1);
+  });
+
+  test("every spec is in exactly one group", () => {
+    const placed = groupsOf(COUNT).flatMap((one) => one.files);
+    expect(placed.toSorted()).toEqual(specs.toSorted());
+  });
+
+  test("a Fernhill spec is only in a group that seeds Fernhill", () => {
+    for (const one of groupsOf(COUNT)) {
+      if (one.files.some(isFernhill)) expect(one.fernhill).toBe(true);
+    }
+  });
+
+  test("the groups are expected to end within two minutes of each other", () => {
+    const seconds = groupsOf(COUNT).map((one) => one.seconds);
+    expect(Math.max(...seconds) - Math.min(...seconds)).toBeLessThan(120);
+  });
+
+  test("a spec that walks Fernhill is listed as one", () => {
+    // Elsewhere it would run in a group that does not seed Fernhill, and skip itself unnoticed.
+    for (const file of specs) {
+      const text = readFileSync(join(E2E, file), "utf8");
+      const suites = [...text.matchAll(/from "\.\/([\w.-]+\.suite\.ts)"/g)].map((m) => m[1]);
+      const uses = [text, ...suites.map((one) => readFileSync(join(E2E, one), "utf8"))].some(
+        (one) => one.includes("fernhillTenant"),
+      );
+      if (uses) expect(isFernhill(file), file).toBe(true);
+    }
+  });
+
+  test("the specs that must run alone exist", () => {
+    expect(specs.filter(isAlone).length).toBe(4);
+  });
+
+  test("the longest specs go first, each to the group it ends soonest in", () => {
+    // Four workers a group: a takes 100 s whatever runs beside it, and b, c and d end sooner
+    // together (60 s, their 150 s spread over the workers) than beside a.
+    const times = { "a.spec.ts": 100, "b.spec.ts": 60, "c.spec.ts": 50, "d.spec.ts": 40 };
+    const groups = cut(Object.keys(times), times, 2);
+    expect(groups.map((one) => one.files)).toEqual([
+      ["a.spec.ts"],
+      ["b.spec.ts", "c.spec.ts", "d.spec.ts"],
+    ]);
+    // With more work than four workers hold, the next spec goes to the group that ends sooner.
+    const more = { ...times, "e.spec.ts": 90, "f.spec.ts": 90, "g.spec.ts": 90 };
+    const split = cut(Object.keys(more), more, 2);
+    expect(split.map((one) => one.seconds)).toEqual([100, 95]);
+  });
+
+  test("a group's Fernhill specs are one line, its seed comes first, and alone comes last", () => {
+    const cost = (file) => ({ "phase-22.spec.ts": 100, "phase-23.spec.ts": 100 })[file] ?? 40;
+    // 50 s of seed, then the two Fernhill specs one after the other (200 s), with the 4 × 40 s of
+    // the rest on the other workers beside them, then 40 s alone.
+    expect(
+      estimate(
+        ["phase-22.spec.ts", "phase-23.spec.ts", "a.spec.ts", "b.spec.ts", "redesign.spec.ts"],
+        cost,
+      ),
+    ).toBe(50 + 200 + 40);
+    // Without Fernhill, no seed, and the work is spread over four workers.
+    expect(estimate(["a.spec.ts", "b.spec.ts", "c.spec.ts", "d.spec.ts"], () => 40)).toBe(40);
+    // A spec whose tests spread over the workers is not one long line.
+    expect(estimate(["polish.spec.ts"], () => 400, ["polish.spec.ts"])).toBe(100);
+  });
+
+  test("the plan runs only the groups that have a spec of the change, and seeds only where needed", () => {
+    const all = plan(COUNT, []);
+    expect(all.map((one) => one.group)).toEqual(
+      Array.from({ length: COUNT }, (_, index) => String(index + 1)),
+    );
+    const one = plan(COUNT, ["views.spec.ts"]);
+    expect(one).toHaveLength(1);
+    expect(one[0]?.fernhill).toBe(false);
+    expect(plan(COUNT, ["phase-27.spec.ts"])[0]?.fernhill).toBe(true);
+  });
+
+  test("a run's times are put together", () => {
+    expect(merge([{ b: 10, a: 1 }, { c: 3 }])).toEqual({ a: 1, b: 10, c: 3 });
+  });
+
+  test("times are recorded for the specs", () => {
+    const times = readTimes();
+    const missing = specs.filter((file) => !(file in times));
+    // A new spec counts as the average until a run of main has measured it.
+    expect(missing.length).toBeLessThan(5);
+  });
+});
+
+describe("the browser specs a change reaches", () => {
+  const tagsOf = new Map(specs.map((file) => [file, specTags(file)]));
+
+  test("every spec has a tag", () => {
+    const untagged = specs.filter((file) => tagsOf.get(file)?.size === 0);
+    expect(untagged).toEqual([]);
+  });
+
+  test("every tag a spec uses is reached from at least one path", () => {
+    const used = new Set(specs.flatMap((file) => [...(tagsOf.get(file) ?? [])]));
+    expect([...used].filter((tag) => !(tag in TAGS))).toEqual([]);
+  });
+
+  test("every tag of the map is used by a spec", () => {
+    const used = new Set(specs.flatMap((file) => [...(tagsOf.get(file) ?? [])]));
+    expect(Object.keys(TAGS).filter((tag) => !used.has(tag))).toEqual([]);
+  });
+
+  test("a console screen reaches the specs of its area and the polish specs, not every spec", () => {
+    const { all, specs: reached } = reach(["apps/console/src/screens/Data.tsx"]);
+    expect(all).toBe(false);
+    expect(reached).toContain("data-grid.spec.ts");
+    expect(reached).toContain("polish-layout.spec.ts");
+    expect(reached).not.toContain("phase-27.spec.ts");
+    expect(
+      reached.every((file) => tagsOf.get(file)?.has("@data") || tagsOf.get(file)?.has("@polish")),
+    ).toBe(true);
+    expect(reach(["apps/console/src/screens/builder/AppBuilder.tsx"]).specs).toContain(
+      "phase-28-1.spec.ts",
+    );
+  });
+
+  test("a control-plane change with no screen of its own reaches no spec", () => {
+    for (const path of [
+      "apps/control-plane/src/routes/assistant.ts",
+      "apps/control-plane/src/kernel/kernel.ts",
+      "packages/assistant/src/index.ts",
+      "packages/db/src/queue.ts",
+    ]) {
+      expect(reach([path]), path).toEqual({ all: false, specs: [], why: [] });
+    }
+  });
+
+  test("a route a screen calls reaches that screen's specs", () => {
+    expect(reach(["apps/control-plane/src/routes/sso.ts"]).specs).toContain(
+      "exit-criterion.spec.ts",
+    );
+  });
+
+  test("the component kit, the console's shell and the browser tests' helpers reach every spec", () => {
+    for (const path of [
+      "packages/ui/src/Button.tsx",
+      "packages/widgets-core/src/table.tsx",
+      "apps/console/src/Shell.tsx",
+      "apps/console/src/kit/DataTable.tsx",
+      "e2e/as.ts",
+      "e2e/playwright.config.ts",
+      "Dockerfile",
+    ]) {
+      const result = reach([path]);
+      expect(result.all, path).toBe(true);
+      expect(result.specs).toEqual(specs);
+    }
+  });
+
+  test("a spec reaches itself, a suite its parts, and a unit test nothing", () => {
+    expect(reach(["e2e/views.spec.ts"]).specs).toEqual(["views.spec.ts"]);
+    expect(reach(["e2e/snapshots/redesign.spec.ts/tenants-light.png"]).specs).toEqual([
+      "redesign.spec.ts",
+    ]);
+    expect(reach(["e2e/phase-28.suite.ts"]).specs).toEqual([
+      "phase-28-1.spec.ts",
+      "phase-28-2.spec.ts",
+      "phase-28-3.spec.ts",
+    ]);
+    expect(reach(["packages/ui/src/Button.test.tsx"]).specs).toEqual([]);
+    expect(reach(["docs/adr/0001.md", "README.md"]).specs).toEqual([]);
+  });
+
+  test("the seeded example reaches the specs that walk it", () => {
+    const reached = reach(["examples/fernhill/setup/setup.mjs"]).specs;
+    expect(reached).toContain("phase-27.spec.ts");
+    expect(reached.every((file) => tagsOf.get(file)?.has("@fernhill"))).toBe(true);
+  });
+});

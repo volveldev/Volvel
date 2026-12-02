@@ -3,8 +3,9 @@ name: CI
 # Two speeds (CONTRIBUTING.md, "How CI runs").
 #
 # A pull request runs the fast lane: lint, types, the build, the checks of schemas, docs,
-# migrations and licenses, the image, and only the unit tests that the change reaches (Vitest
-# follows imports from what changed), on the newest Postgres.
+# migrations and licenses, the image, only the unit tests that the change reaches (Vitest
+# follows imports from what changed), on the newest Postgres, and only the browser specs that the
+# change reaches (scripts/browser-reach.mjs maps changed paths to the specs' tags).
 #
 # The full suite runs on every push to main, every night, on a pull request that changes what
 # everything rests on (dependencies, migrations, CI, build settings), and on any pull request
@@ -15,7 +16,7 @@ name: CI
 # rehearsal (release.yml runs only for a tag). Before it is
 # merged it is labeled `full-ci` and re-run, so what ships is tested in full. It is every unit test,
 # in six shards cut by measured time (scripts/unit-shards.mjs), on the oldest supported Postgres and
-# the newest, and every browser test.
+# the newest, and every browser test, in six groups cut by measured time (scripts/browser-groups.mjs).
 #
 # A change to docs, changesets or issue templates alone runs nothing but the summary.
 #
@@ -41,6 +42,10 @@ env:
   # The full lane's unit tests run in this many shards per Postgres version, cut by the time each
   # test file took on main (scripts/unit-times.json), so that they finish together.
   UNIT_SHARDS: 6
+  # The browser tests run in this many groups, one runner each, cut by the time each spec took on
+  # main (scripts/browser-times.json), so that they finish together. A pull request runs the groups
+  # that hold the specs its change reaches.
+  BROWSER_GROUPS: 6
 
 jobs:
   scope:
@@ -52,6 +57,8 @@ jobs:
     outputs:
       mode: ${{ steps.decide.outputs.mode }}
       browser: ${{ steps.decide.outputs.browser }}
+      groups: ${{ steps.decide.outputs.groups }}
+      specs: ${{ steps.decide.outputs.specs }}
       unit: ${{ steps.decide.outputs.unit }}
       reads: ${{ steps.decide.outputs.reads }}
     steps:
@@ -69,8 +76,8 @@ jobs:
         run: |
           mode=full
           reason="${EVENT}"
-          e2e=false
           reads=""
+          reached='{"all":true,"specs":[],"why":[]}'
           if [ "${EVENT}" = "pull_request" ]; then
             # Read now, not from the event: a label added before a re-run counts.
             labels=$(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json labels --jq '[.labels[].name] | join(",")')
@@ -90,15 +97,32 @@ jobs:
               mode=fast
               reason="a pull request"
             fi
-            echo "${files}" | grep -q '^e2e/' && e2e=true
+            # The browser specs the change reaches: by the tags their tests carry, from the paths
+            # each tag maps to (scripts/browser-reach.mjs).
+            reached=$(echo "${files}" | node scripts/browser-reach.mjs)
             # Tests that read files they do not import, which `vitest --changed` cannot follow
             # (#87): the docs' pages, and the examples' resources and code.
             echo "${files}" | grep -q '^packages/docs/content/' &&
               reads="${reads} packages/docs-site/src/export.test.ts packages/docs/src/generators.test.ts packages/docs/src/rules.test.ts"
             echo "${files}" | grep -q '^examples/' && reads="${reads} packages/cli/src/examples.test.ts"
+            echo "${files}" | grep -q '^e2e/' && reads="${reads} scripts/browser-groups.test.mjs"
           fi
           browser=false
-          if [ "${mode}" = "full" ] || { [ "${mode}" = "fast" ] && [ "${e2e}" = "true" ]; }; then browser=true; fi
+          specs=""
+          if [ "${mode}" = "full" ]; then
+            browser=true
+          elif [ "${mode}" = "fast" ]; then
+            if [ "$(echo "${reached}" | jq -r .all)" = "true" ]; then
+              browser=true
+            else
+              specs=$(echo "${reached}" | jq -r '.specs | join(",")')
+              [ -n "${specs}" ] && browser=true
+            fi
+          fi
+          groups='{"include":[]}'
+          if [ "${browser}" = "true" ]; then
+            groups=$(E2E_SPECS="${specs}" node scripts/browser-groups.mjs plan "${BROWSER_GROUPS}" | jq -c '{include: .}')
+          fi
           if [ "${mode}" = "full" ]; then
             shards=$(seq -s, -f '"%g"' 1 "${UNIT_SHARDS}")
             unit="{\"postgres\":[\"16\",\"18\"],\"shard\":[${shards}],\"of\":[\"${UNIT_SHARDS}\"]}"
@@ -107,11 +131,24 @@ jobs:
           fi
           echo "mode=${mode}" >> "$GITHUB_OUTPUT"
           echo "browser=${browser}" >> "$GITHUB_OUTPUT"
+          echo "groups=${groups}" >> "$GITHUB_OUTPUT"
+          echo "specs=${specs}" >> "$GITHUB_OUTPUT"
           echo "unit=${unit}" >> "$GITHUB_OUTPUT"
           echo "reads=${reads# }" >> "$GITHUB_OUTPUT"
           {
             echo "### CI: ${mode}"
             echo "Because of ${reason}. Browser tests: ${browser}."
+            if [ "${mode}" = "fast" ]; then
+              echo
+              if [ "${browser}" = "false" ]; then
+                echo "The change reaches no browser spec."
+              elif [ -z "${specs}" ]; then
+                echo "Every browser spec, in $(echo "${groups}" | jq '.include | length') groups, because:"
+              else
+                echo "These browser specs, in $(echo "${groups}" | jq '.include | length') groups: ${specs//,/, }. Because:"
+              fi
+              echo "${reached}" | jq -r '.why[] | "- \(.)"'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   static:
@@ -280,8 +317,9 @@ jobs:
     name: The image the browser tests run
     needs: scope
     if: needs.scope.outputs.browser == 'true'
-    # Built once and handed to each shard, so every shard runs the same image and the
-    # build is paid for once rather than three times.
+    # Built once and handed to each group, so every group runs the same image and the build is
+    # paid for once. The groups do not wait for it to start: they set up while it builds, and
+    # wait for it only when they need it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -296,16 +334,25 @@ jobs:
           retention-days: 1
 
   browser:
-    name: The exit criterion, in a browser (${{ matrix.group }})
-    needs: [scope, e2e-image]
+    name: The exit criterion, in a browser (group ${{ matrix.group }} of ${{ matrix.of }})
+    needs: scope
     if: needs.scope.outputs.browser == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # To see when the image's job has handed its image over.
+      actions: read
     strategy:
-      # One shard failing does not stop the others: each says what it found.
+      # One group failing does not stop the others: each says what it found.
       fail-fast: false
-      matrix:
-        # Three groups cut by how long their tests take (e2e/playwright.config.ts).
-        group: [a, b, c]
+      # The groups the run needs, cut by how long their specs take (scripts/browser-groups.mjs):
+      # every group on the full lane; on a pull request, those that hold a spec the change reaches.
+      matrix: ${{ fromJSON(needs.scope.outputs.groups) }}
+    env:
+      E2E_GROUP: ${{ matrix.group }}
+      E2E_GROUPS: ${{ matrix.of }}
+      # Empty on the full lane: every spec of the group.
+      E2E_SPECS: ${{ needs.scope.outputs.specs }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -314,7 +361,12 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      - name: Install the browser, beside the steps that follow
+        # It took from 16 seconds to almost 6 minutes (the system's packages): started here, it
+        # runs while the stack starts and the image is built, and is waited for before the walk.
+        run: |
+          nohup sh -c 'pnpm exec playwright install --with-deps chromium > "$RUNNER_TEMP/browser.log" 2>&1;
+            echo $? > "$RUNNER_TEMP/browser.status"' > /dev/null 2>&1 &
       - name: Postgres, an object store and Keycloak
         run: docker compose -f deploy/compose/compose.dev.yaml --profile sso up -d --wait
       - name: Keycloak has its realm
@@ -323,6 +375,27 @@ jobs:
             curl -fsS http://localhost:8180/realms/acme/.well-known/openid-configuration > /dev/null && exit 0
             sleep 2
           done
+          exit 1
+      - name: Build the CLI
+        # Fernhill is seeded with it, and specs in several groups deploy with it (widget-frame,
+        # widget-dev).
+        run: pnpm exec tsc -b
+      - name: Wait for the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 180); do
+            found=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?name=volvel-e2e-image" --jq .total_count)
+            [ "${found}" != "0" ] && exit 0
+            ended=$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json jobs \
+              --jq '.jobs[] | select(.name == "The image the browser tests run") | .conclusion')
+            if [ -n "${ended}" ] && [ "${ended}" != "success" ]; then
+              echo "The image's job ended without an image: ${ended}."
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "No image after 15 minutes."
           exit 1
       - uses: actions/download-artifact@v8
         with:
@@ -355,14 +428,10 @@ jobs:
           done
           docker logs platform
           exit 1
-      - name: Build the CLI
-        # Group c seeds Fernhill with it, and specs in every group deploy with it
-        # (widget-frame, widget-dev).
-        run: pnpm exec tsc -b
       - name: Seed Fernhill, the example the walk-throughs use
-        if: matrix.group == 'c'
-        # The phase walk-throughs sign in as Fernhill's people and use its data. Its outside
-        # systems are stand-ins on 4020, which the instance reaches on the host's network.
+        if: matrix.fernhill
+        # Only a group with a spec that walks Fernhill seeds it. Its outside systems are stand-ins
+        # on 4020, which the instance reaches on the host's network.
         run: |
           node examples/fernhill/stand-ins/server.mjs > /tmp/stand-ins.log 2>&1 &
           for i in $(seq 1 30); do
@@ -371,6 +440,11 @@ jobs:
           done
           cd examples/fernhill
           XDG_CONFIG_HOME="$RUNNER_TEMP/xdg" VOLVEL_URL=http://localhost:8080 node setup/setup.mjs
+      - name: The browser is installed
+        run: |
+          while [ ! -f "$RUNNER_TEMP/browser.status" ]; do sleep 2; done
+          tail -20 "$RUNNER_TEMP/browser.log"
+          exit "$(cat "$RUNNER_TEMP/browser.status")"
       - name: Walk the exit criterion, one group of it
         # Approval mail is kept as files the test reads, as a developer's machine can.
         env:
@@ -381,7 +455,13 @@ jobs:
           E2E_MAIL_DIR: /tmp/vx-mail
           # A source the data screens bind to: the stack's own Postgres.
           E2E_SOURCE_URL: postgres://platform:platform@localhost:54329/platform
-        run: E2E_GROUP=${{ matrix.group }} pnpm e2e
+          # Every Fernhill spec walks the one Fernhill seeded above, on one worker, beside the
+          # rest (e2e/playwright.config.ts says why). A group that seeded none says so.
+          E2E_FERNHILL_TENANT: fernhill
+          E2E_FERNHILL: ${{ matrix.fernhill && '1' || '0' }}
+          # Each spec's time, for the groups to be cut by (scripts/browser-groups.mjs record).
+          E2E_TIMES: ${{ github.workspace }}/browser-times.json
+        run: pnpm e2e
       - name: Logs
         if: failure()
         run: |
@@ -397,6 +477,13 @@ jobs:
           path: e2e/results
           retention-days: 7
           if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        if: needs.scope.outputs.specs == '' && !cancelled()
+        with:
+          name: browser-times-group-${{ matrix.group }}
+          path: browser-times.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   passed:
     name: CI passed

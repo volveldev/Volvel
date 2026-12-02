@@ -7,9 +7,9 @@ import { test } from "./test.ts";
 /**
  * The `setup` project: signs in each person the specs use, once, and saves their session to
  * `e2e/.auth/<who>.json` (not in git). Fernhill's people are signed in only when the instance
- * has Fernhill, which the CI groups that never use it do not seed (E2E_GROUP a and b).
+ * has Fernhill: a CI group with no Fernhill spec does not seed it, and says so (E2E_FERNHILL=0).
  */
-const withoutFernhill = process.env.E2E_GROUP === "a" || process.env.E2E_GROUP === "b";
+const withoutFernhill = process.env.E2E_FERNHILL === "0";
 
 for (const who of Object.keys(PEOPLE) as Who[]) {
   const one = PEOPLE[who];
