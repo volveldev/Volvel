@@ -143,6 +143,80 @@ export function mapError(
   return turnError("unreachable");
 }
 
+/** What a provider said when it refused a request or failed one, for the operator's log. */
+export interface ProviderSaid {
+  /** The HTTP status, or the status a streamed error stands for. */
+  status: number | null;
+  /** The provider's own name for the error: `invalid_request_error`, `INVALID_ARGUMENT`… */
+  errorType: string | null;
+  /** The provider's message, with anything like a key taken out, and at most 500 characters. */
+  error: string | null;
+}
+
+/** The longest message kept: enough for "tools.12.input_schema: …", not a whole body. */
+const MESSAGE_CHARS = 500;
+
+/** Keys as providers write them, whole or masked: `sk-ant-…`, `sk-proj-****abcd`, `AIza…`. */
+const KEY_LIKE = /\b(?:sk-[A-Za-z0-9_*.-]{4,}|AIza[A-Za-z0-9_-]{8,})/g;
+
+const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+
+/**
+ * Why a provider refused or failed a request, from what it answered, for the operator (#357):
+ * its status, its error type and its message. Never the request: not the key, which is taken out
+ * of the message wherever it appears (OpenAI names a refused key back, masked), not the body sent,
+ * and so never what the person wrote. Nothing when the provider did not answer, such as a lost
+ * connection or the egress guard's refusal.
+ *
+ * The person's words are `mapError`'s, and do not change with this.
+ */
+export function providerSaid(
+  error: unknown,
+  key: string,
+  answered: boolean,
+): ProviderSaid | undefined {
+  let status: number | undefined;
+  let read: unknown;
+  let fallback: string | undefined;
+  if (APICallError.isInstance(error)) {
+    status = error.statusCode;
+    if (status === undefined) return undefined;
+    try {
+      read = error.responseBody === undefined ? undefined : JSON.parse(error.responseBody);
+    } catch {
+      read = undefined;
+    }
+    fallback = error.message;
+  } else if (answered && error !== null && typeof error === "object") {
+    read = error;
+  } else {
+    return undefined;
+  }
+  // `{error: {type, message}}` (Anthropic), `{error: {type, code, message}}` (OpenAI),
+  // `{error: {code, status, message}}` (Gemini), or a streamed error with them at the top.
+  const outer = (read !== null && typeof read === "object" ? read : {}) as Record<string, unknown>;
+  const inner = (
+    outer.error !== null && typeof outer.error === "object" ? outer.error : outer
+  ) as Record<string, unknown>;
+  const errorType =
+    text(inner.type) ?? text(inner.status) ?? text(inner.code) ?? text(outer.type) ?? null;
+  const message = text(inner.message) ?? text(outer.message) ?? fallback;
+  if (status === undefined && typeof outer.statusCode === "number") status = outer.statusCode;
+  return {
+    status: status ?? null,
+    errorType: errorType === "error" ? null : errorType,
+    error: message === undefined ? null : withoutKey(message, key),
+  };
+}
+
+function withoutKey(message: string, key: string): string {
+  const out = (key.length >= 8 ? message.replaceAll(key, "[key]") : message).replace(
+    KEY_LIKE,
+    "[key]",
+  );
+  return out.length > MESSAGE_CHARS ? `${out.slice(0, MESSAGE_CHARS)}…` : out;
+}
+
 function safeJson(value: unknown): string | undefined {
   try {
     return JSON.stringify(value);

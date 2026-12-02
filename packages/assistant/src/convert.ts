@@ -22,8 +22,8 @@ import type {
   TurnRequest,
 } from "./adapter.js";
 import type { Message, ProviderMeta, ReasoningPart, TextPart } from "./conversation.js";
-import { type BodyCode, mapError, turnError } from "./errors.js";
-import type { StopReason, TurnEvent } from "./events.js";
+import { type BodyCode, mapError, providerSaid, turnError } from "./errors.js";
+import type { StopReason, TurnError, TurnEvent } from "./events.js";
 import { type Log, prepareTools, type TranslateSchema, translateSchema } from "./schema.js";
 
 type AssistantContent = Extract<LanguageModelV4Message, { role: "assistant" }>["content"];
@@ -208,6 +208,16 @@ export async function* streamTurn(
   aborted.catch(() => {});
   let reader: ReadableStreamDefaultReader<LanguageModelV4StreamPart> | undefined;
   let answered = false;
+  /**
+   * The error the step ends with, in the person's words; what the provider said goes to the log
+   * (#357), since those words cannot say why a request was refused.
+   */
+  const failed = (error: unknown, after: boolean): TurnError => {
+    const mapped = mapError(error, signal, { bodyCode, answered: after });
+    const said = mapped.kind === "canceled" ? undefined : providerSaid(error, request.key, after);
+    if (said) settings.log?.("The provider answered with an error", { kind: mapped.kind, ...said });
+    return mapped;
+  };
   const texts = new Map<string, { text: string; meta?: ProviderMeta | undefined }>();
   const reasonings = new Map<string, { text: string; meta?: ProviderMeta | undefined }>();
   let sawToolCall = false;
@@ -306,7 +316,7 @@ export async function* streamTurn(
           yield {
             type: "stop",
             reason: "error",
-            error: mapError(part.error, signal, { bodyCode, answered: true }),
+            error: failed(part.error, true),
           };
           return;
         case "finish": {
@@ -343,7 +353,7 @@ export async function* streamTurn(
       error: signal.aborted ? turnError("canceled") : turnError("provider_down"),
     };
   } catch (error) {
-    yield { type: "stop", reason: "error", error: mapError(error, signal, { bodyCode, answered }) };
+    yield { type: "stop", reason: "error", error: failed(error, answered) };
   } finally {
     if (onAbort) signal.removeEventListener("abort", onAbort);
     reader?.cancel().catch(() => {});
@@ -368,12 +378,33 @@ async function checkByListing(
   }
 }
 
-/** A provider's adapter, from its definition and the options every adapter is made with. */
+/**
+ * `log`, saying what a tool's schema lost once for each tool and not at every step: the same
+ * tools go with every step of a reply. Every other line goes through each time.
+ */
+export function oncePerTool(log: Log | undefined): Log | undefined {
+  if (!log) return undefined;
+  const told = new Set<string>();
+  return (message, details) => {
+    if (typeof details.tool === "string") {
+      const one = `${message}\u0000${details.tool}`;
+      if (told.has(one)) return;
+      told.add(one);
+    }
+    log(message, details);
+  };
+}
+
+/**
+ * A provider's adapter, from its definition and the options every adapter is made with. The
+ * control plane makes one for each reply, so a tool's lost keywords are logged once a reply.
+ */
 export function modelAdapter(
   definition: ModelAdapterDefinition,
   options: AdapterOptions,
 ): ProviderAdapter {
   const translate = definition.translateSchema ?? translateSchema;
+  const told = oncePerTool(options.log);
   return {
     id: definition.id,
     metaKey: definition.metaKey,
@@ -399,7 +430,7 @@ export function modelAdapter(
           bodyCode: definition.bodyCode,
           stopOf: definition.stopOf,
           onlyCurrentReasoning: definition.onlyCurrentReasoning,
-          log: options.log,
+          log: told,
         },
       ),
   };

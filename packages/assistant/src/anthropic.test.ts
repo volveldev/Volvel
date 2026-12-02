@@ -598,6 +598,125 @@ describe("The Anthropic adapter", () => {
     for (const one of urls) expect(one.startsWith(`${ANTHROPIC_BASE_URL}/`)).toBe(true);
   });
 
+  test("why Anthropic refused a request goes to the log, and the person's words stay as they are", async () => {
+    const lines: { message: string; details: Record<string, unknown> }[] = [];
+    const log = (message: string, details: Record<string, unknown>) =>
+      lines.push({ message, details });
+    const refused = lastStop(await run(fake([status(400, "400.json")], { log }).adapter, [ask]));
+    expect(refused.error).toEqual({
+      kind: "bad_request",
+      status: 400,
+      words: errorWords("bad_request"),
+    });
+    expect(lines).toEqual([
+      {
+        message: "The provider answered with an error",
+        details: {
+          kind: "bad_request",
+          status: 400,
+          errorType: "invalid_request_error",
+          error: "messages: text content blocks must be non-empty",
+        },
+      },
+    ]);
+
+    // An error streamed after Claude answered: the status its type stands for.
+    lines.length = 0;
+    const overloaded = await run(fake([stream("overloaded_mid_stream.sse")], { log }).adapter, [
+      ask,
+    ]);
+    expect(lastStop(overloaded).error?.words).toBe(errorWords("provider_down"));
+    expect(lines).toEqual([
+      {
+        message: "The provider answered with an error",
+        details: {
+          kind: "provider_down",
+          status: 529,
+          errorType: "overloaded_error",
+          error: "Overloaded",
+        },
+      },
+    ]);
+
+    // Stopped by the person, or never answered: nothing the provider said to log.
+    lines.length = 0;
+    const stopping = new AbortController();
+    const slow = fake([stream("text.sse", 200)], { log });
+    for await (const event of slow.adapter.stream(request([ask]), stopping.signal)) {
+      if (event.type === "text") stopping.abort();
+    }
+    await run(fake([], { unreachable: true, log }).adapter, [ask]);
+    expect(lines).toEqual([]);
+  });
+
+  test("the key, the request and the person's words never reach the log, even when a provider names the key back", async () => {
+    const lines: unknown[] = [];
+    const log = (message: string, details: Record<string, unknown>) =>
+      lines.push({ message, details });
+    const echoes =
+      (message: string): Reply =>
+      (res) => {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({ type: "error", error: { type: "authentication_error", message } }),
+        );
+      };
+    for (const message of [
+      `invalid x-api-key: ${KEY}`,
+      "Incorrect API key provided: sk-ant-api03-****************0000.",
+      `Key ${KEY.slice(0, 12)}…${KEY.slice(-4)} was revoked`,
+    ]) {
+      const events = await run(fake([echoes(message)], { log }).adapter, [ask]);
+      expect(lastStop(events).error?.words).toBe(errorWords("key_refused"));
+    }
+    expect(lines).toHaveLength(3);
+    const logged = JSON.stringify(lines);
+    expect(logged).not.toContain("MARKER");
+    expect(logged).not.toMatch(/sk-ant-[a-z0-9]/i);
+    expect(logged).not.toContain("How did run 01J go?");
+    expect(logged).not.toContain("You are the assistant.");
+    expect(logged).not.toContain("get_run");
+    expect(lines[0]).toEqual({
+      message: "The provider answered with an error",
+      details: {
+        kind: "key_refused",
+        status: 401,
+        errorType: "authentication_error",
+        error: "invalid x-api-key: [key]",
+      },
+    });
+  });
+
+  test("a tool whose schema cannot be given is logged once for the adapter, not at every step", async () => {
+    const lines: { message: string; details: Record<string, unknown> }[] = [];
+    const made = fake([stream("tool_use.sse"), stream("after_tool.sse")], {
+      log: (message, details) => lines.push({ message, details }),
+    });
+    const tools: TurnRequest["tools"] = [
+      ...TOOLS,
+      {
+        name: "refers_elsewhere",
+        description: "Has a $ref",
+        inputSchema: { type: "object", properties: { a: { $ref: "#/definitions/a" } } },
+      },
+    ];
+    for (let step = 0; step < 2; step += 1) {
+      for await (const _ of made.adapter.stream(
+        { ...request([ask]), tools },
+        new AbortController().signal,
+      )) {
+        // drained
+      }
+    }
+    expect(made.requests()).toHaveLength(2);
+    expect(lines).toEqual([
+      {
+        message: "A tool was left out: its schema cannot be given to this provider",
+        details: { tool: "refers_elsewhere", losses: ["$ref"] },
+      },
+    ]);
+  });
+
   test("the key never appears in an event, an error, a log line or a fixture", async () => {
     const lines: unknown[] = [];
     const log = (message: string, details: Record<string, unknown>) =>

@@ -483,7 +483,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
               provider: settings.provider,
-              adapter: assistantAdapter(kernel, settings.provider, signal),
+              adapter: assistantAdapter(kernel, settings.provider, signal, {
+                tenantId: params.t,
+                conversationId: params.id,
+              }),
               key: setup.key,
               model: settings.model,
               system: setup.system,
@@ -743,7 +746,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               conversationId: params.id,
               workspaceId: workspace?.id ?? null,
               provider: settings.provider,
-              adapter: assistantAdapter(kernel, settings.provider, signal),
+              adapter: assistantAdapter(kernel, settings.provider, signal, {
+                tenantId: params.t,
+                conversationId: params.id,
+              }),
               key: setup.key,
               model: settings.model,
               system: setup.system,

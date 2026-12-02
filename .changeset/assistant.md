@@ -46,6 +46,7 @@
 
 - **Tenant admins have two new settings** under Governance › AI assistant: whether Auto may be used (allowed by default; turning it off turns Auto off in every chat), and the flows and scripts the assistant may run without asking in Auto (empty by default). Both are audited, and travel with a tenant export.
 - **`ASSISTANT_AUTO_STEPS`** (default 25, from 1 to 200) sets the most provider calls Auto makes by itself on one task.
+- **The instance's log says why a provider refused a request.** When a person reads "The provider could not take this request." or another provider error, the log has "The provider answered with an error" at warn, with the provider, the tenant and the conversation, the status, the provider's error type and its message. Never the key, the request or what the person wrote. A tool whose schema a provider cannot take whole is logged once a reply, with the keywords it lost.
 
 ### For tenant developers
 

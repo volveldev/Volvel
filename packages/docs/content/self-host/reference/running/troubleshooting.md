@@ -37,6 +37,7 @@ Find the symptom, then the cause, then the page. Every message is as the instanc
 | The worker host logs "The control plane's MANAGED_WORKERS is not set to host, so it starts no workers through this host ... Asking again every 30 seconds." | `MANAGED_WORKERS` is not `host`. | Set `MANAGED_WORKERS=host`, or stop the host. |
 | A script's run fails with "The script ran out of memory" or "The script was stopped: the machine ran low on memory." | The script went past its `memoryMb`, or the machine ran low. | [Sizing and scaling](../../explanation/running/sizing-and-scaling). |
 | A sign-in answers 429 | More than 20 attempts a minute from one address and path. | Check `TRUSTED_PROXIES`: [Put a proxy in front](../../how-to/running/put-a-proxy-in-front). |
+| The AI assistant says "The provider could not take this request.", or another provider error | The provider refused the request or failed it. The instance logs "The provider answered with an error" at warn, with the provider, `tenantId`, `conversationId`, the `status`, the provider's `errorType` and its message as `error`. The key, the request and what the person wrote are never in it. | Read the provider's message. A tool whose schema the provider cannot take is logged once a reply: "A tool was left out: its schema cannot be given to this provider", or "A tool's schema lost keywords this provider does not take". |
 
 ## Addresses
 
