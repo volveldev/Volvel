@@ -462,6 +462,16 @@ describe("Gemini's errors in our words", () => {
     expect(JSON.stringify(events)).not.toContain("Please");
   });
 
+  test("a project with billing off is out of credit, not a refused key", async () => {
+    const { events } = await turn({ error: "billing_disabled" });
+    expect(stopOf(events).error).toEqual({
+      kind: "rate_limited",
+      status: 403,
+      cause: "out_of_credit",
+      words: errorWords("rate_limited", undefined, "out_of_credit"),
+    });
+  });
+
   test("a refusal by the egress guard and a refused connection are unreachable", async () => {
     const guarded = recordingFetch(() => new EgressRefused("refused"));
     const refused = await turn({ fetch: guarded.fetch });

@@ -60,9 +60,17 @@ const stopOf = (raw: string | undefined): StopReason | undefined => {
   return undefined;
 };
 
-/** Gemini answers a key it does not know with a 400 whose body says `API_KEY_INVALID`. */
-const bodyCode: BodyCode = (_status, body) =>
-  body.includes("API_KEY_INVALID") ? "key_refused" : undefined;
+/**
+ * Codes in Gemini's error bodies (`google.rpc.ErrorInfo` reasons) the status alone does not tell:
+ * - `API_KEY_INVALID`, a key Gemini does not know, comes with a 400;
+ * - `BILLING_DISABLED`, a Cloud project whose billing is off, comes with a 403, which would
+ *   otherwise read as a refused key. Waiting does not fix it, as with OpenAI's `insufficient_quota`.
+ */
+export const geminiBodyCode: BodyCode = (_status, body) => {
+  if (body.includes("API_KEY_INVALID")) return "key_refused";
+  if (body.includes("BILLING_DISABLED")) return { kind: "rate_limited", cause: "out_of_credit" };
+  return undefined;
+};
 
 interface ModelsPage {
   models?: {
@@ -129,7 +137,7 @@ export const geminiDefinition: ModelAdapterDefinition = {
       baseURL: baseURL ?? GEMINI_BASE_URL,
     }).languageModel(model),
   listModels,
-  bodyCode,
+  bodyCode: geminiBodyCode,
   stopOf,
 };
 

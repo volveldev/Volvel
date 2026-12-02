@@ -42,6 +42,7 @@ export {
   GEMINI_BASE_URL,
   GEMINI_SUGGESTED_MODEL,
   geminiAdapter,
+  geminiBodyCode,
   geminiDefinition,
 } from "./gemini.js";
 export {
