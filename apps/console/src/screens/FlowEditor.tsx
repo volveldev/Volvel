@@ -1,8 +1,10 @@
 import {
-  checkFlow,
   FLOW_STEPS,
-  FORM_RESERVED_NAMES,
+  type FlowProblem,
   type FlowBody as ManifestFlow,
+  manifestProblems,
+  problemsAt,
+  problemsOf,
   stepOutputSchema,
 } from "@volvel/manifest";
 import {
@@ -72,8 +74,8 @@ import { formatCombo, isTyping, keysOf, useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { useWide } from "../kit/layout.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { inWords } from "../kit/refusalWords.ts";
 import { retryAfter } from "../kit/retry.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
 import { StatePill, stateLabel } from "../kit/status.tsx";
@@ -86,8 +88,6 @@ import {
   ApprovalOutcomesNote,
   ApprovalWho,
   describeOutcome,
-  detailProblems,
-  MAX_TITLE,
 } from "./FlowApproval.tsx";
 import {
   CANVAS_COLORS,
@@ -117,24 +117,12 @@ import { FlowScopeContext, useFlowScopeSource } from "./FlowScope.tsx";
 import { StartPanel } from "./FlowStart.tsx";
 import { AnswerInput, AnswerRunsNote } from "./FlowStepAnswer.tsx";
 import { FailInput } from "./FlowStepFail.tsx";
-import { MAX_TAGS, ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
-import {
-  ForeachFailsWords,
-  ForeachInput,
-  ForeachRuns,
-  MAX_AT_ONCE,
-  runsWhat,
-} from "./FlowStepForeach.tsx";
-import { type Arrival, JOIN_PROBLEM, JoinArrivals, JoinGives } from "./FlowStepJoin.tsx";
-import { ChildInput, childFlowProblems, SubflowRuns, useChildFlow } from "./FlowStepRunFlow.tsx";
+import { ReachesFields, type StartSettings } from "./FlowStepFields.tsx";
+import { ForeachFailsWords, ForeachInput, ForeachRuns, runsWhat } from "./FlowStepForeach.tsx";
+import { type Arrival, JoinArrivals, JoinGives } from "./FlowStepJoin.tsx";
+import { ChildInput, SubflowRuns, useChildFlow } from "./FlowStepRunFlow.tsx";
 import { SetValues } from "./FlowStepSet.tsx";
-import {
-  missingInputs,
-  type PickableNode,
-  type Picked,
-  ScriptInputs,
-  updateGrants,
-} from "./FlowSteps.tsx";
+import { type PickableNode, type Picked, ScriptInputs, updateGrants } from "./FlowSteps.tsx";
 import { WaitInput } from "./FlowStepWait.tsx";
 import { useFlowRunLive } from "./Flows.tsx";
 import { FlowTestPanel, took } from "./FlowTestPanel.tsx";
@@ -196,7 +184,6 @@ interface FlowBody {
   layout?: Record<string, { x: number; y: number }>;
 }
 
-const NODE_ID = /^[a-z][a-z0-9_]*$/;
 const PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
 
 /** The name a script's step starts with: its last word, in what a step's name may hold. */
@@ -208,9 +195,6 @@ export function stepNameFor(path: string): string {
 }
 
 /** What the flow kind's schema allows in a step's text. */
-const MAX_EXPRESSION = 2000; // said as "2,000" in the problem below
-const MAX_APPROVAL_TITLE = MAX_TITLE;
-const MAX_CASES = 20;
 export const MAX_DESCRIPTION = 500;
 
 /**
@@ -488,348 +472,12 @@ export const keepsAddress = (node: FlowNode): boolean => {
 export const carryName = (ids: ReadonlySet<string>, from: string, to: string): Set<string> =>
   new Set(ids.has(from) ? [...ids, to] : ids);
 
-/** One thing wrong with a flow: what, and which step and field it is in, to go to it. */
-export interface Problem {
-  message: string;
-  node?: string;
-  /** The inspector field it is about: `script`, `title`, `inputs/<name>`… */
-  field?: string;
-  /** A flow other than this one that a refusal named: it is said, with a link to it. */
-  flow?: string;
-}
-
 /**
- * What the build and a deploy check about a flow's graph that the editor's own list did not
- * name, in words. A step the editor already names is left to it, so one fault is said once.
+ * One thing wrong with a flow, and the checker that finds them: in `@volvel/manifest`, so the
+ * assistant's `draft_flow` reports exactly what this editor draws (#266, POLISH-013).
  */
-export function manifestProblems(
-  nodes: Record<string, FlowNode>,
-  edges: GraphEdge[],
-  named: Problem[],
-): Problem[] {
-  let issues: { path: string; message: string }[];
-  try {
-    issues = checkFlow({ nodes, edges } as unknown as ManifestFlow);
-  } catch {
-    return [];
-  }
-  const seen = new Set(named.map((one) => one.node).filter(Boolean));
-  const out: Problem[] = [];
-  for (const issue of issues) {
-    const node = /^\/body\/nodes\/([^/]+)/.exec(issue.path)?.[1];
-    if (node && seen.has(node)) continue;
-    // A fault of the flow as a whole is said once, and only when nothing else is.
-    if (!node && named.length > 0) continue;
-    out.push({ message: inWords(`${issue.path} ${issue.message}`), ...(node ? { node } : {}) });
-  }
-  return out;
-}
-
-/** The expressions a step holds, to measure against the longest the kind takes. */
-function expressionsOf(node: FlowNode): string[] {
-  const out: string[] = [];
-  for (const key of ["items", "input", "flowFrom", "message", "detail", "with"]) {
-    const value = (node as Record<string, unknown>)[key];
-    if (typeof value === "string") out.push(value);
-  }
-  for (const key of ["values", "inputs", "headers"]) {
-    const map = (node as Record<string, unknown>)[key];
-    if (map && typeof map === "object")
-      for (const value of Object.values(map)) if (typeof value === "string") out.push(value);
-  }
-  for (const one of (node as { cases?: { when?: unknown }[] }).cases ?? [])
-    if (typeof one.when === "string") out.push(one.when);
-  return out;
-}
-
-/** What is wrong with a flow that can be seen without asking the server, as words. */
-export const problemsOf = (...args: Parameters<typeof problemsAt>): string[] =>
-  problemsAt(...args).map((one) => one.message);
-
-/** What is wrong with a flow that can be seen without asking the server, each with its place. */
-export function problemsAt(
-  nodes: Record<string, FlowNode>,
-  edges: GraphEdge[],
-  /** The scripts that are nodes with a form of their own, by path. */
-  specs: ReadonlyMap<string, PickableNode> = new Map(),
-  /** The keys of the tenant's groups of members, once read: an approval's group is checked against them. */
-  groups?: ReadonlySet<string>,
-  /** The workspace's flows by path, once read: a step's flow is checked to be one that can be started. */
-  flows?: ReadonlyMap<string, { starts: string[] }>,
-): Problem[] {
-  const problems: Problem[] = [];
-  const ids = Object.keys(nodes);
-  const answers = ids.some((id) => nodes[id]?.type === "respond");
-  if (!ids.some((id) => nodes[id]?.type === "trigger"))
-    problems.push({ message: "Add a way for the flow to start." });
-  const reached = new Set(edges.map((edge) => edge.to));
-  for (const edge of edges) {
-    const from = nodes[edge.from];
-    if (!from) continue;
-    if (from.type === "fail") {
-      problems.push({
-        message: `${edge.from} ends the flow, so nothing can follow it.`,
-        node: edge.from,
-      });
-    } else if (from.type === "branch") {
-      const cases = ((from.cases as { name: string }[] | undefined) ?? []).map((one) => one.name);
-      if (edge.output === undefined && !edge.error) {
-        problems.push({
-          message: `A connection leaves ${edge.from} to ${edge.to} without saying which case it follows.`,
-          node: edge.from,
-        });
-      } else if (
-        edge.output !== undefined &&
-        edge.output !== OTHERWISE &&
-        !cases.includes(edge.output)
-      ) {
-        problems.push({
-          message: `${edge.from} has no case "${edge.output}", and a connection leaves by it to ${edge.to}.`,
-          node: edge.from,
-        });
-      }
-    }
-  }
-  for (const id of ids) {
-    const node = nodes[id] as FlowNode;
-    if (node.type === "branch") {
-      const names = ((node.cases as { name: string }[] | undefined) ?? []).map((one) => one.name);
-      if (new Set(names).size !== names.length || names.includes(OTHERWISE)) {
-        problems.push({
-          message: `${id} needs a different name for each case, and "${OTHERWISE}" is taken.`,
-          node: id,
-          field: "cases",
-        });
-      }
-    }
-    if (node.type !== "trigger" && !reached.has(id))
-      problems.push({ message: `Nothing leads to ${id}.`, node: id });
-    // With none, "Nothing leads to" says it; with one, the join waits for nothing.
-    if (node.type === "join" && edges.filter((edge) => edge.to === id).length === 1)
-      problems.push({ message: JOIN_PROBLEM, node: id });
-    if (node.type === "script" && !node.script)
-      problems.push({ message: `${id} has no script chosen.`, node: id, field: "script" });
-    const spec = node.type === "script" ? specs.get(String(node.script)) : undefined;
-    for (const missing of spec ? missingInputs(spec, node) : []) {
-      problems.push({ message: `${id} needs: ${missing}.`, node: id, field: "inputs" });
-    }
-    if (node.type === "trigger") {
-      const trigger = node.trigger as {
-        type: string;
-        respond?: string;
-        title?: string;
-        verify?: { header?: string; secret?: string; signed?: string; timestampHeader?: string };
-        tags?: string[];
-        fields?: { name: string; label: string; type: string; options?: string[] }[];
-      };
-      if (trigger.type === "webhook" && trigger.respond === "flow" && !answers) {
-        problems.push({
-          message: `${id} waits for the flow to answer. Add an Answer step.`,
-          node: id,
-        });
-      }
-      if (trigger.type === "webhook" && trigger.verify && !trigger.verify.secret) {
-        problems.push({
-          message: `${id} checks a signature and has no secret chosen.`,
-          node: id,
-          field: "secret",
-        });
-      }
-      if (
-        trigger.type === "webhook" &&
-        trigger.verify?.signed?.includes("{timestamp}") &&
-        !trigger.verify.timestampHeader
-      ) {
-        problems.push({
-          message: `${id} signs the timestamp and names no header it is sent in.`,
-          node: id,
-          field: "verify-timestamp-header",
-        });
-      }
-      if ((trigger.tags ?? []).length > MAX_TAGS) {
-        problems.push({
-          message: `${id} gives more than ${MAX_TAGS} tags.`,
-          node: id,
-          field: "tags",
-        });
-      }
-      if (trigger.type === "form") {
-        if (!trigger.title)
-          problems.push({ message: `${id} needs a title for its form.`, node: id, field: "title" });
-        const names = (trigger.fields ?? []).map((field) => field.name);
-        if (new Set(names).size !== names.length || names.some((name) => !NODE_ID.test(name))) {
-          problems.push({
-            message: `${id} needs a different name for each question, in lowercase letters.`,
-            node: id,
-            field: "fields",
-          });
-        }
-        for (const field of trigger.fields ?? []) {
-          if (FORM_RESERVED_NAMES.includes(field.name))
-            problems.push({
-              message: `${id} has a question called "${field.name}", which is kept for the form itself. Choose another name.`,
-              node: id,
-              field: "fields",
-            });
-          if (!field.label)
-            problems.push({
-              message: `${id} has a question with no text.`,
-              node: id,
-              field: "fields",
-            });
-          if (field.type === "select" && (field.options ?? []).length === 0) {
-            problems.push({
-              message: `${id} has a list with nothing in it: ${field.label}.`,
-              node: id,
-              field: "fields",
-            });
-          }
-        }
-      }
-    }
-    if (
-      node.type === "foreach" &&
-      typeof node.concurrency === "number" &&
-      (node.concurrency < 1 || node.concurrency > MAX_AT_ONCE)
-    ) {
-      problems.push({
-        message: `${id} runs ${node.concurrency} at once: choose from 1 to ${MAX_AT_ONCE}.`,
-        node: id,
-        field: "concurrency",
-      });
-    }
-    for (const [field, seconds] of [
-      ["seconds", node.type === "delay" ? node.seconds : undefined],
-      ["timeout", node.type === "approval" ? node.timeoutSeconds : undefined],
-    ] as const) {
-      if (typeof seconds === "number" && seconds > 2592000) {
-        problems.push({
-          message: `${id} waits longer than the most allowed, 30 days.`,
-          node: id,
-          field,
-        });
-      }
-    }
-    if (node.type === "subflow" && node.flowFrom === undefined && !node.flow) {
-      problems.push({ message: `${id} has no flow chosen.`, node: id, field: "flow" });
-    }
-    for (const found of childFlowProblems(id, node, flows)) problems.push({ ...found, node: id });
-    if (node.type === "delay" && typeof node.until === "string" && node.until.trim() === "")
-      problems.push({
-        message: `${id} needs a date and time to wait until.`,
-        node: id,
-        field: "until",
-      });
-    if ((node.type === "subflow" || node.type === "foreach") && node.flowFrom !== undefined) {
-      if (!node.flowFrom)
-        problems.push({
-          message: `${id} needs an expression that gives the flow to start.`,
-          node: id,
-          field: "flowFrom",
-        });
-      if (((node.allow as string[] | undefined) ?? []).length === 0) {
-        problems.push({
-          message: `${id} needs at least one flow it may start.`,
-          node: id,
-          field: "allow",
-        });
-      }
-    }
-    // A field a step needs, left empty: the draft keeps it, and it is said here, and at deploy.
-    const empty = (value: unknown) => typeof value !== "string" || value.trim() === "";
-    if (node.type === "approval" && groups) {
-      for (const group of (node.approvers as { groups?: string[] } | undefined)?.groups ?? []) {
-        if (!groups.has(group)) {
-          problems.push({
-            message: `${id} asks the group ${group}, which this tenant does not have. Choose another group, or ask a tenant admin to make it.`,
-            node: id,
-            field: "approvers",
-          });
-        }
-      }
-    }
-    if (node.type === "approval") {
-      for (const found of detailProblems(id, node))
-        problems.push({ ...found, node: id, field: "detail" });
-    }
-    if (node.type === "approval" && empty(node.title))
-      problems.push({ message: `${id} needs a title for the approval.`, node: id, field: "title" });
-    if (
-      node.type === "approval" &&
-      typeof node.title === "string" &&
-      node.title.length > MAX_APPROVAL_TITLE
-    )
-      problems.push({
-        message: `${id} has a title of more than ${MAX_APPROVAL_TITLE} letters. Make it shorter.`,
-        node: id,
-        field: "title",
-      });
-    if (node.type === "branch" && ((node.cases as unknown[] | undefined) ?? []).length > MAX_CASES)
-      problems.push({
-        message: `${id} has more than ${MAX_CASES} cases. Join some, or split it in two.`,
-        node: id,
-        field: "cases",
-      });
-    const tooLong = expressionsOf(node).some((text) => text.length > MAX_EXPRESSION);
-    if (tooLong)
-      problems.push({
-        message: `${id} has an expression longer than 2,000 letters. Move part of it to a Set step.`,
-        node: id,
-      });
-    if (node.type === "fail" && empty(node.message))
-      problems.push({ message: `${id} needs a message to fail with.`, node: id, field: "message" });
-    if (
-      node.type === "branch" &&
-      ((node.cases as { when?: unknown }[] | undefined) ?? []).some((one) => empty(one.when))
-    )
-      problems.push({
-        message: `${id} has a case with no condition.`,
-        node: id,
-        field: `when-${((node.cases as { when?: unknown }[]) ?? []).findIndex((one) => empty(one.when))}`,
-      });
-    if (
-      node.type === "set" &&
-      Object.values((node.values as Record<string, unknown> | undefined) ?? {}).some(empty)
-    )
-      problems.push({
-        message: `${id} has a value with no expression.`,
-        node: id,
-        field: "values",
-      });
-    if (node.type === "foreach" && empty(node.items))
-      problems.push({
-        message: `${id} needs an expression that gives the items to go through.`,
-        node: id,
-        field: "items",
-      });
-    if (node.type === "foreach" && !node.script && !node.flow && node.flowFrom === undefined)
-      problems.push({
-        message: `${id} needs a script or a flow to run for each item.`,
-        node: id,
-        field: "script",
-      });
-    if (
-      node.type === "trigger" &&
-      (node.trigger as { type: string; event?: string }).type === "event" &&
-      !(node.trigger as { event?: string }).event
-    ) {
-      problems.push({ message: `${id} has no event chosen.`, node: id, field: "event" });
-    }
-    const eventFilter =
-      node.type === "trigger" && (node.trigger as { type: string }).type === "event"
-        ? (node.trigger as { filter?: string }).filter
-        : undefined;
-    // An event start has no `trigger` to read: its filter is over `event`.
-    if (eventFilter && /(^|[^\w.])trigger\s*[.[]/.test(eventFilter)) {
-      problems.push({
-        message: `${id}'s filter reads trigger, which an event start does not have. Read the event instead: event.payload or event.name.`,
-        node: id,
-        field: "filter",
-      });
-    }
-  }
-  return problems;
-}
+export type Problem = FlowProblem;
+export { manifestProblems, problemsAt, problemsOf };
 
 /** Pastes the steps in the clipboard's text, and says what could not be pasted and why. */
 function pasteText(text: string, paste: (clip: Clip) => void) {
@@ -1123,6 +771,40 @@ export function FlowEditor({
   // The toast outlives the render that made it: Undo reaches the one that is current.
   const undoRef = useRef(undo);
   undoRef.current = undo;
+
+  /**
+   * A change the assistant proposed, applied here by Apply (#266): one step to undo, labeled as
+   * the assistant's, saved by the autosave as any change is. Steps that were already there keep
+   * where they are on the canvas.
+   */
+  const applyBody = (body: FlowBody) => {
+    history.record(APPLIED_LABEL);
+    const shown = directionOf(body.direction);
+    const was = new Map(nodes.map((node) => [node.id, node.position]));
+    const laid = { ...autoLayout(body.nodes, body.edges, shown), ...(body.layout ?? {}) };
+    setDirection(shown);
+    setDescription(body.description ?? "");
+    setNodes(
+      Object.entries(body.nodes).map(([id, node]) => ({
+        id,
+        type: "flow",
+        position: was.get(id) ?? laid[id] ?? { x: 0, y: 0 },
+        data: { id, node },
+        ...(id === selected ? { selected: true } : {}),
+      })) as CanvasNode[],
+    );
+    setEdges(body.edges.map((edge, at) => toCanvasEdge(edge, at, (id) => body.nodes[id]?.type)));
+    if (selected && !body.nodes[selected]) setSelected(undefined);
+    touch();
+  };
+  // The assistant's proposals for this draft are applied here, while it is open (decision 0010, 3).
+  const { applying } = useProposalApplier({
+    kind: "flow",
+    path: opened,
+    read: () => toSend.current() as unknown as Record<string, unknown>,
+    write: (body) => applyBody(body as unknown as FlowBody),
+    readOnly,
+  });
 
   const open = useCallback(
     (body: FlowBody) => {
@@ -2635,6 +2317,7 @@ export function FlowEditor({
             />
           </Appear>
           <div className="relative min-h-0 flex-1">
+            <ApplyingNotice applying={applying} />
             <CanvasDirection.Provider value={direction}>
               <NodeLooks.Provider value={looks}>
                 <NodeProblems.Provider value={problemsByNode}>

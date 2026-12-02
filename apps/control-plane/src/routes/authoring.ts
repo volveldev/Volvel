@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { frontmatterOf, isFeedbackTable } from "@volvel/docs-engine";
+import { frontmatterOf } from "@volvel/docs-engine";
 import {
   type DashboardBody,
   type FlowBody,
@@ -11,12 +11,10 @@ import {
   renderResourceFiles,
 } from "@volvel/manifest";
 import { Type } from "typebox";
-import { mutate } from "../kernel/audit.js";
 import {
   activeConsoleManaged,
   composeDrafts,
   deployDrafts,
-  deriveSchemas,
   discardDraft,
   draftsUsedBy,
   isCodeKind,
@@ -24,6 +22,15 @@ import {
 } from "../kernel/authoring.js";
 import { dashboardsNaming } from "../kernel/dashboard-queries.js";
 import { describeChange } from "../kernel/describe.js";
+import {
+  enterDrafts,
+  fitsHeld,
+  type Held,
+  mayWriteCode as mayWriteCodeAs,
+  previewDrafts,
+  saveDraftAs,
+  screenAt as screenAtFor,
+} from "../kernel/drafts.js";
 import { badRequest, forbidden, HttpError, notFound } from "../kernel/errors.js";
 import { contentHash, setBasisTo } from "../kernel/execution/basis.js";
 import { bundleManifest, storeBundle } from "../kernel/execution/bundles.js";
@@ -156,8 +163,6 @@ const Summary = Type.Object({
   ),
 });
 
-class DryRun extends Error {}
-
 /** Writing resources in the console: drafts, and deploying them. */
 export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
   return async (app) => {
@@ -216,44 +221,9 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     });
 
     /** Writing code needs its own permission, and the tenant's switch to be on. */
-    const mayWriteCode = async (ctx: RequestContext, workspace: WorkspaceRef) => {
-      await ctx.authorize("code:write", {
-        tenantId: workspace.tenantId,
-        workspaceId: workspace.id,
-      });
-      const tenant = await db
-        .selectFrom("tenant")
-        .select("console_code")
-        .where("id", "=", workspace.tenantId)
-        .executeTakeFirstOrThrow();
-      if (!tenant.console_code) {
-        throw new HttpError(
-          403,
-          "console_code_off",
-          "Writing code in the console is turned off for this tenant. Code is deployed from its repository. Someone who may change the tenant can turn it on under Repository.",
-        );
-      }
-    };
-
-    /**
-     * The kinds someone may write and deploy who holds nothing wider: whoever
-     * maintains interfaces, and whoever writes documentation. Each is held to
-     * its own kind and to an app that serves it. Never code.
-     */
-    interface Held {
-      interface: boolean;
-      doc: boolean;
-    }
-    const fits = (held: Held, kind: string, body: unknown, path: string) => {
-      const app = kind === "app" ? (body as { interface?: unknown; docs?: unknown } | null) : null;
-      return (
-        (held.interface && (kind === "interface" || typeof app?.interface === "string")) ||
-        // The one table a writer of documentation drafts and deploys: the workspace's table of
-        // its sites' answers, with exactly its columns. Drafting and deploying share this check.
-        (held.doc &&
-          (kind === "doc" || typeof app?.docs === "string" || isFeedbackTable(kind, path, body)))
-      );
-    };
+    const mayWriteCode = (ctx: RequestContext, workspace: WorkspaceRef) =>
+      mayWriteCodeAs(kernel, ctx, workspace);
+    const fits = fitsHeld;
 
     /**
      * Enters a workspace for someone who holds `needs`, or who holds only one
@@ -267,46 +237,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     ): Promise<{ workspace: WorkspaceRef; full: boolean; held: Held }> {
       const workspace = await findWorkspace(kernel, params.t, params.w);
       ctx.workspace = workspace;
-      const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-      const everything = { interface: true, doc: true };
-      if (await ctx.allowed(needs, at)) return { workspace, full: true, held: everything };
-      const verb = needs.endsWith(":read") ? "read" : "write";
-      const held = {
-        interface: await ctx.allowed(`interface:${verb}`, at),
-        doc: await ctx.allowed(`doc:${verb}`, at),
-      };
-      if (held.interface || held.doc) return { workspace, full: false, held };
-      // Refuses, in the words every other route uses.
-      await ctx.authorize(needs, at);
-      return { workspace, full: true, held: everything };
+      return { workspace, ...(await enterDrafts(ctx, workspace, needs)) };
     }
 
     /** Whether what is at a path now, deployed or drafted, is of a kind the caller is held to. */
-    async function screenAt(
-      workspace: WorkspaceRef,
-      path: string,
-      held: Held,
-    ): Promise<boolean | null> {
-      const [live, draft] = await Promise.all([
-        db
-          .selectFrom("resource")
-          .select(["kind", "body"])
-          .where("workspace_id", "=", workspace.id)
-          .where("path", "=", path)
-          .executeTakeFirst(),
-        db
-          .selectFrom("resource_draft")
-          .select(["kind", "body", "deleted"])
-          .where("workspace_id", "=", workspace.id)
-          .where("path", "=", path)
-          .executeTakeFirst(),
-      ]);
-      if (!live && !draft) return null;
-      const liveOk = !live || fits(held, live.kind, live.body, path);
-      // A draft that removes something says nothing of what it is. What it removes does.
-      const draftOk = !draft || (draft.deleted ? liveOk : fits(held, draft.kind, draft.body, path));
-      return liveOk && draftOk;
-    }
+    const screenAt = (workspace: WorkspaceRef, path: string, held: Held) =>
+      screenAtFor(kernel, workspace, path, held);
 
     app.get(
       `${base}/drafts`,
@@ -741,60 +677,29 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, body }) => {
-        const { workspace, full, held } = await enter(ctx, params, "resource:write");
+        const workspace = await findWorkspace(kernel, params.t, params.w);
+        ctx.workspace = workspace;
         const path = pathOf(params);
-        if (!full) {
-          const there = await screenAt(workspace, path, held);
-          const theirs = body.deleted ? there === true : fits(held, body.kind, body.body, path);
-          if (!theirs || there === false) throw forbidden("resource:write");
-        }
-        if (isCodeKind(body.kind)) await mayWriteCode(ctx, workspace);
-        await requireStanding(kernel, ctx, workspace, [
-          { kind: body.kind, path, body: body.body, deleted: body.deleted },
-        ]);
-        const saved = await ctx.mutate((trx, audit) =>
-          saveDraft(kernel, trx, audit, workspace, ctx.principal, {
-            kind: body.kind,
-            schemaVersion: body.schemaVersion,
-            body: body.body,
-            deleted: body.deleted,
-            revision: body.revision,
-            create: body.create,
-            renameDashboards: full,
-            path,
-            ...(body.path !== undefined && body.path !== path
-              ? { moveTo: movedPath(body.path) }
-              : {}),
-            ...(body.title !== undefined ? { title: body.title } : {}),
-          }),
-        );
+        // The one save of a draft, which the assistant's draft tools make too (#266).
+        const saved = await saveDraftAs(kernel, ctx, workspace, {
+          kind: body.kind,
+          schemaVersion: body.schemaVersion,
+          body: body.body,
+          deleted: body.deleted,
+          revision: body.revision,
+          create: body.create,
+          path,
+          ...(body.path !== undefined && body.path !== path
+            ? { moveTo: movedPath(body.path) }
+            : {}),
+          ...(body.title !== undefined ? { title: body.title } : {}),
+        });
         const owned = await ownership(workspace.id, [saved.draft.key]);
-        const schemaTaskId =
-          body.kind === "script" && !body.deleted
-            ? await deriveSchemas(kernel, workspace, ctx.principal, saved.draft)
-            : undefined;
         return {
           ...summarize(saved.draft, owned.get(saved.draft.key)),
           body: saved.draft.body,
-          ...(schemaTaskId ? { schemaTaskId } : {}),
-          ...(body.kind === "interface" && !body.deleted
-            ? {
-                problems: await interfaceProblems(
-                  kernel,
-                  workspace,
-                  saved.draft.body as unknown as InterfaceBody,
-                ),
-              }
-            : {}),
-          ...(body.kind === "dashboard" && !body.deleted
-            ? {
-                problems: await dashboardProblems(
-                  kernel,
-                  workspace,
-                  saved.draft.body as unknown as DashboardBody,
-                ),
-              }
-            : {}),
+          ...(saved.schemaTaskId ? { schemaTaskId: saved.schemaTaskId } : {}),
+          ...(saved.problems ? { problems: saved.problems } : {}),
         };
       },
     );
@@ -1182,38 +1087,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             throw forbidden("deployment:read");
           }
         }
-        const workspace = at;
-        let summary: Awaited<ReturnType<typeof deployDrafts>>["summary"] | undefined;
-        try {
-          // What a deploy would refuse the caller for SQL or a data source's table, this says too.
-          let pending = db
-            .selectFrom("resource_draft")
-            .select(["kind", "path", "body", "deleted"])
-            .where("workspace_id", "=", workspace.id);
-          if (paths) pending = pending.where("path", "in", paths);
-          await requireStanding(kernel, ctx, workspace, await pending.execute(), {
-            deploying: true,
-          });
-          await mutate(db, ctx.actor, async (trx, audit) => {
-            summary = (await deployDrafts(kernel, trx, audit, workspace, ctx.principal, { paths }))
-              .summary;
-            throw new DryRun();
-          });
-        } catch (error) {
-          if (error instanceof HttpError && error.statusCode < 500) {
-            return {
-              possible: false,
-              refusal: {
-                code: error.problemCode,
-                detail: error.message,
-                errors: error.issues ?? [],
-              },
-              summary: null,
-            };
-          }
-          if (!(error instanceof DryRun)) throw error;
-        }
-        return { possible: true, refusal: null, summary: summary ?? null };
+        return previewDrafts(kernel, ctx, at, paths);
       },
     );
 

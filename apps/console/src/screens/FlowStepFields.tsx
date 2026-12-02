@@ -1,3 +1,4 @@
+import { MAX_START_TAGS } from "@volvel/manifest";
 import {
   Button,
   ComboboxField,
@@ -159,7 +160,7 @@ export function switchStart(
 }
 
 /** The most tags a start may give a run. */
-export const MAX_TAGS = 10;
+export const MAX_TAGS = MAX_START_TAGS;
 
 /** The rows of a tag list as they are saved: the blank ones are not, as a tag cannot be empty. */
 const savedTags = (rows: string[]) => rows.map((one) => one.trim()).filter(Boolean);
