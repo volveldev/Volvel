@@ -15,6 +15,7 @@ import {
   type LanguageModelV4,
   type LanguageModelV4CallOptions,
   type LanguageModelV4StreamPart,
+  type SharedV4ProviderOptions,
 } from "@ai-sdk/provider";
 import type {
   AdapterOptions,
@@ -141,14 +142,59 @@ export const anthropicBodyCode: BodyCode = (status, body) => {
   return typeof type === "string" ? ERROR_TYPES[type] : undefined;
 };
 
+/** The package's option that puts `cache_control` on a block, for the default five minutes. */
+const cacheHere = (given: SharedV4ProviderOptions | undefined): SharedV4ProviderOptions => ({
+  ...given,
+  anthropic: { ...given?.anthropic, cacheControl: { type: "ephemeral" } },
+});
+
 /**
- * The package's model, with what each request of ours carries: adaptive thinking when the model
- * takes it. A refusal's category goes to the log, never to an event; the guard's refusal is
- * logged in its own words before the step says only that the provider could not be reached.
+ * A request with Anthropic's prompt cache marked, at three of the four breakpoints a request may
+ * have (#354). The cache is a prefix in the order tools, system, messages, so:
+ * - the last tool caches every tool's schema, most of each request (48 tools, about 8k tokens)
+ *   and the same for every message of a tenant;
+ * - the system text caches the tools with it. It stays the same through the steps of a reply and
+ *   changes only with the screen or the mode, when the tools still hit;
+ * - the last message caches the history so far, which the next step reads back (#353 keeps it the
+ *   same bytes). Its last block is the person's text or a tool result, which both take one.
+ *
+ * OpenAI and Gemini cache by themselves; Anthropic caches only what is marked.
+ */
+export function withCacheBreakpoints(
+  options: LanguageModelV4CallOptions,
+): LanguageModelV4CallOptions {
+  const { tools, prompt } = options;
+  const lastTool = (tools?.length ?? 0) - 1;
+  const lastMessage = prompt.length - 1;
+  return {
+    ...options,
+    ...(tools
+      ? {
+          tools: tools.map((tool, at) =>
+            at === lastTool && tool.type === "function"
+              ? { ...tool, providerOptions: cacheHere(tool.providerOptions) }
+              : tool,
+          ),
+        }
+      : {}),
+    prompt: prompt.map((message, at) =>
+      message.role === "system" || at === lastMessage
+        ? { ...message, providerOptions: cacheHere(message.providerOptions) }
+        : message,
+    ),
+  };
+}
+
+/**
+ * The package's model, with what each request of ours carries: the prompt cache's breakpoints,
+ * and adaptive thinking when the model takes it. A refusal's category goes to the log, never to
+ * an event; the guard's refusal is logged in its own words before the step says only that the
+ * provider could not be reached.
  */
 function ourModel(model: LanguageModelV4, log: Log | undefined): LanguageModelV4 {
-  const withThinking = (options: LanguageModelV4CallOptions): LanguageModelV4CallOptions =>
-    takesAdaptiveThinking(model.modelId)
+  const ours = (given: LanguageModelV4CallOptions): LanguageModelV4CallOptions => {
+    const options = withCacheBreakpoints(given);
+    return takesAdaptiveThinking(model.modelId)
       ? {
           ...options,
           providerOptions: {
@@ -157,6 +203,7 @@ function ourModel(model: LanguageModelV4, log: Log | undefined): LanguageModelV4
           },
         }
       : options;
+  };
   return {
     specificationVersion: model.specificationVersion,
     provider: model.provider,
@@ -164,10 +211,10 @@ function ourModel(model: LanguageModelV4, log: Log | undefined): LanguageModelV4
     get supportedUrls() {
       return model.supportedUrls;
     },
-    doGenerate: (options) => model.doGenerate(withThinking(options)),
+    doGenerate: (options) => model.doGenerate(ours(options)),
     async doStream(options) {
       try {
-        const result = await model.doStream(withThinking(options));
+        const result = await model.doStream(ours(options));
         return { ...result, stream: result.stream.pipeThrough(logRefusals(log)) };
       } catch (error) {
         if (error instanceof Error && error.name === "EgressRefused") {

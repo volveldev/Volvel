@@ -23,4 +23,6 @@ Checked by: writer, code, 2026-12-02. Nothing was run for this page. A claim not
 | Stopped until the 1st of the next month (UTC) or until the cap is raised | `apps/console/src/assistant/chat.ts:133`, `apps/console/src/screens/AssistantSettings.tsx:673` | writer, code, 2026-12-02 | holds |
 | The settings screen says "Stopped for this month." | `apps/console/src/screens/AssistantSettings.tsx:673` | writer, code, 2026-12-02 | holds |
 | A cap below this month's use stops it at once | `apps/control-plane/src/routes/assistant.ts:245`, `apps/control-plane/src/routes/assistant-replies.ts:129` | writer, code, 2026-12-02 | holds |
+| What a step sends again is read from the prompt cache; OpenAI and Gemini cache by themselves, Volvel marks Anthropic's | `packages/assistant/src/anthropic.ts:163` (#354) | builder, code and unit test, 2026-12-02 | holds |
+| Tokens read from the cache are counted as sent and toward the cap | `packages/assistant/src/convert.ts:321`, `:323`, `apps/control-plane/src/kernel/conversations.ts:217` | builder, code, 2026-12-02 | holds |
 
