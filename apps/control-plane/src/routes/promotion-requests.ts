@@ -3,6 +3,7 @@ import { newId } from "@volvel/db";
 import { Type } from "typebox";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
 import { previewPromotion, promote, promotionOf } from "../kernel/execution/promote.js";
+import { decidedWords, deciderLabel } from "../kernel/flows/decided-words.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
@@ -54,7 +55,16 @@ export const PromotionRequest = Type.Object({
   ]),
   requestedBy: Who,
   createdAt: Time,
-  decidedBy: Type.Union([Who, Type.Null()]),
+  decidedBy: Type.Union([
+    Type.Object({
+      ...Who.properties,
+      text: Type.String({
+        description:
+          "Who decided, as the console says it: “Jane decided”, or a service account's “Nightly agent decided”.",
+      }),
+    }),
+    Type.Null(),
+  ]),
   decidedAt: Type.Union([Time, Type.Null()]),
   comment: NullableString,
   sourceVersionNow: Type.Union([Type.Integer(), Type.Null()], {
@@ -122,14 +132,14 @@ export async function describeRequests(kernel: Kernel, ctx: RequestContext, rows
         .where("id", "in", ids("service_account"))
         .execute()
     : [];
+  const deciderOf = (type: string, id: string | null) => ({
+    type,
+    ...(type === "member"
+      ? members.find((one) => one.id === id)
+      : accounts.find((one) => one.id === id)),
+  });
   const nameOf = (type: string | null, id: string | null) =>
-    type === "member"
-      ? (members.find((one) => one.id === id)?.name ??
-        members.find((one) => one.id === id)?.email ??
-        "A member")
-      : type === "service_account"
-        ? (accounts.find((one) => one.id === id)?.name ?? "A service account")
-        : "Volvel";
+    type === "member" || type === "service_account" ? deciderLabel(deciderOf(type, id)) : "Volvel";
   const decides = new Map<string, boolean>();
   for (const target of new Set(rows.map((row) => row.target_workspace_id))) {
     decides.set(
@@ -163,6 +173,10 @@ export async function describeRequests(kernel: Kernel, ctx: RequestContext, rows
           type: row.decided_by_type,
           id: row.decided_by_id,
           name: nameOf(row.decided_by_type, row.decided_by_id),
+          text:
+            row.decided_by_type === "member" || row.decided_by_type === "service_account"
+              ? decidedWords(deciderOf(row.decided_by_type, row.decided_by_id), null)
+              : `${nameOf(row.decided_by_type, row.decided_by_id)} decided`,
         }
       : null,
     decidedAt: isoOrNull(row.decided_at),

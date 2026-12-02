@@ -2434,7 +2434,13 @@ describe("retrying a flow run", () => {
     expect((await alice.get(`${ws()}/flow-runs/${id}/retry-plan`)).body).toMatchObject({
       kept: ["gate"],
       again: ["b", "c"],
-      approvalsKept: [{ node: "gate", decidedBy: expect.any(String) }],
+      approvalsKept: [
+        {
+          node: "gate",
+          decidedBy: expect.any(String),
+          decided: expect.stringMatching(/ decided$/),
+        },
+      ],
     });
     await new Promise((resolve) => setTimeout(resolve, 1600));
     const started = await retry(id, { from: "failed" });

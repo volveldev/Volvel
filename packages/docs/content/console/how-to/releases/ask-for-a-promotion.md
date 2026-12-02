@@ -37,7 +37,7 @@ If you ask again, the new request replaces the pending one for the same two work
 
 ## The result
 
-For a promotion, "*Name* now runs v*N*." and the target's **Versions** lists it. The person who asked sees **Promoted** with "v*N*, by *name* …". For a decline, they see **Declined**, who declined, and your reason as a quotation. A request is then closed: to try again, they ask again.
+For a promotion, "*Name* now runs v*N*." and the target's **Versions** lists it. The person who asked sees **Promoted** with "v*N*. *Name* decided …". For a decline, they see **Declined**, who declined, and your reason as a quotation. A request is then closed: to try again, they ask again.
 
 ## If it does not work
 

@@ -42,7 +42,7 @@ The run opens at once and says "Waiting until *time*". In the Runs list it count
 
 :::steps
 1. Open the flow run's page and press **Re-run**.
-2. If the run failed or was canceled, choose **Retry from the failed step…**. The console lists "Runs again:" with the steps, "Kept as it was:" with the steps it keeps, "Approvals kept, not asked again:" with the approvals already granted, and the version it will run on. Press **Retry**. Steps that went well are not run again, and an approval already granted is not asked again; one that was rejected or still pending is asked again.
+2. If the run failed or was canceled, choose **Retry from the failed step…**. The console lists "Runs again:" with the steps, "Kept as it was:" with the steps it keeps, "Approvals kept, not asked again:" with the approvals already granted and who decided each ("gate (Jane decided via AI assistant)"), and the version it will run on. Press **Retry**. Steps that went well are not run again, and an approval already granted is not asked again; one that was rejected or still pending is asked again.
 3. If a newer version is deployed and draws the kept steps the same, **Retry from the failed step on v*N* (deployed now)…** is offered. Use it to try a fix on a run that failed.
 4. To run every step again, choose **Again from the start** (the same input, the same version), **Again, with other input…** or **On the version deployed now**.
 5. To run on a version that is not the newest, choose **On another version…**. Choose a **Version** and under **Run** choose **From the failed step** (offered for a failed run) or **Every step again, from the start**. Press **Continue**.

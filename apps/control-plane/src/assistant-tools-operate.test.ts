@@ -794,6 +794,12 @@ describe("through the assistant", () => {
     expect(list?.status, JSON.stringify(list?.body)).toBe(200);
     const decided = list?.body.items.find((one: Any) => one.flowRunId === flowRunId);
     expect(decided).toMatchObject({ via: "assistant", approved: false, comment: "Price too high" });
+    // #351: one line says who and how, and the run's own step says the same.
+    expect(decided.decidedBy.text).toMatch(/ decided via AI assistant$/);
+    const run = await people.uma?.client.get(`${ws()}/flow-runs/${flowRunId}`);
+    expect(run?.body.steps.find((one: Any) => one.node === "approve")?.decided).toBe(
+      decided.decidedBy.text,
+    );
     const [entry] = await t.db
       .selectFrom("audit_entry")
       .selectAll()

@@ -147,7 +147,7 @@ Someone who may not promote to the target sees a section **Promoting to *name***
 | **Request promotion of v*N*** | Asks for the version that runs here now. A new request replaces any pending request for the same two workspaces, whoever made it. |
 | **Withdraw the request** | Shown on your own pending request only. It acts at once, with no question, and the form comes back. Someone else's pending request is not shown to a person who may not promote. |
 
-The request's state is shown as a line: **Waiting** ("Asked … ago by *name* for v*N*."; it adds "*Workspace* has moved on to v*N* since." when it has), **Promoted** ("v*N*, by *name* …") or **Declined** ("v*N*, by *name* …" and the reason as a quotation). A request that was withdrawn or replaced shows nothing.
+The request's state is shown as a line: **Waiting** ("Asked … ago by *name* for v*N*."; it adds "*Workspace* has moved on to v*N* since." when it has), **Promoted** ("v*N*. *Name* decided …") or **Declined** ("v*N*. *Name* decided …" and the reason as a quotation). A person is named by their name, else their email; a service account by its name. A request that was withdrawn or replaced shows nothing.
 
 When someone who may promote opens the step while a request is pending, a notice says who asked for which version and that "Promoting here sends v*N*; the request is decided from the tenant's overview."
 

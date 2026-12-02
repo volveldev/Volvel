@@ -121,7 +121,9 @@ beforeEach(() => {
         changed: [],
         kept: ["a"],
         again: ["b", "c"],
-        approvalsKept: [{ node: "gate", decidedBy: "Ana" }],
+        approvalsKept: [
+          { node: "gate", decidedBy: "Ana", decided: "Ana decided via AI assistant" },
+        ],
       },
     ],
     [`POST ${root}/flow-runs/f2/retry`]: () => [201, { ...flowRun, id: "f3" }],
@@ -262,7 +264,7 @@ test("a flow run is retried from its failed step after saying what runs again an
   const said = await answer("Retry");
   expect(said).toContain("Runs again: b, c");
   expect(said).toContain("Kept as it was: a");
-  expect(said).toContain("gate (approved by Ana)");
+  expect(said).toContain("gate (Ana decided via AI assistant)");
   await waitFor(() => expect(location.pathname).toBe(`${link}/runs/f3`));
   expect(calls.find((call) => call.method === "POST")?.body).toEqual({ from: "failed" });
 });

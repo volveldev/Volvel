@@ -22,7 +22,8 @@ export interface PromotionRequest {
   status: "pending" | "promoted" | "declined" | "withdrawn" | "superseded";
   requestedBy: { type: string; id: string | null; name: string };
   createdAt: string;
-  decidedBy: { type: string; id: string | null; name: string } | null;
+  /** `text` is who decided, in the words every decision is shown with: "Jane decided". */
+  decidedBy: { type: string; id: string | null; name: string; text: string } | null;
   decidedAt: string | null;
   comment: string | null;
   sourceVersionNow: number | null;
@@ -144,7 +145,7 @@ export function RequestState({ request }: { request: PromotionRequest }) {
       <p className="m-0 flex flex-wrap items-center gap-2">
         <StatePill state="succeeded">Promoted</StatePill>
         <span className="text-meta text-ink-muted">
-          v{request.version}, by {request.decidedBy?.name}{" "}
+          v{request.version}. {request.decidedBy?.text}{" "}
           {request.decidedAt ? ago(request.decidedAt) : ""}.
         </span>
       </p>
@@ -156,7 +157,7 @@ export function RequestState({ request }: { request: PromotionRequest }) {
         <p className="m-0 flex flex-wrap items-center gap-2">
           <StatePill state="declined" />
           <span className="text-meta text-ink-muted">
-            v{request.version}, by {request.decidedBy?.name}{" "}
+            v{request.version}. {request.decidedBy?.text}{" "}
             {request.decidedAt ? ago(request.decidedAt) : ""}.
           </span>
         </p>

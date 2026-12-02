@@ -184,20 +184,10 @@ function Meta({ item, now }: { item: ApprovalItem; now: number }) {
 function Decision({ item, now }: { item: ApprovalItem; now: number }) {
   const decision = item.decision;
   if (!decision) return null;
-  const where =
-    decision.via === "app"
-      ? "from an app"
-      : decision.via === "email"
-        ? "from the mail"
-        : decision.via === "test"
-          ? "in a test run"
-          : "in the console";
   return (
-    <p className="m-0 text-body-sm text-ink-muted">
-      <span className="text-ink">
-        {decision.approved ? "Approved" : "Rejected"} by {decision.by}
-      </span>
-      {decision.at ? ` · ${pastTime(decision.at, now)}` : ""} · {where}
+    <p className="m-0 break-words text-body-sm text-ink-muted">
+      <span className="text-ink">{decision.text}</span>
+      {decision.at ? ` · ${pastTime(decision.at, now)}` : ""}
       {decision.comment ? <span className="block text-ink">“{decision.comment}”</span> : null}
     </p>
   );

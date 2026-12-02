@@ -40,6 +40,7 @@ import {
   mayDecide,
 } from "../kernel/flows/approvers.js";
 import { type ContextStep, expressionContext } from "../kernel/flows/context.js";
+import { decidedVia, decidedWords, deciderLabel } from "../kernel/flows/decided-words.js";
 import {
   announceCanceledFlows,
   cancelFlowRun,
@@ -188,6 +189,12 @@ const Step = Type.Object({
       "For a step that runs a script: when a worker took it. The time before that was spent waiting for a worker.",
   }),
   finishedAt: NullableTime,
+  decided: Type.Optional(
+    Type.Union([Type.String(), Type.Null()], {
+      description:
+        "For an approval someone decided: who and how, “Jane decided via AI assistant” or a service account's “Nightly agent decided”. Null otherwise.",
+    }),
+  ),
 });
 
 /** JSON with object keys in order, so two equal values always read the same. */
@@ -229,8 +236,15 @@ const DecidedApproval = Type.Object({
   decidedBy: Type.Union([
     Type.Object({
       id: Id,
-      label: Type.String(),
+      label: Type.String({
+        description:
+          "The decider's name: a person's name, else their email; a service account's name.",
+      }),
       type: Type.String({ description: "member or service_account" }),
+      text: Type.String({
+        description:
+          "Who decided and how, as the console says it: “Jane decided via AI assistant”, “Jane decided”, or a service account's “Nightly agent decided”.",
+      }),
     }),
     Type.Null(),
   ]),
@@ -911,11 +925,21 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 isApproved(step) &&
                 "title" in step.detail,
             )
-            .map((step) => ({
-              node: step.node_id,
-              decidedBy:
-                step.decided_by_name ?? step.decided_by_email ?? step.decided_by_service ?? null,
-            })),
+            .map((step) => {
+              const decider = {
+                type: step.decided_by_type ?? "member",
+                name:
+                  step.decided_by_type === "service_account"
+                    ? step.decided_by_service
+                    : step.decided_by_name,
+                email: step.decided_by_email,
+              };
+              return {
+                node: step.node_id,
+                decidedBy: step.decided_by ? deciderLabel(decider) : null,
+                decided: decidedWords(decider, decidedVia(step)),
+              };
+            }),
         },
       };
     };
@@ -977,9 +1001,16 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       again: Type.Array(Type.String(), {
         description: "Nodes that run again, or for the first time.",
       }),
-      approvalsKept: Type.Array(Type.Object({ node: Type.String(), decidedBy: NullableString }), {
-        description: "Approvals already granted, which are not asked again.",
-      }),
+      approvalsKept: Type.Array(
+        Type.Object({
+          node: Type.String(),
+          decidedBy: NullableString,
+          decided: Type.String({
+            description: "Who decided and how: “Jane decided via AI assistant”.",
+          }),
+        }),
+        { description: "Approvals already granted, which are not asked again." },
+      ),
     });
 
     app.get(
@@ -1419,6 +1450,11 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .orderBy("step_run.finished_at", "desc")
         .limit(100);
     type DecidedRow = Awaited<ReturnType<ReturnType<typeof decided>["execute"]>>[number];
+    const deciderOfRow = (row: DecidedRow) => ({
+      type: row.decided_by_type ?? "member",
+      name: row.decided_by_type === "service_account" ? row.service_name : row.name,
+      email: row.email,
+    });
     const toDecided = async (row: DecidedRow, known: Map<string, Promise<Known>>) => ({
       flowRunId: row.flow_run_id,
       workspaceId: row.workspace_id,
@@ -1430,19 +1466,13 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       decidedBy: row.decided_by
         ? {
             id: row.decided_by,
-            label: row.service_name ?? row.email ?? row.name ?? "A member",
+            label: deciderLabel(deciderOfRow(row)),
             type: row.decided_by_type ?? "member",
+            text: decidedWords(deciderOfRow(row), decidedVia(row)),
           }
         : null,
       decidedAt: isoOrNull(row.finished_at),
-      via: (row.decided_via ?? (row.by_link ? "email" : "console")) as
-        | "console"
-        | "api"
-        | "mcp"
-        | "assistant"
-        | "app"
-        | "email"
-        | "test",
+      via: decidedVia(row),
       waitedSeconds: row.finished_at
         ? Math.round((row.finished_at.getTime() - row.started_at.getTime()) / 1000)
         : null,

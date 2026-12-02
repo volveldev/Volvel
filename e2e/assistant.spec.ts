@@ -191,6 +191,55 @@ test("a start waits for Do it, and the approval it waits on is decided the same 
   await page.context().close();
 });
 
+test("#351: the approvals history says Maya decided via AI assistant, and names a service account alone, at phone width @fernhill @operate", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya", 390);
+  // Fernhill's only approval names its approvers (a group), and a service account decides only
+  // steps that name none, so its row is added to the list as the server words it (#351).
+  await page.route("**/api/v1/**/approvals/decided*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const [first] = body.items;
+    if (first) {
+      body.items.push({
+        ...first,
+        flowRunId: "00000000-0000-7000-8000-0000000003f1",
+        title: "Order 3 of SKU-200",
+        comment: null,
+        via: "mcp",
+        decidedBy: {
+          id: "00000000-0000-7000-8000-0000000003f2",
+          label: "Nightly agent",
+          type: "service_account",
+          text: "Nightly agent decided",
+        },
+      });
+    }
+    await route.fulfill({ response, json: body });
+  });
+  const decided = async () => {
+    await page.goto(`${where.console}/approvals`);
+    await page.getByRole("radio", { name: /Decided/ }).click();
+    // The approval the assistant decided for Maya, in the test before this one.
+    const hers = page.getByText("Maya Brooks decided via AI assistant").first();
+    await expect(hers).toBeVisible();
+    const agent = page.getByText("Nightly agent decided");
+    await expect(agent).toBeVisible();
+    // It wraps at 390 px rather than cutting the name.
+    for (const line of [hers, agent]) {
+      expect(await line.evaluate((one) => one.scrollWidth <= one.clientWidth)).toBe(true);
+    }
+    // One line says who: no By column repeats it.
+    await expect(page.getByRole("columnheader", { name: "By" })).toHaveCount(0);
+  };
+  await decided();
+  await expectNoAxeViolations(page, "the decided approvals, with how each was decided");
+  await page.reload();
+  await decided();
+  await page.context().close();
+});
+
 test("a declined change starts nothing @fernhill @operate", async ({ browser }) => {
   const { page, where } = await as(browser, "maya");
   const before = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body

@@ -188,7 +188,10 @@ describe("asking for a promotion", () => {
       decision: "promote",
     });
     expect(decided.status, JSON.stringify(decided.body)).toBe(200);
-    expect(decided.body).toMatchObject({ status: "promoted", decidedBy: { name: "alice" } });
+    expect(decided.body).toMatchObject({
+      status: "promoted",
+      decidedBy: { name: "alice", text: "alice decided" },
+    });
     // Production runs the bundle asked for, not the one dev runs now.
     const prodNow = (await alice.get(`${ws(prod)}/resources/orders/tone`)).body;
     expect(prodNow.body.description).toBe("How it sounds");

@@ -11,6 +11,7 @@ import { flowStateSql, type RunState, stepState } from "../execution/state.js";
 import { findWorkspace, type RequestContext } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
+import { decidedVia, decidedWords } from "./decided-words.js";
 import { eventSchema } from "./events.js";
 import { flowKnown } from "./known.js";
 
@@ -233,8 +234,21 @@ export async function flowRunDetail(
         .selectFrom("step_run")
         .leftJoin("run", "run.id", "step_run.run_id")
         .leftJoin("flow_run as child", "child.id", "step_run.child_flow_run_id")
+        .leftJoin("member as decider", (join) =>
+          join
+            .onRef("decider.id", "=", "step_run.decided_by")
+            .on("step_run.decided_by_type", "=", "member"),
+        )
+        .leftJoin("service_account as decider_account", (join) =>
+          join
+            .onRef("decider_account.id", "=", "step_run.decided_by")
+            .on("step_run.decided_by_type", "=", "service_account"),
+        )
         .selectAll("step_run")
         .select([
+          "decider.name as decider_name",
+          "decider.email as decider_email",
+          "decider_account.name as decider_service",
           "run.output as run_output",
           "run.output_ref as run_output_ref",
           "run.started_at as run_started_at",
@@ -326,6 +340,20 @@ export async function flowRunDetail(
         (step.detail.copiedFrom as
           | { flowRunId: string; runId?: string; childFlowRunId?: string }
           | undefined) ?? null,
+      // Who decided an approval, and how, in the words every list of decisions uses.
+      decided: step.decided_by
+        ? decidedWords(
+            {
+              type: step.decided_by_type,
+              name:
+                step.decided_by_type === "service_account"
+                  ? step.decider_service
+                  : step.decider_name,
+              email: step.decider_email,
+            },
+            decidedVia(step),
+          )
+        : null,
       startedAt: iso(step.started_at),
       pickedUpAt: isoOrNull(step.run_started_at),
       finishedAt: isoOrNull(step.finished_at),

@@ -228,14 +228,16 @@ describe("the list", () => {
         by: "Maya Brooks",
         at: hours(1),
         comment: "Too much stock",
-        via: "app",
+        via: "assistant",
+        text: "Maya Brooks decided via AI assistant",
       },
     });
     draw({ decided: true }, data([item(1)], [done]));
     expect(screen.getByRole("radio", { name: /Waiting/ })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Decided/ }));
-    expect(screen.getByText("Rejected by Maya Brooks")).toBeTruthy();
-    expect(screen.getByText(/1 hour ago · from an app/)).toBeTruthy();
+    expect(
+      screen.getByText("Maya Brooks decided via AI assistant").parentElement?.textContent,
+    ).toMatch(/^Maya Brooks decided via AI assistant · 1 hour ago/);
     expect(screen.getByText("“Too much stock”")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });

@@ -622,13 +622,18 @@ export interface ApprovalItem {
   mayDecide: boolean;
   /** Who may decide, in words ("the practice-managers group"), or null when anyone holding the permission may. */
   approvers: string | null;
-  /** Set on a decided one. `via` is where: the app, the console, a link in the mail, or `test` (the starter of a test run). */
+  /**
+   * Set on a decided one. `via` is where: the app, the console, the API, MCP, the AI assistant, a
+   * link in the mail, or `test` (the starter of a test run). `text` says who and how in one line:
+   * "Jane decided via AI assistant", or a service account's "Nightly agent decided".
+   */
   decision?: {
     approved: boolean;
     by: string;
     at: string | null;
     comment: string | null;
-    via: "app" | "console" | "email" | "test";
+    via: "app" | "console" | "api" | "mcp" | "assistant" | "email" | "test";
+    text: string;
   };
 }
 

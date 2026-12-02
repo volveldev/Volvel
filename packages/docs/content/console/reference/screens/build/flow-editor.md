@@ -228,7 +228,7 @@ The run is in the address (`?run=`), so a reload, **Back** or a link shows it ag
 
 Each step shows its state and the time it took. A connection the run took is drawn strong; one it did not take is dashed and faded. A step the run did not reach says "Not reached". Choose a step to see, under **Runs**:
 
-- its state, how long it took, and the way it went on ("Went on by `approved`", and ", decided from a test");
+- its state, how long it took, and the way it went on ("Went on by `approved`", then who decided and how: "Jane decided in a test run");
 - its error, and "The flow carried on down its error path." when it was handled;
 - **It got** and **It gave**: each field, its kind and its value. A value that looks secret shows as hidden;
 - its **Log**;

@@ -372,7 +372,7 @@ describe("approvals that name who decides", () => {
       flow: "orders/approve",
       approved: true,
       comment: "Known customer",
-      decidedBy: { label: "alice@acme.example" },
+      decidedBy: { label: "alice@acme.example", text: "alice@acme.example decided" },
     });
   });
 });

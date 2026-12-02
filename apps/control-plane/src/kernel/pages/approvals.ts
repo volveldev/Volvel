@@ -7,6 +7,7 @@ import type { Known } from "../execution/redact.js";
 import { approvalDetail, approvalTitle } from "../flows/approval-detail.js";
 import { isApproved } from "../flows/approval-outcome.js";
 import { approversOf, approverTitles, describeApprovers, isApprover } from "../flows/approvers.js";
+import { type DecidedVia, decidedVia, decidedWords, deciderLabel } from "../flows/decided-words.js";
 import { decideApproval, kickFlow } from "../flows/engine.js";
 import { flowKnown } from "../flows/known.js";
 import type { RequestContext } from "../http.js";
@@ -52,7 +53,9 @@ export interface ApprovalItem {
     by: string;
     at: string | null;
     comment: string | null;
-    via: "app" | "console" | "email" | "test";
+    via: DecidedVia;
+    /** Who decided and how: "Jane decided via AI assistant", "Nightly agent decided". */
+    text: string;
   };
 }
 
@@ -279,9 +282,6 @@ function waitingBatch(
     .execute();
 }
 
-/** Where a decision was made, from what the step and its mailed links say. */
-type Via = "app" | "console" | "email" | "test";
-
 /**
  * What an approvals widget shows to whoever is looking: the steps of its flows that wait, those
  * of them that the viewer may decide when `whose` is `mine`, and, when the widget shows them, the
@@ -373,10 +373,11 @@ export async function readApprovals(
       approvers: null,
       decision: {
         approved: isApproved(row),
-        by: row.name || row.email || row.service_name || "A member",
+        by: deciderLabel(deciderOf(row)),
         at: row.finished_at ? row.finished_at.toISOString() : null,
         comment: row.decision_comment,
-        via: row.via,
+        via: decidedVia(row),
+        text: decidedWords(deciderOf(row), decidedVia(row)),
       },
     })),
   );
@@ -416,6 +417,7 @@ async function decidedSteps(
       "step_run.output_name",
       "step_run.decision_comment",
       "step_run.decided_via",
+      "step_run.decided_by_type",
       "step_run.started_at",
       "step_run.finished_at",
       "flow_run.flow_path",
@@ -436,16 +438,22 @@ async function decidedSteps(
     .orderBy("step_run.finished_at", "desc")
     .limit(DECIDED_LIMIT)
     .execute();
-  return rows.map((row) => ({
-    ...row,
-    via: (row.decided_via === "test"
-      ? "test"
-      : row.by_link
-        ? "email"
-        : row.by_app
-          ? "app"
-          : "console") as Via,
-  }));
+  return rows;
+}
+
+/** The decider of a decided row, as `decidedWords` takes it. */
+function deciderOf(row: {
+  decided_by_type: string | null;
+  name: string | null;
+  email: string | null;
+  service_name: string | null;
+}) {
+  const type = row.decided_by_type ?? "member";
+  return {
+    type,
+    name: type === "service_account" ? row.service_name : row.name,
+    email: row.email,
+  };
 }
 
 /** A time as a person says it who is told what happened: "a moment ago", "12 minutes ago". */
@@ -567,6 +575,7 @@ export async function decideFromPage(
         "step_run.output_name",
         "step_run.detail",
         "step_run.decided_by",
+        "step_run.decided_by_type",
         "step_run.decision_comment",
         "step_run.output",
         "step_run.finished_at",
@@ -651,6 +660,7 @@ async function whoDecided(
     status: string;
     output_name: string | null;
     decided_by: string | null;
+    decided_by_type: string | null;
     decider_name: string | null;
     decider_email: string | null;
     decider_service?: string | null;
@@ -661,7 +671,12 @@ async function whoDecided(
   wanted: "approve" | "reject",
 ): Promise<string> {
   if (step.decided_by) {
-    const who = step.decider_name || step.decider_email || step.decider_service || "Someone";
+    const type = step.decided_by_type ?? "member";
+    const who = deciderLabel({
+      type,
+      name: type === "service_account" ? step.decider_service : step.decider_name,
+      email: step.decider_email,
+    });
     const approved = isApproved(step);
     const what = approved ? "approved" : "rejected";
     const same = (wanted === "approve") === approved;

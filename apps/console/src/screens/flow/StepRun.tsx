@@ -226,10 +226,9 @@ export function StepRun({
         </span>
       </p>
       {step.outputName ? (
-        <p className="m-0 text-meta text-ink-muted">
+        <p className="m-0 break-words text-meta text-ink-muted">
           Went on by <code className="font-mono text-code">{step.outputName}</code>
-          {(step.output as { via?: unknown } | null)?.via === "test" ? ", decided from a test" : ""}
-          .
+          {step.decided ? `. ${step.decided}` : ""}.
         </p>
       ) : null}
       {step.error ? (
