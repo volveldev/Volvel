@@ -1,10 +1,11 @@
 import { type InterfaceBody, MAX_PAGES } from "@volvel/manifest";
 import { Button, Notice } from "@volvel/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../../api.ts";
 import { ask, failureText, notify, takenText } from "../../ask.tsx";
 import { DraftClash } from "../../kit/DraftClash.tsx";
-import { isDraftClash, putDraft } from "../../kit/draftApi.ts";
+import { putDraft } from "../../kit/draftApi.ts";
+import { useDraftSave } from "../../kit/draftSave.ts";
 import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
 import { takeOverNotice, takingOverNotice } from "../../kit/ownership.ts";
@@ -78,7 +79,8 @@ export function AppBuilder({
   const [viewAs, setViewAs] = useState<ViewAs>(VIEW_AS_ME);
   /** Counted up when a save is kept, so the preview reads the draft as it now is. */
   const [kept, setKept] = useState(0);
-  const [saving, setSaving] = useState<Saving>("saved");
+  /** Why the last save was refused, until the next change or the next save that goes through. */
+  const [failure, setFailure] = useState<string>();
   const [problems, setProblems] = useState<{ path: string; message: string }[]>([]);
   const [publishing, setPublishing] = useState(false);
   /** "+ Page" is asking what to start from. */
@@ -86,7 +88,6 @@ export function AppBuilder({
   /** "A list of Invoices" asked for on an empty page: that page is what the start becomes. */
   const [starting, setStarting] = useState<{ start: Start; table: string; page: string }>();
   const [reviewing, setReviewing] = useState(false);
-  const revision = useRef<number | undefined>(undefined);
   const latest = useRef<InterfaceBody | undefined>(undefined);
   latest.current = body;
   // Every change is a step that can be undone: the app as it was before it.
@@ -94,12 +95,12 @@ export function AppBuilder({
     () => latest.current,
     (back) => {
       if (!back) return;
-      dirty.current = true;
+      edited.current = true;
       setBody(back);
     },
   );
-  const dirty = useRef(false);
-  const clashed = useRef(false);
+  /** The body on screen was changed by the person: the next render hands it to the save. */
+  const edited = useRef(false);
   const list = useLoad<{ items: Listed[] }>(`${root}/interfaces`);
   const drafts = useLoad<{ items: { path: string }[] }>(`${root}/drafts`);
   const apps = useLoad<{ items: { path: string; url: string; preview?: string }[] }>(
@@ -119,9 +120,42 @@ export function AppBuilder({
   const repository = fromRepository && !listedHere?.draft && !tookOver;
   /** The draft removes this app: it is shown as it is published, and nothing is saved from here. */
   const [removal, setRemoval] = useState(false);
-  /** Someone else saved the draft first: nothing is saved until their version is loaded. */
-  const [clash, setClash] = useState(false);
   const readOnly = mayNot || removal || repository;
+  /** The refusal a save last met, so a clash says the server's own words. */
+  const refusal = useRef<unknown>(undefined);
+  // Saves go one after another, each on the revision the one before it returned, as in every
+  // editor of a draft (#275): two saves on their way at once both named the same revision, the
+  // server refused the second as someone else's, and Publish stayed off.
+  const draft = useDraftSave<InterfaceBody, DraftAnswer>({
+    send: (next, at) =>
+      putDraft<DraftAnswer>(
+        root,
+        path,
+        { kind: "interface", schemaVersion: 2, body: next as unknown as Record<string, unknown> },
+        at !== undefined ? { revision: at } : { first: true },
+      ).catch((error: unknown) => {
+        refusal.current = error;
+        throw error;
+      }),
+    applied: (saved, _sent, current) => {
+      // What an older save found is not this body's: the save after it says what this one has.
+      if (current) setProblems(saved.problems ?? []);
+      setFailure(undefined);
+      setKept((count) => count + 1);
+    },
+    failed: (error) => setFailure(failureText(error)),
+  });
+  /** Someone else saved the draft first: nothing is saved until their version is loaded. */
+  const clash = draft.clashed;
+  const saving: Saving = clash
+    ? { failed: failureText(refusal.current) }
+    : failure !== undefined
+      ? { failed: failure }
+      : draft.saving
+        ? "saving"
+        : draft.dirty
+          ? "waiting"
+          : "saved";
   /** The screen sizes whose hand-made layout the builder has agreed to write, until the page is left. */
   const agreed = useRef(new Set<string>());
   const [restoring, setRestoring] = useState(false);
@@ -145,25 +179,28 @@ export function AppBuilder({
     }
     let current = true;
     api.get<DraftAnswer>(`${root}/drafts/${path}`).then(
-      (draft) => {
+      (opened) => {
         if (!current) return;
-        revision.current = draft.revision;
-        if ((draft as { deleted?: boolean }).deleted) {
+        if ((opened as { deleted?: boolean }).deleted) {
+          draft.know(opened.revision);
           setRemoval(true);
           return;
         }
-        setProblems(draft.problems ?? []);
-        setBody(draft.body);
+        draft.reset(opened.body, opened.revision);
+        setProblems(opened.problems ?? []);
+        setBody(opened.body);
       },
       () => current && setNoDraft(true),
     );
     return () => {
       current = false;
     };
-  }, [root, path, known, readOnly, hasNoDraft]);
+  }, [root, path, known, readOnly, hasNoDraft, draft.know, draft.reset]);
   useEffect(() => {
     if (!known || body || !(readOnly || noDraft)) return;
     if (deployed.data) {
+      // No draft yet: the first save makes one over what is published.
+      draft.reset(deployed.data.body, undefined);
       setBody(deployed.data.body);
     } else if (deployed.error) {
       if (!readOnly) {
@@ -179,51 +216,27 @@ export function AppBuilder({
         current = false;
       };
     }
-  }, [known, body, readOnly, noDraft, deployed.data, deployed.error, root, path]);
+  }, [known, body, readOnly, noDraft, deployed.data, deployed.error, root, path, draft.reset]);
 
-  const save = useCallback(
-    async (next: InterfaceBody) => {
-      if (readOnly || clashed.current) return false;
-      setSaving("saving");
-      try {
-        const saved = await putDraft<DraftAnswer>(
-          root,
-          path,
-          { kind: "interface", schemaVersion: 2, body: next as unknown as Record<string, unknown> },
-          revision.current !== undefined ? { revision: revision.current } : { first: true },
-        );
-        revision.current = saved.revision;
-        setProblems(saved.problems ?? []);
-        setSaving("saved");
-        setKept((count) => count + 1);
-        return true;
-      } catch (error) {
-        if (isDraftClash(error)) {
-          clashed.current = true;
-          setClash(true);
-        }
-        setSaving({ failed: failureText(error) });
-        return false;
-      }
-    },
-    [root, path, readOnly],
-  );
+  // What the person changed is handed to the save before anything can ask for one.
+  useLayoutEffect(() => {
+    if (!body || !edited.current) return;
+    edited.current = false;
+    setFailure(undefined);
+    draft.edit(body);
+  }, [body, draft.edit]);
   // A change is saved a moment after the last one, so that typing does not save every letter.
   // ⌘S saves at once.
   const hurried = useRef(false);
   const [hurry, setHurry] = useState(0);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `hurry` only starts the save now
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `body` and `hurry` start the wait again
   useEffect(() => {
-    if (!body || !dirty.current) return;
-    setSaving("waiting");
+    if (!body || readOnly || !draft.isDirty()) return;
     const wait = hurried.current ? 0 : 700;
     hurried.current = false;
-    const timer = setTimeout(() => {
-      dirty.current = false;
-      void save(body);
-    }, wait);
+    const timer = setTimeout(() => void draft.save(), wait);
     return () => clearTimeout(timer);
-  }, [body, save, hurry]);
+  }, [body, hurry, readOnly]);
   const saveNow = () => {
     hurried.current = true;
     setHurry((count) => count + 1);
@@ -236,7 +249,7 @@ export function AppBuilder({
       if (!before) return before;
       const next = structuredClone(before);
       apply(next);
-      dirty.current = true;
+      edited.current = true;
       return next;
     });
   };
@@ -272,12 +285,11 @@ export function AppBuilder({
   const served = apps.data?.items.find((app) => app.path === appPath);
   const url = served?.url;
   const acts = runsActions(page?.widgets ?? []);
-  /** Writes the draft only when there is something unsaved: looking at the check changes nothing. */
-  const settle = async () => {
-    if (!dirty.current && saving === "saved") return true;
-    dirty.current = false;
-    return save(body);
-  };
+  /**
+   * Writes the draft only when there is something unsaved, and waits for a save on its way:
+   * looking at the check changes nothing.
+   */
+  const settle = () => draft.save();
   /** The draft, drawn as the app will be used, in a new tab: what is unsaved is saved first. */
   const openPreview = async () => {
     // Opened now, in the click, so a pop-up blocker lets it through; pointed at the preview once the draft is saved.
@@ -334,7 +346,8 @@ export function AppBuilder({
         return;
       }
       await api.post(`${root}/changes/deploy`, { paths, message: `Deploy ${body.title}` });
-      revision.current = undefined;
+      // The draft is gone: the next save makes a new one over what is now published.
+      draft.know(undefined);
       setReviewing(false);
       // One truth: what is deployed is read again, and the drafts waiting, before "Published." is said, so the header never reads both.
       await Promise.all([deployed.reload(), drafts.reload()]);
@@ -552,7 +565,7 @@ export function AppBuilder({
                 size="small"
                 onDone={() => {
                   // The removal is taken back: the app is read again as a draft or as published.
-                  revision.current = undefined;
+                  draft.know(undefined);
                   setBody(undefined);
                   setNoDraft(false);
                   setRemoval(false);
@@ -583,18 +596,16 @@ export function AppBuilder({
               const theirs = await api
                 .get<DraftAnswer>(`${root}/drafts/${path}`)
                 .catch(() => undefined);
-              revision.current = theirs?.revision;
               if (theirs) {
+                draft.reset(theirs.body, theirs.revision);
                 setProblems(theirs.problems ?? []);
                 setBody(theirs.body);
               } else {
                 const now = await api.get<{ body: InterfaceBody }>(`${root}/interfaces/${path}`);
+                draft.reset(now.body, undefined);
                 setBody(now.body);
               }
-              dirty.current = false;
-              clashed.current = false;
-              setClash(false);
-              setSaving("saved");
+              setFailure(undefined);
             }}
           />
         ) : null}

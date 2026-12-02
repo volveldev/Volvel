@@ -1,13 +1,4 @@
 {
   "$comment": "Tests that fail now and then, each with the issue that tracks it. A test here still runs and is reported in the run's summary, but its failure does not fail CI. Put one here only when it has failed and then passed on a rerun of the same commit (flaked: that run). An entry whose issue is closed, or older than 14 days, fails CI. CONTRIBUTING.md, \"How CI runs\", says more.",
-  "tests": [
-    {
-      "runner": "playwright",
-      "file": "e2e/phase-28.suite.ts",
-      "test": "POLISH-010: the publish check blocks what cannot work, says why, passes once it is fixed, lists the changes, and publishing clears the pill @fernhill @builder",
-      "issue": 275,
-      "since": "2026-12-01",
-      "flaked": "https://github.com/volveldev/volvel/actions/runs/46701203442"
-    }
-  ]
+  "tests": []
 }
