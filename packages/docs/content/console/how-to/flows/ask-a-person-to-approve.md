@@ -53,7 +53,7 @@ The link works once, until 48 hours after it was sent or until **Gives up after*
 
 ## The result
 
-On approval the step leaves by `approved`, with `approved` true and the `comment` you gave. On a rejection it leaves by `refused`, and when it gives up by `timed_out`, with `approved` false. The run's page says which way it went ("Went on by `refused`"). `steps.<name>.output.decided_by` says who decided, as `type`, `id` and `name`, and is null when nobody did. A decision made by a service account is listed with its name.
+On approval the step leaves by `approved`, with `approved` true and the `comment` you gave. On a rejection it leaves by `refused`, and when it gives up by `timed_out`, with `approved` false. The run's page says which way it went ("Went on by `refused`"). `steps.<name>.output.decided_by` says who decided, as `type`, `id` and `name`, and is null when nobody did. A decision made by a service account is listed with its name alone, "Nightly agent decided"; a person's with how they decided, "Jane decided via AI assistant". The output's `decided_by` does not change with the route.
 
 ## If it does not work
 

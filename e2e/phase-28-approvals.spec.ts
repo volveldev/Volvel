@@ -317,8 +317,8 @@ test("POLISH-006: the Decided tab lists both with who, what and why, and a reloa
   await showTab(manager, "Decided");
   const decided = widgetOf(manager).getByRole("list", { name: "Decided requests" });
   await expect(decided.getByRole("listitem")).toHaveCount(2);
-  await expect(decided).toContainText("Approved by Rowan Ellis");
-  await expect(decided).toContainText("Rejected by Rowan Ellis");
+  // Who decided and how, as every list of decisions says it (#351); the pill says which way.
+  await expect(decided.getByText("Rowan Ellis decided from an app")).toHaveCount(2);
   await expect(decided).toContainText("Too much stock for this clinic");
   await expect(widgetOf(manager).locator("label").filter({ hasText: "Decided" })).toContainText(
     "2",

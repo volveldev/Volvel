@@ -241,7 +241,7 @@ describe("approvals", () => {
     expect(done.find((one) => one.flowRunId === id)).toMatchObject({
       approved: false,
       comment: "Duplicate",
-      decidedBy: { label: "Robot", type: "service_account" },
+      decidedBy: { label: "Robot", type: "service_account", text: "Robot decided" },
       via: "api",
     });
     const mine = await waitingRun();
@@ -249,7 +249,11 @@ describe("approvals", () => {
     const again = (await alice.get(`${ws()}/approvals/decided`)).body.items as Any[];
     expect(again.find((one) => one.flowRunId === mine)).toMatchObject({
       approved: true,
-      decidedBy: { label: "alice@acme.example", type: "member" },
+      decidedBy: {
+        label: "alice@acme.example",
+        type: "member",
+        text: "alice@acme.example decided",
+      },
       via: "console",
     });
   });

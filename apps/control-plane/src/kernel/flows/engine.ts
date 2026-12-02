@@ -38,6 +38,7 @@ import { expireLinks, mailApprovers } from "./approval-links.js";
 import { approvalOutcomeOf, isUnroutedOutcome } from "./approval-outcome.js";
 import { resolveApprovers } from "./approvers.js";
 import { buildContext, type ContextStep, readOutput, tooLargeIn } from "./context.js";
+import { type DecidedVia, deciderLabel } from "./decided-words.js";
 import { ExpressionError } from "./expressions.js";
 import { flowKnown } from "./known.js";
 
@@ -1481,14 +1482,14 @@ async function deciderName(
       .select("name")
       .where("id", "=", decider.id)
       .executeTakeFirst();
-    return { ...decider, name: row?.name ?? "A service account" };
+    return { ...decider, name: deciderLabel({ type: decider.type, name: row?.name }) };
   }
   const row = await trx
     .selectFrom("member")
     .select(["name", "email"])
     .where("id", "=", decider.id)
     .executeTakeFirst();
-  return { ...decider, name: row?.name || row?.email || "A member" };
+  return { ...decider, name: deciderLabel({ type: decider.type, ...row }) };
 }
 
 /** Records a person's decision on a waiting approval step. */
@@ -1503,7 +1504,7 @@ export async function decideApproval(
     /** Who decided, by type and ID: a member, or a service account. */
     decidedBy: { type: string; id: string } | null;
     /** Where it was decided, kept on the step so a list can say so without searching the audit. */
-    via: "console" | "api" | "mcp" | "assistant" | "app" | "email" | "test";
+    via: DecidedVia;
   },
 ) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${request.flowRunId}, 1))`.execute(trx);

@@ -34,7 +34,7 @@ The page of a flow run that waits shows "Waiting for approval: *question*" with 
 
 ### From the mail
 
-If the instance can send mail, each member who may decide is mailed a link to the approval, with the subject "Approval needed: *question*". The link opens a page without a sign-in. Opening it decides nothing: read what it asks, type a comment (needed to reject), and press **Approve** or **Reject**. The link works once, for 48 hours or until the step's time limit if that comes sooner, and stops working as soon as anyone decides. Your decision is recorded under your name, and the list under **Decided** says "decided from the mail".
+If the instance can send mail, each member who may decide is mailed a link to the approval, with the subject "Approval needed: *question*". The link opens a page without a sign-in. Opening it decides nothing: read what it asks, type a comment (needed to reject), and press **Approve** or **Reject**. The link works once, for 48 hours or until the step's time limit if that comes sooner, and stops working as soon as anyone decides. Your decision is recorded under your name, and the list under **Decided** says "*Your name* decided from the mail".
 
 ## The result
 

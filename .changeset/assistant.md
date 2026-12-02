@@ -164,7 +164,20 @@
 - **Runs and approvals say they came from the assistant.** A run or flow run it started has
   `via: "assistant"`, the conversation's id and the action's id in its `trigger`. An approval it
   decided has `via: "assistant"` in `GET …/approvals/decided`, and the console's approvals history
-  says "decided in the assistant". The audit entry names you, as for anything else you do.
+  says "Maya Brooks decided via AI assistant". The audit entry names you, as for anything else you
+  do.
+- **Every decision says who made it and how, in one line, wherever it is shown.** A person is
+  named with how they decided: "Jane decided via AI assistant", "Jane decided via MCP", "Jane
+  decided from the mail", "Jane decided in a test run", "Jane decided from an app", or just "Jane
+  decided" in the console or the API. A service account, such as an outside agent, is named alone
+  whatever the route: "Nightly agent decided". The approvals history, a flow run's approval step,
+  a retry's "Approvals kept", an app's approvals widget and a promotion request all say it the same
+  way. A person is named by their name first, then their email. The history's **By** column is gone:
+  the line sits under the decision, and wraps on a phone. The API gives the line as `text`
+  (`decidedBy.text` in `GET …/approvals/decided` and on a promotion request, `decided` on a flow
+  run's step and in a retry plan's `approvalsKept`, `decision.text` in the approvals widget's
+  data), and `decidedBy.label` is now the name before the email. A flow's `decided_by` output is
+  unchanged.
 - **The assistant never reads a secret, your own runs included.** A run's output and error are
   masked before they reach the provider, whoever started the run. Over MCP, an agent is still shown
   its own runs as they are.

@@ -51,12 +51,24 @@ Columns **Decision**, **Waiting**, **Who decides**, and **Open the run**. An emp
 
 | Column | Shows |
 | --- | --- |
-| **Decision** | The title, **Approved** or **Declined**, the note or reason in quotation marks, and "decided from the mail" when it was. |
+| **Decision** | The title, **Approved** or **Declined**, the note or reason in quotation marks, and who decided and how, in one line (below). |
 | **Flow** | The flow's path and the workspace. |
-| **By** | Who decided: a member by email, or a service account by name. |
 | **When** | How long ago, linking to the run. |
 
 An empty view says "Nothing decided yet".
+
+Who decided is said the same way here, on the run's page, in a retry's "Approvals kept" and in an app's approvals widget. A person is named by their name, else their email, else "A member", with how they decided:
+
+| Decided | Says |
+| --- | --- |
+| In the console, or through the API with their own key | "Jane decided" |
+| Through the AI assistant | "Jane decided via AI assistant" |
+| Through MCP with their own key | "Jane decided via MCP" |
+| From the mailed link | "Jane decided from the mail" |
+| In a test run, as its starter | "Jane decided in a test run" |
+| From an app's approvals widget | "Jane decided from an app" |
+
+A service account, an outside agent or a program, is named alone whatever the route: "Nightly agent decided".
 
 ## Who may decide
 

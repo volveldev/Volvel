@@ -577,7 +577,13 @@ describe("deciding", () => {
     const decided = (await read(bob, "queue")).body.inputs.requests.decided;
     expect(decided[0]).toMatchObject({
       id: step.id,
-      decision: { approved: true, by: "Bob", comment: "Fine by me", via: "app" },
+      decision: {
+        approved: true,
+        by: "Bob",
+        comment: "Fine by me",
+        via: "app",
+        text: "Bob decided from an app",
+      },
     });
     expect((await waitingOf(bob)).map((one) => one.id)).not.toContain(step.id);
   });
@@ -594,7 +600,10 @@ describe("deciding", () => {
       .where("node_id", "=", "ask")
       .execute();
     const decided = (await read(bob, "queue")).body.inputs.requests.decided;
-    expect(decided.find((one: Any) => one.id === step.id)?.decision.by).toBe("Nightly bot");
+    const row = decided.find((one: Any) => one.id === step.id);
+    expect(row?.decision.by).toBe("Nightly bot");
+    // #351: a service account is named alone, whatever the route.
+    expect(row?.decision.text).toBe("Nightly bot decided");
   });
 
   test("rejecting fails the flow's step, with the reason, and the widget's rule needs one", async () => {

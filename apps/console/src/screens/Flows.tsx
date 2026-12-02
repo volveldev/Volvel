@@ -641,6 +641,8 @@ export interface StepRow {
   startedAt: string;
   pickedUpAt: string | null;
   finishedAt: string | null;
+  /** For an approval someone decided: who and how, "Jane decided via AI assistant". */
+  decided?: string | null;
 }
 export interface FlowRunDetail extends FlowRunRow {
   flow: string;
@@ -1026,6 +1028,9 @@ export function FlowRunView({
                   </Link>
                 ) : null}
               </div>
+              {chosen.decided ? (
+                <p className="m-0 break-words text-body-sm text-ink-muted">{chosen.decided}.</p>
+              ) : null}
               <div className="mb-3">
                 <Facts
                   facts={[

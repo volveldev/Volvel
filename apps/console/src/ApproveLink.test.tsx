@@ -118,7 +118,11 @@ test("the decided list shows each decision's comment, and which were decided fro
             title: "Refund the Brooks family",
             approved: true,
             comment: "Receipt checked",
-            decidedBy: { id: "m2", label: "bob@fernhill.example" },
+            decidedBy: {
+              id: "m2",
+              label: "Bob Hale",
+              text: "Bob Hale decided from the mail",
+            },
             decidedAt: "2026-11-15T10:05:00Z",
             via: "email",
             waitedSeconds: 300,
@@ -135,11 +139,11 @@ test("the decided list shows each decision's comment, and which were decided fro
   show(<ApprovalsQueue base="/tenants/t1" tenantId="t1" />);
   fireEvent.click(await screen.findByRole("radio", { name: /Decided/ }));
   expect(await screen.findByText(/Receipt checked/)).toBeTruthy();
-  expect(screen.getByText(/decided from the mail/)).toBeTruthy();
+  expect(screen.getByText("Bob Hale decided from the mail")).toBeTruthy();
 });
 
-test("the decided list says which were decided in the assistant, and leaves the others as they were", async () => {
-  const decided = (title: string, via: string, comment: string | null) => ({
+test("#351: the decided list says who decided and how in one line: a person via AI assistant, a service account by its name", async () => {
+  const decided = (title: string, via: string, comment: string | null, text: string) => ({
     flowRunId: `fr-${via}`,
     workspaceId: "w1",
     flow: "inventory/reorder",
@@ -147,7 +151,7 @@ test("the decided list says which were decided in the assistant, and leaves the 
     title,
     approved: true,
     comment,
-    decidedBy: { id: "m2", label: "bob@fernhill.example" },
+    decidedBy: { id: "m2", label: text.replace(/ decided.*$/, ""), text },
     decidedAt: "2026-11-15T10:05:00Z",
     via,
     waitedSeconds: 300,
@@ -157,10 +161,15 @@ test("the decided list says which were decided in the assistant, and leaves the 
     if (address.includes("/approvals/decided")) {
       return json({
         items: [
-          decided("Order 40 of SKU-118", "assistant", null),
-          decided("Order 12 of VAC-DHPP", "assistant", "Price checked"),
-          decided("Order 3 of SKU-200", "mcp", null),
-          decided("Order 5 of SKU-300", "console", "Fine"),
+          decided("Order 40 of SKU-118", "assistant", null, "Jane Ortiz decided via AI assistant"),
+          decided(
+            "Order 12 of VAC-DHPP",
+            "assistant",
+            "Price checked",
+            "Jane Ortiz decided via AI assistant",
+          ),
+          decided("Order 3 of SKU-200", "mcp", null, "Nightly agent decided"),
+          decided("Order 5 of SKU-300", "console", "Fine", "Jane Ortiz decided"),
         ],
       });
     }
@@ -173,13 +182,13 @@ test("the decided list says which were decided in the assistant, and leaves the 
   show(<ApprovalsQueue base="/tenants/t1" tenantId="t1" />);
   fireEvent.click(await screen.findByRole("radio", { name: /Decided/ }));
   expect(await screen.findByText("Order 40 of SKU-118")).toBeTruthy();
-  expect(screen.getAllByText(/decided in the assistant/)).toHaveLength(2);
-  expect(screen.getByText(/“Price checked”/).textContent).toBe(
-    "“Price checked” · decided in the assistant",
-  );
-  // A decision made over MCP or in the console says nothing more than before.
-  expect(screen.getByText(/“Fine”/).textContent).toBe("“Fine”");
-  expect(document.body.textContent).not.toMatch(/decided by an agent/);
+  expect(screen.getAllByText("Jane Ortiz decided via AI assistant")).toHaveLength(2);
+  // The comment is its own line; who decided is the next, never folded into it.
+  expect(screen.getByText(/“Price checked”/).textContent).toBe("“Price checked”");
+  expect(screen.getByText("Nightly agent decided")).toBeTruthy();
+  expect(screen.getByText("Jane Ortiz decided")).toBeTruthy();
+  // One line says who: there is no separate By column to repeat it.
+  expect(screen.queryByRole("columnheader", { name: "By" })).toBeNull();
 });
 
 test("WLK-15: the times on the page say their zone", async () => {

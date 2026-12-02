@@ -24,7 +24,8 @@ export interface RetryPlan {
   changed: string[];
   kept: string[];
   again: string[];
-  approvalsKept: { node: string; decidedBy: string | null }[];
+  /** `decided` says who and how, in the words every list of decisions uses: "Ana decided via AI assistant". */
+  approvalsKept: { node: string; decidedBy: string | null; decided: string }[];
 }
 
 interface Again {
@@ -64,7 +65,7 @@ export async function flowFromFailed(run: Again, bundle: FlowVersion = "original
     return;
   }
   const approvals = plan.approvalsKept
-    .map((one) => `${one.node}${one.decidedBy ? ` (approved by ${one.decidedBy})` : ""}`)
+    .map((one) => `${one.node}${one.decidedBy ? ` (${one.decided})` : ""}`)
     .join(", ");
   const sure = await ask.confirm({
     title: "Retry from the failed step?",

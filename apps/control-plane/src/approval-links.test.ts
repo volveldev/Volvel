@@ -291,7 +291,7 @@ describe("deciding from the link", () => {
     expect(listed).toMatchObject({
       comment: "Receipt checked",
       via: "email",
-      decidedBy: { id: ids.bob },
+      decidedBy: { id: ids.bob, text: expect.stringMatching(/^\S+ decided from the mail$/) },
     });
     // Once: the link is spent, and Alice's went stale when Bob decided.
     expect((await t.anonymous.post(`/approval-links/${bob}`, { decision: "approve" })).status).toBe(
@@ -429,7 +429,12 @@ describe("deciding from the link", () => {
     );
     expect(asMe.status, JSON.stringify(asMe.body)).toBe(204);
     const listed = (await alice.get(`/tenants/${tenant}/approvals/decided`)).body.items[0];
-    expect(listed).toMatchObject({ via: "test", approved: false, comment: "Not this one" });
+    expect(listed).toMatchObject({
+      via: "test",
+      approved: false,
+      comment: "Not this one",
+      decidedBy: { text: "Alice decided in a test run" },
+    });
   });
 });
 
