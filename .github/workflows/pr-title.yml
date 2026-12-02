@@ -2,20 +2,55 @@ name: Pull request title
 
 # The title becomes the squashed commit on main, so main's history reads one way.
 # The version and the release notes come from changesets, not from titles.
+#
+# The check is required of the merge queue too, so it runs on `merge_group`: there, each queued
+# pull request's own check of its title, as the title is now, must have passed.
 
 on:
   pull_request_target:
     types: [opened, edited, synchronize, reopened]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   pull-requests: read
+  checks: read
 
 jobs:
   title:
     name: Conventional title
     runs-on: ubuntu-latest
     steps:
-      - uses: amannn/action-semantic-pull-request@v6
+      - name: Each queued pull request's title passed
+        if: github.event_name == 'merge_group'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          # One squashed commit for each queued pull request, "title (#n)"; the last is named in the
+          # ref too (gh-readonly-queue/main/pr-n-sha).
+          subjects=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${QUEUE_BASE}...${QUEUE_HEAD}" --jq '.commits[].commit.message | split("\n")[0]')
+          prs=$( {
+            echo "${QUEUE_REF}" | sed -n -E 's|.*/pr-([0-9]+)-[0-9a-f]+$|\1|p'
+            echo "${subjects}" | sed -n -E 's/.*\(#([0-9]+)\)$/\1/p'
+          } | sort -un | xargs)
+          echo "Queued: ${prs}"
+          if [ "$(echo "${prs}" | wc -w)" != "$(echo "${subjects}" | grep -c .)" ]; then
+            echo "::warning::Not every queued commit names its pull request; each was checked before it was queued."
+          fi
+          failed=0
+          for pr in ${prs}; do
+            sha=$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" --json headRefOid --jq .headRefOid)
+            verdict=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/check-runs?check_name=Conventional%20title" \
+              --jq '[.check_runs[] | select(.conclusion != null)] | sort_by(.completed_at) | last | .conclusion // "missing"')
+            echo "#${pr}: ${verdict}"
+            if [ "${verdict}" != "success" ]; then failed=1; fi
+          done
+          exit "${failed}"
+      - if: github.event_name == 'pull_request_target'
+        uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:

@@ -31,7 +31,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          # Back to what main was before this push (github.event.before), however many commits it carried.
+          fetch-depth: 0
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -39,6 +40,39 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+
+      # First, and whatever changesets wait: the merge queue can push the release pull request and
+      # others after it at once, a new changeset among them. The tag goes on the release pull
+      # request's own commit, which need not be the last one pushed.
+      - name: Tag the version a merged release pull request made
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          read_version() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))'; }
+          version_at() { git show "$1:packages/sdk/package.json" | read_version; }
+          now=$(read_version < packages/sdk/package.json)
+          if [ "$now" = "$(version_at "${BEFORE}")" ]; then
+            echo "The version is still $now: nothing to tag."
+            exit 0
+          fi
+          commit=""
+          for candidate in $(git rev-list "${BEFORE}..HEAD" -- packages/sdk/package.json); do
+            if [ "$(version_at "${candidate}")" = "$now" ] && [ "$(version_at "${candidate}^")" != "$now" ]; then
+              commit="${candidate}"
+              break
+            fi
+          done
+          if [ -z "${commit}" ]; then
+            echo "::error::The version is $now, and no commit pushed made it."
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$now" > /dev/null; then
+            echo "v$now is tagged already."
+            exit 0
+          fi
+          git tag "v$now" "${commit}"
+          git push origin "v$now"
+          echo "Tagged v$now on ${commit}. release.yml publishes it."
 
       - name: What there is to do
         id: mode
@@ -72,21 +106,3 @@ jobs:
             gh pr create --base main --head changeset-release/main \
               --title "chore: release ${version}" --body-file "${RUNNER_TEMP}/body.md"
           fi
-
-      - name: Tag the version a merged release pull request made
-        if: steps.mode.outputs.mode != 'version'
-        run: |
-          read_version() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).version))'; }
-          now=$(read_version < packages/sdk/package.json)
-          before=$(git show HEAD^:packages/sdk/package.json | read_version)
-          if [ "$now" = "$before" ]; then
-            echo "The version is still $now: nothing to tag."
-            exit 0
-          fi
-          if git ls-remote --exit-code --tags origin "refs/tags/v$now" > /dev/null; then
-            echo "v$now is tagged already."
-            exit 0
-          fi
-          git tag "v$now"
-          git push origin "v$now"
-          echo "Tagged v$now. release.yml publishes it."

@@ -13,20 +13,25 @@ name: CI
 #
 # The release pull request is updated by every push to main, whose own run is the full suite of
 # the same code: on each update it runs only lint, types, the build, the checks and the release's
-# rehearsal (release.yml runs only for a tag). Before it is
-# merged it is labeled `full-ci` and re-run, so what ships is tested in full. It is every unit test,
-# in six shards cut by measured time (scripts/unit-shards.mjs), on the oldest supported Postgres and
+# rehearsal (release.yml runs only for a tag). In the merge queue it runs in full, so what ships is
+# tested in full. The full suite is every unit test, in six shards cut by measured time (scripts/unit-shards.mjs), on the oldest supported Postgres and
 # the newest, and every browser test, in six groups cut by measured time (scripts/browser-groups.mjs).
 #
 # A change to docs, changesets or issue templates alone runs nothing but the summary.
 #
-# One check, "CI passed", sums the jobs up: it is the one the ruleset requires. On main and at
-# night, a failure opens an issue (or adds to the open one).
+# A pull request merges through the merge queue, which runs this on `merge_group`: the queued pull
+# requests together on top of main, in the lane a pull request of their combined changes would
+# get, and in full when any of them is labeled `full-ci` or is the release pull request.
+#
+# One check, "CI passed", sums the jobs up: it is the one the ruleset requires, of a pull request
+# and of the queue. On main and at night, a failure opens an issue (or adds to the open one).
 
 on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: "0 7 * * *"
   workflow_dispatch:
@@ -61,6 +66,8 @@ jobs:
       specs: ${{ steps.decide.outputs.specs }}
       unit: ${{ steps.decide.outputs.unit }}
       reads: ${{ steps.decide.outputs.reads }}
+      base: ${{ steps.decide.outputs.base }}
+      release: ${{ steps.decide.outputs.release }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -71,23 +78,52 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
-          HEAD_REF: ${{ github.head_ref }}
           BASE_REF: ${{ github.base_ref }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          QUEUE_HEAD: ${{ github.event.merge_group.head_sha }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
         run: |
           mode=full
           reason="${EVENT}"
           reads=""
+          base=""
+          release=false
           reached='{"all":true,"specs":[],"why":[]}'
-          if [ "${EVENT}" = "pull_request" ]; then
+          if [ "${EVENT}" = "pull_request" ] || [ "${EVENT}" = "merge_group" ]; then
+            if [ "${EVENT}" = "merge_group" ]; then
+              # The queue's group: main at QUEUE_BASE, then one squashed commit for each queued pull
+              # request, "title (#n)", the last of them named in the ref (gh-readonly-queue/main/pr-n-sha).
+              base="${QUEUE_BASE}"
+              files=$(git diff --name-only "${QUEUE_BASE}...${QUEUE_HEAD}")
+              commits=$(git rev-list --count "${QUEUE_BASE}..${QUEUE_HEAD}")
+              prs=$( {
+                echo "${QUEUE_REF}" | sed -n -E 's|.*/pr-([0-9]+)-[0-9a-f]+$|\1|p'
+                git log --format=%s "${QUEUE_BASE}..${QUEUE_HEAD}" | sed -n -E 's/.*\(#([0-9]+)\)$/\1/p'
+              } | sort -un | xargs)
+              echo "Queued: ${prs:-none named} (${commits} commits)"
+            else
+              base="origin/${BASE_REF}"
+              files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+              prs="${PR}"
+            fi
             # Read now, not from the event: a label added before a re-run counts.
-            labels=$(gh pr view "${PR}" --repo "${GITHUB_REPOSITORY}" --json labels --jq '[.labels[].name] | join(",")')
-            files=$(git diff --name-only "origin/${BASE_REF}...HEAD")
+            labels=""
+            for pr in ${prs}; do
+              about=$(gh pr view "${pr}" --repo "${GITHUB_REPOSITORY}" --json labels,headRefName)
+              labels="${labels},$(echo "${about}" | jq -r '[.labels[].name] | join(",")')"
+              if [ "$(echo "${about}" | jq -r .headRefName)" = "changeset-release/main" ]; then release=true; fi
+            done
             echo "Changed:"; echo "${files}" | sed 's/^/  /'
-            if [[ ",${labels}," == *",full-ci,"* ]]; then
+            if [ "${EVENT}" = "merge_group" ] && [ "$(echo "${prs}" | wc -w)" != "${commits}" ]; then
+              # Not one named pull request for each commit: whose labels count cannot be told.
+              reason="a queued group whose pull requests could not all be named"
+            elif [[ "${labels}," == *",full-ci,"* ]]; then
               reason="the full-ci label"
-            elif [ "${HEAD_REF}" = "changeset-release/main" ]; then
+            elif [ "${release}" = "true" ] && [ "${EVENT}" = "merge_group" ]; then
+              reason="the release pull request, queued: what ships is tested in full"
+            elif [ "${release}" = "true" ]; then
               mode=release
-              reason="the release pull request: main's run tests this code in full; label it full-ci before merging"
+              reason="the release pull request: main's run tests this code in full, and the merge queue runs it in full"
             elif echo "${files}" | grep -q -E '^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.pnpmfile\.cjs|\.nvmrc|vitest\.config\.ts|tsconfig[^/]*\.json|biome\.json|\.github/workflows/ci\.yml|packages/db/migrations/|packages/[^/]+/package\.json|apps/[^/]+/package\.json)'; then
               reason="it changes what everything rests on"
             elif ! echo "${files}" | grep -q -v -E '^(docs/|\.changeset/|\.github/ISSUE_TEMPLATE/|\.github/[^/]+\.md$|\.github/CODEOWNERS$|\.github/dependabot\.yml$|\.github/release\.yml$|[^/]+\.md$|LICENSE$)'; then
@@ -135,6 +171,8 @@ jobs:
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
           echo "unit=${unit}" >> "$GITHUB_OUTPUT"
           echo "reads=${reads# }" >> "$GITHUB_OUTPUT"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
           {
             echo "### CI: ${mode}"
             echo "Because of ${reason}. Browser tests: ${browser}."
@@ -181,8 +219,8 @@ jobs:
       - run: pnpm docs:check
       - run: pnpm check:migrations
       - name: Shipped migrations are unchanged
-        if: github.event_name == 'pull_request'
-        run: node scripts/migrations-lock.mjs --base "origin/${{ github.base_ref }}"
+        if: needs.scope.outputs.base != ''
+        run: node scripts/migrations-lock.mjs --base "${{ needs.scope.outputs.base }}"
       - run: pnpm check:licenses
       - run: node scripts/third-party-notices.mjs --check
       # Each quarantined test has an open issue and is on the list for 14 days at most.
@@ -193,14 +231,14 @@ jobs:
       # The release pull request rehearses the release (release.yml runs only for a tag):
       # every published package packed as it would be, and read for what npm would refuse.
       - name: Write the third-party notices into every published package
-        if: github.head_ref == 'changeset-release/main'
+        if: needs.scope.outputs.release == 'true'
         run: |
           node scripts/third-party-notices.mjs
           for package in widget-sdk widget-frame markup docs-engine docs-site docs ui app sdk cli; do
             cp THIRD_PARTY_NOTICES.md "packages/${package}/THIRD_PARTY_NOTICES.md"
           done
       - name: Rehearse the release
-        if: github.head_ref == 'changeset-release/main'
+        if: needs.scope.outputs.release == 'true'
         run: node scripts/release-check.mjs
 
   unit:
@@ -241,7 +279,7 @@ jobs:
       # and is in the summary, and when only such tests failed, the step passes.
       - name: The tests the change reaches
         if: matrix.shard == 'changed'
-        run: node scripts/quarantine.mjs vitest run --changed "origin/${{ github.base_ref }}" --passWithNoTests
+        run: node scripts/quarantine.mjs vitest run --changed "${{ needs.scope.outputs.base }}" --passWithNoTests
       - name: The tests that read what changed without importing it
         if: matrix.shard == 'changed' && needs.scope.outputs.reads != ''
         run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.reads }}
@@ -521,7 +559,7 @@ jobs:
             *" failure "*|*" cancelled "*) exit 1 ;;
           esac
       - name: Say that main is failing
-        if: failure() && github.event_name != 'pull_request'
+        if: failure() && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
