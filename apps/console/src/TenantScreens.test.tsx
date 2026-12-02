@@ -73,6 +73,7 @@ test("the tenant's overview says what needs attention, and how each workspace st
         id: "a1",
         occurredAt: "2026-11-13T00:00:00Z",
         actorLabel: "ada@acme.test",
+        viaLabel: "via AI assistant",
         actorType: "member",
         action: "secret.set",
       },
@@ -98,6 +99,8 @@ test("the tenant's overview says what needs attention, and how each workspace st
   // Moving between workspaces is not a change, even where an older entry says so.
   expect(screen.queryByTitle("member.recent_set")).toBeNull();
   expect(screen.getByTitle("secret.set")).toBeTruthy();
+  // Done through the assistant, it says so after who did it, as the audit log does (#358).
+  expect(screen.getByText(/ada@acme\.test via AI assistant · /)).toBeTruthy();
 });
 
 test("the tenant's overview says when every approval waits for someone else", async () => {

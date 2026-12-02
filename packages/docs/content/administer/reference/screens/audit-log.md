@@ -39,7 +39,7 @@ When a link set **Done to** to one thing, a line says "Everything about <name>" 
 | --- | --- |
 | **When** | The time where you are, to the second. A button that opens the entry. |
 | **Who** | The person's email or name, or the kind and last characters of the ID of a service account or other actor. |
-| **What was done** | A tag (**Create**, **Update**, **Delete**, **Execute** or **Read**, from how the action ends), the action in words, and the action itself in code style. **Operator** marks something done under an access grant. |
+| **What was done** | A tag (**Create**, **Update**, **Delete**, **Execute** or **Read**, from how the action ends), the action in words, and the action itself in code style. **Operator** marks something done under an access grant. Last, in muted words, how a person did it when it was not the console or the API: "via AI assistant" for what the [assistant](../../../console/reference/assistant) did for them once they pressed Do it, "via MCP", "from the mail" for an approval decided from its email, "from an app" for one decided in an app. |
 | **To** | The name of what it was done to, a link to it when the console has a page for it (a workspace, a member, a secret, a run, a resource). For an operator's first request into the tenant: "the tenant's API". |
 
 ### An entry
@@ -48,7 +48,7 @@ Choosing a row opens **Entry details** beside the list, or over it on a narrow w
 
 | Part | What it shows |
 | --- | --- |
-| **When**, **Who**, **Action**, **Kind**, **Name**, **ID**, **From**, **Request** | The entry's facts. **From** is the address it came from. **Request** is the request's ID. |
+| **When**, **Who**, **Action**, **Kind**, **Name**, **ID**, **From**, **Request** | The entry's facts. **Who** ends with how, as the tag says it: "Maya Brooks via AI assistant". **From** is the address it came from. **Request** is the request's ID. |
 | A notice | "Done by an operator under an access grant." |
 | **Details** | What else was recorded, as JSON, or "Nothing more was recorded." |
 | **Everything about this** | Filters the log to this entry's target. |

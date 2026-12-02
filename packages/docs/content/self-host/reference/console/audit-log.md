@@ -37,7 +37,7 @@ Everything that narrows the list is in the address (`area`, `since`, `from`, `to
 | --- | --- |
 | **When** | The time, as a button that opens the entry. In your own clock. |
 | **Who** | The member, service account or API key that acted. |
-| **What was done** | A tag for the kind (**Create**, **Update**, **Delete**, **Execute**, **Read**), the action in words, and the action's own name in code style (`member.created`). The kind is read from how the action ends. An **Operator** tag marks an entry made under an operator access grant. A **Deleted tenant** tag marks an entry of a deleted tenant; hovering it gives the tenant's ID. |
+| **What was done** | A tag for the kind (**Create**, **Update**, **Delete**, **Execute**, **Read**), the action in words, and the action's own name in code style (`member.created`). The kind is read from how the action ends. An **Operator** tag marks an entry made under an operator access grant. Muted words under the action say how a person did it when it was not the console or the API: "via AI assistant", "via MCP", "from the mail" or "from an app". A **Deleted tenant** tag marks an entry of a deleted tenant; hovering it gives the tenant's ID. |
 | **To** | What it was done to: its name, or its ID in code style when it has no name. |
 
 ### The entry inspector
