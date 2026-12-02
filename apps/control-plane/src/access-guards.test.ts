@@ -565,13 +565,57 @@ describe("the last person who can administer stays (ACC-09, ACC-10, GOV-04)", ()
     ).toBe(409);
   });
 
+  /** Whoever of the two is still in the tenant, and still administers it. */
+  async function stayed(a: Awaited<ReturnType<typeof tenantWith>>) {
+    const left = [];
+    for (const name of ["ray", "sue"]) {
+      const answer = await (a.clients[name] as Client).get(`/tenants/${a.id}/members`);
+      if (answer.status === 200) left.push(name);
+    }
+    return left;
+  }
+
   test("two admins who remove each other at once leave one", async () => {
     const a = await tenantWith("race", ["ray", "sue"]);
     const [one, two] = await Promise.all([
       (a.clients.ray as Client).delete(`/tenants/${a.id}/members/${a.members.sue}`),
       (a.clients.sue as Client).delete(`/tenants/${a.id}/members/${a.members.ray}`),
     ]);
-    expect([one.status, two.status].sort()).toEqual([204, 409]);
+    // One removal goes through. The other comes from someone no longer in the tenant: refused as
+    // one who has no place there (404) when it was already in, or as signed out (401) when it
+    // came after: the removal ended the last place they had, and their sign-ins with it (#315).
+    const statuses = [one.status, two.status].sort();
+    expect([
+      [204, 401],
+      [204, 404],
+    ]).toContainEqual(statuses);
+    expect(await stayed(a)).toEqual([one.status === 204 ? "ray" : "sue"]);
+  });
+
+  test("an admin removed while their own removal of the other waited is refused, not told they are the last", async () => {
+    const a = await tenantWith("race2", ["rex", "sal"]);
+    // Hold the tenant's lock, the one the guard takes, until both removals are in and waiting on
+    // it: both were let in, and only one may act once its turn comes.
+    let both: Promise<{ status: number }[]> | undefined;
+    await t.db.transaction().execute(async (trx) => {
+      await sql`select id from tenant where id = ${a.id} for update`.execute(trx);
+      both = Promise.all([
+        (a.clients.rex as Client).delete(`/tenants/${a.id}/members/${a.members.sal}`),
+        (a.clients.sal as Client).delete(`/tenants/${a.id}/members/${a.members.rex}`),
+      ]);
+      await vi.waitFor(
+        async () => {
+          const waiting = await sql<{ n: number }>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and query like '%from tenant where id = % for update%'`.execute(t.db);
+          expect(waiting.rows[0]?.n).toBeGreaterThanOrEqual(2);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+    });
+    const statuses = ((await both) ?? []).map((one) => one.status).sort();
+    expect(statuses).toEqual([204, 404]);
   });
 
   test("approval is turned on only when two people who can answer exist", async () => {
