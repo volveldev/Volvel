@@ -53,10 +53,20 @@ export interface ToolSpec {
  * What a tool does, as #288 names it. Every gate (the loop's, the cards', the docs') reads it
  * from one table of the loop's tools. A provider is never told it: `prepareTools` sends only a
  * tool's name, description and schema, whatever else the loop's tool carries.
+ *
+ * `ask` is the assistant asking the person a question (`ask_person`): it changes nothing, and
+ * the loop waits for the answer.
  */
-export type ToolEffect = "read" | "draft" | "operate" | "decide" | "remove";
+export type ToolEffect = "read" | "draft" | "operate" | "decide" | "remove" | "ask";
 
-export const TOOL_EFFECTS: readonly ToolEffect[] = ["read", "draft", "operate", "decide", "remove"];
+export const TOOL_EFFECTS: readonly ToolEffect[] = [
+  "read",
+  "draft",
+  "operate",
+  "decide",
+  "remove",
+  "ask",
+];
 
 /**
  * A schema in the form one provider takes. `schema` is absent when it cannot be given at all, and

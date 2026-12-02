@@ -4,13 +4,16 @@
  * list (#265), plus the assistant's own (#263, #264, #266), each added here as a source.
  */
 import type { JSONValue, ToolEffect } from "@volvel/assistant";
+import type { AssistantMode } from "@volvel/db";
 import { validateJson } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
+import type { Db } from "../audit.js";
 import { boundInside } from "../authorize.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
+import { askTools } from "./ask.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 import { draftTools } from "./draft-tools.js";
 import { readTools } from "./read-tools.js";
@@ -34,26 +37,80 @@ export interface Summary {
 
 /**
  * The conversation a reply is in, for the tools that read what it keeps (#263's `where_am_i`),
- * and once the person pressed **Do it**, the confirmed
- * action. A tool that writes adds them to what it writes (decision 0010, 1, #265).
+ * and once the person pressed **Do it**, or Auto ran a call by itself, the action. A tool that
+ * writes adds them to what it writes (decision 0010, 1, #265). The loop sets `actionId` and
+ * `mode` for the call it runs, so the same object is read when the call writes.
  */
 export interface ToolChat {
   conversationId: string;
   tenantId: string;
-  actionId?: string;
+  actionId?: string | undefined;
+  /** `auto` while Auto runs a call by itself (#288): its audit entry and run say so. */
+  mode?: "auto" | undefined;
 }
 
-/** How a chat runs its tools. #288 adds `auto`. */
-export type ChatMode = "ask_first";
+/** How a chat runs its tools (decision 0010, 3): every change on a card, or Auto (#288). */
+export type ChatMode = AssistantMode;
 
-/** What a call of each effect does in each mode: the one table every gate reads (decision 0010, 3). */
-export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks">> = {
-  ask_first: { read: "runs", draft: "asks", operate: "asks", decide: "asks", remove: "asks" },
+/**
+ * What a call of each effect does in each mode: the one table every gate reads (decision 0010, 3,
+ * POLISH-013). `runs`: at once, by itself. `asks`: it waits on a card for Do it. `listed`: it runs
+ * by itself when a tenant admin listed its flow or script, and asks otherwise. `pauses`: the
+ * question waits for the person's answer.
+ */
+export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed" | "pauses">> = {
+  ask_first: {
+    read: "runs",
+    draft: "asks",
+    operate: "asks",
+    decide: "asks",
+    remove: "asks",
+    ask: "pauses",
+  },
+  auto: {
+    read: "runs",
+    draft: "runs",
+    operate: "listed",
+    decide: "asks",
+    remove: "asks",
+    ask: "pauses",
+  },
 };
 
-/** Whether a call of `tool` waits for the person. A tool with no effect it knows waits. */
-export const asks = (tool: Pick<Tool, "effect">, mode: ChatMode = "ask_first"): boolean =>
-  GATE[mode][tool.effect] !== "runs";
+/**
+ * What the loop does with a call of `tool` in `mode`: run it now, or keep it waiting for the
+ * person. `listed` holds the flows and scripts a tenant admin lets the assistant run without
+ * asking. A tool with no effect it knows waits.
+ */
+export function gateOf(
+  tool: Pick<Tool, "effect" | "resourceId">,
+  mode: ChatMode = "ask_first",
+  listed: ReadonlySet<string> = new Set(),
+): "runs" | "waits" {
+  const rule = GATE[mode]?.[tool.effect];
+  if (rule === "runs") return "runs";
+  if (rule === "listed" && tool.resourceId !== undefined && listed.has(tool.resourceId)) {
+    return "runs";
+  }
+  return "waits";
+}
+
+/** The flows and scripts a tenant admin lets the assistant run without asking, in Auto (#288). */
+export async function unaskedRuns(db: Db, tenantId: string): Promise<Set<string>> {
+  const rows = await db
+    .selectFrom("assistant_unasked_run")
+    .select("resource_id")
+    .where("tenant_id", "=", tenantId)
+    .execute();
+  return new Set(rows.map((row) => row.resource_id));
+}
+
+/** Whether a call of `tool` waits for the person, in `mode`. */
+export const asks = (
+  tool: Pick<Tool, "effect" | "resourceId">,
+  mode: ChatMode = "ask_first",
+  listed?: ReadonlySet<string>,
+): boolean => gateOf(tool, mode, listed) === "waits";
 
 /** One place the assistant's tools come from, for a person in a workspace (or none). */
 export type ToolSource = (
@@ -90,6 +147,7 @@ export const TOOL_SOURCES: ToolSource[] = [
   readTools,
   draftTools,
   docsAndScreenTools,
+  askTools,
 ];
 
 /** The person's tools now: the first of each name, from every source. */
@@ -109,11 +167,12 @@ export async function assistantTools(
 /**
  * The `Caller` the tools run with: the person's own request context, so every check is theirs.
  * Every audit entry a tool writes says it was done through the assistant, in which conversation,
- * and for which confirmed action (decision 0010, 1).
+ * for which action, and `mode: "auto"` for what Auto ran by itself (decision 0010, 1). `at` is
+ * read when the call writes, so the loop can name the action it runs.
  */
 export function assistantCaller(
   ctx: RequestContext,
-  at: { conversationId: string; actionId?: string },
+  at: Pick<ToolChat, "conversationId" | "actionId" | "mode">,
 ): Caller {
   return {
     principal: ctx.principal,
@@ -130,6 +189,7 @@ export function assistantCaller(
               via: "assistant",
               conversationId: at.conversationId,
               ...(at.actionId ? { actionId: at.actionId } : {}),
+              ...(at.mode ? { mode: at.mode } : {}),
             },
           }),
         ),

@@ -35,6 +35,7 @@ export type {
   AssistantConversationTable,
   AssistantKeyCheck,
   AssistantMessageTable,
+  AssistantMode,
   AssistantProvider,
   AssistantRole,
   AssistantStop,

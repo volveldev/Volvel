@@ -2,12 +2,15 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import type { JSONValue } from "@volvel/assistant";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
+import { ANSWER_MAX, ASK_PERSON, answerResult, SKIPPED_RESULT } from "../kernel/assistant/ask.js";
+import type { DraftProposal } from "../kernel/assistant/draft-tools.js";
 import {
   ACTION_TTL_MS,
   answerCall,
   callTool,
   type Ended,
   type ReplyEvent,
+  resultMessageOf,
   runReply,
 } from "../kernel/assistant/loop.js";
 import { ScreenContext } from "../kernel/assistant/screen.js";
@@ -16,7 +19,10 @@ import {
   type AssistantTool,
   assistantCaller,
   assistantTools,
+  type ChatMode,
   inputProblem,
+  type ToolChat,
+  unaskedRuns,
 } from "../kernel/assistant/tools.js";
 import {
   CLOSED_WORDS,
@@ -24,13 +30,23 @@ import {
   DECLINED_RESULT,
   EXPIRED_RESULT,
   stopWords,
+  UNDONE_RESULT,
   WROTE_AGAIN,
   WROTE_AGAIN_RESULT,
 } from "../kernel/assistant/words.js";
 import { assistantAdapter, assistantStateOf, openAssistantKey } from "../kernel/assistant.js";
 import type { Db } from "../kernel/audit.js";
+import { discardDraft } from "../kernel/authoring.js";
 import { appendMessage, PERSON_TEXT_MAX, tenantMonthTokens } from "../kernel/conversations.js";
-import { conflict, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
+import { saveDraftAs } from "../kernel/drafts.js";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  forbiddenBecause,
+  HttpError,
+  notFound,
+} from "../kernel/errors.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id } from "./shared.js";
@@ -82,7 +98,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     const conversationOf = async (tenantId: string, member: string, id: string) => {
       const row = await db
         .selectFrom("assistant_conversation")
-        .select(["id", "workspace_id"])
+        .select(["id", "workspace_id", "mode"])
         .where("id", "=", id)
         .where("tenant_id", "=", tenantId)
         .where("member_id", "=", member)
@@ -117,7 +133,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       }
       const settings = await db
         .selectFrom("tenant_assistant")
-        .select(["provider", "model", "credential", "monthly_cap_tokens"])
+        .select(["provider", "model", "credential", "monthly_cap_tokens", "auto_allowed"])
         .where("tenant_id", "=", tenantId)
         .executeTakeFirstOrThrow();
       return {
@@ -125,6 +141,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         model: settings.model as string,
         sealed: settings.credential as Buffer,
         cap: settings.monthly_cap_tokens === null ? null : Number(settings.monthly_cap_tokens),
+        autoAllowed: settings.auto_allowed,
       };
     };
 
@@ -210,6 +227,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       member: string,
       workspace: { name: string; slug: string } | undefined,
       screen: Record<string, unknown> | null,
+      mode: ChatMode,
     ) => {
       const [person, tenant] = await Promise.all([
         db
@@ -223,7 +241,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("id", "=", tenantId)
           .executeTakeFirstOrThrow(),
       ]);
-      return systemText({ person, tenant, workspace, screen });
+      return systemText({ person, tenant, workspace, screen, mode });
     };
 
     /**
@@ -291,7 +309,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       }
     };
 
-    /** Everything a reply runs with, for this person, in this conversation. */
+    /**
+     * Everything a reply runs with, for this person, in this conversation, in its mode: Auto only
+     * while the tenant allows it (#288).
+     */
     const replySetup = async (
       ctx: RequestContext,
       tenantId: string,
@@ -301,15 +322,31 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       workspace: (WorkspaceRef & { name: string }) | undefined,
       screen: Record<string, unknown> | null,
     ) => {
-      const [key, tools, system] = await Promise.all([
+      const { mode: kept } = await db
+        .selectFrom("assistant_conversation")
+        .select("mode")
+        .where("id", "=", conversationId)
+        .executeTakeFirstOrThrow();
+      const mode: ChatMode = kept === "auto" && settings.autoAllowed ? "auto" : "ask_first";
+      // One object the tools and the caller share: the loop names on it the action Auto runs.
+      const chat: ToolChat = { conversationId, tenantId };
+      const [key, tools, system, listed] = await Promise.all([
         openAssistantKey(kernel, db, tenantId, settings.sealed),
-        assistantTools(kernel, assistantCaller(ctx, { conversationId }), workspace, {
-          conversationId,
-          tenantId,
-        }),
-        systemFor(tenantId, member, workspace, screen),
+        assistantTools(kernel, assistantCaller(ctx, chat), workspace, chat),
+        systemFor(tenantId, member, workspace, screen, mode),
+        mode === "auto" ? unaskedRuns(db, tenantId) : Promise.resolve(new Set<string>()),
       ]);
-      return { key, tools, system };
+      return {
+        key,
+        tools,
+        system,
+        mode,
+        listed,
+        chat,
+        autoSteps: kernel.config.limits.assistantAutoSteps,
+        draftOpen: (diff: JSONValue | undefined) =>
+          workspace ? draftOpenWords(ctx, workspace, diff) : undefined,
+      };
     };
 
     /**
@@ -432,6 +469,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               system: setup.system,
               tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,
+              mode: setup.mode,
+              listed: setup.listed,
+              autoSteps: setup.autoSteps,
+              chat: setup.chat,
+              draftOpen: setup.draftOpen,
               signal,
               ended,
               capReached: () => capReached(params.t, settings.cap),
@@ -457,11 +499,23 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
           body: Type.Object({
             decision: Type.Union(
-              [Type.Literal("do"), Type.Literal("decline"), Type.Literal("applied")],
+              [
+                Type.Literal("do"),
+                Type.Literal("decline"),
+                Type.Literal("applied"),
+                Type.Literal("answer"),
+              ],
               {
                 description:
-                  "`do` makes the change; `decline` leaves it undone. `applied` says a draft's change was applied in its open editor by the person's Apply, which the editor's own save keeps: nothing is saved here (decision 0010, 3).",
+                  "`do` makes the change; `decline` leaves it undone, or leaves a question unanswered. `applied` says a draft's change was applied in its open editor by the person's Apply, which the editor's own save keeps: nothing is saved here (decision 0010, 3). `answer` answers a question the assistant asked (`ask_person`, #288), with `answer`.",
               },
+            ),
+            answer: Type.Optional(
+              Type.String({
+                minLength: 1,
+                maxLength: ANSWER_MAX,
+                description: `The person's answer to a question, up to ${ANSWER_MAX} characters. Only with \`answer\`.`,
+              }),
             ),
           }),
           response: { 200: Stream },
@@ -523,6 +577,17 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           if (body.decision === "applied" && tool.effect !== "draft") {
             throw conflict("Only a change to a draft is applied in its editor. Press Do it.");
           }
+          // A question is answered, and only a question is (#288).
+          if ((body.decision === "answer") !== (tool.effect === "ask")) {
+            throw badRequest(
+              tool.effect === "ask"
+                ? "This is a question: answer it, or leave it unanswered."
+                : "Only a question the assistant asked is answered. Press Do it or Don't.",
+            );
+          }
+          if (body.decision === "answer" && !body.answer?.trim()) {
+            throw badRequest("Write an answer, or choose one.");
+          }
           // A draft open in an editor, in another tab or by someone else, is theirs: the change
           // waits for Apply in an open editor, and is never saved under them (#276, decision
           // 0010, 3).
@@ -568,7 +633,17 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           async ({ emit, signal, ended, startClock }) => {
             const keep = <T>(change: (one: Db) => Promise<T>) => ctx.keepPreference(change);
             if (body.decision === "decline") {
-              await keep((one) => answerCall(one, params.id, action, DECLINED_RESULT, true));
+              await keep((one) =>
+                answerCall(
+                  one,
+                  params.id,
+                  action,
+                  action.tool === ASK_PERSON ? SKIPPED_RESULT : DECLINED_RESULT,
+                  true,
+                ),
+              );
+            } else if (body.decision === "answer") {
+              await settleAnswer(action, (body.answer ?? "").trim(), emit, keep);
             } else if (body.decision === "applied") {
               await settleApplied(action, tool as AssistantTool, emit, keep);
             } else {
@@ -615,6 +690,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               system: setup.system,
               tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,
+              mode: setup.mode,
+              listed: setup.listed,
+              autoSteps: setup.autoSteps,
+              chat: setup.chat,
+              draftOpen: setup.draftOpen,
               signal,
               ended,
               capReached: () => capReached(params.t, settings.cap),
@@ -625,6 +705,133 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         );
       },
     );
+
+    app.post(
+      `${base}/actions/:actionId/undo`,
+      {
+        config: { access: access.tenant(WRITE), preference: true, rateLimit: REPLY_LIMIT },
+        schema: {
+          summary: "Undo a draft the assistant saved by itself in Auto",
+          description:
+            "Puts the draft back as it was before the assistant saved it: the draft it had, or none, when there was none, so what is deployed shows again. Only for a draft Auto saved by itself (`auto`), once, and only while nobody saved the draft since: someone's later work is never lost (`draft_changed`). A draft open in an editor is undone there, with the editor's own Undo (`draft_open`). Made as the caller, with the editor's checks, and audited as theirs with `via: \"assistant\"`. The assistant is told, so it does not count on the draft. Needs `assistant:write`.",
+          tags: ["assistant"],
+          params: Type.Object({ t: Id, id: Id, actionId: Id }),
+          response: { 200: Type.Object({ undone: Type.Literal(true), link: Type.String() }) },
+        },
+      },
+      async ({ ctx, params }) => {
+        const member = personOf(ctx);
+        await conversationOf(params.t, member, params.id);
+        const action = await db
+          .selectFrom("assistant_action")
+          .selectAll()
+          .where("id", "=", params.actionId)
+          .where("conversation_id", "=", params.id)
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        if (!action) throw notFound("The change");
+        const proposal = action.diff as DraftProposal | null;
+        const saved = (action.result as { saved?: { revision?: unknown; path?: unknown } } | null)
+          ?.saved;
+        if (
+          !action.auto ||
+          action.status !== "done" ||
+          !proposal ||
+          !["flow", "script", "table"].includes(proposal.kind) ||
+          typeof saved?.revision !== "number"
+        ) {
+          throw conflict("Only a draft the assistant saved by itself, in Auto, is undone here.");
+        }
+        if (action.undone_at) throw new HttpError(409, "action_closed", "This was already undone.");
+        const workspace = await workspaceOf(params.t, action.workspace_id);
+        if (!workspace) throw notFound("The workspace");
+        const noun = proposal.kind;
+        // An open editor is the person's: it is undone there, never saved behind it (#276).
+        if (draftOpenWords(ctx, workspace, proposal)) {
+          throw new HttpError(
+            409,
+            "draft_open",
+            `This ${noun} is open in an editor, so Undo here would save behind it. Open it and use the editor's Undo, or close it there and press Undo again.`,
+          );
+        }
+        const path = typeof saved.path === "string" ? saved.path : proposal.path;
+        const now = await db
+          .selectFrom("resource_draft")
+          .select(["revision"])
+          .where("workspace_id", "=", workspace.id)
+          .where("path", "=", path)
+          .executeTakeFirst();
+        if (!now || now.revision !== saved.revision) {
+          throw new HttpError(
+            409,
+            "draft_changed",
+            `This ${noun} was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there.`,
+          );
+        }
+        const caller = assistantCaller(ctx, { conversationId: params.id, actionId: action.id });
+        if (proposal.base.revision === null) {
+          // There was no draft: setting this one aside leaves what is deployed, or nothing.
+          await ctx.authorize("resource:write", {
+            tenantId: workspace.tenantId,
+            workspaceId: workspace.id,
+          });
+          await caller.mutate((trx, audit) => discardDraft(trx, audit, workspace, path));
+        } else if (proposal.body.before) {
+          await saveDraftAs(kernel, caller, workspace, {
+            kind: proposal.kind,
+            schemaVersion: 1,
+            path,
+            body: proposal.body.before,
+            revision: saved.revision,
+          });
+        } else {
+          throw conflict(
+            `The draft before this one removed the ${noun}, which is not put back here. Open the ${noun} to change it there.`,
+          );
+        }
+        await ctx.keepPreference(async (keep) => {
+          await keep
+            .updateTable("assistant_action")
+            .set({ undone_at: new Date() })
+            .where("id", "=", action.id)
+            .execute();
+          await markUndone(keep, params.id, action);
+        });
+        return { undone: true as const, link: proposal.link };
+      },
+    );
+
+    /** Tells the model, in the kept result of the call, that the person undid what it saved. */
+    async function markUndone(
+      keep: Db,
+      conversationId: string,
+      action: { message_id: string; call_id: string },
+    ) {
+      const messageId = await resultMessageOf(keep, conversationId, action.message_id);
+      if (!messageId) return;
+      const row = await keep
+        .selectFrom("assistant_message")
+        .select("parts")
+        .where("id", "=", messageId)
+        .executeTakeFirst();
+      if (!row) return;
+      const parts = (row.parts as Record<string, unknown>[]).map((part) =>
+        part.type === "tool_result" && part.callId === action.call_id
+          ? {
+              ...part,
+              content: {
+                result: part.content as JSONValue,
+                undone: UNDONE_RESULT,
+              },
+            }
+          : part,
+      );
+      await keep
+        .updateTable("assistant_message")
+        .set({ parts: JSON.stringify(parts) })
+        .where("id", "=", messageId)
+        .execute();
+    }
 
     /**
      * Why a draft's change must wait for Apply, when its draft is open in an editor that may
@@ -665,6 +872,37 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         ? `Press Apply with the ${noun} open, in your other tab or here`
         : `Open the ${noun} here and press Apply`;
       return `${names} this ${noun} open, so the change is not saved behind them. ${where}: it lands in your editor as one step to undo, and they see it when they next save.`;
+    }
+
+    /** The person's answer to a question the assistant asked: the call's result (#288). */
+    async function settleAnswer(
+      action: {
+        id: string;
+        message_id: string;
+        call_id: string;
+        tool: string;
+        conversation_id: string;
+      },
+      answer: string,
+      emit: (event: ReplyEvent) => void,
+      keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,
+    ) {
+      const content = answerResult(answer);
+      await keep((one) =>
+        one
+          .updateTable("assistant_action")
+          .set({ status: "done", result: JSON.stringify(content), decided_at: new Date() })
+          .where("id", "=", action.id)
+          .execute(),
+      );
+      await keep((one) => answerCall(one, action.conversation_id, action, content, false));
+      emit({
+        type: "tool",
+        id: action.call_id,
+        name: action.tool,
+        phase: "done",
+        summary: "You answered.",
+      });
     }
 
     /**

@@ -44,6 +44,17 @@ interface Settings {
   providers: Provider[];
   /** Members who may use it: given `assistant:write` at the tenant. */
   members: number;
+  autoAllowed: boolean;
+  runWithoutAsking: Unasked[];
+}
+
+/** A deployed flow or script the assistant may start without asking. */
+interface Unasked {
+  resourceId: string;
+  kind: "flow" | "script";
+  path: string;
+  title: string | null;
+  workspace: { id: string; slug: string; name: string };
 }
 
 interface Usage {
@@ -83,6 +94,9 @@ interface Draft {
   model?: string | null | undefined;
   enabled?: boolean | undefined;
   cap?: string | undefined;
+  autoAllowed?: boolean | undefined;
+  /** The whole list as it would be saved. Undefined: as saved. */
+  runs?: Unasked[] | undefined;
 }
 const NOTHING: Draft = { key: "", keyRemoved: false };
 
@@ -171,6 +185,8 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
   const typed = draft.key.trim();
   const keyAfter = typed !== "" ? true : draft.keyRemoved ? false : keyStored;
   const model = draft.model !== undefined ? draft.model : providerChanged ? null : data.model;
+  const autoAllowed = draft.autoAllowed ?? data.autoAllowed;
+  const runs = draft.runs ?? data.runWithoutAsking;
   const enabled = draft.keyRemoved ? false : (draft.enabled ?? data.enabled);
   const capText =
     draft.cap ?? (data.monthlyCapTokens === null ? "" : String(data.monthlyCapTokens));
@@ -205,7 +221,9 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     draft.keyRemoved ||
     draft.model !== undefined ||
     draft.enabled !== undefined ||
-    draft.cap !== undefined;
+    draft.cap !== undefined ||
+    draft.autoAllowed !== undefined ||
+    draft.runs !== undefined;
 
   const change = (next: Partial<Draft>) => {
     setRefused(undefined);
@@ -295,6 +313,10 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
       const cap = text === "" ? null : Number(text);
       if (cap !== data.monthlyCapTokens) body.monthlyCapTokens = cap;
     }
+    if (draft.autoAllowed !== undefined && draft.autoAllowed !== data.autoAllowed) {
+      body.autoAllowed = draft.autoAllowed;
+    }
+    if (draft.runs !== undefined) body.runWithoutAsking = draft.runs.map((run) => run.resourceId);
     if (Object.keys(body).length === 0) {
       setDraft(NOTHING);
       return;
@@ -558,6 +580,24 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
               {...(enabledProblem ? { error: enabledProblem } : {})}
               onChange={(next) => change({ enabled: next === data.enabled ? undefined : next })}
             />
+            <CheckboxField
+              name="autoAllowed"
+              label="Auto allowed"
+              checked={autoAllowed}
+              hint="In Auto the assistant works through a task by itself. It runs what can be undone, such as reads and drafts, and still asks before running anything else, deciding an approval or removing anything. Turning this off turns Auto off in every chat."
+              onChange={(next) =>
+                change({ autoAllowed: next === data.autoAllowed ? undefined : next })
+              }
+            />
+            <RunsWithoutAsking
+              base={base}
+              runs={runs}
+              autoAllowed={autoAllowed}
+              editable={editable}
+              onChange={(next) =>
+                change({ runs: sameRuns(next, data.runWithoutAsking) ? undefined : next })
+              }
+            />
             <TextField
               name="monthlyCapTokens"
               label="Monthly cap (tokens)"
@@ -641,6 +681,200 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
 }
 
 /** Tokens in and out this month against the cap, the conversations, and who used the most. */
+const sameRuns = (a: Unasked[], b: Unasked[]) =>
+  a.length === b.length && a.every((one, at) => one.resourceId === b[at]?.resourceId);
+
+/**
+ * The flows and scripts the assistant may start in Auto without asking: a list to remove from,
+ * and a picker to add to. The change is kept in the form and saved with the rest.
+ */
+function RunsWithoutAsking({
+  base,
+  runs,
+  autoAllowed,
+  editable,
+  onChange,
+}: {
+  base: string;
+  runs: Unasked[];
+  autoAllowed: boolean;
+  editable: boolean;
+  onChange: (next: Unasked[]) => void;
+}) {
+  const [adding, setAdding] = useState(false);
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+      <legend className="p-0 font-medium">Runs the assistant may start without asking</legend>
+      <p className="m-0 text-body-sm text-ink-muted">
+        {autoAllowed
+          ? "In Auto, the assistant starts these flows and scripts without waiting for a person. Every other run waits for one."
+          : "This applies only while Auto is allowed. Auto is turned off, so every run waits for a person."}
+      </p>
+      {runs.length === 0 ? (
+        <p className="m-0 text-body-sm text-ink-muted">
+          None are listed, so every run waits for a person.
+        </p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-2 p-0">
+          {runs.map((run) => (
+            <li
+              key={run.resourceId}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-inner border border-line px-3 py-2"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="flex min-w-0 flex-wrap items-baseline gap-2">
+                  <span className="text-meta text-ink-muted">
+                    {run.kind === "flow" ? "Flow" : "Script"}
+                  </span>
+                  <code className="min-w-0 break-all font-mono text-code">{run.path}</code>
+                </span>
+                {run.title ? <span className="text-meta text-ink-muted">{run.title}</span> : null}
+                <span className="text-meta text-ink-muted">in {run.workspace.name}</span>
+              </span>
+              <Button
+                size="small"
+                variant="quiet"
+                aria-label={`Remove ${run.path}`}
+                onClick={() => onChange(runs.filter((one) => one.resourceId !== run.resourceId))}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {adding ? (
+        <AddRun
+          base={base}
+          runs={runs}
+          onAdd={(run) => {
+            onChange([...runs, run]);
+            setAdding(false);
+          }}
+          onCancel={() => setAdding(false)}
+        />
+      ) : editable ? (
+        <span>
+          <Button size="small" onClick={() => setAdding(true)}>
+            Add a flow or script
+          </Button>
+        </span>
+      ) : null}
+    </fieldset>
+  );
+}
+
+interface Deployed {
+  id: string;
+  kind: "flow" | "script";
+  path: string;
+  title?: string | null;
+}
+
+/** Choose a workspace, then one of its deployed flows or scripts that is not listed yet. */
+function AddRun({
+  base,
+  runs,
+  onAdd,
+  onCancel,
+}: {
+  base: string;
+  runs: Unasked[];
+  onAdd: (run: Unasked) => void;
+  onCancel: () => void;
+}) {
+  const workspaces = useLoad<{ items: { id: string; slug: string; name: string }[] }>(
+    `${base}/workspaces`,
+  );
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [resourceId, setResourceId] = useState("");
+  const flows = useLoad<{ items: Deployed[] }>(
+    workspaceId ? `${base}/workspaces/${workspaceId}/resources?kind=flow` : null,
+  );
+  const scripts = useLoad<{ items: Deployed[] }>(
+    workspaceId ? `${base}/workspaces/${workspaceId}/resources?kind=script` : null,
+  );
+  const workspace = workspaces.data?.items.find((one) => one.id === workspaceId);
+  const listed = new Set(runs.map((run) => run.resourceId));
+  const offered = [...(flows.data?.items ?? []), ...(scripts.data?.items ?? [])].filter(
+    (one) => !listed.has(one.id),
+  );
+  const failed = workspaces.error ?? flows.error ?? scripts.error;
+  const loading = workspaceId !== "" && (flows.loading || scripts.loading) && !failed;
+  const chosen = offered.find((one) => one.id === resourceId);
+  return (
+    <div className="flex flex-col gap-3 rounded-inner border border-line p-3">
+      <SelectField
+        name="unasked-workspace"
+        label="Workspace"
+        value={workspaceId}
+        disabled={workspaces.loading || workspaces.error !== undefined}
+        options={[
+          {
+            value: "",
+            label: workspaces.loading ? "Loading the workspaces" : "Choose a workspace",
+          },
+          ...(workspaces.data?.items ?? []).map((one) => ({ value: one.id, label: one.name })),
+        ]}
+        onChange={(next) => {
+          setWorkspaceId(next);
+          setResourceId("");
+        }}
+      />
+      {workspaceId ? (
+        <SelectField
+          name="unasked-resource"
+          label="Flow or script"
+          value={resourceId}
+          disabled={loading || failed !== undefined}
+          {...(loading || (!failed && offered.length === 0)
+            ? {
+                hint: loading
+                  ? "Loading what is deployed."
+                  : "Nothing deployed here is left to add: no flows or scripts, or all are listed already.",
+              }
+            : {})}
+          options={[
+            { value: "", label: loading ? "Loading" : "Choose a flow or script" },
+            ...offered.map((one) => ({
+              value: one.id,
+              label: `${one.kind === "flow" ? "Flow" : "Script"} ${one.path}${one.title ? ` (${one.title})` : ""}`,
+            })),
+          ]}
+          onChange={setResourceId}
+        />
+      ) : null}
+      {failed ? (
+        <Notice tone="danger">
+          Could not read the list: {failed.message} Close this and try again.
+        </Notice>
+      ) : null}
+      <span className="flex flex-wrap items-center gap-2">
+        <Button
+          size="small"
+          variant="primary"
+          disabled={!chosen || !workspace}
+          onClick={() => {
+            if (!chosen || !workspace) return;
+            onAdd({
+              resourceId: chosen.id,
+              kind: chosen.kind,
+              path: chosen.path,
+              title: chosen.title ?? null,
+              workspace,
+            });
+          }}
+        >
+          Add
+        </Button>
+        <Button size="small" variant="quiet" onClick={onCancel}>
+          Cancel
+        </Button>
+      </span>
+    </div>
+  );
+}
+
 function UsageThisMonth({
   usage,
   cap,

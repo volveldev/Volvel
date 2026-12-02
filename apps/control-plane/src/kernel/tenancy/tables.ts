@@ -388,6 +388,14 @@ export const OWNED_TABLES: OwnedTable[] = [
   // The assistant's settings. Its key is sealed under the tenant's key, which travels with the
   // export, as the repository's token does; an import turns the assistant off.
   { table: "tenant_assistant", ofTenant: own, key: ["tenant_id"], export: "always" },
+  // The flows and scripts a tenant admin lets the assistant run without asking, in Auto (#288).
+  {
+    table: "assistant_unasked_run",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["resource_id"],
+    export: "always",
+  },
   // People's conversations with the assistant hold what it read, as run history does, so they
   // travel only with history. A conversation outlives the workspace it was started in.
   {

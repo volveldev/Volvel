@@ -28,6 +28,11 @@ export interface Tool {
    * at once, anything else waits for the person. MCP does not read it.
    */
   effect: ToolEffect;
+  /**
+   * The flow or script a call runs, for an `operate` tool: a tenant admin may list it as one the
+   * assistant runs without asking, in Auto (#288). MCP does not read it.
+   */
+  resourceId?: string;
   /** The permission a call needs, named when a confirmed call is refused for the want of it. */
   permission?: string;
   /**

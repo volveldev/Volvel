@@ -646,6 +646,8 @@ test("#267: the AI assistant's address opens its settings in the tenant", async 
     model: null,
     enabled: false,
     monthlyCapTokens: null,
+    autoAllowed: true,
+    runWithoutAsking: [],
     keySet: false,
     keySetAt: null,
     keySetBy: null,

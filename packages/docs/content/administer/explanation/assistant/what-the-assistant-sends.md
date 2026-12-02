@@ -45,6 +45,8 @@ The assistant can read, and it can propose. Every change waits on a card that sa
 
 Text inside what the assistant reads, such as a row or a run log, can make it propose a change. It cannot press the button.
 
+Auto changes nothing about what is sent. In Auto, text the assistant reads can steer only what runs unasked: reads, drafts a person can undo, and the runs a tenant admin listed. So the worst such text does unasked is a draft nobody has to keep. Running anything else, deciding an approval and removing anything still wait on a card.
+
 When the assistant builds a flow, a script or a table, it saves a draft, the same draft the editor saves. It never deploys: a person deploys from the editor or the Deploy screen.
 
 ## Where it goes

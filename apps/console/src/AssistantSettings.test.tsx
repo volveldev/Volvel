@@ -28,6 +28,8 @@ const notSetUp = (): Settings => ({
   offByInstance: false,
   providers: ["anthropic", "openai", "gemini"],
   members: 0,
+  autoAllowed: true,
+  runWithoutAsking: [],
 });
 const setUp = (more: Settings = {}): Settings => ({
   ...notSetUp(),
@@ -403,4 +405,74 @@ test("without assistant_settings:read, the address answers with the refusal", as
   show(<AssistantSettings base={base} tenantId="t1" />);
   expect(await screen.findByText(/This needs the assistant_settings:read permission/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+const unasked = (id: string, path: string, title: string | null = null) => ({
+  resourceId: id,
+  kind: "flow",
+  path,
+  title,
+  workspace: { id: "w1", slug: "prod", name: "Production" },
+});
+
+test("Auto allowed is on by default; turning it off and saving sends only that", async () => {
+  settings = setUp();
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  const box = (await screen.findByLabelText("Auto allowed")) as HTMLInputElement;
+  expect(box.checked).toBe(true);
+  expect(document.body.textContent).toMatch(/still asks before running anything else/);
+  fireEvent.click(box);
+  save();
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ autoAllowed: false }));
+  await waitFor(() =>
+    expect(document.body.textContent).toMatch(/applies only while Auto is allowed/),
+  );
+});
+
+test("the list of runs without asking says when it is empty", async () => {
+  settings = setUp();
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/None are listed, so every run waits for a person/)).toBeTruthy();
+  expect(puts()).toHaveLength(0);
+});
+
+test("a listed run shows its kind, path, title and workspace; removing one saves the rest", async () => {
+  settings = setUp({
+    runWithoutAsking: [unasked("f1", "flows/nightly", "Nightly sync"), unasked("f2", "flows/tidy")],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText("flows/nightly")).toBeTruthy();
+  expect(screen.getByText("Nightly sync")).toBeTruthy();
+  expect(screen.getAllByText("in Production")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "Remove flows/nightly" }));
+  expect(screen.queryByText("flows/nightly")).toBeNull();
+  save();
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ runWithoutAsking: ["f2"] }));
+});
+
+test("adding a flow or script chooses a workspace, then what is deployed and not listed yet", async () => {
+  settings = setUp({ runWithoutAsking: [unasked("f1", "flows/nightly")] });
+  routes[`GET ${base}/workspaces`] = () => ({
+    items: [{ id: "w1", slug: "prod", name: "Production" }],
+  });
+  routes[`GET ${base}/workspaces/w1/resources`] = () => ({
+    items: [
+      { id: "f1", kind: "flow", path: "flows/nightly", title: null },
+      { id: "s1", kind: "script", path: "scripts/report", title: "Report" },
+    ],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Add a flow or script" }));
+  const workspace = (await screen.findByLabelText("Workspace")) as HTMLSelectElement;
+  await waitFor(() => expect(workspace.disabled).toBe(false));
+  fireEvent.change(workspace, { target: { value: "w1" } });
+  const pick = (await screen.findByLabelText("Flow or script")) as HTMLSelectElement;
+  await waitFor(() => expect(pick.disabled).toBe(false));
+  // The one already listed is not offered again.
+  expect(within(pick).queryByText(/flows\/nightly/)).toBeNull();
+  fireEvent.change(pick, { target: { value: "s1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByRole("button", { name: "Remove scripts/report" })).toBeTruthy();
+  save();
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ runWithoutAsking: ["f1", "s1"] }));
 });

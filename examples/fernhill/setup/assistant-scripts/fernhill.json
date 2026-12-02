@@ -250,6 +250,146 @@
     },
     {
       "when": "contains",
+      "text": "in auto, draft the large orders flow",
+      "events": [
+        {
+          "type": "text",
+          "text": "I will save a draft of the flow, and a script that quotes an order."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_flow",
+          "input": {
+            "path": "assistant/auto-large-orders",
+            "title": "Large orders, by Auto",
+            "body": {
+              "nodes": {
+                "by_hand": { "type": "trigger", "trigger": { "type": "manual" } },
+                "approve": {
+                  "type": "approval",
+                  "title": "Approve a large order",
+                  "approvers": { "groups": ["practice-managers"] }
+                }
+              },
+              "edges": [{ "from": "by_hand", "to": "approve" }]
+            }
+          }
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_script",
+          "input": {
+            "path": "assistant/auto-quote",
+            "title": "Quote an order, by Auto",
+            "source": "export default { execute: async (input: { quantity: number }) => ({ total: input.quantity * 12 }) };\n"
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 180 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, draft the large orders flow",
+      "events": [
+        {
+          "type": "text",
+          "text": "Both drafts are saved. Nothing is deployed: open them to test them, and deploy them when they are right."
+        },
+        { "type": "usage", "input": 3200, "output": 36 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, restock the lowest line",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "read_rows",
+          "input": { "table": "inventory", "sort": ["on_hand"], "limit": 1 }
+        },
+        { "type": "usage", "input": 1900, "output": 20 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, restock the lowest line",
+      "events": [
+        { "type": "text", "text": "I can start the reorder flow for that line. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "start_inventory__reorder",
+          "input": {
+            "line": "{{read_rows.rows.0.id}}",
+            "clinic": "northside",
+            "sku": "{{read_rows.rows.0.sku}}",
+            "item": "{{read_rows.rows.0.item}}",
+            "on_hand": "{{read_rows.rows.0.on_hand}}",
+            "quantity": 500
+          }
+        },
+        { "type": "usage", "input": 2380, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, restock the lowest line",
+      "events": [
+        {
+          "type": "text",
+          "text": "The reorder has started. An order this large waits for a practice manager's approval."
+        },
+        { "type": "usage", "input": 2920, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, sign off the stock order",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "decide_approval",
+          "input": {
+            "flowRunId": "{{start_inventory__reorder.flowRunId}}",
+            "node": "approve",
+            "decision": "approve"
+          }
+        },
+        { "type": "usage", "input": 3100, "output": 26 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "in auto, sign off the stock order",
+      "events": [
+        { "type": "text", "text": "Signed off. The flow goes on and places the order." },
+        { "type": "usage", "input": 3400, "output": 18 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "which clinic is it for",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "ask_person",
+          "input": {
+            "question": "Which clinic is the flow for?",
+            "choices": ["Northside", "Riverside"]
+          }
+        },
+        { "type": "usage", "input": 1700, "output": 24 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "which clinic is it for",
+      "events": [
+        { "type": "text", "text": "Thanks." },
+        { "type": "usage", "input": 1900, "output": 4 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

@@ -5,7 +5,7 @@ description: "Every control, state and refusal of the assistant's chat: how it o
 subjects: [assistant, access]
 ---
 
-The assistant is a chat beside your work, in the same panel as the help. It answers from the product's documentation and from the screen you are on, reads your data, and asks to make changes that wait for you. It uses the tenant's own API key with its provider, and it acts as you. A tenant admin sets it up on the [AI assistant](../../administer/reference/screens/assistant) screen.
+The assistant is a chat beside your work, in the same panel as the help. It answers from the product's documentation and from the screen you are on, reads your data, and asks to make changes that wait for you. In [Auto](#auto) it does what can be undone by itself. It uses the tenant's own API key with its provider, and it acts as you. A tenant admin sets it up on the [AI assistant](../../administer/reference/screens/assistant) screen.
 
 How to use it, step by step, is in [Ask the assistant](../how-to/assistant/ask-the-assistant).
 
@@ -46,10 +46,13 @@ The panel is never a dialog: nothing behind it is dimmed out of reach, and the k
 | **Conversation**, the log | The messages and the reply as it is written. It follows the end of the reply until you scroll up or select text. It can be reached by keyboard to scroll it. |
 | **Jump to latest** | Shown when the conversation is not at its end. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
+| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, approving or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
 | **Send** | Sends the message. Disabled while the box is empty. |
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
 | **Do it**, **Don't**, **Apply** | On a change card. See below. |
+| **Undo** | On a line of what Auto did, for a draft it saved. See [Auto](#auto). |
+| **Answer**, **Don't answer** | On a [question card](#the-question-card). |
 | **Waiting for you** | A marker above the message box while a change waits. See below. |
 | **Try again** | On "Whether you have the assistant could not be read." and on "The conversation could not be loaded." |
 | **Start a new chat** | On "This conversation was deleted or is not yours." |
@@ -60,7 +63,7 @@ A message is sent with where you are: the address without its query, the area, t
 
 | What you see | When |
 | --- | --- |
-| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." | A chat with no messages. |
+| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." In Auto: "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, approving or removing anything." | A chat with no messages. |
 | What you wrote, on the right | Each of your messages. |
 | The reply, on the left | Written as it arrives, as text with links, lists and code. A link to a help page opens it in the **Help** tab. A link that leaves the instance is marked "(opens another site)". A link to a screen of the console opens it. A picture in a reply is never loaded, and HTML is shown as words. |
 | **Thinking…** | After you send and before the first word. |
@@ -70,7 +73,7 @@ A message is sent with where you are: the address without its query, the area, t
 
 ## The change card
 
-When the assistant wants to run a script, start a flow, decide an approval, or save a draft of a flow, script or table, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
+In Ask first, when the assistant wants to run a script, start a flow, decide an approval, or save a draft of a flow, script or table, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
 
 | Part | What it shows |
 | --- | --- |
@@ -124,6 +127,60 @@ Reading does not wait: the assistant reads without a card, within what you may r
 ### What a screen reader is told
 
 A card that arrives is said once: "The assistant asks: <the sentence> Do it or Don't." When it is decided it is said once more: "Done: <the sentence>", "You declined the change.", "The change was declined: you wrote again.", "The change was refused, and nothing was done." or "The change expired, and nothing was done. Ask again if you still want it." Cards already in a chat when it opens are not said.
+
+## Auto
+
+A chat is in **Ask first**, where every change waits on a card, or in **Auto**, which the **Auto** switch turns on. What each call does is set by one table:
+
+| What it does | Ask first | Auto |
+| --- | --- | --- |
+| Reads (docs, rows, runs, definitions) | Runs | Runs |
+| Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
+| Decides an approval | Card | Card |
+| Removes or discards anything | Card | Card |
+| Asks you a question | Waits for your answer | Waits for your answer |
+
+Never in either mode: deploy, change permissions or settings, or reach a secret. A draft open in an editor, yours in another tab or someone else's, waits on a card for **Apply** in Auto too. A tenant admin sets whether Auto is allowed, and which flows and scripts run without asking, on the [AI assistant](../../administer/reference/screens/assistant) screen. If it is not allowed, there is no switch, and turning it on in a chat that was in Auto is refused with "A tenant admin turned Auto off for this tenant, so every change waits on a card for you."
+
+### What Auto did
+
+Each thing Auto did by itself is a quiet line under the reply, with no buttons that wait.
+
+| Part | What it shows |
+| --- | --- |
+| The words | What was done, in the past tense: "Saved a draft of the flow `inventory/large-orders` (new)." A mark says its state, for a screen reader: "Doing it", "Done by itself", "Undone" or "Did not work". |
+| The result | As on a [done card](#what-a-done-card-links-to): "Saved as a draft. Nothing is deployed.", a run's state, with **Open the draft** or "Open the run". |
+| **Undo** | For a draft it saved. Puts the draft back as it was before, or sets it aside when there was none. Not shown while a reply is being written, or to someone who cannot send. |
+| After **Undo** | "You undid this · <time>. The flow is back as it was." ("script" or "table"). |
+| It did not work | "It did not work: " and the words of the refusal, in red. |
+
+| Undo is refused when | The line says |
+| --- | --- |
+| Someone saved the draft since | "This flow was saved again since the assistant saved it, so Undo would lose that work. Open it to change it there." |
+| The draft is open in an editor | "This flow is open in an editor, so Undo here would save behind it. Open it and use the editor's Undo, or close it there and press Undo again." |
+
+What Auto did is recorded in the audit log as you, with `mode: "auto"` beside `via: "assistant"`.
+
+### The question card
+
+When the assistant is not sure what you meant it asks, in either mode, in the section "A question from the assistant". The reply waits until you answer, also after a reload.
+
+| Part | What it shows |
+| --- | --- |
+| The question | Said first. |
+| The line under it | "The assistant waits for your answer before it goes on.", or "Waits for your answer once the reply ends." while the reply is being written, or "Sending your answer…". |
+| One button for each answer | When the assistant offered answers. Pressing one answers. |
+| **Your answer** | A box, with the placeholder "Or write your own answer", or "Your answer" when no answers were offered. At most 2000 characters. |
+| **Answer** | Sends what is in the box. Disabled while it is empty. |
+| **Don't answer** | Leaves the question unanswered. |
+
+| Record | When |
+| --- | --- |
+| "You answered: <answer> · <time>" | You answered. |
+| "You did not answer" | **Don't answer** was pressed. |
+| "Not answered: you wrote again" | You sent another message instead. |
+| "Not answered in time" | It waited 30 minutes. |
 
 ## Tool lines
 
@@ -187,9 +244,12 @@ A reply that ends other than plainly has a line under it. The line is the words 
 | It failed | The provider's words, or "Something went wrong on the instance while the assistant answered. Try again; if it goes on, an operator can find what happened in the instance's logs." In red. |
 | The monthly cap | "Stopped for this month: this tenant has used its monthly cap of tokens. The assistant starts again on <YYYY-MM-DD> (UTC), or when a tenant admin raises the cap under Governance › AI assistant." In red. |
 | Too many steps or too long | "The assistant took N steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS." Or, for time: "The reply took 5 minutes, the most one reply may take, and was stopped. … An operator sets the limit with ASSISTANT_TURN_SECONDS." |
+| Auto's own limit | "Auto took 25 steps on this task, the most it takes by itself, and stopped. What it did is listed above. Say how to go on, and it takes up to 25 more. An operator sets the limit with ASSISTANT_AUTO_STEPS." The number is the limit. |
+| Auto did something, once the task ends | "Auto did this by itself in this task: <what>. Each is listed above, with Undo for a draft." With more than one: "Auto did these N things by itself in this task: <what>; <what>. Each is listed above, with Undo for a draft." The first five are named, then "; and N more". |
+| A question waits | "The assistant asked you a question, and waits for your answer. Choose one, or write your own." With a change too: "The assistant asked you a question, and proposed a change that waits for you. Answer, and press Do it or Don't on the change." |
 | The conversation was long | "Older messages of this conversation were left out: it is longer than the model takes at once. Start a new chat to keep everything in view." |
 
-The limits are 20 steps and 300 seconds unless the operator set others. See [How an instance is configured](../../self-host/reference/running/configuration).
+The limits are 20 steps and 300 seconds, and 25 steps for Auto on one task, unless the operator set others. See [How an instance is configured](../../self-host/reference/running/configuration).
 
 ## When a message is not taken
 

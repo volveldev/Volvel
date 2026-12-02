@@ -1212,8 +1212,21 @@ export interface TenantAssistantTable {
   /** A bigint, read as a string. */
   monthly_cap_tokens: ColumnType<string | null, number | null, number | null>;
   last_check: ColumnType<AssistantKeyCheck | null, string | null, string | null>;
+  /** Whether people may turn Auto on in a chat (#288). Allowed by default. */
+  auto_allowed: Generated<boolean>;
   updated_at: Generated<Date>;
 }
+
+/** A flow or script a tenant admin lets the assistant run without asking, in Auto (#288). */
+export interface AssistantUnaskedRunTable {
+  resource_id: string;
+  tenant_id: string;
+  workspace_id: string;
+  added_at: Generated<Date>;
+}
+
+/** How a chat runs its tools (#288): every change on a card, or what can be undone by itself. */
+export type AssistantMode = "ask_first" | "auto";
 
 export type AssistantRole = "user" | "assistant" | "tool";
 /**
@@ -1246,6 +1259,8 @@ export interface AssistantConversationTable {
   output_tokens: ColumnType<string, number | undefined, number | string>;
   /** Set while a reply is being written (#262). */
   replying_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Every new chat asks first; the person turns Auto on for one chat (#288). */
+  mode: Generated<AssistantMode>;
 }
 
 /** One message of a conversation, in the neutral format of `@volvel/assistant` (#256, #261). */
@@ -1295,6 +1310,10 @@ export interface AssistantActionTable {
   result: ColumnType<unknown, string | null, string | null>;
   created_at: Generated<Date>;
   decided_at: Date | null;
+  /** Auto did it by itself, with no card (#288). */
+  auto: Generated<boolean>;
+  /** When the person undid what Auto saved (#288). */
+  undone_at: Date | null;
 }
 
 /** The tokens one person used in one tenant in one month (#262). Never lowered. */
@@ -1622,6 +1641,7 @@ export interface PlatformSchema {
   rate_limit: RateLimitTable;
   tenant_retention: TenantRetentionTable;
   tenant_assistant: TenantAssistantTable;
+  assistant_unasked_run: AssistantUnaskedRunTable;
   assistant_conversation: AssistantConversationTable;
   assistant_message: AssistantMessageTable;
   assistant_action: AssistantActionTable;

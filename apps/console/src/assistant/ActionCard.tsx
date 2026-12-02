@@ -145,7 +145,7 @@ function RunResult({
 }
 
 /** What a done action made: a run, a decided approval's run, or a draft. */
-function Made({
+export function Made({
   tenantId,
   action,
   result,
@@ -421,6 +421,17 @@ export function outcomeWords(
 /** What a screen reader is told when a card arrives, and when it is decided. */
 export function announcement(action: Action, state: ConfirmationState): string {
   const plain = action.summary.replaceAll("`", "").replaceAll("**", "");
+  // A question the assistant asks, and what Auto did by itself, are said in their own words (#288).
+  if (action.tool === "ask_person") {
+    return state === "waiting"
+      ? `The assistant asks you: ${plain}`
+      : state === "done"
+        ? "You answered the assistant's question."
+        : "";
+  }
+  if (action.auto) {
+    return state === "done" ? `Done by itself in Auto: ${plain}` : "";
+  }
   switch (state) {
     case "waiting":
       return `The assistant asks: ${plain} Do it or Don't.`;
