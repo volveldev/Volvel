@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Run 01J"}]},"index":0}],"modelVersion":"gemini-4-neon","responseId":"r-length"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":" was"}]},"finishReason":"MAX_TOKENS","index":0}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":12,"totalTokenCount":92},"modelVersion":"gemini-4-neon","responseId":"r-length"}
+

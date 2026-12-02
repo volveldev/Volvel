@@ -39,6 +39,13 @@ export {
   type TurnEvent,
 } from "./events.js";
 export {
+  GEMINI_BASE_URL,
+  GEMINI_SUGGESTED_MODEL,
+  geminiAdapter,
+  geminiBodyCode,
+  geminiDefinition,
+} from "./gemini.js";
+export {
   OPENAI_BASE_URL,
   OPENAI_SUGGESTED_MODEL,
   openaiAdapter,

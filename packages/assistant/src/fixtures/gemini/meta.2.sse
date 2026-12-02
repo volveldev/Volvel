@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Run 01J succeeded."}]},"index":0}],"modelVersion":"gemini-4-neon","responseId":"r-tool-2"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":12,"totalTokenCount":92},"modelVersion":"gemini-4-neon","responseId":"r-tool-2"}
+

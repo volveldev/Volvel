@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Run 01J "}]},"index":0}],"modelVersion":"gemini-4-neon","responseId":"r-text"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"succeeded at noon."}]},"index":0}],"modelVersion":"gemini-4-neon","responseId":"r-text"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":12,"totalTokenCount":92},"modelVersion":"gemini-4-neon","responseId":"r-text"}
+

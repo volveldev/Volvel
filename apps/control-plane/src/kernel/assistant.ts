@@ -6,6 +6,7 @@ import {
   type AdapterOptions,
   anthropicAdapter,
   type FetchFunction,
+  geminiAdapter,
   loadScripts,
   type ModelInfo,
   mapError,
@@ -47,6 +48,7 @@ export const PROVIDER_ADAPTERS: Partial<
 > = {
   anthropic: anthropicAdapter,
   openai: openaiAdapter,
+  gemini: geminiAdapter,
 };
 
 /** The providers this instance offers: the real ones it has an adapter for, and the scripted one only for tests. */
