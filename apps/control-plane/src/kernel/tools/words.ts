@@ -1,0 +1,34 @@
+/**
+ * A tool call's input in words, for the card a person confirms (#265, decision 0010, 3): "with
+ * sku SKU-118, quantity 40". No raw JSON (POLISH-009); a value under a secret-named key shows as
+ * `[redacted]`, and a long one is shortened. The whole input is kept on the pending action.
+ */
+import { isSecretKey, REDACTED } from "../execution/redact.js";
+
+/** The longest a value is shown in a summary. */
+export const SHOWN_MAX = 80;
+
+/** A text cut to `SHOWN_MAX` characters, with an ellipsis when it was cut. */
+export const shortened = (text: string): string =>
+  [...text].length <= SHOWN_MAX ? text : `${[...text].slice(0, SHOWN_MAX - 1).join("")}…`;
+
+/** One value in words: a list and an object in brackets, their secret-named keys hidden. */
+function said(value: unknown): string {
+  if (value === null || value === undefined) return "none";
+  if (typeof value === "string") return value;
+  if (typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return `(${value.map(said).join(", ")})`;
+  return `(${Object.entries(value)
+    .map(([key, one]) => `${key} ${isSecretKey(key) ? REDACTED : said(one)}`)
+    .join(", ")})`;
+}
+
+/** A value as a summary shows it: in words, at most `SHOWN_MAX` characters. */
+export const valueWords = (key: string, value: unknown): string =>
+  isSecretKey(key) ? REDACTED : shortened(said(value));
+
+/** " with sku SKU-118, quantity 40", or nothing for an empty input. */
+export function inputWords(input: Record<string, unknown>): string {
+  const given = Object.entries(input).map(([key, value]) => `${key} ${valueWords(key, value)}`);
+  return given.length > 0 ? ` with ${given.join(", ")}` : "";
+}

@@ -470,8 +470,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         let tool: AssistantTool | undefined;
         if (body.decision === "do") {
           // The permission is checked again now, not when the change was proposed.
-          const caller = assistantCaller(ctx, { conversationId: params.id, actionId: action.id });
-          tool = (await assistantTools(kernel, caller, workspace)).find(
+          const chat = { conversationId: params.id, tenantId: params.t, actionId: action.id };
+          tool = (await assistantTools(kernel, assistantCaller(ctx, chat), workspace, chat)).find(
             (one) => one.name === action.tool,
           );
           if (!tool) {

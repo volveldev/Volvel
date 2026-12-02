@@ -5,12 +5,12 @@
  */
 import type { JSONValue, ToolEffect } from "@volvel/assistant";
 import { validateJson } from "@volvel/manifest";
-import { type Caller, mayStartHere, toolsFor } from "../../routes/mcp.js";
 import type { Tool } from "../../routes/mcp-server.js";
 import { boundInside } from "../authorize.js";
-import { isSecretKey, REDACTED } from "../execution/redact.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { inputWords } from "../tools/words.js";
+import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 
 export type { Caller };
@@ -21,7 +21,24 @@ export interface AssistantTool extends Tool {
    * What a call will do, in the platform's words, for the card the person confirms. Written by
    * each tool that does not only read (#265, #266); `summaryOf` says it plainly otherwise.
    */
-  describe?: (input: Record<string, unknown>) => { summary: string; diff?: JSONValue };
+  describe?: (input: Record<string, unknown>) => Summary | Promise<Summary>;
+}
+
+/** What a card says a call will do, and the change it makes, for a draft (#266). */
+export interface Summary {
+  summary: string;
+  diff?: JSONValue;
+}
+
+/**
+ * The conversation a reply is in, for the tools that read what it keeps (#263's `where_am_i`),
+ * and once the person pressed **Do it**, the confirmed
+ * action. A tool that writes adds them to what it writes (decision 0010, 1, #265).
+ */
+export interface ToolChat {
+  conversationId: string;
+  tenantId: string;
+  actionId?: string;
 }
 
 /** How a chat runs its tools. #288 adds `auto`. */
@@ -36,12 +53,6 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks">> = {
 export const asks = (tool: Pick<Tool, "effect">, mode: ChatMode = "ask_first"): boolean =>
   GATE[mode][tool.effect] !== "runs";
 
-/** The conversation a reply is in, for the tools that read what it keeps (#263's `where_am_i`). */
-export interface ToolChat {
-  conversationId: string;
-  tenantId: string;
-}
-
 /** One place the assistant's tools come from, for a person in a workspace (or none). */
 export type ToolSource = (
   kernel: Kernel,
@@ -51,10 +62,11 @@ export type ToolSource = (
 ) => Promise<AssistantTool[]>;
 
 /**
- * The workspace's tools, as MCP offers them, to someone who could connect to its MCP endpoint:
- * someone who reads the workspace, starts something in it, or holds a grant inside it.
+ * The workspace's tools, from the one list MCP offers too (#265), to someone who could connect to
+ * its MCP endpoint: someone who reads the workspace, starts something in it, or holds a grant
+ * inside it. Called as the assistant: every run is masked, the person's own too (decision 0010, 5).
  */
-const workspaceTools: ToolSource = async (kernel, caller, workspace) => {
+const workspaceSource: ToolSource = async (kernel, caller, workspace, chat) => {
   if (!workspace) return [];
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
   const reachable =
@@ -65,11 +77,13 @@ const workspaceTools: ToolSource = async (kernel, caller, workspace) => {
       at.tenantId,
       at.workspaceId,
     ));
-  return reachable ? toolsFor(kernel, caller, workspace) : [];
+  return reachable
+    ? workspaceTools(kernel, caller, workspace, { via: "assistant", mask: "always", context: chat })
+    : [];
 };
 
 /** Where the assistant's tools come from. The tools of #263 to #266 are added here; tests add their own. */
-export const TOOL_SOURCES: ToolSource[] = [workspaceTools, docsAndScreenTools];
+export const TOOL_SOURCES: ToolSource[] = [workspaceSource, docsAndScreenTools];
 
 /** The person's tools now: the first of each name, from every source. */
 export async function assistantTools(
@@ -116,32 +130,18 @@ export function assistantCaller(
   };
 }
 
-/** The longest an input's value is shown in a summary. The whole input is kept on the action. */
-const SHOWN_MAX = 80;
-
-const shorten = (text: string) =>
-  [...text].length <= SHOWN_MAX ? text : `${[...text].slice(0, SHOWN_MAX - 1).join("")}…`;
-
-const shown = (key: string, value: unknown): string => {
-  if (isSecretKey(key)) return REDACTED;
-  if (typeof value === "string") return shorten(value);
-  return shorten(JSON.stringify(value) ?? "null");
-};
-
 /**
  * What a call will do, for the person's card: the tool's own words, or plainly which tool with
- * what, each value cut to 80 characters and a secret-named one hidden.
+ * what, each value in words, cut to 80 characters, and a secret-named one hidden. The whole input
+ * is kept on the action.
  */
-export function summaryOf(
+export async function summaryOf(
   tool: AssistantTool,
   input: Record<string, unknown>,
-): { summary: string; diff?: JSONValue } {
-  const own = tool.describe?.(input);
+): Promise<Summary> {
+  const own = await tool.describe?.(input);
   if (own) return own;
-  const given = Object.entries(input).map(([key, value]) => `${key} ${shown(key, value)}`);
-  return {
-    summary: `Use \`${tool.name}\`${given.length > 0 ? ` with ${given.join(", ")}` : ""}.`,
-  };
+  return { summary: `Use \`${tool.name}\`${inputWords(input)}.` };
 }
 
 /**

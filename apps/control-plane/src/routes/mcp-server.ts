@@ -25,6 +25,12 @@ export interface Tool {
   effect: ToolEffect;
   /** The permission a call needs, named when a confirmed call is refused for the want of it. */
   permission?: string;
+  /**
+   * What a call will do, in the platform's words, for the card the person confirms in the
+   * assistant: "Start `inventory/reorder` with sku SKU-118, quantity 40." Written by every tool
+   * whose effect is not `read` (#265). MCP does not read it.
+   */
+  describe?: (input: Record<string, unknown>) => { summary: string } | Promise<{ summary: string }>;
 }
 
 /**

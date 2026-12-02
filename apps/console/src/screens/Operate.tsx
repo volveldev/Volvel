@@ -1042,10 +1042,17 @@ interface Decided {
   comment: string | null;
   decidedBy: { id: string; label: string } | null;
   decidedAt: string | null;
-  /** Where it was decided: the console or the API, a link in the mail, or a test run. */
-  via?: "console" | "email" | "test";
+  /** Where it was decided: the console, the API, MCP, the assistant, an app, the mail, a test run. */
+  via?: "console" | "api" | "mcp" | "assistant" | "app" | "email" | "test";
   waitedSeconds: number | null;
 }
+
+/** Where a decision came from, said beside it when it was not made on this screen or the API. */
+const DECIDED_WHERE: Partial<Record<NonNullable<Decided["via"]>, string>> = {
+  email: "decided from the mail",
+  test: "decided in a test run",
+  assistant: "decided in the assistant",
+};
 
 /**
  * Decisions waiting for this person, the oldest first, and those already made.
@@ -1270,13 +1277,13 @@ export function ApprovalsQueue({
               <span className="flex flex-col">
                 <span className="font-medium">{row.title}</span>
                 <StatePill state={row.approved ? "approved" : "declined"} />
-                {row.comment || row.via === "email" || row.via === "test" ? (
+                {row.comment || (row.via && DECIDED_WHERE[row.via]) ? (
                   <span className="max-w-[28rem] text-meta text-ink-muted break-words">
                     {row.comment ? `“${row.comment}”` : ""}
-                    {row.via === "email" || row.via === "test" ? (
+                    {row.via && DECIDED_WHERE[row.via] ? (
                       <span className="text-ink-subtle">
                         {row.comment ? " · " : ""}
-                        {row.via === "test" ? "decided in a test run" : "decided from the mail"}
+                        {DECIDED_WHERE[row.via]}
                       </span>
                     ) : null}
                   </span>

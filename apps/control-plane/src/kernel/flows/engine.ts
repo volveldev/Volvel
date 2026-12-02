@@ -1503,7 +1503,7 @@ export async function decideApproval(
     /** Who decided, by type and ID: a member, or a service account. */
     decidedBy: { type: string; id: string } | null;
     /** Where it was decided, kept on the step so a list can say so without searching the audit. */
-    via: "console" | "api" | "mcp" | "app" | "email" | "test";
+    via: "console" | "api" | "mcp" | "assistant" | "app" | "email" | "test";
   },
 ) {
   await sql`select pg_advisory_xact_lock(hashtextextended(${request.flowRunId}, 1))`.execute(trx);
