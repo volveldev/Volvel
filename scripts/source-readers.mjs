@@ -67,6 +67,7 @@ export const ALWAYS = [
   "packages/docs/src/exports.test.ts",
   "packages/manifest/src/flow-check.test.ts",
   "packages/manifest/src/flow-schemas.test.ts",
+  "packages/manifest/src/flow-problems.test.ts",
   "packages/manifest/src/flow-scope.test.ts",
   "packages/manifest/src/manifest.test.ts",
   "packages/markup/src/markup.test.ts",
@@ -78,6 +79,7 @@ export const ALWAYS = [
   "packages/worker/src/host-bin.test.ts",
   "packages/worker/src/token.test.ts",
   "packages/worker/src/version.test.ts",
+  // A module they import reads the repository's files.
   "packages/docs/src/sdk.test.ts",
   "scripts/browser-groups.test.mjs",
   "scripts/load/observe.test.mjs",
@@ -94,6 +96,11 @@ export const WHEN = {
   // The scans of a whole tree that also hold database tests.
   "apps/control-plane/src/preferences.test.ts": ["apps/console/src/"],
   "packages/db/src/router.test.ts": ["apps/", "packages/"],
+  "apps/control-plane/src/assistant-tools-drafts.test.ts": [
+    "apps/control-plane/src/kernel/assistant/",
+    "apps/control-plane/src/kernel/tools/",
+    "apps/control-plane/src/kernel/drafts.ts",
+  ],
   // Imported by a URL Vitest cannot follow.
   "apps/control-plane/src/authoring.test.ts": ["apps/console/src/screens/starters.ts"],
   "apps/control-plane/src/builtin-roles.test.ts": ["apps/console/src/builtinRoles.ts"],
