@@ -34,11 +34,32 @@ function own(meta: ProviderMeta | undefined, metaKey: string) {
   return mine ? { providerOptions: { [metaKey]: mine } } : {};
 }
 
+/**
+ * `value` with every object's keys in one order, sorted. A conversation is stored as `jsonb`,
+ * which keeps its own key order, so a tool call's input or a result read back is not the JSON
+ * first sent. Anthropic binds a thinking block to the exact content before it, and refuses the
+ * next turn when that differs ("bound to a different conversation"); a changed prefix also
+ * spoils every provider's prompt cache. Sent in this order the first time and every time after,
+ * the history is the same bytes.
+ */
+export function canonical(value: JSONValue): JSONValue {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(canonical);
+  const object = value as Readonly<Record<string, JSONValue | undefined>>;
+  const out: Record<string, JSONValue> = {};
+  for (const key of Object.keys(object).sort()) {
+    const one = object[key];
+    if (one !== undefined) out[key] = canonical(one);
+  }
+  return out;
+}
+
 function resultOutput(content: JSONValue, isError: boolean): LanguageModelV4ToolResultOutput {
   if (typeof content === "string") {
     return isError ? { type: "error-text", value: content } : { type: "text", value: content };
   }
-  return isError ? { type: "error-json", value: content } : { type: "json", value: content };
+  const value = canonical(content);
+  return isError ? { type: "error-json", value } : { type: "json", value };
 }
 
 /**
@@ -46,14 +67,24 @@ function resultOutput(content: JSONValue, isError: boolean): LanguageModelV4Tool
  * `metaKey`. Another provider's data is left behind: its `meta` is not sent, and a reasoning
  * part with none of this provider's data is dropped, since it means nothing elsewhere. Text,
  * tool calls and results always go, so a conversation goes on when the tenant changes provider.
+ *
+ * With `onlyCurrentReasoning`, reasoning goes back only for the reply in progress (the steps
+ * after the person's last message, which the provider needs to go on through its tool calls),
+ * and an earlier reply's is left out. See `ModelAdapterDefinition.onlyCurrentReasoning`.
  */
 export function toPrompt(
   system: string,
   messages: readonly Message[],
   metaKey: string,
+  onlyCurrentReasoning = false,
 ): LanguageModelV4Prompt {
   const prompt: LanguageModelV4Prompt = [{ role: "system", content: system }];
-  for (const message of messages) {
+  const lastAsked = onlyCurrentReasoning
+    ? messages.findLastIndex(
+        (message) => message.role === "user" && message.parts.some((p) => p.type === "text"),
+      )
+    : -1;
+  for (const [at, message] of messages.entries()) {
     if (message.role === "user") {
       const content = message.parts.flatMap((p) =>
         p.type === "text" ? [{ type: "text" as const, text: p.text }] : [],
@@ -65,6 +96,7 @@ export function toPrompt(
         if (p.type === "text")
           content.push({ type: "text", text: p.text, ...own(p.meta, metaKey) });
         else if (p.type === "reasoning") {
+          if (at < lastAsked) continue;
           const mine = own(p.meta, metaKey);
           if (mine.providerOptions) content.push({ type: "reasoning", text: p.text, ...mine });
         } else if (p.type === "tool_call") {
@@ -72,7 +104,7 @@ export function toPrompt(
             type: "tool-call",
             toolCallId: p.id,
             toolName: p.name,
-            input: p.input,
+            input: canonical(p.input),
             ...own(p.meta, metaKey),
           });
         }
@@ -104,6 +136,7 @@ export interface StepSettings {
   translateSchema?: TranslateSchema | undefined;
   bodyCode?: BodyCode | undefined;
   stopOf?: ((raw: string | undefined) => StopReason | undefined) | undefined;
+  onlyCurrentReasoning?: boolean | undefined;
   log?: Log | undefined;
 }
 
@@ -192,7 +225,12 @@ export async function* streamTurn(
   try {
     const result = await Promise.race([
       model.doStream({
-        prompt: toPrompt(request.system, request.messages, settings.metaKey),
+        prompt: toPrompt(
+          request.system,
+          request.messages,
+          settings.metaKey,
+          settings.onlyCurrentReasoning,
+        ),
         tools: tools.map((t) => ({
           type: "function" as const,
           name: t.name,
@@ -360,6 +398,7 @@ export function modelAdapter(
           translateSchema: translate,
           bodyCode: definition.bodyCode,
           stopOf: definition.stopOf,
+          onlyCurrentReasoning: definition.onlyCurrentReasoning,
           log: options.log,
         },
       ),

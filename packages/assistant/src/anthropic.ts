@@ -277,6 +277,7 @@ export const anthropicDefinition: ModelAdapterDefinition = {
   listModels: listAnthropicModels,
   bodyCode: anthropicBodyCode,
   stopOf: anthropicStop,
+  onlyCurrentReasoning: true,
 };
 
 /** The Anthropic adapter, made with the control plane's `fetch` (the egress guard's). */

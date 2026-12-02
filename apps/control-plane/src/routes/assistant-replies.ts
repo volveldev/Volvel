@@ -668,6 +668,17 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             }
             // The reply's clock starts after the confirmed change's own wait.
             startClock();
+            // The reply goes on where the person last wrote from: the same instructions as the
+            // steps before it, which a provider's reasoning is bound to (Anthropic refuses it
+            // otherwise).
+            const asked = await db
+              .selectFrom("assistant_message")
+              .select("context")
+              .where("conversation_id", "=", params.id)
+              .where("role", "=", "user")
+              .orderBy("seq", "desc")
+              .limit(1)
+              .executeTakeFirst();
             const setup = await replySetup(
               ctx,
               params.t,
@@ -675,7 +686,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               params.id,
               settings,
               workspace,
-              null,
+              (asked?.context as Record<string, unknown> | null | undefined) ?? null,
             );
             await runReply({
               db,
