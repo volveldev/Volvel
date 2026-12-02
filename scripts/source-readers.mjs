@@ -307,7 +307,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const count = ALWAYS.length + Object.keys(WHEN).length;
     console.log(`Each of the ${count} tests that read the repository's files is listed.`);
   } else {
-    console.error("Usage: source-readers.mjs plan | docs-plan | docs-built < changed paths | check");
+    console.error(
+      "Usage: source-readers.mjs plan | docs-plan | docs-built < changed paths | check",
+    );
     process.exit(2);
   }
 }
