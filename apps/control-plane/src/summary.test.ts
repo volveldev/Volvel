@@ -337,6 +337,7 @@ describe("small things the console shows", () => {
       // tool's, through the write path, audited as the person (#262).
       "POST /api/v1/tenants/:t/assistant/conversations/:id/messages",
       "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId",
+      "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId/undo",
     ]);
     const app = Fastify();
     const build = async () => {
