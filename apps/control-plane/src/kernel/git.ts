@@ -1694,30 +1694,45 @@ export async function draftManifests(
   const byKey = new Map(deployed.map((manifest) => [keyOf(manifest), manifest]));
   for (const draft of drafts) {
     if (draft.deleted) byKey.delete(draft.key);
-    else {
-      const was = byKey.get(draft.key);
-      const title = draft.title ?? was?.title;
-      byKey.set(draft.key, {
-        kind: draft.kind,
-        schemaVersion: draft.schema_version,
-        path: draft.path,
-        ...(draft.key !== draft.path ? { key: draft.key } : {}),
-        ...(title ? { title } : {}),
-        ...(was?.mcp ? { mcp: was.mcp } : {}),
-        ...(was?.source
-          ? {
-              source: {
-                ...was.source,
-                file: movedFile(was.source.file, draft.kind, was.path, draft.path),
-              },
-            }
-          : {}),
-        ownership: "ui",
-        body: draft.body as Record<string, unknown>,
-      });
-    }
+    else byKey.set(draft.key, draftManifest(draft, byKey.get(draft.key)));
   }
   return [...byKey.values()];
+}
+
+/**
+ * A draft as a manifest, laid over the deployed resource it changes (`was`): what a pull writes
+ * as its files, and what the assistant reads a draft as (#264).
+ */
+export function draftManifest(
+  draft: {
+    kind: string;
+    schema_version: number;
+    path: string;
+    key: string;
+    title: string | null;
+    body: unknown;
+  },
+  was: BundleManifest | undefined,
+): BundleManifest {
+  const title = draft.title ?? was?.title;
+  return {
+    kind: draft.kind,
+    schemaVersion: draft.schema_version,
+    path: draft.path,
+    ...(draft.key !== draft.path ? { key: draft.key } : {}),
+    ...(title ? { title } : {}),
+    ...(was?.mcp ? { mcp: was.mcp } : {}),
+    ...(was?.source
+      ? {
+          source: {
+            ...was.source,
+            file: movedFile(was.source.file, draft.kind, was.path, draft.path),
+          },
+        }
+      : {}),
+    ownership: "ui",
+    body: draft.body as Record<string, unknown>,
+  };
 }
 
 /**

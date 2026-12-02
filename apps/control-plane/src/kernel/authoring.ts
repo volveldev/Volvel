@@ -968,7 +968,12 @@ export async function activeConsoleManaged(
   db: Db | Trx,
   workspaceId: string,
 ): Promise<BundleManifest[]> {
-  const rows = await db
+  const rows = await resourceRows(db, workspaceId);
+  return rows.map((row) => resourceManifest(row, "ui"));
+}
+
+const resourceRows = (db: Db | Trx, workspaceId: string) =>
+  db
     .selectFrom("resource")
     .select(["kind", "schema_version", "path", "key", "title", "meta", "body"])
     .where("workspace_id", "=", workspaceId)
@@ -976,7 +981,19 @@ export async function activeConsoleManaged(
     .where("path", "not like", `${CORE_PREFIX}%`)
     .orderBy("path")
     .execute();
-  return rows.map((row) => ({
+
+/**
+ * A deployed resource as a manifest: what a pull writes as its files, and what the assistant
+ * reads it as (#264). One place, so the two cannot differ.
+ */
+export function resourceManifest(
+  row: Pick<
+    Awaited<ReturnType<typeof resourceRows>>[number],
+    "kind" | "schema_version" | "path" | "key" | "title" | "meta" | "body"
+  >,
+  ownership: "ui" | "code",
+): BundleManifest {
+  return {
     kind: row.kind,
     schemaVersion: row.schema_version,
     path: row.path,
@@ -988,9 +1005,9 @@ export async function activeConsoleManaged(
     ...(row.meta.mcp ? { mcp: row.meta.mcp } : {}),
     // Where the repository keeps its file, unless the file is the code's that was taken over.
     ...(row.meta.source && !row.meta.inCode ? { source: row.meta.source } : {}),
-    ownership: "ui" as const,
+    ownership,
     body: row.body,
-  }));
+  };
 }
 
 /**
