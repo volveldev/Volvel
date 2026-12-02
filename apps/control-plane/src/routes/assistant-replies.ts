@@ -273,6 +273,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         if (!stopped) sse.send("stop", { reason: "error", message: stopWords("error") });
       } finally {
         clearTimeout(clock);
+        // The reply is over: the assistant is in no draft's editor any more (#276).
+        await kernel.stream.presence.assistantDone(conversationId).catch(() => undefined);
         await release(ctx, conversationId).catch((error) =>
           request.log.error({ err: error }, "The assistant's reply could not be marked as over"),
         );
@@ -493,6 +495,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           if (body.decision === "applied" && tool.effect !== "draft") {
             throw conflict("Only a change to a draft is applied in its editor. Press Do it.");
           }
+          // A draft open in an editor, in another tab or by someone else, is theirs: the change
+          // waits for Apply in an open editor, and is never saved under them (#276, decision
+          // 0010, 3).
+          if (body.decision === "do" && tool.effect === "draft" && workspace) {
+            const open = draftOpenWords(ctx, workspace, action.diff);
+            if (open) throw new HttpError(409, "draft_open", open);
+          }
         }
         await claim(ctx, member, params.id);
         // Moved once: a double press or a second tab finds it no longer pending.
@@ -588,6 +597,43 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         );
       },
     );
+
+    /**
+     * Why a draft's change must wait for Apply, when its draft is open in an editor that may
+     * change it: someone else's, or the person's own in another tab. Nothing when it is open
+     * nowhere. The tab that asks has no editor of it open, or its card would offer Apply.
+     */
+    function draftOpenWords(
+      ctx: RequestContext,
+      workspace: WorkspaceRef,
+      diff: unknown,
+    ): string | undefined {
+      const proposal = diff as { kind?: unknown; path?: unknown } | null;
+      if (typeof proposal?.path !== "string") return undefined;
+      // Only an editor that takes a proposal by Apply makes it wait: the flow editor's, today
+      // (#266). A script or a table open elsewhere is saved at Do it with the revision check,
+      // and its editor finds the clash at its next save, until its editor takes Apply too.
+      if (proposal.kind !== "flow") return undefined;
+      const editors = kernel.stream.presence.editors({
+        tenantId: workspace.tenantId,
+        workspaceId: workspace.id,
+        path: proposal.path,
+      });
+      if (editors.length === 0) return undefined;
+      const noun = proposal.kind;
+      const me = `${ctx.principal.type}:${ctx.principal.id}`;
+      const others = [...new Set(editors.filter((one) => one.who !== me).map((one) => one.name))];
+      if (others.length === 0) {
+        return `You have this ${noun} open in another tab, so the change is not saved behind it. Press Apply with the ${noun} open, there or here: it lands in the editor as one step to undo.`;
+      }
+      const names =
+        others.length === 1
+          ? `${others[0]} has`
+          : others.length === 2
+            ? `${others[0]} and ${others[1]} have`
+            : `${others[0]} and ${others.length - 1} others have`;
+      return `${names} this ${noun} open, so the change is not saved behind them. Open the ${noun} here and press Apply: it lands in your editor as one step to undo, and they see it when they next save.`;
+    }
 
     /**
      * A draft's change the person applied in its open editor: the editor checked it against what

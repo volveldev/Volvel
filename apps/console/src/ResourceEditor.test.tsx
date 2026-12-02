@@ -21,6 +21,9 @@ beforeEach(() => {
     },
   };
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     calls.push({ method, url: address, body });
@@ -335,6 +338,9 @@ test("a data source is declared with a path and a purpose, and saved as a draft 
 test("a draft someone else saved first offers to copy what was written before theirs is loaded", async () => {
   const before = globalThis.fetch;
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     if (init.method === "PUT") {
       return new Response(
         JSON.stringify({ status: 409, code: "draft_changed", detail: "Someone else saved this." }),

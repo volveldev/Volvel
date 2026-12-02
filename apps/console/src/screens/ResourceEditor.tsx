@@ -24,6 +24,7 @@ import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from ".
 import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { listenChoices } from "../kit/platformEvents.ts";
+import { DraftPresence } from "../kit/presence.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { StatePill, Tag } from "../kit/status.tsx";
@@ -434,6 +435,7 @@ export function ResourceEditor({
             <Tag>{about.noun}</Tag>
             {removed ? <StatePill state="draft">Removing</StatePill> : <StatePill state={state} />}
             {dirty ? <StatePill state="unsaved" /> : null}
+            <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
           </>
         }
         actions={

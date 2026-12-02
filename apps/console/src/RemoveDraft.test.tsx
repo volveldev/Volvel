@@ -21,6 +21,9 @@ beforeEach(() => {
   routes = {};
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     const path = address.split("?")[0] as string;

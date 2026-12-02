@@ -28,6 +28,7 @@ import { draftManifest } from "../git.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource, resourcesOf } from "../resolve.js";
+import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
 
 /** The most any one tool's answer may be, as JSON: 100 KB (#261). */
@@ -362,6 +363,15 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             `There is nothing at \`${asked}\` in \`${workspace.slug}\`, deployed or drafted.`,
           );
         }
+        // Whoever has its editor open sees that the assistant reads it.
+        await sayAssistantIn(
+          kernel,
+          caller,
+          chat,
+          workspace,
+          live?.path ?? draft?.path ?? asked,
+          "reading",
+        );
         const deployed = live ? resourceManifest(live, live.ownership) : undefined;
         let budget = RESOURCE_MAX_BYTES;
         let cut = false;
@@ -463,6 +473,15 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         );
         const reader = readerOf(caller);
         const detail = await tableDetail(kernel, reader, params(workspace), table);
+        // A table's draft is at its name: its definition's editor shows that the assistant reads it.
+        await sayAssistantIn(
+          kernel,
+          caller,
+          chat,
+          workspace,
+          (detail as { name?: string }).name ?? table,
+          "reading",
+        );
         const active = detail.columns.filter((column) => column.status === "active");
         const retired = detail.columns.filter((column) => column.status === "retired");
         return bounded(

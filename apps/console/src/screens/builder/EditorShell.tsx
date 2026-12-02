@@ -63,8 +63,11 @@ export function EditorShell({
   inspectorOpen,
   onCloseInspector,
   saveNow,
+  presence,
   bleed = false,
 }: {
+  /** Who else is in the draft: `DraftPresence`, beside the save state (#276). */
+  presence?: ReactNode;
   /** The panes run edge to edge under the toolbar, separated by hairlines, each scrolling on its own (the app builder's workbench). */
   bleed?: boolean;
   title: string;
@@ -168,6 +171,7 @@ export function EditorShell({
             >
               {savingWords(saving, savedWords)}
             </span>
+            {presence}
           </>
         }
         actions={

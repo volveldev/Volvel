@@ -39,7 +39,8 @@ import { conflict } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { requireStanding } from "../pages/standing.js";
-import type { AssistantTool, Caller, Summary, ToolSource } from "./tools.js";
+import { sayAssistantIn } from "./presence.js";
+import type { AssistantTool, Caller, Summary, ToolChat, ToolSource } from "./tools.js";
 
 /** What nothing deployed means, said on every card of a draft (POLISH-010). */
 const NOT_DEPLOYED = "Nothing changes in the running workspace until someone deploys it.";
@@ -290,18 +291,19 @@ interface Prepared {
 }
 
 /** The tools that draft, offered to someone who may write the workspace's resources. */
-export const draftTools: ToolSource = async (kernel, caller, workspace) => {
+export const draftTools: ToolSource = async (kernel, caller, workspace, chat) => {
   if (!workspace) return [];
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
   // Someone who may write only interfaces or documentation drafts none of these kinds.
   if (!(await caller.allowed("resource:write", at))) return [];
-  return makeDraftTools(kernel, caller, workspace);
+  return makeDraftTools(kernel, caller, workspace, chat);
 };
 
 export function makeDraftTools(
   kernel: Kernel,
   caller: Caller,
   workspace: WorkspaceRef,
+  chat?: ToolChat,
 ): AssistantTool[] {
   /**
    * Checks a change before it is proposed, reads what is there, and writes the card. Throws the
@@ -314,6 +316,8 @@ export function makeDraftTools(
     makeBody: (now: Record<string, unknown> | null) => Record<string, unknown>,
     options: { create?: boolean | undefined; title?: string | undefined },
   ): Promise<Prepared> {
+    // Whoever has the draft open sees that the assistant prepares a change to it (#276).
+    await sayAssistantIn(kernel, caller, chat, workspace, path, "preparing");
     await devWorkspace(kernel.db, workspace);
     if (kind === "script") await mayWriteCode(kernel, caller, workspace);
     const { draft, resource } = await standing(kernel, workspace, path);
