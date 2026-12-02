@@ -9,6 +9,13 @@ export type {
   TurnRequest,
 } from "./adapter.js";
 export {
+  ANTHROPIC_BASE_URL,
+  ANTHROPIC_SUGGESTED_MODEL,
+  anthropicAdapter,
+  anthropicDefinition,
+  listAnthropicModels,
+} from "./anthropic.js";
+export {
   conversationSchema,
   type JSONObject,
   type JSONValue,
