@@ -1,24 +1,27 @@
 import { parse, renderText } from "@volvel/markup";
 import { Button, Notice, Skeleton } from "@volvel/ui";
-import { ArrowDown, SquarePen, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, History, SquarePen, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { type ApiError, useLoadOf } from "../api.ts";
 import { closeHelp, openAssistant, useHelp } from "../help/store.ts";
 import { useCan } from "../kit/Can.tsx";
 import { reducedMotion } from "../kit/motion.ts";
-import { applyInEditor, type DraftProposal, useEditorOpenFor } from "../kit/proposals.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
+import { ActionCard, type ActionResult, announcement, cardState } from "./ActionCard.tsx";
+import { AssistantChats } from "./AssistantChats.tsx";
 import type { AssistantAccess } from "./access.ts";
 import {
   type Action,
   type Conversation,
+  clearRefusal,
   conversationPath,
   decide,
   dismissFailure,
   type Failure,
   type Message,
+  refuse,
   type StopReason,
   send,
   stop,
@@ -27,6 +30,8 @@ import {
 } from "./chat.ts";
 import { assistantContext } from "./context.ts";
 import { ReplyText } from "./Reply.tsx";
+import { type ToolCall, ToolLines } from "./Tool.tsx";
+import { toolWords } from "./toolWords.ts";
 
 /** What the composer holds for each conversation, kept for the tab's life (POLISH-006). */
 const draftKey = (tenantId: string, conversation: string | undefined) =>
@@ -119,111 +124,65 @@ function StopLine({
   );
 }
 
-/** A tool the assistant used, as one quiet line. #269 replaces these with its folded tool lines. */
-function ToolNote({ children }: { children: ReactNode }) {
-  return <p className="m-0 truncate text-meta text-ink-subtle">{children}</p>;
+/** What the tools answered, by their call's id, from the conversation as it is kept. */
+function resultsOf(messages: Message[]): Map<string, ActionResult> {
+  const results = new Map<string, ActionResult>();
+  for (const message of messages) {
+    for (const part of message.parts) {
+      if (part.type === "tool_result") {
+        results.set(part.callId, { content: part.content, isError: part.isError });
+      }
+    }
+  }
+  return results;
 }
 
-/** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
-const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
-  const one = diff as Partial<DraftProposal> | null | undefined;
-  return one &&
-    typeof one.path === "string" &&
-    (one.kind === "flow" || one.kind === "script" || one.kind === "table") &&
-    Array.isArray(one.parts) &&
-    one.body
-    ? (one as DraftProposal)
-    : undefined;
-};
+/** The words a person asks again with, for a change that expired or changed under it. */
+const askAgainText = (action: Pick<Action, "summary">) =>
+  `Propose this again, from what is there now: ${action.summary}`;
 
 /**
- * A change the assistant proposed, kept minimal so the loop can be used: what it will do, and Do
- * it or Don't. #269 replaces it with the confirmation card (where, the details, the diff, and its
- * record once decided).
- *
- * A change to a draft whose editor is open in this tab is **Apply**, not Do it: it lands in the
- * editor as one step to undo, and is never saved behind the person (decision 0010, 3). One open
- * elsewhere, by someone else or in another tab, is refused at Do it and waits for Apply (#276).
+ * Says each card to a screen reader once as it arrives, and once as it is decided. What was
+ * already there when the conversation opened is not said.
  */
-function ActionBox({
-  action,
-  onDecide,
-  deciding,
-}: {
-  action: Pick<Action, "id" | "summary"> & {
-    status?: Action["status"] | undefined;
-    diff?: unknown;
-  };
-  onDecide?: ((decision: "do" | "decline" | "applied") => void) | undefined;
-  deciding?: boolean;
-}) {
-  const status = action.status ?? "pending";
-  const proposal = draftProposalOf(action.diff);
-  const here = useEditorOpenFor(proposal?.kind, proposal?.path);
-  const [refused, setRefused] = useState<string>();
-  const [applyingNow, setApplyingNow] = useState(false);
-  const apply = async () => {
-    if (!proposal || !onDecide) return;
-    setRefused(undefined);
-    setApplyingNow(true);
-    try {
-      const applied = await applyInEditor(proposal);
-      if (applied.applied) onDecide("applied");
-      else setRefused(applied.words);
-    } finally {
-      setApplyingNow(false);
-    }
-  };
-  const done: Record<Action["status"], string> = {
-    pending: here
-      ? `Waits for you. The ${proposal?.kind ?? "draft"} is open here: Apply puts the change in its editor as one step to undo.`
-      : "Waits for you. Nothing is done until you press Do it.",
-    running: "Being done…",
-    done: "Done.",
-    declined: "You declined.",
-    failed: "It was tried, and it failed.",
-    expired: "Not done: it waited too long, or you wrote again.",
-  };
-  return (
-    <section
-      aria-label="A change the assistant proposes"
-      className="flex flex-col gap-2 rounded-control border border-line bg-canvas px-3 py-2"
-    >
-      <p className="m-0 text-body-sm">{action.summary}</p>
-      <p className="m-0 text-meta text-ink-muted">{done[status]}</p>
-      {refused ? (
-        <p role="alert" className="m-0 text-meta text-danger">
-          {refused}
-        </p>
-      ) : null}
-      {status === "pending" && onDecide ? (
-        <div className="flex gap-2">
-          {here ? (
-            <Button
-              size="small"
-              variant="primary"
-              loading={deciding === true || applyingNow}
-              onClick={() => void apply()}
-            >
-              Apply
-            </Button>
-          ) : (
-            <Button
-              size="small"
-              variant="primary"
-              loading={deciding === true}
-              onClick={() => onDecide("do")}
-            >
-              Do it
-            </Button>
-          )}
-          <Button size="small" disabled={deciding === true} onClick={() => onDecide("decline")}>
-            Don't
-          </Button>
-        </div>
-      ) : null}
-    </section>
+function useCardAnnouncements(
+  conversation: string | undefined,
+  actions: Action[],
+  results: Map<string, ActionResult>,
+  loaded: boolean,
+): string {
+  const [said, setSaid] = useState("");
+  const seen = useRef<{ conversation: string | undefined; states: Map<string, string> } | null>(
+    null,
   );
+  const states = actions.map(
+    (one) =>
+      [
+        one,
+        cardState(one, {
+          now: Date.now(),
+          ...(results.get(one.callId ?? "") ? { result: results.get(one.callId ?? "") } : {}),
+        }),
+      ] as const,
+  );
+  const key = states.map(([one, state]) => `${one.id}:${state}`).join(",");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is what the states are
+  useEffect(() => {
+    const now = new Map(states.map(([one, state]) => [one.id, state]));
+    if (!loaded) return;
+    if (seen.current === null || seen.current.conversation !== conversation) {
+      seen.current = { conversation, states: now };
+      return;
+    }
+    const before = seen.current.states;
+    seen.current = { conversation, states: now };
+    const changed = states.filter(
+      ([one, state]) => before.get(one.id) !== state && state !== "working",
+    );
+    const last = changed.at(-1);
+    if (last) setSaid(announcement(last[0], last[1]));
+  }, [key, conversation, loaded]);
+  return said;
 }
 
 /** What the person wrote, on the right. */
@@ -315,6 +274,12 @@ export function AssistantPanel({
   const composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [deciding, setDeciding] = useState<string>();
+  /** The panel shows the conversation, or the person's past chats. */
+  const [view, setView] = useState<"chat" | "chats">(() =>
+    access.state?.state === "no_permission" && access.state.readChats && !conversation
+      ? "chats"
+      : "chat",
+  );
   const settingsWrite = useCan(`/tenants/${tenantId}`, "assistant_settings:write");
   const inset = useKeyboardInset(full);
   const said = useParagraphs(turn);
@@ -339,10 +304,15 @@ export function AssistantPanel({
   }, []);
 
   const state = access.state?.state;
-  const noPermission = state === "no_permission" || failure?.kind === "no_permission";
+  // `assistant:read` without `assistant:write`: their chats are theirs to read and delete, not to send in.
+  const readOnly = access.state?.state === "no_permission" && access.state.readChats === true;
+  const noPermission =
+    (state === "no_permission" && !readOnly) || failure?.kind === "no_permission";
   const capped = failure?.kind === "cap";
   const blocked: ReactNode = noPermission ? (
     "You don't have the assistant. A tenant admin can give it to you."
+  ) : readOnly ? (
+    "You can read, rename and delete your chats here. Sending needs the assistant permission, which a tenant admin gives."
   ) : capped ? (
     failure.words
   ) : state === "off" ? (
@@ -368,7 +338,25 @@ export function AssistantPanel({
   const messages = read.data?.messages ?? [];
   const kept = turn ? messages.slice(0, turn.before) : messages;
   const actions = read.data?.actions ?? [];
-
+  const results = resultsOf(messages);
+  const actionCalls = new Set(actions.map((one) => one.callId));
+  const cardSaid = useCardAnnouncements(
+    conversation,
+    [
+      ...actions,
+      ...(turn?.actions ?? [])
+        .filter((one) => !actions.some((kept) => kept.id === one.id))
+        .map((one) => ({ ...one, messageId: "", status: "pending" as const })),
+    ],
+    results,
+    !conversation || read.data !== undefined,
+  );
+  // The change that waits for the person, if any: the marker beside the composer leads to it.
+  const waiting = actions.find(
+    (one) =>
+      one.status === "pending" &&
+      cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }) === "waiting",
+  );
   const submit = async (text: string) => {
     const words = text.trim();
     if (!words || busy || blocked) return;
@@ -394,7 +382,8 @@ export function AssistantPanel({
   };
 
   const onDecide = async (action: string, decision: "do" | "decline" | "applied") => {
-    if (!conversation || busy) return;
+    if (!conversation || busy || deciding) return;
+    clearRefusal(tenantId, conversation, action);
     setDeciding(action);
     try {
       await decide({ tenantId, conversation, action, decision, before: messages.length });
@@ -405,7 +394,9 @@ export function AssistantPanel({
 
   const title = noPermission
     ? "Assistant"
-    : (read.data?.title ?? (conversation && read.loading ? "" : "New chat"));
+    : view === "chats"
+      ? "Chats"
+      : (read.data?.title ?? (conversation && read.loading ? "" : "New chat"));
   const gone = (read.error as ApiError | undefined)?.status === 404 || failure?.kind === "gone";
 
   const body = (() => {
@@ -467,47 +458,94 @@ export function AssistantPanel({
         </div>
       );
     }
+    const card = (action: Action) => (
+      <ActionCard
+        key={action.id}
+        tenantId={tenantId}
+        action={action}
+        result={results.get(action.callId ?? "")}
+        refusal={chat.refusals?.[action.id]}
+        deciding={deciding === action.id}
+        onDecide={
+          blocked || !conversation ? undefined : (decision) => void onDecide(action.id, decision)
+        }
+        onRefused={
+          conversation ? (refusal) => refuse(tenantId, conversation, action.id, refusal) : undefined
+        }
+        onAskAgain={blocked || busy ? undefined : () => void submit(askAgainText(action))}
+      />
+    );
+    // What the assistant read, as quiet lines; reads in a row, across its steps, fold into one.
+    const drawn: ReactNode[] = [];
+    let reads: ToolCall[] = [];
+    const flush = (key: string) => {
+      if (reads.length > 0) drawn.push(<ToolLines key={`reads-${key}`} calls={reads} />);
+      reads = [];
+    };
+    kept.forEach((message, index) => {
+      if (message.role === "tool") return;
+      if (message.role === "user") {
+        flush(message.id);
+        drawn.push(<Said key={message.id} text={textOf(message)} />);
+        return;
+      }
+      for (const part of message.parts) {
+        if (part.type !== "tool_call" || actionCalls.has(part.id)) continue;
+        const result = results.get(part.id);
+        reads.push({
+          id: part.id,
+          name: part.name,
+          words: toolWords(part.name, part.input, result?.content),
+          state: result?.isError ? "failed" : "done",
+          input: part.input,
+          ...(result ? { result: result.content } : {}),
+        });
+      }
+      const text = textOf(message);
+      const own = actions.filter((one) => one.messageId === message.id);
+      const isLast = index === kept.length - 1 && !turn;
+      const stopLine =
+        message.stop &&
+        message.stop !== "end" &&
+        message.stop !== "tool" &&
+        // "A change waits for you" is said while one does: once decided, its card is the record.
+        (message.stop !== "waiting" || own.some((one) => one.status === "pending")) ? (
+          <StopLine
+            key="stop"
+            reason={message.stop}
+            message={message.stopMessage}
+            onContinue={isLast && !blocked ? () => void submit("Continue") : undefined}
+          />
+        ) : message.stop === "end" && message.stopMessage ? (
+          <StopLine key="stop" reason="end" message={message.stopMessage} />
+        ) : null;
+      if (!text && own.length === 0 && !stopLine && !isLast) return;
+      flush(message.id);
+      drawn.push(
+        <div key={message.id} className="flex min-w-0 flex-col gap-2">
+          {text ? <ReplyText text={text} /> : null}
+          {own.map(card)}
+          {stopLine}
+        </div>,
+      );
+    });
+    flush("end");
     return (
       <>
-        {kept.map((message, index) => {
-          if (message.role === "tool") return null;
-          if (message.role === "user") return <Said key={message.id} text={textOf(message)} />;
-          const text = textOf(message);
-          const calls = message.parts.filter((part) => part.type === "tool_call");
-          const own = actions.filter((one) => one.messageId === message.id);
-          const isLast = index === kept.length - 1 && !turn;
-          return (
-            <div key={message.id} className="flex flex-col gap-2">
-              {calls.map((call) => (
-                <ToolNote key={call.id}>Used {call.name}</ToolNote>
-              ))}
-              {text ? <ReplyText text={text} /> : null}
-              {own.map((action) => (
-                <ActionBox
-                  key={action.id}
-                  action={action}
-                  deciding={deciding === action.id}
-                  onDecide={blocked ? undefined : (decision) => void onDecide(action.id, decision)}
-                />
-              ))}
-              {message.stop && message.stop !== "end" && message.stop !== "tool" ? (
-                <StopLine
-                  reason={message.stop}
-                  message={message.stopMessage}
-                  onContinue={isLast && !blocked ? () => void submit("Continue") : undefined}
-                />
-              ) : message.stop === "end" && message.stopMessage ? (
-                <StopLine reason="end" message={message.stopMessage} />
-              ) : null}
-            </div>
-          );
-        })}
+        {drawn}
         {turn ? (
-          <div className="flex flex-col gap-2" data-streaming={turn.phase}>
+          <div className="flex min-w-0 flex-col gap-2" data-streaming={turn.phase}>
             {turn.text !== null ? <Said text={turn.text} /> : null}
-            {turn.tools.map((tool) => (
-              <ToolNote key={tool.id}>{tool.summary}</ToolNote>
-            ))}
+            <ToolLines
+              calls={turn.tools
+                .filter((tool) => !actionCalls.has(tool.id))
+                .map((tool) => ({
+                  id: tool.id,
+                  name: tool.name,
+                  words: tool.phase === "failed" ? tool.summary : toolWords(tool.name, undefined),
+                  state: tool.phase,
+                }))}
+            />
             {turn.reply ? (
               <ReplyText text={turn.reply} streaming={turn.phase !== "ending"} />
             ) : turn.phase === "sending" || turn.phase === "streaming" ? (
@@ -516,7 +554,11 @@ export function AssistantPanel({
               </p>
             ) : null}
             {turn.actions.map((action) => (
-              <ActionBox key={action.id} action={action} />
+              <ActionCard
+                key={action.id}
+                tenantId={tenantId}
+                action={{ ...action, messageId: "", status: "pending" }}
+              />
             ))}
             {turn.phase === "reconnecting" ? <Reconnecting show /> : null}
             {turn.stop && turn.stop.reason !== "end" ? (
@@ -534,11 +576,32 @@ export function AssistantPanel({
   };
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape in the Chats view, from its header too, goes back to the chat
     <div
       className="flex h-full min-h-0 flex-col bg-surface"
       style={inset > 0 ? { paddingBottom: inset } : undefined}
+      onKeyDown={(event) => {
+        if (view !== "chats" || event.key !== "Escape" || event.defaultPrevented) return;
+        if ((event.target as HTMLElement).closest("[role=dialog]")) return;
+        // Back to the chat, and no further: the slot's own Escape would close the panel.
+        event.preventDefault();
+        event.stopPropagation();
+        setView("chat");
+        heading.current?.focus({ preventScroll: true });
+      }}
     >
       <div className="flex h-12 shrink-0 items-center gap-1 border-line border-b pr-2 pl-4">
+        {view === "chats" ? (
+          <Button
+            size="small"
+            variant="quiet"
+            onClick={() => setView("chat")}
+            aria-label="Back to the chat"
+            tooltip="Back to the chat (Esc)"
+          >
+            <ArrowLeft aria-hidden="true" size={16} />
+          </Button>
+        ) : null}
         <h2
           ref={heading}
           tabIndex={-1}
@@ -546,13 +609,25 @@ export function AssistantPanel({
         >
           {title || <span className="sr-only">Loading the conversation</span>}
         </h2>
-        {noPermission ? null : (
+        {noPermission || view === "chats" ? null : (
+          <Button
+            size="small"
+            variant="quiet"
+            onClick={() => setView("chats")}
+            aria-label="Chats"
+            tooltip="Your past chats"
+          >
+            <History aria-hidden="true" size={16} />
+          </Button>
+        )}
+        {noPermission || readOnly ? null : (
           <Button
             size="small"
             variant="quiet"
             onClick={() => {
               if (busy) stop(tenantId, conversation);
               openAssistant(null);
+              setView("chat");
             }}
             aria-label="New chat"
             tooltip="New chat"
@@ -569,38 +644,71 @@ export function AssistantPanel({
           <X aria-hidden="true" size={16} />
         </button>
       </div>
-      <div className="relative min-h-0 flex-1">
-        {/* The conversation follows a reply while the person is at its end, and lets go as soon as they
-            scroll up or select text (use-stick-to-bottom; the region after Vercel AI Elements). */}
-        <div
-          ref={scrollRef}
-          role="log"
-          aria-label="Conversation"
-          // Each paragraph is said once it is whole, below: not every word as it arrives.
-          aria-live="off"
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
-          tabIndex={0}
-          className="h-full overflow-y-auto overscroll-contain"
-        >
-          <div ref={contentRef} className="flex flex-col gap-4 px-4 py-4">
-            {body}
-          </div>
+      {view === "chats" && !noPermission ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
+          <AssistantChats
+            tenantId={tenantId}
+            readOnly={readOnly}
+            onBack={() => {
+              setView("chat");
+              heading.current?.focus({ preventScroll: true });
+            }}
+          />
         </div>
-        {!isAtBottom ? (
-          <button
-            type="button"
-            onClick={() => void scrollToBottom()}
-            className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-raised px-3 text-meta text-ink shadow-overlay hover:bg-hover"
+      ) : (
+        <div className="relative min-h-0 flex-1">
+          {/* The conversation follows a reply while the person is at its end, and lets go as soon as they
+            scroll up or select text (use-stick-to-bottom; the region after Vercel AI Elements). */}
+          <div
+            ref={scrollRef}
+            role="log"
+            aria-label="Conversation"
+            // Each paragraph is said once it is whole, below: not every word as it arrives.
+            aria-live="off"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
+            tabIndex={0}
+            className="h-full overflow-y-auto overscroll-contain"
           >
-            <ArrowDown aria-hidden="true" size={14} />
-            Jump to latest
-          </button>
-        ) : null}
-      </div>
+            <div ref={contentRef} className="flex flex-col gap-4 px-4 py-4">
+              {body}
+            </div>
+          </div>
+          {!isAtBottom ? (
+            <button
+              type="button"
+              onClick={() => void scrollToBottom()}
+              className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-raised px-3 text-meta text-ink shadow-overlay hover:bg-hover"
+            >
+              <ArrowDown aria-hidden="true" size={14} />
+              Jump to latest
+            </button>
+          ) : null}
+        </div>
+      )}
       <div aria-live="polite" className="sr-only">
         {said}
       </div>
-      <div className="shrink-0 border-line border-t px-4 py-3">
+      <div aria-live="polite" className="sr-only" data-assistant-cards="">
+        {cardSaid}
+      </div>
+      <div
+        className={`shrink-0 border-line border-t px-4 py-3 ${view === "chats" ? "hidden" : ""}`}
+      >
+        {waiting && !blocked && !busy && !deciding ? (
+          <button
+            type="button"
+            data-waiting-marker=""
+            onClick={() => {
+              const card = document.getElementById(`assistant-action-${waiting.id}`);
+              card?.scrollIntoView({ block: "nearest", behavior: motion });
+              card?.focus({ preventScroll: true });
+            }}
+            className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-action/50 bg-action-soft px-3 py-0.5 text-meta text-action hover:brightness-95"
+          >
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-action" />
+            Waiting for you
+          </button>
+        ) : null}
         {blocked ? (
           <p role="status" data-assistant-blocked="" className="m-0 text-body-sm text-ink-muted">
             {blocked}

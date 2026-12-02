@@ -227,6 +227,8 @@ describe("a person's own conversations", () => {
     const first = await uma.get(`${conversations()}?limit=2`);
     expect(first.body.items.map((one: Any) => one.title)).toEqual(["one", "three"]);
     expect(first.body.nextCursor).toBeTruthy();
+    // The tenant's retention, for the list's foot.
+    expect(first.body.keptDays).toBe(90);
     const second = await uma.get(`${conversations()}?limit=2&cursor=${first.body.nextCursor}`);
     expect(second.body.items.map((one: Any) => one.title)).toEqual(["two"]);
     expect(second.body.nextCursor).toBeNull();

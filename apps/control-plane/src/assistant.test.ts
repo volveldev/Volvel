@@ -241,6 +241,12 @@ describe("the permission: no wildcard and no existing role gives the assistant",
     expect((await stateOf(kim.client)).state).toBe("no_permission");
   });
 
+  test("someone who keeps assistant:read without assistant:write is told they may still read their chats", async () => {
+    const reader = await role("chat_reader", ["assistant:read"]);
+    const rita = await person("rita", [{ roleId: reader }]);
+    expect(await stateOf(rita.client)).toEqual({ state: "no_permission", readChats: true });
+  });
+
   test("the answer to someone without it says nothing of the settings", async () => {
     const answer = await stateOf(people.devi?.client as Client);
     expect(answer).toEqual({ state: "no_permission" });

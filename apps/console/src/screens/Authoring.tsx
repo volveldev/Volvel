@@ -31,6 +31,7 @@ import { ProductionNotice } from "../kit/objects.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
+import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
@@ -523,6 +524,46 @@ export function ScriptEditor({
     return () => clearTimeout(timer);
   }, [dirty, working, editable, state, body, schemaText]);
 
+  // The assistant's proposals for this script's draft land here while it is open (decision 0010, 3).
+  const { applying } = useProposalApplier({
+    kind: "script",
+    path: kind === "script" ? opened : undefined,
+    read: () => {
+      const now = draft.value()?.body ?? body;
+      if (!now) return {};
+      // The schema on screen is the person's text when it reads as JSON, as a save sends it.
+      let schema: unknown;
+      try {
+        schema = about.schema ? JSON.parse(draft.value()?.schemaText ?? schemaText) : undefined;
+      } catch {
+        schema = undefined;
+      }
+      return (
+        about.schema && schema !== undefined && now.schemaSource !== "code"
+          ? { ...now, [about.schema.field]: schema }
+          : { ...now }
+      ) as Record<string, unknown>;
+    },
+    write: (merged) => {
+      // The whole body, so a part the proposal removed is gone; the editor's value follows `body`.
+      const next = merged as ScriptBody;
+      const now = draft.value();
+      const text = JSON.stringify(
+        (about.schema ? next[about.schema.field] : undefined) ?? {},
+        null,
+        2,
+      );
+      setBody(next);
+      setSchemaText(text);
+      draft.edit({ path: now?.path ?? path, schemaText: text, body: next });
+    },
+    readOnly:
+      !editable ||
+      (state === "repository" && !body?.source) ||
+      (opened ?? "").startsWith("core/") ||
+      state === "removed",
+  });
+
   if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
   if (!body) return <Loading />;
 
@@ -852,23 +893,26 @@ export function ScriptEditor({
     fromRepository ? (
       <RepositorySource root={root} path={path} />
     ) : (
-      <CodeEditor
-        label={`Source of ${path || `the new ${about.noun}`}`}
-        path={modelPath}
-        language="typescript"
-        declarations={declarations}
-        value={body.source?.code ?? ""}
-        readOnly={readOnly}
-        height={height}
-        onRun={kind === "script" ? () => runShortcut.current() : undefined}
-        onSave={readOnly ? undefined : () => saveShortcut.current()}
-        onMarkers={setMarkers}
-        reveal={reveal}
-        onChange={(code) => {
-          if (code === body.source?.code) return;
-          change({ source: { language: "typescript", code } });
-        }}
-      />
+      <div className="relative h-full">
+        <ApplyingNotice applying={applying} />
+        <CodeEditor
+          label={`Source of ${path || `the new ${about.noun}`}`}
+          path={modelPath}
+          language="typescript"
+          declarations={declarations}
+          value={body.source?.code ?? ""}
+          readOnly={readOnly}
+          height={height}
+          onRun={kind === "script" ? () => runShortcut.current() : undefined}
+          onSave={readOnly ? undefined : () => saveShortcut.current()}
+          onMarkers={setMarkers}
+          reveal={reveal}
+          onChange={(code) => {
+            if (code === body.source?.code) return;
+            change({ source: { language: "typescript", code } });
+          }}
+        />
+      </div>
     );
 
   return (

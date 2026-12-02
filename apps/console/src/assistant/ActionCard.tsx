@@ -1,0 +1,440 @@
+import { Button } from "@volvel/ui";
+import { useEffect, useState } from "react";
+import { useLoad } from "../api.ts";
+import { StateAnnouncer } from "../kit/Announce.tsx";
+import { DiffView } from "../kit/DiffView.tsx";
+import { Elapsed } from "../kit/Elapsed.tsx";
+import { KeyValues } from "../kit/layout.tsx";
+import { ObjectLink } from "../kit/objects.tsx";
+import { applyInEditor, type DraftProposal, useEditorOpenFor } from "../kit/proposals.tsx";
+import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
+import { Time } from "../kit/Time.tsx";
+import { Link, TEXT_LINK } from "../router.tsx";
+import {
+  Confirmation,
+  ConfirmationAccepted,
+  ConfirmationActions,
+  ConfirmationRejected,
+  ConfirmationRequest,
+  type ConfirmationState,
+  ConfirmationTitle,
+} from "./Confirmation.tsx";
+import type { Action, Refusal } from "./chat.ts";
+import { ReplyText } from "./Reply.tsx";
+import { shortId } from "./toolWords.ts";
+
+/** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
+export const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
+  const one = diff as Partial<DraftProposal> | null | undefined;
+  return one &&
+    typeof one.path === "string" &&
+    (one.kind === "flow" || one.kind === "script" || one.kind === "table") &&
+    Array.isArray(one.parts) &&
+    one.body
+    ? (one as DraftProposal)
+    : undefined;
+};
+
+/** What the tool answered for this action, as the conversation keeps it. */
+export interface ActionResult {
+  content: unknown;
+  isError: boolean;
+}
+
+/** The words of a refusal a tool answered with: `{error}`, or words. */
+const refusalWords = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  const error = (content as { error?: unknown } | null)?.error;
+  return typeof error === "string" ? error : "It was not done.";
+};
+
+/** A run a result names: the script's or the flow's. */
+const runOf = (content: unknown): { id: string; status: string; flow: boolean } | undefined => {
+  const one = (content ?? {}) as Record<string, unknown>;
+  const id = one.flowRunId ?? one.runId;
+  if (typeof id !== "string") return undefined;
+  return {
+    id,
+    status: typeof one.status === "string" ? one.status : "running",
+    flow: typeof one.flowRunId === "string",
+  };
+};
+
+/** The card's state, from the action as kept and what this tab knows of it. */
+export function cardState(
+  action: Pick<Action, "status" | "expiresAt">,
+  options: {
+    refusal?: Refusal | undefined;
+    working?: boolean;
+    now: number;
+    result?: ActionResult | undefined;
+  },
+): ConfirmationState {
+  switch (action.status) {
+    case "pending":
+      if (options.refusal && !WAITS.includes(options.refusal.code)) return "refused";
+      if (options.working) return "working";
+      if (action.expiresAt && Date.parse(action.expiresAt) <= options.now) return "expired";
+      return "waiting";
+    case "running":
+      return "working";
+    case "done":
+      return "done";
+    case "declined":
+      return "declined";
+    case "expired":
+      return "expired";
+    case "failed":
+      // A run that was started and then failed was done: its record links to the failed run.
+      return runOf(options.result?.content) ? "done" : "refused";
+  }
+}
+
+/** Refusals after which the card still waits: the draft is open somewhere, or it changed. */
+const WAITS = ["draft_open", "changed", "not_open"];
+
+/** Now, again when the card's time limit passes, so a card left open reads as expired. */
+function useExpiry(expiresAt: string | undefined, waiting: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!waiting || !expiresAt) return;
+    const left = Date.parse(expiresAt) - Date.now();
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, 2 ** 31 - 1));
+    return () => clearTimeout(timer);
+  }, [expiresAt, waiting]);
+  return now;
+}
+
+/** Whether a run is still going. */
+const going = (status: string) =>
+  ["queued", "running", "waiting_approval", "waiting_time"].includes(status);
+
+/** A run started from the chat: its state, read again until it ends, and a link to its page. */
+function RunResult({
+  tenantId,
+  workspaceId,
+  run,
+}: {
+  tenantId: string;
+  workspaceId: string;
+  run: { id: string; status: string; flow: boolean };
+}) {
+  const [live, setLive] = useState(() => going(run.status));
+  const root = `/tenants/${tenantId}/workspaces/${workspaceId}`;
+  const read = useLoad<{ status: string; startedAt?: string | null; finishedAt?: string | null }>(
+    `${root}/${run.flow ? "flow-runs" : "runs"}/${run.id}`,
+    { every: live ? 3000 : undefined },
+  );
+  const status = read.data?.status ?? run.status;
+  useEffect(() => {
+    if (read.data && !going(read.data.status)) setLive(false);
+  }, [read.data]);
+  return (
+    <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
+      <StatePill state={stateOf(status)} />
+      {read.data?.startedAt ? (
+        <Elapsed from={read.data.startedAt} to={read.data.finishedAt} />
+      ) : null}
+      <Link to={`/t/${tenantId}/workspaces/${workspaceId}/runs/${run.id}`} className={TEXT_LINK}>
+        Open the run <span className="font-mono">{shortId(run.id)}</span>
+      </Link>
+      <StateAnnouncer state={stateOf(status)} label="The run" />
+    </p>
+  );
+}
+
+/** What a done action made: a run, a decided approval's run, or a draft. */
+function Made({
+  tenantId,
+  action,
+  result,
+}: {
+  tenantId: string;
+  action: Action;
+  result: ActionResult | undefined;
+}) {
+  const workspace = action.workspace;
+  const content = (result?.content ?? {}) as Record<string, unknown>;
+  const run = runOf(content);
+  if (run && workspace)
+    return <RunResult tenantId={tenantId} workspaceId={workspace.id} run={run} />;
+  const flowRunId = action.inputs?.find((one) => one.name === "flowRunId")?.value;
+  if (typeof content.decided === "string" && workspace && flowRunId) {
+    return (
+      <p className="m-0 text-meta">
+        {content.decided === "approved" ? "Approved." : "Rejected."}{" "}
+        <Link
+          to={`/t/${tenantId}/workspaces/${workspace.id}/runs/${flowRunId}`}
+          className={TEXT_LINK}
+        >
+          Open the run <span className="font-mono">{shortId(flowRunId)}</span>
+        </Link>
+      </p>
+    );
+  }
+  const proposal = draftProposalOf(action.diff);
+  const link = typeof content.link === "string" ? content.link : proposal?.link;
+  if (link) {
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-x-2 text-meta">
+        <span>
+          {content.applied ? "Applied in the editor." : "Saved as a draft."} Nothing is deployed.
+        </span>
+        {/* The draft opens in its editor, where deploying stays the person's own act. */}
+        <Link to={link} className={TEXT_LINK}>
+          Open the draft
+        </Link>
+      </p>
+    );
+  }
+  return null;
+}
+
+/**
+ * A change the assistant asks to make (#269): what will happen, where, the details, and Do it or
+ * Don't. Nothing is written until Do it. Neither button is focused for the person, and Enter in
+ * the composer never presses one (POLISH-010). Once decided, it stays as the record of what
+ * happened.
+ *
+ * A change to a draft whose editor is open in this tab is **Apply**, not Do it: it lands in the
+ * editor as one step to undo, and is never saved behind the person (decision 0010, 3). One open
+ * elsewhere is refused at Do it with the `draft_open` words, and waits for Apply (#276).
+ */
+export function ActionCard({
+  tenantId,
+  action,
+  result,
+  refusal,
+  deciding = false,
+  onDecide,
+  onRefused,
+  onAskAgain,
+}: {
+  tenantId: string;
+  action: Action;
+  result?: ActionResult | undefined;
+  refusal?: Refusal | undefined;
+  deciding?: boolean;
+  /** None while the reply that proposed it is still being written, or when the person can't send. */
+  onDecide?: ((decision: "do" | "decline" | "applied") => void) | undefined;
+  /** Apply was refused in the open editor: the card says why. */
+  onRefused?: ((refusal: Refusal) => void) | undefined;
+  /** Sends a message that asks for the change again. */
+  onAskAgain?: (() => void) | undefined;
+}) {
+  const proposal = draftProposalOf(action.diff);
+  const here = useEditorOpenFor(proposal?.kind, proposal?.path);
+  const [applying, setApplying] = useState(false);
+  const [all, setAll] = useState(false);
+  const working = deciding || applying;
+  const now = useExpiry(action.expiresAt, action.status === "pending");
+  const state = cardState(action, { refusal, working, now, ...(result ? { result } : {}) });
+  const production = action.workspace?.type === "production";
+  const workspaceLink = action.workspace ? `/t/${tenantId}/workspaces/${action.workspace.id}` : "";
+
+  const apply = async () => {
+    if (!proposal || !onDecide) return;
+    setApplying(true);
+    try {
+      const applied = await applyInEditor(proposal);
+      if (applied.applied) onDecide("applied");
+      else onRefused?.({ code: applied.reason, words: applied.words });
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const rows = [
+    ...(action.workspace
+      ? [
+          {
+            label: "Where",
+            value: (
+              <span className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{action.workspace.name}</span>
+                {production ? <EnvTag type="production" /> : null}
+              </span>
+            ),
+          },
+        ]
+      : []),
+    ...(proposal && workspaceLink
+      ? [
+          {
+            label: kindLabel(proposal.kind),
+            value: (
+              // A long path is cut, with the whole of it on hover and read whole by a screen reader.
+              <span title={proposal.path} className="block min-w-0">
+                <ObjectLink
+                  link={workspaceLink}
+                  kind={proposal.kind}
+                  path={proposal.path}
+                  className="block min-w-0 truncate font-mono text-code"
+                />
+              </span>
+            ),
+          },
+        ]
+      : []),
+    // A draft's change is its diff; anything else shows what it is given.
+    ...(proposal
+      ? []
+      : (action.inputs ?? []).map((one) => ({
+          label: one.name,
+          value: (
+            <span title={one.value} className="block min-w-0 truncate">
+              {one.value}
+            </span>
+          ),
+          mono: true,
+        }))),
+  ];
+
+  return (
+    <Confirmation
+      id={`assistant-action-${action.id}`}
+      state={state}
+      production={production}
+      label="A change the assistant asks to make"
+    >
+      <ConfirmationTitle>
+        <ReplyText text={action.summary} />
+      </ConfirmationTitle>
+      {production && (state === "waiting" || state === "working") ? (
+        <p className="m-0 text-meta text-attention">
+          This is a production workspace. What this changes, changes in production.
+        </p>
+      ) : null}
+      {rows.length > 0 ? <KeyValues stacked rows={rows} /> : null}
+      {proposal ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          <DiffView
+            before={proposal.before}
+            after={proposal.after}
+            beforeLabel={proposal.beforeLabel}
+            afterLabel={proposal.afterLabel}
+            maxHeight={all ? "none" : "12rem"}
+          />
+          <Button size="small" variant="quiet" onClick={() => setAll(!all)}>
+            {all ? "Show less" : "Show all"}
+          </Button>
+        </div>
+      ) : null}
+      <ConfirmationRequest>
+        {refusal && WAITS.includes(refusal.code) ? (
+          <div role="alert" className="flex flex-col gap-1.5 text-meta text-attention">
+            <p className="m-0">{refusal.words}</p>
+            {refusal.code === "changed" && onAskAgain ? (
+              <Button size="small" onClick={onAskAgain} className="self-start">
+                Ask again
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <p className="m-0 text-meta text-ink-muted">
+            {state === "working"
+              ? "Being done…"
+              : !onDecide
+                ? "Waits for you once the reply ends."
+                : here
+                  ? `The ${proposal?.kind ?? "draft"} is open here: Apply puts the change in its editor as one step to undo.`
+                  : "Nothing is done until you press Do it."}
+          </p>
+        )}
+      </ConfirmationRequest>
+      {onDecide ? (
+        <ConfirmationActions>
+          {here ? (
+            <Button size="small" variant="primary" loading={working} onClick={() => void apply()}>
+              Apply
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              variant="primary"
+              loading={working}
+              onClick={() => {
+                if (!working) onDecide("do");
+              }}
+            >
+              Do it
+            </Button>
+          )}
+          <Button size="small" disabled={working} onClick={() => onDecide("decline")}>
+            Don't
+          </Button>
+        </ConfirmationActions>
+      ) : null}
+      <ConfirmationAccepted>
+        <p className="m-0 text-meta text-ink-muted" data-outcome="done">
+          Done by you
+          {action.decidedAt ? (
+            <>
+              {" · "}
+              <Time value={action.decidedAt} />
+            </>
+          ) : null}
+        </p>
+        <Made tenantId={tenantId} action={action} result={result} />
+      </ConfirmationAccepted>
+      <ConfirmationRejected>
+        <div className="flex flex-col gap-1.5 text-meta" data-outcome={state}>
+          <p className={`m-0 ${state === "refused" ? "text-danger" : "text-ink-muted"}`}>
+            {outcomeWords(state, action, refusal, result)}
+            {state === "declined" && !action.wroteAgain && action.decidedAt ? (
+              <>
+                {" · "}
+                <Time value={action.decidedAt} />
+              </>
+            ) : null}
+          </p>
+          {state === "expired" && onAskAgain ? (
+            <Button size="small" onClick={onAskAgain} className="self-start">
+              Ask again
+            </Button>
+          ) : null}
+        </div>
+      </ConfirmationRejected>
+    </Confirmation>
+  );
+}
+
+const kindLabel = (kind: DraftProposal["kind"]) =>
+  kind === "flow" ? "Flow" : kind === "script" ? "Script" : "Table";
+
+/** The record of a change that was not done, in words. */
+export function outcomeWords(
+  state: ConfirmationState,
+  action: Pick<Action, "wroteAgain">,
+  refusal: Refusal | undefined,
+  result: ActionResult | undefined,
+): string {
+  if (state === "declined") return action.wroteAgain ? "Declined: you wrote again" : "You declined";
+  if (state === "expired") return "Expired: ask again";
+  if (state === "refused") {
+    return `Refused: ${refusal ? refusal.words : refusalWords(result?.content)}`;
+  }
+  return "";
+}
+
+/** What a screen reader is told when a card arrives, and when it is decided. */
+export function announcement(action: Action, state: ConfirmationState): string {
+  const plain = action.summary.replaceAll("`", "").replaceAll("**", "");
+  switch (state) {
+    case "waiting":
+      return `The assistant asks: ${plain} Do it or Don't.`;
+    case "working":
+      return "";
+    case "done":
+      return `Done: ${plain}`;
+    case "declined":
+      return action.wroteAgain
+        ? "The change was declined: you wrote again."
+        : "You declined the change.";
+    case "refused":
+      return "The change was refused, and nothing was done.";
+    case "expired":
+      return "The change expired, and nothing was done. Ask again if you still want it.";
+  }
+}
