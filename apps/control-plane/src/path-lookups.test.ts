@@ -19,9 +19,13 @@ import { expect, test } from "vitest";
  */
 const ALLOWED: Record<string, number> = {
   "kernel/apps/front.ts": 1,
+  // What is at the exact path a proposed draft would be saved at: a path taken is refused, never followed.
+  "kernel/assistant/draft-tools.ts": 1,
   "kernel/authoring.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
+  // The live resource at the exact path a draft is saved at, to compare the draft with it.
+  "kernel/drafts.ts": 1,
   "kernel/execution/runs.ts": 1,
   "kernel/execution/triggers.ts": 2,
   // The path of the change being compared: what is there now.
