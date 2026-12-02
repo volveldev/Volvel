@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { TenantNotFoundError } from "@volvel/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { heldAgain, INSTANCE_PLACE, type LockMode, lockAccess, placeOrder } from "./access-lock.js";
 import {
   type Actor,
   ANONYMOUS,
@@ -139,8 +140,6 @@ export class RequestContext {
   insideOnly = false;
   /** Set when the request named a resource by a path it no longer has. The answer says so. */
   moved: AliasUse | undefined;
-  /** The permission the route asks and where, as its access rule was checked on the way in. */
-  asked: { permission: string; target: Target } | undefined;
   readonly #request: FastifyRequest;
   /**
    * What this request has read to decide on a place, kept only by a request that changes
@@ -150,6 +149,11 @@ export class RequestContext {
   readonly #standing: StandingMemo | undefined;
   /** The grants and tenants this request has already written an `operator.access` entry for. */
   readonly #noted = new Set<string>();
+  /**
+   * The permissions that let this request in, by `authorize` or `allowed`, that a write asks
+   * again (`heldAgain`), and the place whose access lock each holds (#327).
+   */
+  readonly #passed = new Map<string, { permission: string; target: Target; instance: boolean }>();
 
   constructor(kernel: Kernel, principal: Principal, request: FastifyRequest) {
     this.kernel = kernel;
@@ -161,6 +165,7 @@ export class RequestContext {
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"],
       requestId: request.id,
+      again: (trx, alone) => this.#again(trx, alone),
     };
   }
 
@@ -183,6 +188,7 @@ export class RequestContext {
   async allowed(permission: string, target: Target): Promise<boolean> {
     const decision = await check(this.db, this.principal, permission, target, this.#standing);
     await this.#noteOperatorAccess(decision, permission, target);
+    if (decision.allowed) this.#pass(permission, target, decision);
     return decision.allowed;
   }
 
@@ -204,23 +210,57 @@ export class RequestContext {
    */
   async authorize(permission: string, target: Target, db: Db | Trx = this.db): Promise<void> {
     const decision = await check(db, this.principal, permission, target, this.#standing);
-    if (!decision.allowed) {
-      if (this.principal.type === "anonymous") throw unauthenticated();
-      if (!decision.related) throw notFound("The tenant");
-      throw forbidden(permission);
-    }
+    if (!decision.allowed) throw this.#refusal(decision, permission);
     await this.#noteOperatorAccess(decision, permission, target);
+    this.#pass(permission, target, decision);
+  }
+
+  #refusal(decision: Decision, permission: string) {
+    if (this.principal.type === "anonymous") return unauthenticated();
+    if (!decision.related) return notFound("The tenant");
+    return forbidden(permission);
+  }
+
+  /** Keeps a permission that let the request in, when a write asks it again. */
+  #pass(permission: string, target: Target, decision: Decision) {
+    if (!heldAgain(permission)) return;
+    const { tenantId, workspaceId, resourceId, orInstance } = target;
+    const key = JSON.stringify([permission, tenantId, workspaceId, resourceId, orInstance]);
+    const known = this.#passed.get(key);
+    this.#passed.set(key, {
+      permission,
+      target,
+      // An operator's grant holds only while they are an operator, and a binding at the instance
+      // only while it is there: such a write also waits for a change to the instance's access.
+      instance:
+        known?.instance === true ||
+        (tenantId !== undefined && (decision.accessGrantId !== undefined || orInstance === true)),
+    });
   }
 
   /**
-   * Asks the route's own access rule again, read in `trx`. A change that waits for a lock calls it
-   * once the lock is its own, so the caller is judged by where they stand then, not when the
-   * request came in: an admin whose place in the tenant was taken while they waited is answered
-   * as one who has none, and changes nothing.
+   * Inside a write's transaction, before it changes anything: takes the access lock of each place
+   * a permission let the request in, then asks each permission again, read in the transaction.
+   * Someone whose access was taken while the request ran, or while it waited for the lock, is
+   * answered as `authorize` would answer them now, and changes nothing (#327, `access-lock.ts`).
+   * `alone` are the places this write changes access at, whose lock it takes alone.
    */
-  async authorizeAgain(trx: Trx): Promise<void> {
-    if (!this.asked) throw new Error("This route's access was not checked by a permission.");
-    await this.authorize(this.asked.permission, this.asked.target, trx);
+  async #again(trx: Trx, alone: ReadonlySet<string>): Promise<void> {
+    const places = new Map<string, LockMode>();
+    for (const place of alone) places.set(place, "exclusive");
+    const hold = (place: string, mode: LockMode) => {
+      if (places.get(place) !== "exclusive") places.set(place, mode);
+    };
+    for (const one of this.#passed.values()) {
+      hold(one.target.tenantId ?? INSTANCE_PLACE, heldAgain(one.permission) as LockMode);
+      if (one.instance) hold(INSTANCE_PLACE, "shared");
+    }
+    for (const place of [...places.keys()].sort(placeOrder))
+      await lockAccess(trx, place, places.get(place) as LockMode);
+    for (const one of this.#passed.values()) {
+      const decision = await check(trx, this.principal, one.permission, one.target);
+      if (!decision.allowed) throw this.#refusal(decision, one.permission);
+    }
   }
 
   /**
@@ -384,7 +424,6 @@ export function installAccessControl(app: FastifyInstance, kernel: Kernel) {
       ctx.insideOnly = true;
     } else {
       await ctx.authorize(declared.permission, target);
-      ctx.asked = { permission: declared.permission, target };
     }
     if (declared.scope === "workspace") {
       ctx.workspace = await findWorkspace(kernel, tenantId, params.w as string);

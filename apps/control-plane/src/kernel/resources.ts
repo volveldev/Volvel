@@ -1,6 +1,8 @@
 import { newId, type Ownership, type ResourceMeta } from "@volvel/db";
+import { changingAccess } from "./access-lock.js";
 import type { Audit, Db, Trx } from "./audit.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
+import { isAccessKind } from "./grant-limits.js";
 import type { WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";
 import type { KindHook } from "./kinds.js";
@@ -135,6 +137,11 @@ export async function putResource(
   const id = existing?.id ?? newId();
   const version = (existing?.version ?? 0) + 1;
   const body = JSON.stringify(input.body);
+  // A role or a binding defined in code is access: changing one waits for the writes that hold the
+  // tenant's access lock, and they for it (#327).
+  if (isAccessKind(input.kind) && !(existing && JSON.stringify(existing.body) === body)) {
+    await changingAccess(trx, workspace.tenantId);
+  }
   const meta: ResourceMeta = { ...(input.meta ?? existing?.meta ?? {}) };
   if (input.ownership === "code") delete meta.inCode;
   if (existing?.ownership === "code" && input.ownership === "ui" && input.takenOver) {
@@ -281,6 +288,7 @@ export async function deleteResource(
     .forUpdate()
     .executeTakeFirst();
   if (!existing) throw notFound(`The resource at ${path}`);
+  if (isAccessKind(existing.kind)) await changingAccess(trx, existing.tenant_id);
 
   await trx
     .insertInto("resource_version")
