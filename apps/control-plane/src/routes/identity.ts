@@ -8,6 +8,7 @@ import { MIN_PASSWORD_LENGTH } from "../config.js";
 import { endOperatorGrantsIfNoLonger, keepingAnOperator } from "../kernel/administer.js";
 import type { Trx } from "../kernel/audit.js";
 import { badRequest, forbiddenBecause, notFound } from "../kernel/errors.js";
+import { viaWords } from "../kernel/flows/decided-words.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { INSTANCE_ONLY_ROLE } from "../kernel/kinds.js";
@@ -174,6 +175,10 @@ export const AuditEntry = Type.Object({
   actorId: NullableId,
   actorLabel: Type.Union([Type.String(), Type.Null()], {
     description: "A member's email or a service account's name, when the actor is one of those.",
+  }),
+  viaLabel: Type.Union([Type.String(), Type.Null()], {
+    description:
+      'How a person acted, in words, when it was not the console or the API: "via AI assistant", "via MCP", "from the mail", "from an app". Read from `details.via`; null for a service account, whatever the route.',
   }),
   apiKeyId: NullableId,
   accessGrantId: NullableId,
@@ -398,6 +403,14 @@ const toAuditEntry = (
     (typeof (row.details as { actorName?: unknown } | null)?.actorName === "string"
       ? (row.details as { actorName: string }).actorName
       : null),
+  // The words an approval's decision says its route with (#351, #358).
+  viaLabel:
+    viaWords(
+      row.actor_type,
+      typeof (row.details as { via?: unknown } | null)?.via === "string"
+        ? (row.details as { via: string }).via
+        : null,
+    ) ?? null,
   apiKeyId: row.api_key_id,
   accessGrantId: row.access_grant_id,
   action: row.action,

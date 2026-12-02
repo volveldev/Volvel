@@ -678,6 +678,15 @@ describe("through the assistant", () => {
       conversationId: id,
       actionId: action.id,
     });
+    // The audit log says it on the entry's own line, in the words a decision says it with (#358).
+    const audited = (await alice.get(`/tenants/${tenant}/audit/${entry?.id}`)).body;
+    expect(audited).toMatchObject({ actorType: "member", viaLabel: "via AI assistant" });
+    const listed = (
+      await alice.get(`/tenants/${tenant}/audit?action=flow_run.started&target=${started[0]?.id}`)
+    ).body;
+    expect(listed.items.map((one: { viaLabel: string | null }) => one.viaLabel)).toEqual([
+      "via AI assistant",
+    ]);
     // The run says where it came from to whoever reads it.
     const read = (await alice.get(`${ws()}/flow-runs/${started[0]?.id}`)).body;
     expect(JSON.stringify(read)).toContain('"via":"assistant"');

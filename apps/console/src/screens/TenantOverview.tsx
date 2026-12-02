@@ -31,6 +31,8 @@ interface AuditEntry {
   id: string;
   occurredAt: string;
   actorLabel: string | null;
+  /** How a person acted, when not in the console or the API: "via AI assistant" (#358). */
+  viaLabel?: string | null;
   actorType: string;
   action: string;
 }
@@ -297,7 +299,8 @@ export function TenantOverview({ base, tenantId }: { base: string; tenantId: str
                         {actionWords(entry.action)}
                       </span>
                       <span className="text-meta text-ink-muted">
-                        {entry.actorLabel ?? entry.actorType} · {when(entry.occurredAt)}
+                        {entry.actorLabel ?? entry.actorType}
+                        {entry.viaLabel ? ` ${entry.viaLabel}` : ""} · {when(entry.occurredAt)}
                       </span>
                     </li>
                   ))}

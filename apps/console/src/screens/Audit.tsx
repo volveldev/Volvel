@@ -21,6 +21,8 @@ interface Entry {
   actorType: string;
   actorId: string | null;
   actorLabel: string | null;
+  /** How a person acted, when not in the console or the API: "via AI assistant" (#358). */
+  viaLabel?: string | null;
   accessGrantId: string | null;
   action: string;
   targetType: string;
@@ -319,6 +321,10 @@ export function AuditTable({
             <code className="rounded-inner bg-sunken px-1.5 py-0.5 font-mono text-code-sm text-ink-subtle">
               {entry.action}
             </code>
+            {/* In #351's words, as written: a tag's capitals would not wrap on a phone. */}
+            {entry.viaLabel ? (
+              <span className="text-meta text-ink-muted">{entry.viaLabel}</span>
+            ) : null}
             {entry.accessGrantId ? <Tag tone="attention">Operator</Tag> : null}
             {entry.tenantId && !tenantLog ? (
               <span title={`Tenant ${entry.tenantId}, which has been deleted`}>
@@ -621,7 +627,10 @@ export function AuditTable({
               <KeyValues
                 rows={[
                   { label: "When", value: <Time value={chosen.occurredAt} />, mono: true },
-                  { label: "Who", value: who(chosen) },
+                  {
+                    label: "Who",
+                    value: chosen.viaLabel ? `${who(chosen)} ${chosen.viaLabel}` : who(chosen),
+                  },
                   { label: "Action", value: chosen.action, mono: true },
                   { label: "Kind", value: targetTypeWords(chosen.targetType) },
                   ...(chosen.targetLabel ? [{ label: "Name", value: chosen.targetLabel }] : []),

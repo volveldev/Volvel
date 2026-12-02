@@ -165,7 +165,9 @@
   `via: "assistant"`, the conversation's id and the action's id in its `trigger`. An approval it
   decided has `via: "assistant"` in `GET …/approvals/decided`, and the console's approvals history
   says "Maya Brooks decided via AI assistant". The audit entry names you, as for anything else you
-  do.
+  do, and the Audit log says **via AI assistant** on the entry's line and "Maya Brooks via AI
+  assistant" in its details, as the tenant's overview does under Recent changes. The audit API
+  gives the same words as each entry's `viaLabel`.
 - **Every decision says who made it and how, in one line, wherever it is shown.** A person is
   named with how they decided: "Jane decided via AI assistant", "Jane decided via MCP", "Jane
   decided from the mail", "Jane decided in a test run", "Jane decided from an app", or just "Jane

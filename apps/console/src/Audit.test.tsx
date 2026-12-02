@@ -172,6 +172,37 @@ test("an entry the instance's log keeps for a deleted tenant says whose it was (
   expect(within(own).queryByText("Deleted tenant")).toBeNull();
 });
 
+test("what was done through the assistant says so on its line and in its details, not only in the JSON (#358)", async () => {
+  vi.stubGlobal("fetch", async (address: string) => {
+    if (address.includes("/audit-facets")) {
+      return new Response(JSON.stringify({ actions: [], actors: [], targetTypes: [] }), {
+        status: 200,
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        items: [
+          entry("asked", "flow_run.started", {
+            actorLabel: "Maya Brooks",
+            viaLabel: "via AI assistant",
+            details: { flow: "inventory/reorder", via: "assistant" },
+          }),
+          entry("plain", "secret.set", { viaLabel: null }),
+        ],
+        nextCursor: null,
+      }),
+      { status: 200 },
+    );
+  });
+  show(<AuditTable title="Audit log" description="" path="/tenants/t1/audit" />);
+  const asked = (await screen.findAllByText("flow_run.started"))[0]?.closest("tr") as HTMLElement;
+  expect(within(asked).getByText("via AI assistant")).toBeTruthy();
+  const plain = screen.getAllByText("secret.set")[0]?.closest("tr") as HTMLElement;
+  expect(within(plain).queryByText(/via AI assistant/)).toBeNull();
+  const details = await screen.findByRole("complementary", { name: "Entry details" });
+  expect(details.textContent).toContain("Maya Brooks via AI assistant");
+});
+
 test("an operator's access is said as the tenant's API, and empty details are not drawn as braces", async () => {
   expect(
     targetName({
