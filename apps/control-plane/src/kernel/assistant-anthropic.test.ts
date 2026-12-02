@@ -8,7 +8,6 @@ import { anthropicAdapter, errorWords, type TurnEvent, type TurnRequest } from "
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { assistantAdapter, guarded, PROVIDER_ADAPTERS } from "./assistant.js";
 import { configureEgress } from "./egress.js";
-import type { Kernel } from "./kernel.js";
 
 const KEY = "sk-ant-api03-MARKER-guarded-0000";
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
@@ -174,7 +173,7 @@ test("why a provider refused a request is logged at warn with the tenant and con
   await new Promise<void>((done) => refusing.listen(0, "127.0.0.1", done));
   const at = `http://127.0.0.1:${(refusing.address() as AddressInfo).port}/v1`;
   const warn = vi.fn();
-  const kernel = { config: {}, log: { warn } } as unknown as Kernel;
+  const kernel = { config: {}, log: { warn } } as unknown as Parameters<typeof assistantAdapter>[0];
   const registered = PROVIDER_ADAPTERS.anthropic ?? anthropicAdapter;
   PROVIDER_ADAPTERS.anthropic = (options) => anthropicAdapter({ ...options, baseURL: at });
   try {
