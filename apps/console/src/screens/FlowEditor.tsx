@@ -60,6 +60,7 @@ import {
 import { freeStepName, renameFieldInNode, renameInNode, stepNameProblem } from "../flowRename.ts";
 import { BottomSheet, type SheetSize } from "../kit/BottomSheet.tsx";
 import { useCan, useMay } from "../kit/Can.tsx";
+import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -860,6 +861,7 @@ export function FlowEditor({
   /** The flow to open, or nothing for a new one. */
   path: string | undefined;
 }) {
+  useEditedObject("This flow", root, "flow", opened);
   const [path, setPath] = useState(opened ?? "");
   const [description, setDescription] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>([]);

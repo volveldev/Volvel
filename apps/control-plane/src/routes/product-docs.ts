@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { type OpenedPackage, openPackage, urlOf } from "@volvel/docs-engine";
+import { urlOf } from "@volvel/docs-engine";
 import {
   changelogFeed,
   docPage,
@@ -9,7 +7,6 @@ import {
   notFoundPage,
   PRODUCT_DOCS_POLICY,
   pageAt,
-  pageMarkdown,
   type SiteView,
   searchAnswer,
   searchPage,
@@ -19,21 +16,13 @@ import { MemoryLimiter } from "../kernel/apps/limit.js";
 import { DEFAULT_THEME, themeCss } from "../kernel/apps/theme.js";
 import { helpFile } from "../kernel/docs/help-files.js";
 import { consoleDirectory } from "../kernel/docs/product.js";
+import { productDocs } from "../kernel/docs/product-docs.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { DEFAULT_PRODUCT_NAME } from "./branding.js";
 
 const RENDERED_KEPT = 300;
 const BASE = "/docs/";
-
-/** A package of documentation, opened once for as long as the file that names its build is the same. */
-interface Opened {
-  pkg: OpenedPackage;
-  /** What says the build is the same: a hash of its manifest. */
-  build: string;
-  fields: () => Record<string, string> | undefined;
-  hasAsset: (file: string) => boolean;
-}
 
 /**
  * The product's own documentation, at `/docs` on the instance's main address. Public: nobody signs
@@ -44,44 +33,19 @@ interface Opened {
  */
 export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
   const consoleDir = consoleDirectory(kernel.config);
+  // One reader of the product's docs, shared with the assistant's docs tools (#263).
+  const docs = productDocs(kernel.config);
   const searches = new MemoryLimiter(120, 60);
   const rendered = new Map<string, string>();
-  let opened: { stamp: string; value: Opened } | undefined;
+  let build: string | undefined;
 
-  function open(): Opened | undefined {
-    if (!consoleDir) return undefined;
-    const manifest = join(consoleDir, "help", "manifest.json");
-    let stamp: string;
-    try {
-      const info = statSync(manifest);
-      stamp = `${info.mtimeMs}:${info.size}`;
-    } catch {
-      return undefined;
+  function open() {
+    const value = docs.open();
+    // Another build: what was drawn from the last one is let go.
+    if (value && value.build !== build) {
+      build = value.build;
+      rendered.clear();
     }
-    if (opened?.stamp === stamp) return opened.value;
-    const text = readFileSync(manifest, "utf8");
-    const pkg = openPackage((name) => {
-      const file = helpFile(consoleDir, name);
-      return file ? file.body.toString("utf8") : undefined;
-    });
-    let fields: Record<string, string> | undefined;
-    const value: Opened = {
-      pkg,
-      build: createHash("sha256").update(text).digest("hex").slice(0, 16),
-      fields: () => {
-        if (fields) return fields;
-        const file = helpFile(consoleDir, "fields.json");
-        try {
-          fields = file ? JSON.parse(file.body.toString("utf8")) : undefined;
-        } catch {
-          fields = undefined;
-        }
-        return fields;
-      },
-      hasAsset: (file) => helpFile(consoleDir, `assets/${file}`) !== undefined,
-    };
-    opened = { stamp, value };
-    rendered.clear();
     return value;
   }
 
@@ -226,19 +190,19 @@ export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
       const asked = request.query as { q?: unknown; in?: unknown; type?: unknown } | undefined;
       const query = String(asked?.q ?? "").slice(0, 200);
       const type = typeof asked?.type === "string" ? asked.type.slice(0, 40) : undefined;
-      const index = pkg.search();
       if (sub === "_search.json") {
         const collection = typeof asked?.in === "string" ? asked.in.slice(0, 255) : undefined;
         return json(
           searchAnswer(
             view,
-            index.grouped(query, {
+            docs.grouped(query, {
               ...(collection ? { collection } : {}),
               ...(type ? { type } : {}),
-            }),
+            }) ?? [],
           ),
         );
       }
+      const index = pkg.search();
       return send(
         200,
         searchPage(view, query, index.search(query, 30, type ? { type } : {})),
@@ -270,7 +234,7 @@ export function productDocsRoutes(app: FastifyInstance, kernel: Kernel): void {
       return undefined;
     };
 
-    const markdown = pageMarkdown(pkg.set, sub, (path) => pkg.source(path));
+    const markdown = docs.markdownAt(sub);
     if (markdown !== undefined) {
       return headers(reply, "text/markdown; charset=utf-8", etag)
         .header("content-security-policy", "default-src 'none'; sandbox")

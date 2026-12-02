@@ -17,6 +17,7 @@ import { CodeEditor, type Marker } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { InputForm, withoutMasked } from "../InputDialog.tsx";
 import { BeautifyJson } from "../kit/Beautify.tsx";
+import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
@@ -277,6 +278,8 @@ export function ScriptEditor({
   kind?: CodeKind;
 }) {
   const about = CODE_KINDS[kind];
+  // The palette's pin knows a script's page; an extension's code has none to lead to.
+  useEditedObject("This script", root, "script", kind === "script" ? opened : undefined);
   const [path, setPath] = useState(opened ?? "");
   const [body, setBody] = useState<ScriptBody>();
   const [state, setState] = useState<"new" | "draft" | "deployed" | "repository" | "removed">(

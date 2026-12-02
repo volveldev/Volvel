@@ -45,6 +45,7 @@ import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
 import { type Needs, useNeeds } from "../kit/Can.tsx";
+import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
 import { count, counted } from "../kit/format.ts";
@@ -2021,6 +2022,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   const table = useLoad<TableDetail>(`${root}/tables/${name}${which ? `?id=${which}` : ""}`);
   // A change to the definition is a draft until it is deployed (#272).
   const drafted = useTableDraft<TableBody>(root, name);
+  useEditedObject("This table", root, "table", name);
   const [view, setView] = useUrlParam<"rows" | "definition">("view", "rows", { push: true });
   // The definition waits for the draft the first time only: after that, a draft made or saved
   // is read while the editor stays up, with its undo history.

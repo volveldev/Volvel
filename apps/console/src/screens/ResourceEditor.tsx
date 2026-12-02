@@ -14,6 +14,7 @@ import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
 import { BeautifyJson } from "../kit/Beautify.tsx";
+import { useEditedObject } from "../kit/current.ts";
 import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
@@ -163,6 +164,13 @@ export function ResourceEditor({
   editable: boolean;
 }) {
   const about = ABOUT[kind];
+  // A group of connections has no page of its own for the palette's pin to lead to.
+  useEditedObject(
+    `This ${about.noun}`,
+    root,
+    kind,
+    kind === "connection_group" ? undefined : opened,
+  );
   const [path, setPath] = useState(opened ?? "");
   const [body, setBody] = useState<Body>();
   /** The parts of the body that are written as JSON, as text. */

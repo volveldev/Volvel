@@ -10,6 +10,7 @@ import {
   type ReplyEvent,
   runReply,
 } from "../kernel/assistant/loop.js";
+import { ScreenContext } from "../kernel/assistant/screen.js";
 import { screenContext, systemText } from "../kernel/assistant/system.js";
 import {
   type AssistantTool,
@@ -30,7 +31,7 @@ import { appendMessage, PERSON_TEXT_MAX, tenantMonthTokens } from "../kernel/con
 import { conflict, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { AnyObject, Id } from "./shared.js";
+import { Id } from "./shared.js";
 import { startEventStream } from "./sse.js";
 
 const WRITE = "assistant:write";
@@ -291,7 +292,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     ) => {
       const [key, tools, system] = await Promise.all([
         openAssistantKey(kernel, db, tenantId, settings.sealed),
-        assistantTools(kernel, assistantCaller(ctx, { conversationId }), workspace),
+        assistantTools(kernel, assistantCaller(ctx, { conversationId }), workspace, {
+          conversationId,
+          tenantId,
+        }),
         systemFor(tenantId, member, workspace, screen),
       ]);
       return { key, tools, system };
@@ -334,12 +338,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               maxLength: PERSON_TEXT_MAX * 2,
               description: `What the person says, up to ${PERSON_TEXT_MAX.toLocaleString("en")} characters.`,
             }),
-            context: Type.Optional(
-              Type.Union([AnyObject, Type.Null()], {
-                description:
-                  "Where the person is in the console (#263): plain values, each string cut to 300 characters. `workspaceId` chooses the workspace the assistant's tools work in; otherwise it is the conversation's. It grants nothing.",
-              }),
-            ),
+            context: Type.Optional(Type.Union([ScreenContext, Type.Null()])),
           }),
           response: { 200: Stream },
         },
@@ -355,11 +354,16 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           throw new HttpError(429, "cap_reached", CAP_WORDS);
         }
         const screen = screenContext(body.context ?? null);
-        const wanted =
-          typeof body.context?.workspaceId === "string"
-            ? body.context.workspaceId
-            : conversation.workspace_id;
-        const workspace = await workspaceOf(params.t, wanted);
+        const named = body.context?.workspaceId;
+        const workspace = await workspaceOf(params.t, named ?? conversation.workspace_id);
+        // The screen names where the person is; a workspace of another tenant is not anywhere they can be.
+        if (named && !workspace) {
+          throw new HttpError(
+            400,
+            "bad_request",
+            "The screen sent with the message names a workspace that is not in this tenant.",
+          );
+        }
         await claim(ctx, member, params.id);
         let setup: Awaited<ReturnType<typeof replySetup>>;
         try {

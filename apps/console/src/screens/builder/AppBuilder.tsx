@@ -44,6 +44,7 @@ export { VIEWPORTS };
 
 export type { Saving } from "./EditorShell.tsx";
 
+import { useEditedObject } from "../../kit/current.ts";
 import type { Saving } from "./EditorShell.tsx";
 
 /** Builds one interface: a preview drawn from live rows, and the settings of what is chosen. */
@@ -57,6 +58,7 @@ export function AppBuilder({
   link: string;
   path: string;
 }) {
+  useEditedObject("This app", root, "interface", path);
   const [body, setBody] = useState<InterfaceBody>();
   const [missing, setMissing] = useState<string>();
   // The page being edited is kept in the address (`?page=`), so that a reload opens the same one.
