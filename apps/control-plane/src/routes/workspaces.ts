@@ -15,7 +15,7 @@ import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { access, reachedFromInside, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { requireAccessKindStanding, requireStanding } from "../kernel/pages/standing.js";
-import { resolveResource } from "../kernel/resolve.js";
+import { resolveResource, resourcesOf } from "../kernel/resolve.js";
 import { deleteResource, putResource } from "../kernel/resources.js";
 import { setSecret } from "../kernel/secrets.js";
 import { isTimeZone } from "../kernel/zones.js";
@@ -705,9 +705,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, query }) => {
         const workspace = ctx.workspace as WorkspaceRef;
-        let select = db.selectFrom("resource").selectAll().where("workspace_id", "=", params.w);
-        if (query.kind) select = select.where("kind", "=", query.kind);
-        const rows = await select.orderBy("path").execute();
+        const rows = await resourcesOf(db, params.w, query.kind || undefined);
         return { items: rows.map((row) => toResource(row, workspace)) };
       },
     );

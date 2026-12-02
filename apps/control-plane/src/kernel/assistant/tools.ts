@@ -12,6 +12,7 @@ import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
+import { readTools } from "./read-tools.js";
 
 export type { Caller };
 
@@ -83,7 +84,7 @@ const workspaceSource: ToolSource = async (kernel, caller, workspace, chat) => {
 };
 
 /** Where the assistant's tools come from. The tools of #263 to #266 are added here; tests add their own. */
-export const TOOL_SOURCES: ToolSource[] = [workspaceSource, docsAndScreenTools];
+export const TOOL_SOURCES: ToolSource[] = [workspaceSource, readTools, docsAndScreenTools];
 
 /** The person's tools now: the first of each name, from every source. */
 export async function assistantTools(

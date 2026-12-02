@@ -1,0 +1,231 @@
+/**
+ * How a run of a script is read: the runs list, one run with what it was given and gave, and its
+ * log, each checked and masked in one place (POLISH-013). The runs API (`routes/execution.ts`)
+ * and the assistant's reading tools (#264) both come through here.
+ */
+import { notFound } from "../errors.js";
+import { eventSchema } from "../flows/events.js";
+import { findWorkspace, type RequestContext } from "../http.js";
+import type { Kernel } from "../kernel.js";
+import { resolveResource } from "../resolve.js";
+import { payloadSchemas } from "./bundles.js";
+import { redact, redactError, redactText } from "./redact.js";
+import { readPayload } from "./runs.js";
+import { servedValues } from "./served.js";
+import { runState } from "./state.js";
+
+/** Who reads runs: the request's context, or the assistant's caller. */
+export type RunReader = Pick<RequestContext, "principal" | "allowed" | "authorize">;
+
+/** A workspace's place. */
+export interface RunPlace {
+  t: string;
+  w: string;
+}
+
+export interface RunRow {
+  id: string;
+  script_path: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  attempt: number;
+  max_attempts: number;
+  trigger_type: string;
+  trigger_detail: Record<string, unknown>;
+  started_by_type: string;
+  started_by_id: string | null;
+  bundle_id: string;
+  error: { message: string } | null;
+  error_summary: string | null;
+  tags: string[];
+  trace_id?: string | null;
+  created_at: Date;
+  scheduled_for?: Date | null;
+  started_at: Date | null;
+  finished_at: Date | null;
+}
+
+const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
+
+/** A run as the API shows it, without what it was given and gave. */
+export const toRun = (row: RunRow, bundleVersion: number) => ({
+  id: row.id,
+  script: row.script_path,
+  status: row.status,
+  state: runState(row.status, row.scheduled_for),
+  attempt: row.attempt,
+  maxAttempts: row.max_attempts,
+  trigger: { type: row.trigger_type, ...row.trigger_detail },
+  startedBy: { type: row.started_by_type, id: row.started_by_id },
+  bundleId: row.bundle_id,
+  bundleVersion,
+  error: row.error ? { message: row.error.message } : null,
+  errorSummary: row.error_summary,
+  tags: row.tags,
+  rerunOf:
+    row.trigger_type === "rerun" && typeof row.trigger_detail.of === "string"
+      ? row.trigger_detail.of
+      : null,
+  traceId: row.trace_id ?? null,
+  createdAt: row.created_at.toISOString(),
+  scheduledFor: isoOrNull(row.scheduled_for ?? null),
+  startedAt: isoOrNull(row.started_at),
+  finishedAt: isoOrNull(row.finished_at),
+});
+
+/** One run of a workspace, with its bundle's version, or 404. */
+export async function findRun(kernel: Kernel, workspaceId: string, id: string) {
+  const row = await kernel.db
+    .selectFrom("run")
+    .innerJoin("bundle", "bundle.id", "run.bundle_id")
+    .selectAll("run")
+    .select("bundle.version as bundle_version")
+    .where("run.id", "=", id)
+    .where("run.workspace_id", "=", workspaceId)
+    .executeTakeFirst();
+  if (!row) throw notFound("The run");
+  return row;
+}
+
+/**
+ * A workspace's runs, newest first: of one script (by the path it has now or had then), of one
+ * status, since a time. Needs `run:read` at the workspace, or at the script when `script` names
+ * it. With `orOwn`, someone without it is shown the runs they started themselves, as they may
+ * read each of those (`readableRun`), and `own` says so.
+ */
+export async function listRuns(
+  kernel: Kernel,
+  reader: RunReader,
+  params: RunPlace,
+  query: {
+    script?: string | undefined;
+    status?: RunRow["status"] | undefined;
+    since?: Date | undefined;
+    after?: string | undefined;
+    limit: number;
+  },
+  options: { orOwn?: boolean } = {},
+) {
+  const { db } = kernel;
+  await findWorkspace(kernel, params.t, params.w);
+  let select = db
+    .selectFrom("run")
+    .innerJoin("bundle", "bundle.id", "run.bundle_id")
+    .selectAll("run")
+    .select("bundle.version as bundle_version")
+    .where("run.workspace_id", "=", params.w);
+  const script = query.script
+    ? (await resolveResource(db, params.w, query.script, { kind: "script" }))?.resource
+    : undefined;
+  const at = {
+    tenantId: params.t,
+    workspaceId: params.w,
+    ...(script ? { resourceId: script.id } : {}),
+  };
+  const own = options.orOwn === true && !(await reader.allowed("run:read", at));
+  if (own) {
+    select = select
+      .where("run.started_by_type", "=", reader.principal.type)
+      .where("run.started_by_id", "=", reader.principal.id as string);
+  } else await reader.authorize("run:read", at);
+  if (query.script) {
+    // The runs of the script that has this path now, under whatever path it had then,
+    // beside any run that was started under this path.
+    const path = query.script;
+    select = select.where((eb) =>
+      script
+        ? eb.or([eb("run.resource_id", "=", script.id), eb("run.script_path", "=", path)])
+        : eb("run.script_path", "=", path),
+    );
+  }
+  if (query.status) select = select.where("run.status", "=", query.status);
+  if (query.since) select = select.where("run.created_at", ">=", query.since);
+  if (query.after) select = select.where("run.id", "<", query.after);
+  const rows = await select
+    .orderBy("run.id", "desc")
+    .limit(query.limit + 1)
+    .execute();
+  return { rows, own };
+}
+
+/**
+ * One run, as its reader may see it: `run:read` in the workspace or on the run's script, or the
+ * run is their own. To someone who may not read runs, a run that is not theirs does not exist.
+ */
+export async function readableRun(
+  kernel: Kernel,
+  reader: RunReader,
+  params: RunPlace & { id: string },
+) {
+  await findWorkspace(kernel, params.t, params.w);
+  const found = await findRun(kernel, params.w, params.id).catch(() => undefined);
+  // At the workspace, or on the run's script.
+  const at = {
+    tenantId: params.t,
+    workspaceId: params.w,
+    ...(found?.resource_id ? { resourceId: found.resource_id } : {}),
+  };
+  const mayReadAll = await reader.allowed("run:read", at);
+  const row = mayReadAll ? await findRun(kernel, params.w, params.id) : found;
+  const own =
+    row !== undefined &&
+    reader.principal.id !== null &&
+    row.started_by_id === reader.principal.id &&
+    row.started_by_type === reader.principal.type;
+  if (!mayReadAll && !own) await reader.authorize("run:read", at);
+  if (!row) throw notFound("The run");
+  return { row, mayReadAll };
+}
+
+/**
+ * What a run was given and gave, and its error, as they are shown: secret-looking values masked,
+ * and every value the run was given masked wherever it turns up. Workers and re-runs read the
+ * real ones.
+ */
+export async function shownPayloads(kernel: Kernel, row: Awaited<ReturnType<typeof findRun>>) {
+  const { db } = kernel;
+  const known = await servedValues(kernel, db, row);
+  const schemas = await payloadSchemas(kernel, row.bundle_id, row.script_path);
+  return {
+    ...(row.error ? { error: redactError({ message: row.error.message }, known) } : {}),
+    input: redact(
+      redact(await readPayload(kernel, row.input, row.input_ref), schemas.input, known),
+      // An event's input is held to the event's schema too: it is its payload.
+      typeof row.trigger_detail?.event === "string"
+        ? await eventSchema(db, row.workspace_id, row.trigger_detail.event)
+        : undefined,
+    ),
+    output: redact(await readPayload(kernel, row.output, row.output_ref), schemas.output, known),
+  };
+}
+
+/**
+ * A run's log lines, oldest first: after a line, or the `last` ones. Lines are stored masked; a
+ * value the run was given since is masked on the way out too.
+ */
+export async function runLogLines(
+  kernel: Kernel,
+  run: Awaited<ReturnType<typeof findRun>>,
+  query: { after?: number | undefined; limit: number; last?: boolean },
+) {
+  const { db } = kernel;
+  let select = db
+    .selectFrom("run_log")
+    .selectAll()
+    .where("run_id", "=", run.id)
+    .where("seq", ">", String(query.after ?? 0));
+  select = query.last ? select.orderBy("seq", "desc") : select.orderBy("seq");
+  const read = await select.limit(query.limit).execute();
+  const rows = query.last ? read.reverse() : read;
+  const known = rows.length > 0 ? await servedValues(kernel, db, run) : [];
+  return {
+    items: rows.map((row) => ({
+      seq: Number(row.seq),
+      attempt: row.attempt,
+      time: row.logged_at.toISOString(),
+      level: row.level,
+      message: redactText(row.message, known),
+      fields: redact(row.fields, undefined, known) as Record<string, unknown>,
+    })),
+    done: run.status !== "queued" && run.status !== "running" && rows.length < query.limit,
+  };
+}

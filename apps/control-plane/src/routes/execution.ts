@@ -27,12 +27,7 @@ import { ProblemIssue } from "../problem.js";
 import "../kernel/execution/connection-health.js";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { cancelRuns } from "../kernel/execution/bulk-cancel.js";
-import {
-  loadBundle,
-  MAX_BUNDLE_BYTES,
-  payloadSchemas,
-  storeBundle,
-} from "../kernel/execution/bundles.js";
+import { loadBundle, MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
 import { BUILTIN_CONFIG_SCHEMAS, connectorSchema } from "../kernel/execution/connectors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { deployBundle } from "../kernel/execution/deploy.js";
@@ -42,7 +37,15 @@ import {
   promote,
   promotionOf,
 } from "../kernel/execution/promote.js";
-import { redact, redactError, redactText } from "../kernel/execution/redact.js";
+import {
+  findRun as findOneRun,
+  listRuns,
+  type RunRow,
+  readableRun,
+  runLogLines,
+  shownPayloads,
+  toRun,
+} from "../kernel/execution/run-view.js";
 import {
   announceCanceled,
   cancelRun,
@@ -51,7 +54,6 @@ import {
   startRun,
   takeCanceled,
 } from "../kernel/execution/runs.js";
-import { servedValues } from "../kernel/execution/served.js";
 import {
   flowStateSql,
   type RunState,
@@ -73,7 +75,7 @@ import {
   WORKER_STALE_SECONDS,
 } from "../kernel/execution/workers.js";
 import { awaitResponse } from "../kernel/flows/engine.js";
-import { eventSchema, publishPlatformEvent } from "../kernel/flows/events.js";
+import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { pushRelease } from "../kernel/git.js";
 import { access, findWorkspace, guestLimit, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -364,51 +366,6 @@ const RunDetail = Type.Object({
   alert: Type.Union([AnyObject, Type.Null()]),
   idempotencyKey: Type.String(),
 });
-interface RunRow {
-  id: string;
-  script_path: string;
-  status: "queued" | "running" | "succeeded" | "failed" | "cancelled";
-  attempt: number;
-  max_attempts: number;
-  trigger_type: string;
-  trigger_detail: Record<string, unknown>;
-  started_by_type: string;
-  started_by_id: string | null;
-  bundle_id: string;
-  error: { message: string } | null;
-  error_summary: string | null;
-  tags: string[];
-  trace_id?: string | null;
-  created_at: Date;
-  scheduled_for?: Date | null;
-  started_at: Date | null;
-  finished_at: Date | null;
-}
-const toRun = (row: RunRow, bundleVersion: number) => ({
-  id: row.id,
-  script: row.script_path,
-  status: row.status,
-  state: runState(row.status, row.scheduled_for),
-  attempt: row.attempt,
-  maxAttempts: row.max_attempts,
-  trigger: { type: row.trigger_type, ...row.trigger_detail },
-  startedBy: { type: row.started_by_type, id: row.started_by_id },
-  bundleId: row.bundle_id,
-  bundleVersion,
-  error: row.error ? { message: row.error.message } : null,
-  errorSummary: row.error_summary,
-  tags: row.tags,
-  rerunOf:
-    row.trigger_type === "rerun" && typeof row.trigger_detail.of === "string"
-      ? row.trigger_detail.of
-      : null,
-  traceId: row.trace_id ?? null,
-  createdAt: iso(row.created_at),
-  scheduledFor: isoOrNull(row.scheduled_for ?? null),
-  startedAt: isoOrNull(row.started_at),
-  finishedAt: isoOrNull(row.finished_at),
-});
-
 const WorkerCredential = Type.Object({
   id: Id,
   name: Type.String(),
@@ -1486,38 +1443,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }) => {
-        await findWorkspace(kernel, params.t, params.w);
         const args = pageArgs(query);
-        let select = db
-          .selectFrom("run")
-          .innerJoin("bundle", "bundle.id", "run.bundle_id")
-          .selectAll("run")
-          .select("bundle.version as bundle_version")
-          .where("run.workspace_id", "=", params.w);
-        const script = query.script
-          ? (await resolveResource(db, params.w, query.script, { kind: "script" }))?.resource
-          : undefined;
-        await ctx.authorize("run:read", {
-          tenantId: params.t,
-          workspaceId: params.w,
-          ...(script ? { resourceId: script.id } : {}),
+        const { rows } = await listRuns(kernel, ctx, params, {
+          script: query.script,
+          status: query.status,
+          after: args.after,
+          limit: args.limit,
         });
-        if (query.script) {
-          // The runs of the script that has this path now, under whatever path it had then,
-          // beside any run that was started under this path.
-          const path = query.script;
-          select = select.where((eb) =>
-            script
-              ? eb.or([eb("run.resource_id", "=", script.id), eb("run.script_path", "=", path)])
-              : eb("run.script_path", "=", path),
-          );
-        }
-        if (query.status) select = select.where("run.status", "=", query.status);
-        if (args.after) select = select.where("run.id", "<", args.after);
-        const rows = await select
-          .orderBy("run.id", "desc")
-          .limit(args.limit + 1)
-          .execute();
         return toPage(
           rows,
           args,
@@ -1769,18 +1701,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       };
     };
 
-    const findRun = async (workspaceId: string, id: string) => {
-      const row = await db
-        .selectFrom("run")
-        .innerJoin("bundle", "bundle.id", "run.bundle_id")
-        .selectAll("run")
-        .select("bundle.version as bundle_version")
-        .where("run.id", "=", id)
-        .where("run.workspace_id", "=", workspaceId)
-        .executeTakeFirst();
-      if (!row) throw notFound("The run");
-      return row;
-    };
+    const findRun = (workspaceId: string, id: string) => findOneRun(kernel, workspaceId, id);
 
     app.get(
       `${base}/runs/:id`,
@@ -1801,51 +1722,17 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params }) => {
-        await findWorkspace(kernel, params.t, params.w);
-        const found = await findRun(params.w, params.id).catch(() => undefined);
-        // At the workspace, or on the run's script.
-        const at = {
-          tenantId: params.t,
-          workspaceId: params.w,
-          ...(found?.resource_id ? { resourceId: found.resource_id } : {}),
-        };
-        const mayReadAll = await ctx.allowed("run:read", at);
-        const row = mayReadAll
-          ? await findRun(params.w, params.id)
-          : await findRun(params.w, params.id).catch(() => undefined);
-        const own =
-          row !== undefined &&
-          ctx.principal.id !== null &&
-          row.started_by_id === ctx.principal.id &&
-          row.started_by_type === ctx.principal.type;
-        // To someone who may not read runs, a run that is not theirs does not exist.
-        if (!mayReadAll && !own) await ctx.authorize("run:read", at);
-        if (!row) throw notFound("The run");
+        const { row } = await readableRun(kernel, ctx, params);
         // Values the run was given are masked wherever they turn up, as well as secret-named keys.
-        const known = await servedValues(kernel, db, row);
+        // What is shown masks secret-looking values; workers and re-runs read the real ones.
+        const shown = await shownPayloads(kernel, row);
         return {
           ...toRun(row, row.bundle_version),
-          ...(row.error ? { error: redactError({ message: row.error.message }, known) } : {}),
+          ...(shown.error ? { error: shown.error } : {}),
           pool: row.pool,
           ...(await keyed(params.t, params.w, row)),
-          // What is shown masks secret-looking values; workers and re-runs read the real ones.
-          ...(await (async () => {
-            const schemas = await payloadSchemas(kernel, row.bundle_id, row.script_path);
-            return {
-              input: redact(
-                redact(await readPayload(kernel, row.input, row.input_ref), schemas.input, known),
-                // An event's input is held to the event's schema too: it is its payload.
-                typeof row.trigger_detail?.event === "string"
-                  ? await eventSchema(db, row.workspace_id, row.trigger_detail.event)
-                  : undefined,
-              ),
-              output: redact(
-                await readPayload(kernel, row.output, row.output_ref),
-                schemas.output,
-                known,
-              ),
-            };
-          })()),
+          input: shown.input,
+          output: shown.output,
           alert: row.alert,
           idempotencyKey: row.idempotency_key,
           reruns: (
@@ -1928,30 +1815,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, query }) => {
         await authorizeRun(ctx, params, "run:read");
         const run = await findRun(params.w, params.id);
-        const rows = await db
-          .selectFrom("run_log")
-          .selectAll()
-          .where("run_id", "=", params.id)
-          .where("seq", ">", String(query.after ?? 0))
-          .orderBy("seq")
-          .limit(query.limit ?? 500)
-          .execute();
-        // Lines are stored masked; a value the run was given since is masked on the way out too.
-        const known = rows.length > 0 ? await servedValues(kernel, db, run) : [];
-        return {
-          items: rows.map((row) => ({
-            seq: Number(row.seq),
-            attempt: row.attempt,
-            time: iso(row.logged_at),
-            level: row.level,
-            message: redactText(row.message, known),
-            fields: redact(row.fields, undefined, known) as Record<string, unknown>,
-          })),
-          done:
-            run.status !== "queued" &&
-            run.status !== "running" &&
-            rows.length < (query.limit ?? 500),
-        };
+        return runLogLines(kernel, run, { after: query.after, limit: query.limit ?? 500 });
       },
     );
 
