@@ -1,8 +1,17 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Me } from "./api.ts";
 import { nextEditorKey } from "./kit/editorKey.ts";
+import { applyInEditor, type DraftProposal, openEditorFor } from "./kit/proposals.tsx";
 import { usePath } from "./router.tsx";
 import { Tenant } from "./screens/Tenant.tsx";
 import { answer, show } from "./testing.tsx";
@@ -510,3 +519,48 @@ test("a new script opens with its settings folded, so the code is in view, and a
   const fold = summary.closest("details") as HTMLDetailsElement;
   expect(fold.open).toBe(false);
 });
+
+test("#269: a proposal for an open script is applied in its editor and saved by autosave, refused when the part changed", async () => {
+  const saves: { body: { source: { code: string }; description: string } }[] = [];
+  routes[`PUT ${base}/drafts/hello/greet`] = (body) => {
+    saves.push(body as never);
+    return { ...draftOf(""), revision: 2 };
+  };
+  openSaved();
+  await screen.findByRole("region", { name: "Test pane" });
+  await waitFor(() => expect(openEditorFor("script", "hello/greet")).toBe(true));
+  const was = draftOf("export default async () => ({});\n").body;
+  const proposal = (code: string): DraftProposal => ({
+    kind: "script",
+    path: "hello/greet",
+    file: "hello/greet.script.ts",
+    before: "",
+    after: "",
+    beforeLabel: "Deployed",
+    afterLabel: "The assistant's draft",
+    base: { revision: null, create: false },
+    parts: ["source", "description"],
+    body: {
+      before: { ...was, source: { language: "typescript", code } },
+      after: {
+        ...was,
+        description: "Greets",
+        source: { language: "typescript", code: "// new\n" },
+      },
+    },
+    link: "",
+  });
+  let result: unknown;
+  await act(async () => {
+    result = await applyInEditor(proposal("// not what the person has\n"));
+  });
+  expect(result).toMatchObject({ applied: false, reason: "changed" });
+  await act(async () => {
+    result = await applyInEditor(proposal("export default async () => ({});\n"));
+  });
+  expect(result).toEqual({ applied: true });
+  // Its own autosave saves it, as it saves the person's typing.
+  await waitFor(() => expect(saves.length).toBeGreaterThan(0), { timeout: 8000 });
+  expect(saves.at(-1)?.body.source.code).toBe("// new\n");
+  expect(saves.at(-1)?.body.description).toBe("Greets");
+}, 15_000);

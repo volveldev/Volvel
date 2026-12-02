@@ -1,0 +1,74 @@
+/**
+ * What a tool the assistant used did, in plain words, for its quiet line (#269, POLISH-009):
+ * "Searched the docs for 'approval'", "Read 20 rows of `orders`", "Read run `01J…`". From the
+ * call's name and input as the conversation keeps them, and what came back, as the server masked
+ * it. A tool these words do not know says its name.
+ */
+
+const text = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() !== "" ? value : undefined;
+
+/** A run's id, shortened to its start, as the runs list shows it. */
+export const shortId = (id: string) => (id.length > 12 ? `${id.slice(0, 10)}…` : id);
+
+const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** How many things a list a tool answered holds, when it is one. */
+function countOf(result: unknown, key: string): number | undefined {
+  const list = (result as Record<string, unknown> | null | undefined)?.[key];
+  return Array.isArray(list) ? list.length : undefined;
+}
+
+export function toolWords(name: string, input: unknown, result?: unknown): string {
+  const given = (input ?? {}) as Record<string, unknown>;
+  switch (name) {
+    case "search_docs":
+      return `Searched the docs for '${text(given.query) ?? ""}'`;
+    case "read_doc_page":
+      return `Read the help page ${text(given.path) ?? ""}`.trim();
+    case "where_am_i":
+      return "Looked at the screen you are on";
+    case "list_resources": {
+      const kind = text(given.kind);
+      return kind ? `Listed the workspace's ${kind}s` : "Listed what the workspace holds";
+    }
+    case "read_resource":
+      return `Read \`${text(given.path) ?? "a resource"}\``;
+    case "list_tables":
+      return "Listed the tables";
+    case "describe_table":
+      return `Read the columns of \`${text(given.table) ?? "a table"}\``;
+    case "read_rows": {
+      const n = countOf(result, "rows");
+      const table = `\`${text(given.table) ?? "a table"}\``;
+      return n === undefined ? `Read rows of ${table}` : `Read ${counted(n, "row")} of ${table}`;
+    }
+    case "count_rows":
+      return `Counted the rows of \`${text(given.table) ?? "a table"}\``;
+    case "list_runs": {
+      const script = text(given.script);
+      return script ? `Listed the runs of \`${script}\`` : "Listed the runs";
+    }
+    case "list_flow_runs": {
+      const flow = text(given.flow);
+      return flow ? `Listed the runs of \`${flow}\`` : "Listed the flow runs";
+    }
+    case "read_run":
+    case "get_run":
+      return `Read run \`${shortId(text(given.runId) ?? "")}\``;
+    case "read_flow_run":
+    case "get_flow_run":
+      return `Read run \`${shortId(text(given.flowRunId) ?? "")}\``;
+    case "list_approvals":
+      return "Listed the approvals waiting";
+    case "get_health":
+      return "Read the tenant's health";
+    case "get_figures":
+      return "Read the tenant's figures";
+    default:
+      return `Used \`${name}\``;
+  }
+}
+
+/** A row of folded tool lines: "Read 6 things". */
+export const foldedWords = (n: number) => `Read ${counted(n, "thing")}`;

@@ -110,6 +110,12 @@ const State = Type.Object({
   offBy: Type.Optional(
     Type.Union([Type.Literal("instance"), Type.Literal("operator"), Type.Literal("tenant")]),
   ),
+  readChats: Type.Optional(
+    Type.Literal(true, {
+      description:
+        "With `no_permission`: the caller still holds `assistant:read`, so they may read, rename and delete their own past chats, but not send (#269).",
+    }),
+  ),
 });
 
 /** Checks of a key a tenant may make in a minute, however many people make them. */
@@ -199,7 +205,11 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const decision = await check(db, ctx.principal, "assistant:write", { tenantId: params.t });
         if (!decision.allowed) {
           if (!decision.related) throw notFound("The tenant");
-          return { state: "no_permission" as const };
+          // Their past chats stay theirs to read and delete while they hold `assistant:read`.
+          const read = await check(db, ctx.principal, "assistant:read", { tenantId: params.t });
+          return read.allowed
+            ? { state: "no_permission" as const, readChats: true as const }
+            : { state: "no_permission" as const };
         }
         return assistantStateOf(kernel, db, params.t);
       },

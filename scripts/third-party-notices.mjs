@@ -120,7 +120,7 @@ export const COPIED = [
     commit: "ca8be60",
     license: "Apache-2.0",
     holder: "Vercel, Inc.",
-    what: "The assistant's conversation region, its scroll button and its streaming shimmer (`conversation.tsx` and `shimmer.tsx`), rewritten on Volvel's own components in `apps/console/src/assistant/AssistantPanel.tsx` and `apps/console/src/styles.css` (#268, #289).",
+    what: "The assistant's conversation region, its scroll button and its streaming shimmer (`conversation.tsx` and `shimmer.tsx`), rewritten on Volvel's own components in `apps/console/src/assistant/AssistantPanel.tsx` and `apps/console/src/styles.css` (#268, #289); the confirmation card's states and the folded tool lines (`confirmation.tsx` and `tool.tsx`), rewritten in `apps/console/src/assistant/Confirmation.tsx` and `apps/console/src/assistant/Tool.tsx` (#269, #289).",
   },
 ];
 

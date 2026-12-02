@@ -1,7 +1,21 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { parseValue } from "@volvel/ui";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  APPLIED_LABEL,
+  applyInEditor,
+  type DraftProposal,
+  openEditorFor,
+} from "./kit/proposals.tsx";
 import { resetPreferences } from "./prefs.ts";
 import { navigate } from "./router.tsx";
 import {
@@ -2651,4 +2665,78 @@ test("#272: a table only a draft makes shows its definition, and no rows", async
   expect(screen.queryByRole("button", { name: "Rows" })).toBeNull();
   expect(screen.queryByText("Where it is stored")).toBeNull();
   expect(calls.some((call) => call.url.includes("/rows/visits"))).toBe(false);
+});
+
+test("#269: a proposal for an open table is applied as one saved step to undo, and refused when the part changed", async () => {
+  const body = {
+    columns: {
+      number: { type: "text", required: true, unique: true },
+      total: { type: "number", default: 0 },
+      owner_id: { type: "uuid" },
+    },
+    policy: { type: "owner", column: "owner_id" },
+  };
+  const proposal = (before: unknown): DraftProposal => ({
+    kind: "table",
+    path: "orders",
+    file: "orders.table.yaml",
+    before: "",
+    after: "",
+    beforeLabel: "Deployed",
+    afterLabel: "The assistant's draft",
+    base: { revision: null, create: false },
+    parts: ["columns/total"],
+    body: {
+      before: { columns: { total: before } },
+      after: { columns: { total: { type: "number", default: 5 } } },
+    },
+    link: "",
+  });
+  routes[`GET /api/v1${root}/tables/orders`] = () => [200, orders("ui")];
+  routes[`GET /api/v1${root}/resources/orders`] = () => [200, { body }];
+  routes[`PUT /api/v1${root}/drafts/orders`] = () => [200, { revision: 2 }];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
+  await waitFor(() => expect(openEditorFor("table", "orders")).toBe(true));
+  // Its draft base is read before a proposal can be checked against it.
+  await waitFor(() =>
+    expect(calls.some((call) => call.url.endsWith("/resources/orders"))).toBe(true),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  let result: unknown;
+  await act(async () => {
+    result = await applyInEditor(proposal({ type: "number", default: 1 }));
+  });
+  expect(result).toMatchObject({ applied: false, reason: "changed" });
+  expect(calls.some((call) => call.method === "PUT")).toBe(false);
+
+  await act(async () => {
+    result = await applyInEditor(proposal({ type: "number", default: 0 }));
+  });
+  expect(result).toEqual({ applied: true });
+  const put = calls.filter((call) => call.method === "PUT").at(-1)?.body as {
+    body: { columns: Record<string, unknown> };
+  };
+  expect(put.body.columns.total).toEqual({ type: "number", default: 5 });
+  expect(put.body.columns.number).toEqual(body.columns.number);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: `Undo ${APPLIED_LABEL}` })).toBeTruthy(),
+  );
+});
+
+test("#269: a table the console may not change refuses a proposal as read-only", async () => {
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Definition" }));
+  await waitFor(() => expect(openEditorFor("table", "orders")).toBe(true));
+  let result: unknown;
+  await act(async () => {
+    result = await applyInEditor({
+      kind: "table",
+      path: "orders",
+      parts: ["description"],
+      body: { before: null, after: { description: "x" } },
+    } as unknown as DraftProposal);
+  });
+  expect(result).toMatchObject({ applied: false, reason: "read_only" });
 });

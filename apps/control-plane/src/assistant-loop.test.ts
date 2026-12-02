@@ -539,7 +539,16 @@ describe("a write waits for the person", () => {
     expect(row).toMatchObject({ status: "pending", tool: "write_note", input: { text: "hi" } });
     // The conversation as it is read back has the card.
     const read = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
-    expect(read?.body.actions).toMatchObject([{ id: action.id, status: "pending" }]);
+    expect(read?.body.actions).toMatchObject([
+      {
+        id: action.id,
+        status: "pending",
+        callId: expect.any(String),
+        inputs: [{ name: "text", value: "hi" }],
+        workspace: { id: dev, type: "dev" },
+        wroteAgain: false,
+      },
+    ]);
   });
 
   test("do runs it once, as the member, audited via the assistant; pressing again is 409", async () => {
@@ -650,17 +659,23 @@ describe("a write waits for the person", () => {
     expect(refused.events).toEqual([]);
   });
 
-  test("a new message expires what waited; pressing it then answers 409 in words", async () => {
+  test("a new message declines what waited, kept as written again; pressing it then answers 409 in words", async () => {
     const id = await conversation();
     const action = (await ask(id, "write please").done()).events.find(
       (one) => one.event === "action",
     )?.data;
     await ask(id, "hello").done();
     // The call that waited is answered as not done, so the provider is never sent a call alone.
-    expect(lastPrompt()).toContain("This was not done: the person did not confirm it");
+    expect(lastPrompt()).toContain("The person wrote a new message instead of confirming this");
     const late = await decide(id, action.id, "do").done();
     expect(late.status).toBe(409);
-    expect(late.json.detail).toBe("This was not done. Ask again if you still want it.");
+    expect(late.json.detail).toBe(
+      "This was declined, so it was not done. Ask again if you still want it.",
+    );
+    const read = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
+    const kept = read?.body.actions.find((one: { id: string }) => one.id === action.id);
+    expect(kept).toMatchObject({ status: "declined", wroteAgain: true });
+    expect(Date.parse(kept.expiresAt) - Date.parse(kept.createdAt)).toBe(30 * 60_000);
   });
 
   test("one that waited 30 minutes expires", async () => {

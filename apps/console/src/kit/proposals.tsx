@@ -170,7 +170,8 @@ export function useProposalApplier(options: {
   /** The draft's path, or nothing while the editor holds something not yet saved. */
   path: string | undefined;
   read: () => Record<string, unknown>;
-  write: (body: Record<string, unknown>) => void;
+  /** May be async (a table saves at once); a refusal it throws is the card's to say. */
+  write: (body: Record<string, unknown>) => void | Promise<void>;
   /** The person may not change it here: a flow drafted for removal, or no permission. */
   readOnly?: boolean;
 }): { applying: boolean } {
@@ -197,9 +198,17 @@ export function useProposalApplier(options: {
         const focused = document.activeElement as HTMLElement | null;
         setApplying(true);
         try {
-          now.write(merged.body);
+          await now.write(merged.body);
           // One frame read-only, so the change is seen to land and is never typed over.
           await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        } catch (error) {
+          // A save that is refused (the draft moved on): nothing was applied.
+          return {
+            applied: false,
+            reason: "changed",
+            words:
+              `The change could not be saved. ${error instanceof Error ? error.message : ""}`.trim(),
+          };
         } finally {
           setApplying(false);
           if (focused?.isConnected) focused.focus();

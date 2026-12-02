@@ -47,7 +47,7 @@ import { useAddressBox } from "../kit/addressBox.ts";
 import { type Needs, useNeeds } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
-import { putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
+import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
 import { count, counted } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
@@ -57,6 +57,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { UsedBy, useReferences } from "../kit/references.tsx";
 import { Code, StatePill, Tag } from "../kit/status.tsx";
@@ -2992,6 +2993,53 @@ function Definition({
   };
   useShortcut("undo", history.undo, { enabled: editable });
   useShortcut("redo", history.redo, { enabled: editable });
+  // The draft as it is on the server and the revision to save on top of, kept read so that the
+  // assistant's proposal can be checked against it at once (the applier's `read` cannot wait).
+  const known = useRef<{ body: TableBody; base: DraftBase } | undefined>(undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again when the draft or the table changes
+  useEffect(() => {
+    if (!editable) return;
+    let live = true;
+    known.current = undefined;
+    draftBase<TableBody>(root, path, deployedBody).then(
+      (found) => {
+        if (live) known.current = found;
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [root, path, editable, draft?.revision, table]);
+  // The assistant's proposals for this table's draft land here while it is open (decision 0010, 3):
+  // saved as the draft on the revision they were checked against, and one step to undo.
+  const { applying } = useProposalApplier({
+    kind: "table",
+    path,
+    read: () => (known.current?.body ?? {}) as unknown as Record<string, unknown>,
+    write: async (merged) => {
+      const found = known.current;
+      if (!found) throw new Error("The table's draft could not be read. Try again.");
+      setFailure(undefined);
+      try {
+        const saved = await putDraft(
+          root,
+          path,
+          { kind: "table", schemaVersion: 1, body: merged },
+          found.base,
+        );
+        held.current = saved?.revision;
+        stored.current = found.body;
+        history.record(APPLIED_LABEL);
+        stored.current = merged as unknown as TableBody;
+        reload();
+      } catch (error) {
+        setFailure(failureText(error));
+        throw error;
+      }
+    },
+    readOnly: !editable,
+  });
   const describeTable = async () => {
     const next = await ask.prompt({
       title: `What ${table.name} is for`,
@@ -3189,7 +3237,8 @@ function Definition({
   ];
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="relative flex flex-col gap-5">
+      <ApplyingNotice applying={applying} />
       {table.status === "active" && table.managedIn !== "ui" ? (
         <Notice
           tone="attention"

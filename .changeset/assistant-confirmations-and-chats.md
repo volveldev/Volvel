@@ -1,0 +1,13 @@
+---
+"@volvel/sdk": minor
+---
+
+### For tenant developers
+
+- **Every change the assistant wants waits on a card in the chat.** The card says what will happen first ("Start `inventory/reorder` with sku A-102, quantity 40."), then where (a production workspace is marked as production), what it is given, and for a draft the change as a diff. Nothing is written until you press **Do it**; **Don't** leaves it undone. Neither button is focused for you, Enter in the composer never presses one, and Do it pressed twice writes once. A change to a draft that is open in an editor in your tab is **Apply**, which lands in the editor as one step to undo.
+- **The card stays as the record.** It reads "Done by you", "You declined", "Refused:" with the instance's words (for example when your access was removed after the card was drawn), "Expired: ask again" after 30 minutes, or "Declined: you wrote again" when you sent a new message instead of deciding. A card that waits is drawn again after a reload, and a "Waiting for you" marker beside the composer leads to it.
+- **What was made is a link.** A started run shows its state while it goes and links to its page; a decided approval links to its run; a draft has **Open the draft**, to its editor, where deploying stays your own act.
+- **What the assistant read is shown quietly.** Each read is one muted line in plain words ("Searched the docs for 'approval'", "Read 20 rows of `orders`"), and reads in a row fold into "Read 3 things". Opening one shows the tool, its arguments and what came back, masked as the instance returned it.
+- **Past chats are under Chats in the panel's header.** They are listed newest first, can be searched by title, opened, renamed in place and deleted, one at a time or all together, each with a confirm that says it can't be undone. The list says how long chats are kept. Someone who keeps `assistant:read` without `assistant:write` can still open the panel to read, rename and delete their own chats, but not send.
+- **The assistant never changes a draft someone has open.** The script and table editors now take the assistant's change by Apply, as the flow editor does, and Do it on a script or table that is open elsewhere waits for Apply there.
+- **API:** `GET /tenants/:t/assistant/conversations/:id` gives each action its `callId`, its `inputs` in words, its `workspace`, `wroteAgain` and `expiresAt`. The list of conversations gives `keptDays`. `GET /tenants/:t/assistant` adds `readChats: true` to `no_permission` for someone who keeps `assistant:read`. A change still waiting when a new message is sent is now `declined` with `wroteAgain: true`, not `expired`.
