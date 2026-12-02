@@ -1,6 +1,7 @@
 import { type Kysely, newId, type PlatformSchema, sql, type Transaction } from "@volvel/db";
 
 import type { AuditAction } from "@volvel/manifest";
+import { AccessLockNeeded, lockAccess, mayRunAgain, placeOrder } from "./access-lock.js";
 import { commitDataTransactions, rollbackDataTransactions } from "./data/stores.js";
 
 export type Db = Kysely<PlatformSchema>;
@@ -41,9 +42,10 @@ export interface Actor {
   requestId?: string | undefined;
   /**
    * Asks again, inside a write's transaction, what let the request in, under the access lock
-   * (`access-lock.ts`, #327). Set by the request's context; `mutate` calls it first.
+   * (`access-lock.ts`, #327). Set by the request's context; `mutate` calls it first. `alone` are
+   * the places whose lock the write takes alone, because it changes access there.
    */
-  again?: ((trx: Trx) => Promise<void>) | undefined;
+  again?: ((trx: Trx, alone: ReadonlySet<string>) => Promise<void>) | undefined;
 }
 
 export interface AuditInput {
@@ -102,23 +104,37 @@ export async function mutate<T>(
   actor: Actor,
   change: (trx: Trx, audit: Audit) => Promise<T>,
 ): Promise<T> {
-  return transact(db, async (trx) => {
-    // Who is changing things, for what the database stamps by itself, such as when
-    // and by whom a credential was set. It lasts for this transaction only.
-    await sql`select set_config('vx.actor_type', ${actor.principal.type}, true),
-      set_config('vx.actor_id', ${actor.principal.id ?? ""}, true)`.execute(trx);
-    // Whoever lost the access that let them in while this waited changes nothing.
-    await actor.again?.(trx);
-    let entries = 0;
-    const result = await change(trx, async (input) => {
-      await writeAudit(trx, actor, input);
-      entries += 1;
-    });
-    if (entries === 0) {
-      throw new Error("A change must record at least one audit entry.");
+  // The places this change takes the access lock of alone: found when a first run says it
+  // changes access there (`AccessLockNeeded`), and then taken before anything else is locked.
+  const alone = new Set<string>();
+  for (;;) {
+    try {
+      return await transact(db, async (trx) => {
+        mayRunAgain(trx);
+        // Who is changing things, for what the database stamps by itself, such as when
+        // and by whom a credential was set. It lasts for this transaction only.
+        await sql`select set_config('vx.actor_type', ${actor.principal.type}, true),
+          set_config('vx.actor_id', ${actor.principal.id ?? ""}, true)`.execute(trx);
+        // Whoever lost the access that let them in while this waited changes nothing.
+        if (actor.again) await actor.again(trx, alone);
+        else
+          for (const place of [...alone].sort(placeOrder))
+            await lockAccess(trx, place, "exclusive");
+        let entries = 0;
+        const result = await change(trx, async (input) => {
+          await writeAudit(trx, actor, input);
+          entries += 1;
+        });
+        if (entries === 0) {
+          throw new Error("A change must record at least one audit entry.");
+        }
+        return result;
+      });
+    } catch (error) {
+      if (!(error instanceof AccessLockNeeded) || alone.has(error.place)) throw error;
+      alone.add(error.place);
     }
-    return result;
-  });
+  }
 }
 
 /**

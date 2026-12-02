@@ -1,4 +1,5 @@
 import { sql } from "@volvel/db";
+import { changingAccess } from "../access-lock.js";
 import type { Audit, Trx } from "../audit.js";
 import { workspaceSchema } from "../data/apply.js";
 import { conflict, HttpError } from "../errors.js";
@@ -72,6 +73,12 @@ export async function deleteWorkspace(
   workspace: { id: string; tenantId: string; slug: string },
   options: { production?: boolean } = {},
 ) {
+  // The roles given in the workspace, or on what is in it, go with it: a change to access (#327).
+  const bound = await sql`
+    select 1 from binding b left join resource r on r.id = b.resource_id
+    where b.workspace_id = ${workspace.id} or r.workspace_id = ${workspace.id}
+    limit 1`.execute(trx);
+  if (bound.rows.length > 0) await changingAccess(trx, workspace.tenantId);
   const row = await trx
     .selectFrom("workspace")
     .select(["type", "name"])
@@ -133,6 +140,8 @@ export async function deleteTenant(
     tablesLeftBehind?: boolean;
   } = {},
 ) {
+  // Everyone's place in the tenant goes with it (#327).
+  await changingAccess(trx, tenantId);
   const tenant = await trx
     .selectFrom("tenant")
     .select(["slug", "name"])

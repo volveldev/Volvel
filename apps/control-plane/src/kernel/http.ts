@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { TenantNotFoundError } from "@volvel/db";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { heldAgain, INSTANCE_PLACE, type LockMode, lockAccess } from "./access-lock.js";
+import { heldAgain, INSTANCE_PLACE, type LockMode, lockAccess, placeOrder } from "./access-lock.js";
 import {
   type Actor,
   ANONYMOUS,
@@ -165,7 +165,7 @@ export class RequestContext {
       ipAddress: request.ip,
       userAgent: request.headers["user-agent"],
       requestId: request.id,
-      again: (trx) => this.#again(trx),
+      again: (trx, alone) => this.#again(trx, alone),
     };
   }
 
@@ -243,10 +243,11 @@ export class RequestContext {
    * a permission let the request in, then asks each permission again, read in the transaction.
    * Someone whose access was taken while the request ran, or while it waited for the lock, is
    * answered as `authorize` would answer them now, and changes nothing (#327, `access-lock.ts`).
+   * `alone` are the places this write changes access at, whose lock it takes alone.
    */
-  async #again(trx: Trx): Promise<void> {
-    if (this.#passed.size === 0) return;
+  async #again(trx: Trx, alone: ReadonlySet<string>): Promise<void> {
     const places = new Map<string, LockMode>();
+    for (const place of alone) places.set(place, "exclusive");
     const hold = (place: string, mode: LockMode) => {
       if (places.get(place) !== "exclusive") places.set(place, mode);
     };
@@ -254,11 +255,8 @@ export class RequestContext {
       hold(one.target.tenantId ?? INSTANCE_PLACE, heldAgain(one.permission) as LockMode);
       if (one.instance) hold(INSTANCE_PLACE, "shared");
     }
-    // Always in one order, tenants before the instance, so that two writes never wait on each other.
-    const order = [...places.keys()].sort((a, b) =>
-      a === INSTANCE_PLACE ? 1 : b === INSTANCE_PLACE ? -1 : a.localeCompare(b),
-    );
-    for (const place of order) await lockAccess(trx, place, places.get(place) as LockMode);
+    for (const place of [...places.keys()].sort(placeOrder))
+      await lockAccess(trx, place, places.get(place) as LockMode);
     for (const one of this.#passed.values()) {
       const decision = await check(trx, this.principal, one.permission, one.target);
       if (!decision.allowed) throw this.#refusal(decision, one.permission);

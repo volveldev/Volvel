@@ -20,9 +20,11 @@ import type { Trx } from "./audit.js";
  * or widens power past the change: access itself, credentials, what runs and where, the settings
  * of the tenant and its workspaces.
  *
- * - `exclusive`: what changes who may do what. A deploy, a promotion, a pull from the repository, a
- *   clone or an import can each bring roles and bindings with them, so they change access too.
- * - `shared`: credentials and settings, which change no one's access.
+ * - `exclusive`: what changes who may do what.
+ * - `shared`: credentials, settings, and what runs and where. A deploy, a promotion, a pull from
+ *   the repository, a clone, an import or the removal of a workspace or tenant takes it alone only
+ *   when it does change access: when roles or bindings defined in code are added, changed or
+ *   removed, or bindings go with what is removed (`changingAccess`).
  * - `null`: everything else, which is not asked again. A test holds this list to every permission
  *   kind, so a new kind is put in one of the three when it is made.
  */
@@ -40,12 +42,12 @@ export const HELD_AGAIN: Readonly<Record<string, LockMode | null>> = {
   role: "exclusive",
   service_account: "exclusive",
   sso: "exclusive",
-  // What runs and where: each can bring roles and bindings defined in code.
-  deployment: "exclusive",
-  git: "exclusive",
-  promotion: "exclusive",
-  tenant: "exclusive",
-  workspace: "exclusive",
+  // What runs and where: alone only when it brings roles or bindings (`changingAccess`).
+  deployment: "shared",
+  git: "shared",
+  promotion: "shared",
+  tenant: "shared",
+  workspace: "shared",
   // Credentials, and the settings of the instance, the tenant and its workspaces.
   approval: "shared",
   assistant_settings: "shared",
@@ -94,13 +96,41 @@ export function heldAgain(permission: string): LockMode | undefined {
 /** The place of the instance's own access: its operators and its bindings. */
 export const INSTANCE_PLACE = "instance";
 
+/** The one order places are locked in, tenants before the instance, so two writes never wait on each other. */
+export const placeOrder = (a: string, b: string) =>
+  a === INSTANCE_PLACE
+    ? b === INSTANCE_PLACE
+      ? 0
+      : 1
+    : b === INSTANCE_PLACE
+      ? -1
+      : a.localeCompare(b);
+
 /** What each transaction holds, so that one that shared a lock does not ask for it alone after. */
 const holding = new WeakMap<Trx, Map<string, LockMode>>();
+/** The transactions of the write path, which `mutate` runs again when one needs a lock alone. */
+const again = new WeakSet<Trx>();
+
+/**
+ * Said by a write that found, part way, that it changes access at `place` while it holds the lock
+ * there shared or not at all. `mutate` rolls it back and runs it again, with the lock taken alone
+ * first: taking it alone part way could wait on a write that waits on this one.
+ */
+export class AccessLockNeeded extends Error {
+  constructor(readonly place: string) {
+    super(`The change needs the access lock of ${place} alone. It is run again with it.`);
+  }
+}
+
+/** Marks a transaction of the write path, which may be run again (`AccessLockNeeded`). */
+export function mayRunAgain(trx: Trx) {
+  again.add(trx);
+}
 
 /**
  * Takes the access lock of a tenant (its id) or of the instance (`INSTANCE_PLACE`) until the
  * transaction ends. Shared, it waits only for a change to access; alone, it waits for every write
- * that holds it.
+ * that holds it. Asked first in a transaction, before anything else is locked.
  */
 export async function lockAccess(trx: Trx, place: string, mode: LockMode): Promise<void> {
   const held = holding.get(trx) ?? new Map<string, LockMode>();
@@ -109,8 +139,9 @@ export async function lockAccess(trx: Trx, place: string, mode: LockMode): Promi
   if (before === "exclusive" || before === mode) return;
   if (before === "shared") {
     // Two writes that each shared it and then both asked for it alone would wait for each other.
+    if (again.has(trx)) throw new AccessLockNeeded(place);
     throw new Error(
-      `A change to access at ${place} came inside a write that took its lock shared. Name the permission that lets it in as exclusive in HELD_AGAIN.`,
+      `A change to access at ${place} came inside a write that took its lock shared.`,
     );
   }
   await (mode === "exclusive"
@@ -118,4 +149,15 @@ export async function lockAccess(trx: Trx, place: string, mode: LockMode): Promi
     : sql`select pg_advisory_xact_lock_shared(hashtext('volvel:access'), hashtext(${place}))`
   ).execute(trx);
   held.set(place, mode);
+}
+
+/**
+ * Says that this transaction changes access at `place`: it must hold the lock there alone. In the
+ * write path, one that does not yet is run again with it (`AccessLockNeeded`); elsewhere, the lock
+ * is taken here, so call it before anything else is locked.
+ */
+export async function changingAccess(trx: Trx, place: string): Promise<void> {
+  if (holding.get(trx)?.get(place) === "exclusive") return;
+  if (again.has(trx)) throw new AccessLockNeeded(place);
+  await lockAccess(trx, place, "exclusive");
 }

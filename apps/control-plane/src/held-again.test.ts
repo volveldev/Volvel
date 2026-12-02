@@ -30,7 +30,8 @@ afterAll(async () => {
   await t?.stop();
 });
 
-const bundle = (): Bundle => {
+/** A bundle with one script, and with a role defined in code when `role` is given. */
+const bundle = (role?: string): Bundle => {
   const unsigned = {
     formatVersion: 1 as const,
     sdkVersion: "0.2.0",
@@ -50,6 +51,17 @@ const bundle = (): Bundle => {
           uses: { connections: [], secrets: [], variables: [] },
         },
       },
+      ...(role
+        ? [
+            {
+              kind: "role",
+              schemaVersion: 1,
+              path: `roles/${role}`,
+              ownership: "code" as const,
+              body: { name: role, permissions: ["run:read"] },
+            },
+          ]
+        : []),
     ],
     code: "export const greet = { execute: async () => ({}) };",
   };
@@ -222,6 +234,45 @@ describe("a write whose caller's access is taken while it waits is refused (#327
       .where("id", "=", a.id)
       .executeTakeFirstOrThrow();
     expect(now.name).toBe("again-settings");
+  });
+
+  test("a deploy takes the lock alone only when it brings roles or bindings", async () => {
+    const a = await tenantOfRex("again-deploy-kinds");
+    const ws = `/tenants/${a.id}/workspaces/${a.dev}`;
+    const plain = (await a.client.post(`${ws}/bundles`, bundle())).body.id as string;
+    const withRole = (await a.client.post(`${ws}/bundles`, bundle("readers"))).body.id as string;
+    let second: Promise<ApiResponse> | undefined;
+    await t.db.transaction().execute(async (trx) => {
+      // Held shared, as a secret being set holds it.
+      await sql`select pg_advisory_xact_lock_shared(hashtext('volvel:access'), hashtext(${a.id}))`.execute(
+        trx,
+      );
+      // Without access in it, a deploy shares the lock: it goes through while the lock is held,
+      // so it would not hold back an access change for longer than its own transaction.
+      const first = await a.client.post(`${ws}/deployments`, { bundleId: plain });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      // With a role, it takes the lock alone, so it waits for the writes that share it.
+      second = a.client.post(`${ws}/deployments`, { bundleId: withRole });
+      await vi.waitFor(
+        async () => {
+          const waiting = await sql<{ n: number }>`
+            select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock'
+              and wait_event = 'advisory'`.execute(t.db);
+          expect(waiting.rows[0]?.n).toBeGreaterThanOrEqual(1);
+        },
+        { timeout: 10_000, interval: 20 },
+      );
+    });
+    const deployed = await (second as Promise<ApiResponse>);
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const role = await t.db
+      .selectFrom("role")
+      .select("name")
+      .where("tenant_id", "=", a.id)
+      .where("name", "=", "readers")
+      .executeTakeFirst();
+    expect(role?.name).toBe("readers");
   });
 
   test("an ordinary write does not wait for a change to access", async () => {

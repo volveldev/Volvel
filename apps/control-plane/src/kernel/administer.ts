@@ -1,5 +1,5 @@
 import { sql } from "@volvel/db";
-import { INSTANCE_PLACE, lockAccess } from "./access-lock.js";
+import { changingAccess, INSTANCE_PLACE } from "./access-lock.js";
 import type { Audit, Db, Trx } from "./audit.js";
 import { grants } from "./authorize.js";
 import { conflict } from "./errors.js";
@@ -63,7 +63,7 @@ export async function keepingAnAdmin<T>(
   refusal = "That would leave the tenant with nobody who can change its access. Give someone else the tenant admin role first.",
 ): Promise<T> {
   // Every change to a tenant's access takes its access lock alone: SCIM's and an access change's too.
-  await lockAccess(trx, tenantId, "exclusive");
+  await changingAccess(trx, tenantId);
   await sql`select id from tenant where id = ${tenantId} for update`.execute(trx);
   const before = (await tenantAdmins(trx, tenantId)).length;
   const result = await change();
@@ -103,7 +103,7 @@ export async function keepingAnOperator<T>(
   change: () => Promise<T>,
   refusal = "That would leave the instance with no operator who can sign in. Make someone else an operator first.",
 ): Promise<T> {
-  await lockAccess(trx, INSTANCE_PLACE, "exclusive");
+  await changingAccess(trx, INSTANCE_PLACE);
   await sql`select pg_advisory_xact_lock(hashtext('volvel:operators'))`.execute(trx);
   const before = (await operators(trx)).length;
   const result = await change();

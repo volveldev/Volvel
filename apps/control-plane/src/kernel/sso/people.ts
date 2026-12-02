@@ -1,6 +1,6 @@
 import { newId } from "@volvel/db";
 import { SSO_REFUSAL_WORDS, type SsoRefusalReason } from "@volvel/manifest";
-import { lockAccess } from "../access-lock.js";
+import { changingAccess } from "../access-lock.js";
 import { isOperator } from "../administer.js";
 import { type Actor, type Audit, type Db, type Trx, writeAudit } from "../audit.js";
 import { createEndUser, markEndUserProved } from "../endusers.js";
@@ -509,7 +509,7 @@ export async function syncGroups(
   }
   if (removed.length > 0) {
     // Taking someone out of a group takes what it gave: a change to the tenant's access (#327).
-    if (provider.tenantId !== null) await lockAccess(trx, provider.tenantId, "exclusive");
+    if (provider.tenantId !== null) await changingAccess(trx, provider.tenantId);
     if (forMembers) {
       await trx
         .deleteFrom("group_member")
