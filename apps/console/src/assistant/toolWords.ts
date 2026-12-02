@@ -8,6 +8,12 @@
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value : undefined;
 
+/** A name as code, or the plain words for one when it is not known yet. */
+const named = (value: unknown, otherwise: string) => {
+  const one = text(value);
+  return one ? `\`${one}\`` : otherwise;
+};
+
 /** A run's id, shortened to its start, as the runs list shows it. */
 export const shortId = (id: string) => (id.length > 12 ? `${id.slice(0, 10)}…` : id);
 
@@ -22,8 +28,10 @@ function countOf(result: unknown, key: string): number | undefined {
 export function toolWords(name: string, input: unknown, result?: unknown): string {
   const given = (input ?? {}) as Record<string, unknown>;
   switch (name) {
-    case "search_docs":
-      return `Searched the docs for '${text(given.query) ?? ""}'`;
+    case "search_docs": {
+      const query = text(given.query);
+      return query ? `Searched the docs for '${query}'` : "Searched the docs";
+    }
     case "read_doc_page":
       return `Read the help page ${text(given.path) ?? ""}`.trim();
     case "where_am_i":
@@ -33,18 +41,18 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
       return kind ? `Listed the workspace's ${kind}s` : "Listed what the workspace holds";
     }
     case "read_resource":
-      return `Read \`${text(given.path) ?? "a resource"}\``;
+      return `Read ${named(given.path, "a resource")}`;
     case "list_tables":
       return "Listed the tables";
     case "describe_table":
-      return `Read the columns of \`${text(given.table) ?? "a table"}\``;
+      return `Read the columns of ${named(given.table, "a table")}`;
     case "read_rows": {
       const n = countOf(result, "rows");
-      const table = `\`${text(given.table) ?? "a table"}\``;
+      const table = named(given.table, "a table");
       return n === undefined ? `Read rows of ${table}` : `Read ${counted(n, "row")} of ${table}`;
     }
     case "count_rows":
-      return `Counted the rows of \`${text(given.table) ?? "a table"}\``;
+      return `Counted the rows of ${named(given.table, "a table")}`;
     case "list_runs": {
       const script = text(given.script);
       return script ? `Listed the runs of \`${script}\`` : "Listed the runs";
@@ -55,10 +63,11 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
     }
     case "read_run":
     case "get_run":
-      return `Read run \`${shortId(text(given.runId) ?? "")}\``;
     case "read_flow_run":
-    case "get_flow_run":
-      return `Read run \`${shortId(text(given.flowRunId) ?? "")}\``;
+    case "get_flow_run": {
+      const id = text(given.runId) ?? text(given.flowRunId);
+      return id ? `Read run \`${shortId(id)}\`` : "Read a run";
+    }
     case "list_approvals":
       return "Listed the approvals waiting";
     case "get_health":

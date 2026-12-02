@@ -170,6 +170,9 @@ export function AssistantChats({
       !event.defaultPrevented &&
       event.currentTarget.contains(event.target as Node)
     ) {
+      // Back to the chat, and no further: the slot's own Escape would close the whole panel.
+      event.preventDefault();
+      event.stopPropagation();
       onBack();
     }
   };

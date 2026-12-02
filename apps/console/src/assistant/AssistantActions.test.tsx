@@ -107,6 +107,9 @@ beforeEach(() => {
     const method = init.method ?? "GET";
     if (url === BASE) return json({ state: "ready" });
     if (url === `${BASE}/conversations/c1` && method === "GET") return json(structuredClone(kept));
+    if (url.startsWith(`${BASE}/conversations?`) && method === "GET") {
+      return json({ items: [], nextCursor: null, keptDays: 90 });
+    }
     const action = /\/conversations\/c1\/actions\/(\w+)$/.exec(url)?.[1];
     if (action) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -403,5 +406,22 @@ describe("what the assistant read", () => {
     expect(within(panel()).getByText("runId: r1")).toBeTruthy();
     // What came back is shown as the server masked it.
     expect(panel().textContent).not.toMatch(/secret-value/);
+  });
+});
+
+describe("the Chats view in the panel", () => {
+  test("Escape, from the list or the header, goes back to the chat and leaves the panel open", async () => {
+    waiting(START);
+    await opened();
+    for (const from of ["list", "header"] as const) {
+      fireEvent.click(within(panel()).getByRole("button", { name: "Chats" }));
+      await within(panel()).findByText("Your chats will be listed here.");
+      const target =
+        from === "list"
+          ? within(panel()).getByText("Your chats will be listed here.")
+          : within(panel()).getByRole("button", { name: "Back to the chat" });
+      fireEvent.keyDown(target, { key: "Escape" });
+      expect(within(panel()).getByRole("textbox", { name: "Message the assistant" })).toBeTruthy();
+    }
   });
 });

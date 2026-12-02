@@ -505,7 +505,11 @@ export function AssistantPanel({
       const own = actions.filter((one) => one.messageId === message.id);
       const isLast = index === kept.length - 1 && !turn;
       const stopLine =
-        message.stop && message.stop !== "end" && message.stop !== "tool" ? (
+        message.stop &&
+        message.stop !== "end" &&
+        message.stop !== "tool" &&
+        // "A change waits for you" is said while one does: once decided, its card is the record.
+        (message.stop !== "waiting" || own.some((one) => one.status === "pending")) ? (
           <StopLine
             key="stop"
             reason={message.stop}
@@ -572,9 +576,19 @@ export function AssistantPanel({
   };
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Escape in the Chats view, from its header too, goes back to the chat
     <div
       className="flex h-full min-h-0 flex-col bg-surface"
       style={inset > 0 ? { paddingBottom: inset } : undefined}
+      onKeyDown={(event) => {
+        if (view !== "chats" || event.key !== "Escape" || event.defaultPrevented) return;
+        if ((event.target as HTMLElement).closest("[role=dialog]")) return;
+        // Back to the chat, and no further: the slot's own Escape would close the panel.
+        event.preventDefault();
+        event.stopPropagation();
+        setView("chat");
+        heading.current?.focus({ preventScroll: true });
+      }}
     >
       <div className="flex h-12 shrink-0 items-center gap-1 border-line border-b pr-2 pl-4">
         {view === "chats" ? (
@@ -631,7 +645,7 @@ export function AssistantPanel({
         </button>
       </div>
       {view === "chats" && !noPermission ? (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
           <AssistantChats
             tenantId={tenantId}
             readOnly={readOnly}
@@ -680,7 +694,7 @@ export function AssistantPanel({
       <div
         className={`shrink-0 border-line border-t px-4 py-3 ${view === "chats" ? "hidden" : ""}`}
       >
-        {waiting && !blocked ? (
+        {waiting && !blocked && !busy && !deciding ? (
           <button
             type="button"
             data-waiting-marker=""

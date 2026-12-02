@@ -264,12 +264,15 @@ export function ActionCard({
           {
             label: kindLabel(proposal.kind),
             value: (
-              <ObjectLink
-                link={workspaceLink}
-                kind={proposal.kind}
-                path={proposal.path}
-                className="block min-w-0 truncate font-mono text-code"
-              />
+              // A long path is cut, with the whole of it on hover and read whole by a screen reader.
+              <span title={proposal.path} className="block min-w-0">
+                <ObjectLink
+                  link={workspaceLink}
+                  kind={proposal.kind}
+                  path={proposal.path}
+                  className="block min-w-0 truncate font-mono text-code"
+                />
+              </span>
             ),
           },
         ]
