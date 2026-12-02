@@ -60,9 +60,14 @@ export const SCRIPTED_META_KEY = "scripted";
 /** The one key the scripted adapter accepts. */
 export const SCRIPTED_KEY = "scripted-ok";
 
+/**
+ * The models the scripted provider lists, as a real provider's list is: not with the suggested one
+ * first, and with one that cannot chat, which the picker leaves out (#355).
+ */
 export const SCRIPTED_MODELS: ModelInfo[] = [
-  { id: "scripted-quick", name: "Scripted, quick", suggested: true },
   { id: "scripted-thorough", name: "Scripted, thorough" },
+  { id: "scripted-voice", name: "Scripted, voice", chat: false },
+  { id: "scripted-quick", name: "Scripted, quick", suggested: true },
 ];
 
 /** What a step is answered with when the script has no turn for it. */
@@ -311,7 +316,7 @@ export interface ScriptedAdapterOptions extends Partial<AdapterOptions>, Scripte
 }
 
 /**
- * The scripted adapter. Its `listModels` answers two fixed models; its `checkKey` accepts
+ * The scripted adapter. Its `listModels` answers `SCRIPTED_MODELS`; its `checkKey` accepts
  * `scripted-ok` and refuses any other key. It makes no network call: aborting a step aborts the
  * signal its model was given, where a provider's model aborts its `fetch`.
  */

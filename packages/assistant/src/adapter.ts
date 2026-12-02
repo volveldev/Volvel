@@ -21,6 +21,11 @@ export interface ModelInfo {
   name: string;
   /** The model a tenant admin is offered first. */
   suggested?: boolean;
+  /**
+   * False for a model the key can use that cannot chat: speech, images, music, realtime,
+   * embeddings. `pickerModels` leaves it out unless it is the model already chosen (#355).
+   */
+  chat?: false;
 }
 
 /** Whether a key works, with words for the person when it does not. */

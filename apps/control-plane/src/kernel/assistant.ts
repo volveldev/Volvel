@@ -12,6 +12,7 @@ import {
   mapError,
   openaiAdapter,
   type ProviderAdapter,
+  pickerModels,
   scriptedAdapter,
 } from "@volvel/assistant";
 import type { AssistantKeyCheck, AssistantProvider } from "@volvel/db";
@@ -131,13 +132,16 @@ export interface KeyCheckResult {
 const CHECK_TIMEOUT_MS = 20_000;
 
 /**
- * Checks `key` with its provider and lists the models it can use. Never throws for what the
- * provider said: a refusal and a provider that does not answer are results, in the adapter's words.
+ * Checks `key` with its provider and lists the models it can chat with, as the picker offers
+ * them (`pickerModels`, #355): the suggested one first, and the model already `chosen` kept even
+ * when it cannot chat. Never throws for what the provider said: a refusal and a provider that does
+ * not answer are results, in the adapter's words.
  */
 export async function checkAssistantKey(
   kernel: Kernel,
   provider: AssistantProvider,
   key: string,
+  chosen?: string | null,
 ): Promise<KeyCheckResult> {
   const signal = AbortSignal.timeout(CHECK_TIMEOUT_MS);
   const adapter = assistantAdapter(kernel, provider, signal);
@@ -145,7 +149,7 @@ export async function checkAssistantKey(
     const checked = await adapter.checkKey(key, signal);
     if (checked.status !== "ok")
       return { result: checked.status, words: checked.words, models: [] };
-    const models = await adapter.listModels(key, signal);
+    const models = pickerModels(await adapter.listModels(key, signal), chosen);
     return {
       result: "ok",
       words: `The key works. It can use ${models.length} ${models.length === 1 ? "model" : "models"}.`,

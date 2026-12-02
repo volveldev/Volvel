@@ -15,6 +15,7 @@ import type { Message, Part } from "./conversation.js";
 import { errorWords } from "./errors.js";
 import type { TurnEvent } from "./events.js";
 import { GEMINI_SUGGESTED_MODEL, geminiAdapter } from "./gemini.js";
+import { pickerModels } from "./models.js";
 import type { JsonSchema, Log, ToolSpec } from "./schema.js";
 
 const FIXTURES = new URL("./fixtures/gemini/", import.meta.url);
@@ -490,9 +491,30 @@ describe("the key's models", () => {
   test("are read live, page by page, keeping those that generate content, with Neon suggested", async () => {
     const { fetch, calls } = recordingFetch();
     const models = await geminiAdapter({ fetch, baseURL: base }).listModels(KEY);
+    // Speech, image and music models generate content too: they are listed, marked as not chatting.
     expect(models).toEqual([
       { id: "gemini-4-neon", name: "Gemini 4 Neon", suggested: true },
+      { id: "gemini-3.8-flash-preview-tts", name: "Gemini 3.8 Flash Preview TTS", chat: false },
+      { id: "gemini-3.8-pro-preview-tts", name: "Gemini 3.8 Pro Preview TTS", chat: false },
+      { id: "gemini-3-pro-image-preview", name: "Nano Banana Pro", chat: false },
+      { id: "nano-banana-pro-preview", name: "Nano Banana Pro", chat: false },
       { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
+      { id: "gemini-3.8-flash-001", name: "Gemini 3.8 Flash" },
+      { id: "gemini-3-pro-image", name: "Nano Banana Pro", chat: false },
+      { id: "lyria-3-preview", name: "Lyria 3 Preview", chat: false },
+    ]);
+    // The picker offers those that chat, a repeated name with its id.
+    expect(pickerModels(models)).toEqual([
+      { id: "gemini-4-neon", name: "Gemini 4 Neon", suggested: true },
+      { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash (gemini-3.8-flash)" },
+      { id: "gemini-3.8-flash-001", name: "Gemini 3.8 Flash (gemini-3.8-flash-001)" },
+    ]);
+    // A model the tenant chose stays offered, even one that cannot chat.
+    expect(pickerModels(models, "nano-banana-pro-preview").map((one) => one.name)).toEqual([
+      "Gemini 4 Neon",
+      "Nano Banana Pro",
+      "Gemini 3.8 Flash (gemini-3.8-flash)",
+      "Gemini 3.8 Flash (gemini-3.8-flash-001)",
     ]);
     expect(calls.map((c) => c.url)).toEqual([
       `${base}/models?pageSize=1000`,

@@ -36,13 +36,13 @@ export const OPENAI_BASE_URL = "https://api.openai.com/v1";
 export const OPENAI_SUGGESTED_MODEL = "gpt-6.2-sol";
 
 /**
- * Model families the list leaves out: they cannot answer in the Responses API with function tools
- * (embeddings, speech, images, audio, realtime, moderation, video, the old completions models).
- * OpenAI's list says nothing of what a model can do, so anything else is kept, and a model that
- * cannot answer is refused with words when it is used.
+ * Model families marked `chat: false` (#355): they cannot answer in the Responses API with
+ * function tools (embeddings, speech, images, audio, realtime and live, moderation, video, the old
+ * completions models). OpenAI's list says nothing of what a model can do, so anything else is
+ * kept, and a model that cannot answer is refused with words when it is used.
  */
 const NOT_FOR_CHAT =
-  /(^|[-_])(embedding|embed|tts|whisper|dall-e|image|transcribe|realtime|audio|moderation|sora|davinci|babbage|search)([-_]|$)|^(text|omni)-moderation|^gpt-image/;
+  /(^|[-_])(embedding|embed|tts|whisper|dall-e|image|transcribe|realtime|live|audio|speech|moderation|sora|davinci|babbage|search|instruct)([-_]|$)|^(text|omni)-moderation|^gpt-image/;
 
 interface ListedModel {
   id: string;
@@ -94,13 +94,16 @@ async function listModels(
   }
   const page = (await response.json()) as { data?: ListedModel[] };
   const models = (page.data ?? [])
-    .filter((m): m is ListedModel => typeof m?.id === "string" && !NOT_FOR_CHAT.test(m.id))
+    .filter((m): m is ListedModel => typeof m?.id === "string")
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
-  const suggested = openaiSuggestedModel(models.map((m) => m.id));
+  const suggested = openaiSuggestedModel(
+    models.map((m) => m.id).filter((id) => !NOT_FOR_CHAT.test(id)),
+  );
   return models.map((m) => ({
     id: m.id,
     name: m.id,
     ...(m.id === suggested ? { suggested: true } : {}),
+    ...(NOT_FOR_CHAT.test(m.id) ? { chat: false as const } : {}),
   }));
 }
 

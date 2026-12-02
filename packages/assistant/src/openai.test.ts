@@ -11,6 +11,7 @@ import { adapterContract, type ContractCase } from "./contract.js";
 import type { Message, Part } from "./conversation.js";
 import { errorWords } from "./errors.js";
 import type { TurnEvent } from "./events.js";
+import { pickerModels } from "./models.js";
 import {
   OPENAI_SUGGESTED_MODEL,
   openaiAdapter,
@@ -486,11 +487,44 @@ describe("The OpenAI adapter's models", () => {
     const sent = received.filter((r) => r.path === "/v1/models").at(-1);
     expect(sent?.method).toBe("GET");
     expect(sent?.headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(models).toEqual([
-      { id: "gpt-6.2-astra", name: "gpt-6.2-astra" },
+    // Every model is listed, newest first; those that cannot chat are marked.
+    expect(models.filter((one) => one.chat !== false).map((one) => one.id)).toEqual([
+      "gpt-6.2-astra",
+      "gpt-6.2-sol",
+      "gpt-6.1-sol",
+      "o4-mini",
+    ]);
+    expect(
+      models
+        .filter((one) => one.chat === false)
+        .map((one) => one.id)
+        .sort(),
+    ).toEqual([
+      "gpt-4o-mini-transcribe",
+      "gpt-6.2-sol-search-api",
+      "gpt-audio-mini",
+      "gpt-image-1",
+      "gpt-live",
+      "gpt-realtime",
+      "omni-moderation-latest",
+      "text-embedding-3-large",
+      "tts-1",
+      "whisper-1",
+    ]);
+    // The picker: those that chat, the suggested one first.
+    expect(pickerModels(models)).toEqual([
       { id: "gpt-6.2-sol", name: "gpt-6.2-sol", suggested: true },
+      { id: "gpt-6.2-astra", name: "gpt-6.2-astra" },
       { id: "gpt-6.1-sol", name: "gpt-6.1-sol" },
       { id: "o4-mini", name: "o4-mini" },
+    ]);
+    // A tenant that chose a realtime model keeps it listed.
+    expect(pickerModels(models, "gpt-live").map((one) => one.id)).toEqual([
+      "gpt-6.2-sol",
+      "gpt-live",
+      "gpt-6.2-astra",
+      "gpt-6.1-sol",
+      "o4-mini",
     ]);
   });
 

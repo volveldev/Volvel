@@ -702,9 +702,10 @@ describe("the scripted adapter's keys, models and scripts", () => {
     expect(await adapter.checkKey("sk-real")).toMatchObject({ status: "refused" });
   });
 
-  test("answers two fixed models", async () => {
+  test("answers its fixed models, one of which cannot chat", async () => {
     const models = await adapter.listModels(SCRIPTED_KEY);
-    expect(models).toHaveLength(2);
+    expect(models).toHaveLength(3);
+    expect(models.filter((m) => m.chat === false)).toHaveLength(1);
     expect(models.filter((m) => m.suggested)).toHaveLength(1);
   });
 

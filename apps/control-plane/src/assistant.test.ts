@@ -408,6 +408,29 @@ describe("the settings", () => {
     expect((await alice.get(settings())).body.lastCheck).toEqual(before);
   });
 
+  test("the models are those that chat, the suggested first, and the one chosen stays listed (#355)", async () => {
+    const was = (await alice.get(settings())).body.model;
+    // The scripted list has `scripted-voice`, which cannot chat: it is not offered…
+    const listed = await alice.post(`${settings()}/check`, { provider: "scripted" });
+    expect(listed.body.models.map((one: { id: string }) => one.id)).toEqual([
+      "scripted-quick",
+      "scripted-thorough",
+    ]);
+    // …unless it is the model the tenant chose, so it is never shown as one the key lost.
+    expect((await alice.put(settings(), { model: "scripted-voice" })).status).toBe(200);
+    const kept = await alice.post(`${settings()}/check`, { provider: "scripted" });
+    expect(kept.body).toMatchObject({
+      result: "ok",
+      words: "The key works. It can use 3 models.",
+      models: [
+        { id: "scripted-quick", suggested: true },
+        { id: "scripted-thorough" },
+        { id: "scripted-voice", name: "Scripted, voice", suggested: false },
+      ],
+    });
+    expect((await alice.put(settings(), { model: was })).status).toBe(200);
+  });
+
   test("changing the provider without a key is refused: a key is never sent to another provider", async () => {
     PROVIDER_ADAPTERS.openai = standIn("openai", "sk-openai-ok");
     PROVIDER_ADAPTERS.gemini = () => ({
