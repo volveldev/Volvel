@@ -1,118 +1,62 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
+import {
+  chosen,
+  groupsOf,
+  isAlone,
+  isFernhill,
+  nameOf,
+  specFiles,
+} from "../scripts/browser-groups.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
 /**
- * Walks the phase's exit criterion in a browser, against an instance that is
- * already running: the image, with Postgres, an object store and Keycloak
- * beside it. See the README here for how to start those.
- */
-/**
- * CI runs the suite on three runners at once, one group each (E2E_GROUP). The groups are cut
- * by how long their tests take, not by their names: Playwright's own `--shard` splits files in
- * order by count, which put every slow spec on one runner. Group c is whatever a and b do not
- * name, so a new spec is never left out. Without E2E_GROUP, everything runs.
+ * Walks the phase's exit criterion in a browser, against an instance that is already running:
+ * the image, with Postgres, an object store and Keycloak beside it. See the README here for how
+ * to start those.
  *
- * Only c seeds Fernhill, so its specs, and the copies they run on, stay in c and set its floor.
- * Specs that make a tenant of their own go to a and b, split by how long they took: left in c,
- * they held every worker while Fernhill's copies were ready and waiting (measured on main: c took
- * 13 to 20 minutes while b took 4). c is Fernhill, the specs that run alone, and whatever new spec
- * a and b do not name.
- * A spec that walks Fernhill for any of its tests stays in c, and the check below refuses one
- * listed in a or b.
+ * CI runs the suite on several runners at once, one group each: E2E_GROUP names the group, of
+ * E2E_GROUPS. The groups are cut by how long each spec took on `main`
+ * (`scripts/browser-groups.mjs`, with the times in `scripts/browser-times.json`), so that they
+ * finish together. A new spec counts as the average until it is measured, and is never left out.
+ * E2E_SPECS narrows a run to the specs it names (a pull request's change reaches them,
+ * `scripts/browser-reach.mjs`). Without E2E_GROUP, everything runs.
  */
-const GROUPS: Record<string, string[]> = {
-  a: [
-    "polish-measures.spec.ts",
-    "redesign.spec.ts",
-    "tenant-apps.spec.ts",
-    "panes.spec.ts",
-    "run-logs.spec.ts",
-    "views.spec.ts",
-    "batch.spec.ts",
-    "rename.spec.ts",
-    "compare.spec.ts",
-    "approval-mail.spec.ts",
-    "create-guard.spec.ts",
-    "widget-dev.spec.ts",
-  ],
-  b: [
-    "polish-layout.spec.ts",
-    "polish-behaviour.spec.ts",
-    "documentation.spec.ts",
-    "script-editor.spec.ts",
-    "keyboard.spec.ts",
-    "loop.spec.ts",
-    "data-grid.spec.ts",
-    "data-insight.spec.ts",
-    "widget-frame.spec.ts",
-    "dashboards.spec.ts",
-    "drawer.spec.ts",
-    "release.spec.ts",
-    "paging.spec.ts",
-    "lifecycle.spec.ts",
-    "first-run.spec.ts",
-    "import-passwords.spec.ts",
-    "editor-save.spec.ts",
-    "feedback.spec.ts",
-    "wide.spec.ts",
-    "columns.spec.ts",
-  ],
-};
-// A renamed or removed spec would silently drop out of its group: say so instead.
-for (const file of Object.values(GROUPS).flat()) {
-  if (!existsSync(`${here}/${file}`)) {
-    throw new Error(
-      `e2e/playwright.config.ts names ${file} in a CI group, and there is no such spec.`,
-    );
-  }
-  // Only c seeds Fernhill: elsewhere a Fernhill test would skip itself, and nothing would say so.
-  if (readFileSync(`${here}/${file}`, "utf8").includes("fernhillTenant")) {
-    throw new Error(
-      `${file} walks Fernhill, which only CI's group c seeds: leave it out of a and b.`,
-    );
-  }
-}
 const group = process.env.E2E_GROUP;
-const inGroup = (file: string) =>
-  group === "a" || group === "b"
-    ? (GROUPS[group] as string[]).includes(file)
-    : group === "c"
-      ? !(GROUPS.a as string[]).concat(GROUPS.b as string[]).includes(file)
-      : true;
+const ofGroup = group
+  ? groupsOf(Number(process.env.E2E_GROUPS ?? 6), here).find((one) => one.group === group)?.files
+  : undefined;
+if (group && !ofGroup) {
+  throw new Error(`E2E_GROUP=${group}: there is no such group of ${process.env.E2E_GROUPS ?? 6}.`);
+}
+const named = chosen();
+const inRun = (file: string) =>
+  (!ofGroup || ofGroup.includes(file)) && (named.length === 0 || named.includes(file));
 
 /**
  * Where each spec runs (the README says why):
  *
- * - `fernhill`: the specs that walk Fernhill, the seeded example. Files run side by side, the
- *   tests of one file in order. Each writes only what is its own (names with the run's stamp)
+ * - `fernhill`: the specs that walk Fernhill, the seeded example (`FERNHILL` in
+ *   `scripts/browser-groups.mjs`). The tests of one file in order, one file at a time on each
+ *   Fernhill (see `projects()`). Each writes only what is its own (names with the run's stamp)
  *   in Fernhill's shared Sandbox.
  * - `alone`: the specs that change the whole instance (every identity provider, the branding
- *   and its minute of cache, the logo) or what every signed-in operator shares. One worker,
- *   after everything else, so that nothing else is running.
+ *   and its minute of cache, the logo) or what every signed-in operator shares (`ALONE` there).
+ *   One worker, after everything else, so that nothing else is running.
  * - `parallel`: everything else. Each makes a tenant of its own (stamped), and so can run
  *   beside any other.
  */
-const ALONE = ["exit-criterion", "redesign", "favicon", "polish-behaviour"];
-const FERNHILL =
-  /^(phase-2[2-8].*|approvals-mine|apps-isolation|flow-builder|flow-expression-field|flow-foreach-drawer|flow-starts|flow-test-run|screenshots)$/;
 /** Both ask a workspace for its one `docs-feedback` table, so the second waits for the first. */
 const DOCS_FEEDBACK = ["phase-23", "phase-24"];
-const files = readdirSync(here)
-  .filter((file) => file.endsWith(".spec.ts"))
-  .filter(inGroup);
-const nameOf = (file: string) => file.replace(/\.spec\.ts$/, "");
-const fernhill = files.filter(
-  (file) => FERNHILL.test(nameOf(file)) && !DOCS_FEEDBACK.includes(nameOf(file)),
-);
+const files = specFiles(here).filter(inRun);
+const fernhill = files.filter((file) => isFernhill(file) && !DOCS_FEEDBACK.includes(nameOf(file)));
 const feedback = DOCS_FEEDBACK.flatMap((name) => files.filter((file) => nameOf(file) === name));
-const alone = files.filter((file) => ALONE.includes(nameOf(file)));
-/** Fernhill's longest file, started before the rest (projects() says why). */
-const lead = fernhill.filter((file) => file === "phase-28.spec.ts");
+const alone = files.filter((file) => isAlone(file));
 const copies = Math.max(1, Number(process.env.E2E_FERNHILL_COPIES ?? 3));
+/** E2E_FERNHILL_TENANT: every Fernhill spec walks that one tenant, on one worker (as CI does). */
+const oneFernhill = Boolean(process.env.E2E_FERNHILL_TENANT);
 const parallel = files.filter(
   (file) => !fernhill.includes(file) && !alone.includes(file) && !feedback.includes(file),
 );
@@ -136,7 +80,8 @@ export default defineConfig({
   workers: Number(process.env.E2E_WORKERS ?? 4),
   // A test that passes only on its retry is reported by `retry-report.ts`, not hidden.
   retries: process.env.CI ? 1 : 0,
-  reporter: [["list"], ["./retry-report.ts"]],
+  // E2E_TIMES: each spec's time, written for the groups to be cut by (times-reporter.ts).
+  reporter: [["list"], ["./retry-report.ts"], ["./times-reporter.ts"]],
   use: {
     baseURL: process.env.E2E_URL ?? "http://localhost:8080",
     viewport: { width: 1500, height: 1000 },
@@ -161,57 +106,44 @@ function projects() {
   const phase = process.env.E2E_PHASE;
   const main = [
     { name: "setup", testMatch: "auth.setup.ts" },
-    // Fernhill's specs change its Sandbox (its apps, rows and feedback table): a worker to a copy,
-    // the files one after the other on each, beside the specs that make tenants of their own. Listed first:
-    // Playwright hands out work in the order of the projects, and this chain is the longest, so
-    // it starts at once rather than after every parallel spec has been taken.
-    // One worker for each copy of Fernhill (E2E_FERNHILL_COPIES, three by default): the copies are
-    // made by `fernhill-copies`, which runs only when this project has tests to run.
-    // Left out when no Fernhill spec runs (CI's groups a and b, which seed no Fernhill): the
-    // copies' project is a project of its own, and would run, and fail, with nothing to copy.
-    // A run of the documentation's pictures (`pnpm docs:screenshots`, SCREENSHOTS=1) takes them of
-    // the first `fernhill` as it was seeded, and makes no copies: copies would be on the instance's
-    // pictures (four Fernhills under Tenants) and two rows would answer to its name.
-    ...(process.env.SCREENSHOTS === "1"
-      ? [
-          {
-            name: "fernhill",
-            ...only([...fernhill, ...feedback]),
-            dependencies: ["setup"],
-            workers: 1,
-          },
-        ]
-      : fernhill.length + feedback.length > 0
+    // Fernhill's specs change its Sandbox (its apps, rows and feedback table), so a worker walks
+    // one Fernhill at a time, the files one after the other, beside the specs that make tenants of
+    // their own. Listed first: Playwright hands out work in the order of the projects, and this
+    // chain is the longest, so it starts at once rather than after every parallel spec has been
+    // taken. Left out when no Fernhill spec runs.
+    //
+    // - On one machine, the workers walk copies of Fernhill, one worker to a copy
+    //   (E2E_FERNHILL_COPIES, three by default), made by `fernhill-copies`. The copies' project
+    //   runs before this one, in a phase of its own, beside `parallel`.
+    // - With E2E_FERNHILL_TENANT, as CI's groups run, every Fernhill spec walks that one tenant, on
+    //   one worker, beside `parallel`: seeding copies took longer than a group's whole Fernhill.
+    // - A run of the documentation's pictures (`pnpm docs:screenshots`, SCREENSHOTS=1) takes them of
+    //   the first `fernhill` as it was seeded, and makes no copies: copies would be on the
+    //   instance's pictures (four Fernhills under Tenants) and two rows would answer to its name.
+    ...(fernhill.length + feedback.length === 0
+      ? []
+      : process.env.SCREENSHOTS === "1" || oneFernhill
         ? [
+            {
+              name: "fernhill",
+              ...only([...fernhill, ...feedback]),
+              dependencies: ["setup"],
+              workers: 1,
+            },
+          ]
+        : [
             {
               name: "fernhill-copies",
               testMatch: "fernhill-copies.setup.ts",
               dependencies: ["setup"],
             },
-            // The longest Fernhill file goes first, on a copy of its own: the files of one
-            // project are taken in the order of their names, and it would otherwise start last
-            // and end the run alone (measured: 4 minutes, from 8 to 12 of group c's 13).
-            ...(lead.length > 0 && copies > 1
-              ? [
-                  {
-                    name: "fernhill-lead",
-                    ...only(lead),
-                    dependencies: ["setup", "fernhill-copies"],
-                    workers: 1,
-                  },
-                ]
-              : []),
             {
               name: "fernhill",
-              ...only(
-                [...fernhill, ...feedback].filter((file) => copies === 1 || !lead.includes(file)),
-              ),
+              ...only([...fernhill, ...feedback]),
               dependencies: ["setup", "fernhill-copies"],
-              // With a lead, one copy is its own and the rest are this project's.
-              workers: lead.length > 0 && copies > 1 ? copies - 1 : copies,
+              workers: copies,
             },
-          ]
-        : []),
+          ]),
     { name: "parallel", ...only(parallel), dependencies: ["setup"] },
   ];
   // One worker, the files one after the other.

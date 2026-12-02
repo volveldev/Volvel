@@ -3,7 +3,7 @@
   "tests": [
     {
       "runner": "playwright",
-      "file": "e2e/phase-28.spec.ts",
+      "file": "e2e/phase-28.suite.ts",
       "test": "POLISH-010: the publish check blocks what cannot work, says why, passes once it is fixed, lists the changes, and publishing clears the pill @fernhill @builder",
       "issue": 275,
       "since": "2026-12-01",
