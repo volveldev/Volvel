@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Me } from "./api.ts";
+import { resetHelp } from "./help/store.ts";
 import { monogram } from "./kit/brand.tsx";
 import { whereIs } from "./nav.ts";
 import { navigate } from "./router.tsx";
@@ -389,4 +390,61 @@ test("the search box names the shortcut for this computer, not a Mac's (SHL-04)"
   cleanup();
   vi.stubGlobal("navigator", { platform: "MacIntel", userAgent: "Mac" });
   expect(search()).toContain("⌘K");
+});
+
+describe("the assistant's way in, only for a person given it (#268, owner decision 5)", () => {
+  afterEach(() => {
+    resetHelp();
+    delete answers["/api/v1/tenants/t1/assistant"];
+  });
+  const inTenant = () =>
+    show(
+      <Shell me={me} path="/t/t1/workspaces/w2/flows" tenantId="t1" onSignOut={() => {}}>
+        <p>Screen</p>
+      </Shell>,
+    );
+
+  test("a member who holds assistant:write has the header's button, its key, and the menu's entry", async () => {
+    answers["/api/v1/tenants/t1/assistant"] = { state: "ready" };
+    inTenant();
+    const button = await screen.findByRole("button", { name: "Ask the assistant" });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(await screen.findByRole("complementary", { name: "Assistant" })).toBeTruthy();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Help for this page" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+    fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+    await waitFor(() =>
+      expect(screen.queryByRole("complementary", { name: "Assistant" })).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Your account" }));
+    expect(await screen.findByRole("menuitem", { name: "Ask the assistant" })).toBeTruthy();
+  });
+
+  test("a member without it, a tenant admin included, has no button, no key and no entry", async () => {
+    answers["/api/v1/tenants/t1/assistant"] = { state: "no_permission" };
+    inTenant();
+    await screen.findByRole("button", { name: "Help for this page" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("button", { name: "Ask the assistant" })).toBeNull();
+    fireEvent.keyDown(document.body, { key: "j", ctrlKey: true });
+    expect(screen.queryByRole("complementary", { name: "Assistant" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Your account" }));
+    await screen.findByRole("menuitem", { name: "Help for this page" });
+    expect(screen.queryByRole("menuitem", { name: "Ask the assistant" })).toBeNull();
+  });
+
+  test("on a screen with no tenant there is no button", async () => {
+    answers["/api/v1/tenants/t1/assistant"] = { state: "ready" };
+    show(
+      <Shell me={me} path="/account/api-keys" tenantId={undefined} onSignOut={() => {}}>
+        <p>Screen</p>
+      </Shell>,
+    );
+    await screen.findByRole("button", { name: "Help for this page" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("button", { name: "Ask the assistant" })).toBeNull();
+  });
 });

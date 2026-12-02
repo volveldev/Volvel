@@ -31,6 +31,7 @@ import { useHistory } from "../kit/history.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
+import { DraftPresence } from "../kit/presence.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -744,6 +745,15 @@ export function DashboardView({
                 ? "saving"
                 : "saved",
             savedWords: "Saved.",
+            // A dashboard the workspace keeps is a draft others may have open; a member's own is not.
+            presence: resource ? (
+              <DraftPresence
+                root={root}
+                path={resource.path ?? undefined}
+                editing
+                noun="dashboard"
+              />
+            ) : undefined,
             notices: clashNotice,
             history,
             primary: (

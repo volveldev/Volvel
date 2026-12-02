@@ -4,7 +4,8 @@ import { retryAfter } from "./kit/retry.ts";
 
 /** What the server says changed. Never the data: what is shown is read again. */
 export interface StreamEvent {
-  k: "run" | "flow_run" | "step" | "log" | "task";
+  /** `presence`: who is in the draft at `p` changed (#276). Never who: its editor asks. */
+  k: "run" | "flow_run" | "step" | "log" | "task" | "presence";
   /** The workspace. */
   w: string;
   /** The run's or the flow run's ID. */
@@ -156,8 +157,9 @@ function start(tenantId: string) {
       return;
     }
     for (const listener of listeners) listener(event);
-    // A log line changes no list; only the views of that run listen for it.
-    if (event.k !== "log") refresh(event.w);
+    // A log line changes no list; only the views of that run listen for it. Nor does who is in a
+    // draft: only that draft's editor listens for it.
+    if (event.k !== "log" && event.k !== "presence") refresh(event.w);
   };
   const open = () => {
     source = new EventSource(`/api/v1/tenants/${tenantId}/stream`, { withCredentials: true });
@@ -166,7 +168,7 @@ function start(tenantId: string) {
       cameBack();
       invalidatePrefix(tenant);
     });
-    for (const kind of ["run", "flow_run", "step", "log", "task"]) {
+    for (const kind of ["run", "flow_run", "step", "log", "task", "presence"]) {
       source.addEventListener(kind, ((message: MessageEvent<string>) => {
         if (connected) setState({ lastLiveAt: Date.now() });
         changed(message);

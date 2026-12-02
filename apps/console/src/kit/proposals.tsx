@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 /**
  * The one way an editor takes a change the assistant proposed (#266, decision 0010, 3): never
@@ -115,10 +115,36 @@ interface Applier {
 }
 
 const open = new Set<Applier>();
+/** Told when an editor opens or closes, so a card offers Apply while one is open (#276). */
+const watchers = new Set<() => void>();
+let opened = 0;
+const changed = () => {
+  opened += 1;
+  for (const watcher of watchers) watcher();
+};
 
 /** Whether the draft is open in an editor in this tab, which then takes the change by Apply. */
 export const openEditorFor = (kind: DraftProposal["kind"], path: string): boolean =>
   [...open].some((one) => one.kind === kind && one.path === path);
+
+/** `openEditorFor`, kept current as editors open and close: the card's Apply follows it. */
+export function useEditorOpenFor(kind: string | undefined, path: string | undefined): boolean {
+  useSyncExternalStore(
+    (watcher) => {
+      watchers.add(watcher);
+      return () => {
+        watchers.delete(watcher);
+      };
+    },
+    () => opened,
+    () => opened,
+  );
+  return (
+    (kind === "flow" || kind === "script" || kind === "table") &&
+    path !== undefined &&
+    openEditorFor(kind, path)
+  );
+}
 
 /** Applies a proposal in the editor that has its draft open, or says why it was not. */
 export async function applyInEditor(proposal: DraftProposal): Promise<Applied> {
@@ -182,8 +208,10 @@ export function useProposalApplier(options: {
       },
     };
     open.add(applier);
+    changed();
     return () => {
       open.delete(applier);
+      changed();
     };
   }, [kind, path]);
   return { applying };

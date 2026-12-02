@@ -21,6 +21,9 @@ beforeEach(() => {
   listed = undefined;
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
     const method = init.method ?? "GET";
     const body = init.body ? JSON.parse(init.body as string) : undefined;
     const path = address.split("?")[0] as string;
@@ -240,6 +243,9 @@ describe("what uses a saved query (REL-MP7)", () => {
   test("the open query says which dashboards show it, linked", async () => {
     const before = globalThis.fetch;
     vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+      // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+      if (address.includes("/presence/"))
+        return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
       if (address.startsWith(`${api}/references`)) {
         return new Response(
           JSON.stringify({
@@ -312,6 +318,9 @@ describe("what the Queries screen offers, and what it says of one that is not th
     const before = globalThis.fetch;
     let renamed = false;
     vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+      if (address.includes("/presence/"))
+        return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
       const method = init.method ?? "GET";
       const path = address.split("?")[0] as string;
       if (method === "GET" && path === `${api}/drafts/reports/fees`) {
@@ -370,6 +379,9 @@ describe("what the Queries screen offers, and what it says of one that is not th
     const before = globalThis.fetch;
     let discarded = false;
     vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+      // Who else is in a draft (#276) is not a write of it: answered, and not counted.
+      if (address.includes("/presence/"))
+        return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
       const method = init.method ?? "GET";
       const path = address.split("?")[0] as string;
       if (method === "DELETE" && path.startsWith(`${api}/drafts/reports/costs`)) {

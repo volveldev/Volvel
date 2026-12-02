@@ -9,6 +9,7 @@ import { useDraftSave } from "../../kit/draftSave.ts";
 import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
 import { takeOverNotice, takingOverNotice } from "../../kit/ownership.ts";
+import { DraftPresence } from "../../kit/presence.tsx";
 import { RemoveDraftButton } from "../../kit/RemoveDraftButton.tsx";
 import {
   DeviceSwitch,
@@ -474,6 +475,7 @@ export function AppBuilder({
     savedWords: hasChanges ? "Saved. Not published yet." : "Published.",
     history,
     saveNow,
+    presence: <DraftPresence root={root} path={path} editing={!readOnly} noun="app" />,
     onRename: readOnly
       ? undefined
       : (title: string) =>

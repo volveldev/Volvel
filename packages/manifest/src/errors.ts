@@ -373,6 +373,11 @@ export const ERROR_CODES = {
     "That change is no longer waiting",
     "It was already done, declined or failed, or it waited too long and expired. The response says which. Ask the assistant again if you still want it.",
   ),
+  draft_open: code(
+    409,
+    "The draft is open in an editor",
+    "Someone has the draft open, or you have it open in another tab, so the assistant's change is not saved behind them. Open the draft and press **Apply** on the change: it lands in the editor as one step to undo. The change still waits.",
+  ),
 
   // Moving a tenant.
   import_refused: code(

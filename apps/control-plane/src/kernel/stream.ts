@@ -1,6 +1,7 @@
 import { type Database, type Listener, sql } from "@volvel/db";
 import type { FastifyBaseLogger } from "fastify";
 import type { Trx } from "./audit.js";
+import { type DraftPlace, PRESENCE_CHANNEL, Presence } from "./presence.js";
 
 /** What a browser is told: something changed, and what. Never the data itself. */
 export interface RunEvent {
@@ -30,8 +31,11 @@ interface Announced extends RunEvent {
 /** What one subscriber may see, decided when it connected. */
 export interface Subscriber {
   tenantId: string;
-  /** Per workspace: whether script runs, and flow runs, may be read there. */
-  may: Map<string, { scripts: boolean; flows: boolean }>;
+  /**
+   * Per workspace: whether script runs, and flow runs, may be read there, and whether drafts
+   * may (`resource:read`), for who is in a draft (#276).
+   */
+  may: Map<string, { scripts: boolean; flows: boolean; drafts?: boolean }>;
   /** Who it is, for the limit on open streams. */
   principal: string;
   /**
@@ -87,9 +91,36 @@ export class StreamHub {
   /** Claims waiting for work, by tenant: woken by any change to its runs or tasks. */
   readonly #waiting = new Map<string, Set<() => void>>();
 
+  /** Who is in each draft, shared between replicas on this hub's channel (#276). */
+  readonly presence: Presence;
+
   constructor(database: Database, log: FastifyBaseLogger) {
     this.#database = database;
     this.#log = log;
+    this.presence = new Presence({
+      announce: async (payload) => {
+        // Listening first, so this replica hears what it says, as the others do.
+        await this.#listen();
+        await sql`select pg_notify(${PRESENCE_CHANNEL}, ${payload})`.execute(
+          this.#database.router.platform(),
+        );
+      },
+      changed: (place) => this.#presenceChanged(place),
+    });
+  }
+
+  /**
+   * Tells the browsers that may read drafts in the workspace that who is in one changed: the
+   * draft's path, never who. An editor showing that draft asks again.
+   */
+  #presenceChanged(place: DraftPlace) {
+    const set = this.#subscribers.get(place.tenantId);
+    if (!set) return;
+    for (const subscriber of set) {
+      if (subscriber.may.get(place.workspaceId)?.drafts) {
+        subscriber.send("presence", { k: "presence", w: place.workspaceId, p: place.path });
+      }
+    }
   }
 
   /** Closes the streams a principal holds open. */
@@ -109,8 +140,9 @@ export class StreamHub {
 
   #listen(): Promise<Listener> {
     this.#listener ??= this.#database.listen({
-      channels: ["vx_runs", "vx_logs", ENDED],
+      channels: ["vx_runs", "vx_logs", ENDED, PRESENCE_CHANNEL],
       onMessage: (channel, payload) => {
+        if (channel === PRESENCE_CHANNEL) return this.presence.receive(payload);
         if (channel !== ENDED) return this.#receive(payload);
         try {
           const ended = JSON.parse(payload) as { p: string; t: string | null };
@@ -256,6 +288,7 @@ export class StreamHub {
 
   async close() {
     this.#closed = true;
+    this.presence.stop();
     for (const entry of this.#pings.values()) if (entry.timer) clearTimeout(entry.timer);
     const listener = this.#listener;
     this.#listener = undefined;

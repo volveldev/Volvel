@@ -14,6 +14,7 @@ import { formatCombo } from "../kit/keys.ts";
 import { ErrorState, Loading, LoadState } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
+import { DraftPresence } from "../kit/presence.tsx";
 import { ReadTable } from "../kit/ReadTable.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
@@ -555,6 +556,12 @@ export function Queries({
                 <Tag tone="draft">{current.draft === "removed" ? "Removing" : "Draft"}</Tag>
               </span>
             ) : null}
+            <DraftPresence
+              root={root}
+              path={current?.path}
+              editing={mayKeep && !removing}
+              noun="query"
+            />
             {current || gone ? (
               <Button size="small" variant="quiet" onClick={() => void go(undefined)}>
                 New query

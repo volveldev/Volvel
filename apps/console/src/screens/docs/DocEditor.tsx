@@ -27,6 +27,7 @@ import { useShortcut } from "../../kit/keys.ts";
 import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { MarkdownEditor } from "../../kit/markdown/MarkdownEditor.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
+import { DraftPresence } from "../../kit/presence.tsx";
 import { useTitleObject } from "../../kit/title.ts";
 import { navigate, useNavigationGuard, useQueryValue } from "../../router.tsx";
 import { deletePage, folderItems, keepPage, MoveDialog, PATH, useProduct } from "./Docs.tsx";
@@ -425,6 +426,8 @@ export function DocEditor({
                 {page.state === "removed" ? "To be removed" : "Draft"}
               </span>
             ) : null}
+            {/* Whether they may change it is the server's to say: one who may not shows as viewing. */}
+            <DraftPresence root={root} path={fresh ? undefined : path} editing noun="page" />
           </span>
         }
         after={

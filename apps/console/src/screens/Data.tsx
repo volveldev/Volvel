@@ -56,6 +56,7 @@ import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
+import { DraftPresence } from "../kit/presence.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { UsedBy, useReferences } from "../kit/references.tsx";
 import { Code, StatePill, Tag } from "../kit/status.tsx";
@@ -2134,7 +2135,11 @@ export function TableView({ root, name, link }: { root: string; name: string; li
               : "Deploying a definition with this name brings it back."}
         </Notice>
       ) : showRows ? null : (
-        tabs
+        // The definition is the table's draft: who else has it open shows beside the tabs.
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {tabs}
+          <DraftPresence root={root} path={draft?.path ?? data.name} editing noun="table" />
+        </div>
       )}
       {!retired && showRows ? (
         <RowsBrowser

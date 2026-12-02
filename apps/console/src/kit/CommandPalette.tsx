@@ -19,6 +19,7 @@ import {
   Radio,
   RotateCw,
   Search,
+  Sparkles,
   Table2,
   User,
   Workflow,
@@ -27,7 +28,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
-import { openHelp } from "../help/store.ts";
+import { openAssistant, openHelp } from "../help/store.ts";
 import { InputDialog } from "../InputDialog.tsx";
 import { usePreference } from "../prefs.ts";
 import { navigate } from "../router.tsx";
@@ -36,6 +37,7 @@ import { type Pinnable, useCurrent } from "./current.ts";
 import {
   formatCombo,
   isMac,
+  isShortcutOn,
   OPEN_PALETTE,
   OPEN_SHORTCUTS,
   openShortcuts,
@@ -232,6 +234,7 @@ export function CommandPalette({
   workspaceId,
   workspaceType,
   workspaces = [],
+  assistant = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -240,6 +243,8 @@ export function CommandPalette({
   workspaceId?: string | undefined;
   workspaceType?: string | undefined;
   workspaces?: { id: string; name: string }[];
+  /** Whether the person has the assistant here, for "Ask the assistant". */
+  assistant?: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
@@ -577,6 +582,20 @@ export function CommandPalette({
           openHelp();
         },
       },
+      ...(assistant
+        ? [
+            {
+              key: "a-assistant",
+              label: "Ask the assistant",
+              icon: Sparkles,
+              section: "Actions",
+              open: () => {
+                close();
+                openAssistant();
+              },
+            },
+          ]
+        : []),
       {
         key: "a-keys",
         label: "Keyboard shortcuts",
@@ -743,6 +762,7 @@ export function CommandPalette({
     theme,
     current,
     pins,
+    assistant,
   ]);
 
   // Lines grouped by section, in the sections' order. A failed search offers Try again first: an
@@ -988,7 +1008,8 @@ export function ShortcutSheet() {
         <div className="grid gap-x-8 gap-y-5 md:grid-cols-2">
           {SCOPES.map((scope) => {
             const here = (Object.keys(SHORTCUTS) as ShortcutId[]).filter(
-              (id) => SHORTCUTS[id].scope === scope,
+              (id) =>
+                SHORTCUTS[id].scope === scope && (!SHORTCUTS[id].onlyWhenOn || isShortcutOn(id)),
             );
             if (here.length === 0) return null;
             return (
