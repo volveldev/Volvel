@@ -24,7 +24,8 @@ const ALLOWED: Record<string, number> = {
   "kernel/authoring.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
-  // The live resource at the exact path a draft is saved at, to compare the draft with it.
+  // The live resource at the exact path a draft is saved at, to compare the draft with it (moved
+  // from routes/authoring.ts by #330; Phase 24 M2 had already made it the shared `fits` check).
   "kernel/drafts.ts": 1,
   "kernel/execution/runs.ts": 1,
   "kernel/execution/triggers.ts": 2,
@@ -33,9 +34,6 @@ const ALLOWED: Record<string, number> = {
   "kernel/resolve.ts": 1,
   "kernel/resources.ts": 4,
   "routes/apps.ts": 2,
-  // Phase 24 M2: the doc writer's deploy exception looked a table up by path; it is now the shared
-  // `fits` check, so one of the two is gone.
-  "routes/authoring.ts": 1,
   "routes/execution.ts": 1,
   "routes/flows.ts": 3,
   "routes/interfaces.ts": 1,
