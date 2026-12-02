@@ -147,6 +147,8 @@ export const WHEN = {
 
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
+  "scripts/third-party-notices.test.mjs":
+    "passes its own reader to collectEntries and checks fixed entries; it reads no file",
   "apps/console/src/editor/nodeTypes.test.ts":
     "runs the compiler from node_modules, which changes only with the lockfile (the full lane)",
   "apps/control-plane/src/assistant-tools-operate.test.ts":
