@@ -48,6 +48,25 @@ export interface Action {
   status: "pending" | "running" | "done" | "declined" | "failed" | "expired";
   /** What it changes, when the tool says: for a draft, the change Apply lays on its editor. */
   diff?: unknown;
+  /** The tool call it stands for: its result is the `tool_result` part with this `callId`. */
+  callId?: string;
+  /** What it is given, each value in words, a secret-named one hidden by the server. */
+  inputs?: { name: string; value: string }[];
+  /** Where it acts. */
+  workspace?: { id: string; slug: string; name: string; type: "dev" | "production" } | null;
+  /** Declined because the person wrote again while it waited. */
+  wroteAgain?: boolean;
+  createdAt?: string;
+  /** When it stops waiting: Do it after this is refused as expired. */
+  expiresAt?: string;
+  decidedAt?: string | null;
+}
+
+/** Why Do it or Apply on one card was not taken, said on that card (#269). */
+export interface Refusal {
+  /** `draft_open` and `changed` leave the card waiting; anything else is final. */
+  code: string;
+  words: string;
 }
 
 export interface Conversation {
@@ -88,11 +107,16 @@ export interface Turn {
 export interface Failure {
   kind: "refused" | "offline" | "gone" | "cap" | "no_permission" | "off" | "not_set_up" | "busy";
   words: string;
+  /** The server's code and its own words, when it answered. */
+  code?: string | undefined;
+  detail?: string | undefined;
 }
 
 interface Chat {
   turn?: Turn | undefined;
   failure?: Failure | undefined;
+  /** What was refused on each card, by the action's id, until the conversation moves on. */
+  refusals?: Record<string, Refusal> | undefined;
 }
 
 /** A conversation's key: its id, or `new` for the chat not made yet, in its tenant. */
@@ -139,27 +163,7 @@ export function nextMonth(now = new Date()): string {
 /** What a refusal before the stream opened means for the panel. */
 export function failureOf(error: unknown): Failure {
   if (error instanceof ApiError) {
-    if (error.status === 403) {
-      return {
-        kind: "no_permission",
-        words: "You don't have the assistant. A tenant admin can give it to you.",
-      };
-    }
-    if (error.code === "cap_reached") {
-      return {
-        kind: "cap",
-        words: `This tenant has used its assistant allowance for the month. It starts again on ${nextMonth()}.`,
-      };
-    }
-    if (error.code === "assistant_off") return { kind: "off", words: error.message };
-    if (error.code === "assistant_not_set_up") return { kind: "not_set_up", words: error.message };
-    if (error.status === 404) {
-      return { kind: "gone", words: "This conversation was deleted or is not yours." };
-    }
-    if (error.code === "conversation_busy" || error.code === "too_many_streams") {
-      return { kind: "busy", words: error.message };
-    }
-    return { kind: "refused", words: error.message };
+    return { ...kindOf(error), code: error.code, detail: error.message };
   }
   return typeof navigator !== "undefined" && navigator.onLine === false
     ? { kind: "offline", words: "Offline. Your message is kept." }
@@ -167,6 +171,30 @@ export function failureOf(error: unknown): Failure {
         kind: "offline",
         words: "The instance could not be reached. Your message is kept: send it again.",
       };
+}
+
+function kindOf(error: ApiError): Failure {
+  if (error.status === 403) {
+    return {
+      kind: "no_permission",
+      words: "You don't have the assistant. A tenant admin can give it to you.",
+    };
+  }
+  if (error.code === "cap_reached") {
+    return {
+      kind: "cap",
+      words: `This tenant has used its assistant allowance for the month. It starts again on ${nextMonth()}.`,
+    };
+  }
+  if (error.code === "assistant_off") return { kind: "off", words: error.message };
+  if (error.code === "assistant_not_set_up") return { kind: "not_set_up", words: error.message };
+  if (error.status === 404) {
+    return { kind: "gone", words: "This conversation was deleted or is not yours." };
+  }
+  if (error.code === "conversation_busy" || error.code === "too_many_streams") {
+    return { kind: "busy", words: error.message };
+  }
+  return { kind: "refused", words: error.message };
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -356,7 +384,8 @@ export async function decide(options: {
 }): Promise<"accepted" | Failure> {
   const { tenantId, conversation } = options;
   const key = keyOf(tenantId, conversation);
-  put(key, () => ({
+  put(key, (chat) => ({
+    ...(chat.refusals ? { refusals: chat.refusals } : {}),
     turn: {
       text: null,
       reply: "",
@@ -374,10 +403,34 @@ export async function decide(options: {
     { decision: options.decision },
   );
   if (answer !== "accepted") {
-    put(key, () => ({ failure: answer }));
+    // Said on the card it was pressed on, not under the composer. One that is no longer waiting
+    // (decided in another tab, expired, declined) is read again and drawn as it is now.
+    if (answer.code !== "action_closed") {
+      refuse(tenantId, conversation, options.action, {
+        code: answer.code ?? answer.kind,
+        words: answer.detail ?? answer.words,
+      });
+    }
     invalidatePrefix(conversationPath(tenantId, conversation));
   }
   return answer;
+}
+
+/** Says on a card why it was not taken. */
+export function refuse(tenantId: string, conversation: string, action: string, refusal: Refusal) {
+  put(keyOf(tenantId, conversation), (chat) => ({
+    ...chat,
+    refusals: { ...chat.refusals, [action]: refusal },
+  }));
+}
+
+/** Takes back what was said on a card, as Do it or Apply is pressed again. */
+export function clearRefusal(tenantId: string, conversation: string, action: string) {
+  put(keyOf(tenantId, conversation), (chat) => {
+    if (!chat.refusals?.[action]) return chat;
+    const { [action]: _gone, ...rest } = chat.refusals;
+    return { ...chat, refusals: rest };
+  });
 }
 
 /** Stop: ends the reply being written in this conversation. */

@@ -660,11 +660,19 @@ export function FilterChips<T extends string>({
 /** Label and value pairs for an inspector: the value in the code face when it is technical. */
 export function KeyValues({
   rows,
+  stacked = false,
 }: {
   rows: { label: string; value: ReactNode; mono?: boolean }[];
+  /**
+   * Each label above its value, for a narrow column such as the assistant's panel, where a label
+   * beside its value leaves the value no room (#269).
+   */
+  stacked?: boolean;
 }) {
   return (
-    <dl className="m-0 grid grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-2">
+    <dl
+      className={`m-0 grid ${stacked ? "grid-cols-1 gap-y-0.5 [&>div>dd]:mb-1.5" : "grid-cols-[minmax(6rem,auto)_1fr] gap-x-4 gap-y-2"}`}
+    >
       {rows.map((row) => (
         <div key={row.label} className="contents">
           <dt className="text-meta text-ink-subtle">{row.label}</dt>

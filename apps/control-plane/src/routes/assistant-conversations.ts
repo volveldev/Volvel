@@ -1,10 +1,14 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId } from "@volvel/db";
 import { Type } from "typebox";
+import { ACTION_TTL_MS } from "../kernel/assistant/loop.js";
+import { WROTE_AGAIN } from "../kernel/assistant/words.js";
 import { readableParts, TITLE_MAX, thisMonth } from "../kernel/conversations.js";
 import { badRequest, forbidden, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { access, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { effectivePolicy } from "../kernel/retention.js";
+import { valueWords } from "../kernel/tools/words.js";
 import { PageQuery, pageOf } from "../pagination.js";
 import {
   AnyObject,
@@ -128,10 +132,34 @@ const Action = Type.Object({
     ],
     {
       description:
-        "`pending` waits for the person's Do it; `running`, `done` and `failed` once pressed; `declined` they said no; `expired` it waited 30 minutes, or a new message was sent.",
+        "`pending` waits for the person's Do it; `running`, `done` and `failed` once pressed; `declined` they said no, or sent a new message while it waited (`wroteAgain`); `expired` it waited 30 minutes.",
     },
   ),
+  callId: Type.String({
+    description:
+      "The tool call it stands for: its result is the `tool_result` part with this `callId`.",
+  }),
+  inputs: Type.Array(Type.Object({ name: Type.String(), value: Type.String() }), {
+    description:
+      "What it is given, each value in words, cut to 80 characters; a value under a secret-named key shows as `[redacted]`.",
+  }),
+  workspace: Type.Union(
+    [
+      Type.Object({
+        id: Id,
+        slug: Type.String(),
+        name: Type.String(),
+        type: Type.Union([Type.Literal("dev"), Type.Literal("production")]),
+      }),
+      Type.Null(),
+    ],
+    { description: "Where it acts. Null for none, or once that workspace is deleted." },
+  ),
+  wroteAgain: Type.Boolean({
+    description: "Declined because the person sent a new message while it waited.",
+  }),
   createdAt: Time,
+  expiresAt: Time,
   decidedAt: Type.Union([Time, Type.Null()]),
 });
 
@@ -209,7 +237,15 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           tags: ["assistant"],
           params: TenantParams,
           querystring: PageQuery,
-          response: { 200: pageOf(Conversation) },
+          response: {
+            200: Type.Object({
+              ...pageOf(Conversation).properties,
+              keptDays: Type.Integer({
+                description:
+                  "How many days a chat is kept after its last message, under the tenant's retention.",
+              }),
+            }),
+          },
         },
       },
       async ({ ctx, params, query }) => {
@@ -240,12 +276,16 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           .orderBy("c.id", "desc")
           .limit(args.limit + 1)
           .execute();
-        return toPage(
-          rows,
-          args,
-          (row) => `${row.last_message_at.toISOString()}|${row.id}`,
-          conversationOf,
-        );
+        const policy = await effectivePolicy(kernel, params.t);
+        return {
+          ...toPage(
+            rows,
+            args,
+            (row) => `${row.last_message_at.toISOString()}|${row.id}`,
+            conversationOf,
+          ),
+          keptDays: policy.assistantDays,
+        };
       },
     );
 
@@ -349,7 +389,15 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
         const actions = await db
           .selectFrom("assistant_action as a")
           .innerJoin("assistant_message as m", "m.id", "a.message_id")
+          .leftJoin("workspace as w", "w.id", "a.workspace_id")
           .select([
+            "a.call_id",
+            "a.input",
+            "a.result",
+            "w.id as workspace_id",
+            "w.slug as workspace_slug",
+            "w.name as workspace_name",
+            "w.type as workspace_type",
             "a.id",
             "a.message_id",
             "a.tool",
@@ -389,7 +437,28 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             summary: action.summary,
             diff: action.diff ?? null,
             status: action.status,
+            callId: action.call_id,
+            inputs: Object.entries(
+              action.input && typeof action.input === "object" && !Array.isArray(action.input)
+                ? (action.input as Record<string, unknown>)
+                : {},
+            ).map(([name, value]) => ({ name, value: valueWords(name, value) })),
+            workspace:
+              action.workspace_id && action.workspace_slug && action.workspace_name
+                ? {
+                    id: action.workspace_id,
+                    slug: action.workspace_slug,
+                    name: action.workspace_name,
+                    type: (action.workspace_type === "production" ? "production" : "dev") as
+                      | "production"
+                      | "dev",
+                  }
+                : null,
+            wroteAgain:
+              action.status === "declined" &&
+              (action.result as { declined?: unknown } | null)?.declined === WROTE_AGAIN,
             createdAt: iso(action.created_at),
+            expiresAt: iso(new Date(action.created_at.getTime() + ACTION_TTL_MS)),
             decidedAt: action.decided_at ? iso(action.decided_at) : null,
           })),
         };

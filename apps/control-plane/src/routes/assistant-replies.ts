@@ -24,6 +24,8 @@ import {
   DECLINED_RESULT,
   EXPIRED_RESULT,
   stopWords,
+  WROTE_AGAIN,
+  WROTE_AGAIN_RESULT,
 } from "../kernel/assistant/words.js";
 import { assistantAdapter, assistantStateOf, openAssistantKey } from "../kernel/assistant.js";
 import type { Db } from "../kernel/audit.js";
@@ -310,12 +312,25 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       return { key, tools, system };
     };
 
-    /** Expires the changes still waiting in a conversation, and tells the model they were not done. */
+    /**
+     * Expires the changes still waiting in a conversation that waited longer than `olderThan`, and
+     * tells the model they were not done. With no `olderThan`, the person sent a new message: what
+     * still waits is declined, kept as declined because they wrote again (#269).
+     */
     const expire = async (ctx: RequestContext, conversationId: string, olderThan?: Date) => {
+      const wroteAgain = olderThan === undefined;
       const expired = await ctx.keepPreference((keep) =>
         keep
           .updateTable("assistant_action")
-          .set({ status: "expired", decided_at: new Date() })
+          .set(
+            wroteAgain
+              ? {
+                  status: "declined",
+                  result: JSON.stringify({ declined: WROTE_AGAIN }),
+                  decided_at: new Date(),
+                }
+              : { status: "expired", decided_at: new Date() },
+          )
           .where("conversation_id", "=", conversationId)
           .where("status", "=", "pending")
           .$if(olderThan !== undefined, (q) => q.where("created_at", "<", olderThan as Date))
@@ -324,7 +339,13 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       );
       for (const action of expired) {
         await ctx.keepPreference((keep) =>
-          answerCall(keep, conversationId, action, EXPIRED_RESULT, true),
+          answerCall(
+            keep,
+            conversationId,
+            action,
+            wroteAgain ? WROTE_AGAIN_RESULT : EXPIRED_RESULT,
+            true,
+          ),
         );
       }
       return expired;
@@ -337,7 +358,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         schema: {
           summary: "Ask the assistant, and read its reply as it is written",
           description:
-            "Keeps the caller's message in one of their own conversations and answers with the assistant's reply as a stream. The assistant acts as the caller: it reads what they may read, and any change it wants waits as an `action` for the caller to confirm, so nothing is written by this request. A change still waiting from before is not done once a new message is sent. Refused as an ordinary error, before any stream opens, when the assistant is off (`assistant_off`), not set up (`assistant_not_set_up`), past the tenant's monthly cap (`cap_reached`), still answering in this conversation (`conversation_busy`), or writing two replies for the caller already (`too_many_streams`). Needs `assistant:write`, which no wildcard gives.",
+            "Keeps the caller's message in one of their own conversations and answers with the assistant's reply as a stream. The assistant acts as the caller: it reads what they may read, and any change it wants waits as an `action` for the caller to confirm, so nothing is written by this request. A change still waiting from before is declined, not done, once a new message is sent. Refused as an ordinary error, before any stream opens, when the assistant is off (`assistant_off`), not set up (`assistant_not_set_up`), past the tenant's monthly cap (`cap_reached`), still answering in this conversation (`conversation_busy`), or writing two replies for the caller already (`too_many_streams`). Needs `assistant:write`, which no wildcard gives.",
           tags: ["assistant"],
           produces: ["text/event-stream"],
           params: Type.Object({ t: Id, id: Id }),
@@ -430,7 +451,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           summary:
             "Do, or decline, a change the assistant proposed, and read the reply that follows",
           description:
-            '`do` makes the change as the caller, checking their permission again now, and audits it as theirs with `via: "assistant"`, the conversation and the action. `decline` does nothing and writes nothing. Either way the assistant goes on from there, answered as a stream like a message\'s; while other changes of the same reply still wait, it ends with `stop: waiting`. A change is decided once: pressing it again, from this tab or another, answers 409 `action_closed`, as does one that waited 30 minutes or was left when a new message was sent. Changes are decided in the order they were proposed. Needs `assistant:write`.',
+            '`do` makes the change as the caller, checking their permission again now, and audits it as theirs with `via: "assistant"`, the conversation and the action. `decline` does nothing and writes nothing. Either way the assistant goes on from there, answered as a stream like a message\'s; while other changes of the same reply still wait, it ends with `stop: waiting`. A change is decided once: pressing it again, from this tab or another, answers 409 `action_closed`, as does one that waited 30 minutes or was declined when a new message was sent. Changes are decided in the order they were proposed. Needs `assistant:write`.',
           tags: ["assistant"],
           produces: ["text/event-stream"],
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
@@ -617,10 +638,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     ): string | undefined {
       const proposal = diff as { kind?: unknown; path?: unknown } | null;
       if (typeof proposal?.path !== "string") return undefined;
-      // Only an editor that takes a proposal by Apply makes it wait: the flow editor's, today
-      // (#266). A script or a table open elsewhere is saved at Do it with the revision check,
-      // and its editor finds the clash at its next save, until its editor takes Apply too.
-      if (proposal.kind !== "flow") return undefined;
+      // Every editor of a draft takes a proposal by Apply (a flow's, a script's, a table's), so
+      // any of them open makes the change wait, never saved behind it. Other diffs are no draft's.
+      if (proposal.kind !== "flow" && proposal.kind !== "script" && proposal.kind !== "table") {
+        return undefined;
+      }
       const editors = kernel.stream.presence.editors({
         tenantId: workspace.tenantId,
         workspaceId: workspace.id,

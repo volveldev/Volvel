@@ -92,11 +92,18 @@ export const DECLINED_RESULT =
 export const EXPIRED_RESULT =
   "This was not done: the person did not confirm it in time, or moved on. Do not say it was done.";
 
+/** What a change declined because the person wrote again keeps as its result (#269). */
+export const WROTE_AGAIN = "wrote again";
+
+/** What the model is told of a change left waiting when the person sent a new message. */
+export const WROTE_AGAIN_RESULT =
+  "The person wrote a new message instead of confirming this, so it was declined and not done. Do not say it was done; propose it again only if they still ask for it.";
+
 /** What the person reads when they press a change that is no longer waiting. */
 export const CLOSED_WORDS = {
   running: "This is being done now.",
   done: "This was already done.",
-  declined: "This was declined, so it was not done.",
+  declined: "This was declined, so it was not done. Ask again if you still want it.",
   failed: "This was tried, and it failed. Ask again if you still want it.",
   expired: "This was not done. Ask again if you still want it.",
 } as const;

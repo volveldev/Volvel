@@ -9,7 +9,7 @@ import {
   Tablet,
   TriangleAlert,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { NAME_MAX } from "./names.ts";
 
 /** The sizes the preview can be drawn at. */
@@ -28,29 +28,52 @@ export const viewAsWords = (view: ViewAs) => (view.as === "me" ? "Me" : view.nam
 export function RenameField({
   title,
   onDone,
+  label = "Name of the app",
+  max = NAME_MAX,
+  blank,
+  error,
 }: {
   title: string;
   /** `undefined` leaves the name as it was. */
   onDone: (next: string | undefined) => void;
+  /** What the field is called to a screen reader. */
+  label?: string;
+  /** The longest the name may be. */
+  max?: number;
+  /** When given, a blank name is refused with these words and the field stays open; Escape still restores. */
+  blank?: string;
+  /** Words from elsewhere (a refusal from the server) shown under the field. */
+  error?: string | undefined;
 }) {
   const [draft, setDraft] = useState(title);
+  const [refused, setRefused] = useState(false);
   const field = useRef<HTMLInputElement>(null);
+  const reasonId = useId();
   useEffect(() => field.current?.select(), []);
-  const finish = (keep: boolean) => {
+  const finish = (keep: boolean, leaving = false) => {
     const next = draft.trim();
     // A name past its limit is not saved, and is not cut: Enter leaves it for the person to shorten.
-    if (keep && draft.length > NAME_MAX) return;
+    if (keep && draft.length > max) return;
+    if (keep && next === "" && blank !== undefined && !leaving) {
+      setRefused(true);
+      return;
+    }
     onDone(keep && next !== "" && next !== title ? next : undefined);
   };
+  const reason = refused && draft.trim() === "" ? blank : error;
   return (
-    <span className="inline-flex min-w-0 max-w-full items-center gap-2">
+    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2">
       <input
         ref={field}
-        aria-label="Name of the app"
+        aria-label={label}
+        {...(reason ? { "aria-describedby": reasonId, "aria-invalid": true } : {})}
         value={draft}
         size={Math.max(12, Math.min(draft.length + 2, 40))}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => finish(true)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setRefused(false);
+        }}
+        onBlur={() => finish(true, true)}
         onKeyDown={(event) => {
           // Enter and Escape are the name's own; every other key goes on to the page's shortcuts.
           if (event.key === "Enter") {
@@ -64,7 +87,16 @@ export function RenameField({
         }}
         className="h-9 min-w-0 max-w-full rounded-control border border-action bg-surface px-2 font-[inherit] text-[length:inherit]"
       />
-      <LimitNote value={draft} max={NAME_MAX} always className="shrink-0 font-normal" />
+      <LimitNote value={draft} max={max} always className="shrink-0 font-normal" />
+      {reason ? (
+        <span
+          id={reasonId}
+          role="alert"
+          className="basis-full text-body-sm font-normal text-danger"
+        >
+          {reason}
+        </span>
+      ) : null}
     </span>
   );
 }
