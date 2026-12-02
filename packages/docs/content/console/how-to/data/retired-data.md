@@ -19,30 +19,33 @@ Nothing a definition stops listing is dropped. A table or a column that leaves i
 ## Retire a table
 
 :::steps
-1. Open the table and its **Definition** tab. Go to **Retire this table** and press **Retire table**.
-2. Read "Retire "thow-old"? Its rows are kept, and nothing can read or write them until it is brought back." and press **Retire table**.
-3. The console goes to the list of tables. The table is still there, with a **Retired** pill by its name.
+1. Open the table and its **Definition** tab. Go to **Retire this table** and press **Remove**.
+2. Read "This saves a draft that removes it. Nothing changes until that draft is deployed." and press **Remove**.
+3. The table's page says **Removing**, and how many rows the table keeps. Press **Deploy**, then **This change only**.
+4. The table is still in the list of tables, with a **Retired** pill by its name.
 :::
 
-A table that another table points to cannot be retired. The console says which: "The table "thow-scratch" cannot be deleted: "thow-visits" (column "note_ref") refers to it. Delete or change those references first." Change or retire that column first.
+A table that another table points to cannot be retired. The draft's notice says which, and the deploy is refused: "The table "thow-scratch" cannot be deleted: "thow-visits" (column "note_ref") refers to it. Delete or change those references first." Change or retire that column first.
 
 ## Bring a table back
 
 :::steps
 1. In the list of tables, open the retired table. Its page says "This table is retired. It left its definition, so nothing can read or write it, and its 3 rows are kept."
-2. Press **Bring back**. The console says "The table thow-old is back, with its rows." and the table opens on its rows.
+2. Press **Bring back**. The console says "A draft brings thow-old back, with its rows. Deploy it to use the table again."
+3. Press **Deploy**, then **This change only**. The table is active again, with its rows.
 :::
 
 **Bring back** is there only for a table that was made in the console. A table of the repository says "Deploying a definition with this name brings it back."
 
-Bring back saves the definition the table had: its columns, rules, defaults, references, values, who sees rows, what stands for a row and its indexes. Its description does not come back, and nor do columns that were retired before. A row that points to a row that is gone is left as it is. Every row written from then on is held to the reference.
+Bring back drafts the definition the table had: its columns, rules, defaults, references, values, who sees rows, what stands for a row and its indexes. Its description does not come back, and nor do columns that were retired before. A row that points to a row that is gone is left as it is. Every row written from then on is held to the reference.
 
 ## Retire a column
 
 :::steps
 1. Open the table's **Definition** tab. On the column's line press **Retire**.
 2. Read "It is hidden and its data kept. You can bring it back." and press **Retire**.
-3. The column leaves the **Columns** table and appears in **Retired columns** with its type under **Held** and how many values it **Still holds**, for example "1 value".
+3. The column leaves the **Columns** table of the draft. The draft's notice says how many rows hold a value in it, which are kept.
+4. Deploy the draft. The column appears in **Retired columns** with its type under **Held** and how many values it **Still holds**, for example "1 value".
 :::
 
 The last column of a table cannot be retired, and a column that a rule of **Who sees rows** names cannot either. Retiring a column takes it out of any index and out of the display column, and drops its **Required**, **No two rows alike**, default and reference rules from the database.
@@ -51,7 +54,7 @@ The last column of a table cannot be retired, and a column that a rule of **Who 
 
 :::steps
 1. In **Retired columns** press **Bring back** on the column's line.
-2. The column is in the **Columns** table again, and the rows show what it held.
+2. The column is in the **Columns** table of the draft again. Once the draft is deployed, the rows show what it held.
 :::
 
 Bring back writes the column with its type, the table it points to, and every value its rows may hold. Its **Required**, **No two rows alike** and **When not given** settings and its rule for a delete are not restored: set them again with **Rules** and **On delete**. See [Change a table's columns](table-definition).

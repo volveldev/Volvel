@@ -1,4 +1,4 @@
-import { Button, Notice, SideSheet, TextField } from "@volvel/ui";
+import { Button, Notice, TextField } from "@volvel/ui";
 import { ArrowRight, History, Rocket, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api, useLoad } from "../api.ts";
@@ -6,6 +6,7 @@ import { ask, failureText, notify } from "../ask.tsx";
 import { type BatchAnswer, inSlices, useBatch } from "../kit/BatchResult.tsx";
 import { useNeeds } from "../kit/Can.tsx";
 import { Current } from "../kit/current.ts";
+import { DraftHistory } from "../kit/DraftHistory.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import {
@@ -19,6 +20,7 @@ import {
 import { Junction } from "../kit/motifs.tsx";
 import { kindName, objectHref } from "../kit/objects.tsx";
 import { RefusalList } from "../kit/RefusalList.tsx";
+import { RetiredData } from "../kit/RetiredData.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
 import { EnvTag, Mono, StatePill, Tag } from "../kit/status.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
@@ -57,6 +59,8 @@ interface Summary {
   warnings?: { path: string; message: string }[];
   /** Changes to a name something outside calls: an agent's tool. */
   breaking?: { path: string; message: string }[];
+  /** Data the deploy takes out of use and keeps: a retired table's rows, a retired column's values. */
+  cautions?: { path: string; message: string }[];
 }
 
 /** A draft saved more than a day ago: likely not part of what is being released now. */
@@ -304,7 +308,10 @@ function ReviewStep({
           ? `${link}/scripts/edit/${row.path}`
           : row.kind === "interface"
             ? `${link}/screens/${row.path}`
-            : objectHref(link, row.kind, row.path);
+            : row.kind === "table"
+              ? // Its definition, under the name it has now: a draft that renames it is shown there.
+                `${link}/tables/${row.renamedFrom ?? row.path}?view=definition`
+              : objectHref(link, row.kind, row.path);
 
   return (
     <div className="flex flex-col gap-6">
@@ -467,6 +474,7 @@ function ReviewStep({
                     ? ` ${preview.data.summary.data.join(" ")}`
                     : ""}
                 </p>
+                <RetiredData cautions={preview.data.summary.cautions} />
                 {(preview.data.summary.warnings ?? []).length > 0 ? (
                   <Notice tone="attention">
                     <span className="flex items-center gap-1.5 font-medium">
@@ -533,77 +541,6 @@ function ReviewStep({
         onRestored={reload}
       />
     </div>
-  );
-}
-
-function DraftHistory({
-  root,
-  path,
-  onClose,
-  onRestored,
-}: {
-  root: string;
-  path: string | undefined;
-  onClose: () => void;
-  onRestored: () => void;
-}) {
-  const history = useLoad<{
-    items: {
-      id: string;
-      revision: number;
-      reason: string;
-      savedAt: string;
-      keptAt: string;
-      deleted: boolean;
-    }[];
-  }>(path ? `${root}/draft-history/${path}` : null);
-  return (
-    <SideSheet
-      open={path !== undefined}
-      onClose={onClose}
-      title={`Earlier versions of ${path ?? ""}`}
-      description="Each save keeps what it replaced. Bringing one back makes it the draft again."
-    >
-      {history.error ? (
-        <ErrorState error={history.error} onRetry={history.reload} />
-      ) : !history.data ? (
-        <Loading />
-      ) : history.data.items.length === 0 ? (
-        <p className="m-0 text-ink-muted">No earlier versions yet.</p>
-      ) : (
-        <ul className="m-0 flex list-none flex-col gap-2 p-0">
-          {history.data.items.map((one) => (
-            <li
-              key={one.id}
-              className="flex items-center justify-between gap-2 rounded-control border border-line px-3 py-2"
-            >
-              <span className="flex flex-col">
-                <span>
-                  Revision <Mono>{one.revision}</Mono>{" "}
-                  {one.reason === "set_aside" ? <Tag tone="neutral">Set aside</Tag> : null}
-                </span>
-                <span className="text-meta text-ink-subtle">saved {ago(one.savedAt)}</span>
-              </span>
-              <Button
-                size="small"
-                onClick={async () => {
-                  try {
-                    await api.post(`${root}/draft-history/${one.id}/restore`, {});
-                    notify.success(`The draft saved ${ago(one.savedAt)} is back.`);
-                    onRestored();
-                    onClose();
-                  } catch (caught) {
-                    notify.error(caught);
-                  }
-                }}
-              >
-                Bring back
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </SideSheet>
   );
 }
 

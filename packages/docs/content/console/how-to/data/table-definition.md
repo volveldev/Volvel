@@ -6,11 +6,13 @@ subjects: [tables, data]
 
 ## Change a table's columns
 
-By the end you will have added a column to a table, told the table what that column must hold, and taken a change back.
+By the end you will have added a column to a table, told the table what that column must hold, taken a change back, and deployed what you changed.
+
+A change to a table's definition is a draft, as a change to a script or a flow is. The table, its rows and everything that reads it stay as they are until the draft is deployed.
 
 ## Before you start
 
-- The table is managed as **Files**. The list of tables says **Files** under **Managed in** for a table made in the console and for one the repository holds as a `<path>.table.yaml` file. A table that a deploy defines with `defineTable` says **Code**, and its **Definition** tab shows "This table is defined in code, in the tenant's repository. To change it, change `defineTable` there and deploy, or take it over here: it is then managed as files, and you remove its definition from the code after a volvel pull." Press **Take over in the console** to change it here, in a dev workspace: see [How tables work](../../explanation/how-tables-work). A file changed in the console is refused by the repository's next deploy until `volvel pull` brings it in (a table taken over from code is brought in as its `<path>.table.yaml` file, and its definition is then removed from the code; see How tables work) or the deploy is forced: see [Keep the console and the repository in step](../../../develop/how-to/cli/keep-in-step).
+- The table is managed as **Files**. The list of tables says **Files** under **Managed in** for a table made in the console and for one the repository holds as a `<path>.table.yaml` file. A table that a deploy defines with `defineTable` says **Code**, and its **Definition** tab shows "This table is defined in code, in the tenant's repository. To change it, change `defineTable` there and deploy, or take it over here: a draft that, deployed, has it managed as files, and you remove its definition from the code after a volvel pull." Press **Take over in the console** to change it here, in a dev workspace: it saves a draft that takes the table over when it is deployed. See [How tables work](../../explanation/how-tables-work). A file changed in the console is refused by the repository's next deploy until `volvel pull` brings it in (a table taken over from code is brought in as its `<path>.table.yaml` file, and its definition is then removed from the code; see How tables work) or the deploy is forced: see [Keep the console and the repository in step](../../../develop/how-to/cli/keep-in-step).
 - You hold `resource:write` in the workspace. A person who does not sees a line on the tab saying so, and the buttons are not there. See the [permissions reference](../../../administer/reference/permissions). The `workspace_admin` role has it.
 - The table is active. A retired table has no **Definition** tab: see [Retire a table or a column, and bring it back](retired-data).
 
@@ -24,7 +26,7 @@ Open **Data**, then **Tables**, the table's name, and the **Definition** tab.
 3. Choose what **It holds** from the list: Text, Whole number, Number, Yes or no, Date and time, Date, JSON, ID, Row of another table, File, One of a list, Several of a list.
 4. If it holds a list, type the **Values**, separated by commas, in the order they are offered. If it holds a **Row of another table**, choose **Which table**, and say what happens **When the row it points to is deleted**: **Refuse the deletion**, **Empty this column** or **Delete this row too**.
 5. Choose **Must every row have one?** and, for a type that allows it, **Must every row's value be different?** and **Value when none is given**. On a table that already has rows, a required column needs a value to give them.
-6. Press **Add column**. The console says "The column status was added." and the column is in the **Columns** table.
+6. Press **Add column**. The console says "The column status is added in a draft." and the column is in the **Columns** table. Above it, the draft's notice says "Draft waiting" and "Adds the column status."
 :::
 
 ## Set a column's rules
@@ -86,17 +88,30 @@ When another table points to a row of this one, the row is named by the column y
 
 ## Take a change back
 
-Every change on this tab is saved as soon as you confirm it. Two things wait: renaming the table (a draft), and **Who sees rows**, which waits for **Save who sees rows**; once saved, that is one step of undo too. **Undo** takes the last one back and **Redo** makes it again; each button says which change, for example "Undo the change to what stands for a row". The keys are :kbd[⌘Z] or :kbd[Ctrl+Z] for undo and :kbd[⇧⌘Z] or :kbd[Ctrl+Y] for redo, when the cursor is not in a field. Undo saves the earlier definition again. It does not put back rows that were deleted or values that were changed. The list starts empty each time you open the page.
+Every change on this tab is saved to the table's draft as soon as you confirm it. **Who sees rows** waits for **Save who sees rows**; once saved, that is one step of undo too. **Undo** takes the last one back and **Redo** makes it again; each button says which change, for example "Undo the change to what stands for a row". The keys are :kbd[⌘Z] or :kbd[Ctrl+Z] for undo and :kbd[⇧⌘Z] or :kbd[Ctrl+Y] for redo, when the cursor is not in a field. Undo saves the earlier definition to the draft again; undoing back to what is deployed throws the draft away. It does not put back rows that were deleted or values that were changed. The list starts empty each time you open the page. The draft's **Earlier versions** keeps what each save replaced, and **Bring back** makes one the draft again.
 
-If someone else changed the table after you opened it, the page says "Someone else changed" the table "after you opened it. This page shows what is saved now, so undo and redo start again from there."
+If someone else changed the draft after you opened it, the page says "Someone else changed" the table "after you opened it. This page shows what is saved now, so undo and redo start again from there."
+
+## Deploy the draft
+
+While a draft waits, the table's page shows it above the tabs: **Draft waiting** (or **Draft, never deployed** for a new table, **Removing** for one being retired), what the draft changes against the live table, and what deploying it would do. A change that hides data says so before you deploy: "The column note of inventory holds a value in 12 rows. Retired, it is hidden from every row and app; the values are kept, and come back if the column is brought back." A change that cannot be made says why, under "It cannot be deployed yet."
+
+:::steps
+1. Press **Deploy**, then **This change only**. Or choose **Review all drafts** to deploy it from **Deploy** with the other drafts of the workspace, where it is listed under tables.
+2. The console says "Deployed inventory as version 4." The notice goes, and the change is in the table and its rows.
+:::
+
+**Discard draft** throws the draft away: the table stays as it is deployed, and a table that was only a draft is gone. A production workspace takes no drafts: its tables change when a dev workspace is promoted to it.
 
 ## The result
 
-The column is in the **Columns** table, and in the grid on the **Rows** tab. The rules, indexes and display column are saved, and rows can use them at once. Only a rename of the table waits: it is a draft until it is deployed.
+The column is in the **Columns** table, and once the draft is deployed, in the grid on the **Rows** tab. The rules, indexes and display column apply to rows from the deploy on.
 
 ## If it does not work
 
-- **"The table "…" cannot be changed: column "status" is required and the table already has rows. Give it a default, so existing rows have a value."** Fill in **Value when none is given** and save again.
+These are said by the draft's notice, under "It cannot be deployed yet.", and by **Deploy**.
+
+- **"The table "…" cannot be changed: column "status" is required and the table already has rows. Give it a default, so existing rows have a value."** Fill in **Value when none is given**, then deploy again.
 - **"… column "species" is now unique, and some rows share a value: "dog" is in 5 rows …"** The message names up to three repeated values and how many rows hold each. Change those rows, then save again.
 - **"… column "pet" cannot become an enum while rows hold other values: …"** A text column becomes one of a list only when every row holds one of the values. Add the values the message names, or change those rows.
 - **"… is used by rule 1 of who sees rows. Change that rule, then retire the column."** The column is named by a row rule. Change the rule under **Who sees rows**, then retire the column.

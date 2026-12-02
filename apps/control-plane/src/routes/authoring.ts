@@ -136,6 +136,12 @@ const Summary = Type.Object({
   renamed: Type.Optional(Type.Integer()),
   aliasesRemoved: Type.Optional(Type.Array(Type.String())),
   breaking: Type.Optional(Type.Array(Type.Object({ path: Type.String(), message: Type.String() }))),
+  cautions: Type.Optional(
+    Type.Array(Type.Object({ path: Type.String(), message: Type.String() }), {
+      description:
+        "Data the deploy takes out of use and keeps: a retired table's rows, a retired column's values.",
+    }),
+  ),
   unchanged: Type.Integer(),
   deleted: Type.Integer(),
   data: Type.Array(Type.String()),
@@ -611,9 +617,21 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             : row.kind === "dashboard" && !row.deleted
               ? await dashboardProblems(kernel, workspace, row.body as unknown as DashboardBody)
               : undefined;
+        // What it changes against what runs, found by key as the list finds it.
+        const deployed = await db
+          .selectFrom("resource")
+          .select("body")
+          .where("workspace_id", "=", workspace.id)
+          .where("key", "=", row.key)
+          .executeTakeFirst();
         return {
           ...summarize(row, owned.get(row.key)),
           body: row.body,
+          about: describeChange(
+            row.kind,
+            deployed?.body as Record<string, unknown> | undefined,
+            row.deleted ? undefined : (row.body as Record<string, unknown>),
+          ),
           ...(problems ? { problems } : {}),
         };
       },

@@ -76,19 +76,32 @@ test("a workspace, a tenant and a table are renamed from their screens, and a ta
   await page.getByRole("button", { name: "Describe the table" }).click();
   await page.getByRole("dialog").getByRole("textbox").fill("What is on the shelves.");
   await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  // A change to a table's definition is a draft (#272): the deployed table is as it was.
   await expect
-    .poll(async () => (await call(page, "GET", `${W}/resources/stock`)).body.description)
+    .poll(
+      async () =>
+        (await call(page, "GET", `${W}/drafts/stock`).catch(() => null))?.body.description,
+    )
     .toBe("What is on the shelves.");
+  expect((await call(page, "GET", `${W}/resources/stock`)).body.description).toBeUndefined();
 
   await page.getByRole("button", { name: "Rename", exact: true }).nth(1).click();
   await page.getByRole("dialog").getByRole("textbox").fill("on_hand");
   await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
   await expect
-    .poll(async () => Object.keys((await call(page, "GET", `${W}/resources/stock`)).body.columns))
+    .poll(async () =>
+      Object.keys(
+        (await call(page, "GET", `${W}/drafts/stock`).catch(() => null))?.body.columns ?? {},
+      ),
+    )
     .toContain("on_hand");
   await page.getByRole("button", { name: /^Undo/ }).click();
   await expect
-    .poll(async () => Object.keys((await call(page, "GET", `${W}/resources/stock`)).body.columns))
+    .poll(async () =>
+      Object.keys(
+        (await call(page, "GET", `${W}/drafts/stock`).catch(() => null))?.body.columns ?? {},
+      ),
+    )
     .toContain("held");
 
   // A table is renamed through a draft, which says where to deploy it.

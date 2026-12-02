@@ -267,6 +267,12 @@ export async function deployBundle(
      */
     allowDelete?: readonly string[] | "all";
     /**
+     * Keys of console-managed resources this deploy removes though no bundle carried them: a
+     * draft deleted one that was written straight to the workspace, as tables were before they
+     * had drafts. A bundle says a removal by leaving a resource out, which says nothing of these.
+     */
+    remove?: readonly string[];
+    /**
      * Said by whoever promotes to production, having seen them: this deploy may change or
      * remove the name of a tool an agent calls.
      */
@@ -348,6 +354,11 @@ export async function deployBundle(
     aliasesRemoved: [] as string[],
     /** Changes to a name something outside calls: an agent's tool. */
     breaking: [] as { path: string; message: string }[],
+    /**
+     * Data this deploy takes out of use, though it keeps it: a retired table's rows, a retired
+     * column's values. Said before a deploy, in its preview, so no one hides data by surprise.
+     */
+    cautions: [] as { path: string; message: string }[],
   };
   const note = (change: ResourceChange["change"], kind: string, path: string, from?: string) => {
     if (summary.changes.length < MAX_LISTED_CHANGES) {
@@ -393,7 +404,13 @@ export async function deployBundle(
   }
   // Resources the bundle no longer has go first, so a path can be reused by another.
   const removed = existing
-    .filter((row) => (row.ownership === "code" || carried.has(row.id)) && !kept.has(row.id))
+    .filter(
+      (row) =>
+        (row.ownership === "code" ||
+          carried.has(row.id) ||
+          (row.ownership === "ui" && options.remove?.includes(row.key))) &&
+        !kept.has(row.id),
+    )
     // Bindings and triggers before the roles and scripts they refer to.
     .sort((a, b) => order(b.kind) - order(a.kind));
   const leaving = new Set(removed.map((row) => row.id));
@@ -849,7 +866,9 @@ export async function deployBundle(
   await reconcileReferences(data, workspace.id, true);
   // And a rule that reads a column through a reference finds it.
   await checkRulePaths(data, dataStore.role, workspace.id);
-  summary.data = describeChanges(dataBefore, await loadCatalog(data, workspace.id));
+  const dataAfter = await loadCatalog(data, workspace.id);
+  summary.data = describeChanges(dataBefore, dataAfter);
+  summary.cautions = await retiredData(data, workspace.id, dataBefore, dataAfter);
 
   // What a repository deployed is in step with the repository, the console's changes it forced included.
   if (options.repository) {
@@ -910,6 +929,51 @@ export async function deployBundle(
     },
   });
   return { deployment, bundle, summary, draftsSettled };
+}
+
+/**
+ * What a deploy retired that holds data, with how much, in words for whoever deploys: a table
+ * with rows, a column with values. Nothing is dropped; each is kept and comes back with its
+ * definition, and is deleted only by "Delete for good".
+ */
+async function retiredData(
+  data: Trx,
+  workspaceId: string,
+  before: Awaited<ReturnType<typeof loadCatalog>>,
+  after: Awaited<ReturnType<typeof loadCatalog>>,
+): Promise<{ path: string; message: string }[]> {
+  const schema = workspaceSchema(workspaceId);
+  const cautions: { path: string; message: string }[] = [];
+  const rows = (n: number) => `${n} ${n === 1 ? "row" : "rows"}`;
+  for (const table of after) {
+    const was = before.find((one) => one.id === table.id);
+    if (was?.status !== "active") continue;
+    const target = sql.id(schema, table.physicalName);
+    if (table.status === "retired") {
+      const count = await sql<{ n: string }>`select count(*) as n from ${target}`.execute(data);
+      const n = Number(count.rows[0]?.n ?? 0);
+      if (n === 0) continue;
+      cautions.push({
+        path: table.name,
+        message: `The table ${table.name} is retired with its ${rows(n)}. Nothing can read or write them until the table is brought back; they are kept until someone deletes them for good.`,
+      });
+      continue;
+    }
+    for (const column of table.columns) {
+      const previous = was.columns.find((one) => one.id === column.id);
+      if (previous?.status !== "active" || column.status !== "retired") continue;
+      const count = await sql<{
+        n: string;
+      }>`select count(${sql.ref(column.physicalName)}) as n from ${target}`.execute(data);
+      const n = Number(count.rows[0]?.n ?? 0);
+      if (n === 0) continue;
+      cautions.push({
+        path: table.name,
+        message: `The column ${column.name} of ${table.name} holds a value in ${rows(n)}. Retired, it is hidden from every row and app; the values are kept, and come back if the column is brought back.`,
+      });
+    }
+  }
+  return cautions;
 }
 
 /**

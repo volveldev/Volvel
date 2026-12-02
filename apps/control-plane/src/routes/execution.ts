@@ -213,6 +213,12 @@ const Summary = Type.Object({
         "Changes to a name something outside calls: the tool an agent is offered for a script or a flow, changed or removed. Promoting these to production must be confirmed.",
     }),
   ),
+  cautions: Type.Optional(
+    Type.Array(Type.Object({ path: Type.String(), message: Type.String() }), {
+      description:
+        "Data the deploy took out of use and kept: a retired table's rows, a retired column's values.",
+    }),
+  ),
   changes: Type.Optional(
     Type.Array(
       Type.Object({
