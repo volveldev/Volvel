@@ -262,7 +262,6 @@
           "input": {
             "path": "assistant/auto-large-orders",
             "title": "Large orders, by Auto",
-            "create": true,
             "body": {
               "nodes": {
                 "by_hand": { "type": "trigger", "trigger": { "type": "manual" } },

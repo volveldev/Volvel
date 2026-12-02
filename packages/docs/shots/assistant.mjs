@@ -62,6 +62,8 @@ export default [
     {
       steps: [
         { click: { role: "switch", name: "Auto" } },
+        // The switch keeps the focus: the message is typed in the composer.
+        { click: COMPOSER },
         ...ask("In Auto, draft the large orders flow"),
         {
           within: { role: "log", name: "Conversation" },
