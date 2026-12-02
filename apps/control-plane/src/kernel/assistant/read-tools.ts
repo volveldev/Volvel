@@ -206,7 +206,7 @@ async function startersOf(
       return names.get(row.started_by_id) ?? "a member";
     }
     return row.started_by_type === "system"
-      ? "the platform"
+      ? "Volvel"
       : row.started_by_type.replace(/_/g, " ");
   };
 }
