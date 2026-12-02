@@ -131,6 +131,8 @@ export interface Limits {
   assistantOff: boolean;
   /** The most provider calls one reply of the assistant may make (#262). */
   assistantMaxSteps: number;
+  /** The most provider calls Auto makes on one task, from the person's last message (#288). */
+  assistantAutoSteps: number;
   /** The most seconds one reply of the assistant may take, outside a confirmed change's own wait. */
   assistantTurnSeconds: number;
 }
@@ -374,6 +376,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     exportMaxMinutes: whole("EXPORT_MAX_MINUTES", 0, 10_080) ?? 30,
     assistantOff: (value("ASSISTANT_OFF") ?? "false") === "true",
     assistantMaxSteps: whole("ASSISTANT_MAX_STEPS", 1, 200) ?? 20,
+    assistantAutoSteps: whole("ASSISTANT_AUTO_STEPS", 1, 200) ?? 25,
     assistantTurnSeconds: whole("ASSISTANT_TURN_SECONDS", 10, 3600) ?? 300,
   };
   const docsUrl = value("DOCS_URL");

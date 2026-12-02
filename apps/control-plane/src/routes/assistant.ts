@@ -22,7 +22,10 @@ import {
 } from "../kernel/errors.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { TenantParams } from "./shared.js";
+import { Id, TenantParams } from "./shared.js";
+
+/** The most flows and scripts a tenant admin may list as run without asking. */
+const UNASKED_MAX = 200;
 
 const Provider = Type.Union(
   [
@@ -61,6 +64,14 @@ const LastCheck = Type.Union(
   { description: "The last check of the saved key. Null when it has not been checked." },
 );
 
+const UnaskedRun = Type.Object({
+  resourceId: Id,
+  kind: Type.Union([Type.Literal("flow"), Type.Literal("script")]),
+  path: Type.String(),
+  title: Type.Union([Type.String(), Type.Null()]),
+  workspace: Type.Object({ id: Id, slug: Type.String(), name: Type.String() }),
+});
+
 const Settings = Type.Object({
   provider: Type.Union([Provider, Type.Null()], {
     description: "Null until a tenant admin chooses one.",
@@ -92,6 +103,14 @@ const Settings = Type.Object({
     description:
       "Members of the tenant who may use the assistant: those given `assistant:write` at the tenant, themselves or through a group, and not suspended or disabled.",
   }),
+  autoAllowed: Type.Boolean({
+    description:
+      "Whether people may turn on Auto in a chat, where the assistant works through a task by itself and still asks before what it can't undo (#288). Allowed unless turned off.",
+  }),
+  runWithoutAsking: Type.Array(UnaskedRun, {
+    description:
+      "The flows and scripts the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person.",
+  }),
 });
 
 const State = Type.Object({
@@ -109,6 +128,12 @@ const State = Type.Object({
   ),
   offBy: Type.Optional(
     Type.Union([Type.Literal("instance"), Type.Literal("operator"), Type.Literal("tenant")]),
+  ),
+  auto: Type.Optional(
+    Type.Boolean({
+      description:
+        "With `ready`: whether the caller may turn on Auto in a chat. False when a tenant admin turned Auto off (#288).",
+    }),
   ),
   readChats: Type.Optional(
     Type.Literal(true, {
@@ -133,7 +158,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const base = "/tenants/:t/assistant";
 
     const settingsOf = async (tenantId: string) => {
-      const [row, tenant, users] = await Promise.all([
+      const [row, tenant, users, unasked] = await Promise.all([
         db
           .selectFrom("tenant_assistant")
           .selectAll()
@@ -161,6 +186,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 )
             )
         `.execute(db),
+        unaskedOf(tenantId),
       ]);
       const stamp = (await credentialSetters(db, [row]))(row);
       return {
@@ -176,7 +202,37 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         offByInstance: kernel.config.limits.assistantOff,
         providers: offeredProviders(kernel),
         members: Number(users.rows[0]?.n ?? 0),
+        autoAllowed: row?.auto_allowed ?? true,
+        runWithoutAsking: unasked,
       };
+    };
+
+    /** The flows and scripts the assistant may run without asking, by workspace and path. */
+    const unaskedOf = async (tenantId: string) => {
+      const rows = await db
+        .selectFrom("assistant_unasked_run as u")
+        .innerJoin("resource as r", "r.id", "u.resource_id")
+        .innerJoin("workspace as w", "w.id", "u.workspace_id")
+        .select([
+          "u.resource_id",
+          "r.kind",
+          "r.path",
+          "r.title",
+          "w.id as workspace_id",
+          "w.slug as workspace_slug",
+          "w.name as workspace_name",
+        ])
+        .where("u.tenant_id", "=", tenantId)
+        .orderBy("w.name")
+        .orderBy("r.path")
+        .execute();
+      return rows.map((one) => ({
+        resourceId: one.resource_id,
+        kind: one.kind as "flow" | "script",
+        path: one.path,
+        title: one.title,
+        workspace: { id: one.workspace_id, slug: one.workspace_slug, name: one.workspace_name },
+      }));
     };
 
     app.get(
@@ -211,7 +267,14 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ? { state: "no_permission" as const, readChats: true as const }
             : { state: "no_permission" as const };
         }
-        return assistantStateOf(kernel, db, params.t);
+        const state = await assistantStateOf(kernel, db, params.t);
+        if (state.state !== "ready") return state;
+        const row = await db
+          .selectFrom("tenant_assistant")
+          .select("auto_allowed")
+          .where("tenant_id", "=", params.t)
+          .executeTakeFirst();
+        return { ...state, auto: row?.auto_allowed ?? true };
       },
     );
 
@@ -262,6 +325,19 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "The provider's key. A string sets it, null clears it, absent keeps it.",
               }),
             ),
+            autoAllowed: Type.Optional(
+              Type.Boolean({
+                description:
+                  "Whether people may turn on Auto in a chat. Turning it off turns Auto off in every chat of the tenant.",
+              }),
+            ),
+            runWithoutAsking: Type.Optional(
+              Type.Array(Id, {
+                maxItems: UNASKED_MAX,
+                uniqueItems: true,
+                description: `The whole list of flows and scripts, by resource id, the assistant may run without asking in Auto. Up to ${UNASKED_MAX}. Each must be a deployed flow or script of this tenant.`,
+              }),
+            ),
           }),
           response: { 200: Settings },
         },
@@ -272,13 +348,17 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body.model === undefined &&
           body.enabled === undefined &&
           body.monthlyCapTokens === undefined &&
-          body.key === undefined
+          body.key === undefined &&
+          body.autoAllowed === undefined &&
+          body.runWithoutAsking === undefined
         ) {
-          throw badRequest("Send a provider, model, enabled, monthlyCapTokens or key.");
+          throw badRequest(
+            "Send a provider, model, enabled, monthlyCapTokens, key, autoAllowed or runWithoutAsking.",
+          );
         }
         const existing = await db
           .selectFrom("tenant_assistant")
-          .select(["provider", "model", "enabled", "monthly_cap_tokens"])
+          .select(["provider", "model", "enabled", "monthly_cap_tokens", "auto_allowed"])
           .select((eb) => eb("credential", "is not", null).as("keySet"))
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
@@ -328,6 +408,25 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
         const capBefore = existing?.monthly_cap_tokens ? Number(existing.monthly_cap_tokens) : null;
         const cap = body.monthlyCapTokens !== undefined ? body.monthlyCapTokens : capBefore;
+        const autoBefore = existing?.auto_allowed ?? true;
+        const autoAllowed = body.autoAllowed ?? autoBefore;
+        // Each listed run must be a flow or script deployed in one of this tenant's workspaces.
+        const listed = body.runWithoutAsking
+          ? body.runWithoutAsking.length === 0
+            ? []
+            : await db
+                .selectFrom("resource")
+                .select(["id", "workspace_id", "kind", "path"])
+                .where("tenant_id", "=", params.t)
+                .where("id", "in", body.runWithoutAsking)
+                .where("kind", "in", ["flow", "script"])
+                .execute()
+          : undefined;
+        if (body.runWithoutAsking && listed && listed.length !== body.runWithoutAsking.length) {
+          throw badRequest(
+            "Each run listed must be a flow or script deployed in this tenant. One is not, or is gone: read the settings again.",
+          );
+        }
 
         await ctx.mutate(async (trx, audit) => {
           const sealed =
@@ -339,6 +438,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             model,
             enabled,
             monthly_cap_tokens: cap,
+            auto_allowed: autoAllowed,
             ...(sealed !== undefined && checked
               ? {
                   credential: sealed,
@@ -366,6 +466,48 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (model !== (existing?.model ?? null)) changed.model = model;
           if (enabled !== (existing?.enabled ?? false)) changed.enabled = enabled;
           if (cap !== capBefore) changed.monthlyCapTokens = cap;
+          if (autoAllowed !== autoBefore) {
+            changed.autoAllowed = autoAllowed;
+            // Auto turned off is off in every chat: none goes on by itself (#288).
+            if (!autoAllowed) {
+              await trx
+                .updateTable("assistant_conversation")
+                .set({ mode: "ask_first" })
+                .where("tenant_id", "=", params.t)
+                .where("mode", "=", "auto")
+                .execute();
+            }
+          }
+          if (listed) {
+            const before = await trx
+              .selectFrom("assistant_unasked_run")
+              .select("resource_id")
+              .where("tenant_id", "=", params.t)
+              .execute();
+            const had = new Set(before.map((one) => one.resource_id));
+            const now = new Set(listed.map((one) => one.id));
+            await trx
+              .deleteFrom("assistant_unasked_run")
+              .where("tenant_id", "=", params.t)
+              .execute();
+            if (listed.length > 0) {
+              await trx
+                .insertInto("assistant_unasked_run")
+                .values(
+                  listed.map((one) => ({
+                    resource_id: one.id,
+                    tenant_id: params.t,
+                    workspace_id: one.workspace_id,
+                  })),
+                )
+                .execute();
+            }
+            const added = listed.filter((one) => !had.has(one.id)).map((one) => one.path);
+            const removed = [...had].filter((id) => !now.has(id));
+            if (added.length > 0 || removed.length > 0) {
+              changed.runWithoutAsking = { added, removed: removed.length };
+            }
+          }
           await audit({
             action: "assistant.settings_changed",
             targetType: "tenant",

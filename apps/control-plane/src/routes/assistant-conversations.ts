@@ -41,6 +41,11 @@ const Tokens = Type.Object({
   output: Type.Integer({ description: "Tokens the provider wrote." }),
 });
 
+const Mode = Type.Union([Type.Literal("ask_first"), Type.Literal("auto")], {
+  description:
+    "`ask_first`: every change waits on a card for the person, the mode of every new chat. `auto`: the assistant works through the task by itself, running what can be undone (reads and drafts, and the runs a tenant admin listed), and every other change still waits on a card (#288).",
+});
+
 const Conversation = Type.Object({
   id: Id,
   title: Type.Union([Type.String(), Type.Null()], {
@@ -56,6 +61,7 @@ const Conversation = Type.Object({
   createdAt: Time,
   lastMessageAt: Time,
   tokens: Tokens,
+  mode: Mode,
 });
 
 const ReadablePart = Type.Union([
@@ -164,6 +170,13 @@ const Action = Type.Object({
   createdAt: Time,
   expiresAt: Time,
   decidedAt: Type.Union([Time, Type.Null()]),
+  auto: Type.Boolean({
+    description:
+      "Auto did it by itself, with no card (#288). It is listed in the chat with its result.",
+  }),
+  undoneAt: Type.Union([Time, Type.Null()], {
+    description: "When the person undid a draft Auto saved. Null while it stands.",
+  }),
 });
 
 const Month = Type.String({
@@ -206,6 +219,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           "c.last_message_at",
           "c.input_tokens",
           "c.output_tokens",
+          "c.mode",
           "w.id as workspace_id",
           "w.slug as workspace_slug",
           "w.name as workspace_name",
@@ -221,7 +235,24 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
       createdAt: iso(row.created_at),
       lastMessageAt: iso(row.last_message_at),
       tokens: { input: Number(row.input_tokens), output: Number(row.output_tokens) },
+      mode: row.mode,
     });
+    /** Refuses Auto when a tenant admin turned it off (#288). */
+    const mayAuto = async (tenantId: string) => {
+      const row = await db
+        .selectFrom("tenant_assistant")
+        .select("auto_allowed")
+        .where("tenant_id", "=", tenantId)
+        .executeTakeFirst();
+      if (row && !row.auto_allowed) {
+        throw new HttpError(
+          409,
+          "auto_off",
+          "A tenant admin turned Auto off for this tenant, so every change waits on a card for you.",
+        );
+      }
+    };
+
     const own = (tenantId: string, member: string, id: string) =>
       select()
         .where("c.id", "=", id)
@@ -307,6 +338,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             workspaceId: Type.Optional(
               Type.Union([Id, Type.Null()], { description: "The workspace it is started in." }),
             ),
+            mode: Type.Optional(Mode),
           }),
           response: { 201: Conversation },
         },
@@ -338,6 +370,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           );
         }
         if (workspaceId && !workspace) throw notFound("The workspace");
+        if (body.mode === "auto") await mayAuto(params.t);
         const id = newId();
         await ctx.keepPreference((keep) =>
           keep
@@ -348,6 +381,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
               member_id: member,
               workspace_id: workspaceId,
               title: title || null,
+              ...(body.mode ? { mode: body.mode } : {}),
             })
             .execute(),
         );
@@ -409,6 +443,8 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             "a.status",
             "a.created_at",
             "a.decided_at",
+            "a.auto",
+            "a.undone_at",
           ])
           .where("a.conversation_id", "=", params.id)
           .where("a.tenant_id", "=", params.t)
@@ -505,6 +541,8 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             createdAt: iso(action.created_at),
             expiresAt: iso(new Date(action.created_at.getTime() + ACTION_TTL_MS)),
             decidedAt: action.decided_at ? iso(action.decided_at) : null,
+            auto: action.auto,
+            undoneAt: action.undone_at ? iso(action.undone_at) : null,
           })),
         };
       },
@@ -515,22 +553,33 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
       {
         config: { access: access.tenant(READ), preference: true },
         schema: {
-          summary: "Rename one of the caller's conversations",
-          description: "Not audited: it is the caller's own, as a saved view is.",
+          summary: "Rename one of the caller's conversations, or turn Auto on or off in it",
+          description:
+            "`title` renames it. `mode` turns Auto on (`auto`) or off (`ask_first`) for this chat, which needs `assistant:write`, and is refused with `auto_off` when a tenant admin turned Auto off. Not audited: it is the caller's own, as a saved view is; what the assistant does in Auto is.",
           tags: ["assistant"],
           params: Params,
-          body: Type.Object({ title: Title }),
+          body: Type.Object({ title: Type.Optional(Title), mode: Type.Optional(Mode) }),
           response: { 200: Conversation },
         },
       },
       async ({ ctx, params, body }) => {
         const member = personOf(ctx, READ);
-        const title = body.title.trim();
-        if (!title) throw badRequest("A title needs a word in it.");
+        if (body.title === undefined && body.mode === undefined) {
+          throw badRequest("Send a title or a mode.");
+        }
+        const title = body.title?.trim();
+        if (body.title !== undefined && !title) throw badRequest("A title needs a word in it.");
+        if (body.mode !== undefined) {
+          await ctx.authorize(WRITE, { tenantId: params.t });
+          if (body.mode === "auto") await mayAuto(params.t);
+        }
         const changed = await ctx.keepPreference((keep) =>
           keep
             .updateTable("assistant_conversation")
-            .set({ title })
+            .set({
+              ...(title !== undefined ? { title } : {}),
+              ...(body.mode !== undefined ? { mode: body.mode } : {}),
+            })
             .where("id", "=", params.id)
             .where("tenant_id", "=", params.t)
             .where("member_id", "=", member)

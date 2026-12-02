@@ -2,9 +2,13 @@
  * The assistant's loop (#262, decision 0010, 9): the adapter, then the tools, then the adapter,
  * until the model ends its turn, a change waits for the person, or a limit is reached.
  *
- * - A tool whose effect runs (a read) is called at once, as the person, and its result is kept
- *   and sent back. Any other is never called here: it is kept as a pending action, and the reply
- *   ends `waiting` until the person decides it.
+ * - What each call does is the gate's (`GATE`, decision 0010, 3), by the chat's mode and the
+ *   tool's effect. A read is called at once, as the person, and its result is kept and sent back.
+ * - In Auto (#288), what can be undone (a draft) and a flow or script the tenant admin listed run
+ *   by themselves too, each kept as an action marked `auto`, so the chat lists it and the audit
+ *   says so. A draft open in an editor is still the person's: it waits for Apply.
+ * - Anything else is never called here: it is kept as a pending action (a question too), and the
+ *   reply ends `waiting` until the person decides it.
  * - Every input is checked against its tool's schema before anything is done with it.
  * - The reply ends when its signal does: the person's Stop, a lost connection, or the time limit.
  *   A tool already running is let finish, and its result is kept.
@@ -24,8 +28,16 @@ import { type AssistantProvider, type AssistantStop, newId } from "@volvel/db";
 import type { Db } from "../audit.js";
 import { addResults, appendMessage } from "../conversations.js";
 import { HttpError } from "../errors.js";
-import { type AssistantTool, asks, inputProblem, summaryOf } from "./tools.js";
-import { type ReplyStop, type StopDetail, stopWords } from "./words.js";
+import {
+  type AssistantTool,
+  type ChatMode,
+  gateOf,
+  inputProblem,
+  type Summary,
+  summaryOf,
+  type ToolChat,
+} from "./tools.js";
+import { autoSummary, type ReplyStop, type StopDetail, stopWords } from "./words.js";
 
 /** What the stream sends, in order (#262). */
 export type ReplyEvent =
@@ -54,6 +66,9 @@ export const HISTORY_MAX_CHARS = 400_000;
 /** How long a pending action waits for the person. */
 export const ACTION_TTL_MS = 30 * 60_000;
 
+/** The most steps Auto takes on one task, from the person's last message, unless set (#288). */
+export const AUTO_STEPS = 25;
+
 /** Why the signal ended a reply. */
 export type Ended = "stopped" | "limit";
 
@@ -71,6 +86,22 @@ export interface ReplySetup {
   system: string;
   tools: AssistantTool[];
   maxSteps: number;
+  /** The chat's mode (#288). Ask first when absent. */
+  mode?: ChatMode;
+  /** In Auto: the flows and scripts the tenant admin lets the assistant run without asking. */
+  listed?: ReadonlySet<string>;
+  /** In Auto: the most steps one task may take, from the person's last message (#288). */
+  autoSteps?: number;
+  /**
+   * The conversation as the tools were given it: the loop names on it the action Auto runs, so
+   * what the call writes says so.
+   */
+  chat?: ToolChat;
+  /**
+   * Why a draft's change must wait for Apply, when its draft is open in an editor (#276): Auto
+   * never saves behind one. Nothing when it is open nowhere.
+   */
+  draftOpen?: (diff: JSONValue | undefined) => string | undefined;
   /** Ends the reply: the person's Stop, a lost connection, or the time limit. */
   signal: AbortSignal;
   /** Why the signal ended it, once it has. */
@@ -204,11 +235,16 @@ const toolLine = (name: string, phase: "running" | "done" | "failed", words?: st
  */
 export async function runReply(setup: ReplySetup): Promise<void> {
   const { emit } = setup;
+  const mode: ChatMode = setup.mode ?? "ask_first";
+  const listed = setup.listed ?? new Set<string>();
   let messages = await loadHistory(setup.db, setup.conversationId, setup.tenantId);
   /** The last message this reply kept, which its stop is written on. */
   let lastKept: string | undefined;
   let steps = 0;
   let cut = false;
+  // In Auto, the steps are the task's: counted from the person's last message, across replies.
+  const lastSaid = messages.map((one) => one.role).lastIndexOf("user");
+  let taskSteps = messages.slice(lastSaid + 1).filter((one) => one.role === "assistant").length;
 
   const keepMessage = (
     role: Message["role"],
@@ -235,7 +271,14 @@ export async function runReply(setup: ReplySetup): Promise<void> {
 
   /** Ends the reply: its stop on the last message kept, or on an empty one when none was. */
   const finish = async (reason: ReplyStop, detail: StopDetail = {}) => {
-    const message = stopWords(reason, { provider: setup.provider, cut, ...detail });
+    // Auto sums up what it did by itself in the task, once the task ends (#288).
+    const done = mode === "auto" && reason === "end" ? await autoDone() : [];
+    const message =
+      done.length > 0
+        ? [autoSummary(done), stopWords(reason, { provider: setup.provider, cut, ...detail })]
+            .filter(Boolean)
+            .join(" ")
+        : stopWords(reason, { provider: setup.provider, cut, ...detail });
     if (lastKept) {
       const id = lastKept;
       await setup.keep((db) =>
@@ -250,6 +293,28 @@ export async function runReply(setup: ReplySetup): Promise<void> {
     }
     emit({ type: "saved", messageId: lastKept });
     emit({ type: "stop", reason, message });
+  };
+
+  /** What Auto did by itself since the person's last message, and was not undone. */
+  const autoDone = async () => {
+    const since = await setup.db
+      .selectFrom("assistant_message")
+      .select((eb) => eb.fn.max("seq").as("seq"))
+      .where("conversation_id", "=", setup.conversationId)
+      .where("role", "=", "user")
+      .executeTakeFirst();
+    return setup.db
+      .selectFrom("assistant_action as a")
+      .innerJoin("assistant_message as m", "m.id", "a.message_id")
+      .select(["a.summary", "a.tool"])
+      .where("a.conversation_id", "=", setup.conversationId)
+      .where("a.auto", "=", true)
+      .where("a.status", "=", "done")
+      .where("a.undone_at", "is", null)
+      .where("m.seq", ">", Number(since?.seq ?? 0))
+      .orderBy("m.seq")
+      .orderBy("a.position")
+      .execute();
   };
 
   const endedWords = (): [ReplyStop, StopDetail] => {
@@ -267,11 +332,16 @@ export async function runReply(setup: ReplySetup): Promise<void> {
   try {
     for (;;) {
       if (setup.signal.aborted) return await finish(...endedWords());
-      if (steps >= setup.maxSteps) {
+      if (mode === "auto") {
+        // Auto's own limit is the task's, and stands in for the reply's (#288).
+        const most = setup.autoSteps ?? AUTO_STEPS;
+        if (taskSteps >= most) return await finish("limit", { limit: { kind: "auto", steps: most } });
+      } else if (steps >= setup.maxSteps) {
         return await finish("limit", { limit: { kind: "steps", steps: setup.maxSteps } });
       }
       if (await setup.capReached()) return await finish("cap_reached");
       steps += 1;
+      taskSteps += 1;
       const fitted = fitHistory(messages);
       cut ||= fitted.cut;
       const step: Step = { parts: [], text: "" };
@@ -365,17 +435,25 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         if (problem) return { call, tool, result: { content: problem, isError: true } } as const;
         return { call, tool, input: call.input as Record<string, unknown> } as const;
       });
-      const asking = decided.filter(
-        (
-          one,
-        ): one is (typeof decided)[number] & {
-          tool: AssistantTool;
-          input: Record<string, unknown>;
-        } => "input" in one && one.tool !== undefined && asks(one.tool),
+      type Valid = (typeof decided)[number] & {
+        tool: AssistantTool;
+        input: Record<string, unknown>;
+      };
+      const valid = (one: (typeof decided)[number]): one is Valid =>
+        "input" in one && one.tool !== undefined;
+      // What the gate says of each: a read runs now; in Auto, a draft or a listed run runs by
+      // itself once its card's words are written; anything else waits on a card.
+      const reads = new Set(
+        decided.filter(valid).flatMap((one) =>
+          one.tool.effect === "read" && gateOf(one.tool, mode, listed) === "runs"
+            ? [one.call.id]
+            : [],
+        ),
       );
-      // What each change will do, for its card. A tool may refuse here, before anything is
-      // proposed (a draft in a production workspace, a body that is not a flow): the model is
-      // told why, in the editor's words, and no card is drawn (#266).
+      const asking = decided.filter(valid).filter((one) => !reads.has(one.call.id));
+      // What each change will do, for its card or Auto's list. A tool may refuse here, before
+      // anything is proposed (a draft in a production workspace, a body that is not a flow): the
+      // model is told why, in the editor's words, and no card is drawn (#266).
       const proposed = await Promise.all(
         asking.map(async (one) => {
           try {
@@ -391,9 +469,19 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       const refusedBefore = new Map(
         proposed.flatMap((each) => ("refused" in each ? [[each.one.call.id, each.refused]] : [])),
       );
-      const waiting = proposed.flatMap((each) =>
-        "summary" in each && each.summary ? [{ ...each.one, summary: each.summary }] : [],
-      );
+      type Proposed = Valid & { summary: Summary; auto: boolean };
+      const ready: Proposed[] = proposed.flatMap((each) => {
+        if (!("summary" in each) || !each.summary) return [];
+        const { one, summary } = each;
+        // A draft open in an editor waits for Apply there, in Auto too (#276, decision 0010, 3).
+        const auto =
+          gateOf(one.tool, mode, listed) === "runs" &&
+          !(one.tool.effect === "draft" && setup.draftOpen?.(summary.diff));
+        return [{ ...one, summary, auto }];
+      });
+      const waiting = ready.filter((one) => !one.auto);
+      const byItself = ready.filter((one) => one.auto);
+      const questions = waiting.filter((one) => one.tool.effect === "ask").length;
       const assistantId = await keepMessage("assistant", step.parts, {
         usage: step.usage,
         stop: waiting.length > 0 ? "waiting" : "tool",
@@ -431,7 +519,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           });
           continue;
         }
-        if (!("input" in one) || !one.tool || asks(one.tool)) continue;
+        if (!("input" in one) || !one.tool || !reads.has(one.call.id)) continue;
         emit({
           type: "tool",
           id: one.call.id,
@@ -455,11 +543,93 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           isError: answer.isError,
         });
       }
+      // What Auto runs by itself: each kept as an action marked `auto`, named on the call so
+      // what it writes says so, and run as the person with the action's id as its key (#288).
+      for (const one of byItself) {
+        const { summary, diff } = one.summary;
+        const id = newId();
+        const position = calls.indexOf(one.call);
+        await setup.keep((db) =>
+          db
+            .insertInto("assistant_action")
+            .values({
+              id,
+              tenant_id: setup.tenantId,
+              conversation_id: setup.conversationId,
+              message_id: assistantId,
+              call_id: one.call.id,
+              position,
+              workspace_id: setup.workspaceId,
+              tool: one.tool.name,
+              input: JSON.stringify(one.input),
+              permission: one.tool.permission ?? null,
+              summary,
+              diff: diff === undefined ? null : JSON.stringify(diff),
+              status: "running",
+              auto: true,
+            })
+            .execute(),
+        );
+        emit({
+          type: "tool",
+          id: one.call.id,
+          name: one.tool.name,
+          phase: "running",
+          summary: `Doing it by itself: ${summary}`,
+        });
+        const settle = (status: "done" | "failed", content: JSONValue) =>
+          setup.keep((db) =>
+            db
+              .updateTable("assistant_action")
+              .set({ status, result: JSON.stringify(content), decided_at: new Date() })
+              .where("id", "=", id)
+              .execute(),
+          );
+        if (setup.chat) {
+          setup.chat.actionId = id;
+          setup.chat.mode = "auto";
+        }
+        let answer: Awaited<ReturnType<typeof callTool>>;
+        try {
+          answer = await callTool(one.tool, one.input, {
+            idempotencyKey: id,
+            ...(diff !== undefined && diff !== null ? { proposal: diff } : {}),
+          });
+        } catch (error) {
+          await settle(
+            "failed",
+            "It failed on the instance, and was not done. An operator can find what happened in the instance's logs.",
+          );
+          throw error;
+        } finally {
+          if (setup.chat) {
+            setup.chat.actionId = undefined;
+            setup.chat.mode = undefined;
+          }
+        }
+        await settle(answer.isError ? "failed" : "done", answer.content);
+        emit({
+          type: "tool",
+          id: one.call.id,
+          name: one.tool.name,
+          phase: answer.isError ? "failed" : "done",
+          summary: answer.isError
+            ? `${one.tool.name} did not work${answer.words ? `: ${answer.words}` : "."}`
+            : `Done by itself: ${summary}`,
+        });
+        results.push({
+          type: "tool_result",
+          callId: one.call.id,
+          name: one.tool.name,
+          content: answer.content,
+          isError: answer.isError,
+        });
+      }
       await keepMessage("tool", results);
       messages = [...messages, { role: "tool", parts: results }];
 
       if (waiting.length > 0) {
-        const actions = waiting.map((one, position) => {
+        const actions = waiting.map((one) => {
           const { summary, diff } = one.summary;
           return {
             id: newId(),
@@ -467,7 +637,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             conversation_id: setup.conversationId,
             message_id: assistantId,
             call_id: one.call.id,
-            position,
+            position: calls.indexOf(one.call),
             workspace_id: setup.workspaceId,
             tool: one.tool.name,
             input: JSON.stringify(one.input),
@@ -486,7 +656,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             ...(action.diff !== null ? { diff: JSON.parse(action.diff) as JSONValue } : {}),
           });
         }
-        return await finish("waiting", { waiting: actions.length });
+        return await finish("waiting", { waiting: actions.length, questions });
       }
     }
   } catch (error) {

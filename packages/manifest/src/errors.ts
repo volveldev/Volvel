@@ -373,6 +373,11 @@ export const ERROR_CODES = {
     "That change is no longer waiting",
     "It was already done, declined or failed, or it waited too long and expired. The response says which. Ask the assistant again if you still want it.",
   ),
+  auto_off: code(
+    409,
+    "Auto is turned off for this tenant",
+    "A tenant admin turned Auto off under Governance › AI assistant, so every change the assistant wants waits on a card for you. Chats go on in Ask first.",
+  ),
   draft_open: code(
     409,
     "The draft is open in an editor",

@@ -331,6 +331,9 @@ export const PREFERENCE_ROUTES: ReadonlySet<string> = new Set([
   // tool's, through the write path, audited as the person (#262).
   "POST /api/v1/tenants/:t/assistant/conversations/:id/messages",
   "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId",
+  // Undo of a draft Auto saved: the draft is put back as the person, audited; the mark that it
+  // was undone is theirs (#288).
+  "POST /api/v1/tenants/:t/assistant/conversations/:id/actions/:actionId/undo",
 ]);
 
 /** Installs the hooks that resolve the caller and enforce each route's declared access. */

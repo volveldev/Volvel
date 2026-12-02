@@ -522,6 +522,7 @@ export async function importTenant(
       dashboard_share: ["dashboard_id", "member_dashboard"],
       assistant_message: ["conversation_id", "assistant_conversation"],
       assistant_action: ["conversation_id", "assistant_conversation"],
+      assistant_unasked_run: ["resource_id", "resource"],
     };
     const owning = await sql<{ table: string; column: string }>`
       select table_name as "table", column_name as "column" from information_schema.columns

@@ -373,7 +373,7 @@ describe("the settings", () => {
     expect(await stateOf(user)).toEqual({ state: "off", offBy: "tenant" });
     const on = await alice.put(settings(), { enabled: true });
     expect(on.status, JSON.stringify(on.body)).toBe(200);
-    expect(await stateOf(user)).toEqual({ state: "ready" });
+    expect(await stateOf(user)).toEqual({ state: "ready", auto: true });
     // The tenant admin holds the settings, and still not the assistant.
     expect(await stateOf(alice)).toEqual({ state: "no_permission" });
   });
@@ -433,7 +433,7 @@ describe("the settings", () => {
       });
       expect(moved.status, JSON.stringify(moved.body)).toBe(200);
       expect(moved.body).toMatchObject({ provider: "openai", model: "sol", keySet: true });
-      expect(await stateOf(people.ursula?.client as Client)).toEqual({ state: "ready" });
+      expect(await stateOf(people.ursula?.client as Client)).toEqual({ state: "ready", auto: true });
       const back = await alice.put(settings(), {
         provider: "scripted",
         key: SCRIPTED_KEY,
@@ -466,7 +466,7 @@ describe("the settings", () => {
     expect((await t.admin.patch(`/tenants/${tenant}`, { assistantBlocked: false })).status).toBe(
       200,
     );
-    expect(await stateOf(user)).toEqual({ state: "ready" });
+    expect(await stateOf(user)).toEqual({ state: "ready", auto: true });
   });
 
   test("ASSISTANT_OFF turns it off for every tenant, whatever their settings say", async () => {
@@ -479,7 +479,7 @@ describe("the settings", () => {
     } finally {
       t.kernel.config.limits.assistantOff = false;
     }
-    expect(await stateOf(user)).toEqual({ state: "ready" });
+    expect(await stateOf(user)).toEqual({ state: "ready", auto: true });
   });
 
   test("clearing the key turns the assistant off", async () => {

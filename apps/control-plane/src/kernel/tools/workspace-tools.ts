@@ -145,8 +145,13 @@ export interface WorkspaceToolOptions {
    * never is (decision 0010, 5).
    */
   mask: "others" | "always";
-  /** For the assistant: the conversation, and the confirmed action, added to what a call writes. */
-  context?: { conversationId: string; actionId?: string | undefined } | undefined;
+  /**
+   * For the assistant: the conversation, the action, and `mode: "auto"` for what Auto runs by
+   * itself (#288), added to what a call writes. Read when the call writes.
+   */
+  context?:
+    | { conversationId: string; actionId?: string | undefined; mode?: "auto" | undefined }
+    | undefined;
 }
 
 /**
@@ -162,12 +167,15 @@ export async function workspaceTools(
 ): Promise<Tool[]> {
   const { db } = kernel;
   const { via, mask } = options;
-  const context = options.context
-    ? {
-        conversationId: options.context.conversationId,
-        ...(options.context.actionId ? { actionId: options.context.actionId } : {}),
-      }
-    : {};
+  /** What a call writes of the assistant's conversation, as it is when the call writes. */
+  const contextNow = () =>
+    options.context
+      ? {
+          conversationId: options.context.conversationId,
+          ...(options.context.actionId ? { actionId: options.context.actionId } : {}),
+          ...(options.context.mode ? { mode: options.context.mode } : {}),
+        }
+      : {};
   // An outside agent may pass its own key for a safe retry. The assistant's model is not offered
   // one: a confirmed action's id is its key.
   const ownKey = via === "mcp";
@@ -305,6 +313,7 @@ export async function workspaceTools(
         outputSchema: runAnswerSchema(body.output),
         failed: endedBadly,
         effect: "operate",
+        resourceId: resource.id,
         permission: "run:write",
         describe: async (args) => ({
           summary: `Run \`${resource.path}\`${await given(args, keyName, declared)}.`,
@@ -331,7 +340,7 @@ export async function workspaceTools(
               workspaceId: workspace.id,
               script: resource.path,
               input,
-              trigger: { type: "manual", detail: { via, ...context } },
+              trigger: { type: "manual", detail: { via, ...contextNow() } },
               startedBy: { type: ctx.principal.type, id: ctx.principal.id },
               ...(idempotencyKey ? { idempotencyKey } : {}),
             });
@@ -341,7 +350,7 @@ export async function workspaceTools(
               targetId: result.run.id,
               tenantId: workspace.tenantId,
               workspaceId: workspace.id,
-              details: { script: resource.path, via, ...context },
+              details: { script: resource.path, via, ...contextNow() },
             });
             return result;
           });
@@ -376,6 +385,7 @@ export async function workspaceTools(
         outputSchema: FLOW_ANSWER_SCHEMA,
         failed: endedBadly,
         effect: "operate",
+        resourceId: resource.id,
         permission: "flow_run:write",
         describe: async (args) => ({
           summary: `Start \`${resource.path}\`${await given(args, keyName, declared)}.`,
@@ -402,7 +412,7 @@ export async function workspaceTools(
               workspaceId: workspace.id,
               flow: resource.path,
               input,
-              trigger: { type: "manual", detail: { via, ...context } },
+              trigger: { type: "manual", detail: { via, ...contextNow() } },
               startedBy: { type: ctx.principal.type, id: ctx.principal.id },
               ...(idempotencyKey ? { idempotencyKey } : {}),
             });
@@ -412,7 +422,7 @@ export async function workspaceTools(
               targetId: result.flowRun.id,
               tenantId: workspace.tenantId,
               workspaceId: workspace.id,
-              details: { flow: resource.path, via, ...context },
+              details: { flow: resource.path, via, ...contextNow() },
             });
             return result;
           });
@@ -639,7 +649,7 @@ export async function workspaceTools(
               title: result.title,
               comment: comment ?? null,
               via,
-              ...context,
+              ...contextNow(),
             },
           });
           return result;

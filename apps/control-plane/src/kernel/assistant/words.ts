@@ -34,10 +34,19 @@ export interface StopDetail {
   provider?: AssistantProvider | undefined;
   /** The adapter's error, for `error` and `rate_limited`: its words are the provider's case. */
   error?: TurnError | undefined;
-  /** Which limit: the steps (`ASSISTANT_MAX_STEPS`) or the time (`ASSISTANT_TURN_SECONDS`). */
-  limit?: { kind: "steps"; steps: number } | { kind: "time"; seconds: number } | undefined;
-  /** How many changes wait for the person, for `waiting`. */
+  /**
+   * Which limit: the steps (`ASSISTANT_MAX_STEPS`), the time (`ASSISTANT_TURN_SECONDS`), or Auto's
+   * steps for one task (`ASSISTANT_AUTO_STEPS`, #288).
+   */
+  limit?:
+    | { kind: "steps"; steps: number }
+    | { kind: "time"; seconds: number }
+    | { kind: "auto"; steps: number }
+    | undefined;
+  /** How many changes wait for the person, for `waiting`, questions included. */
   waiting?: number | undefined;
+  /** How many of those are questions the assistant asked (`ask_person`, #288). */
+  questions?: number | undefined;
   /** Older messages were left out of what was sent, for `end`. */
   cut?: boolean | undefined;
 }
@@ -67,6 +76,11 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
     case "end":
       return detail.cut ? CUT_WORDS : "";
     case "waiting":
+      if ((detail.questions ?? 0) > 0) {
+        return detail.questions === (detail.waiting ?? 1)
+          ? "The assistant asked you a question, and waits for your answer. Choose one, or write your own."
+          : "The assistant asked you a question, and proposed a change that waits for you. Answer, and press Do it or Don't on the change.";
+      }
       return (detail.waiting ?? 1) > 1
         ? `The assistant proposed ${detail.waiting} changes, and nothing is done yet. Press Do it on each to make it, in order, or Don't.`
         : "The assistant proposed a change, and nothing is done yet. Press Do it to make it (Apply, when its draft is open here), or Don't.";
@@ -84,6 +98,9 @@ export function stopWords(reason: ReplyStop, detail: StopDetail = {}): string {
     case "cap_reached":
       return capWords();
     case "limit":
+      if (detail.limit?.kind === "auto") {
+        return `Auto took ${detail.limit.steps} steps on this task, the most it takes by itself, and stopped. What it did is listed above. Say how to go on, and it takes up to ${detail.limit.steps} more. An operator sets the limit with ASSISTANT_AUTO_STEPS.`;
+      }
       return detail.limit?.kind === "time"
         ? `The reply took ${duration(detail.limit.seconds)}, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_TURN_SECONDS.`
         : `The assistant took ${detail.limit?.steps ?? 20} steps without finishing, the most one reply may take, and was stopped. Ask it to go on, or ask for less at a time. An operator sets the limit with ASSISTANT_MAX_STEPS.`;
@@ -107,6 +124,10 @@ export const WROTE_AGAIN = "wrote again";
 export const WROTE_AGAIN_RESULT =
   "The person wrote a new message instead of confirming this, so it was declined and not done. Do not say it was done; propose it again only if they still ask for it.";
 
+/** What the model is told of a draft Auto saved, once the person undid it (#288). */
+export const UNDONE_RESULT =
+  "The person pressed Undo on this afterwards: the draft is back as it was before you saved it. Do not count on it; save it again only if they ask.";
+
 /** What the person reads when they press a change that is no longer waiting. */
 export const CLOSED_WORDS = {
   running: "This is being done now.",
@@ -115,3 +136,19 @@ export const CLOSED_WORDS = {
   failed: "This was tried, and it failed. Ask again if you still want it.",
   expired: "This was not done. Ask again if you still want it.",
 } as const;
+
+/** A card's words for what will happen, as what was done: "Save a draft" is "Saved a draft". */
+const PAST: Record<string, string> = { Save: "Saved", Run: "Ran", Start: "Started", Use: "Used" };
+const doneWords = (summary: string) => {
+  const first = summary.replace(/\.$/, "").split(". ")[0] ?? summary;
+  const verb = first.split(" ")[0] ?? "";
+  return PAST[verb] ? `${PAST[verb]}${first.slice(verb.length)}` : first;
+};
+
+/** What the stop says Auto did by itself in a task, once it ends (#288). */
+export function autoSummary(done: { summary: string }[]): string {
+  if (done.length === 0) return "";
+  const shown = done.slice(0, 5).map((one) => doneWords(one.summary));
+  const more = done.length > 5 ? `; and ${done.length - 5} more` : "";
+  return `Auto did ${done.length === 1 ? "this" : `these ${done.length} things`} by itself in this task: ${shown.join("; ")}${more}. Each is listed above, with Undo for a draft.`;
+}

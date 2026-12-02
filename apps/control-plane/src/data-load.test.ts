@@ -34,6 +34,7 @@ beforeAll(async () => {
         exportMaxMinutes: 30,
         assistantOff: false,
         assistantMaxSteps: 20,
+        assistantAutoSteps: 25,
         assistantTurnSeconds: 300,
       },
     },

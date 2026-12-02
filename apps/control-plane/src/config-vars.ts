@@ -269,6 +269,12 @@ export const CONFIG_VARS = {
     description:
       "The most calls to the provider one reply of the assistant may make, from 1 to 200. Past it the reply stops and says so.",
   },
+  ASSISTANT_AUTO_STEPS: {
+    group: "Assistant",
+    default: "25",
+    description:
+      "The most calls to the provider the assistant makes by itself on one task in Auto, from the person's last message, from 1 to 200. Past it the assistant stops and says so.",
+  },
   ASSISTANT_TURN_SECONDS: {
     group: "Assistant",
     default: "300",
