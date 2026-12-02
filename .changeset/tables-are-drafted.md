@@ -16,4 +16,9 @@
   is dropped: the data is kept, and comes back with the column or the table.
 - Rows are not drafted: adding and changing rows works as before. Bring back, take over from code
   and retire are drafts too. A production workspace takes no drafts; its tables change by
-  promotion. `PUT …/resources/<table>` still writes a table at once, for scripts and the CLI.
+  promotion. `PUT …/resources/<table>` still writes a table at once, as it does every other kind
+  of resource, for scripts and setup that call the API.
+- **Tables made in the console are now promoted to production.** A deploy of drafts takes the
+  workspace's console tables as they stand, as it takes scripts and flows, so promoting the
+  workspace brings them to production. Before, a table made in the console stayed in that
+  workspace. Check what your development workspace holds before its next promotion.
