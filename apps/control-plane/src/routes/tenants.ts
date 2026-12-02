@@ -865,6 +865,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
         return ctx.mutate((trx, audit) =>
           keepingAnAdmin(trx, params.t, async () => {
+            await ctx.authorizeAgain(trx);
             const changed = await trx
               .updateTable("tenant_member")
               .set({
@@ -909,6 +910,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params }, reply) => {
         await ctx.mutate((trx, audit) =>
           keepingAnAdmin(trx, params.t, async () => {
+            await ctx.authorizeAgain(trx);
             const removed = await trx
               .deleteFrom("tenant_member")
               .where("tenant_id", "=", params.t)
@@ -1287,6 +1289,7 @@ export function tenantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params }, reply) => {
         await ctx.mutate((trx, audit) =>
           keepingAnAdmin(trx, params.t, async () => {
+            await ctx.authorizeAgain(trx);
             const removed = await trx
               .deleteFrom("group_member")
               .where("group_id", "=", params.g)

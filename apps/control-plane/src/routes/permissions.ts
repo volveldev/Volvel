@@ -598,6 +598,17 @@ export function permissionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
         await ctx.mutate((trx, audit) =>
           keepingAnAdmin(trx, params.t, async () => {
+            // Asked again under the guard's lock: whoever lost their own access while this
+            // waited changes nothing.
+            await ctx.authorize(
+              "binding:write",
+              {
+                tenantId: params.t,
+                workspaceId: binding.workspace_id ?? undefined,
+                resourceId: binding.resource_id ?? undefined,
+              },
+              trx,
+            );
             await trx.deleteFrom("binding").where("id", "=", binding.id).execute();
             await audit({
               action: "binding.deleted",

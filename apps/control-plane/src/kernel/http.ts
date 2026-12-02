@@ -5,6 +5,7 @@ import {
   type Actor,
   ANONYMOUS,
   type Audit,
+  type Db,
   mutate,
   type Principal,
   type Trx,
@@ -138,6 +139,8 @@ export class RequestContext {
   insideOnly = false;
   /** Set when the request named a resource by a path it no longer has. The answer says so. */
   moved: AliasUse | undefined;
+  /** The permission the route asks and where, as its access rule was checked on the way in. */
+  asked: { permission: string; target: Target } | undefined;
   readonly #request: FastifyRequest;
   /**
    * What this request has read to decide on a place, kept only by a request that changes
@@ -199,14 +202,25 @@ export class RequestContext {
    * The single authorization check. Throws 404 when the caller has no standing
    * in the tenant, so tenant IDs cannot be probed, and 403 or 401 otherwise.
    */
-  async authorize(permission: string, target: Target): Promise<void> {
-    const decision = await check(this.db, this.principal, permission, target, this.#standing);
+  async authorize(permission: string, target: Target, db: Db | Trx = this.db): Promise<void> {
+    const decision = await check(db, this.principal, permission, target, this.#standing);
     if (!decision.allowed) {
       if (this.principal.type === "anonymous") throw unauthenticated();
       if (!decision.related) throw notFound("The tenant");
       throw forbidden(permission);
     }
     await this.#noteOperatorAccess(decision, permission, target);
+  }
+
+  /**
+   * Asks the route's own access rule again, read in `trx`. A change that waits for a lock calls it
+   * once the lock is its own, so the caller is judged by where they stand then, not when the
+   * request came in: an admin whose place in the tenant was taken while they waited is answered
+   * as one who has none, and changes nothing.
+   */
+  async authorizeAgain(trx: Trx): Promise<void> {
+    if (!this.asked) throw new Error("This route's access was not checked by a permission.");
+    await this.authorize(this.asked.permission, this.asked.target, trx);
   }
 
   /**
@@ -370,6 +384,7 @@ export function installAccessControl(app: FastifyInstance, kernel: Kernel) {
       ctx.insideOnly = true;
     } else {
       await ctx.authorize(declared.permission, target);
+      ctx.asked = { permission: declared.permission, target };
     }
     if (declared.scope === "workspace") {
       ctx.workspace = await findWorkspace(kernel, tenantId, params.w as string);
