@@ -471,6 +471,17 @@
         },
         { "type": "usage", "input": 1500, "output": 120 }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "where is that in the help",
+      "events": [
+        {
+          "type": "text",
+          "text": "Approvals are explained on [the Approvals page of the help](?help=operate-approvals): who is asked, where they decide, and what happens on each answer."
+        },
+        { "type": "usage", "input": 1400, "output": 30 }
+      ]
     }
   ]
 }

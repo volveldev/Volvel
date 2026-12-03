@@ -29,6 +29,10 @@ export interface HelpState {
   target: HelpTarget | undefined;
   /** The assistant's conversation. None: a new chat, made when its first message is sent. */
   conversation: string | undefined;
+  /** The help shows a page a chat led to: it offers the way back to that chat (#385). */
+  fromChat: boolean;
+  /** The assistant did something while its tab was not shown: the tab carries a dot (#385). */
+  unread: boolean;
 }
 
 const CLOSED: HelpState = {
@@ -37,6 +41,8 @@ const CLOSED: HelpState = {
   topic: undefined,
   target: undefined,
   conversation: undefined,
+  fromChat: false,
+  unread: false,
 };
 
 let section: string | undefined;
@@ -55,7 +61,7 @@ function set(next: Partial<HelpState>) {
 function retopic() {
   const topic = declared.at(-1)?.topic ?? section;
   // Another screen: what was followed from the last one is left behind.
-  if (topic !== state.topic) set({ topic, target: undefined });
+  if (topic !== state.topic) set({ topic, target: undefined, fromChat: false });
 }
 
 /** Says the topic of where the reader is in the navigation. The shell's, and nobody else's. */
@@ -99,7 +105,28 @@ function opening() {
 /** Opens the slot on the help: at the screen's own help, or at something else. */
 export function openHelp(target?: HelpTarget) {
   opening();
-  set(target ? { open: true, tab: "help", target } : { open: true, tab: "help" });
+  set(
+    target
+      ? { open: true, tab: "help", target, fromChat: false }
+      : { open: true, tab: "help", fromChat: false },
+  );
+}
+
+/**
+ * Opens a page of the help that a chat led to, by a link the person clicked or one the assistant
+ * opened. The help then offers "Back to chat", to the same chat at the same place (#385).
+ */
+export function openHelpFromChat(target: HelpTarget) {
+  opening();
+  set({ open: true, tab: "help", target, fromChat: true });
+}
+
+/**
+ * Another page, chosen inside the help. A page reached from a chat keeps its way back: the reader
+ * is still on the errand the chat sent them on.
+ */
+export function followHelp(target: HelpTarget) {
+  set({ open: true, tab: "help", target });
 }
 
 /**
@@ -111,8 +138,19 @@ export function openAssistant(conversation?: string | null) {
   set({
     open: true,
     tab: "assistant",
+    fromChat: false,
+    unread: false,
     ...(conversation === undefined ? {} : { conversation: conversation ?? undefined }),
   });
+}
+
+/**
+ * The assistant wrote, read or proposed something. While its tab is not what the person sees, the
+ * tab says so with a dot until it is shown (#385).
+ */
+export function noteAssistantActivity() {
+  if (state.open && state.tab === "assistant") return;
+  set({ unread: true });
 }
 
 /** The assistant's conversation is now this one: a new chat, once its first message made it. */
@@ -155,14 +193,17 @@ export function toggleAssistant() {
   else openAssistant();
 }
 
-/** Shows a tab of the open slot. */
+/**
+ * Shows a tab of the open slot. The assistant's, once shown, has nothing unread, and the help is
+ * no longer on an errand from the chat.
+ */
 export function showTab(tab: SlotTab) {
-  set({ tab });
+  set(tab === "assistant" ? { tab, unread: false, fromChat: false } : { tab });
 }
 
 /** Goes back to the screen's own help. */
 export function showPageHelp() {
-  set({ target: undefined });
+  set({ target: undefined, fromChat: false });
 }
 
 /** The topic the screen has now, for a test or a caller outside a component. */
@@ -183,11 +224,43 @@ export function useHelp(): HelpState {
   );
 }
 
+/**
+ * Where each tab, and each chat, was scrolled to, for the page's session (#385): a tab shown again,
+ * a chat opened again, or the slot opened again, is where the person left it. `bottom` says they
+ * were at the end, which a chat that has grown since keeps following.
+ */
+export interface ScrollPlace {
+  top: number;
+  bottom: boolean;
+}
+
+const places = new Map<string, ScrollPlace>();
+
+/** Keeps where a scrolling region of the slot is, under its key ("page …" for the help, "chat …" for a chat). */
+export function keepPlace(key: string, place: ScrollPlace) {
+  places.set(key, place);
+}
+
+/** Where a scrolling region of the slot was left, if it was. */
+export function placeOf(key: string): ScrollPlace | undefined {
+  return places.get(key);
+}
+
 /** For tests: as if nothing had been opened or said. */
 export function resetHelp() {
   section = undefined;
   declared.length = 0;
   opener = null;
+  places.clear();
   state = CLOSED;
   for (const listener of listeners) listener();
+}
+
+/**
+ * Whether focus is on the slot's tabs: a tab shown by the tablist's keys keeps it there, as the
+ * tablist pattern has it, and the tab's own content does not take it (#385).
+ */
+export function focusOnSlotTabs(): boolean {
+  if (typeof document === "undefined") return false;
+  return !!document.activeElement?.closest('[role="tablist"]')?.closest("[data-slot-shell]");
 }

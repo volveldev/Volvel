@@ -23,7 +23,13 @@ The button, the shortcut and the two entries are drawn only for a person who hol
 
 ## The panel
 
-The panel has two tabs, **Help** and **Assistant** (the tab list is named "Beside the work"). The tabs show only for a person who has the assistant. :kbd[F1] shows the help and :kbd[⌘J] shows the assistant, each closing the panel when its own tab is already showing; :kbd[←] and :kbd[→] on the tabs move between them. Each tab, once shown, stays in place while the panel is open: the help keeps its page, the chat its scroll and the words you typed.
+The panel has two tabs, **Help** and **Assistant** (the tab list is named "Beside the work"), at its top beside its close button, the X. The tabs show only for a person who has the assistant. :kbd[F1] shows the help and :kbd[⌘J] shows the assistant, each closing the panel when its own tab is already showing; :kbd[←], :kbd[→], :kbd[Home] and :kbd[End] on the tabs move between them. While the assistant does something and the help is showing, or the panel is closed, the **Assistant** tab carries a dot until you show it.
+
+The panel itself never scrolls. Its tabs, the chat's title and buttons stay at the top and the message box at the bottom; only the conversation scrolls, and on **Help** only the page. Each tab keeps its place: the help its page and where you were on it, the chat where you were in it, for each chat, and the words you typed. Moving between the tabs, opening another chat from **Chats** and back, or closing the panel and opening it again keeps it, until the page is reloaded.
+
+A link to the help in a reply opens it on the **Help** tab, with the line "Opened from your chat" and a **Back to chat** button. **Back to chat**, or the **Assistant** tab, shows the same chat where you left it.
+
+::screenshot{name=console/assistant-help-link alt="The Events screen with the panel docked on the right on its Help tab, showing the help page Approvals under the line Opened from your chat and the button Back to chat. The Assistant tab is beside the Help tab at the top."}
 
 ### Placement
 
@@ -42,9 +48,10 @@ The panel is never a dialog: nothing behind it is dimmed out of reach, and the k
 | Title | The chat's title: the first line of its first message once it has one, **New chat** before. "Assistant" when you do not have it. |
 | **New chat**, the pencil in the header | Starts an empty chat. If a reply is being written it is stopped first. Not shown when you do not have the assistant. |
 | **Chats**, the clock button in the header (tooltip "Your past chats") | Shows [your past chats](#the-chats-view) in place of the conversation. Not shown when you do not have the assistant. |
-| **Close the assistant**, the X in the header | Closes the panel. The chat is kept, and shows again when the panel opens on the same screen. |
+| **Close the assistant**, the X beside the tabs | Closes the panel. The chat is kept, and shows again when the panel opens on the same screen, where you left it. Its name is **Close help** while the help shows. |
 | **Conversation**, the log | The messages and the reply as it is written. It follows the end of the reply until you scroll up or select text. It can be reached by keyboard to scroll it. |
-| **Jump to latest** | Shown when the conversation is not at its end. Scrolls to the end. |
+| **1 new message**, **2 new messages** … | Above the message box, when messages arrived while you were scrolled up. Scrolls to the end, which the conversation then follows. |
+| **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
 | **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, canceling, approving or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
 | **Send** | Sends the message. Disabled while the box is empty. |

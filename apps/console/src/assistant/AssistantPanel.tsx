@@ -2,9 +2,9 @@ import { parse, renderText } from "@volvel/markup";
 import { Button, Notice, Skeleton } from "@volvel/ui";
 import { ArrowDown, ArrowLeft, History, SquarePen, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { useStickToBottom } from "use-stick-to-bottom";
 import { type ApiError, useLoadOf } from "../api.ts";
-import { closeHelp, openAssistant, useHelp } from "../help/store.ts";
+import { useKeptScroll } from "../help/scroll.ts";
+import { closeHelp, focusOnSlotTabs, openAssistant, useHelp } from "../help/store.ts";
 import { useCan } from "../kit/Can.tsx";
 import { reducedMotion } from "../kit/motion.ts";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
@@ -261,6 +261,8 @@ export function AssistantPanel({
   operator = false,
   access,
   full = false,
+  shown: onScreen = true,
+  closeButton = true,
 }: {
   tenantId: string;
   workspaceId?: string | undefined;
@@ -269,6 +271,10 @@ export function AssistantPanel({
   access: AssistantAccess;
   /** The slot takes the whole screen: a phone, where the on-screen keyboard is minded. */
   full?: boolean;
+  /** Whether the assistant is what the slot shows now, for keeping the chat's place while not. */
+  shown?: boolean;
+  /** Its own close button: none when the slot's header, with its tabs, has one. */
+  closeButton?: boolean;
 }) {
   const { conversation } = useHelp();
   const read = useLoadOf<Conversation>(
@@ -295,10 +301,6 @@ export function AssistantPanel({
   const inset = useKeyboardInset(full);
   const said = useParagraphs(turn);
   const motion = reducedMotion() ? "instant" : "smooth";
-  const { scrollRef, contentRef, isAtBottom, scrollToBottom } = useStickToBottom({
-    initial: motion,
-    resize: motion,
-  });
 
   // A refusal that says the person's access or the assistant changed: ask again what holds now.
   const failure = chat.failure;
@@ -311,6 +313,7 @@ export function AssistantPanel({
 
   // Opened: the composer takes focus, so the person can type at once.
   useEffect(() => {
+    if (focusOnSlotTabs()) return;
     (composer.current ?? heading.current)?.focus({ preventScroll: true });
   }, []);
 
@@ -369,6 +372,18 @@ export function AssistantPanel({
 
   const messages = read.data?.messages ?? [];
   const kept = turn ? messages.slice(0, turn.before) : messages;
+
+  // The conversation is the one region that scrolls (#385). It follows a reply while the person is
+  // at its end, lets go as soon as they scroll up, and keeps its place for each chat, for the page
+  // session: across the tabs, the Chats list, and the slot closed and opened again.
+  const scroll = useKeptScroll({
+    key: `chat ${conversation ?? "new"}`,
+    shown: onScreen && view === "chat",
+    ready: !conversation || read.data !== undefined || turn !== undefined,
+    follow: true,
+  });
+  const arrived = countMessages(kept, turn);
+  const fresh = useNewSince(arrived, scroll.atEnd, conversation);
   const actions = read.data?.actions ?? [];
   const results = resultsOf(messages);
   const actionCalls = new Set(actions.map((one) => one.callId));
@@ -394,6 +409,8 @@ export function AssistantPanel({
     if (!words || busy || blocked) return;
     dismissFailure(tenantId, conversation);
     setDraft("");
+    // What the person sends is read at the end, and the reply followed from there.
+    scroll.toEnd();
     const answer = await send({
       tenantId,
       conversation,
@@ -734,14 +751,16 @@ export function AssistantPanel({
             <SquarePen aria-hidden="true" size={16} />
           </Button>
         )}
-        <button
-          type="button"
-          aria-label="Close the assistant"
-          onClick={closeHelp}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
-        >
-          <X aria-hidden="true" size={16} />
-        </button>
+        {closeButton ? (
+          <button
+            type="button"
+            aria-label="Close the assistant"
+            onClick={closeHelp}
+            className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        ) : null}
       </div>
       {view === "chats" && !noPermission ? (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
@@ -755,31 +774,32 @@ export function AssistantPanel({
           />
         </div>
       ) : (
-        <div className="relative min-h-0 flex-1">
-          {/* The conversation follows a reply while the person is at its end, and lets go as soon as they
-            scroll up or select text (use-stick-to-bottom; the region after Vercel AI Elements). */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
           <div
-            ref={scrollRef}
+            ref={scroll.regionRef}
+            data-slot-scroll="assistant"
             role="log"
             aria-label="Conversation"
             // Each paragraph is said once it is whole, below: not every word as it arrives.
             aria-live="off"
             // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
             tabIndex={0}
-            className="h-full overflow-y-auto overscroll-contain"
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
           >
-            <div ref={contentRef} className="flex flex-col gap-4 px-4 py-4">
+            <div ref={scroll.contentRef} className="flex flex-col gap-4 px-4 py-4">
               {body}
             </div>
           </div>
-          {!isAtBottom ? (
+          {!scroll.atEnd ? (
+            // Above the message box: how many arrived while the person read up, or the way to the end.
             <button
               type="button"
-              onClick={() => void scrollToBottom()}
-              className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-raised px-3 text-meta text-ink shadow-overlay hover:bg-hover"
+              data-jump-latest={fresh > 0 ? fresh : ""}
+              onClick={() => scroll.toEnd(motion)}
+              className="absolute bottom-3 left-1/2 flex h-7 -translate-x-1/2 items-center gap-1 rounded-full border border-line bg-raised px-3 text-meta whitespace-nowrap text-ink shadow-overlay hover:bg-hover"
             >
               <ArrowDown aria-hidden="true" size={14} />
-              Jump to latest
+              {fresh > 0 ? `${fresh} new message${fresh === 1 ? "" : "s"}` : "Jump to latest"}
             </button>
           ) : null}
         </div>
@@ -864,6 +884,38 @@ export function AssistantPanel({
       </div>
     </div>
   );
+}
+
+/**
+ * How many messages the conversation shows: what the person wrote, and each reply with words or a
+ * card. A reply under way counts once it has something to read.
+ */
+export function countMessages(kept: Message[], turn: Turn | undefined): number {
+  let count = 0;
+  for (const message of kept) {
+    if (message.role === "user") count += 1;
+    else if (message.role === "assistant" && message.parts.some((part) => part.type === "text"))
+      count += 1;
+  }
+  if (turn) {
+    if (turn.text !== null) count += 1;
+    if (turn.reply || turn.actions.length > 0) count += 1;
+  }
+  return count;
+}
+
+/**
+ * How many messages arrived since the person last saw the end. Seen at the end, or another chat,
+ * there are none.
+ */
+function useNewSince(count: number, atEnd: boolean, conversation: string | undefined): number {
+  const [seen, setSeen] = useState({ count, conversation });
+  if (seen.conversation !== conversation || (atEnd && seen.count !== count)) {
+    setSeen({ count, conversation });
+  }
+  if (seen.conversation !== conversation || atEnd) return 0;
+  // A reply under way becomes its kept messages in one step: never fewer than none.
+  return Math.max(0, count - seen.count);
 }
 
 /** Why the last message was not taken. The words are kept in the composer. */

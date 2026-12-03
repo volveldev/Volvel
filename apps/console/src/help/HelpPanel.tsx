@@ -10,6 +10,7 @@ import {
   House,
   Link2,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +21,16 @@ import { useLook } from "../theme.ts";
 import { around } from "./around.ts";
 import { loadFields, loadManifest, loadPage, loadRedirects, searchHelp } from "./content.ts";
 import { PageLinkTo, useUnderlineTerms, useWorkspaceTerms } from "./glossary.tsx";
-import { closeHelp, openHelp, showPageHelp, useHelp } from "./store.ts";
+import { useKeptScroll } from "./scroll.ts";
+import {
+  closeHelp,
+  focusOnSlotTabs,
+  followHelp,
+  openHelp,
+  showPageHelp,
+  showTab,
+  useHelp,
+} from "./store.ts";
 
 /** An address inside the panel: it opens another page of the help where this one is. */
 const INSIDE = "#help:";
@@ -77,12 +87,21 @@ export function pageFor(
 export function HelpPanel({
   tenantId,
   workspaceId,
+  shown: onScreen = true,
+  ownHeader = true,
+  backToChat = false,
 }: {
   /** Where the reader is, for the notes their own team has added to the help. */
   tenantId?: string | undefined;
   workspaceId?: string | undefined;
+  /** Whether the help is what the slot shows now, for keeping its place while it is not. */
+  shown?: boolean;
+  /** Its own close button: none when the slot's header, with its tabs, has one. */
+  ownHeader?: boolean;
+  /** A page a chat led to offers the way back to it: only where there is an assistant tab. */
+  backToChat?: boolean;
 } = {}) {
-  const { topic, target } = useHelp();
+  const { topic, target, fromChat } = useHelp();
   const brand = useBrand();
   const [underline, setUnderline] = useUnderlineTerms();
   const manifest = useLoaded(loadManifest, "manifest");
@@ -92,7 +111,6 @@ export function HelpPanel({
   const loadedFields = useLoaded(loadFields, "fields");
   const fields = loadedFields?.state === "ready" ? loadedFields.value : undefined;
   const heading = useRef<HTMLHeadingElement>(null);
-  const body = useRef<HTMLDivElement>(null);
 
   // Where pages that went are led to: asked for with the manifest, and not waited on for a page that is there.
   const moves = useLoaded(loadRedirects, "redirects");
@@ -110,7 +128,7 @@ export function HelpPanel({
   const go = useCallback((to: string) => {
     moved.current = true;
     // docs:dynamic a page the reader chose in the panel, from the build's own manifest or a link it checked
-    openHelp(to);
+    followHelp(to);
   }, []);
   const page = useLoaded<PageFile>(
     shown ? () => loadPage(shown.path) : undefined,
@@ -121,15 +139,23 @@ export function HelpPanel({
     query.trim(),
   );
 
-  // Another page: start at its top, or at the heading asked for.
+  // The page's one scrolling region keeps its place for each page, for the page session (#385):
+  // a page seen before is where the reader left it, another starts at its top or the heading asked for.
+  const searching = query.trim() !== "";
+  const scroll = useKeptScroll({
+    key: shown && !searching ? `page ${shown.path} ${shown.anchor ?? ""}` : undefined,
+    shown: onScreen,
+    ready: page?.state === "ready",
+    start: (region) => {
+      const at = shown?.anchor ? region.querySelector(`#${CSS.escape(shown.anchor)}`) : undefined;
+      at?.scrollIntoView({ block: "start" });
+    },
+  });
+
+  // Another page: its heading takes focus when the reader moved there.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the page drawn changes.
   useEffect(() => {
     if (page?.state !== "ready") return;
-    const at = shown?.anchor
-      ? body.current?.querySelector(`#${CSS.escape(shown.anchor)}`)
-      : undefined;
-    if (at) at.scrollIntoView({ block: "start" });
-    else body.current?.scrollTo?.({ top: 0 });
     if (moved.current) {
       moved.current = false;
       heading.current?.focus({ preventScroll: true });
@@ -138,6 +164,7 @@ export function HelpPanel({
 
   // Opened: the heading takes focus, so the keyboard and a screen reader are in the panel.
   useEffect(() => {
+    if (focusOnSlotTabs()) return;
     heading.current?.focus();
   }, []);
 
@@ -249,15 +276,37 @@ export function HelpPanel({
         >
           <Link2 aria-hidden="true" size={16} />
         </button>
-        <button
-          type="button"
-          aria-label="Close help"
-          onClick={closeHelp}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
-        >
-          <X aria-hidden="true" size={16} />
-        </button>
+        {ownHeader ? (
+          <button
+            type="button"
+            aria-label="Close help"
+            onClick={closeHelp}
+            className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+          >
+            <X aria-hidden="true" size={16} />
+          </button>
+        ) : null}
       </div>
+      {backToChat && fromChat ? (
+        // A chat led here: the way back is to the same chat, at the same place (#385).
+        <div
+          data-help-from-chat=""
+          className="mx-3 mt-3 flex shrink-0 items-center gap-2 rounded-control border border-action/40 bg-action-soft py-1.5 pr-1.5 pl-3 text-meta text-ink"
+        >
+          <Sparkles aria-hidden="true" size={14} className="shrink-0 text-action" />
+          <span className="min-w-0 flex-1">Opened from your chat</span>
+          <Button
+            size="small"
+            variant="primary"
+            onClick={() => {
+              showTab("assistant");
+            }}
+          >
+            <ArrowLeft aria-hidden="true" size={14} />
+            Back to chat
+          </Button>
+        </div>
+      ) : null}
       <div className="shrink-0 border-line border-b px-4 py-2">
         <label className="flex h-[30px] items-center gap-2 rounded-control border border-line px-3 text-ink-subtle focus-within:border-line-strong">
           <Search aria-hidden="true" size={14} />
@@ -271,7 +320,11 @@ export function HelpPanel({
           />
         </label>
       </div>
-      <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+      <div
+        ref={scroll.regionRef}
+        data-slot-scroll="help"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
+      >
         {manifest?.state === "failed" ? (
           <Notice tone="danger">The help could not be loaded. {manifest.error.message}</Notice>
         ) : query.trim() !== "" ? (

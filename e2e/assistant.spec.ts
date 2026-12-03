@@ -442,7 +442,8 @@ test("the panel lies beside, over the edge and over the whole screen, as the hel
   await page.setViewportSize({ width: 390, height: 780 });
   await expect(panel).toHaveAttribute("data-assistant-panel", "full");
   await expectNoAxeViolations(page, "the assistant on a phone");
-  await panel.getByRole("button", { name: "Close the assistant" }).click();
+  // The close button is in the panel's header, beside its tabs (#385).
+  await page.getByRole("button", { name: "Close the assistant" }).click();
   await expect(panel).toHaveCount(0);
   await page.context().close();
 });
@@ -535,3 +536,97 @@ test("in Auto, drafts are saved by themselves with Undo, while a start and an ap
   await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
   await page.context().close();
 });
+
+/** What scrolls on the page: the panel's own regions, and the page itself. */
+const scrolling = (page: Page) =>
+  page.evaluate(() => {
+    const inPanel = [...document.querySelectorAll("[data-slot-shell] *")].filter(
+      (el) =>
+        /(auto|scroll)/.test(getComputedStyle(el).overflowY) &&
+        el.clientHeight > 0 &&
+        el.scrollHeight > el.clientHeight + 1,
+    );
+    const doc = document.scrollingElement as Element;
+    return {
+      panel: inPanel.map((el) => (el as HTMLElement).dataset.slotScroll ?? el.tagName),
+      page: doc.scrollHeight > doc.clientHeight + 1,
+    };
+  });
+
+for (const width of [1440, 390]) {
+  test(`#385: at ${width} px the panel scrolls once per tab, each tab keeps its place, and a help link leads back to the chat @fernhill @builder`, async ({
+    browser,
+  }) => {
+    const { page, where } = await as(browser, "maya", width);
+    // A long chat, asked through the API: each question is answered by the scripted provider.
+    const made = await page.evaluate(
+      async ([tenant, workspaceId]) => {
+        const chat = await fetch(`/api/v1/tenants/${tenant}/assistant/conversations`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ workspaceId }),
+        }).then((one) => one.json());
+        for (let i = 0; i < 8; i += 1) {
+          const text = i % 2 ? "Tell me everything" : "How do approvals work?";
+          await fetch(`/api/v1/tenants/${tenant}/assistant/conversations/${chat.id}/messages`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ text, context: { workspaceId } }),
+          }).then((one) => one.text());
+        }
+        return chat.id as string;
+      },
+      [where.tenant, where.api.split("/").pop() as string] as const,
+    );
+    await page.goto(`${where.console}/events?assistant=${made}`);
+    const panel = panelOf(page);
+    const log = logOf(panel);
+    await expect(log).toContainText("Fernhill runs three clinics");
+
+    // One region scrolls, the conversation, and the page does not.
+    await expect.poll(() => scrolling(page)).toEqual({ panel: ["assistant"], page: false });
+    // It opens at its end.
+    await expect
+      .poll(() => log.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+      .toBeLessThan(30);
+
+    // Read up, go to Help, and back: the same place.
+    await log.evaluate((el) => {
+      el.scrollTop = Math.round(el.scrollHeight / 3);
+    });
+    await expect(panel.getByRole("button", { name: "Jump to latest" })).toBeVisible();
+    const place = await log.evaluate((el) => Math.round(el.scrollTop));
+    await page.getByRole("tab", { name: "Help" }).click();
+    const help = page.getByRole("complementary", { name: "Help" });
+    await expect(help).toBeVisible();
+    await expect.poll(async () => (await scrolling(page)).page).toBe(false);
+    await page.getByRole("tab", { name: "Assistant" }).click();
+    await expect.poll(() => log.evaluate((el) => Math.round(el.scrollTop))).toBe(place);
+
+    // The tabs by keyboard: Home and End move between them and focus stays on the tab.
+    await page.getByRole("tab", { name: "Assistant" }).press("Home");
+    await expect(page.getByRole("tab", { name: "Help" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Help" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("tab", { name: "Help" }).press("End");
+    await expect(page.getByRole("tab", { name: "Assistant" })).toBeFocused();
+    await expect.poll(() => log.evaluate((el) => Math.round(el.scrollTop))).toBe(place);
+
+    // Closed and opened again: the same place.
+    await page.getByRole("tab", { name: "Assistant" }).press("Escape");
+    await expect(panel).toHaveCount(0);
+    await page.getByRole("button", { name: "Ask the assistant" }).click();
+    await expect.poll(() => log.evaluate((el) => Math.round(el.scrollTop))).toBe(place);
+
+    // A help link from the chat: the help says where it came from, and Back to chat returns.
+    await ask(panel, "Where is that in the help?");
+    await expect(log).toContainText("Approvals are explained");
+    const before = await log.evaluate((el) => Math.round(el.scrollTop));
+    await log.getByRole("link", { name: "the Approvals page of the help" }).last().click();
+    await expect(help.getByText("Opened from your chat")).toBeVisible();
+    await expectNoAxeViolations(page, `the help opened from a chat at ${width} px`);
+    await help.getByRole("button", { name: "Back to chat" }).click();
+    await expect(log).toBeVisible();
+    await expect.poll(() => log.evaluate((el) => Math.round(el.scrollTop))).toBe(before);
+    await page.context().close();
+  });
+}

@@ -4,7 +4,7 @@ import { Doc } from "@volvel/ui";
 import { ExternalLink } from "lucide-react";
 import { useMemo } from "react";
 import remend from "remend";
-import { openHelp } from "../help/store.ts";
+import { openHelpFromChat } from "../help/store.ts";
 import { navigate } from "../router.tsx";
 
 /**
@@ -57,7 +57,7 @@ function ReplyLink({
           // A page of the help opens in the slot's Help tab, beside the screen.
           event.preventDefault();
           // docs:dynamic a page the assistant linked to: pageFor answers for one it does not know
-          openHelp(decodeURIComponent(help));
+          openHelpFromChat(decodeURIComponent(help));
         } else if (inConsole) {
           event.preventDefault();
           navigate(href);

@@ -1,12 +1,28 @@
-import { Appear } from "@volvel/ui";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Appear, Tooltip } from "@volvel/ui";
+import { BookOpen, Sparkles, X } from "lucide-react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { AssistantPanel } from "../assistant/AssistantPanel.tsx";
 import type { AssistantAccess } from "../assistant/access.ts";
 import { ErrorBoundary } from "../kit/ErrorBoundary.tsx";
 import { Docking, useInspectorDocked, useWide, WIDE } from "../kit/layout.tsx";
 import { useUrlParam } from "../router.tsx";
 import { HelpPanel } from "./HelpPanel.tsx";
-import { closeHelp, openHelp, type SlotTab, showTab, takeOpener, useHelp } from "./store.ts";
+import {
+  closeHelp,
+  focusOnSlotTabs,
+  openHelp,
+  type SlotTab,
+  showTab,
+  takeOpener,
+  useHelp,
+} from "./store.ts";
 
 /** From here up there is room for a list, its inspector and the slot, all three side by side. */
 const THREE_ACROSS = 1680;
@@ -93,6 +109,8 @@ export function SideDock({
     if (lastTab.current === tab) return;
     lastTab.current = tab;
     if (!open) return;
+    // Moved by the tablist's own keys: focus stays on the tab, as the tablist pattern has it.
+    if (focusOnSlotTabs()) return;
     const panel = shell.current?.querySelector<HTMLElement>(`[data-slot-tab="${tab}"]`);
     const first =
       panel?.querySelector<HTMLElement>("[data-slot-focus]") ??
@@ -119,77 +137,79 @@ export function SideDock({
     closeHelp();
   };
 
-  const tabStrip = strip ? (
+  // The header: the tabs, and the panel's own buttons (#385). A pop-out and a dock button join the
+  // close button here (#386, #387). Without the assistant there is one tab, and the help's own
+  // title bar is the header.
+  const header = strip ? (
     <div
-      role="tablist"
-      aria-label="Beside the work"
-      className="flex h-12 shrink-0 items-end gap-1 border-line border-b bg-surface px-2"
-      onKeyDown={(event) => {
-        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-        event.preventDefault();
-        const next = tab === "help" ? "assistant" : "help";
-        showTab(next);
-        shell.current?.querySelector<HTMLElement>(`[data-slot-tabbutton="${next}"]`)?.focus();
-      }}
+      data-slot-header=""
+      className="flex h-12 shrink-0 items-center gap-2 border-line border-b bg-surface pr-2 pl-3"
     >
-      {TABS.map((one) => (
+      <SlotTabs tab={tab} shown={shown} unread={slot.unread} shell={shell} />
+      <span className="flex-1" />
+      <Tooltip label="Close" keys="Esc">
         <button
-          key={one.id}
           type="button"
-          role="tab"
-          id={`slot-tab-${one.id}`}
-          data-slot-tabbutton={one.id}
-          aria-selected={tab === one.id}
-          {...(shown.has(one.id) ? { "aria-controls": `slot-panel-${one.id}` } : {})}
-          tabIndex={tab === one.id ? 0 : -1}
-          onClick={() => (one.id === "help" ? openHelp() : showTab("assistant"))}
-          className="-mb-px border-transparent border-b-2 px-3 py-2 text-body-sm font-medium text-ink-muted hover:text-ink aria-selected:border-action aria-selected:text-action forced-colors:aria-selected:underline"
+          aria-label={tab === "help" ? "Close help" : "Close the assistant"}
+          onClick={closeHelp}
+          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
         >
-          {one.label}
+          <X aria-hidden="true" size={16} />
         </button>
-      ))}
+      </Tooltip>
     </div>
   ) : null;
 
+  // Each tab is a column that does not scroll: only its page of help, or its messages, does.
   const panels = (leaving: boolean) => (
     <>
       {shown.has("help") ? (
         <aside
           aria-label="Help"
-          id="slot-panel-help"
           data-slot-tab="help"
           data-help-panel={placement}
           hidden={tab !== "help"}
           inert={leaving}
-          className={tab === "help" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
-          onKeyDown={onKeyDown}
+          className={tab === "help" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}
         >
-          <ErrorBoundary what="The help" compact>
-            <HelpPanel tenantId={tenantId} workspaceId={workspaceId} />
-          </ErrorBoundary>
+          <TabPanel id="help" strip={strip}>
+            <ErrorBoundary what="The help" compact>
+              <HelpPanel
+                tenantId={tenantId}
+                workspaceId={workspaceId}
+                shown={open && tab === "help"}
+                ownHeader={!strip}
+                backToChat={strip}
+              />
+            </ErrorBoundary>
+          </TabPanel>
         </aside>
       ) : null}
       {tenantId && shown.has("assistant") ? (
         <aside
           aria-label="Assistant"
-          id="slot-panel-assistant"
           data-slot-tab="assistant"
           data-assistant-panel={placement}
           hidden={tab !== "assistant"}
           inert={leaving}
-          className={tab === "assistant" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
-          onKeyDown={onKeyDown}
+          className={
+            tab === "assistant" ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"
+          }
         >
-          <ErrorBoundary what="The assistant" compact>
-            <AssistantPanel
-              tenantId={tenantId}
-              workspaceId={workspaceId}
-              workspaceSlug={workspaceSlug}
-              operator={operator}
-              access={assistant}
-              full={placement === "full"}
-            />
-          </ErrorBoundary>
+          <TabPanel id="assistant" strip={strip}>
+            <ErrorBoundary what="The assistant" compact>
+              <AssistantPanel
+                tenantId={tenantId}
+                workspaceId={workspaceId}
+                workspaceSlug={workspaceSlug}
+                operator={operator}
+                access={assistant}
+                full={placement === "full"}
+                shown={open && tab === "assistant"}
+                closeButton={!strip}
+              />
+            </ErrorBoundary>
+          </TabPanel>
         </aside>
       ) : null}
     </>
@@ -201,11 +221,14 @@ export function SideDock({
     return (
       <Docking open={open}>
         {(leaving) => (
+          // biome-ignore lint/a11y/noStaticElementInteractions: Escape from anywhere in the slot, its header too, closes it
           <div
             ref={shell}
-            className="flex min-h-0 w-[380px] shrink-0 flex-col border-line border-l"
+            data-slot-shell="docked"
+            onKeyDown={onKeyDown}
+            className="flex h-full min-h-0 w-[380px] shrink-0 flex-col overflow-hidden border-line border-l"
           >
-            {tabStrip}
+            {header}
             {panels(leaving)}
           </div>
         )}
@@ -231,16 +254,102 @@ export function SideDock({
       <Appear
         open={open}
         ref={shell}
-        className={`flex min-h-0 flex-col bg-surface transition-[translate] motion-slow data-[ending-style]:translate-x-full data-[starting-style]:translate-x-full ${
+        data-slot-shell={placement}
+        onKeyDown={onKeyDown}
+        className={`flex min-h-0 flex-col overflow-hidden bg-surface transition-[translate] motion-slow data-[ending-style]:translate-x-full data-[starting-style]:translate-x-full ${
           tablet
             ? "fixed inset-y-0 right-0 layer-sheet w-[380px] max-w-full border-line border-l shadow-overlay"
             : "fixed inset-0 layer-sheet"
         }`}
       >
-        {tabStrip}
+        {header}
         {panels(false)}
       </Appear>
     </>
+  );
+}
+
+/**
+ * The slot's two tabs, after the tablist pattern: the arrow keys, Home and End move between them
+ * and show the one reached, and only the one shown is in the Tab order. The assistant's carries a
+ * dot while it did something the person has not seen (#385).
+ */
+function SlotTabs({
+  tab,
+  shown,
+  unread,
+  shell,
+}: {
+  tab: SlotTab;
+  shown: ReadonlySet<SlotTab>;
+  unread: boolean;
+  shell: RefObject<HTMLElement | null>;
+}) {
+  const choose = (next: SlotTab) => showTab(next);
+  return (
+    <div
+      role="tablist"
+      aria-label="Beside the work"
+      className="flex shrink-0 items-center gap-0.5 rounded-control border border-line bg-canvas p-0.5"
+      onKeyDown={(event) => {
+        const at = TABS.findIndex((one) => one.id === tab);
+        const to =
+          event.key === "ArrowRight"
+            ? (at + 1) % TABS.length
+            : event.key === "ArrowLeft"
+              ? (at - 1 + TABS.length) % TABS.length
+              : event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? TABS.length - 1
+                  : undefined;
+        if (to === undefined) return;
+        event.preventDefault();
+        const next = (TABS[to] as (typeof TABS)[number]).id;
+        choose(next);
+        shell.current?.querySelector<HTMLElement>(`[data-slot-tabbutton="${next}"]`)?.focus();
+      }}
+    >
+      {TABS.map((one) => {
+        const Icon = one.id === "help" ? BookOpen : Sparkles;
+        const dot = one.id === "assistant" && unread && tab !== "assistant";
+        return (
+          <button
+            key={one.id}
+            type="button"
+            role="tab"
+            id={`slot-tab-${one.id}`}
+            data-slot-tabbutton={one.id}
+            aria-selected={tab === one.id}
+            {...(shown.has(one.id) ? { "aria-controls": `slot-panel-${one.id}` } : {})}
+            tabIndex={tab === one.id ? 0 : -1}
+            onClick={() => choose(one.id)}
+            className="flex h-7 items-center gap-1.5 rounded-inner px-3 text-meta font-medium text-ink-muted hover:text-ink aria-selected:bg-sunken aria-selected:text-ink forced-colors:aria-selected:underline"
+          >
+            <Icon aria-hidden="true" size={14} />
+            {one.label}
+            {dot ? (
+              <span data-slot-unread="" className="size-1.5 rounded-full bg-action">
+                <span className="sr-only"> (new activity)</span>
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A tab's content, as the tablist's panel when there are tabs. */
+function TabPanel({ id, strip, children }: { id: SlotTab; strip: boolean; children: ReactNode }) {
+  return (
+    <div
+      id={`slot-panel-${id}`}
+      {...(strip ? { role: "tabpanel", "aria-labelledby": `slot-tab-${id}` } : {})}
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      {children}
+    </div>
   );
 }
 
