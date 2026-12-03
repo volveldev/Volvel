@@ -96,6 +96,7 @@ describe("configuration", () => {
         assistantMaxSteps: 20,
         assistantAutoSteps: 25,
         assistantTurnSeconds: 300,
+        assistantTrimAt: 40_000,
       },
     });
   });
@@ -305,6 +306,10 @@ test("ASSISTANT_MAX_STEPS and ASSISTANT_TURN_SECONDS bound one reply, within bou
   );
   expect(set.limits.assistantMaxSteps).toBe(8);
   expect(set.limits.assistantTurnSeconds).toBe(60);
+  expect(loadConfig({ ...valid, ASSISTANT_TRIM_AT: "20000" }).limits.assistantTrimAt).toBe(20_000);
+  expect(() => loadConfig({ ...valid, ASSISTANT_TRIM_AT: "999" })).toThrow(
+    /ASSISTANT_TRIM_AT must be a whole number from 1000 to 1000000/,
+  );
   expect(() => loadConfig({ ...valid, ASSISTANT_MAX_STEPS: "0" })).toThrow(
     /ASSISTANT_MAX_STEPS must be a whole number from 1 to 200/,
   );

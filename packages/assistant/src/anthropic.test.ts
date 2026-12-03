@@ -586,6 +586,13 @@ describe("The Anthropic adapter", () => {
     expect(String(lines[0]?.details.reason)).toContain("internal address");
   });
 
+  test("the adapter says its reasoning is bound to the history, so the loop never trims the reply in progress (#374)", () => {
+    const fetch: FetchFunction = async () => {
+      throw new Error("not called");
+    };
+    expect(anthropicAdapter({ fetch }).onlyCurrentReasoning).toBe(true);
+  });
+
   test("every request goes through the fetch passed in, and ANTHROPIC_API_KEY and ANTHROPIC_BASE_URL are never read", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-from-the-environment");
     vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9/v1");

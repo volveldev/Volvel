@@ -281,6 +281,12 @@ export const CONFIG_VARS = {
     description:
       "The most seconds one reply of the assistant may take, from 10 to 3600, not counting a confirmed change's own wait. Past it the reply stops and says so.",
   },
+  ASSISTANT_TRIM_AT: {
+    group: "Assistant",
+    default: "40000",
+    description:
+      "About how many tokens of tool results the assistant sends back to its provider, from 1000 to 1000000. Past it, the oldest are sent as a one-line note, in large steps so the provider's prompt cache holds between them. The conversation kept and shown is not changed.",
+  },
 
   RETENTION_RUNS_DAYS: {
     group: "Retention",

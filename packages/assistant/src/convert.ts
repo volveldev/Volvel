@@ -428,6 +428,7 @@ export function modelAdapter(
   return {
     id: definition.id,
     metaKey: definition.metaKey,
+    ...(definition.onlyCurrentReasoning ? { onlyCurrentReasoning: true } : {}),
     translateSchema: translate,
     listModels: (key, signal) => definition.listModels(key, options, signal),
     checkKey: (key, signal) =>

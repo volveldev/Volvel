@@ -36,6 +36,7 @@ beforeAll(async () => {
         assistantMaxSteps: 20,
         assistantAutoSteps: 25,
         assistantTurnSeconds: 300,
+        assistantTrimAt: 40_000,
       },
     },
   });

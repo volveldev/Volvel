@@ -1,5 +1,6 @@
 import { createServer, request as httpRequest, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Message } from "@volvel/assistant";
 import {
   type AdapterOptions,
   type ProviderAdapter,
@@ -11,7 +12,13 @@ import {
   scriptedAdapter,
 } from "@volvel/assistant";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { fitHistory, loadHistory } from "./kernel/assistant/loop.js";
+import {
+  fitHistory,
+  loadHistory,
+  TRIM_KEEP_STEPS,
+  trimNote,
+  trimResults,
+} from "./kernel/assistant/loop.js";
 import { type AssistantTool, TOOL_SOURCES } from "./kernel/assistant/tools.js";
 import {
   CUT_OFF_WORDS,
@@ -92,6 +99,21 @@ const testTools: (typeof TOOL_SOURCES)[number] = async (_kernel, caller, workspa
       call: async (input) => {
         count("read_note");
         return { note: `About ${String(input.topic)}: all is well.` };
+      },
+    },
+    {
+      name: "read_page",
+      description: "Reads a long page.",
+      effect: "read",
+      inputSchema: {
+        type: "object",
+        properties: { page: { type: "string" } },
+        required: ["page"],
+        additionalProperties: false,
+      },
+      call: async (input) => {
+        count("read_page");
+        return { page: String(input.page), text: `${String(input.page)}: ${"words ".repeat(400)}` };
       },
     },
     {
@@ -389,6 +411,14 @@ beforeAll(async () => {
       { type: "usage", input: 5000, output: 10 },
     ],
     [{ type: "text", text: "Never asked." }],
+  );
+  say(
+    "read many pages",
+    ...Array.from({ length: 8 }, (_, i): ScriptEvent[] => [
+      { type: "tool_call", id: `call_p${i}`, name: "read_page", input: { page: `p${i}` } },
+    ]),
+    [{ type: "tool_call", id: "call_again", name: "read_page", input: { page: "p0" } }],
+    [{ type: "text", text: "Read them all." }],
   );
   say("decline politely", [{ type: "stop", reason: "refusal" }]);
   say("too busy", [{ type: "error", kind: "rate_limited", retryAfter: 20 }]);
@@ -1007,6 +1037,155 @@ describe("the conversation as it is sent", () => {
     const fitted = fitHistory(messages, 500);
     expect(fitted.cut).toBe(true);
     expect(fitted.messages).toEqual(messages.slice(3));
+  });
+
+  /** A conversation of `steps` steps, each reading one page of about 2,000 characters. */
+  const reading = (steps: number, asked: number[] = [0]): Message[] => {
+    const out: Message[] = [];
+    for (let i = 0; i < steps; i += 1) {
+      if (asked.includes(i))
+        out.push({ role: "user", parts: [{ type: "text", text: `ask ${i}` }] });
+      out.push({
+        role: "assistant",
+        parts: [
+          { type: "reasoning", text: `thinking ${i}` },
+          { type: "tool_call", id: `c${i}`, name: "read_page", input: { page: `p${i}` } },
+        ],
+      });
+      out.push({
+        role: "tool",
+        parts: [
+          {
+            type: "tool_result",
+            callId: `c${i}`,
+            name: "read_page",
+            content: { page: `p${i}`, text: "w".repeat(2000) },
+            isError: false,
+          },
+        ],
+      });
+    }
+    return out;
+  };
+  /** How many of `before`'s messages are sent again, the same, at the start of `after`. */
+  const samePrefix = (before: unknown[], after: unknown[]) => {
+    let same = 0;
+    while (same < before.length && JSON.stringify(before[same]) === JSON.stringify(after[same])) {
+      same += 1;
+    }
+    return same;
+  };
+  const isNote = (part: Message["parts"][number]) =>
+    part.type === "tool_result" && typeof part.content === "string";
+
+  test("tool results under the threshold are sent as they are", () => {
+    const messages = reading(4);
+    expect(trimResults(messages, { at: 10_000 })).toEqual({ messages, trimmed: 0 });
+  });
+
+  test("past the threshold, the oldest results are trimmed to a note, never the last few steps, and a call keeps its result", () => {
+    const messages = reading(12);
+    const { messages: sent, trimmed } = trimResults(messages, { at: 3_000 });
+    expect(trimmed).toBeGreaterThan(0);
+    // Every call is followed by its own result, trimmed or whole.
+    for (const [at, message] of sent.entries()) {
+      for (const call of message.parts) {
+        if (call.type !== "tool_call") continue;
+        const next = sent[at + 1]?.parts ?? [];
+        expect(next.some((p) => p.type === "tool_result" && p.callId === call.id)).toBe(true);
+      }
+    }
+    const results = sent.flatMap((one) => one.parts.filter((part) => part.type === "tool_result"));
+    const notes = results.filter(isNote);
+    expect(notes.length).toBe(trimmed);
+    // The oldest go first, each named with its tool and step, in the same words each time.
+    notes.forEach((one, i) => {
+      expect(one).toMatchObject({ callId: `c${i}`, content: trimNote("read_page", i + 1) });
+    });
+    expect(trimNote("read_page", 3)).toMatch(/read_page.*step 3.*again/);
+    // The last few steps are sent whole; what was given is not changed.
+    expect(results.slice(-TRIM_KEEP_STEPS).some(isNote)).toBe(false);
+    expect(messages).toEqual(reading(12));
+  });
+
+  test("the messages sent change only when the results cross the threshold again, and a trimmed result stays trimmed", () => {
+    const at = 3_000;
+    const all = reading(40);
+    const crossingsOf = (messages: Message[]) => {
+      const total = messages
+        .flatMap((one) => one.parts)
+        .reduce(
+          (sum, part) =>
+            sum + (part.type === "tool_result" ? JSON.stringify(part.content).length : 0),
+          0,
+        );
+      return total <= at * 4 ? 0 : Math.ceil((total - at * 4) / ((at * 4) / 2));
+    };
+    let before = trimResults(all.slice(0, 3), { at });
+    let changes = 0;
+    let wasTrimmed = 0;
+    // Step by step, as the loop sends them: each step adds its call and its result.
+    for (let end = 5; end <= all.length; end += 2) {
+      const history = all.slice(0, end);
+      const now = trimResults(history, { at });
+      if (samePrefix(before.messages, now.messages) < before.messages.length) {
+        changes += 1;
+        // The prefix changed: only because the results crossed the threshold again.
+        expect(crossingsOf(history)).toBeGreaterThan(crossingsOf(all.slice(0, end - 2)));
+      }
+      expect(now.trimmed).toBeGreaterThanOrEqual(wasTrimmed);
+      wasTrimmed = now.trimmed;
+      before = now;
+    }
+    // About 80,000 characters of results, against 12,000: trimmed, but in a few large steps.
+    expect(wasTrimmed).toBeGreaterThan(20);
+    expect(changes).toBeGreaterThan(1);
+    expect(changes).toBeLessThan(15);
+  });
+
+  test("with reasoning bound to its history (Anthropic), no result of the reply in progress is trimmed", () => {
+    // The person asked at the start and again at step 30; the reply in progress reads on.
+    const messages = reading(40, [0, 30]);
+    const lastAsked = messages.findLastIndex((one) => one.role === "user");
+    const bound = trimResults(messages, { at: 3_000, onlyCurrentReasoning: true });
+    expect(bound.trimmed).toBeGreaterThan(0);
+    expect(bound.messages.slice(lastAsked)).toEqual(messages.slice(lastAsked));
+    // Without the binding, the reply in progress is trimmed up to its last few steps.
+    const free = trimResults(messages, { at: 3_000 }).messages.slice(lastAsked);
+    expect(free.some((one) => one.parts.some(isNote))).toBe(true);
+  });
+
+  test("a long reply sends the oldest pages as notes, its cache held between crossings, and a page read again is whole", async () => {
+    const id = await conversation();
+    const before = calls.length;
+    t.kernel.config.limits.assistantTrimAt = 3_000;
+    try {
+      const { events } = await ask(id, "read many pages").done();
+      expect(stopOf(events)?.reason).toBe("end");
+    } finally {
+      t.kernel.config.limits.assistantTrimAt = 40_000;
+    }
+    const prompts = calls.slice(before).map((one) => one.prompt as unknown[]);
+    expect(prompts.length).toBe(10);
+    // The prompt cache holds from one step to the next but at two crossings.
+    let changes = 0;
+    for (let i = 1; i < prompts.length; i += 1) {
+      const was = prompts[i - 1] as unknown[];
+      if (samePrefix(was, prompts[i] as unknown[]) < was.length) changes += 1;
+    }
+    expect(changes).toBe(2);
+    expect(JSON.stringify(prompts.at(-1))).toContain(trimNote("read_page", 1));
+    // Read again after its note, the page is sent whole.
+    const reread = (prompts.at(-1) as Any[])
+      .flatMap((one) => (one.role === "tool" ? one.content : []))
+      .find((part: Any) => part.toolCallId === "call_again");
+    expect(reread.output.value.page).toBe("p0");
+    expect(reread.output.value.text).toContain("words words");
+    // What is kept, and shown, is every page whole.
+    const kept = (await stored(id)).flatMap((row) => row.parts as Any[]);
+    const pages = kept.filter((part) => part.type === "tool_result");
+    expect(pages.length).toBe(9);
+    expect(pages.every((part) => typeof part.content === "object" && part.content.text)).toBe(true);
   });
 
   test("a call kept with no result is answered as not done", async () => {

@@ -135,6 +135,8 @@ export interface Limits {
   assistantAutoSteps: number;
   /** The most seconds one reply of the assistant may take, outside a confirmed change's own wait. */
   assistantTurnSeconds: number;
+  /** About how many tokens of tool results the assistant sends before the oldest are trimmed (#374). */
+  assistantTrimAt: number;
 }
 
 export const MIN_PASSWORD_LENGTH = 12;
@@ -378,6 +380,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     assistantMaxSteps: whole("ASSISTANT_MAX_STEPS", 1, 200) ?? 20,
     assistantAutoSteps: whole("ASSISTANT_AUTO_STEPS", 1, 200) ?? 25,
     assistantTurnSeconds: whole("ASSISTANT_TURN_SECONDS", 10, 3600) ?? 300,
+    assistantTrimAt: whole("ASSISTANT_TRIM_AT", 1000, 1_000_000) ?? 40_000,
   };
   const docsUrl = value("DOCS_URL");
   url("DOCS_URL", docsUrl, ["http:", "https:"]);
