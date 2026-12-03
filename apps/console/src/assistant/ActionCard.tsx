@@ -265,7 +265,7 @@ export function Made({
       </p>
     );
   }
-  // A draft that deletes a resource, or a draft discarded (#381): what it did, and the Deploy
+  // A draft that deletes a resource, or a draft set aside (#381): what it did, and the Deploy
   // screen, where deploying or discarding stays the person's own act.
   if ((content.deletes || content.discarded) && typeof content.link === "string") {
     return (
@@ -274,8 +274,8 @@ export function Made({
           {content.deletes
             ? "Saved a draft that deletes it. Nothing is removed until someone deploys it."
             : content.stillDeployed
-              ? "Discarded. What is deployed stays as it was."
-              : "Discarded."}
+              ? "Set aside. What is deployed stays as it was."
+              : "Set aside."}
         </span>
         <Link to={content.link} className={TEXT_LINK}>
           Open the Deploy screen

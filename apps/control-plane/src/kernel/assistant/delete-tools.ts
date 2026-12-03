@@ -6,7 +6,7 @@
  * - `delete_resource` saves a draft that deletes a deployed resource (`saveDraftAs`, with every
  *   check the editors' save makes). Nothing is removed until a person deploys it: the assistant
  *   never deploys. The resource is found by its path, or a path it had (`resolveResource`).
- * - `discard_draft` discards a draft, as the Deploy screen's Discard does (`discardDraft`): the
+ * - `discard_draft` discards a draft, as the Deploy screen's Set aside does (`discardDraft`): the
  *   resource stays as it was last deployed, and the draft is kept in its earlier versions.
  *
  * Both have the effect `remove`: they wait on a card in both modes, Auto too (owner, 2026-12-03).
@@ -58,10 +58,9 @@ export const DELETABLE_KINDS = [
 export const UNTIL_DEPLOYED = "Nothing is removed until someone deploys it.";
 /** How a deleted resource comes back, on every delete card. */
 export const BRING_BACK =
-  "To bring it back: discard this draft before it is deployed; once deployed, roll the workspace back to the version before.";
+  "To bring it back: set this draft aside before it is deployed; once deployed, roll the workspace back to the version before.";
 /** How a discarded draft comes back, on every discard card. */
-export const KEPT_IN_HISTORY =
-  "The draft is kept in its earlier versions, where it can be made the draft again.";
+export const KEPT_IN_HISTORY = "The draft stays in its history, and can be brought back.";
 
 /** "`a`", "`a` and `b`", "`a`, `b` and 3 more". */
 function named(names: string[], most = 5): string {
@@ -129,7 +128,7 @@ export function makeDeleteTools(
     await devWorkspace(db, workspace);
     if (!(await caller.allowed("resource:write", at))) {
       throw forbiddenBecause(
-        `You may not delete resources or discard drafts in \`${workspace.slug}\`: that needs \`resource:write\`.`,
+        `You may not delete resources or set drafts aside in \`${workspace.slug}\`: that needs \`resource:write\`.`,
       );
     }
   }
@@ -201,7 +200,7 @@ export function makeDeleteTools(
       const draft = await draftAt(asked);
       if (draft && !draft.deleted && draft.kind === kind) {
         throw conflict(
-          `The ${word} \`${asked}\` was never deployed: it is only a draft. Discard the draft instead.`,
+          `The ${word} \`${asked}\` was never deployed: it is only a draft. Set the draft aside instead.`,
         );
       }
       throw notFound(`A ${word} \`${asked}\` deployed in \`${workspace.slug}\``);
@@ -258,13 +257,13 @@ export function makeDeleteTools(
       .executeTakeFirst();
     let what: string;
     if (draft.deleted) {
-      what = `Discard the draft that deletes the ${word} \`${path}\`: it stays as it is deployed.`;
+      what = `Set aside the draft that deletes the ${word} \`${path}\`: it stays as it is deployed.`;
     } else if (deployed) {
       const moved = deployed.path !== path ? `, and keeps its path \`${deployed.path}\`` : "";
-      what = `Discard the draft of the ${word} \`${path}\`, revision ${draft.revision}: it stays as it was last deployed${moved}.`;
+      what = `Set aside the draft of the ${word} \`${path}\`, revision ${draft.revision}: it goes back to how it was last deployed${moved}.`;
     } else {
       const namedBy = await namedByWords(path, draft.kind, draft.key, false);
-      what = `Discard the draft of the ${word} \`${path}\`, which was never deployed: it is no longer in the workspace. ${namedBy}`;
+      what = `Set aside the draft of the ${word} \`${path}\`, which was never deployed: it is no longer in the workspace. ${namedBy}`;
     }
     const removal: Removal = {
       removes: "draft",
@@ -350,7 +349,7 @@ export function makeDeleteTools(
     effect: "remove",
     permission: "resource:write",
     description:
-      "Discards the draft at a path, as the Deploy screen does: what is deployed stays. Always asks.",
+      "Sets aside the draft at a path, as the Deploy screen does: what is deployed stays. Always asks.",
     inputSchema: {
       type: "object",
       properties: { path: { type: "string", minLength: 1, maxLength: 255 } },
@@ -380,8 +379,8 @@ export function makeDeleteTools(
         discarded: { kind, path },
         stillDeployed: prepared.deployed,
         said: prepared.deployed
-          ? "Discarded. What is deployed stays as it was. The draft is kept in its earlier versions."
-          : "Discarded. The draft is kept in its earlier versions.",
+          ? "Set aside. What is deployed stays as it was. The draft stays in its history."
+          : "Set aside. The draft stays in its history.",
         link: deployScreen(workspace),
       } as JSONValue;
     },

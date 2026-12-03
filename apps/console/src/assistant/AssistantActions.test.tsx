@@ -431,17 +431,6 @@ describe("other kinds", () => {
         link: "/t/t1/workspaces/w1/dashboards/d2",
         audience: { now: "only you", after: "the group Front desk (2 members)" },
       },
-  test("a delete: the card says what uses it; once done, a draft that deletes it and the Deploy screen (#381)", async () => {
-    const deploy = "/t/t1/workspaces/w1/release";
-    waiting({
-      tool: "delete_resource",
-      summary:
-        "Delete the script `hello/greet`: save a draft that removes it. Nothing is removed until someone deploys it. The flow `orders/run` names it: change it before it is deployed.",
-      inputs: [
-        { name: "kind", value: "script" },
-        { name: "path", value: "hello/greet" },
-      ],
-      diff: { removes: "resource", kind: "script", path: "hello/greet", revision: null },
     });
     onDecide = (one) => {
       one.status = "done";
@@ -472,6 +461,40 @@ describe("other kinds", () => {
         title: "Desk",
         link: "/t/t1/workspaces/w1/dashboards/d2",
       },
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({
+        dashboard: { id: "d2", title: "Desk" },
+        deleted: true,
+        link: "/t/t1/workspaces/w1/dashboards",
+      });
+    };
+    await opened();
+    expect(within(card()).getByText(/Deleting cannot be undone\./)).toBeTruthy();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText("Deleted.");
+    expect(within(card()).queryByRole("link", { name: "Open the dashboard" })).toBeNull();
+    expect(within(card()).queryByRole("link", { name: "Desk" })).toBeNull();
+  });
+
+  test("a delete: the card says what uses it; once done, a draft that deletes it and the Deploy screen (#381)", async () => {
+    const deploy = "/t/t1/workspaces/w1/release";
+    waiting({
+      tool: "delete_resource",
+      summary:
+        "Delete the script `hello/greet`: save a draft that removes it. Nothing is removed until someone deploys it. The flow `orders/run` names it: change it before it is deployed.",
+      inputs: [
+        { name: "kind", value: "script" },
+        { name: "path", value: "hello/greet" },
+      ],
+      diff: { removes: "resource", kind: "script", path: "hello/greet", revision: null },
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({
         deletes: { kind: "script", path: "hello/greet", revision: 1 },
         deployed: false,
         link: deploy,
@@ -491,28 +514,18 @@ describe("other kinds", () => {
     ).toBeTruthy();
   });
 
-  test("a discard: once done, it says what is deployed stays (#381)", async () => {
+  test("a draft set aside: once done, it says what is deployed stays (#381)", async () => {
     waiting({
       tool: "discard_draft",
       summary:
-        "Discard the draft of the flow `orders/run`, revision 2: it stays as it was last deployed.",
+        "Set aside the draft of the flow `orders/run`, revision 2: it goes back to how it was last deployed.",
       diff: { removes: "draft", kind: "flow", path: "orders/run", revision: 2 },
     });
     onDecide = (one) => {
       one.status = "done";
       one.decidedAt = new Date().toISOString();
       answered({
-        dashboard: { id: "d2", title: "Desk" },
-        deleted: true,
-        link: "/t/t1/workspaces/w1/dashboards",
-      });
-    };
-    await opened();
-    expect(within(card()).getByText(/Deleting cannot be undone\./)).toBeTruthy();
-    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
-    await within(panel()).findByText("Deleted.");
-    expect(within(card()).queryByRole("link", { name: "Open the dashboard" })).toBeNull();
-    expect(within(card()).queryByRole("link", { name: "Desk" })).toBeNull();kind: "flow", path: "orders/run" ,
+        discarded: { kind: "flow", path: "orders/run" },
         stillDeployed: true,
         link: "/t/t1/workspaces/w1/release",
       });
@@ -520,7 +533,7 @@ describe("other kinds", () => {
     await opened();
     fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
     await within(panel()).findByRole("link", { name: "Open the Deploy screen" });
-    expect(within(card()).getByText("Discarded. What is deployed stays as it was.")).toBeTruthy();
+    expect(within(card()).getByText("Set aside. What is deployed stays as it was.")).toBeTruthy();
   });
 
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {
