@@ -337,6 +337,8 @@ describe("who is offered it, and what it asks", () => {
     const tool = await toolOf("alice");
     expect(tool?.effect).toBe("bind");
     expect(tool?.takesSecret).toBe(true);
+    // Offered with either permission; drafting a new one needs `resource:write` only at the call.
+    expect(tool?.needs).toEqual({ any: ["data_source:write", "connection:write"] });
     expect((tool?.inputSchema.properties as Any)?.kind?.enum).toEqual([
       "data_source",
       "connection",
