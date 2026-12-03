@@ -325,6 +325,26 @@ async function run(
   return "accepted";
 }
 
+/**
+ * The changes that wait behind an earlier one of the same reply (#460). The instance decides a
+ * reply's changes in the order it proposed them (their `position`, which is the order it lists
+ * them in), and refuses one pressed before an earlier one that still waits: only the first
+ * waiting one of each reply is pressed.
+ */
+export function behindOf(actions: readonly Pick<Action, "id" | "messageId" | "status">[]) {
+  const first = new Set<string>();
+  const behind = new Set<string>();
+  for (const one of actions) {
+    if (one.status !== "pending") continue;
+    if (first.has(one.messageId)) behind.add(one.id);
+    else first.add(one.messageId);
+  }
+  return behind;
+}
+
+/** The refusal the instance answers a change pressed before an earlier one with (#460). */
+export const NOT_IN_ORDER = "not_in_order";
+
 /** Whether a reply is being written in this conversation now. */
 export const isBusy = (tenantId: string, conversation: string | undefined) =>
   chats.get(keyOf(tenantId, conversation))?.turn !== undefined;
@@ -399,32 +419,39 @@ export async function decide(options: {
 }): Promise<"accepted" | Failure> {
   const { tenantId, conversation } = options;
   const key = keyOf(tenantId, conversation);
-  put(key, (chat) => ({
-    ...(chat.refusals ? { refusals: chat.refusals } : {}),
-    turn: {
-      text: null,
-      reply: "",
-      tools: [],
-      actions: [],
-      phase: "sending",
-      before: options.before,
-    },
-  }));
-  const answer = await run(
-    tenantId,
-    conversation,
-    key,
-    `${conversationPath(tenantId, conversation)}/actions/${options.action}`,
-    {
-      decision: options.decision,
-      ...(options.decision === "answer" ? { answer: options.answer } : {}),
-      ...(options.decision === "do" && options.secret ? { secret: options.secret } : {}),
-    },
-  );
+  const turn: Turn = {
+    text: null,
+    reply: "",
+    tools: [],
+    actions: [],
+    phase: "sending",
+    before: options.before,
+  };
+  put(key, (chat) => ({ ...(chat.refusals ? { refusals: chat.refusals } : {}), turn }));
+  let answer: "accepted" | Failure;
+  try {
+    answer = await run(
+      tenantId,
+      conversation,
+      key,
+      `${conversationPath(tenantId, conversation)}/actions/${options.action}`,
+      {
+        decision: options.decision,
+        ...(options.decision === "answer" ? { answer: options.answer } : {}),
+        ...(options.decision === "do" && options.secret ? { secret: options.secret } : {}),
+      },
+    );
+  } catch (error) {
+    answer = failureOf(error);
+  }
   if (answer !== "accepted") {
+    // A refused decision never leaves a reply in the making (#460): the turn this began goes,
+    // whatever refused it, so the other cards and the message box are as they were.
+    put(key, (chat) => (chat.turn === turn ? { ...chat, turn: undefined } : chat));
     // Said on the card it was pressed on, not under the composer. One that is no longer waiting
-    // (decided in another tab, expired, declined) is read again and drawn as it is now.
-    if (answer.code !== "action_closed") {
+    // (decided in another tab, expired, declined) is read again and drawn as it is now, as is one
+    // pressed before an earlier one: read again, it says "After the one above." (#460).
+    if (answer.code !== "action_closed" && answer.code !== NOT_IN_ORDER) {
       refuse(tenantId, conversation, options.action, {
         code: answer.code ?? answer.kind,
         words: answer.detail ?? answer.words,

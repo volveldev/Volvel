@@ -662,6 +662,7 @@ describe("a write waits for the person", () => {
     ]);
     const early = await decide(id, actions[1].id, "do").done();
     expect(early.status).toBe(409);
+    expect(early.json.code).toBe("not_in_order");
     const first = await decide(id, actions[0].id, "decline").done();
     expect(stopOf(first.events)).toEqual({
       reason: "waiting",

@@ -124,16 +124,20 @@ function Plain({
     );
   }
   const { className, ...button } = rest as ButtonHTMLAttributes<HTMLButtonElement>;
+  // Inactive yet reachable: `aria-disabled` keeps its place for the keyboard, with the reason as
+  // its description, and a press does nothing.
+  const inactive =
+    loading || button["aria-disabled"] === true || button["aria-disabled"] === "true";
   return (
     <button
       type="button"
       {...button}
       disabled={button.disabled}
       // Busy, not disabled: a disabled button gives up the keyboard's place, and the focus drops to the page.
-      aria-disabled={loading || undefined}
+      aria-disabled={inactive || undefined}
       aria-busy={loading || undefined}
       onClick={
-        loading
+        inactive
           ? (event) => {
               event.preventDefault();
             }

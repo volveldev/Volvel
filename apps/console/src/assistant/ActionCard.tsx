@@ -19,6 +19,9 @@ import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import {
+  AFTER_WORDS,
+  afterId,
+  behindProps,
   Confirmation,
   ConfirmationAccepted,
   ConfirmationActions,
@@ -381,6 +384,7 @@ export function ActionCard({
   result,
   refusal,
   deciding = false,
+  behind = false,
   onDecide,
   onRefused,
   onAskAgain,
@@ -390,6 +394,11 @@ export function ActionCard({
   result?: ActionResult | undefined;
   refusal?: Refusal | undefined;
   deciding?: boolean;
+  /**
+   * An earlier change of the same reply still waits (#460): this one says "After the one above.",
+   * and its buttons are inactive until that one is decided.
+   */
+  behind?: boolean;
   /**
    * None while the reply that proposed it is still being written, or when the person can't send.
    * `secret` is what the person typed in a binding's secure field (#379).
@@ -423,10 +432,13 @@ export function ActionCard({
   const now = useExpiry(action.expiresAt, action.status === "pending");
   const state = cardState(action, { refusal, working, now, ...(result ? { result } : {}) });
   const production = action.workspace?.type === "production";
+  const cardId = `assistant-action-${action.id}`;
+  // Only a card that waits is held behind another: one being done, or decided, is not.
+  const held = behind && state === "waiting";
   const workspaceLink = action.workspace ? `/t/${tenantId}/workspaces/${action.workspace.id}` : "";
 
   const apply = async () => {
-    if (!proposal || !onDecide) return;
+    if (!proposal || !onDecide || held) return;
     setApplying(true);
     try {
       const applied = await applyInEditor(proposal);
@@ -523,7 +535,7 @@ export function ActionCard({
 
   return (
     <Confirmation
-      id={`assistant-action-${action.id}`}
+      id={cardId}
       state={state}
       production={production}
       label="A change the assistant asks to make"
@@ -574,7 +586,7 @@ export function ActionCard({
             stored={binding.keepsStored}
             value={secret}
             onChange={setSecret}
-            disabled={working}
+            disabled={working || held}
             hint={`${secretWords(binding).hint} It goes to this instance, sealed, and never to the assistant.`}
           />
         </div>
@@ -589,6 +601,10 @@ export function ActionCard({
               </Button>
             ) : null}
           </div>
+        ) : held && onDecide ? (
+          <p id={afterId(cardId)} className="m-0 text-meta text-ink-muted" data-behind="">
+            {AFTER_WORDS}
+          </p>
         ) : (
           <p className="m-0 text-meta text-ink-muted">
             {state === "working"
@@ -604,7 +620,13 @@ export function ActionCard({
       {onDecide ? (
         <ConfirmationActions>
           {here ? (
-            <Button size="small" variant="primary" loading={working} onClick={() => void apply()}>
+            <Button
+              size="small"
+              variant="primary"
+              loading={working}
+              {...(held ? behindProps(cardId) : {})}
+              onClick={() => void apply()}
+            >
               Apply
             </Button>
           ) : (
@@ -612,8 +634,9 @@ export function ActionCard({
               size="small"
               variant="primary"
               loading={working}
+              {...(held ? behindProps(cardId) : {})}
               onClick={() => {
-                if (working) return;
+                if (working || held) return;
                 if (binding && secret !== "") {
                   const typed = secret;
                   setSecret("");
@@ -624,7 +647,14 @@ export function ActionCard({
               Do it
             </Button>
           )}
-          <Button size="small" disabled={working} onClick={() => onDecide("decline")}>
+          <Button
+            size="small"
+            disabled={working}
+            {...(held ? behindProps(cardId) : {})}
+            onClick={() => {
+              if (!held) onDecide("decline");
+            }}
+          >
             Don't
           </Button>
         </ConfirmationActions>

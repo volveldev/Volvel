@@ -373,6 +373,11 @@ export const ERROR_CODES = {
     "That change is no longer waiting",
     "It was already done, declined or failed, or it waited too long and expired. The response says which. Ask the assistant again if you still want it.",
   ),
+  not_in_order: code(
+    409,
+    "An earlier change of the same reply still waits",
+    "The changes the assistant proposed in one reply are decided in the order it proposed them. Decide the earlier one first, with **Do it** or **Don't**; this one still waits.",
+  ),
   auto_off: code(
     409,
     "Auto is turned off for this tenant",

@@ -84,10 +84,25 @@ export function ConfirmationRejected({ children }: { children: ReactNode }) {
   return state === "declined" || state === "refused" || state === "expired" ? children : null;
 }
 
+/**
+ * Several changes of one reply are decided in the order they were proposed (#460): a card behind
+ * another says so, in place of what pressing would do, and its buttons are inactive.
+ */
+export const AFTER_WORDS = "After the one above.";
+
+/** The id of a card's "After the one above." line, which its inactive buttons are described by. */
+export const afterId = (cardId: string) => `${cardId}-after`;
+
+/** What an inactive button of a card behind another carries: reachable, heard with the reason. */
+export const behindProps = (cardId: string) =>
+  ({ "aria-disabled": true, "aria-describedby": afterId(cardId) }) as const;
+
 /** Do it and Don't, while it waits. */
 export function ConfirmationActions({ children }: { children: ReactNode }) {
   const state = useConfirmationState();
   return state === "waiting" || state === "working" ? (
-    <div className="flex flex-wrap gap-2">{children}</div>
+    <div className="flex flex-wrap gap-2" data-confirmation-actions="">
+      {children}
+    </div>
   ) : null;
 }
