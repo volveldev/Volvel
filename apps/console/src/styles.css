@@ -188,3 +188,29 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
   cursor: col-resize !important;
   user-select: none !important;
 }
+
+/* The floating Help and Assistant window is being moved or resized (#387): the pointer says how
+ * wherever it goes, and no text is selected on the way. */
+:root[data-moving-slot],
+:root[data-moving-slot] * {
+  user-select: none !important;
+}
+:root[data-moving-slot="move"] * {
+  cursor: grabbing !important;
+}
+:root[data-moving-slot="n"] *,
+:root[data-moving-slot="s"] * {
+  cursor: ns-resize !important;
+}
+:root[data-moving-slot="e"] *,
+:root[data-moving-slot="w"] * {
+  cursor: ew-resize !important;
+}
+:root[data-moving-slot="ne"] *,
+:root[data-moving-slot="sw"] * {
+  cursor: nesw-resize !important;
+}
+:root[data-moving-slot="nw"] *,
+:root[data-moving-slot="se"] * {
+  cursor: nwse-resize !important;
+}

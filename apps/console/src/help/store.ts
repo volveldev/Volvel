@@ -21,8 +21,8 @@ export type SlotTab = "help" | "assistant";
 
 /**
  * How the slot is shown while it is open, and how it opens again (#386): docked beside the work,
- * floating over it, or floating and shrunk to a pill. Floating and minimized are the floating
- * window's (#387); until it is built, every mode is drawn docked.
+ * floating over it as a window (#387), or floating and shrunk to a pill. Narrower than a tablet
+ * there is no room for a window, and every mode is drawn over the whole screen.
  */
 export type SlotMode = "docked" | "floating" | "minimized";
 
@@ -54,6 +54,142 @@ export function dockLimits(windowWidth: number): { min: number; max: number } {
 export function clampDock(width: number, windowWidth: number): number {
   const { min, max } = dockLimits(windowWidth);
   return Math.round(Math.min(max, Math.max(min, width)));
+}
+
+/**
+ * The floating window (#387): 320 × 360 at least, 420 × 640 to start, kept 16 px inside the
+ * browser's window and under the console's top bar, and snapped to an edge or a corner it is let
+ * go within 16 px of. The keyboard moves and resizes it by 16 px.
+ */
+export const FLOAT = {
+  minWidth: 320,
+  minHeight: 360,
+  width: 420,
+  height: 640,
+  margin: 16,
+  snap: 16,
+  step: 16,
+  /** The console's top bar, which the window stays under. */
+  top: 48,
+} as const;
+
+/** The room the floating window has in a browser window this big: inside its margins. */
+function floatBounds(windowWidth: number, windowHeight: number) {
+  const left = FLOAT.margin;
+  const top = FLOAT.top + FLOAT.margin;
+  const right = windowWidth - FLOAT.margin;
+  const bottom = windowHeight - FLOAT.margin;
+  return { left, top, right, bottom, width: right - left, height: bottom - top };
+}
+
+/** Where the floating window first opens: its starting size, in the bottom-right corner. */
+export function firstFloatRect(windowWidth: number, windowHeight: number): FloatRect {
+  const room = floatBounds(windowWidth, windowHeight);
+  const width = Math.min(FLOAT.width, room.width);
+  const height = Math.min(FLOAT.height, room.height);
+  return { x: room.right - width, y: room.bottom - height, width, height };
+}
+
+/**
+ * The floating window as it can be drawn in a browser window this big: no smaller than its least,
+ * no larger than the room, and moved so it is wholly on screen (#387). A browser made smaller moves
+ * or shrinks it; made larger again, it is as the person left it.
+ */
+export function fitFloat(rect: FloatRect, windowWidth: number, windowHeight: number): FloatRect {
+  const room = floatBounds(windowWidth, windowHeight);
+  const width = Math.round(
+    Math.max(Math.min(FLOAT.minWidth, room.width), Math.min(rect.width, room.width)),
+  );
+  const height = Math.round(
+    Math.max(Math.min(FLOAT.minHeight, room.height), Math.min(rect.height, room.height)),
+  );
+  const x = Math.round(Math.min(Math.max(rect.x, room.left), room.right - width));
+  const y = Math.round(Math.min(Math.max(rect.y, room.top), room.bottom - height));
+  return { x, y, width, height };
+}
+
+/** Where a window let go of settles: an edge or a corner, when within 16 px of it. */
+export interface Snapped {
+  rect: FloatRect;
+  /** Words for where it snapped ("the top-right corner", "the left edge"), when it did. */
+  where: string | undefined;
+}
+
+/**
+ * Snaps a moved window to the edges it is within 16 px of (#387): at an edge it goes to the 16 px
+ * margin, and at two it is in a corner. It is fitted to the window first.
+ */
+export function snapFloat(rect: FloatRect, windowWidth: number, windowHeight: number): Snapped {
+  const room = floatBounds(windowWidth, windowHeight);
+  const fitted = fitFloat(rect, windowWidth, windowHeight);
+  let { x, y } = fitted;
+  let across: "left" | "right" | undefined;
+  let down: "top" | "bottom" | undefined;
+  if (x - room.left <= FLOAT.snap) {
+    x = room.left;
+    across = "left";
+  } else if (room.right - (x + fitted.width) <= FLOAT.snap) {
+    x = room.right - fitted.width;
+    across = "right";
+  }
+  if (y - room.top <= FLOAT.snap) {
+    y = room.top;
+    down = "top";
+  } else if (room.bottom - (y + fitted.height) <= FLOAT.snap) {
+    y = room.bottom - fitted.height;
+    down = "bottom";
+  }
+  const where =
+    across && down
+      ? `the ${down}-${across} corner`
+      : across
+        ? `the ${across} edge`
+        : down
+          ? `the ${down} edge`
+          : undefined;
+  return { rect: { ...fitted, x, y }, where };
+}
+
+/**
+ * The floating window resized from one of its edges or corners (`n`, `se`, …) by this much: the
+ * opposite edges stay where they are, and it keeps to its least size and to the room (#387).
+ */
+export function resizeFloat(
+  from: FloatRect,
+  edge: string,
+  dx: number,
+  dy: number,
+  windowWidth: number,
+  windowHeight: number,
+): FloatRect {
+  const room = floatBounds(windowWidth, windowHeight);
+  const minWidth = Math.min(FLOAT.minWidth, room.width);
+  const minHeight = Math.min(FLOAT.minHeight, room.height);
+  let left = from.x;
+  let top = from.y;
+  let right = from.x + from.width;
+  let bottom = from.y + from.height;
+  if (edge.includes("w")) left = Math.min(Math.max(left + dx, room.left), right - minWidth);
+  if (edge.includes("e")) right = Math.max(Math.min(right + dx, room.right), left + minWidth);
+  if (edge.includes("n")) top = Math.min(Math.max(top + dy, room.top), bottom - minHeight);
+  if (edge.includes("s")) bottom = Math.max(Math.min(bottom + dy, room.bottom), top + minHeight);
+  return fitFloat(
+    { x: left, y: top, width: right - left, height: bottom - top },
+    windowWidth,
+    windowHeight,
+  );
+}
+
+/** The corner of the browser's window nearest the floating window: where its pill sits. */
+export function floatCorner(
+  rect: FloatRect,
+  windowWidth: number,
+  windowHeight: number,
+): { across: "left" | "right"; down: "top" | "bottom" } {
+  return {
+    across: rect.x + rect.width / 2 < windowWidth / 2 ? "left" : "right",
+    down: rect.y + rect.height / 2 < windowHeight / 2 ? "top" : "bottom",
+  };
 }
 
 export interface HelpState {
@@ -178,6 +314,8 @@ function opening() {
   restored = false;
   endSettling();
   if (!state.open && typeof document !== "undefined") opener = document.activeElement;
+  // A window shrunk to its pill is brought back, so what was asked for is seen (#387).
+  if (state.mode === "minimized") set({ mode: "floating" });
 }
 
 /** Opens the slot on the help: at the screen's own help, or at something else. */
@@ -228,7 +366,7 @@ export function openAssistant(conversation?: string | null) {
  * tab says so with a dot until it is shown (#385).
  */
 export function noteAssistantActivity() {
-  if (state.open && state.tab === "assistant") return;
+  if (state.open && state.tab === "assistant" && state.mode !== "minimized") return;
   set({ unread: true });
 }
 
@@ -251,7 +389,7 @@ export function closeHelp() {
 
 /** The help's key: it closes the slot when the help shows, and shows the help otherwise. */
 export function toggleHelp() {
-  if (state.open && state.tab === "help") closeHelp();
+  if (state.open && state.tab === "help" && state.mode !== "minimized") closeHelp();
   else openHelp();
 }
 
@@ -268,7 +406,7 @@ export function helpKey(event: Pick<Event, "target">) {
 
 /** The assistant's key: it closes the slot when the assistant shows, and shows it otherwise. */
 export function toggleAssistant() {
-  if (state.open && state.tab === "assistant") closeHelp();
+  if (state.open && state.tab === "assistant" && state.mode !== "minimized") closeHelp();
   else openAssistant();
 }
 
@@ -382,7 +520,9 @@ export function setFloatRect(rect: FloatRect | undefined) {
  * the pill's minimize and restore (#387).
  */
 export function setSlotMode(mode: SlotMode) {
-  set({ mode });
+  // Brought back from its pill on the assistant: what it did is seen now.
+  const seen = mode !== "minimized" && state.open && state.tab === "assistant";
+  set(seen ? { mode, unread: false } : { mode });
 }
 
 /**
@@ -499,6 +639,19 @@ export function enterSlotSession(tenantId: string | undefined) {
   const key = keptSlotKey(tenantId);
   if (key === sessionKey) return;
   const first = sessionKey === undefined;
+  // Leaving a tenant closes the floating window and forgets its place and size in the one left
+  // (#387): it does not follow the person into another tenant, or wait for them in this one. The
+  // chats stay on the server.
+  if (!first && state.mode !== "docked") {
+    set({ open: false, mode: "docked" });
+    setLayout({ floatRect: undefined });
+  }
+  // A page loaded in another tenant than the tab's last (an address typed, a link that loads the
+  // page) has left that one too: its window is closed and forgotten as above.
+  if (first) {
+    const last = readLastKey();
+    if (last !== undefined && last !== key) closeKeptWindow(last);
+  }
   // Nothing is written while the next tenant's is being put back.
   sessionKey = undefined;
   endSettling();
@@ -530,4 +683,32 @@ export function enterSlotSession(tenantId: string | undefined) {
   }
   sessionKey = key;
   keep();
+  try {
+    sessionStorage.setItem(LAST_SLOT_KEY, key);
+  } catch {
+    // Without the tab's storage there is nothing kept to close on the next load.
+  }
+}
+
+/** The tenant's slot the tab was last in, kept with the slots so that signing out forgets it. */
+const LAST_SLOT_KEY = `${KEPT_SLOT_PREFIX}~last`;
+
+function readLastKey(): string | undefined {
+  try {
+    return sessionStorage.getItem(LAST_SLOT_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Closes a tenant's kept window and forgets its place and size, as leaving that tenant does (#387). */
+function closeKeptWindow(name: string) {
+  const kept = readKept(name);
+  if (!kept || kept.opens === "docked") return;
+  const closed: KeptSlot = { ...kept, mode: "closed", opens: "docked", floatRect: undefined };
+  try {
+    sessionStorage.setItem(name, JSON.stringify(closed));
+  } catch {
+    // Storage that cannot be written keeps nothing to put back either.
+  }
 }

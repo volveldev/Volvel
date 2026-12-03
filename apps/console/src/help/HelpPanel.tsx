@@ -1,7 +1,7 @@
 import type { Manifest, Marked, PageFile, PageHit } from "@volvel/docs-engine";
 import { redirectedPath, resolveAsset, resolveLink, trailOf } from "@volvel/docs-engine";
 import { splitCode } from "@volvel/markup";
-import { Button, CheckboxField, Doc, Notice, Skeleton } from "@volvel/ui";
+import { Button, CheckboxField, Doc, Notice, Skeleton, Tooltip } from "@volvel/ui";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { notify } from "../ask.tsx";
 import { Diagram } from "../diagrams/Diagram.tsx";
 import { useBrand } from "../kit/brand.tsx";
@@ -90,6 +90,7 @@ export function HelpPanel({
   workspaceId,
   shown: onScreen = true,
   ownHeader = true,
+  controls = null,
   backToChat = false,
 }: {
   /** Where the reader is, for the notes their own team has added to the help. */
@@ -99,6 +100,8 @@ export function HelpPanel({
   shown?: boolean;
   /** Its own close button: none when the slot's header, with its tabs, has one. */
   ownHeader?: boolean;
+  /** The slot's own buttons beside its close button, when its title bar is the slot's header (#387). */
+  controls?: ReactNode;
   /** A page a chat led to offers the way back to it: only where there is an assistant tab. */
   backToChat?: boolean;
 } = {}) {
@@ -240,17 +243,19 @@ export function HelpPanel({
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <div className="flex h-12 shrink-0 items-center gap-1 border-line border-b pr-2 pl-4">
         {target !== undefined && topic !== undefined ? (
-          <button
-            type="button"
-            aria-label="Back to the help for this page"
-            onClick={() => {
-              moved.current = true;
-              showPageHelp();
-            }}
-            className="-ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
-          >
-            <ArrowLeft aria-hidden="true" size={16} />
-          </button>
+          <Tooltip label="Back to the help for this page">
+            <button
+              type="button"
+              aria-label="Back to the help for this page"
+              onClick={() => {
+                moved.current = true;
+                showPageHelp();
+              }}
+              className="-ml-2 flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            >
+              <ArrowLeft aria-hidden="true" size={16} />
+            </button>
+          </Tooltip>
         ) : null}
         <h2
           ref={heading}
@@ -260,32 +265,39 @@ export function HelpPanel({
           {title}
         </h2>
         {shown && shown.path !== "index" ? (
-          <button
-            type="button"
-            aria-label="Help home"
-            onClick={() => go("index")}
-            className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
-          >
-            <House aria-hidden="true" size={16} />
-          </button>
+          <Tooltip label="Help home">
+            <button
+              type="button"
+              aria-label="Help home"
+              onClick={() => go("index")}
+              className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            >
+              <House aria-hidden="true" size={16} />
+            </button>
+          </Tooltip>
         ) : null}
-        <button
-          type="button"
-          aria-label="Copy a link to this help"
-          onClick={copyLink}
-          className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
-        >
-          <Link2 aria-hidden="true" size={16} />
-        </button>
-        {ownHeader ? (
+        <Tooltip label="Copy a link to this help">
           <button
             type="button"
-            aria-label="Close help"
-            onClick={closeHelp}
+            aria-label="Copy a link to this help"
+            onClick={copyLink}
             className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
           >
-            <X aria-hidden="true" size={16} />
+            <Link2 aria-hidden="true" size={16} />
           </button>
+        </Tooltip>
+        {ownHeader ? controls : null}
+        {ownHeader ? (
+          <Tooltip label="Close" keys="Esc">
+            <button
+              type="button"
+              aria-label="Close help"
+              onClick={closeHelp}
+              className="flex size-7 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-sunken hover:text-ink"
+            >
+              <X aria-hidden="true" size={16} />
+            </button>
+          </Tooltip>
         ) : null}
       </div>
       {backToChat && fromChat ? (
