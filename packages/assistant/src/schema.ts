@@ -97,6 +97,8 @@ export interface ToolSpec {
  * the loop waits for the answer. `cancel` stops a run, which cannot be undone and can leave work
  * half done (#377): it always asks, Auto too. `share` shows something of the person's, and the rows
  * it reads, to other people (#380): it always asks, Auto too.
+ * `bind` points a data source or connection somewhere, with a password the person types on the
+ * card and the model never sees (#379): it always asks.
  */
 export type ToolEffect =
   | "read"
@@ -106,6 +108,7 @@ export type ToolEffect =
   | "cancel"
   | "share"
   | "remove"
+  | "bind"
   | "ask";
 
 export const TOOL_EFFECTS: readonly ToolEffect[] = [
@@ -116,6 +119,7 @@ export const TOOL_EFFECTS: readonly ToolEffect[] = [
   "cancel",
   "share",
   "remove",
+  "bind",
   "ask",
 ];
 

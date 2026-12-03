@@ -40,6 +40,7 @@ import {
 } from "./chat.ts";
 import { assistantContext } from "./context.ts";
 import { ReplyText } from "./Reply.tsx";
+import { secretsIn, withoutSecrets } from "./secrets.ts";
 import { type ToolCall, ToolLines } from "./Tool.tsx";
 import { toolWords } from "./toolWords.ts";
 
@@ -410,6 +411,17 @@ export function AssistantPanel({
       one.status === "pending" &&
       cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }) === "waiting",
   );
+  // The words the person was warned about: the warning shows while the draft is still those words.
+  const [warned, setWarned] = useState<string>();
+  /** The composer's send: key-shaped text is held back until the person decides. */
+  const sendDraft = () => {
+    if (busy || blocked) return;
+    if (secretsIn(draft).length > 0) {
+      setWarned(draft);
+      return;
+    }
+    void submit(draft);
+  };
   const submit = async (text: string) => {
     const words = text.trim();
     if (!words || busy || blocked) return;
@@ -442,6 +454,8 @@ export function AssistantPanel({
     action: string,
     decision: "do" | "decline" | "applied" | "answer",
     answer?: string,
+    /** What the person typed in a binding card's secure field (#379): sent with Do it only. */
+    secret?: string,
   ) => {
     if (!conversation || busy || deciding) return;
     clearRefusal(tenantId, conversation, action);
@@ -453,6 +467,7 @@ export function AssistantPanel({
         action,
         decision,
         ...(answer !== undefined ? { answer } : {}),
+        ...(secret ? { secret } : {}),
         before: messages.length,
       });
     } finally {
@@ -575,7 +590,9 @@ export function AssistantPanel({
           refusal={chat.refusals?.[action.id]}
           deciding={deciding === action.id}
           onDecide={
-            blocked || !conversation ? undefined : (decision) => void onDecide(action.id, decision)
+            blocked || !conversation
+              ? undefined
+              : (decision, secret) => void onDecide(action.id, decision, undefined, secret)
           }
           onRefused={
             conversation
@@ -694,7 +711,7 @@ export function AssistantPanel({
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    void submit(draft);
+    sendDraft();
   };
 
   return (
@@ -841,6 +858,19 @@ export function AssistantPanel({
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col gap-2">
             {failure ? <FailureLine failure={failure} /> : null}
+            {warned !== undefined && warned === draft ? (
+              <SecretWarning
+                onRemove={() => {
+                  setDraft(withoutSecrets(draft));
+                  setWarned(undefined);
+                  composer.current?.focus();
+                }}
+                onSend={() => {
+                  setWarned(undefined);
+                  void submit(draft);
+                }}
+              />
+            ) : null}
             <div className="flex items-end gap-2">
               <textarea
                 ref={composer}
@@ -855,7 +885,7 @@ export function AssistantPanel({
                     return;
                   }
                   event.preventDefault();
-                  void submit(draft);
+                  sendDraft();
                 }}
                 className="max-h-40 min-h-control min-w-0 flex-1 resize-none rounded-control border border-line bg-canvas px-3 py-2 text-body-sm text-ink [field-sizing:content] placeholder:text-ink-subtle focus:border-line-strong"
               />
@@ -930,5 +960,30 @@ function FailureLine({ failure }: { failure: Failure }) {
     <p role="alert" data-assistant-failure={failure.kind} className="m-0 text-meta text-danger">
       {failure.words}
     </p>
+  );
+}
+
+/** Key-shaped text in the composer: what is sent goes to the AI provider and stays in the chat. */
+function SecretWarning({ onRemove, onSend }: { onRemove: () => void; onSend: () => void }) {
+  return (
+    <div
+      role="alert"
+      data-assistant-secret=""
+      className="flex flex-col gap-2 rounded-control border border-line bg-raised px-3 py-2"
+    >
+      <p className="m-0 text-meta text-attention">
+        This looks like a password or key. What you send goes to the AI provider and stays in this
+        chat. To set up a data source or connection, ask the assistant: it puts a field for the
+        password on its card.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="small" variant="primary" onClick={onRemove}>
+          Remove it
+        </Button>
+        <Button type="button" size="small" onClick={onSend}>
+          Send anyway
+        </Button>
+      </div>
+    </div>
   );
 }

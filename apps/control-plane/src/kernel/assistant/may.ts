@@ -206,8 +206,10 @@ const AREAS: readonly [string, Needs][] = [
   ["cancel runs", { any: ["run:write", "flow_run:write"], paths: true }],
   ["pause triggers", { any: ["trigger:write"] }],
   ["decide approvals", { any: ["approval:write"] }],
-  ["data sources", { any: ["data_source:read"] }],
-  ["connections", { any: ["connection:write"] }],
+  ["read data sources", { any: ["data_source:read"] }],
+  // `set_up_binding` (#379): one tool, offered with either; each kind is checked again at the call.
+  ["set up data sources", { any: ["data_source:write"] }],
+  ["set up connections", { any: ["connection:write"] }],
   ["own dashboards", { any: ["dashboard:write"] }],
   ["delete", { all: ["resource:write"], dev: true }],
 ];

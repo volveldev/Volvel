@@ -522,6 +522,43 @@
     },
     {
       "when": "contains",
+      "text": "connect the old records database",
+      "events": [
+        {
+          "type": "text",
+          "text": "I can set up the old records database. Type its password on the card: I never see it."
+        },
+        {
+          "type": "tool_call",
+          "name": "set_up_binding",
+          "input": {
+            "kind": "data_source",
+            "path": "old-records",
+            "config": {
+              "host": "localhost",
+              "port": 54329,
+              "database": "platform",
+              "user": "platform"
+            },
+            "description": "The records of the practice system Fernhill used before."
+          }
+        },
+        { "type": "usage", "input": 1900, "output": 40 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "connect the old records database",
+      "events": [
+        {
+          "type": "text",
+          "text": "The old records database is set up. The card says what its check found."
+        },
+        { "type": "usage", "input": 2100, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

@@ -21,12 +21,15 @@ What the provider itself returned earlier in the conversation and asks to have s
 ## What never is
 
 - a secret's value, a connection's credential, or a variable marked secret;
+- a password, token or key typed to set up a data source or connection. It is typed on the assistant's card, and goes with **Do it** from the person's browser to the instance, sealed. It is never in the chat, in a tool's input, in the conversation, in the request to the provider, in a log or in the audit entry;
 - the tenant's key, except to its own provider, in the request's authentication header;
 - the instance's own secrets and settings;
 - another person's conversations;
 - anything the person may not read;
 - one provider's data to another provider;
 - SQL results, an external data source's rows, and the audit log: no tool of the assistant reads them.
+
+The message box also looks at what a person is about to send. If it looks like a password or key, it is not sent: a warning says that what is sent goes to the AI provider and stays in the chat, and the person can remove it or send it anyway.
 
 Nothing is sent while the assistant is off, or for a tenant that has not set it up. **Test key** sends only the key, to its own provider.
 

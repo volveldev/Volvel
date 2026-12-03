@@ -605,6 +605,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
                 description: `The person's answer to a question, up to ${ANSWER_MAX} characters. Only with \`answer\`.`,
               }),
             ),
+            secret: Type.Optional(
+              Type.String({
+                minLength: 1,
+                maxLength: 65536,
+                description:
+                  "What the person typed in the card's secure field, for a change that binds a data source or connection (#379): its password or credential. Only with `do`. It goes to the binding, sealed, and is never kept with the conversation, sent to the provider, returned or audited.",
+              }),
+            ),
           }),
           response: { 200: Stream },
         },
@@ -622,6 +630,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
         if (!action) throw notFound("The change");
+        // A secret goes only with Do it (#379): never with a refusal or an answer.
+        if (body.secret !== undefined && body.decision !== "do") {
+          throw badRequest("Only Do it takes a password. Nothing was done.");
+        }
         const closed = (status: keyof typeof CLOSED_WORDS) =>
           new HttpError(409, "action_closed", CLOSED_WORDS[status]);
         if (action.status !== "pending") throw closed(action.status);
@@ -696,6 +708,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           if (body.decision === "answer" && !body.answer?.trim()) {
             throw badRequest("Write an answer, or choose one.");
           }
+          // A secret goes only to a tool whose card asks for one (#379).
+          if (body.secret !== undefined && !tool.takesSecret) {
+            throw badRequest("This change takes no password. Nothing was done.");
+          }
           // A draft open in an editor, in another tab or by someone else, is theirs: the change
           // waits for Apply in an open editor, and is never saved under them (#276, decision
           // 0010, 3).
@@ -755,7 +771,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             } else if (body.decision === "applied") {
               await settleApplied(action, tool as AssistantTool, emit, keep);
             } else {
-              await doAction(action, tool as AssistantTool, emit, keep);
+              await doAction(action, tool as AssistantTool, emit, keep, body.secret);
             }
             const waiting = await db
               .selectFrom("assistant_action")
@@ -1106,6 +1122,8 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       tool: AssistantTool,
       emit: (event: ReplyEvent) => void,
       keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,
+      /** What the person typed in the card's secure field (#379): passed to the call, never kept. */
+      secret?: string,
     ) {
       const settle = async (status: "done" | "failed", content: JSONValue, isError: boolean) => {
         await keep((one) =>
@@ -1143,6 +1161,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         const answer = await callTool(resolved.tool, input, {
           idempotencyKey: action.id,
           ...(action.diff !== null && action.diff !== undefined ? { proposal: action.diff } : {}),
+          ...(secret !== undefined ? { secret } : {}),
         });
         emit({
           type: "tool",

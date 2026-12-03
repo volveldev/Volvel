@@ -2,10 +2,11 @@ import { Button } from "@volvel/ui";
 import { useEffect, useState } from "react";
 import { invalidatePrefix, useLoad } from "../api.ts";
 import { StateAnnouncer } from "../kit/Announce.tsx";
+import { ANY_CREDENTIAL, CREDENTIAL, SOURCE_PASSWORD } from "../kit/credentialWords.ts";
 import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
-import { ObjectLink, triggerKey } from "../kit/objects.tsx";
+import { ObjectLink, objectHref, triggerKey } from "../kit/objects.tsx";
 import {
   applyInEditor,
   type DraftKind,
@@ -13,6 +14,7 @@ import {
   isDraftKind,
   useEditorOpenFor,
 } from "../kit/proposals.tsx";
+import { SecretField } from "../kit/SecretField.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
@@ -63,6 +65,42 @@ export const dashboardProposalOf = (diff: unknown): DashboardProposal | undefine
     ? (one as DashboardProposal)
     : undefined;
 };
+
+/**
+ * The binding an action sets up, when it is one (#379): the card draws a secure field for its
+ * password from this. What is typed there goes with Do it to the instance, never to the model.
+ */
+export interface BindingProposal {
+  kind: "data_source" | "connection";
+  path: string;
+  connector: string;
+  /** A secret is stored now. */
+  stored: boolean;
+  /** Leaving the field empty keeps the stored one. */
+  keepsStored: boolean;
+}
+
+export const bindingOf = (diff: unknown): BindingProposal | undefined => {
+  const one = (diff as { binding?: Partial<BindingProposal> } | null | undefined)?.binding;
+  return one &&
+    (one.kind === "data_source" || one.kind === "connection") &&
+    typeof one.path === "string" &&
+    typeof one.connector === "string"
+    ? {
+        kind: one.kind,
+        path: one.path,
+        connector: one.connector,
+        stored: one.stored === true,
+        keepsStored: one.keepsStored === true,
+      }
+    : undefined;
+};
+
+/** What the binding's secret is called on the card, in the words of its own screen. */
+export const secretWords = (binding: BindingProposal) =>
+  binding.kind === "data_source"
+    ? SOURCE_PASSWORD
+    : (CREDENTIAL[binding.connector] ?? ANY_CREDENTIAL);
 
 /** What the tool answered for this action, as the conversation keeps it. */
 export interface ActionResult {
@@ -283,6 +321,32 @@ export function Made({
       </p>
     );
   }
+  // A data source or connection bound (#379): what its check found, and its page.
+  const binding = bindingOf(action.diff);
+  if (binding && content.bound === true && workspace) {
+    const check = typeof content.check === "string" ? content.check : "";
+    const said =
+      check === "passed"
+        ? "Bound, and the check passed."
+        : check.startsWith("failed: ")
+          ? `Bound, but the check failed: ${check.slice("failed: ".length)}`
+          : `Bound.${check ? ` The check: ${check}.` : ""}`;
+    return (
+      <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
+        <span className={check.startsWith("failed: ") ? "text-attention" : ""}>
+          {said}
+          {content.drafted ? " Its draft waits to be deployed." : ""}
+        </span>
+        <Link
+          to={objectHref(`/t/${tenantId}/workspaces/${workspace.id}`, binding.kind, binding.path)}
+          className={`${TEXT_LINK} break-all`}
+        >
+          Open the {binding.kind === "data_source" ? "data source" : "connection"}{" "}
+          <span className="font-mono">{binding.path}</span>
+        </Link>
+      </p>
+    );
+  }
   const proposal = draftProposalOf(action.diff);
   const link = typeof content.link === "string" ? content.link : proposal?.link;
   if (link) {
@@ -326,8 +390,11 @@ export function ActionCard({
   result?: ActionResult | undefined;
   refusal?: Refusal | undefined;
   deciding?: boolean;
-  /** None while the reply that proposed it is still being written, or when the person can't send. */
-  onDecide?: ((decision: "do" | "decline" | "applied") => void) | undefined;
+  /**
+   * None while the reply that proposed it is still being written, or when the person can't send.
+   * `secret` is what the person typed in a binding's secure field (#379).
+   */
+  onDecide?: ((decision: "do" | "decline" | "applied", secret?: string) => void) | undefined;
   /** Apply was refused in the open editor: the card says why. */
   onRefused?: ((refusal: Refusal) => void) | undefined;
   /** Sends a message that asks for the change again. */
@@ -346,6 +413,9 @@ export function ActionCard({
           afterLabel: dashboard.afterLabel ?? "The assistant's change",
         }
       : undefined);
+  const binding = bindingOf(action.diff);
+  // Typed on this card only, sent with Do it, and forgotten once it is pressed (#379).
+  const [secret, setSecret] = useState("");
   const here = useEditorOpenFor(proposal?.kind, proposal?.path);
   const [applying, setApplying] = useState(false);
   const [all, setAll] = useState(false);
@@ -424,8 +494,21 @@ export function ActionCard({
             : []),
         ]
       : []),
+    // A binding is said whole in its summary; its path is the row.
+    ...(binding
+      ? [
+          {
+            label: binding.kind === "data_source" ? "Data source" : "Connection",
+            value: (
+              <span title={binding.path} className="block min-w-0 truncate font-mono text-code">
+                {binding.path}
+              </span>
+            ),
+          },
+        ]
+      : []),
     // A draft's change is its diff; anything else shows what it is given.
-    ...(proposal || dashboard
+    ...(proposal || dashboard || binding
       ? []
       : (action.inputs ?? []).map((one) => ({
           label: one.name,
@@ -481,6 +564,21 @@ export function ActionCard({
           </Button>
         </div>
       ) : null}
+      {binding && onDecide && (state === "waiting" || state === "working") ? (
+        // The password is typed here, and goes with Do it to this instance only (#379). There is
+        // no form: Enter in the field never presses Do it (POLISH-010).
+        <div className="flex min-w-0 flex-col gap-1" data-binding-secret="">
+          <SecretField
+            label={secretWords(binding).label}
+            name={`assistant-secret-${action.id}`}
+            stored={binding.keepsStored}
+            value={secret}
+            onChange={setSecret}
+            disabled={working}
+            hint={`${secretWords(binding).hint} It goes to this instance, sealed, and never to the assistant.`}
+          />
+        </div>
+      ) : null}
       <ConfirmationRequest>
         {refusal && WAITS.includes(refusal.code) ? (
           <div role="alert" className="flex flex-col gap-1.5 text-meta text-attention">
@@ -515,7 +613,12 @@ export function ActionCard({
               variant="primary"
               loading={working}
               onClick={() => {
-                if (!working) onDecide("do");
+                if (working) return;
+                if (binding && secret !== "") {
+                  const typed = secret;
+                  setSecret("");
+                  onDecide("do", typed);
+                } else onDecide("do");
               }}
             >
               Do it
