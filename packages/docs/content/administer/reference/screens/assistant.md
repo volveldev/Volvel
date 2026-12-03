@@ -40,7 +40,7 @@ Using the assistant is its own permission: no wildcard gives it, so a tenant adm
 
 - the person's messages, and the conversation so far;
 - the instructions Volvel writes for it, and the names, descriptions and JSON Schemas of its tools;
-- the screen the person is on: its address without the query, the area, the section, whether an editor is open, the workspace, the help topic, the object open (its kind, name, id and title) and the flow editor's selected step. Never what is typed in a field, or the rows on screen;
+- with each message, the day it was sent, the chat's mode, and the screen the person was on: the workspace, the area and the section, whether an editor is open, the object open (its kind and name, and a run's title) and the flow editor's selected step, and the help page for that screen when the assistant asks where the person is. Never what is typed in a field, or the rows on screen;
 - what a tool returns, as the person may read it, with values under a secret-like name masked: help pages, and what the person's runs, flow runs, approvals and the workspace's health say.
 
 **Never sent:** a secret's value, a connection's credential or a variable marked secret; the key itself, except to its own provider to sign in; the instance's settings; anyone else's conversations; anything the person may not read; and the audit log. No conversation is sent while the assistant is off, or for a tenant that has not set it up. **Test key** sends only the key, to its own provider, to check it.

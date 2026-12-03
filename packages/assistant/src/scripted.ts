@@ -27,6 +27,7 @@ import {
   type LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import type { AdapterOptions, KeyCheck, ModelInfo, ProviderAdapter } from "./adapter.js";
+import { isContextText } from "./conversation.js";
 import { modelAdapter } from "./convert.js";
 import { ERROR_KINDS, type ErrorKind } from "./events.js";
 
@@ -91,7 +92,9 @@ const FINISH: Record<"end" | "tool" | "length" | "refusal", LanguageModelV4Finis
 
 const textOf = (message: LanguageModelV4Prompt[number] | undefined) =>
   message && message.role === "user"
-    ? message.content.flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n")
+    ? message.content
+        .flatMap((p) => (p.type === "text" && !isContextText(p.text) ? [p.text] : []))
+        .join("\n")
     : "";
 
 /** The turn that answers this step of the conversation, and the step's number. */

@@ -28,6 +28,7 @@ import { type AssistantProvider, type AssistantStop, newId } from "@volvel/db";
 import type { Db } from "../audit.js";
 import { addResults, appendMessage } from "../conversations.js";
 import { HttpError } from "../errors.js";
+import { contextText } from "./system.js";
 import {
   type AssistantTool,
   type ChatMode,
@@ -117,7 +118,9 @@ export interface ReplySetup {
 /**
  * A conversation's messages as they are sent, in order. A tool call left with no result (a
  * change still waiting, or one left behind) is answered as not done, so no provider is sent a
- * call without its result.
+ * call without its result. Each of the person's messages starts with its context block: the day,
+ * the screen and the mode it was sent with (#369), made from what the message keeps, so a
+ * message is the same bytes each time and the provider's cache holds across pages.
  */
 export async function loadHistory(
   db: Db,
@@ -126,7 +129,7 @@ export async function loadHistory(
 ): Promise<Message[]> {
   const rows = await db
     .selectFrom("assistant_message")
-    .select(["role", "parts"])
+    .select(["role", "parts", "context", "mode", "created_at"])
     .where("conversation_id", "=", conversationId)
     .where("tenant_id", "=", tenantId)
     .orderBy("seq")
@@ -149,7 +152,20 @@ export async function loadHistory(
     }
     if (owed.length > 0) messages.push({ role: "tool", parts: owed });
     owed = [];
-    messages.push({ role: row.role, parts });
+    messages.push(
+      row.role === "user"
+        ? {
+            role: "user",
+            parts: [
+              {
+                type: "text",
+                text: contextText({ sent: row.created_at, screen: row.context, mode: row.mode }),
+              },
+              ...parts,
+            ],
+          }
+        : { role: row.role, parts },
+    );
     if (row.role === "assistant") {
       owed = parts
         .filter((part): part is ToolCallPart => part.type === "tool_call")

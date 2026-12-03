@@ -1276,6 +1276,8 @@ export interface AssistantMessageTable {
   /** The format's parts, provider data (`meta`) kept intact. */
   parts: ColumnType<unknown[], string, string>;
   context: ColumnType<Record<string, unknown> | null, string | null, string | null>;
+  /** The chat's mode as a person's message was sent (#369). None on the assistant's. */
+  mode: ColumnType<AssistantMode | null, AssistantMode | null | undefined, AssistantMode | null>;
   provider: string | null;
   model: string | null;
   input_tokens: number | null;

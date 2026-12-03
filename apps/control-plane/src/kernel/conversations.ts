@@ -82,6 +82,8 @@ export interface NewMessage {
   role: Message["role"];
   parts: Part[];
   context?: Record<string, unknown> | null;
+  /** The chat's mode as a person's message was sent (#369). */
+  mode?: "ask_first" | "auto" | null;
   provider?: string | null;
   model?: string | null;
   usage?: Usage | null;
@@ -128,6 +130,7 @@ export async function appendMessage(
         role: message.role,
         parts: JSON.stringify(parts),
         context: message.context ? JSON.stringify(message.context) : null,
+        mode: message.mode ?? null,
         provider: message.provider ?? null,
         model: message.model ?? null,
         input_tokens: input,

@@ -10,7 +10,13 @@ import {
 import { Ajv } from "ajv";
 import { describe, expect, test } from "vitest";
 import type { ProviderAdapter, TurnRequest } from "./adapter.js";
-import { conversationSchema, type Message, type Part } from "./conversation.js";
+import {
+  CONTEXT_CLOSE,
+  CONTEXT_OPEN,
+  conversationSchema,
+  type Message,
+  type Part,
+} from "./conversation.js";
 import { modelAdapter, streamTurn, toPrompt } from "./convert.js";
 import { errorWords, mapError, retryAfterOf } from "./errors.js";
 import { ERROR_KINDS, type TurnEvent } from "./events.js";
@@ -146,6 +152,29 @@ describe("a scripted conversation", () => {
     expect(said(turnFor(script, prompt([...later, ...later.slice(1)])))).toContain(
       "no turn for this message",
     );
+  });
+
+  test("the platform's context block before the person's words is never matched, only their words (#369)", () => {
+    const script: Script = {
+      turns: [
+        { events: [{ type: "text", text: "first" }] },
+        { when: "contains", text: "reorder", events: [{ type: "text", text: "Reordering." }] },
+      ],
+    };
+    const withContext = (text: string): Message => ({
+      role: "user",
+      parts: [
+        {
+          type: "text",
+          text: `${CONTEXT_OPEN}\nThe person is in the editor of the flow \`inventory/reorder\`.\n${CONTEXT_CLOSE}`,
+        },
+        { type: "text", text },
+      ],
+    });
+    const said = (messages: Message[]) =>
+      JSON.stringify(turnFor(script, toPrompt("s", messages, "scripted"))[0].events[0]);
+    expect(said([withContext("Hello")])).toContain("first");
+    expect(said([withContext("Please reorder it")])).toContain("Reordering.");
   });
 
   test("a tool call's input can name what an earlier tool returned", () => {
