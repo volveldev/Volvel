@@ -376,7 +376,7 @@ export {
   setEveryone,
   setPermission,
 } from "./permissions.js";
-export { resolveKeyReferences } from "./references.js";
+export { namesPath, resolveKeyReferences } from "./references.js";
 export {
   type KindDefinition,
   KindRegistry,

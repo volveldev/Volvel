@@ -178,7 +178,7 @@ function RunResult({
   );
 }
 
-/** What a done action made: a run (started or canceled), a decided approval's run, a trigger paused or resumed, or a draft. */
+/** What a done action made: a run (started or canceled), a decided approval's run, a trigger paused or resumed, a draft, or a deletion or a discard. */
 export function Made({
   tenantId,
   action,
@@ -261,6 +261,24 @@ export function Made({
           className={`${TEXT_LINK} break-all`}
         >
           Open the trigger <span className="font-mono">{key}</span>
+        </Link>
+      </p>
+    );
+  }
+  // A draft that deletes a resource, or a draft set aside (#381): what it did, and the Deploy
+  // screen, where deploying or discarding stays the person's own act.
+  if ((content.deletes || content.discarded) && typeof content.link === "string") {
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-x-2 text-meta">
+        <span>
+          {content.deletes
+            ? "Saved a draft that deletes it. Nothing is removed until someone deploys it."
+            : content.stillDeployed
+              ? "Set aside. What is deployed stays as it was."
+              : "Set aside."}
+        </span>
+        <Link to={content.link} className={TEXT_LINK}>
+          Open the Deploy screen
         </Link>
       </p>
     );

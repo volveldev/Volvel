@@ -32,8 +32,8 @@ import { buildRepository } from "./build.js";
 // list with the instructions, as the provider package is given them, so it stays above that
 // budget plus the instructions. #380's four tools for the person's own dashboards (read, save, share
 // and delete) took it to 23,681. #376's one draft_resource, in place of three draft tools, lowered
-// it to 21,324.
-const BUDGET = 21_500;
+// it to 21,324, and #381's delete_resource and discard_draft took it to 22,176.
+const BUDGET = 22_300;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

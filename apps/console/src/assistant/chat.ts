@@ -425,6 +425,10 @@ export async function decide(options: {
       });
     }
     invalidatePrefix(conversationPath(tenantId, conversation));
+  } else if (options.decision === "do") {
+    // What Do it changed is read again by the screen behind the panel: the Deploy screen's
+    // drafts and the drafts count after a delete or a discard (#381), a run's list, a trigger.
+    invalidatePrefix(`/tenants/${tenantId}/workspaces`);
   }
   return answer;
 }
