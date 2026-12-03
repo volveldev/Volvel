@@ -15,11 +15,13 @@ import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { askTools } from "./ask.js";
+import { canITools } from "./can-i.js";
 import { controlTools } from "./control-tools.js";
 import { dashboardTools } from "./dashboard-tools.js";
 import { deleteTools } from "./delete-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 import { draftTools } from "./draft-tools.js";
+import { type Needs, standingIn, usableTools } from "./may.js";
 import { readTools } from "./read-tools.js";
 
 export type { Caller };
@@ -37,6 +39,12 @@ export interface AssistantTool extends Tool {
    * that names one is still checked against the whole `inputSchema`.
    */
   unsaid?: readonly string[];
+  /**
+   * What the person must hold in the workspace they have open for the tool to be any use to them
+   * (#390). A tool they can never use there is left out of the list, so the model never proposes
+   * what will be refused. Each call is still checked. Nothing declared: always offered.
+   */
+  needs?: Needs;
 }
 
 /** A tool as a provider is told of it: its name, description and schema, less what is `unsaid`. */
@@ -178,10 +186,14 @@ export const TOOL_SOURCES: ToolSource[] = [
   dashboardTools,
   deleteTools,
   docsAndScreenTools,
+  canITools,
   askTools,
 ];
 
-/** The person's tools now: the first of each name, from every source. */
+/**
+ * The person's tools now: the first of each name, from every source, less those they can never
+ * use in the workspace they have open (#390, `needs`).
+ */
 export async function assistantTools(
   kernel: Kernel,
   caller: Caller,
@@ -192,7 +204,22 @@ export async function assistantTools(
     await Promise.all(TOOL_SOURCES.map((source) => source(kernel, caller, workspace, chat)))
   ).flat();
   const seen = new Set<string>();
-  return all.filter((tool) => !seen.has(tool.name) && seen.add(tool.name));
+  return offeredTo(
+    kernel,
+    caller,
+    workspace,
+    all.filter((tool) => !seen.has(tool.name) && seen.add(tool.name)),
+  );
+}
+
+/** Of `tools`, those the person can ever use in `workspace`: what each `needs`, held (#390). */
+export async function offeredTo(
+  kernel: Kernel,
+  caller: Caller,
+  workspace: WorkspaceRef | undefined,
+  tools: readonly AssistantTool[],
+): Promise<AssistantTool[]> {
+  return usableTools(workspace ? await standingIn(kernel, caller, workspace) : undefined, tools);
 }
 
 /**

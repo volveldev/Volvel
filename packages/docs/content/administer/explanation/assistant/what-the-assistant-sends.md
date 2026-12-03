@@ -12,6 +12,7 @@ The tenant admin chooses the provider, and so chooses who receives this.
 
 - the person's messages, and the conversation so far;
 - the instructions Volvel writes for the assistant, and the names, descriptions and JSON Schemas of its tools;
+- in those instructions, a short summary of what the person may do in the workspace they have open: per area, yes, no or only some paths, the paths named when there are a few, and the permission or reason when it is no. It names permissions and paths, never who granted them or a role's name;
 - with each of the person's messages, the day they sent it, the chat's mode, and the screen they were on in one sentence: the workspace, the area and the section, whether an editor is open, the object open (its kind and name, and a run's title) and the flow editor's selected step. Each is at most 300 characters. It carries no field values, no rows and nothing typed. When the assistant asks where the person is, it is also sent the help page for that screen;
 - what a tool returns: documentation text, definitions of scripts, flows, tables and other things, rows and run logs, as the person may read them, masked.
 
@@ -37,7 +38,9 @@ Masking is always on. A value under a secret-named key is masked in rows, run in
 
 ## Whose permissions
 
-The assistant acts as the person who is using it, with their permissions. It is not offered a tool whose permission they lack, and it reads nothing they could not read themselves. A person with few permissions has an assistant that can do no more than they can.
+The assistant acts as the person who is using it, with their permissions. It reads nothing they could not read themselves, and a person with few permissions has an assistant that can do no more than they can.
+
+It knows what the person may do before it tries. Its instructions say, per area, what the person's roles allow in the workspace they have open, it is not offered a tool they can never use there, and it can ask whether they may run, start, draft or delete one path. What it knows is never more than the person has: it is read from the same roles every request is checked against, and each tool checks them again on every call, so a refusal still comes from the instance, in its own words.
 
 ## Changes
 

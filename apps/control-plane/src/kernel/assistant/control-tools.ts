@@ -13,7 +13,6 @@
  * that the run or trigger is there, and that there is something to do. A refusal there is the
  * model's answer, and no card is drawn.
  */
-import { boundInside } from "../authorize.js";
 import { conflict, forbiddenBecause, HttpError, notFound } from "../errors.js";
 import { cancelOneFlowRun, cancelOneRun, type RunAt, runTarget } from "../execution/cancel-one.js";
 import {
@@ -86,19 +85,18 @@ const PAUSE_HOLDS_ANY = "Nothing it would start is started until it is resumed."
 
 export const controlTools: ToolSource = async (kernel, caller, workspace) => {
   if (!workspace) return [];
-  const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  const inside = () => boundInside(kernel.db, caller.principal, at.tenantId, at.workspaceId);
-  const tools: AssistantTool[] = [];
-  if ((await caller.allowed("run:write", at)) || (await inside())) {
-    tools.push(cancelRunTool(kernel, caller, workspace));
-  }
-  if ((await caller.allowed("flow_run:write", at)) || (await inside())) {
-    tools.push(cancelFlowRunTool(kernel, caller, workspace));
-  }
-  if (await caller.allowed("trigger:write", at)) {
-    tools.push(...triggerTools(kernel, caller, workspace));
-  }
-  return tools;
+  // Each tool `needs` its permission, across the workspace or, for a cancel, on one script or
+  // flow, and is left out for someone who holds it nowhere there (#390).
+  return [
+    { ...cancelRunTool(kernel, caller, workspace), needs: { any: ["run:write"], paths: true } },
+    {
+      ...cancelFlowRunTool(kernel, caller, workspace),
+      needs: { any: ["flow_run:write"], paths: true },
+    },
+    ...triggerTools(kernel, caller, workspace).map(
+      (tool): AssistantTool => ({ ...tool, needs: { any: ["trigger:write"] } }),
+    ),
+  ];
 };
 
 const RUN_ID = { type: "string", minLength: 1, maxLength: 64 };

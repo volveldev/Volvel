@@ -950,7 +950,7 @@ describe("run, start and describe take the path (#371)", () => {
     );
   });
 
-  test("describe says what a path does, what it takes, and whether the person may run it", async () => {
+  test("describe says what a path does, what it takes, and whether the person may run, draft or delete it", async () => {
     const of = async (who: string, path: string) =>
       (await toolsOf(who)).find((tool) => tool.name === "describe")?.call({ path });
     expect(await of("uma", "inventory/quote")).toEqual({
@@ -958,13 +958,15 @@ describe("run, start and describe take the path (#371)", () => {
       kind: "script",
       description: "Asks the supplier what an order would cost.",
       input: ORDER_INPUT,
-      may: "run",
+      may: ["run"],
+      // Uma operates, and does not build (#390).
+      mayNot: { draft: "it needs `resource:write`", delete: "it needs `resource:write`" },
     });
     expect(await of("nina", "inventory/reorder")).toMatchObject({
       path: "inventory/reorder",
       kind: "flow",
-      may: "no",
-      why: "It needs `flow_run:write`, which the person lacks here.",
+      may: [],
+      mayNot: { start: "it needs `flow_run:write`" },
     });
     await expect(of("uma", "inventory/nothing")).rejects.toThrow(
       "There is no script or flow `inventory/nothing` in this workspace.",

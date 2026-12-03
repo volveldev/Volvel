@@ -20,6 +20,7 @@ import {
   resultMessageOf,
   runReply,
 } from "../kernel/assistant/loop.js";
+import { permissionsText, type Standing, standingIn } from "../kernel/assistant/may.js";
 import { ScreenContext } from "../kernel/assistant/screen.js";
 import { screenContext, systemText } from "../kernel/assistant/system.js";
 import {
@@ -254,8 +255,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       tenantId: string,
       member: string,
       workspace: { name: string; slug: string } | undefined,
+      standing: Promise<Standing> | undefined,
     ) => {
-      const [person, tenant] = await Promise.all([
+      const [person, tenant, permissions] = await Promise.all([
         db
           .selectFrom("member")
           .select(["name", "email"])
@@ -266,8 +268,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .select(["name", "slug"])
           .where("id", "=", tenantId)
           .executeTakeFirstOrThrow(),
+        // What the person may do here (#390): read once, with the tools' own reading.
+        standing?.then(permissionsText),
       ]);
-      return systemText({ person, tenant, workspace });
+      return systemText({ person, tenant, workspace, permissions });
     };
 
     /**
@@ -370,10 +374,18 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       const mode = await modeOf(conversationId, settings);
       // One object the tools and the caller share: the loop names on it the action Auto runs.
       const chat: ToolChat = { conversationId, tenantId };
+      // One caller, so the tool list and the instructions' summary read the person's standing
+      // once, and cannot part ways (#390).
+      const caller = assistantCaller(ctx, chat);
       const [key, tools, system, listed] = await Promise.all([
         openAssistantKey(kernel, db, tenantId, settings.sealed),
-        assistantTools(kernel, assistantCaller(ctx, chat), workspace, chat),
-        systemFor(tenantId, member, workspace),
+        assistantTools(kernel, caller, workspace, chat),
+        systemFor(
+          tenantId,
+          member,
+          workspace,
+          workspace ? standingIn(kernel, caller, workspace) : undefined,
+        ),
         mode === "auto" ? unaskedRuns(db, tenantId) : Promise.resolve(new Set<string>()),
       ]);
       return {
