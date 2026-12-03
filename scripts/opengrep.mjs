@@ -233,6 +233,7 @@ async function check(sarif) {
     message: result.extra.message,
   }));
   const { problems, warnings } = compare(hits);
+  if (sarif) keepFailing(sarif, hits);
   if (warnings.length > 0) {
     console.log(`Warnings, which do not fail (${warnings.length}):`);
     for (const warning of warnings) console.log(`  ${warning}`);
@@ -241,6 +242,43 @@ async function check(sarif) {
   for (const problem of problems) console.error(`\n${problem}`);
   if (problems.length > 0 || errors.length > 0) process.exit(1);
   console.log(`Opengrep ${VERSION}: ${hits.length - warnings.length} hits, each allowed.`);
+}
+
+/**
+ * The places a rule matches more often than ALLOWED says, as `rule path`. Only these go to code
+ * scanning: an allowed hit has its reason here, and a warning is reported in the log.
+ */
+export function failing(hits, allowed = ALLOWED) {
+  const counts = new Map();
+  for (const hit of hits) {
+    if (hit.severity === "WARNING") continue;
+    const key = `${hit.rule} ${hit.path}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return new Set(
+    [...counts]
+      .filter(([key, count]) => {
+        const [rule, path] = key.split(" ");
+        return count > (allowed[rule]?.[path] ?? 0);
+      })
+      .map(([key]) => key),
+  );
+}
+
+/** Rewrites the SARIF file to hold only the results of places that fail. */
+function keepFailing(file, hits) {
+  const over = failing(hits);
+  const report = JSON.parse(readFileSync(file, "utf8"));
+  for (const run of report.runs ?? []) {
+    run.results = (run.results ?? []).filter((result) => {
+      const rule = String(result.ruleId ?? "")
+        .split(".")
+        .at(-1);
+      const path = result.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
+      return over.has(`${rule} ${path}`);
+    });
+  }
+  writeFileSync(file, JSON.stringify(report));
 }
 
 async function test() {

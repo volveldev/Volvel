@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ALLOWED, compare } from "./opengrep.mjs";
+import { ALLOWED, compare, failing } from "./opengrep.mjs";
 
 const hit = (rule, path, line = 1, severity = "ERROR") => ({
   rule,
@@ -47,6 +47,16 @@ describe("compare", () => {
     expect(problems).toEqual([]);
     expect(warnings).toEqual(["c.ts:3: secret-to-log"]);
   });
+});
+
+test("only places over their allowance go to code scanning", () => {
+  const allowed = { "egress-through-guard": { "a.ts": 1 } };
+  const hits = [
+    hit("egress-through-guard", "a.ts"),
+    hit("egress-through-guard", "b.ts"),
+    hit("secret-to-log", "c.ts", 3, "WARNING"),
+  ];
+  expect([...failing(hits, allowed)]).toEqual(["egress-through-guard b.ts"]);
 });
 
 test("every allowed count is a positive number", () => {
