@@ -19,6 +19,7 @@ import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from "../kit/objects.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
@@ -348,28 +349,18 @@ export function ResourceEditor({
     setJson(step.before.json);
     draft.edit(step.before);
   };
+  // The toast's Undo outlives this render: it takes the latest.
   const undoRef = useRef(undoApplied);
   undoRef.current = undoApplied;
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== "z") {
-        return;
-      }
-      if (!applied.current) return;
-      const target = event.target;
-      // A field has an undo of its own.
-      if (
-        target instanceof HTMLElement &&
-        target.matches("input, textarea, select, [contenteditable='true']")
-      ) {
-        return;
-      }
-      event.preventDefault();
-      undoRef.current();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  // Ctrl+Z through the shortcut registry, which leaves a field's own undo to the field.
+  useShortcut(
+    "undo",
+    () => {
+      if (!applied.current) return false;
+      undoApplied();
+    },
+    { enabled: editable },
+  );
   const { applying } = useProposalApplier({
     kind: kind === "trigger" ? "trigger" : "schedule",
     path: (kind === "schedule" || kind === "trigger") && body ? opened : undefined,
