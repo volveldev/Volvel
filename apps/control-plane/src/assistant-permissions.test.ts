@@ -22,8 +22,8 @@ import { startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 const CONVERSATION = "01a1e7f7-0000-7000-8000-0000000c0390";
-/** About 150 tokens, at about four characters each. */
-const SUMMARY_MAX = 600;
+/** About 150 tokens, at four characters each; 610 since #379 added a longer area. */
+const SUMMARY_MAX = 610;
 
 let t: TestApp;
 let tenant: string;

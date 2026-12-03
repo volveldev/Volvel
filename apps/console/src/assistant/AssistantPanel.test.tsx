@@ -516,3 +516,46 @@ describe("a change to a draft open in an editor (#266, #276)", () => {
     expect(within(panel()).getByRole("button", { name: "Do it" })).toBeTruthy();
   });
 });
+
+describe("a secret in the message (#379)", () => {
+  const secretText = "connect it with password=hunter2-very-long";
+  const warning = /This looks like a password or key/;
+
+  test("it is held back with a warning, and Enter again does not send it", async () => {
+    const box = await opened();
+    fireEvent.change(box, { target: { value: secretText } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const alert = await within(panel()).findByText(warning);
+    expect(alert.closest('[role="alert"]')).toBeTruthy();
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(within(panel()).getByText(warning)).toBeTruthy();
+    expect(posts).toEqual([]);
+    // Editing the words clears it.
+    fireEvent.change(box, { target: { value: `${secretText}x` } });
+    expect(within(panel()).queryByText(warning)).toBeNull();
+  });
+
+  test("Remove it strips the secret and the rest can be sent", async () => {
+    const box = await opened();
+    fireEvent.change(box, { target: { value: secretText } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Remove it" }));
+    expect(composer().value).toBe("connect it with password=[removed]");
+    expect(within(panel()).queryByText(warning)).toBeNull();
+    expect(document.activeElement).toBe(composer());
+    fireEvent.keyDown(composer(), { key: "Enter" });
+    await waitFor(() => expect(stream).toBeTruthy());
+    expect((posts[1]?.body as { text: string } | undefined)?.text).toBe(
+      "connect it with password=[removed]",
+    );
+  });
+
+  test("Send anyway sends the words as typed", async () => {
+    const box = await opened();
+    fireEvent.change(box, { target: { value: secretText } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.click(await within(panel()).findByRole("button", { name: "Send anyway" }));
+    await waitFor(() => expect(stream).toBeTruthy());
+    expect((posts[1]?.body as { text: string } | undefined)?.text).toBe(secretText);
+  });
+});

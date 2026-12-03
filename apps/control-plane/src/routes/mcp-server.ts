@@ -15,11 +15,12 @@ export interface Tool {
    * `idempotencyKey` makes a repeat answer with the first call's work, when the input names no
    * key of its own: the assistant passes a confirmed action's id (#262). `proposal` is the change
    * the person confirmed, as `describe` wrote it: a draft tool saves over the revision it read
-   * then (#266).
+   * then (#266). `secret` is what the person typed in the card's secure field (#379): it comes from
+   * the browser with Do it, is never part of the input, and is never kept, returned or logged.
    */
   call: (
     input: Record<string, unknown>,
-    options?: { idempotencyKey?: string; proposal?: unknown },
+    options?: { idempotencyKey?: string; proposal?: unknown; secret?: string },
   ) => Promise<unknown>;
   /** Whether an answer reports a failure: a run that failed or was canceled. */
   failed?: (answer: unknown) => boolean;

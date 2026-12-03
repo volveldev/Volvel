@@ -15,10 +15,10 @@ import {
   storeFile,
   toStoredFile,
 } from "../kernel/data/files.js";
-import { checkSource, forgetHealth } from "../kernel/data/health.js";
+import { forgetHealth } from "../kernel/data/health.js";
 import { deleteRow, findRows, getRow, insertRows, updateRow } from "../kernel/data/rows.js";
+import { bindSourceAs, checkSourceAs } from "../kernel/data/source-binding.js";
 import {
-  bindSource,
   checkSourceConfig,
   closeSource,
   onSource as runOnSource,
@@ -32,7 +32,7 @@ import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { UUID } from "../kernel/pages/locate.js";
-import { likeTerm, listOf, pageOf, SearchPageQuery } from "../pagination.js";
+import { likeTerm, pageOf, SearchPageQuery } from "../pagination.js";
 import { parseRowsQuery, RowsPage, RowsQuery, toRowsPage, WildParams, wildPath } from "./data.js";
 import {
   AnyObject,
@@ -124,17 +124,11 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("path", "=", path)
           .executeTakeFirst();
         if (!bound) throw notFound("A binding for the data source");
-        const result = await checkSource(kernel, params.t, params.w, path);
-        await ctx.mutate(async (_trx, audit) =>
-          audit({
-            action: "data_source.checked",
-            targetType: "data_source",
-            targetId: null,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { path, ok: result.ok },
-          }),
-        );
+        const result = await checkSourceAs(kernel, (change) => ctx.mutate(change), {
+          tenantId: params.t,
+          workspaceId: params.w,
+          path,
+        });
         return result;
       },
     );
@@ -263,39 +257,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const path = wildPath(params);
         checkSourceConfig(validateJson(sourceConfigSchema, body.config, "/body/config", true));
         const config = body.config as unknown as SourceConfig;
-        const bindingId = await ctx.mutate(async (trx, audit) => {
-          const { created, credentialDropped } = await bindSource(
-            kernel,
-            trx,
-            { tenantId: params.t, workspaceId: params.w, path },
-            config,
-            body.password,
-          );
-          await audit({
-            action: created ? "data_source.bound" : "data_source.rebound",
-            targetType: "data_source",
-            targetId: path,
-            tenantId: params.t,
-            workspaceId: params.w,
-            // Where it points is recorded. The password never is.
-            details: {
-              host: config.host,
-              database: config.database,
-              user: config.user,
-              passwordChanged: body.password !== undefined || credentialDropped,
-            },
-          });
-          const row = await trx
-            .selectFrom("data_source_binding")
-            .select("id")
-            .where("workspace_id", "=", params.w)
-            .where("path", "=", path)
-            .executeTakeFirstOrThrow();
-          // What a check found says nothing about the address or password it did not try.
-          await forgetHealth(trx, params.w, path, "data_source");
-          return row.id;
-        });
-        await closeSource(bindingId);
+        await bindSourceAs(
+          kernel,
+          (change) => ctx.mutate(change),
+          { tenantId: params.t, workspaceId: params.w, path },
+          config,
+          body.password,
+        );
         return reply.code(204).send(null);
       },
     );

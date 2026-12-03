@@ -11,6 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
+import { ANY_CREDENTIAL, CREDENTIAL } from "../kit/credentialWords.ts";
 import { Pending } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { SecretField } from "../kit/SecretField.tsx";
@@ -62,19 +63,6 @@ export const CONNECTOR_NAMES: Record<string, string> = {
   oauth2: "OAuth 2.0",
   /** A binding no deployed, drafted or uploaded declaration speaks for. */
   unknown: "Not declared anywhere",
-};
-
-/** What the stored secret is called, by kind. */
-const CREDENTIAL: Record<string, { label: string; hint: string }> = {
-  http: {
-    label: "Token or key",
-    hint: "Sent the way the settings say. Leave it empty for an API that needs none.",
-  },
-  smtp: { label: "Password", hint: "The mail server's password for the user above." },
-  oauth2: {
-    label: "Client secret",
-    hint: "From the app you registered with the provider. Kept by Volvel: workers never receive it.",
-  },
 };
 
 /** Settings to start from, for providers whose addresses are known. */
@@ -235,10 +223,7 @@ export function ConnectionWizard({
     | JsonSchema
     | undefined;
   const isOAuth = connector === "oauth2";
-  const credentialSays = CREDENTIAL[connector] ?? {
-    label: "Secret",
-    hint: "The password or key, when the system asks for one.",
-  };
+  const credentialSays = CREDENTIAL[connector] ?? ANY_CREDENTIAL;
   const hasCredential = saved?.hasCredential ?? chosen?.hasCredential ?? false;
   // Another address keeps no credential that was given for the old one: it is typed again.
   const addressMoved =

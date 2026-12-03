@@ -15,6 +15,7 @@ import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { askTools } from "./ask.js";
+import { bindingTools } from "./binding-tools.js";
 import { canITools } from "./can-i.js";
 import { controlTools } from "./control-tools.js";
 import { dashboardTools } from "./dashboard-tools.js";
@@ -45,6 +46,12 @@ export interface AssistantTool extends Tool {
    * what will be refused. Each call is still checked. Nothing declared: always offered.
    */
   needs?: Needs;
+  /**
+   * A tool whose card has a secure field (#379): the person types a password or other secret
+   * there, and it comes with Do it, from the browser to this instance, as the call's `secret`. It
+   * is never in the input, so it is never sent to a provider, kept in the conversation, or audited.
+   */
+  takesSecret?: true;
 }
 
 /** A tool as a provider is told of it: its name, description and schema, less what is `unsaid`. */
@@ -97,6 +104,7 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     cancel: "asks",
     share: "asks",
     remove: "asks",
+    bind: "asks",
     ask: "pauses",
   },
   auto: {
@@ -109,6 +117,8 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     // Sharing shows the person's dashboard, and the rows it reads, to others: it always asks (#380).
     share: "asks",
     remove: "asks",
+    // A binding takes a password only the person types, on the card: Auto never binds (#379).
+    bind: "asks",
     ask: "pauses",
   },
 };
@@ -185,6 +195,7 @@ export const TOOL_SOURCES: ToolSource[] = [
   controlTools,
   dashboardTools,
   deleteTools,
+  bindingTools,
   docsAndScreenTools,
   canITools,
   askTools,

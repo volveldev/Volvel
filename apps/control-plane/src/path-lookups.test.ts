@@ -21,6 +21,9 @@ const ALLOWED: Record<string, number> = {
   "kernel/apps/front.ts": 1,
   // What is at the exact path a proposed draft would be saved at: a path taken is refused, never followed.
   "kernel/assistant/draft-tools.ts": 1,
+  // What is at the exact path a data source or connection would be drafted and bound at (#379): a
+  // path that holds another kind is refused, never followed.
+  "kernel/assistant/binding-tools.ts": 1,
   "kernel/authoring.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,

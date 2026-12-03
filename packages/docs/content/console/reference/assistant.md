@@ -81,6 +81,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
 | **Do it**, **Don't**, **Apply** | On a change card. See below. |
+| **Remove it**, **Send anyway** | On the warning above the message box when what you wrote looks like a password or key. See [The message box notices a secret](#the-message-box-notices-a-secret). |
 | **Undo** | On a line of what Auto did, for a draft it saved. See [Auto](#auto). |
 | **Answer**, **Don't answer** | On a [question card](#the-question-card). |
 | **Waiting for you** | A marker above the message box while a change waits. See below. |
@@ -103,7 +104,7 @@ A message is sent with where you are: the address without its query, the area, t
 
 ## The change card
 
-In Ask first, when the assistant wants to run a script, start a flow, decide an approval, cancel a run, pause or resume a trigger, save a draft of something it builds, delete a resource or set a draft aside, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
+In Ask first, when the assistant wants to run a script, start a flow, decide an approval, cancel a run, pause or resume a trigger, set up a data source or connection, save a draft of something it builds, delete a resource or set a draft aside, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
 
 | Part | What it shows |
 | --- | --- |
@@ -156,6 +157,7 @@ Pressing a card that is no longer waiting says why: "This is being done now.", "
 | A draft | "Saved as a draft. Nothing is deployed." or, from **Apply**, "Applied in the editor. Nothing is deployed.", and **Open the draft**, which opens it in its editor. Deploying stays your own act. |
 | A draft that deletes a resource | "Saved a draft that deletes it. Nothing is removed until someone deploys it.", and **Open the Deploy screen**. |
 | A draft set aside | "Set aside. What is deployed stays as it was.", or "Set aside." for one never deployed, and **Open the Deploy screen**. |
+| A data source or connection bound | "Bound, and the check passed." or "Bound, but the check failed: <words>", with " Its draft waits to be deployed." when a draft was saved, and "Open the data source <path>" or "Open the connection <path>". |
 
 Reading does not wait: the assistant reads without a card, within what you may read. It never deploys, promotes or publishes, changes permissions or settings, or reads a secret's value.
 
@@ -177,6 +179,7 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | Cancels a run or a flow run | Card | Card |
 | Pauses or resumes a trigger | Card | Card |
 | Shares a dashboard of yours, or stops sharing it | Card | Card |
+| Sets up a data source or connection | Card | Card |
 | Removes or discards anything | Card | Card |
 | Asks you a question | Waits for your answer | Waits for your answer |
 
@@ -187,6 +190,7 @@ Sharing a dashboard of yours shows it, and the rows its widgets read, to others,
 Canceling cannot be undone and can leave work half done, so it always waits on a card, in Auto too. Its card says what the run has done so far, such as "It has been running for 3 minutes, and has written 12 log lines." or, for a flow run, which steps ended and which wait for an approval, and ends with "Canceling cannot be undone, and what it already did stays done." A pause or a resume names no flow or script a tenant admin could list, so Auto never does it by itself either. The assistant cancels, pauses and resumes in the workspace you have open, with `run:write`, `flow_run:write` or `trigger:write`.
 
 Deleting and setting a draft aside always wait on a card, in Auto too, and only in a development workspace, with `resource:write`. The assistant never deletes a resource itself: it saves a draft that deletes it, and the resource is removed when someone deploys the drafts from the Deploy screen. Its card names what in the workspace names the resource, such as "The flow `orders/run`, and the schedule `nightly/greet` name it: change them before it is deployed.", what goes with it (an app's pages; a table's rows are kept, retired), and ends with how to bring it back: "To bring it back: set this draft aside before it is deployed; once deployed, roll the workspace back to the version before." A resource kept in the repository is removed there. Setting a draft aside is as the Deploy screen's **Set aside**: what is deployed stays, and the draft stays in its history, under **Earlier**. The assistant does not delete a table's rows, connections, data sources, roles or bindings.
+A binding always waits on a card, in Auto too: Auto never binds by itself, because it points the workspace at a database or a service and takes a password. The assistant sets up a data source or a connection in the workspace you have open, with `data_source:write` or `connection:write`. See [What a binding card says](#what-a-binding-card-says).
 
 Never in either mode: deploy, change permissions or settings, or reach a secret. A draft open in an editor, yours in another tab or someone else's, waits on a card for **Apply** in Auto too. A tenant admin sets whether Auto is allowed, and which flows and scripts run without asking, on the [AI assistant](../../administer/reference/screens/assistant) screen. If it is not allowed, there is no switch, and turning it on in a chat that was in Auto is refused with "A tenant admin turned Auto off for this tenant, so every change waits on a card for you."
 
@@ -228,6 +232,48 @@ When the assistant is not sure what you meant it asks, in either mode, in the se
 | "You did not answer" | **Don't answer** was pressed. |
 | "Not answered: you wrote again" | You sent another message instead. |
 | "Not answered in time" | It waited 30 minutes. |
+
+### What a binding card says
+
+The assistant sets up a data source, an outside Postgres database, or a connection with its tool `set_up_binding`. It is given the kind, the path, the settings (for a data source: host, port, database, user, schema and ssl; for a connection: its connector's settings, such as the base URL of an http connection or the host of an smtp one), the connector of a new connection (http, which is the default, smtp, oauth2, or the path of a connector) and a description. It is never given a password.
+
+| Part | What it shows |
+| --- | --- |
+| The sentence | What will happen, such as "Save a draft of the data source `erp`, and bind it in `dev` to db.example:5432/erp as `reader`.", "Change the binding of the data source `erp` …" or "Bind the connection …". |
+| The draft | When nothing declares the data source or connection, the workspace is a dev workspace and you have `resource:write`, **Do it** also saves a draft of it. Nothing is deployed. |
+| A production workspace | It only binds. The card says "Nothing here declares it yet: nothing uses it until a deploy or a promotion does." |
+| The password | "Type the password on this card: it goes from your browser to this instance, sealed, and never to the assistant." When a stored password still points the same way: "Leave the password empty to keep the stored one." When the address changed: "The stored password was given for the old address, so it is dropped unless you type it again." |
+| The end | "Then it is checked." for a data source, "Then a worker tests it." for a connection, or "Then a person authorizes it on its page." for an oauth2 connection. |
+
+The card has a field for the secret, named as on the Connections screen:
+
+| Field | For |
+| --- | --- |
+| **Password** | A data source: "The database user's password. Leave it empty for a user who signs in without one." Also an smtp connection. |
+| **Token or key** | An http connection. |
+| **Client secret** | An oauth2 connection. |
+| **Secret** | A connection of a connector a bundle brought. |
+
+The hint ends "It goes to this instance, sealed, and never to the assistant." A secret that is stored shows "Stored", with **Replace**. :kbd[Enter] in the field presses nothing. What you type goes with **Do it**, from your browser to the instance only. It is sealed into the binding, and the card forgets it.
+
+After **Do it**, a data source is checked at once, with the same check as the Data sources screen's. A connection is tested by a worker, which the card waits up to 20 seconds for; if it takes longer, the card says "the Test goes on, and its page shows what it finds". An oauth2 connection is not tested: a person authorizes it on its page first. The assistant is told only that it was bound, whether a draft was saved, whether a password was typed, kept or none, and what the check found, "passed" or "failed:" and its words, with any secret cut out.
+
+The assistant is not given a place for a password. A setting with a secret-like name, such as `password`, `token` or `apiKey`, is refused: "Leave `apiKey` out of the config: a password, token or key is never given to you. The person types it on the card." A host goes through the egress guard, as from the console. The assistant's instructions say: "Never ask for a password, token or key in the chat: set_up_binding puts a field for it on the card."
+
+The audit log records it as you, with `via: "assistant"`: `data_source.bound` or `data_source.rebound` (the host, the database, the user and whether the password changed), then `data_source.checked`; `connection.bound` or `connection.rebound` (the base URL or host, and whether the credential changed), then `connection.tested`. Never the password.
+
+### The message box notices a secret
+
+When what you are about to send looks like a password or key, it is not sent. It looks for `password=…`, a connection string with a password such as `postgres://user:pass@host`, keys such as `sk-…`, `ghp_…`, `AKIA…` and `xoxb-…`, a JWT, a private key block and `Bearer …`. A warning shows above the box:
+
+> This looks like a password or key. What you send goes to the AI provider and stays in this chat. To set up a data source or connection, ask the assistant: it puts a field for the password on its card.
+
+| Button | What it does |
+| --- | --- |
+| **Remove it** | Replaces each such text in the message with `[removed]`. The message is not sent. |
+| **Send anyway** | Sends the message as it is. |
+
+Editing the text clears the warning.
 
 ## Tool lines
 

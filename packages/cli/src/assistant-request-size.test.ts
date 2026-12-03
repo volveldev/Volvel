@@ -34,9 +34,11 @@ import { buildRepository } from "./build.js";
 // and delete) took it to 23,681. #376's one draft_resource, in place of three draft tools, lowered
 // it to 21,324, and #381's delete_resource and discard_draft took it to 22,176. #390 took it to
 // 23,096 (+920): what the person may do, said once in the instructions (281 characters for Maya,
-// under 600 for anyone) with the line that tells the model to check before it proposes, and can_i.
-// It saves the steps a refused card costs.
-const BUDGET = 23_200;
+// under 610 for anyone) with the line that tells the model to check before it proposes, and can_i.
+// It saves the steps a refused card costs. #379 took it to 24,115 (+1,019): set_up_binding, the line
+// of the instructions that says never to ask for a password in the chat, and the summary's
+// "set up data sources and connections" in place of "connections".
+const BUDGET = 24_200;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

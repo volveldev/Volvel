@@ -12,7 +12,14 @@ import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/aut
 import { forgetHealth } from "../kernel/data/health.js";
 import { badRequest, guestStart, HttpError, notFound } from "../kernel/errors.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
-import { bindConnection, bindGroupMember } from "../kernel/execution/bindings.js";
+import { bindGroupMember } from "../kernel/execution/bindings.js";
+import {
+  bindConnectionAs,
+  connectionConfigSchema,
+  connectionDeclaration,
+  testConnectionAs,
+  uploadedManifests as uploadedOf,
+} from "../kernel/execution/connection-binding.js";
 import {
   AuthorizationRefused,
   beginAuthorization,
@@ -27,7 +34,7 @@ import { ProblemIssue } from "../problem.js";
 import "../kernel/execution/connection-health.js";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { cancelRuns } from "../kernel/execution/bulk-cancel.js";
-import { loadBundle, MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
+import { MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
 import { cancelOneRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { BUILTIN_CONFIG_SCHEMAS, connectorSchema } from "../kernel/execution/connectors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
@@ -55,7 +62,7 @@ import {
   runState,
   runStateSql,
 } from "../kernel/execution/state.js";
-import { poolOfConnection, queueTask, type TaskRow, toTask } from "../kernel/execution/tasks.js";
+import { type TaskRow, toTask } from "../kernel/execution/tasks.js";
 import { pauseTrigger, resumeTrigger } from "../kernel/execution/trigger-pauses.js";
 import {
   fireScheduleNow,
@@ -421,80 +428,17 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .where("kind", "=", "connector")
         .execute();
 
-    /**
-     * The manifests of the workspace's uploaded bundles, newest first, deployed or not, read one
-     * at a time: a caller stops reading when it has what it wanted. A connection bound long ago
-     * still finds its declaration, though many bundles were uploaded since.
-     */
-    async function* uploadedManifests(workspaceId: string) {
-      const uploaded = await db
-        .selectFrom("bundle")
-        .select(["id", "storage_key"])
-        .where("workspace_id", "=", workspaceId)
-        .orderBy("id", "desc")
-        .limit(200)
-        .execute();
-      for (const stored of uploaded) yield (await loadBundle(kernel, stored)).manifests;
-    }
-
-    const declarationOf = async (
+    const uploadedManifests = (workspaceId: string) => uploadedOf(kernel, workspaceId);
+    const declarationOf = (
       workspaceId: string,
       kind: "connection" | "connection_group",
       path: string,
-    ) => {
-      const named = (body: unknown) => (body as { connector?: string } | undefined)?.connector;
-      const [deployed, drafted] = await Promise.all([
-        db
-          .selectFrom("resource")
-          .select(["kind", "path", "body"])
-          .where("workspace_id", "=", workspaceId)
-          .where("kind", "in", [kind, "connector"])
-          .execute(),
-        db
-          .selectFrom("resource_draft")
-          .select(["kind", "path", "body"])
-          .where("workspace_id", "=", workspaceId)
-          .where("kind", "in", [kind, "connector"])
-          .where("deleted", "=", false)
-          .execute(),
-      ]);
-      const from = (rows: { kind: string; path: string; body: unknown }[]) => {
-        const name = named(rows.find((row) => row.kind === kind && row.path === path)?.body);
-        return name === undefined
-          ? undefined
-          : { name, connectors: rows.filter((row) => row.kind === "connector") };
-      };
-      let found = from(deployed) ?? from([...drafted, ...deployed]);
-      if (!found) {
-        // What the next promotion brings: production is set up for it before it arrives.
-        const arriving = await arrivingManifests(kernel, db, workspaceId);
-        found = from([...arriving, ...deployed]);
-      }
-      if (!found) {
-        for await (const manifests of uploadedManifests(workspaceId)) {
-          found = from(manifests);
-          if (found) break;
-        }
-      }
-      return found;
-    };
-    const configSchemaOf = async (
+    ) => connectionDeclaration(kernel, workspaceId, kind, path);
+    const configSchemaOf = (
       workspaceId: string,
       kind: "connection" | "connection_group",
       path: string,
-    ): Promise<object> => {
-      const found = await declarationOf(workspaceId, kind, path);
-      if (!found) return BUILTIN_CONFIG_SCHEMAS.http as object;
-      const schema = connectorSchema(found.name, found.connectors);
-      if (!schema) {
-        throw new HttpError(
-          409,
-          "connector_missing",
-          `This uses the connector "${found.name}", which is not in this workspace.`,
-        );
-      }
-      return schema;
-    };
+    ): Promise<object> => connectionConfigSchema(kernel, workspaceId, kind, path);
     const activeBundle = async (workspaceId: string) =>
       (
         await db
@@ -2961,31 +2905,14 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         );
         if (issues.length > 0)
           throw badRequest("The connection's configuration is not valid.", issues);
-        await ctx.mutate(async (trx, audit) => {
-          const { created, changed } = await bindConnection(
-            kernel,
-            trx,
-            { tenantId: params.t, workspaceId: params.w, path },
-            body.config,
-            body.credential,
-            declared?.name,
-          );
-          // What a Test found says nothing about settings it did not try.
-          if (changed) await forgetHealth(trx, params.w, path);
-          await audit({
-            action: created ? "connection.bound" : "connection.rebound",
-            targetType: "connection",
-            targetId: path,
-            tenantId: params.t,
-            workspaceId: params.w,
-            // Where it points is recorded, when the connector has such a thing. The credential never is.
-            details: {
-              ...(typeof body.config.baseUrl === "string" ? { baseUrl: body.config.baseUrl } : {}),
-              ...(typeof body.config.host === "string" ? { host: body.config.host } : {}),
-              credentialChanged: body.credential !== undefined,
-            },
-          });
-        });
+        await bindConnectionAs(
+          kernel,
+          (change) => ctx.mutate(change),
+          { tenantId: params.t, workspaceId: params.w, path },
+          body.config,
+          body.credential,
+          declared?.name,
+        );
         return reply.code(204).send(null);
       },
     );
@@ -3051,35 +2978,10 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("path", "=", path)
           .executeTakeFirst();
         if (!bound) throw notFound(`A binding for ${path}`);
-        // A connector that is not built in is run from the bundle the workspace runs now.
-        const bundle = await db
-          .selectFrom("workspace")
-          .innerJoin("bundle", "bundle.id", "workspace.active_bundle_id")
-          .select(["bundle.id", "bundle.digest"])
-          .where("workspace.id", "=", params.w)
-          .executeTakeFirst();
-        const task = await ctx.mutate(async (trx, audit) => {
-          const queued = await queueTask(trx, {
-            tenantId: params.t,
-            workspaceId: params.w,
-            // From where a script that uses it runs: another pool may reach what the default cannot.
-            pool: await poolOfConnection(trx, params.w, path),
-            kind: "test-connection",
-            subject: path,
-            request: {
-              connection: path,
-              ...(bundle ? { bundle: { id: bundle.id, digest: bundle.digest } } : {}),
-            },
-          });
-          await audit({
-            action: "connection.tested",
-            targetType: "connection",
-            targetId: path,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { taskId: queued.id },
-          });
-          return queued;
+        const task = await testConnectionAs(kernel, (change) => ctx.mutate(change), {
+          tenantId: params.t,
+          workspaceId: params.w,
+          path,
         });
         return reply.code(202).send(toTask(task));
       },

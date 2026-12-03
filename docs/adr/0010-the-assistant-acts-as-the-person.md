@@ -70,8 +70,9 @@ In short:
      | `cancel` | Card | Card |
      | `share` | Card | Card |
      | `remove` | Card | Card |
+     | `bind` | Card, with a secure field | Card, with a secure field |
      | `ask_person` | Pauses for the answer | Pauses for the answer |
-   - **Never, in either mode:** deploy, promote or publish; change permissions, roles or settings; read or set a secret's value. No tool for these exists (4, 11).
+   - **Never, in either mode:** deploy, promote or publish; change permissions, roles or settings; read or set a secret's value. No tool for these exists (4, 11). Binding a data source or connection (`bind`, since 0.9.1) is not setting a secret through the model: the person types the password on the card (5, "Amendment: a password typed on the card").
    - **A change to a draft that is open in its editor** is a proposal in both modes, applied only when the person presses **Apply** (#266). Applying locks the editor for that instant, lands as one undo step marked as the assistant's, and is refused with "This flow changed since the assistant read it" if the person changed the same part meanwhile. The assistant never edits while the person types. Auto does not change this: the person's open editor is theirs. With no editor open, a draft is saved on the server with the revision check, as the editor saves it.
    - **A pending action** is a row (`assistant_action`) moved from `pending` to `running` once, by a conditional update. So it cannot be confirmed by the model, which only proposes; by another person, since only the conversation's owner reaches it; or by a replayed or doubled request, which finds it no longer `pending`. The permission is checked again at **Do it**, not when it was proposed. A pending action expires after 30 minutes, or when the person sends a new message, and pressing it then says "This was not done. Ask again if you still want it."
    - **A declined card** writes nothing and leaves no audit entry. The model is told the person declined, and its instructions say not to ask for the same action again (12). An expired one is the same.
@@ -111,6 +112,14 @@ In short:
    **Where it goes is the tenant admin's choice.** The tenant admin chooses the provider, and so chooses who receives this. The docs page on the assistant (#270) says so in these words.
 
    Why: the owner's decisions 1 and 3 decide what the assistant may read; this decides what of it leaves the instance. A list that names each thing can be checked, by a reader and by tests.
+
+   **Amendment: a password typed on the card** (owner, 2026-12-03, #379, for 0.9.1). The assistant may set up a data source or a connection, and its password, token or client secret still never passes through the model:
+   - The tool (`set_up_binding`) takes only what is not secret: a data source's host, port, database and user; a connection's settings. Its schema has no place for a secret, and a setting under a secret-like name is refused. So the model is never asked for one, and a secret is in no tool input, no conversation and no provider request.
+   - Its effect is `bind`, which waits on a card in both modes: only the person can type the password, and Auto never binds by itself. The person's permission (`data_source:write` or `connection:write`) is checked again at Do it, as for any write.
+   - The card has a secure field. What the person types goes with **Do it**, from the browser to the instance, in the body of the request that decides the action, and nowhere else. The instance passes it to the binding's own code, the code the console's binding routes run, which seals it with the tenant's key as before. It is not kept with the action, the conversation or the result, is not written to the audit entry (which records where the binding points and that the password changed, as from the console), and is not logged: the instance logs no request bodies.
+   - The binding is then checked (a data source) or tested by a worker (a connection), through the egress guard as from the console. The model is told only that it was bound, whether a password was typed, kept or not given, and what the check found, with any copy of the secret cut out of the check's words.
+   - The console warns before it sends a message that holds key-shaped text (a `password=` value, a connection string with a password, a known key prefix, a token or a private key): what is sent goes to the provider and stays in the conversation. The person may remove it, or send it anyway; the platform does not scan or rewrite what is sent.
+   - Tests check that the typed secret appears in no tool input, message, action, audit entry, log line or provider request.
 
 6. **The provider calls are a named exception to Rule 2 of decision 0001.**
    - The destinations are **fixed by the platform**, one host per provider: `api.anthropic.com`, `api.openai.com` and `generativelanguage.googleapis.com`. A tenant chooses which provider, not where it is. The calls are a turn's model steps, the list of models, and a check of a key.
@@ -163,6 +172,7 @@ In short:
     - answer from the docs and the current screen (#263);
     - read the person's data: resources, tables and rows, runs and flow runs, approvals, health and figures (#264);
     - operate with the existing MCP write tools: run a script, start a flow, decide an approval (#265);
+    - since 0.9.1, set up a data source or a connection (`set_up_binding`, effect `bind`): draft it when nothing declares it, and bind it, with its password typed by the person on the card (#379, and the amendment to 5);
     - since 0.9.1, cancel a run or a flow run (`cancel`), and pause or resume one trigger (`operate`, which names no flow or script an admin could list, so Auto never does it by itself) (#377). These are the assistant's own tools, not MCP's;
     - draft flows, scripts and tables (#266, #272);
     - since 0.9.1, make and change the person's own dashboards (`draft`), share them (`share`) and delete them (`remove`), with a member's sign-in and `dashboard:write`, through the code the dashboard routes save with (#380). A dashboard of a member's is not a resource: it keeps no history, so Undo in Auto puts back what it was, while nobody saved it since.

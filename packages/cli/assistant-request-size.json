@@ -1,7 +1,7 @@
 {
-  "total": 23096,
+  "total": 24115,
   "sizes": {
-    "the instructions": 3303,
+    "the instructions": 3427,
     "tool run": 470,
     "tool start": 496,
     "tool describe": 297,
@@ -30,6 +30,7 @@
     "tool delete_my_dashboard": 264,
     "tool delete_resource": 565,
     "tool discard_draft": 287,
+    "tool set_up_binding": 895,
     "tool search_docs": 714,
     "tool read_doc_page": 500,
     "tool where_am_i": 447,

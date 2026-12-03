@@ -39,6 +39,7 @@ The reply is written as it arrives. With each message the console tells the assi
 - **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. It does not run the built-in step scripts (`core/…`) or a repository's seed scripts (`setup/…`). Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
 - **Draft what you build.** Flows, scripts, tables, dashboards, apps and their pages, pages of documentation, saved queries, schedules and triggers, each by its path. It saves a draft, the same one the editor would save, with the same checks. It never deploys: a person deploys from the editor or the **Deploy** screen. In a production workspace it drafts nothing. In Auto it saves the draft by itself, with **Undo**. It never reads or says a webhook's address or secret.
 - **Propose deleting, with your confirmation.** In a development workspace it can save a draft that deletes a script, flow, table, app or other resource, or set a draft aside. It always waits for you, in Auto too. The card names what uses the resource and how to bring it back, and nothing is removed until someone deploys. It does not delete a table's rows, connections, data sources, roles or bindings.
+- **Set up a data source or connection, with your confirmation.** Say where the database or service is. It shows a card with a field for the password, which never goes to the assistant. See [Set up a data source or connection](#set-up-a-data-source-or-connection).
 - **Ask you a question.** When it is not sure what you meant, it asks, and waits for your answer.
 
 ## Confirm or decline a change
@@ -75,6 +76,21 @@ When the change is a draft that is open in its editor in this tab, the card says
 
 Under a reply, each thing the assistant read is a quiet line in plain words, such as "Searched the docs for 'approval'" or "Read 20 rows of `orders`". Several in a row fold into "Read 6 things". Press a line to open it: it shows the tool, its arguments and a short summary of what came back.
 
+## Set up a data source or connection
+
+You can ask the assistant to set up a data source, an outside Postgres database, or a connection, in the workspace you have open. You need `data_source:write` or `connection:write` there. The assistant is never given the password.
+
+:::steps
+1. Ask in words, such as "Set up a data source `erp` for the database at db.example, port 5432, database `erp`, user `reader`." Do not type the password in the message.
+2. Read the card. It says what will happen, such as "Save a draft of the data source `erp`, and bind it in `dev` to db.example:5432/erp as `reader`." In a dev workspace, where you have `resource:write` and nothing declares it yet, **Do it** also saves a draft of it. In a production workspace it only binds, and the card says "Nothing here declares it yet: nothing uses it until a deploy or a promotion does."
+3. Type the password in the field on the card. It is named as on the Connections screen: **Password** for a data source, **Token or key** for an http connection, **Client secret** for oauth2. It goes from your browser to this instance, sealed, and never to the assistant. When one is stored, the field shows "Stored" with **Replace**, and an empty field keeps it. If the address changed, the stored one is dropped unless you type it again.
+4. Press **Do it**. It waits for you in Auto too.
+:::
+
+The done card says "Bound, and the check passed." or "Bound, but the check failed:" and the reason, and "Its draft waits to be deployed." when it saved a draft. It links to "Open the data source" or "Open the connection". A data source is checked at once. A connection is tested by a worker: if that takes more than 20 seconds, the card says the test goes on, and the connection's page shows what it finds. An oauth2 connection is not tested: a person authorizes it on its page.
+
+If you type a password or key in the message box, the console does not send it. A warning shows above the box: "This looks like a password or key. What you send goes to the AI provider and stays in this chat. To set up a data source or connection, ask the assistant: it puts a field for the password on its card." Press **Remove it** to take it out of the message, or **Send anyway**.
+
 ## Let it work through a task: Auto
 
 In Ask first every change waits on a card. For a task of many steps, such as drafting a flow and the script it needs, you can turn on **Auto** and the assistant goes on by itself, as far as what you can undo.
@@ -99,10 +115,11 @@ The switch holds for that chat, and stays on after a reload. Every new chat star
 | Cancels a run or a flow run | Card | Card |
 | Pauses or resumes a trigger | Card | Card |
 | Shares a dashboard of yours, or stops sharing it | Card | Card |
+| Sets up a data source or connection | Card | Card |
 | Removes or discards anything | Card | Card |
 | Asks you a question | Waits for your answer | Waits for your answer |
 
-Never in either mode: deploy, change permissions or settings, or reach a secret.
+Never in either mode: deploy, change permissions or settings, or reach a secret. A data source or connection it sets up always waits on a card.
 
 A draft that is open in an editor, yours in another tab or someone else's, still waits on a card for **Apply** in Auto: an open editor wins.
 

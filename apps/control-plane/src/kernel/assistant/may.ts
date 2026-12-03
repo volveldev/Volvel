@@ -207,7 +207,9 @@ const AREAS: readonly [string, Needs][] = [
   ["pause triggers", { any: ["trigger:write"] }],
   ["decide approvals", { any: ["approval:write"] }],
   ["data sources", { any: ["data_source:read"] }],
-  ["connections", { any: ["connection:write"] }],
+  // Binding a data source or a connection: `set_up_binding` (#379), offered with either; each kind
+  // is checked again at the call.
+  ["set up data sources and connections", { any: ["data_source:write", "connection:write"] }],
   ["own dashboards", { any: ["dashboard:write"] }],
   ["delete", { all: ["resource:write"], dev: true }],
 ];

@@ -334,7 +334,7 @@ function refusalOf(error: HttpError): { content: JSONValue; words: string } {
 export async function callTool(
   tool: AssistantTool,
   input: Record<string, unknown>,
-  options?: { idempotencyKey?: string; proposal?: unknown },
+  options?: { idempotencyKey?: string; proposal?: unknown; secret?: string },
 ): Promise<{ content: JSONValue; isError: boolean; words?: string }> {
   try {
     const answer = (await tool.call(input, options)) as JSONValue;
