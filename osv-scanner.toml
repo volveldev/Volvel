@@ -10,5 +10,10 @@ reason = "dompurify 3.4.17 is pinned exactly by monaco-editor 0.58.0, its latest
 
 [[IgnoredVulns]]
 id = "GHSA-37g9-w4hg-h9qr"
-ignoreUntil = 2027-01-02
+ignoreUntil = 2026-12-01
 reason = "ws 8.22.2 is a development dependency, through happy-dom in the unit tests, and never ships; the fix, 8.23.0, is in happy-dom's range and comes with the next lockfile refresh."
+
+[[IgnoredVulns]]
+id = "MAL-2024-1000"
+ignoreUntil = 2027-01-02
+reason = "Throwaway: a malicious-package report must be refused."
