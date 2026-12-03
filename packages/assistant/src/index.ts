@@ -16,7 +16,10 @@ export {
   listAnthropicModels,
 } from "./anthropic.js";
 export {
+  CONTEXT_CLOSE,
+  CONTEXT_OPEN,
   conversationSchema,
+  isContextText,
   type JSONObject,
   type JSONValue,
   type Message,

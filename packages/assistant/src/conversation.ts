@@ -47,6 +47,16 @@ export interface ToolResultPart {
 export type Part = TextPart | ReasoningPart | ToolCallPart | ToolResultPart;
 
 /**
+ * The block the platform puts before the person's words in their message (#369): the day, the
+ * screen and the mode, which change between messages and so stay out of the system text.
+ */
+export const CONTEXT_OPEN = "<context>";
+export const CONTEXT_CLOSE = "</context>";
+
+/** Whether a text part of a person's message is the platform's context block, not their words. */
+export const isContextText = (text: string) => text.startsWith(CONTEXT_OPEN);
+
+/**
  * A `user` message holds text; an `assistant` message holds text, reasoning and tool calls; a
  * `tool` message holds the results of the calls before it.
  */

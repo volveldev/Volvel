@@ -478,4 +478,78 @@ describe("the screen sent with a message", () => {
       expect(status).toBe(400);
     }
   });
+
+  test("goes with the person's message: replies from other screens, and in Auto, send the same tools, system and history before the new message (#369)", async () => {
+    const id = await conversation();
+    const RUNS_SCREEN = {
+      area: "operate",
+      section: "runs",
+      sectionLabel: "Runs",
+      editor: false,
+      workspaceId: dev,
+      workspaceSlug: "fernhill",
+      object: { kind: "run", ref: "01J0RUN", title: "orders/sync" },
+    };
+    /** The calls one reply made, in order. */
+    const reply = async (context: unknown) => {
+      const from = calls.length;
+      const { status } = await ask(id, "How do approvals work?", context);
+      expect(status).toBe(200);
+      return calls.slice(from);
+    };
+    const first = await reply(FLOW_SCREEN());
+    const second = await reply(RUNS_SCREEN);
+    // Auto, turned on between messages, changes the person's next message and nothing before it.
+    await t.db
+      .updateTable("tenant_assistant")
+      .set({ auto_allowed: true })
+      .where("tenant_id", "=", tenant)
+      .execute();
+    await t.db
+      .updateTable("assistant_conversation")
+      .set({ mode: "auto" })
+      .where("id", "=", id)
+      .execute();
+    const third = await reply(RUNS_SCREEN);
+    await t.db
+      .updateTable("tenant_assistant")
+      .set({ auto_allowed: false })
+      .where("tenant_id", "=", tenant)
+      .execute();
+
+    const all = [...first, ...second, ...third];
+    expect(first.length).toBe(2);
+    const bytes = (value: unknown) => JSON.stringify(value);
+    const system = all[0]?.prompt[0];
+    expect(system?.role).toBe("system");
+    for (const call of all) {
+      expect(bytes(call.tools)).toBe(bytes(all[0]?.tools));
+      expect(bytes(call.prompt[0])).toBe(bytes(system));
+    }
+    const systemWords = String(system?.content);
+    expect(systemWords).not.toContain("inventory/reorder");
+    expect(systemWords).not.toContain(new Date().toISOString().slice(0, 10));
+    expect(systemWords).not.toContain("turned on Auto");
+
+    // Each reply's first request starts with the whole of the request before it, byte for byte.
+    for (const [before, after] of [
+      [first.at(-1), second[0]],
+      [second.at(-1), third[0]],
+    ]) {
+      const kept = before?.prompt ?? [];
+      expect(bytes(after?.prompt.slice(0, kept.length))).toBe(bytes(kept));
+    }
+
+    // The new message says the day, the screen and the mode before the person's words.
+    const said = (call: (typeof all)[number] | undefined) => bytes(call?.prompt.at(-1));
+    expect(said(first[0])).toContain("the flow `inventory/reorder`");
+    expect(said(first[0])).toContain(`Sent on ${new Date().toISOString().slice(0, 10)}.`);
+    expect(said(first[0])).toContain("The chat is in Ask first.");
+    expect(said(second[0])).toContain("the run `01J0RUN` of `orders/sync`");
+    expect(said(third[0])).toContain("turned on Auto");
+    expect(third[0]?.prompt.at(-1)?.content).toEqual([
+      { type: "text", text: expect.stringMatching(/^<context>\n[\s\S]*\n<\/context>$/) },
+      { type: "text", text: "How do approvals work?" },
+    ]);
+  });
 });

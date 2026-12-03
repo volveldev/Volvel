@@ -231,13 +231,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         : undefined;
     };
 
-    /** The instructions for this person, here. */
+    /**
+     * The instructions for this person in this workspace: the same bytes on any page, any day and
+     * in either mode, which go with each message instead (#369).
+     */
     const systemFor = async (
       tenantId: string,
       member: string,
       workspace: { name: string; slug: string } | undefined,
-      screen: Record<string, unknown> | null,
-      mode: ChatMode,
     ) => {
       const [person, tenant] = await Promise.all([
         db
@@ -251,7 +252,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("id", "=", tenantId)
           .executeTakeFirstOrThrow(),
       ]);
-      return systemText({ person, tenant, workspace, screen, mode });
+      return systemText({ person, tenant, workspace });
     };
 
     /**
@@ -329,10 +330,20 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       }
     };
 
-    /**
-     * Everything a reply runs with, for this person, in this conversation, in its mode: Auto only
-     * while the tenant allows it (#288).
-     */
+    /** The conversation's mode: Auto only while the tenant allows it (#288). */
+    const modeOf = async (
+      conversationId: string,
+      settings: Awaited<ReturnType<typeof readySettings>>,
+    ): Promise<ChatMode> => {
+      const { mode: kept } = await db
+        .selectFrom("assistant_conversation")
+        .select("mode")
+        .where("id", "=", conversationId)
+        .executeTakeFirstOrThrow();
+      return kept === "auto" && settings.autoAllowed ? "auto" : "ask_first";
+    };
+
+    /** Everything a reply runs with, for this person, in this conversation, in its mode. */
     const replySetup = async (
       ctx: RequestContext,
       tenantId: string,
@@ -340,20 +351,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       conversationId: string,
       settings: Awaited<ReturnType<typeof readySettings>>,
       workspace: (WorkspaceRef & { name: string }) | undefined,
-      screen: Record<string, unknown> | null,
     ) => {
-      const { mode: kept } = await db
-        .selectFrom("assistant_conversation")
-        .select("mode")
-        .where("id", "=", conversationId)
-        .executeTakeFirstOrThrow();
-      const mode: ChatMode = kept === "auto" && settings.autoAllowed ? "auto" : "ask_first";
+      const mode = await modeOf(conversationId, settings);
       // One object the tools and the caller share: the loop names on it the action Auto runs.
       const chat: ToolChat = { conversationId, tenantId };
       const [key, tools, system, listed] = await Promise.all([
         openAssistantKey(kernel, db, tenantId, settings.sealed),
         assistantTools(kernel, assistantCaller(ctx, chat), workspace, chat),
-        systemFor(tenantId, member, workspace, screen, mode),
+        systemFor(tenantId, member, workspace),
         mode === "auto" ? unaskedRuns(db, tenantId) : Promise.resolve(new Set<string>()),
       ]);
       return {
@@ -456,6 +461,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         try {
           // What waited for the person is not done once they move on.
           await expire(ctx, params.id);
+          const mode = await modeOf(params.id, settings);
           await ctx.keepPreference((keep) =>
             appendMessage(keep, {
               conversationId: params.id,
@@ -463,9 +469,11 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               role: "user",
               parts: [{ type: "text", text: body.text }],
               context: screen,
+              // Kept with the message, which says it to the model each time it is sent (#369).
+              mode,
             }),
           );
-          setup = await replySetup(ctx, params.t, member, params.id, settings, workspace, screen);
+          setup = await replySetup(ctx, params.t, member, params.id, settings, workspace);
         } catch (error) {
           await release(ctx, params.id);
           throw error;
@@ -719,26 +727,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
             }
             // The reply's clock starts after the confirmed change's own wait.
             startClock();
-            // The reply goes on where the person last wrote from: the same instructions as the
-            // steps before it, which a provider's reasoning is bound to (Anthropic refuses it
-            // otherwise).
-            const asked = await db
-              .selectFrom("assistant_message")
-              .select("context")
-              .where("conversation_id", "=", params.id)
-              .where("role", "=", "user")
-              .orderBy("seq", "desc")
-              .limit(1)
-              .executeTakeFirst();
-            const setup = await replySetup(
-              ctx,
-              params.t,
-              member,
-              params.id,
-              settings,
-              workspace,
-              (asked?.context as Record<string, unknown> | null | undefined) ?? null,
-            );
+            // The reply goes on with the same instructions as the steps before it, which a
+            // provider's reasoning is bound to (Anthropic refuses it otherwise): they never
+            // change within a conversation (#369).
+            const setup = await replySetup(ctx, params.t, member, params.id, settings, workspace);
             await runReply({
               db,
               keep,

@@ -12,7 +12,7 @@ The tenant admin chooses the provider, and so chooses who receives this.
 
 - the person's messages, and the conversation so far;
 - the instructions Volvel writes for the assistant, and the names, descriptions and JSON Schemas of its tools;
-- the screen the person is on: its address without the query, the area, the section, whether an editor is open, the workspace, the help topic, the object open (its kind, name, id and title) and the flow editor's selected step. Each is at most 300 characters. It carries no field values, no rows and nothing typed;
+- with each of the person's messages, the day they sent it, the chat's mode, and the screen they were on in one sentence: the workspace, the area and the section, whether an editor is open, the object open (its kind and name, and a run's title) and the flow editor's selected step. Each is at most 300 characters. It carries no field values, no rows and nothing typed. When the assistant asks where the person is, it is also sent the help page for that screen;
 - what a tool returns: documentation text, definitions of scripts, flows, tables and other things, rows and run logs, as the person may read them, masked.
 
 What the provider itself returned earlier in the conversation and asks to have sent back goes back to that provider only.

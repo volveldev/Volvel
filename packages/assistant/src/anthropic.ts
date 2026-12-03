@@ -153,8 +153,8 @@ const cacheHere = (given: SharedV4ProviderOptions | undefined): SharedV4Provider
  * have (#354). The cache is a prefix in the order tools, system, messages, so:
  * - the last tool caches every tool's schema, most of each request (48 tools, about 8k tokens)
  *   and the same for every message of a tenant;
- * - the system text caches the tools with it. It stays the same through the steps of a reply and
- *   changes only with the screen or the mode, when the tools still hit;
+ * - the system text caches the tools with it. It stays the same for a whole conversation: the
+ *   screen, the day and the mode go with the person's message (#369);
  * - the last message caches the history so far, which the next step reads back (#353 keeps it the
  *   same bytes). Its last block is the person's text or a tool result, which both take one.
  *
