@@ -12,6 +12,11 @@ const fernhillAt =
   (where: (fernhill: Fernhill) => string): Scene =>
   async ({ fernhill }) => {
     if (!fernhill) throw new Error("the assistant's pictures need Fernhill, seeded");
+    const assistant = await fernhill.call("GET", `/tenants/${fernhill.id}/assistant`);
+    if (assistant?.state !== "ready")
+      throw new Error(
+        "the assistant's pictures need it on in Fernhill: the instance needs ASSISTANT_SCRIPTS_DIR (see release.yml)",
+      );
     return { at: where(fernhill) };
   };
 
