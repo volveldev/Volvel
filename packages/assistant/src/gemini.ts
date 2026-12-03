@@ -18,6 +18,8 @@ import type {
   ModelAdapterDefinition,
   ModelInfo,
   ProviderAdapter,
+  Thinking,
+  ThinkingOptions,
 } from "./adapter.js";
 import { modelAdapter } from "./convert.js";
 import type { BodyCode } from "./errors.js";
@@ -138,6 +140,43 @@ async function listModels(
   return out;
 }
 
+/** Gemini 3 and later take a thinking level, which every one of them takes these three of. */
+const LEVEL: Record<Thinking, "low" | "medium" | "high"> = {
+  light: "low",
+  standard: "medium",
+  thorough: "high",
+};
+
+/**
+ * Gemini 2.5 takes a budget of thinking tokens. Each is within every 2.5 model's range (128 or
+ * 512 at the least, 24,576 at the most for Flash), and leaves room for the answer in a step's
+ * 8,192 tokens of output, which Gemini counts its thinking in.
+ */
+const BUDGET: Record<Thinking, number> = { light: 1024, standard: 2048, thorough: 4096 };
+
+/** `gemini-2.5-flash`, `models/gemini-2.5-pro`, `gemini-2.5-flash-lite-preview-09-2025`… */
+const TAKES_BUDGET = /(?:^|\/)gemini-2\.5-/;
+/** `gemini-3-pro-preview`, `gemini-4-neon`, `gemini-12-…`, and the `-latest` names, which are those. */
+const TAKES_LEVEL = /(?:^|\/)gemini-(?:[3-9]|\d{2,})(?:[.-]|$)|(?:^|\/)gemini-[a-z-]*latest$/;
+/** Image and speech models, which the picker leaves out, take neither. */
+const NO_THINKING = /image|tts|audio|live/;
+
+/**
+ * The `thinkingConfig` a Gemini model is sent (#375): a level for Gemini 3 and later, a budget for
+ * Gemini 2.5. Gemini 2.0 and earlier do not think, and a model this does not know is sent
+ * nothing, so neither is refused for a setting it does not take.
+ */
+export function geminiThinking(level: Thinking, model: string): ThinkingOptions {
+  if (NO_THINKING.test(model)) return {};
+  if (TAKES_LEVEL.test(model)) {
+    return { providerOptions: { google: { thinkingConfig: { thinkingLevel: LEVEL[level] } } } };
+  }
+  if (TAKES_BUDGET.test(model)) {
+    return { providerOptions: { google: { thinkingConfig: { thinkingBudget: BUDGET[level] } } } };
+  }
+  return {};
+}
+
 export const geminiDefinition: ModelAdapterDefinition = {
   id: "gemini",
   metaKey: "google",
@@ -148,6 +187,7 @@ export const geminiDefinition: ModelAdapterDefinition = {
       fetch,
       baseURL: baseURL ?? GEMINI_BASE_URL,
     }).languageModel(model),
+  thinking: geminiThinking,
   listModels,
   bodyCode: geminiBodyCode,
   stopOf,

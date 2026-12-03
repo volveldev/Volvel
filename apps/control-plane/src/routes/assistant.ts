@@ -72,6 +72,14 @@ const UnaskedRun = Type.Object({
   workspace: Type.Object({ id: Id, slug: Type.String(), name: Type.String() }),
 });
 
+const Thinking = Type.Union(
+  [Type.Literal("light"), Type.Literal("standard"), Type.Literal("thorough")],
+  {
+    description:
+      "How hard the assistant thinks before it answers (#375), mapped to each provider's own setting: Anthropic's effort (low, medium, high), OpenAI's reasoning effort (low, medium, high) and Gemini's thinking level (low, medium, high; a budget of 1,024, 2,048 or 4,096 tokens on Gemini 2.5). Thinking is billed as output. A model that does not think is sent nothing. Standard unless changed.",
+  },
+);
+
 const Settings = Type.Object({
   provider: Type.Union([Provider, Type.Null()], {
     description: "Null until a tenant admin chooses one.",
@@ -107,6 +115,7 @@ const Settings = Type.Object({
     description:
       "Whether people may turn on Auto in a chat, where the assistant works through a task by itself and still asks before what it can't undo (#288). Allowed unless turned off.",
   }),
+  thinking: Thinking,
   runWithoutAsking: Type.Array(UnaskedRun, {
     description:
       "The flows and scripts the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person.",
@@ -203,6 +212,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         providers: offeredProviders(kernel),
         members: Number(users.rows[0]?.n ?? 0),
         autoAllowed: row?.auto_allowed ?? true,
+        thinking: row?.thinking ?? ("standard" as const),
         runWithoutAsking: unasked,
       };
     };
@@ -300,7 +310,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.tenant("assistant_settings:write") },
         schema: {
           summary:
-            "Choose the assistant's provider, model and key, turn it on or off, and set a cap",
+            "Choose the assistant's provider, model and key, turn it on or off, set how hard it thinks, and set a cap",
           description:
             "Only what is sent changes. A `key` is checked with the provider before it is saved, and a refused key saves nothing (`assistant_key_refused`, with the provider's words). Null clears the key and turns the assistant off. Changing the provider while a key is saved needs a new key: a key is never sent to another provider. Turning it on needs a key and a model. Audited, without the key.",
           tags: ["assistant"],
@@ -331,6 +341,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "Whether people may turn on Auto in a chat. Turning it off turns Auto off in every chat of the tenant.",
               }),
             ),
+            thinking: Type.Optional(Thinking),
             runWithoutAsking: Type.Optional(
               Type.Array(Id, {
                 maxItems: UNASKED_MAX,
@@ -350,15 +361,23 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           body.monthlyCapTokens === undefined &&
           body.key === undefined &&
           body.autoAllowed === undefined &&
+          body.thinking === undefined &&
           body.runWithoutAsking === undefined
         ) {
           throw badRequest(
-            "Send a provider, model, enabled, monthlyCapTokens, key, autoAllowed or runWithoutAsking.",
+            "Send a provider, model, enabled, monthlyCapTokens, key, autoAllowed, thinking or runWithoutAsking.",
           );
         }
         const existing = await db
           .selectFrom("tenant_assistant")
-          .select(["provider", "model", "enabled", "monthly_cap_tokens", "auto_allowed"])
+          .select([
+            "provider",
+            "model",
+            "enabled",
+            "monthly_cap_tokens",
+            "auto_allowed",
+            "thinking",
+          ])
           .select((eb) => eb("credential", "is not", null).as("keySet"))
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
@@ -415,6 +434,8 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const cap = body.monthlyCapTokens !== undefined ? body.monthlyCapTokens : capBefore;
         const autoBefore = existing?.auto_allowed ?? true;
         const autoAllowed = body.autoAllowed ?? autoBefore;
+        const thinkingBefore = existing?.thinking ?? "standard";
+        const thinking = body.thinking ?? thinkingBefore;
         // Each listed run must be a flow or script deployed in one of this tenant's workspaces.
         const listed = body.runWithoutAsking
           ? body.runWithoutAsking.length === 0
@@ -444,6 +465,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             enabled,
             monthly_cap_tokens: cap,
             auto_allowed: autoAllowed,
+            thinking,
             ...(sealed !== undefined && checked
               ? {
                   credential: sealed,
@@ -471,6 +493,7 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (model !== (existing?.model ?? null)) changed.model = model;
           if (enabled !== (existing?.enabled ?? false)) changed.enabled = enabled;
           if (cap !== capBefore) changed.monthlyCapTokens = cap;
+          if (thinking !== thinkingBefore) changed.thinking = thinking;
           if (autoAllowed !== autoBefore) {
             changed.autoAllowed = autoAllowed;
             // Auto turned off is off in every chat: none goes on by itself (#288).

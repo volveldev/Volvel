@@ -14,7 +14,7 @@ import { adapterContract, type ContractCase } from "./contract.js";
 import type { Message, Part } from "./conversation.js";
 import { errorWords } from "./errors.js";
 import type { TurnEvent } from "./events.js";
-import { GEMINI_SUGGESTED_MODEL, geminiAdapter } from "./gemini.js";
+import { GEMINI_SUGGESTED_MODEL, geminiAdapter, geminiThinking } from "./gemini.js";
 import { pickerModels } from "./models.js";
 import { type JsonSchema, type Log, modelSchema, type ToolSpec } from "./schema.js";
 
@@ -165,6 +165,8 @@ async function turn(
     messages?: Message[];
     log?: Log;
     fetch?: FetchFunction;
+    model?: string;
+    thinking?: TurnRequest["thinking"];
   } = {},
 ) {
   play = {
@@ -178,8 +180,9 @@ async function turn(
     ...(options.log ? { log: options.log } : {}),
   });
   const request: TurnRequest = {
+    ...(options.thinking ? { thinking: options.thinking } : {}),
     key: KEY,
-    model: GEMINI_SUGGESTED_MODEL,
+    model: options.model ?? GEMINI_SUGGESTED_MODEL,
     system: "You are the assistant.",
     messages: options.messages ?? [ask],
     tools: options.tools ?? [],
@@ -199,9 +202,40 @@ interface GeminiBody {
   systemInstruction?: { parts: { text: string }[] };
   contents: { role: string; parts: Record<string, unknown>[] }[];
   tools?: { functionDeclarations: { name: string; parametersJsonSchema?: unknown }[] }[];
-  generationConfig?: { maxOutputTokens?: number };
+  generationConfig?: { maxOutputTokens?: number; thinkingConfig?: unknown };
 }
 const sent = (index = -1) => JSON.parse(requests.at(index)?.body ?? "{}") as GeminiBody;
+
+describe("the thinking setting (#375)", () => {
+  const configOf = async (thinking: TurnRequest["thinking"], model?: string) => {
+    await turn({ ...(thinking ? { thinking } : {}), ...(model ? { model } : {}) });
+    return sent().generationConfig?.thinkingConfig;
+  };
+
+  test("is a thinking level for Gemini 3 and later", async () => {
+    expect(await configOf("light")).toEqual({ thinkingLevel: "low" });
+    expect(await configOf("standard")).toEqual({ thinkingLevel: "medium" });
+    expect(await configOf("thorough")).toEqual({ thinkingLevel: "high" });
+    for (const model of ["gemini-3-pro-preview", "gemini-3.5-flash", "gemini-pro-latest"]) {
+      expect(geminiThinking("light", model), model).toEqual({
+        providerOptions: { google: { thinkingConfig: { thinkingLevel: "low" } } },
+      });
+    }
+  });
+
+  test("is a budget of thinking tokens for Gemini 2.5, within the step's output", async () => {
+    expect(await configOf("light", "gemini-2.5-flash")).toEqual({ thinkingBudget: 1024 });
+    expect(await configOf("thorough", "gemini-2.5-pro")).toEqual({ thinkingBudget: 4096 });
+  });
+
+  test("is not sent to a model that does not think, or when none is set", async () => {
+    expect(await configOf("thorough", "gemini-2.0-flash")).toBeUndefined();
+    expect(await configOf(undefined)).toBeUndefined();
+    for (const model of ["gemini-1.5-pro", "gemma-3-27b-it", "gemini-3-pro-image-preview"]) {
+      expect(geminiThinking("thorough", model), model).toEqual({});
+    }
+  });
+});
 
 describe("a request to Gemini", () => {
   test("streams content with the platform's instructions, the conversation and the key in its header", async () => {

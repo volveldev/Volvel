@@ -29,6 +29,7 @@ const notSetUp = (): Settings => ({
   providers: ["anthropic", "openai", "gemini"],
   members: 0,
   autoAllowed: true,
+  thinking: "standard",
   runWithoutAsking: [],
 });
 const setUp = (more: Settings = {}): Settings => ({
@@ -427,6 +428,34 @@ test("Auto allowed is on by default; turning it off and saving sends only that",
   await waitFor(() =>
     expect(document.body.textContent).toMatch(/applies only while Auto is allowed/),
   );
+});
+
+test("Thinking is Standard by default, says what each costs, and saves only the change (#375)", async () => {
+  settings = setUp();
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  const group = await screen.findByRole("group", { name: "Thinking" });
+  const standard = within(group).getByRole("radio", { name: /Standard/ }) as HTMLInputElement;
+  expect(standard.checked).toBe(true);
+  expect(group.textContent).toMatch(/The fewest tokens and the quickest replies/);
+  expect(group.textContent).toMatch(/each step can write several times the tokens/);
+  expect(document.body.textContent).toMatch(/Providers bill thinking as tokens written/);
+  fireEvent.click(within(group).getByRole("radio", { name: /Thorough/ }));
+  save();
+  await waitFor(() => expect(puts()[0]?.body).toEqual({ thinking: "thorough" }));
+});
+
+test("the usage says what was used at each thinking setting, only the ones used", async () => {
+  settings = setUp();
+  routes[`GET ${base}/assistant/usage`] = () => ({
+    ...usage(1500, 500),
+    thinking: { standard: { input: 1000, output: 200 }, thorough: { input: 500, output: 300 } },
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText(
+      "By thinking: Standard 1,200 tokens, 200 written; Thorough 800 tokens, 300 written.",
+    ),
+  ).toBeTruthy();
 });
 
 test("the list of runs without asking says when it is empty", async () => {

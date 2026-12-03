@@ -133,7 +133,14 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       }
       const settings = await db
         .selectFrom("tenant_assistant")
-        .select(["provider", "model", "credential", "monthly_cap_tokens", "auto_allowed"])
+        .select([
+          "provider",
+          "model",
+          "credential",
+          "monthly_cap_tokens",
+          "auto_allowed",
+          "thinking",
+        ])
         .where("tenant_id", "=", tenantId)
         .executeTakeFirstOrThrow();
       return {
@@ -142,6 +149,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         sealed: settings.credential as Buffer,
         cap: settings.monthly_cap_tokens === null ? null : Number(settings.monthly_cap_tokens),
         autoAllowed: settings.auto_allowed,
+        thinking: settings.thinking,
       };
     };
 
@@ -497,6 +505,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               }),
               key: setup.key,
               model: settings.model,
+              thinking: settings.thinking,
               system: setup.system,
               tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,
@@ -744,6 +753,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
               }),
               key: setup.key,
               model: settings.model,
+              thinking: settings.thinking,
               system: setup.system,
               tools: setup.tools,
               maxSteps: kernel.config.limits.assistantMaxSteps,

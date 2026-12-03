@@ -1038,4 +1038,42 @@ describe("usage", () => {
     expect(after.body.total).toEqual(before.body.total);
     expect(after.body.total.output).toBeGreaterThan(0);
   });
+
+  test("each step is sent the tenant's thinking setting, and its tokens are counted under it (#375)", async () => {
+    const usage = async () =>
+      (await alice.get(`/tenants/${tenant}/assistant/usage?month=${thisMonth()}`)).body;
+    const before = await usage();
+    const id = await conversation();
+    await ask(id, "hello").done();
+    // Standard unless changed: the scripted provider takes it as the spec's `medium`.
+    expect(calls.at(-1)?.reasoning).toBe("medium");
+    const standard = (await stored(id))[1] as Any;
+    expect(standard.thinking).toBe("standard");
+
+    expect(
+      (await alice.put(`/tenants/${tenant}/assistant/settings`, { thinking: "light" })).status,
+    ).toBe(200);
+    try {
+      await ask(id, "hello").done();
+      expect(calls.at(-1)?.reasoning).toBe("low");
+      const light = (await stored(id))[3] as Any;
+      expect(light.thinking).toBe("light");
+      // The person's own messages were written with no setting.
+      expect(((await stored(id))[0] as Any).thinking).toBeNull();
+
+      const after = await usage();
+      const grew = (level: "light" | "standard") => ({
+        input: (after.thinking[level]?.input ?? 0) - (before.thinking[level]?.input ?? 0),
+        output: (after.thinking[level]?.output ?? 0) - (before.thinking[level]?.output ?? 0),
+      });
+      expect(grew("standard")).toEqual({
+        input: standard.input_tokens,
+        output: standard.output_tokens,
+      });
+      expect(grew("light")).toEqual({ input: light.input_tokens, output: light.output_tokens });
+      expect(after.thinking.thorough).toBeUndefined();
+    } finally {
+      await alice.put(`/tenants/${tenant}/assistant/settings`, { thinking: "standard" });
+    }
+  });
 });

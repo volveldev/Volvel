@@ -1,6 +1,6 @@
 ---
 title: What the AI assistant costs
-description: "The tenant pays its own provider for the assistant's tokens: how tokens are counted per message, conversation and month, where to see usage, what makes a conversation cost more, and what the monthly cap does."
+description: "The tenant pays its own provider for the assistant's tokens: how tokens are counted per message, conversation and month, where to see usage, what makes a conversation cost more, what the Thinking setting does, and what the monthly cap does."
 subjects: [access]
 ---
 
@@ -26,9 +26,36 @@ Deleting a conversation does not lower the month's figures, so a cap cannot be d
 - **Tool results.** When the assistant reads rows, run logs or a page of the documentation, what it reads goes to the provider on that step and stays part of the conversation sent on the steps after it.
 - **Several steps in one reply.** A reply is not one call to the provider. The assistant calls it, runs the tools it asked for, and calls it again with the results, until it has finished. One reply makes at most `ASSISTANT_MAX_STEPS` calls (20 by default), and each call is counted.
 
+- **Thinking.** A model that thinks writes its thinking before each answer and each step, and the provider bills it as tokens written, at the price of output. How long it thinks is the **Thinking** setting, below.
+
 The model you choose decides the price per token, and the provider sets it.
 
 What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. Tokens read from the cache are still counted as sent, and count toward the cap.
+
+## How hard it thinks
+
+**Thinking** on the settings screen sets how long the model thinks before it answers, for the whole tenant:
+
+| Setting | What it does | What it costs |
+| --- | --- | --- |
+| **Light** | Thinks briefly. For questions and small changes; it may miss a step in a long task. | The fewest tokens written, and the quickest replies. |
+| **Standard** | Thinks as much as most tasks need. The default. | The provider's usual. |
+| **Thorough** | Thinks longest before each step. For long or tricky tasks. | Each step can write several times the tokens, and replies are slower. |
+
+Each provider is sent its own setting:
+
+| Provider | Light | Standard | Thorough |
+| --- | --- | --- | --- |
+| Anthropic (Claude) | effort `low` | effort `medium` | effort `high` |
+| OpenAI (ChatGPT) | reasoning effort `low` | reasoning effort `medium` | reasoning effort `high` |
+| Google Gemini 3 and later | thinking level `low` | thinking level `medium` | thinking level `high` |
+| Google Gemini 2.5 | a thinking budget of 1,024 tokens | 2,048 tokens | 4,096 tokens |
+
+A model that does not think is sent nothing and is not affected: Claude models before Claude Opus 4.6 and Claude Sonnet 4.6, OpenAI models that do not reason, and Gemini 2.0 and earlier. An OpenAI model that takes only one effort, such as `gpt-5-pro`, is sent the one it takes.
+
+On Claude, effort also sets how much the model writes and how many tools it calls, not only how long it thinks. A change applies from the next message, in every conversation.
+
+**Usage this month** says how many tokens were used at each setting, on a line that starts "By thinking:", so you can see what a change did. The usage API gives the same under `thinking`.
 
 ## The monthly cap
 

@@ -39,6 +39,7 @@ export type {
   AssistantProvider,
   AssistantRole,
   AssistantStop,
+  AssistantThinking,
   AssistantUsageTable,
   ConnectionOAuth,
   DataLocation,

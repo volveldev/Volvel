@@ -1,11 +1,11 @@
 ---
 title: AI assistant
 topic: volvel-tenant-assistant
-description: "Every control, state and permission of the AI assistant screen: the provider, its key and the model, on or off, the monthly cap, what was used, and who can use it."
+description: "Every control, state and permission of the AI assistant screen: the provider, its key and the model, how hard it thinks, on or off, the monthly cap, what was used, and who can use it."
 subjects: [access]
 ---
 
-The **AI assistant** screen sets up the assistant for the tenant: which provider it uses, the provider's key, the model, whether it is on, whether Auto is allowed and what it may run without asking, and a monthly cap. It also shows what the assistant used this month and who can use it. The screen is under **Tenant**, in the group **Governance**. F1 opens the help topic `volvel-tenant-assistant`.
+The **AI assistant** screen sets up the assistant for the tenant: which provider it uses, the provider's key, the model, how hard it thinks, whether it is on, whether Auto is allowed and what it may run without asking, and a monthly cap. It also shows what the assistant used this month and who can use it. The screen is under **Tenant**, in the group **Governance**. F1 opens the help topic `volvel-tenant-assistant`.
 
 Each tenant brings its own key and pays its own provider. Using the assistant is a separate permission, given to members or groups.
 
@@ -17,6 +17,7 @@ Each tenant brings its own key and pays its own provider. Using the assistant is
 | **Key** | The provider's API key. Once saved it shows "Stored · set <when> by <who>", with **Replace** and **Remove**, and it is never shown again. A new key is tested with the provider before it is saved. |
 | **Test key** | Asks the provider whether the key works, and which models it can use. The answer is a line under the key: "The key works. It can use 14 models.", or why it did not: the key refused, the provider busy, or the provider not answering. A tenant can test a key at most 20 times a minute. |
 | **Model** | The models the key can chat with, read from the provider, so new models appear without an update to Volvel. Speech, image, music, realtime and embedding models are left out, unless one is the model already chosen. The one to start with comes first, marked "(Suggested)": Claude `claude-opus-5-5`, ChatGPT `gpt-6.2-sol` (Sol), Gemini `gemini-4-neon` (Neon). A name the provider gives more than one model is followed by the model's id. A model the key can no longer use is shown as "(not offered)", with "This key can no longer use <model>. Choose another." |
+| **Thinking** | How long the model thinks before each answer and each step of a task: **Light**, **Standard** (the default) or **Thorough**, each with what it costs. "Light: Thinks briefly. The fewest tokens and the quickest replies, for questions and small changes. It may miss a step in a long task." "Standard: Thinks as much as most tasks need. The default." "Thorough: Thinks longest before each step, for long or tricky tasks. Replies are slower, and each step can write several times the tokens." Under them: "How long the model thinks before each answer and each step of a task. Providers bill thinking as tokens written, so it counts toward the cap. A model that doesn't think is not affected." Each provider is sent its own setting; [What the AI assistant costs](../../explanation/assistant/what-it-costs) says which. |
 | **Turned on** | Turns the assistant on for the people who have it. It can only be turned on with a working key and a model: otherwise the field says "Turning it on needs a working key and a model." Removing the key turns it off. |
 | **Auto allowed** | A checkbox, on by default. "In Auto the assistant works through a task by itself. It runs what can be undone, such as reads and drafts, and still asks before running anything else, deciding an approval or removing anything. Turning this off turns Auto off in every chat." While it is off, members have no **Auto** switch, and a chat that was in Auto goes back to asking for every change. |
 | **Runs the assistant may start without asking** | The flows and scripts the assistant starts by itself in Auto, none by default. While Auto is allowed: "In Auto, the assistant starts these flows and scripts without waiting for a person. Every other run waits for one." While it is not: "This applies only while Auto is allowed. Auto is turned off, so every run waits for a person." Empty: "None are listed, so every run waits for a person." Each row shows Flow or Script, the path, the title and "in <workspace>", with **Remove**. **Add a flow or script** opens **Workspace** and **Flow or script**, to choose from what is deployed, with **Add** and **Cancel**. A workspace with nothing left says "Nothing deployed here is left to add: no flows or scripts, or all are listed already." |
@@ -24,7 +25,7 @@ Each tenant brings its own key and pays its own provider. Using the assistant is
 
 ## Usage this month
 
-The tokens used this month, against the cap: how many were sent to the provider and how many it wrote, and how many conversations were started this month. Then the five people who used the most, each leading to their page in **Members & access**. When the cap is reached it says "Stopped for this month." and the date it starts again.
+The tokens used this month, against the cap: how many were sent to the provider and how many it wrote, and how many conversations were started this month. A line that starts "By thinking:" gives the tokens used at each **Thinking** setting used this month, and how many of them were written: "By thinking: Standard 1,200 tokens, 200 written; Thorough 800 tokens, 300 written." Then the five people who used the most, each leading to their page in **Members & access**. When the cap is reached it says "Stopped for this month." and the date it starts again.
 
 The figures are what the provider reported for each call. Deleting a conversation does not lower them; the conversations counted are those still kept.
 
@@ -55,7 +56,7 @@ The page is saved with the save bar. A change that reaches other people asks fir
 | Removing the key | The stored key is removed, and the assistant is turned off. |
 | Changing the provider | The stored key for the old provider is removed, and the new one is used from now on. While it is on: "N members who use the assistant go on with <provider> from their next message. Their conversations are kept." |
 
-Both Auto settings are saved with the screen's save bar, and each change is recorded in the audit log as `assistant.settings_changed`, with `autoAllowed` and `runWithoutAsking`.
+Both Auto settings and **Thinking** are saved with the screen's save bar, and each change is recorded in the audit log as `assistant.settings_changed`, with `autoAllowed`, `runWithoutAsking` and `thinking`.
 
 After saving: "The assistant's settings are saved." **Discard** puts everything back.
 

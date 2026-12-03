@@ -6,13 +6,17 @@ export type {
   ModelInfo,
   ProviderAdapter,
   ProviderId,
+  Thinking,
+  ThinkingOptions,
   TurnRequest,
 } from "./adapter.js";
+export { THINKING_LEVELS } from "./adapter.js";
 export {
   ANTHROPIC_BASE_URL,
   ANTHROPIC_SUGGESTED_MODEL,
   anthropicAdapter,
   anthropicDefinition,
+  anthropicThinking,
   listAnthropicModels,
 } from "./anthropic.js";
 export {
@@ -55,6 +59,7 @@ export {
   geminiAdapter,
   geminiBodyCode,
   geminiDefinition,
+  geminiThinking,
 } from "./gemini.js";
 export { pickerModels } from "./models.js";
 export {
@@ -64,6 +69,7 @@ export {
   openaiBodyCode,
   openaiDefinition,
   openaiSuggestedModel,
+  openaiThinking,
 } from "./openai.js";
 export {
   type JsonSchema,

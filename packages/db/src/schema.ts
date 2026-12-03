@@ -1214,8 +1214,13 @@ export interface TenantAssistantTable {
   last_check: ColumnType<AssistantKeyCheck | null, string | null, string | null>;
   /** Whether people may turn Auto on in a chat (#288). Allowed by default. */
   auto_allowed: Generated<boolean>;
+  /** How hard the assistant thinks before it answers (#375). Standard by default. */
+  thinking: Generated<AssistantThinking>;
   updated_at: Generated<Date>;
 }
+
+/** How hard the assistant thinks: each provider's own setting, in three steps (#375). */
+export type AssistantThinking = "light" | "standard" | "thorough";
 
 /** A flow or script a tenant admin lets the assistant run without asking, in Auto (#288). */
 export interface AssistantUnaskedRunTable {
@@ -1283,6 +1288,8 @@ export interface AssistantMessageTable {
   input_tokens: number | null;
   output_tokens: number | null;
   cached_tokens: number | null;
+  /** The thinking setting the step was written with (#375). Null before it, and for the person's. */
+  thinking: ColumnType<AssistantThinking | null, AssistantThinking | null | undefined, never>;
   stop: AssistantStop | null;
   /** What the person was told when the reply ended. */
   stop_message: ColumnType<string | null, string | null | undefined, string | null>;
@@ -1330,6 +1337,12 @@ export interface AssistantUsageTable {
   /** Bigints, read as strings. */
   input_tokens: ColumnType<string, number | undefined, number | string>;
   output_tokens: ColumnType<string, number | undefined, number | string>;
+  /** The same tokens by the thinking setting they were used with (#375). Written with SQL. */
+  by_thinking: ColumnType<
+    Partial<Record<AssistantThinking, { input: number; output: number }>>,
+    string | undefined,
+    string
+  >;
 }
 
 /** How long a tenant's history is kept. A null column takes the instance's default. */

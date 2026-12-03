@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { newId } from "@volvel/db";
+import { type AssistantThinking, newId } from "@volvel/db";
 import { Type } from "typebox";
 import { ACTION_TTL_MS } from "../kernel/assistant/loop.js";
 import { assistantCaller } from "../kernel/assistant/tools.js";
@@ -40,6 +40,23 @@ const Tokens = Type.Object({
   input: Type.Integer({ description: "Tokens sent to the provider." }),
   output: Type.Integer({ description: "Tokens the provider wrote." }),
 });
+
+/** The tokens of each thinking setting, summed over people. */
+function byThinking(rows: Partial<Record<AssistantThinking, { input: number; output: number }>>[]) {
+  const out: Partial<Record<AssistantThinking, { input: number; output: number }>> = {};
+  for (const row of rows) {
+    for (const level of ["light", "standard", "thorough"] as const) {
+      const used = row[level];
+      if (!used) continue;
+      const had = out[level] ?? { input: 0, output: 0 };
+      out[level] = {
+        input: had.input + Number(used.input),
+        output: had.output + Number(used.output),
+      };
+    }
+  }
+  return out;
+}
 
 const Mode = Type.Union([Type.Literal("ask_first"), Type.Literal("auto")], {
   description:
@@ -664,6 +681,17 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             200: Type.Object({
               month: Type.String(),
               total: Tokens,
+              thinking: Type.Object(
+                {
+                  light: Type.Optional(Tokens),
+                  standard: Type.Optional(Tokens),
+                  thorough: Type.Optional(Tokens),
+                },
+                {
+                  description:
+                    "The total by the thinking setting the tokens were used with (#375): only the settings used in the month. Tokens counted before the setting existed are in the total and under none of them.",
+                },
+              ),
               conversations: Type.Integer({
                 description:
                   "Conversations started in the month that are still kept. One deleted, or past the tenant's retention, is not counted; its tokens still are.",
@@ -695,6 +723,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             "member.email",
             "u.input_tokens as input",
             "u.output_tokens as output",
+            "u.by_thinking",
           ])
           .where("u.tenant_id", "=", params.t)
           .where("u.month", "=", month)
@@ -727,6 +756,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             input: people.reduce((sum, one) => sum + one.input, 0),
             output: people.reduce((sum, one) => sum + one.output, 0),
           },
+          thinking: byThinking(rows.map((row) => row.by_thinking)),
           conversations: Number(started?.n ?? 0),
           people,
         };

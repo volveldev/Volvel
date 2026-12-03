@@ -19,6 +19,7 @@ import type {
   KeyCheck,
   ModelAdapterDefinition,
   ProviderAdapter,
+  ThinkingOptions,
   TurnRequest,
 } from "./adapter.js";
 import type { Message, ProviderMeta, ReasoningPart, TextPart } from "./conversation.js";
@@ -133,12 +134,28 @@ export function toPrompt(
 export interface StepSettings {
   metaKey: string;
   providerOptions?: SharedV4ProviderOptions | undefined;
+  thinking?: ModelAdapterDefinition["thinking"] | undefined;
   translateSchema?: TranslateSchema | undefined;
   bodyCode?: BodyCode | undefined;
   stopOf?: ((raw: string | undefined) => StopReason | undefined) | undefined;
   onlyCurrentReasoning?: boolean | undefined;
   log?: Log | undefined;
 }
+
+/** Provider options with `more`'s merged in, provider by provider. */
+export function withOptions(
+  given: SharedV4ProviderOptions | undefined,
+  more: SharedV4ProviderOptions | undefined,
+): SharedV4ProviderOptions | undefined {
+  if (!more) return given;
+  const out: SharedV4ProviderOptions = { ...given };
+  for (const [key, value] of Object.entries(more)) out[key] = { ...out[key], ...value };
+  return out;
+}
+
+/** What a step carries for its thinking setting: nothing when the request names none. */
+const thinkingOf = (request: TurnRequest, settings: StepSettings): ThinkingOptions =>
+  request.thinking && settings.thinking ? settings.thinking(request.thinking, request.model) : {};
 
 const metaOf = (...sources: (SharedV4ProviderMetadata | undefined)[]): ProviderMeta | undefined => {
   const out: ProviderMeta = {};
@@ -232,6 +249,8 @@ export async function* streamTurn(
     };
     return { type: "part", part };
   };
+  const thinking = thinkingOf(request, settings);
+  const providerOptions = withOptions(settings.providerOptions, thinking.providerOptions);
   try {
     const result = await Promise.race([
       model.doStream({
@@ -248,7 +267,8 @@ export async function* streamTurn(
           inputSchema: t.inputSchema,
         })),
         maxOutputTokens: request.maxOutputTokens,
-        ...(settings.providerOptions ? { providerOptions: settings.providerOptions } : {}),
+        ...(providerOptions ? { providerOptions } : {}),
+        ...(thinking.reasoning ? { reasoning: thinking.reasoning } : {}),
         abortSignal: signal,
       }),
       aborted,
@@ -426,6 +446,7 @@ export function modelAdapter(
         {
           metaKey: definition.metaKey,
           providerOptions: definition.providerOptions,
+          thinking: definition.thinking,
           translateSchema: translate,
           bodyCode: definition.bodyCode,
           stopOf: definition.stopOf,
