@@ -1,0 +1,27 @@
+rules:
+  - id: no-raw-html
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Markup on a screen is made by React, or by packages/markup from what a person wrote, never
+      written in as a string: no `dangerouslySetInnerHTML`, no `innerHTML`, `outerHTML` or
+      `insertAdjacentHTML`. See CONTRIBUTING.md, "Apps, end users and addresses", and
+      docs/adr/0008-apps-written-as-code-are-sandboxed.md.
+    paths:
+      include:
+        - /apps/console/src/
+        - /packages/ui/
+        - /packages/markup/
+        - /packages/widgets-*/
+        - /packages/widget-frame/
+        - /packages/screens/
+      exclude:
+        - "*.test.ts"
+        - "*.test.tsx"
+        - "*.suite.tsx"
+    pattern-either:
+      - pattern: <$EL dangerouslySetInnerHTML={...} />
+      - pattern: "{dangerouslySetInnerHTML: ...}"
+      - pattern: $NODE.innerHTML = $VALUE
+      - pattern: $NODE.outerHTML = $VALUE
+      - pattern: $NODE.insertAdjacentHTML(...)

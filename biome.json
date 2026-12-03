@@ -13,7 +13,8 @@
       "!**/migrations.lock.json",
       "!**/*.md",
       "!**/fixtures",
-      "!**/golden"
+      "!**/golden",
+      "!scripts/opengrep/tests"
     ]
   },
   "formatter": {

@@ -202,7 +202,7 @@ async function fetchTip(remote: Remote, branch: string): Promise<Tip> {
   try {
     await git.init({ fs, gitdir, bare: true });
     await git.addRemote({ fs, gitdir, remote: "origin", url: remote.url });
-    const fetch = (ref: string) =>
+    const fetchRef = (ref: string) =>
       git.fetch({
         fs,
         http,
@@ -216,13 +216,13 @@ async function fetchTip(remote: Remote, branch: string): Promise<Tip> {
         onAuth: remote.onAuth,
       });
     try {
-      const fetched = await fetch(branch);
+      const fetched = await fetchRef(branch);
       if (fetched.fetchHead) return { gitdir, commit: fetched.fetchHead, exists: true };
     } catch (error) {
       if ((error as { code?: string }).code !== "NotFoundError") throw error;
     }
     try {
-      const fallback = await fetch(remote.defaultBranch);
+      const fallback = await fetchRef(remote.defaultBranch);
       if (fallback.fetchHead) return { gitdir, commit: fallback.fetchHead, exists: false };
     } catch (error) {
       if ((error as { code?: string }).code !== "NotFoundError") throw error;

@@ -1,0 +1,28 @@
+rules:
+  - id: host-through-place
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      What a request may reach depends on the address it came to, and that is asked of
+      `kernel.hosts.place(request)` (kernel/apps/hosts.ts), not read from the request: no `Host`
+      or `X-Forwarded-Host` header, no `request.host` or `request.hostname`. See CONTRIBUTING.md,
+      "Apps, end users and addresses".
+    paths:
+      include:
+        - /apps/control-plane/src/
+      exclude:
+        - "*.test.ts"
+        - "*.suite.ts"
+    pattern-either:
+      - pattern: $REQUEST.headers.host
+      - pattern: $REQUEST.headers["host"]
+      - pattern: $REQUEST.headers["x-forwarded-host"]
+      - pattern: $HEADERS.get("host")
+      - pattern: $HEADERS.get("x-forwarded-host")
+      - patterns:
+          - pattern-either:
+              - pattern: $REQUEST.host
+              - pattern: $REQUEST.hostname
+          - metavariable-regex:
+              metavariable: $REQUEST
+              regex: ^(request|req)$

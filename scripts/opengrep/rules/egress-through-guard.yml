@@ -1,0 +1,42 @@
+rules:
+  - id: egress-through-guard
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      The control plane reaches the network only through the egress guard: call `guardedFetch`
+      (apps/control-plane/src/kernel/egress.ts), or hand it to the library that makes the call as
+      its `fetch`. A call to a tenant's own systems is a task for a worker. See SECURITY.md, "Two
+      rules", rule 2, and docs/adr/0001-execution-boundary.md, rule 2.
+    paths:
+      include:
+        - /apps/control-plane/src/
+        - /packages/assistant/src/
+      exclude:
+        - "*.test.ts"
+        - "*.suite.ts"
+    pattern-either:
+      - pattern: fetch(...)
+      - pattern: globalThis.fetch(...)
+      # Any import of undici, or the whole of a module of Node's that opens connections.
+      - patterns:
+          - pattern-either:
+              - pattern: import $M from "$MODULE"
+              - pattern: import * as $M from "$MODULE"
+              - pattern: require("$MODULE")
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(undici|(node:)?(http|https|http2|net|tls))$
+      - patterns:
+          - pattern: import { $NAME } from "$MODULE"
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^undici$
+      # From Node's modules, what opens a connection; their status words and types do not.
+      - patterns:
+          - pattern: import { $NAME } from "$MODULE"
+          - metavariable-regex:
+              metavariable: $MODULE
+              regex: ^(node:)?(http|https|http2|net|tls)$
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: ^(request|get|connect|createConnection|Agent|ClientRequest|Socket)$

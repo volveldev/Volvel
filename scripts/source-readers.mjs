@@ -180,6 +180,8 @@ export const DOCS_ONLY_BUILT = new Set([
 
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
+  "scripts/opengrep.test.mjs":
+    "checks the comparison with hits it makes; the rules run over the repository in the static job",
   "scripts/third-party-notices.test.mjs":
     "passes its own reader to collectEntries and checks fixed entries; it reads no file",
   "scripts/osv-ignores.test.mjs":

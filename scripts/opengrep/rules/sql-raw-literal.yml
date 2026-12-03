@@ -1,0 +1,27 @@
+rules:
+  - id: sql-raw-literal
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      SQL is built from checked names and bound values: Kysely's `sql` tag with `${value}`, and
+      `sql.id`, `sql.ref` and `sql.table` for names. `sql.raw(...)` and `sql.lit(...)` take a
+      literal, a choice between literals, or a lookup in a fixed table (an UPPER_CASE constant).
+      Anything else is listed in scripts/opengrep.mjs with why its text is safe. See SECURITY.md,
+      "What it does not protect against", SQL injection, and CONTRIBUTING.md, "Tenant data".
+    paths:
+      include:
+        - /apps/*/src/
+        - /packages/*/src/
+      exclude:
+        - "*.test.ts"
+        - "*.suite.ts"
+    patterns:
+      - pattern-either:
+          - pattern: sql.raw($X)
+          - pattern: sql.lit($X)
+      - pattern-not: 'sql.$F($C ? "$A" : "$B")'
+      - metavariable-regex:
+          metavariable: $X
+          # Not a string, a template with no substitution, a number, or an UPPER_CASE constant
+          # (or a lookup in one, such as `SQL_TYPE[type]` or `ON_DELETE[rule].sql`).
+          regex: ^(?!(?:"[^"]*"|'[^']*'|`[^`$]*`|-?\d+(?:\.\d+)?|[A-Z][A-Z0-9_]*(?:\[[\w.]+\])?(?:\.\w+)?)$)
