@@ -1,7 +1,10 @@
 name: Audit
 
-# A pull request that brings in a dependency with a known high or critical advisory fails here.
-# The weekly run is for the other case: a new advisory about a tree nobody has changed.
+# A pull request that brings in a dependency with a known advisory fails here. Two readers of the
+# lockfile, each with its own database: `pnpm audit` asks npm's about the production dependencies,
+# and OSV-Scanner asks OSV.dev, which also carries GitHub's advisories and the OpenSSF's reports of
+# malicious packages, about every dependency, development ones included (they run here, with CI's
+# tokens). The weekly run is for the other case: a new advisory about a tree nobody has changed.
 on:
   pull_request:
   schedule:
@@ -27,3 +30,47 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod --audit-level high
+
+  osv:
+    name: Dependencies have no known advisory (OSV)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The results go to code scanning, beside CodeQL's, where only maintainers see them.
+      security-events: write
+    env:
+      # A release and its SHA-256, from the release's osv-scanner_SHA256SUMS: never `latest`.
+      OSV_SCANNER_VERSION: v2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Each accepted advisory has a reason and a date that has not passed, and none is a
+      # malicious-package report (MAL-).
+      - name: The accepted advisories are current
+        run: node scripts/osv-ignores.mjs osv-scanner.toml
+      - name: Install OSV-Scanner
+        id: install
+        if: ${{ !cancelled() }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/$OSV_SCANNER_VERSION/osv-scanner_linux_amd64"
+          echo "$OSV_SCANNER_SHA256  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      - name: The lockfile has no known advisory
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --lockfile pnpm-lock.yaml --config osv-scanner.toml
+      - name: Write the results for code scanning
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        # Exit 1 means it found something, which the step above has already failed on.
+        run: |
+          "$RUNNER_TEMP/osv-scanner" scan source --lockfile pnpm-lock.yaml --config osv-scanner.toml \
+            --format sarif --output-file osv.sarif || [ $? -eq 1 ]
+      # A pull request from a fork has no token that may write to code scanning.
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner
