@@ -6,6 +6,11 @@
  * tool returns is sent to a provider. Every answer is bounded, and every refusal says in words
  * what the person lacks.
  *
+ * The four table tools also read a data source's tables (#378), an external database bound to the
+ * workspace, as the console's data-source browser reads them: under `data_source:read`, through
+ * the egress guard, with the source's own time limit. Reads only, and never its address, user or
+ * password.
+ *
  * Approvals, health and figures come from the shared list of #265, as MCP has them.
  */
 import { type JSONValue, leanSchema } from "@volvel/assistant";
@@ -20,6 +25,8 @@ import {
   type RowTarget,
   withData,
 } from "../data/rows.js";
+import { onSource, type SourceConfig, sourceTable, sourceTables } from "../data/sources.js";
+import { EgressRefused } from "../egress.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../errors.js";
 import { redact } from "../execution/redact.js";
 import { listRuns, readableRun, runLogLines, shownPayloads } from "../execution/run-view.js";
@@ -143,6 +150,20 @@ const FILTER_SCHEMA = {
     'A filter, as the rows API takes it: `{ "column": "status", "op": "eq", "value": "open" }`, or `{ "and": [...] }` / `{ "or": [...] }` of such, at most 50 conditions. `op` is one of eq, ne, gt, gte, lt, lte, in, not_in, contains, not_contains, starts_with, is_null, has. A reference column takes the ID, key or display of the row it points to.',
   type: "object",
 };
+
+const SOURCE_PROPERTY = { type: "string", minLength: 1, maxLength: 255 } as const;
+
+/** The most of a data source's table names that a refusal lists. */
+const NAMES_LISTED = 50;
+
+/** Words of `text` that are `secret`, whole, put out of sight. */
+const unsaid = (text: string, secret: string | undefined) =>
+  secret && secret.length > 0
+    ? text.replace(
+        new RegExp(`(?<![\\w.-])${secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "gi"),
+        "…",
+      )
+    : text;
 
 const string = (value: unknown) => (typeof value === "string" ? value : undefined);
 const strings = (value: unknown) =>
@@ -463,7 +484,27 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
   });
   const offered = async (permission: string) =>
     !current || (await caller.allowed(permission, at(current)));
-  const [resources, tables] = await Promise.all([offered("resource:read"), offered("table:read")]);
+  /** Data sources are offered where the tenant has bound one and the person may read them. */
+  const sourcesOffered = async () =>
+    (await kernel.db
+      .selectFrom("data_source_binding")
+      .select("id")
+      .where("tenant_id", "=", tenantId)
+      .limit(1)
+      .executeTakeFirst()) !== undefined && (await offered("data_source:read"));
+  const [resources, tables, sources] = await Promise.all([
+    offered("resource:read"),
+    offered("table:read"),
+    sourcesOffered(),
+  ]);
+
+  /**
+   * A table tool's input: with `source` where data sources are offered. It is described once, in
+   * list_tables, so that it costs the other three a few characters each (#375).
+   */
+  const tableInput = (properties: Record<string, unknown>, required: string[] = []) =>
+    object(sources ? { ...properties, source: SOURCE_PROPERTY } : properties, required);
+  const sourceOf = (input: Record<string, unknown>) => (sources ? string(input.source) : undefined);
 
   // ------------------------------------------------------------------ resources
 
@@ -666,36 +707,205 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     };
   }
 
+  // ------------------------------------------------------------------ data sources
+
+  /** The data sources bound in a workspace, by path, with their descriptions. */
+  const boundSources = async (workspace: WorkspaceRef) => {
+    const [bound, defined] = await Promise.all([
+      kernel.db
+        .selectFrom("data_source_binding")
+        .select(["path", "config"])
+        .where("workspace_id", "=", workspace.id)
+        .orderBy("path")
+        .execute(),
+      kernel.db
+        .selectFrom("resource")
+        .select(["path", "body"])
+        .where("workspace_id", "=", workspace.id)
+        .where("kind", "=", "data_source")
+        .execute(),
+    ]);
+    return bound.map((one) => {
+      const description = (
+        defined.find((row) => row.path === one.path)?.body as { description?: unknown } | undefined
+      )?.description;
+      return {
+        path: one.path,
+        ...(typeof description === "string" && description ? { description } : {}),
+        config: one.config as unknown as SourceConfig,
+      };
+    });
+  };
+
+  /**
+   * What reading a source could not do, as a refusal the model can act on: the source's own
+   * failures (unreachable, refused, slow) are said as the rows route says them, and nothing names
+   * where it is or who it signs in as. Anything else is not said word for word.
+   */
+  const sourceRefusal = (path: string, config: SourceConfig, error: unknown) => {
+    const said = (text: string) => unsaid(unsaid(text, config.host), config.user);
+    if (error instanceof HttpError) {
+      return new HttpError(
+        error.statusCode < 500 ? error.statusCode : 422,
+        error.problemCode,
+        said(error.message),
+        error.issues,
+      );
+    }
+    if (error instanceof EgressRefused) {
+      return new HttpError(
+        422,
+        "egress_refused",
+        `The data source \`${path}\` is at a private or internal address, which the instance does not reach for a tenant. An operator can allow it with EGRESS_ALLOW.`,
+      );
+    }
+    // A statement the source would not take (SQLSTATE classes 22 and 42) is about the read itself.
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && /^(22|42)/.test(code)) {
+      return new HttpError(
+        422,
+        "source_refused",
+        said(`The data source \`${path}\` would not read this: ${(error as Error).message}`),
+      );
+    }
+    return new HttpError(
+      422,
+      "source_unreachable",
+      `The data source \`${path}\` could not be read just now.`,
+    );
+  };
+
+  /**
+   * Runs `read` on a data source of the workspace as the console's data-source browser does: under
+   * `data_source:read`, through the egress guard (`onSource`), with the source's time limit.
+   */
+  const onBound = async <T>(
+    workspace: WorkspaceRef,
+    path: string,
+    read: Parameters<typeof onSource<T>>[4],
+  ): Promise<T> => {
+    await sayingWhy(
+      (permission) =>
+        `You may not read the data sources of \`${workspace.slug}\`: that needs \`${permission}\`.`,
+      () => caller.authorize("data_source:read", at(workspace)),
+    );
+    const bound = await boundSources(workspace);
+    const found = bound.find((one) => one.path === path);
+    if (!found) {
+      const listed = bound.map((one) => `\`${one.path}\``);
+      throw new HttpError(
+        404,
+        "not_found",
+        `There is no data source \`${path}\` bound in \`${workspace.slug}\`. ${listed.length > 0 ? `These are: ${listed.join(", ")}.` : "None is."}`,
+      );
+    }
+    try {
+      return await onSource(kernel, kernel.db, at(workspace), path, read);
+    } catch (error) {
+      throw sourceRefusal(path, found.config, error);
+    }
+  };
+
+  /** A table of a data source, or a refusal that names the tables it has. */
+  const sourceTarget = async (
+    source: { db: Parameters<typeof sourceTables>[0]; schema: string },
+    path: string,
+    table: string,
+  ) => {
+    try {
+      return await sourceTable(source.db, source.schema, path, table);
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.statusCode !== 404) throw error;
+      const names = (await sourceTables(source.db, source.schema)).map((one) => `\`${one.name}\``);
+      throw badRequest(
+        `There is no table \`${table}\` in the data source \`${path}\`. ${
+          names.length === 0
+            ? "It has no tables."
+            : `Its tables: ${names.slice(0, NAMES_LISTED).join(", ")}${names.length > NAMES_LISTED ? ", …" : ""}.`
+        }`,
+      );
+    }
+  };
+
+  /** Columns asked for by name, each checked against the table. */
+  const checkColumns = (target: RowTarget, columns: string[] | undefined) => {
+    for (const name of columns ?? []) {
+      if (!target.columns.some((column) => column.name === name)) {
+        throw badRequest(`There is no column \`${name}\` in \`${target.name}\`.`);
+      }
+    }
+  };
+
   // ------------------------------------------------------------------ tables and rows
 
   function listTablesTool(): AssistantTool {
     return {
       name: "list_tables",
       effect: "read",
-      description:
-        "Lists the workspace's tables: each with its description, how many columns and rows it has, and the kind of its row policy (who sees which rows). Read one's columns with describe_table.",
-      inputSchema: object({}),
+      description: `Lists the workspace's tables: each with its description, how many columns and rows it has, and the kind of its row policy (who sees which rows). Read one's columns with describe_table.${
+        sources
+          ? " Also lists the data sources, external databases bound to the workspace: with `source`, one's path, this tool, describe_table, read_rows and count_rows read its tables instead, read only."
+          : ""
+      }`,
+      inputSchema: tableInput({}),
       call: async (input) => {
         const workspace = await placeOf(input);
-        await sayingWhy(
-          (permission) =>
-            `You may not see the tables of \`${workspace.slug}\`: that needs \`${permission}\`.`,
-          () => caller.authorize("table:read", at(workspace)),
-        );
-        const items = (await tableList(kernel, params(workspace)))
-          .filter((table) => table.status === "active")
-          .map((table) => ({
-            name: table.name,
-            ...(table.description ? { description: table.description } : {}),
-            columns: table.columnCount,
-            rows: table.rowCount,
-            policy: policyWords(table.policy),
-          }));
+        const source = sourceOf(input);
+        if (source !== undefined) {
+          const found = await onBound(workspace, source, (open) =>
+            sourceTables(open.db, open.schema),
+          );
+          const items = found.map((table) => ({ name: table.name, columns: table.columns.length }));
+          return fitList(
+            {
+              workspace: workspace.slug,
+              source,
+              tables: items.slice(0, LIST_MAX),
+              ...(items.length > LIST_MAX ? { more: true } : {}),
+            },
+            "tables",
+          ) as unknown as JSONValue;
+        }
+        // Someone who may read data sources and no table is still told of the sources.
+        const [mayTables, listsSources] = await Promise.all([
+          caller.allowed("table:read", at(workspace)),
+          sources && caller.allowed("data_source:read", at(workspace)),
+        ]);
+        if (!mayTables && !listsSources) {
+          await sayingWhy(
+            (permission) =>
+              `You may not see the tables of \`${workspace.slug}\`: that needs \`${permission}\`.`,
+            () => caller.authorize("table:read", at(workspace)),
+          );
+        }
+        const items = mayTables
+          ? (await tableList(kernel, params(workspace)))
+              .filter((table) => table.status === "active")
+              .map((table) => ({
+                name: table.name,
+                ...(table.description ? { description: table.description } : {}),
+                columns: table.columnCount,
+                rows: table.rowCount,
+                policy: policyWords(table.policy),
+              }))
+          : [];
+        const bound = listsSources
+          ? (await boundSources(workspace)).map(({ path, description }) => ({
+              path,
+              ...(description ? { description } : {}),
+            }))
+          : [];
         return fitList(
           {
             workspace: workspace.slug,
+            ...(mayTables
+              ? {}
+              : {
+                  only: "You may not see this workspace's tables (that needs `table:read`), only its data sources.",
+                }),
             tables: items.slice(0, LIST_MAX),
             ...(items.length > LIST_MAX ? { more: true } : {}),
+            ...(bound.length > 0 ? { sources: bound } : {}),
           },
           "tables",
         ) as unknown as JSONValue;
@@ -709,7 +919,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       effect: "read",
       description:
         "Describes one table: its columns with their types, which are required, the values an enum offers and the table a reference points to; the kind of its row policy; and how many rows it holds. Read it before filtering rows by a column.",
-      inputSchema: object(
+      inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
         },
@@ -718,6 +928,28 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       call: async (input) => {
         const workspace = await placeOf(input);
         const table = String(input.table);
+        const source = sourceOf(input);
+        if (source !== undefined) {
+          const target = await onBound(workspace, source, (open) =>
+            sourceTarget(open, source, table),
+          );
+          return bounded(
+            {
+              workspace: workspace.slug,
+              source,
+              name: target.name,
+              // Rows are told apart by it; a table without one has rows that may repeat.
+              ...(target.key ? { key: target.key } : {}),
+              columns: target.columns.map((column) => ({
+                name: column.name,
+                type: column.type,
+                // Never empty in a row (`not null`).
+                ...(column.required ? { required: true } : {}),
+              })),
+            },
+            ANSWER_MAX_BYTES,
+          ) as JSONValue;
+        }
         await sayingWhy(
           (permission) =>
             `You may not see the tables of \`${workspace.slug}\`: that needs \`${permission}\`.`,
@@ -886,7 +1118,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       name: "read_rows",
       effect: "read",
       description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
-      inputSchema: object(
+      inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
           filter: FILTER_SCHEMA,
@@ -910,13 +1142,49 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         const workspace = await placeOf(input);
         const table = String(input.table);
         const limit = Math.min(Math.max(Number(input.limit ?? ROWS_DEFAULT), 1), ROWS_MAX);
-        const { reader, target, scope, pointed } = await entered(workspace, table, input.filter);
         const columns = strings(input.columns);
-        for (const name of columns ?? []) {
-          if (!target.columns.some((column) => column.name === name)) {
-            throw badRequest(`There is no column \`${name}\` in \`${target.name}\`.`);
-          }
+        const source = sourceOf(input);
+        if (source !== undefined) {
+          // As the data-source browser reads them: the source's rows, all of them, no row policy.
+          const { target, found } = await onBound(workspace, source, async (open) => {
+            const target = await sourceTarget(open, source, table);
+            checkColumns(target, columns);
+            const found = await findRows(open.db, target, {
+              ...(input.filter !== undefined ? { filter: input.filter } : {}),
+              sort: strings(input.sort) ?? [],
+              limit,
+            });
+            return { target, found };
+          });
+          const rows = found.items.map(
+            (row) =>
+              redact(
+                Object.fromEntries(
+                  Object.entries(row).filter(
+                    ([name]) => !columns || name === target.key || columns.includes(name),
+                  ),
+                ),
+              ) as Row,
+          );
+          const more = found.nextOffset !== null || (found.nextAfter ?? null) !== null;
+          return fitList(
+            {
+              workspace: workspace.slug,
+              source,
+              table: target.name,
+              rows,
+              more,
+              ...(more
+                ? {
+                    note: `There are more rows than these ${rows.length}. Narrow the filter, or count them with count_rows.`,
+                  }
+                : {}),
+            },
+            "rows",
+          ) as unknown as JSONValue;
         }
+        const { reader, target, scope, pointed } = await entered(workspace, table, input.filter);
+        checkColumns(target, columns);
         const found = await withData(kernel, workspace.tenantId, scope, (data) =>
           findRows(data, target, {
             ...(input.filter !== undefined ? { filter: input.filter } : {}),
@@ -964,7 +1232,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       effect: "read",
       description:
         'Counts and totals a table\'s rows without reading them: "how many open orders", "the total by month". The person\'s permissions and the table\'s row policy apply, so it counts the rows they may see. `groupBy` is up to three columns, a date or time gathered as `created_at:month` (day, week, month or year). `measures` is up to five of `count`, `count:column`, `sum:column`, `avg:column`, `min:column` and `max:column`; left out, rows are counted.',
-      inputSchema: object(
+      inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
           filter: FILTER_SCHEMA,
@@ -984,16 +1252,35 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       call: async (input) => {
         const workspace = await placeOf(input);
         const table = String(input.table);
+        const query = aggregateQueryFrom({
+          group: strings(input.groupBy),
+          measure: strings(input.measures),
+          filter: input.filter,
+          limit: GROUPS_MAX,
+        });
+        const source = sourceOf(input);
+        if (source !== undefined) {
+          const { target, totals } = await onBound(workspace, source, async (open) => {
+            const target = await sourceTarget(open, source, table);
+            // In a transaction of its own, so the totals' shorter time limit holds there too.
+            const totals = await open.db
+              .transaction()
+              .execute((trx) => aggregateRows(trx, target, query));
+            return { target, totals };
+          });
+          return fitList(
+            {
+              workspace: workspace.slug,
+              source,
+              table: target.name,
+              items: redact(totals.items) as unknown[],
+              ...(totals.truncated ? { more: true } : {}),
+            },
+            "items",
+          ) as unknown as JSONValue;
+        }
         const { reader, target, scope, pointed } = await entered(workspace, table, input.filter);
-        const asked = {
-          ...aggregateQueryFrom({
-            group: strings(input.groupBy),
-            measure: strings(input.measures),
-            filter: input.filter,
-            limit: GROUPS_MAX,
-          }),
-          pointed,
-        };
+        const asked = { ...query, pointed };
         const totals = await withData(kernel, workspace.tenantId, scope, (data) =>
           aggregateRows(data, target, asked),
         );
@@ -1257,7 +1544,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
   }
   const tools: AssistantTool[] = [];
   if (resources) tools.push(listResourcesTool(), readResourceTool());
-  if (tables) tools.push(listTablesTool(), describeTableTool());
+  if (tables || sources) tools.push(listTablesTool(), describeTableTool());
   tools.push(readRowsTool(), countRowsTool());
   tools.push(listRunsTool(), readRunTool(), listFlowRunsTool(), readFlowRunTool());
   // Each takes `workspace`, which the system text says once for all of them (#370).
