@@ -125,6 +125,10 @@ export const WHEN = {
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
   "packages/cli/src/dev-site.test.ts": ["examples/"],
   "packages/cli/src/example.test.ts": ["examples/acme/", "packages/sdk/"],
+  "packages/cli/src/assistant-tools-fernhill.test.ts": [
+    "examples/fernhill/",
+    "packages/assistant/src/fixtures/gemini/",
+  ],
   "packages/cli/src/examples.test.ts": ["examples/"],
   "packages/cli/src/local.test.ts": ["examples/acme/"],
   "packages/cli/src/operations-example.test.ts": ["examples/fernhill/"],
