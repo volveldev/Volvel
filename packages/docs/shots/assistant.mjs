@@ -53,6 +53,16 @@ export default [
       ],
     },
   ),
+  // Setting up a data source (#379): the card with its password field. Nothing is typed or pressed.
+  shot("console/assistant-binding", "sources?assistant=", "assistant-sandbox", [COMPOSER], {
+    steps: [
+      { click: COMPOSER },
+      ...ask("Connect the old records database"),
+      // A password field has no role of its own: it is found by its place on the card.
+      { css: "[data-binding-secret] input[type=password]" },
+      { role: "button", name: "Do it" },
+    ],
+  }),
   // Auto on: the drafts it saved by itself, listed quietly with Undo, and its sum-up.
   shot(
     "console/assistant-auto",

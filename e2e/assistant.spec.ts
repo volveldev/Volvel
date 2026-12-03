@@ -418,6 +418,92 @@ test("#381: a delete waits on its card in Auto too, names what uses it, and save
   await page.context().close();
 });
 
+/** Removes what a test made, as a person could from its screen: a draft, or a binding. */
+const remove = (page: Page, path: string) =>
+  page.evaluate(async (path) => (await fetch(`/api/v1${path}`, { method: "DELETE" })).status, path);
+
+test("#376: a dashboard is drafted by its path on a card, and nothing is deployed @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const path = "assistant/stock";
+  await remove(page, `${where.api}/drafts/${path}`);
+  const panel = await newChat(page, `${where.console}/dashboards`);
+  await ask(panel, "Draft a stock dashboard");
+  const card = cardOf(panel);
+  await expect(card).toContainText(/^Save a draft of (the dashboard )?assistant\/stock/);
+  await expect(card).toContainText("dashboard");
+  const doIt = panel.getByRole("button", { name: "Do it" });
+  await expect(doIt).toBeVisible();
+  await expect(doIt).not.toBeFocused();
+  await expectNoAxeViolations(page, "the assistant asking to draft a dashboard");
+  await doIt.click();
+  await expect(logOf(panel).getByText(/The dashboard is saved as a draft/)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(card).toContainText("Saved as a draft. Nothing is deployed.");
+  expect((await get(page, `${where.api}/drafts/${path}`)).status).toBe(200);
+  // The assistant never deploys: there is no dashboard at that path until someone does.
+  expect((await get(page, `${where.api}/resources/${path}`)).status).toBe(404);
+  // A reload keeps the record, with the way to the draft.
+  await page.reload();
+  await expect(cardOf(panel).locator("[data-outcome='done']")).toContainText(/^Done by you · /);
+  await expect(cardOf(panel).getByRole("link", { name: "Open the draft" })).toBeVisible();
+  await remove(page, `${where.api}/drafts/${path}`);
+  await page.context().close();
+});
+
+test("#379 and #378: a data source is set up with its password typed on the card, never in the chat, and then read @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const path = "old-records";
+  // A run before this one may have left it: the card is then a change of the binding.
+  const clear = async () => {
+    await remove(page, `${where.api}/drafts/${path}`);
+    await remove(page, `${where.api}/data-source-bindings/${path}`);
+  };
+  await clear();
+  const panel = await newChat(page, `${where.console}/sources`);
+  await ask(panel, "Connect the old records database");
+  const card = cardOf(panel);
+  await expect(card).toContainText(
+    /^Save a draft of the data source old-records, and bind it in sandbox to localhost:54329\/platform as platform\./,
+  );
+  await expect(card).toContainText("never to the assistant");
+  const password = card.getByLabel("Password");
+  await expect(password).toHaveAttribute("type", "password");
+  // Enter in the field presses nothing: only Do it sends what was typed.
+  await password.fill("platform");
+  await password.press("Enter");
+  await expect(panel.getByRole("button", { name: "Do it" })).toBeVisible();
+  await expect(password).toHaveValue("platform");
+  await expectNoAxeViolations(page, "the assistant asking to set up a data source");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(card).toContainText("Bound, and the check passed.", { timeout: 60_000 });
+  await expect(card).toContainText("Its draft waits to be deployed.");
+  await expect(logOf(panel).getByText(/The old records database is set up/)).toBeVisible();
+  // The card forgets what was typed (that the provider and the chat never hold it is tested in
+  // assistant-tools-bindings.test.ts, where the password is one only the test knows).
+  await expect(card.getByLabel("Password")).toHaveCount(0);
+
+  // Bound, it is read as the data-source browser reads it, and the line names it.
+  await ask(panel, "What is in the old records?");
+  await expect(
+    logOf(panel).getByText(/These are the tables of the old records database/),
+  ).toBeVisible({ timeout: 60_000 });
+  await expect(logOf(panel)).toContainText("Listed the tables of the data source old-records");
+  // A reload keeps the record, and its link opens the data source.
+  await page.reload();
+  await expect(cardOf(panel)).toContainText("Bound, and the check passed.");
+  await cardOf(panel)
+    .getByRole("link", { name: /^Open the data source/ })
+    .click();
+  await expect(page).toHaveURL(/\/sources\/old-records/);
+  await clear();
+  await page.context().close();
+});
+
 test("a declined change starts nothing @fernhill @operate @assistant", async ({ browser }) => {
   const { page, where } = await as(browser, "maya");
   const before = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body
