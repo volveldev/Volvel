@@ -39,6 +39,7 @@ import { conflict } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { requireStanding } from "../pages/standing.js";
+import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, Summary, ToolChat, ToolSource } from "./tools.js";
 
@@ -561,18 +562,27 @@ export function makeDraftTools(
   const AGAIN =
     "If Do it answers that someone saved the draft since, read the draft again and offer to propose the change from the new version.";
 
-  const flowOf = (input: Record<string, unknown>) =>
+  /**
+   * What `changes` are applied to (#373): what is there now when proposing; at Do it, what the
+   * card was proposed over, so the save is the change the person saw, and a draft saved since is
+   * refused by its revision, as a whole body is.
+   */
+  const baseOf = (now: Record<string, unknown> | null, proposal: DraftProposal | undefined) =>
+    proposal ? proposal.body.before : now;
+
+  const flowOf = (input: Record<string, unknown>, proposal?: DraftProposal) =>
     prepare(
       "flow",
       String(input.path),
       // Which way it is drawn, where its steps are and what it says of itself stay as the
       // person left them, unless the change gives them.
-      (now) => ({
-        ...(now?.direction !== undefined ? { direction: now.direction } : {}),
-        ...(now?.layout !== undefined ? { layout: now.layout } : {}),
-        ...(now?.description !== undefined ? { description: now.description } : {}),
-        ...(input.body as Record<string, unknown>),
-      }),
+      (now) =>
+        bodyFrom(input, baseOf(now, proposal), "flow", (body) => ({
+          ...(now?.direction !== undefined ? { direction: now.direction } : {}),
+          ...(now?.layout !== undefined ? { layout: now.layout } : {}),
+          ...(now?.description !== undefined ? { description: now.description } : {}),
+          ...body,
+        })),
       { create: input.create === true, title: input.title as string | undefined },
     );
   const scriptOf = (input: Record<string, unknown>) =>
@@ -588,14 +598,19 @@ export function makeDraftTools(
       }),
       { title: input.title as string | undefined },
     );
-  const tableOf = (input: Record<string, unknown>) =>
-    prepare("table", String(input.name), () => input.body as Record<string, unknown>, {});
+  const tableOf = (input: Record<string, unknown>, proposal?: DraftProposal) =>
+    prepare(
+      "table",
+      String(input.name),
+      (now) => bodyFrom(input, baseOf(now, proposal), "table", (body) => body),
+      {},
+    );
 
   const tool = (
     name: string,
     description: string,
     inputSchema: Record<string, unknown>,
-    prepareOf: (input: Record<string, unknown>) => Promise<Prepared>,
+    prepareOf: (input: Record<string, unknown>, proposal?: DraftProposal) => Promise<Prepared>,
     permission: string,
   ): AssistantTool => ({
     name,
@@ -607,14 +622,16 @@ export function makeDraftTools(
       const prepared = await prepareOf(input);
       return { summary: prepared.summary, diff: prepared.proposal as unknown as JSONValue };
     },
-    call: async (input, options) =>
-      save(await prepareOf(input), options?.proposal as DraftProposal | undefined),
+    call: async (input, options) => {
+      const proposal = options?.proposal as DraftProposal | undefined;
+      return save(await prepareOf(input, proposal), proposal);
+    },
   });
 
   return [
     tool(
       "draft_flow",
-      `Save a draft of a flow: the same draft the flow editor saves, checked by the same rules. It never deploys: the person reviews, tests and deploys it in the flow editor. \`body\` is the flow's whole body, \`nodes\` by step name and \`edges\`, as read_resource gives it; read the flow first when it exists. Unfinished steps are kept, and listed as problems. Say \`create\` for a new flow. ${AGAIN}`,
+      `Save a draft of a flow: the same draft the flow editor saves, checked by the same rules. It never deploys: the person reviews, tests and deploys it in the flow editor. \`body\` is the whole flow, \`nodes\` by step name and \`edges\`, as read_resource gives it: for a new flow (say \`create\`) or a rewrite; otherwise \`changes\`. Read the flow first when it exists. Unfinished steps are kept, and listed as problems. ${AGAIN}`,
       {
         type: "object",
         properties: {
@@ -626,12 +643,13 @@ export function makeDraftTools(
             properties: { nodes: { type: "object" }, edges: { type: "array" } },
             required: ["nodes", "edges"],
           },
+          changes: CHANGES_SCHEMA,
           create: {
             type: "boolean",
             description: "True for a new flow: a path that is taken is refused.",
           },
         },
-        required: ["path", "body"],
+        required: ["path"],
         additionalProperties: false,
       },
       flowOf,
@@ -669,7 +687,7 @@ export function makeDraftTools(
     ),
     tool(
       "draft_table",
-      `Save a draft of a table's definition. Nothing reaches the database until someone deploys the draft from the Deploy screen. \`body\` is the whole definition (\`columns\` by name, and \`policy\`, \`indexes\` or \`description\` where it has them), as read_resource or describe_table gives it: a column left out is removed. ${AGAIN}`,
+      `Save a draft of a table's definition. Nothing reaches the database until someone deploys the draft from the Deploy screen. \`body\` is the whole definition (\`columns\` by name, and \`policy\`, \`indexes\` or \`description\` where it has them), as read_resource or describe_table gives it: a column left out is removed. Or give \`changes\` to part of it. ${AGAIN}`,
       {
         type: "object",
         properties: {
@@ -680,8 +698,12 @@ export function makeDraftTools(
             properties: { columns: { type: "object" } },
             required: ["columns"],
           },
+          changes: {
+            ...CHANGES_SCHEMA,
+            description: `As draft_flow's changes, such as {"add":"columns.notes","value":{"type":"text"}}.`,
+          },
         },
-        required: ["name", "body"],
+        required: ["name"],
         additionalProperties: false,
       },
       tableOf,
