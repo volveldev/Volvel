@@ -78,7 +78,7 @@ async function newChat(page: Page, at: string) {
 
 test.describe.configure({ mode: "serial" });
 
-test("Maya sees the assistant set up on its screen, with what it used @fernhill @access", async ({
+test("Maya sees the assistant set up on its screen, with what it used @fernhill @access @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -95,7 +95,7 @@ test("Maya sees the assistant set up on its screen, with what it used @fernhill 
   await page.context().close();
 });
 
-test("a question about the open flow is answered as it streams, and Stop ends one @fernhill @builder", async ({
+test("a question about the open flow is answered as it streams, and Stop ends one @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -147,7 +147,7 @@ test("a question about the open flow is answered as it streams, and Stop ends on
   await page.context().close();
 });
 
-test("a start waits for Do it, and the approval it waits on is decided the same way @fernhill @operate", async ({
+test("a start waits for Do it, and the approval it waits on is decided the same way @fernhill @operate @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -206,7 +206,7 @@ test("a start waits for Do it, and the approval it waits on is decided the same 
   await page.context().close();
 });
 
-test("#351: the approvals history says Maya decided via AI assistant, and names a service account alone, at phone width @fernhill @operate", async ({
+test("#351: the approvals history says Maya decided via AI assistant, and names a service account alone, at phone width @fernhill @operate @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya", 390);
@@ -255,7 +255,7 @@ test("#351: the approvals history says Maya decided via AI assistant, and names 
   await page.context().close();
 });
 
-test("#377: a cancel waits on its card in Auto too, says what the run did, and is done by Do it @fernhill @operate", async ({
+test("#377: a cancel waits on its card in Auto too, says what the run did, and is done by Do it @fernhill @operate @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -313,7 +313,7 @@ test("#377: a cancel waits on its card in Auto too, says what the run did, and i
   await page.context().close();
 });
 
-test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared and deleted only on cards @fernhill @builder", async ({
+test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared and deleted only on cards @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -365,7 +365,7 @@ test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared 
   await page.context().close();
 });
 
-test("#381: a delete waits on its card in Auto too, names what uses it, and saves a draft a person deploys; setting it aside puts it back @fernhill @builder", async ({
+test("#381: a delete waits on its card in Auto too, names what uses it, and saves a draft a person deploys; setting it aside puts it back @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -418,7 +418,7 @@ test("#381: a delete waits on its card in Auto too, names what uses it, and save
   await page.context().close();
 });
 
-test("a declined change starts nothing @fernhill @operate", async ({ browser }) => {
+test("a declined change starts nothing @fernhill @operate @assistant", async ({ browser }) => {
   const { page, where } = await as(browser, "maya");
   const before = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body
     .items.length;
@@ -444,7 +444,9 @@ test("a declined change starts nothing @fernhill @operate", async ({ browser }) 
   await page.context().close();
 });
 
-test("a flow is drafted, and nothing is deployed @fernhill @builder", async ({ browser }) => {
+test("a flow is drafted, and nothing is deployed @fernhill @builder @assistant", async ({
+  browser,
+}) => {
   const { page, where } = await as(browser, "maya");
   const panel = await newChat(page, `${where.console}/flows`);
   await ask(panel, "Draft a flow for large orders");
@@ -465,7 +467,7 @@ test("a flow is drafted, and nothing is deployed @fernhill @builder", async ({ b
   await page.context().close();
 });
 
-test("past chats are found under Chats, renamed in place and deleted @fernhill @builder", async ({
+test("past chats are found under Chats, renamed in place and deleted @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -507,7 +509,7 @@ test("past chats are found under Chats, renamed in place and deleted @fernhill @
   await page.context().close();
 });
 
-test("Amara, who was not given it, sees no button, and its address says why @fernhill @access", async ({
+test("Amara, who was not given it, sees no button, and its address says why @fernhill @access @assistant", async ({
   browser,
 }) => {
   const context = await asPerson(browser, "amara", { viewport: { width: 1440, height: 900 } });
@@ -531,7 +533,7 @@ test("Amara, who was not given it, sees no button, and its address says why @fer
   await context.close();
 });
 
-test("the panel lies beside, over the edge and over the whole screen, as the help does @fernhill @builder", async ({
+test("the panel lies beside, over the edge and over the whole screen, as the help does @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -553,7 +555,7 @@ test("the panel lies beside, over the edge and over the whole screen, as the hel
   await page.context().close();
 });
 
-test("#387: the panel pops out into a window that moves, resizes, follows across screens and a reload, and closes on leaving the tenant @fernhill @builder", async ({
+test("#387: the panel pops out into a window that moves, resizes, follows across screens and a reload, and closes on leaving the tenant @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -655,7 +657,7 @@ test("#387: the panel pops out into a window that moves, resizes, follows across
   await page.context().close();
 });
 
-test("on a phone, a question, a confirmed start and a draft, end to end @fernhill @builder", async ({
+test("on a phone, a question, a confirmed start and a draft, end to end @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya", 390);
@@ -675,7 +677,7 @@ test("on a phone, a question, a confirmed start and a draft, end to end @fernhil
   await page.context().close();
 });
 
-test("in Auto, drafts are saved by themselves with Undo, while a start and an approval still wait on a card, and a question waits for its answer @fernhill @builder", async ({
+test("in Auto, drafts are saved by themselves with Undo, while a start and an approval still wait on a card, and a question waits for its answer @fernhill @builder @assistant", async ({
   browser,
 }) => {
   const { page, where } = await as(browser, "maya");
@@ -761,7 +763,7 @@ const scrolling = (page: Page) =>
   });
 
 for (const width of [1440, 390]) {
-  test(`#385: at ${width} px the panel scrolls once per tab, each tab keeps its place, and a help link leads back to the chat @fernhill @builder`, async ({
+  test(`#385: at ${width} px the panel scrolls once per tab, each tab keeps its place, and a help link leads back to the chat @fernhill @builder @assistant`, async ({
     browser,
   }) => {
     const { page, where } = await as(browser, "maya", width);

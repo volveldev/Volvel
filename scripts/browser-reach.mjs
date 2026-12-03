@@ -39,6 +39,9 @@ export const EVERYTHING = [
       "^apps/console/(index\\.html|vite\\.config\\.ts|compress\\.mjs|tsconfig\\.json|public/)",
       `${CONSOLE}(App|Shell|main|router|nav|styles|theme|session|api|prefs|early|clearSession|SessionSheet|ListScreen|InputDialog|ask|viewer|recent|tasks|stream|builtinRoles|audit-words|screens/OldPaths)\\.(ts|tsx|css)$`,
       `${CONSOLE}kit/`,
+      // The shell asks these on every screen: whether the assistant's button is drawn, and
+      // whether the address opens its panel.
+      `${CONSOLE}assistant/(access|address)\\.ts$`,
     ),
     "the console's shell",
   ],
@@ -56,7 +59,10 @@ export const EVERYTHING = [
 /** Paths that reach the specs carrying a tag. */
 export const TAGS = {
   "@builder": any(
-    "^packages/(screens|widget-frame|widgets-labs|compose|sdk|cli|nodes)/",
+    "^packages/(screens|widget-frame|widgets-labs|compose|sdk|nodes)/",
+    // The CLI the specs deploy with: its source, not its recordings (such as
+    // `assistant-request-size.json`).
+    "^packages/cli/(src/|bundle\\.mjs$|package\\.json$)",
     `${SCREEN}(builder|flow)/`,
     `${SCREEN}(Apps|Interfaces|Dashboards|Authoring|ResourceEditor|ResourceIdentity|CodeSettings|Cel\\w*|CaseSentence\\w*|Flow\\w*|ScheduleForm|KitDrawer|KitSheet|VariableSheet|FieldBuilder|ObjectPages|starters|startSends|inputSchema|scheduleWords)\\.tsx?$`,
     `${CONSOLE}(editor|diagrams)/`,
@@ -86,10 +92,21 @@ export const TAGS = {
     `${CONSOLE}(help|screens/docs)/`,
     `${ROUTE}(docs|product-docs)\\.ts$`,
   ),
-  // The polish specs measure every screen of the console.
-  "@polish": any("^apps/console/"),
+  // The assistant's panel, its settings screen, the routes and kernel it calls, and the scripts
+  // the scripted provider answers from (the instance reads them when the assistant is asked, not
+  // when Fernhill is seeded).
+  "@assistant": any(
+    `${CONSOLE}assistant/`,
+    `${SCREEN}AssistantSettings\\.tsx$`,
+    `${ROUTE}assistant[\\w-]*\\.ts$`,
+    "^apps/control-plane/src/kernel/assistant(\\.ts$|/)",
+    "^examples/fernhill/setup/assistant-scripts/",
+  ),
+  // The polish specs measure every screen of the console, the assistant's dock among them with a
+  // reply from the scripts.
+  "@polish": any("^apps/console/", "^examples/fernhill/setup/assistant-scripts/"),
   // The specs that walk the seeded example.
-  "@fernhill": any("^examples/fernhill/"),
+  "@fernhill": any("^examples/fernhill/(?!setup/assistant-scripts/)"),
 };
 
 /** A spec's tags: those in its tests' titles, and in the titles of a suite it imports. */

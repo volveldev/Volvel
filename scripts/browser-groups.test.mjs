@@ -159,7 +159,6 @@ describe("the browser specs a change reaches", () => {
 
   test("a control-plane change with no screen of its own reaches no spec", () => {
     for (const path of [
-      "apps/control-plane/src/routes/assistant.ts",
       "apps/control-plane/src/kernel/kernel.ts",
       "packages/assistant/src/index.ts",
       "packages/db/src/queue.ts",
@@ -172,6 +171,59 @@ describe("the browser specs a change reaches", () => {
     expect(reach(["apps/control-plane/src/routes/sso.ts"]).specs).toContain(
       "exit-criterion.spec.ts",
     );
+  });
+
+  test("the assistant reaches its own specs and the polish specs, not every spec", () => {
+    for (const path of [
+      "apps/console/src/assistant/AssistantPanel.tsx",
+      "apps/console/src/assistant/chat.ts",
+      "apps/console/src/screens/AssistantSettings.tsx",
+    ]) {
+      const { all, specs: reached } = reach([path]);
+      expect(all, path).toBe(false);
+      expect(reached, path).toContain("assistant.spec.ts");
+      expect(reached, path).toContain("polish-layout.spec.ts");
+      expect(
+        reached.every(
+          (file) => tagsOf.get(file)?.has("@assistant") || tagsOf.get(file)?.has("@polish"),
+        ),
+        path,
+      ).toBe(true);
+    }
+    for (const path of [
+      "apps/control-plane/src/routes/assistant.ts",
+      "apps/control-plane/src/routes/assistant-conversations.ts",
+      "apps/control-plane/src/kernel/assistant/loop.ts",
+      "apps/control-plane/src/kernel/assistant.ts",
+    ]) {
+      const reached = reach([path]).specs;
+      expect(reached, path).toContain("assistant.spec.ts");
+      expect(
+        reached.every((file) => tagsOf.get(file)?.has("@assistant")),
+        path,
+      ).toBe(true);
+    }
+  });
+
+  test("the scripted provider's scripts reach the assistant's and the polish specs, not every Fernhill spec", () => {
+    const reached = reach(["examples/fernhill/setup/assistant-scripts/fernhill.json"]).specs;
+    expect(reached).toContain("assistant.spec.ts");
+    expect(reached).toContain("polish-layout.spec.ts");
+    expect(reached).not.toContain("phase-27.spec.ts");
+  });
+
+  test("what the shell asks of the assistant on every screen reaches every spec", () => {
+    for (const path of [
+      "apps/console/src/assistant/access.ts",
+      "apps/console/src/assistant/address.ts",
+    ]) {
+      expect(reach([path]).all, path).toBe(true);
+    }
+  });
+
+  test("the CLI's source reaches the builder's specs, its recordings none", () => {
+    expect(reach(["packages/cli/src/cli.ts"]).specs).toContain("widget-dev.spec.ts");
+    expect(reach(["packages/cli/assistant-request-size.json"]).specs).toEqual([]);
   });
 
   test("the component kit, the console's shell and the browser tests' helpers reach every spec", () => {
