@@ -390,14 +390,65 @@ describe("a refused decision never locks the chat (#460)", () => {
     expect(sent).toEqual(["Leave them"]);
   });
 
-  test("a network failure: said on its card, and the card may be pressed again", async () => {
+  test("a network failure: said on its card; Don't on it still sets it aside", async () => {
     proposed([write(1), write(2)]);
     await opened();
     answerNext = () => "offline";
     fireEvent.click(button("a1", "Do it"));
-    await within(cardOf("a1")).findByText(/The instance could not be reached/);
+    await within(cardOf("a1")).findByText(
+      "Refused: The instance could not be reached, so nothing was done.",
+    );
     usable();
     expect(within(cardOf("a2")).getByText("After the one above.")).toBeTruthy();
+    expect(within(cardOf("a1")).queryByRole("button", { name: "Do it" })).toBeNull();
+    fireEvent.click(button("a1", "Don't"));
+    await waitFor(() => expect(button("a2", "Do it").getAttribute("aria-disabled")).toBeNull());
+  });
+
+  test("403 on the first of two: Do it is gone, Don't declines it, and the second wakes with the focus", async () => {
+    proposed([write(1), write(2)]);
+    await opened();
+    answerNext = () =>
+      json(
+        {
+          code: "forbidden",
+          detail:
+            "This needs the run:write permission, which you no longer hold here, so it was not done.",
+        },
+        403,
+      );
+    fireEvent.click(button("a1", "Do it"));
+    await within(cardOf("a1")).findByText(/^Refused: This needs the run:write permission/);
+    expect(within(cardOf("a1")).queryByRole("button", { name: "Do it" })).toBeNull();
+    // The marker leads to it, not to the card behind it.
+    fireEvent.click(within(panel()).getByRole("button", { name: "Waiting for you" }));
+    expect(document.activeElement).toBe(cardOf("a1"));
+    fireEvent.click(button("a1", "Don't"));
+    await within(cardOf("a1")).findByText(/^You declined/);
+    await waitFor(() => expect(button("a2", "Do it").getAttribute("aria-disabled")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button("a2", "Do it")));
+    expect(decided.map((one) => [one.action, one.body.decision])).toEqual([
+      ["a1", "do"],
+      ["a1", "decline"],
+    ]);
+    usable();
+  });
+
+  test("a question refused while it still waits can be left with Don't answer", async () => {
+    proposed([
+      {
+        tool: "ask_person",
+        summary: "Which one?",
+        diff: { question: "Which one?", choices: ["A"] },
+      },
+      write(2),
+    ]);
+    await opened();
+    answerNext = () => json({ code: "forbidden", detail: "You may no longer do this here." }, 403);
+    fireEvent.click(button("a1", "A"));
+    await waitFor(() => expect(cardOf("a1").getAttribute("data-confirmation")).toBe("refused"));
+    fireEvent.click(button("a1", "Don't answer"));
+    await waitFor(() => expect(button("a2", "Do it").getAttribute("aria-disabled")).toBeNull());
   });
 
   test("a refused Do it that carried a password keeps nothing of it", async () => {

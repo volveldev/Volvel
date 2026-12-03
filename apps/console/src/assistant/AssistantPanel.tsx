@@ -418,10 +418,14 @@ export function AssistantPanel({
     behind,
   );
   // The change that waits for the person, if any: the marker beside the composer leads to it.
+  // The first one of its reply only: one refused while it still waits leads there, for its Don't (#460).
   const waiting = actions.find(
     (one) =>
       one.status === "pending" &&
-      cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }) === "waiting",
+      !behind.has(one.id) &&
+      ["waiting", "refused"].includes(
+        cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }),
+      ),
   );
   // The words the person was warned about: the warning shows while the draft is still those words.
   const [warned, setWarned] = useState<string>();
@@ -470,7 +474,8 @@ export function AssistantPanel({
     secret?: string,
   ) => {
     if (!conversation || busy || deciding || behind.has(action)) return;
-    clearRefusal(tenantId, conversation, action);
+    // Don't on a refused card keeps the refusal said while it is declined (#460).
+    if (decision !== "decline") clearRefusal(tenantId, conversation, action);
     setDeciding(action);
     // The card after it in the same reply, whose first button takes the focus once it may be pressed.
     const decided = actions.find((one) => one.id === action);

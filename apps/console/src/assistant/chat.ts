@@ -454,7 +454,12 @@ export async function decide(options: {
     if (answer.code !== "action_closed" && answer.code !== NOT_IN_ORDER) {
       refuse(tenantId, conversation, options.action, {
         code: answer.code ?? answer.kind,
-        words: answer.detail ?? answer.words,
+        // Not reached: a decision has no message to keep, so it says what holds for the change.
+        words:
+          answer.detail ??
+          (answer.kind === "offline"
+            ? "The instance could not be reached, so nothing was done."
+            : answer.words),
       });
     }
     invalidatePrefix(conversationPath(tenantId, conversation));

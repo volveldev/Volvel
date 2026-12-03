@@ -341,6 +341,13 @@ export function QuestionCard({
               ? "Not answered in time"
               : "Not answered"}
         </p>
+        {state === "refused" && action.status === "pending" && onSkip ? (
+          // Refused, yet still waiting on the instance: it can be left, so what comes after it
+          // can be decided (#460).
+          <Button size="small" variant="quiet" className="self-start" onClick={onSkip}>
+            Don't answer
+          </Button>
+        ) : null}
       </ConfirmationRejected>
     </Confirmation>
   );

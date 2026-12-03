@@ -687,6 +687,18 @@ export function ActionCard({
               Ask again
             </Button>
           ) : null}
+          {state === "refused" && action.status === "pending" && onDecide ? (
+            // Refused, yet still waiting on the instance: Don't sets it aside, so the changes
+            // after it can be decided (#460). Declining needs no permission.
+            <Button
+              size="small"
+              loading={deciding}
+              className="self-start"
+              onClick={() => onDecide("decline")}
+            >
+              Don't
+            </Button>
+          ) : null}
         </div>
       </ConfirmationRejected>
     </Confirmation>
