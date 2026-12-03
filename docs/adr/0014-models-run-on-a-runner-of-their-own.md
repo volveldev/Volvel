@@ -1,0 +1,126 @@
+# Decision 0014: models run in order on a runner of their own, and a table says when it last changed
+
+Status: **accepted**, 2026-12-03. From the spike #397, for 0.10.0 (#412).
+Date: 2026-12-03.
+Supersedes: nothing. Builds on decision 0012 (a model's write, #395), which says what one model run writes and on which pool. This record says when runs start, in what order, how many at a time, and how they are recorded.
+
+## Summary
+
+A model is one checked SELECT and how its result is written. Models read tables that other models build, so they must run in order, and a model whose input failed must not run on stale rows as if all were well.
+
+- Model runs have **records of their own**: a `pipeline_run` for each start, and a `model_run` for each model in it. They are not flow runs, and no flow is compiled for them.
+- The **control plane runs them**, on the existing job queue (`packages/db/src/queue.ts`) and a new step of its background loop (`kernel/execution/background.ts`). No worker is involved: the work is SQL in Postgres.
+- A model runs when the models it reads, **in the same pipeline run**, have succeeded. When one of them fails, the models that read it are **Blocked**; the others go on.
+- **One run of a model at a time**, and at most a set number of model runs at a time in a workspace.
+- **Every workspace table keeps a table-level change mark**, set by a statement trigger in Postgres, so that every way of writing a table sets it. "Inputs changed" reads these marks, debounced. Models do not listen for `platform/row-changed`.
+- **Schedules are triggers** like any other (`kernel/execution/triggers.ts`): cron, time zone, pauses, overlap and backlog work unchanged.
+- **Model runs join the run log** as a third kind, `model`, beside scripts and flows.
+
+## Context
+
+- The flow engine runs flows written by hand. `advance()` loads the flow from its bundle by path (`kernel/flows/engine.ts:468-470`), moves a run inside one transaction under a lock per flow run (`engine.ts:456-499`), and ends the whole run as failed at the first step that fails unhandled (`engine.ts:627-641`). A flow has at most 200 nodes (`packages/manifest/src/kinds.ts:743`).
+- The job queue is pg-boss. It has claim, heartbeat, retries with backoff, a dead-letter queue, supervision of silent claimers, and a concurrency limit per group (`queue.ts:21-32`). Script runs use it with a `run` row as the record (`kernel/execution/runs.ts:427-445`).
+- The background loop runs each step in a loop of its own, on every replica, and each step must be safe to run concurrently (`background.ts:24-30`, `startStepLoops`).
+- The only change signal is one `platform/row-changed` event per row (`routes/data.ts:211-237`). Each one is a query, even when nothing listens (`kernel/flows/events.ts:227-239`). It is sent by the row API, scripts' table writes (`routes/worker.ts:1104`) and page actions (`kernel/pages/act.ts:643`). Other writes send nothing: an app's docs feedback row (`kernel/apps/front.ts:1405`), workspace import and clone (`kernel/tenancy/`).
+- The run log is one SQL union of script runs and flow runs (`routes/operations.ts:140-198`), read by `apps/console/src/screens/Runs.tsx`, whose kind is `"script" | "flow"` throughout.
+
+## Decision
+
+### 1. Records
+
+Two platform tables, in the platform database.
+
+- **`pipeline_run`**: one start. Workspace, bundle, status (`running`, `succeeded`, `failed`, `cancelled`), what was asked (`models`, and `downstream` or `to`), the trigger (`manual`, `schedule`, `inputs`, `retry`), the trigger's detail, who started it, where from (`console`, `cli`, `api`, `assistant`), an idempotency key, `retry_of`, tags, the error summary, the trace, and the times.
+- **`model_run`**: one model in one pipeline run. The model's path and key, its derived table, its place in the order, its status, the queue job, the statement that ran, the write mode, the rows (below), the test results, the input marks it read (section 5), the error, and the times.
+- A run of one model is a pipeline run of one model. There is one code path, and the run log lists one row per start, as it does for a flow run and its steps.
+
+A model run's status is one of `waiting`, `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` and `cancelled`. The words people see are #402's.
+
+**What a run records**:
+
+- **Rows written, by kind**: inserted, updated, deleted. Measured: `EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON)` around the write executes it and gives `Tuples Inserted` and `Conflicting Tuples` for a merge. `RETURNING (xmax = 0)` gives the same split without it.
+- **Rows read, per input**: the actual rows of each scan node of the same plan, by relation, mapped back to the input's path. Measured on a merge of 200,000 orders joined to 2,000 customers: the plan named both scans with their exact row counts, at 48 ms against 39 ms without the plan. A run records the plan's figures, never the plan itself.
+- **The statement that ran**: the text the platform built (decision 0012), with the model's SQL as written kept on the bundle.
+- The duration, the tests, the trigger, and where it came from. "Where from" needs one addition: the CLI says it is the CLI in a header. Today it sends no mark, and the console is known by its session (`Principal.memberSessionId`).
+
+### 2. Order
+
+- The graph is the one inferred at deploy from the tables each SELECT names (#398), kept with the bundle. A pipeline run uses the graph of the bundle it started on.
+- **What runs**: `run` is the model asked for. `run + downstream` adds every model that reads it, directly or not. `run from here to …` is the models on a path from the one asked for to any of the ones named: what is downstream of the first and upstream of the others.
+- Every model run of the selection is inserted as `waiting` when the pipeline run starts.
+- A waiting model run is **ready** when each of its inputs that another model of this pipeline run builds has succeeded. An input outside the selection is read as it is.
+- It is **Blocked** when one of those inputs ended `failed`, `tests_failed`, `blocked` or `cancelled`. Blocked is final, and passes on downstream.
+- The rest of the pipeline run goes on. It ends when no model run is waiting, queued or running. It is `failed` when any model run failed, failed its tests or was blocked, and `succeeded` otherwise.
+- The pipeline run is moved on in a short transaction under an advisory lock per pipeline run, as a flow run is. Nothing runs inside that transaction.
+
+### 3. Running
+
+- A ready model run is put on one queue, `models`, with the workspace's ID as its group and the workspace's model limit as the group's limit (`queue.ts` `group`). It becomes `queued`.
+- A background step, **models**, claims jobs from that queue while this replica has free slots, starts each run without waiting for it, and returns. A model can take minutes, and a background step is meant to return in seconds (`STEP_LIMIT_MS`).
+- While it runs, the replica sends the job's heartbeat. A replica that dies loses its job when the heartbeats stop. Its transaction ends with its connection, so nothing it wrote is kept. The dead-letter path records the failure, as it does for scripts (`reapDeadRuns`).
+- The write is decision 0012's: one transaction, on the model pool, with the tests inside it. When the run ends, its record is updated, the job is completed, and the pipeline run is moved on, in the platform database.
+- **A tenant with a dedicated database**: the write commits there, and the record in the platform database after it. So that a crash between the two cannot leave a run whose write is unknown, the write's transaction also inserts a row naming the model run in a small table beside the catalog, and the dead-letter path reads it to say whether the write was kept.
+- **Cancel** cancels the running statement (`pg_cancel_backend` of the connection running it, recorded on the model run), so its transaction rolls back. Waiting and queued runs are cancelled in place.
+
+### 4. Concurrency
+
+- **Per workspace**: at most the workspace's model limit at a time (default 2), held by the queue's group limit across all replicas.
+- **Per replica**: at most a set number of model statements at a time (default 2), so that the model pool cannot be exhausted by one replica.
+- **Per model: one run at a time.** A model run is put on the queue only when no other run of that model is queued or running. Otherwise it stays `waiting` behind it, and the record says which run it waits for. As a second guard, the write's transaction takes an advisory lock on the derived table, and a run that cannot have it fails with words saying so.
+- **Overlap**: a start that is automatic (a schedule, inputs changed) is **skipped**, and says why on the trigger as a schedule's skip does today, when the same model already has a run waiting that has not started. That run will read the newest rows anyway. A start by a person, the CLI or the API always runs.
+
+### 5. "An input changed": a table-level change mark
+
+- Every workspace table gets a **statement trigger** after insert, update, delete and truncate. It appends one row to a change log beside the catalog, in the same database as the table: the table's catalog ID and the time. The function is `security definer`, owned by the owner role. The rows role can fire it and cannot write the log itself.
+- A background step **folds** the log into one mark per table: it deletes the rows it read and adds their count to the table's sequence number, and sets the time of the last change. One replica folds a database at a time, under an advisory lock. Only the folder writes a mark, so writers never wait for each other.
+- A model run records the sequence number of each input when it starts. A model whose trigger is **inputs changed** is due when an input's sequence is past the one its last successful run read, and the input has been **quiet** for the model's wait (default 60 seconds), or has kept changing for longer than the most it waits (default 10 minutes).
+- A model run's own write adds its row to the log in its transaction, so a derived table is marked once per run, whatever the write did.
+- The fold, the due check and the start of the pipeline run happen in the control plane, for each data store that has models with this trigger. Pauses apply as they do to every trigger.
+- Downstream models that a pipeline run already ran read their inputs after those were written, so the marks they recorded are current and they are not started a second time.
+- **Measured** on Postgres, 3,000 single-row inserts and updates each, the rows role writing through row-level security: no trigger 999 to 1,068 µs a statement, the appended row 1,008 µs, an upserted mark 1,031 to 1,038 µs. The difference is within the noise. A bulk insert of 50,000 rows and a truncate added two log rows. A rolled-back write added none.
+- **Measured**: with an upserted mark, a second writer to the same table waits for the first one's transaction to end (it hit a 500 ms lock timeout). With the appended row it went on. So the trigger appends, and only the fold upserts.
+- A write that changes no row (an update matching none) still marks the table. The cost is at most one extra run, after the wait.
+- `platform/row-changed` stays as it is for flows that listen for a row. A model's write never sends it: it sends one table-level event per run (#395, #400).
+
+### 6. Triggers
+
+- A model's `triggers` (#398) register rows in `trigger_state`, as a schedule resource's and a flow's trigger nodes do (`triggers.ts:378-483`), with a new target kind `model` and a new trigger type `inputs`.
+- **Schedules** fire in `fireDueSchedules` unchanged: the instance's pause, the workspace's pause, a trigger's own pause, the backlog limit, overlap and refusals all hold. `startTarget` gains a branch for a model, which starts a pipeline run of that model and its downstream. `stillGoing` reads model runs for a model target.
+- **Inputs changed** fires from the fold step (section 5), under the same pauses.
+- **Manual** is the API route and the CLI command, with `--downstream` and `--to`.
+- **Pausing a folder** adds one rule: a pause whose path is a folder holds every model in it. Today a pause names one path exactly (`notPausedAlone`, `triggers.ts:58-63`).
+
+### 7. The run log
+
+- `GET …/activity` gains a third part of its union: kind `model`, one row per pipeline run, with the model asked for as its target and the bundle's version, as the other two kinds have. Filters for a folder and for a derived table match any model run of the pipeline run.
+- The console's `Runs.tsx` gains the kind (an icon, an option in the Kind filter, cancel and retry routed to the pipeline run's routes). The search, live updates, retention and the failure alerts learn it too, as they know script runs and flow runs today.
+- Reading model runs needs `model_run:read`, and starting, cancelling and retrying them `model_run:write`, given to the roles that hold `flow_run:read` and `flow_run:write`.
+
+## Consequences
+
+- Two new platform tables, one queue, two background steps (models; fold and inputs), and one trigger and one log per workspace table in every data store, added to existing tables by a migration and to a dedicated database's catalog.
+- The flow engine, the flow manifest and its editor are unchanged.
+- The control plane runs tenants' SQL writes. The model pool and its limits (decision 0012) are what keep one tenant's models from slowing the control plane.
+- Code models (0.11.0) will be model runs whose work goes to a worker's queue instead of the `models` queue. Order, records, triggers and the run log stay as they are.
+- A last-changed time for every table is available to other uses: a table's page, freshness, and caches.
+
+## Alternatives considered
+
+| Alternative | Why not |
+| --- | --- |
+| Compile a cascade into a hidden flow for the flow engine | The engine loads a flow from its bundle by path, but a cascade's shape depends on the request (`--downstream`, `--to`). Its first unhandled failure ends the whole run, where a model's failure must block only what reads it. Its steps run inside the advance transaction, so a model step would need a record and a runner of its own anyway. A model step type would reach the flow validator, the schemas and the editor, or fork them. And a flow holds at most 200 nodes |
+| Model runs as their own queue (`for update skip locked` on `model_run`, with a lease) | It works, but it builds again what pg-boss already gives and phase 35 hardened: heartbeats, supervision, retries, a dead-letter path and a group limit |
+| Run models on workers | The work is SQL in the tenant's Postgres. A worker adds a hop and a protocol for nothing. Code models in 0.11.0 do need one |
+| Listen for `platform/row-changed` | One event and one query per row. Imports, clones and an app's feedback rows send none |
+| Set a mark in each write path's code | It misses the paths that do not announce today, and every path added later |
+| A trigger that upserts the mark | Writers to the same table wait for each other until commit (measured) |
+| Postgres's own counters (`pg_stat_user_tables`) | Not transactional, late, counted for rolled-back writes, and lost when statistics are reset |
+| `LISTEN`/`NOTIFY` | Lost when nobody is listening. A durable mark is needed anyway |
+
+## Open for the owner
+
+1. **Does a model's schedule run what reads it too?** Recommended: yes, by default. Otherwise each step down waits for its own schedule or for the inputs-changed wait.
+2. **A schedule for a whole folder.** A folder has no file today. Recommended: not in 0.10.0. A folder runs when its first models are scheduled, and the rest follow downstream.
+3. **Overlap.** Recommended as in section 4: automatic starts skip when a run of the model is already waiting, and starts by people always run.
+4. **Defaults.** Recommended: 2 model runs at a time per workspace, which a workspace admin can change in the workspace's settings; 2 per replica; an inputs wait of 60 seconds and at most 10 minutes, which a model may change.
+5. **Permissions.** Recommended: `model_run:read` and `model_run:write`, given where `flow_run:read` and `flow_run:write` are.
