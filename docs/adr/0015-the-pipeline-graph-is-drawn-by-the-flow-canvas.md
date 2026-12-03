@@ -1,6 +1,6 @@
 # Decision 0015: the pipeline graph is drawn by the flow canvas
 
-Status: **proposed**, 2026-12-03. For 0.10.0 (#412), from the research on #404.
+Status: **accepted**, 2026-12-03. For 0.10.0 (#412), from the research on #404.
 Date: 2026-12-03.
 Supersedes: nothing. Extends decision 0009 (7), "one renderer", from flows to pipelines.
 
