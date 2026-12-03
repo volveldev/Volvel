@@ -360,6 +360,54 @@ test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared 
     timeout: 60_000,
   });
   expect((await get(page, `${where.api}/dashboards/${mine.id}`)).status).toBe(404);
+test("#381: a delete waits on its card in Auto too, names what uses it, and saves a draft a person deploys; a discard puts it back @fernhill @builder", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const query = "reports/visits-by-clinic";
+  const draft = async () =>
+    (await get(page, `${where.api}/drafts`)).body?.items?.find(
+      (one: { path: string }) => one.path === query,
+    );
+  const panel = await newChat(page, `${where.console}/release`);
+  // Deleting always asks, in Auto too (owner, 2026-12-03).
+  await panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+  await ask(panel, "Delete the visits query");
+  const card = cardOf(panel);
+  await expect(card).toContainText(
+    `Delete the saved query ${query}: save a draft that removes it. Nothing is removed until someone deploys it.`,
+  );
+  // What uses it, and how to bring it back.
+  await expect(card).toContainText("The dashboard boards/clinic-visits names it");
+  await expect(card).toContainText("roll the workspace back to the version before.");
+  const doIt = panel.getByRole("button", { name: "Do it" });
+  await expect(doIt).toBeVisible();
+  await expect(doIt).not.toBeFocused();
+  await expectNoAxeViolations(page, "the assistant asking to delete a resource");
+  await doIt.click();
+  await expect(logOf(panel).getByText(/The draft that deletes it is saved/)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(card).toContainText(
+    "Saved a draft that deletes it. Nothing is removed until someone deploys it.",
+  );
+  expect(await draft()).toMatchObject({ deleted: true });
+  // Still deployed: the assistant never deploys.
+  expect((await get(page, `${where.api}/resources/${query}`)).status).toBe(200);
+
+  await ask(panel, "Discard that draft");
+  const discard = cardOf(panel);
+  await expect(discard).toContainText(
+    `Discard the draft that deletes the saved query ${query}: it stays as it is deployed.`,
+  );
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/The draft is discarded/)).toBeVisible({ timeout: 60_000 });
+  await expect(discard).toContainText("Discarded. What is deployed stays as it was.");
+  expect(await draft()).toBeUndefined();
+  // A reload keeps both records.
+  await page.reload();
+  await expect(cardOf(panel).locator("[data-outcome='done']")).toContainText(/^Done by you · /);
   await panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true }).click();
   await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
   await page.context().close();

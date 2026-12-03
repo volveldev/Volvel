@@ -17,6 +17,7 @@ import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-to
 import { askTools } from "./ask.js";
 import { controlTools } from "./control-tools.js";
 import { dashboardTools } from "./dashboard-tools.js";
+import { deleteTools } from "./delete-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 import { draftTools } from "./draft-tools.js";
 import { readTools } from "./read-tools.js";
@@ -175,6 +176,7 @@ export const TOOL_SOURCES: ToolSource[] = [
   draftTools,
   controlTools,
   dashboardTools,
+  deleteTools,
   docsAndScreenTools,
   askTools,
 ];

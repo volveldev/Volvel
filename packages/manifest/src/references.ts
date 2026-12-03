@@ -28,6 +28,40 @@ const USES = new Set([
 ]);
 
 /**
+ * Whether a body names the resource at `path`: by the fields `resolveKeyReferences` follows, and
+ * also a widget input that reads a saved query (`query`), a theme (`theme`) and, when `path` is a
+ * widget's, a widget's `type`. What names a resource before it is deleted (#381).
+ */
+export function namesPath(
+  body: unknown,
+  path: string,
+  options: { widget?: boolean | undefined } = {},
+): boolean {
+  const naming = (name: string, inUses: boolean) =>
+    inUses
+      ? USES.has(name)
+      : NAMING.has(name) ||
+        name === "query" ||
+        name === "theme" ||
+        (options.widget === true && name === "type");
+  const walk = (value: unknown, where: string, names: boolean): boolean => {
+    if (typeof value === "string") return names && value === path;
+    if (Array.isArray(value)) return value.some((item) => walk(item, where, names));
+    if (value === null || typeof value !== "object") return false;
+    const inUses = where.endsWith("/uses");
+    return Object.entries(value as Record<string, unknown>).some(([name, field]) =>
+      walk(
+        field,
+        `${where}/${name}`,
+        // An action's target says its kind and its path: `{ kind, path }`.
+        (name === "path" && where.endsWith("/target")) || naming(name, inUses),
+      ),
+    );
+  };
+  return walk(body, "/body", false);
+}
+
+/**
  * Lets a reference written as text name a resource by its key as well as by
  * its path. After a resource moves, what refers to it by the path it had, which
  * is its key, keeps building: the reference is rewritten to the path it has now.

@@ -474,6 +474,54 @@
     },
     {
       "when": "contains",
+      "text": "delete the visits query",
+      "events": [
+        {
+          "type": "text",
+          "text": "I can save a draft that deletes the visits query. It waits for you."
+        },
+        {
+          "type": "tool_call",
+          "name": "delete_resource",
+          "input": { "kind": "query", "path": "reports/visits-by-clinic" }
+        },
+        { "type": "usage", "input": 1900, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "delete the visits query",
+      "events": [
+        {
+          "type": "text",
+          "text": "The draft that deletes it is saved. Nothing is removed until someone deploys it from the Deploy screen."
+        },
+        { "type": "usage", "input": 2100, "output": 20 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "discard that draft",
+      "events": [
+        { "type": "text", "text": "I can discard the draft. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "discard_draft",
+          "input": { "path": "reports/visits-by-clinic" }
+        },
+        { "type": "usage", "input": 1900, "output": 24 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "discard that draft",
+      "events": [
+        { "type": "text", "text": "The draft is discarded. The visits query stays as it is." },
+        { "type": "usage", "input": 2100, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

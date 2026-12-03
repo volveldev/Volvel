@@ -38,6 +38,7 @@ The reply is written as it arrives. With each message the console tells the assi
 - **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. It reads the workspace you are in; name another workspace of the tenant to ask about that one. If you may not read something, it says what you lack.
 - **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. It does not run the built-in step scripts (`core/…`) or a repository's seed scripts (`setup/…`). Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
 - **Draft what you build.** Flows, scripts, tables, dashboards, apps and their pages, pages of documentation, saved queries, schedules and triggers, each by its path. It saves a draft, the same one the editor would save, with the same checks. It never deploys: a person deploys from the editor or the **Deploy** screen. In a production workspace it drafts nothing. In Auto it saves the draft by itself, with **Undo**. It never reads or says a webhook's address or secret.
+- **Propose deleting, with your confirmation.** In a development workspace it can save a draft that deletes a script, flow, table, app or other resource, or discard a draft. It always waits for you, in Auto too. The card names what uses the resource and how to bring it back, and nothing is removed until someone deploys. It does not delete a table's rows, connections, data sources, roles or bindings.
 - **Ask you a question.** When it is not sure what you meant, it asks, and waits for your answer.
 
 ## Confirm or decline a change
@@ -68,6 +69,7 @@ When the change is a draft that is open in its editor in this tab, the card says
 - A trigger it paused or resumed says "Paused." or "Resumed.", with "Open the trigger" and its path. When the workspace's or the instance's pause still holds it, the line says so.
 - A draft says "Saved as a draft. Nothing is deployed." or, after **Apply**, "Applied in the editor. Nothing is deployed.", with **Open the draft**. Deploying is still yours to do.
 - A dashboard of yours it made or changed says "Made. It is yours alone until you share it." or "Saved.", with **Open the dashboard**. One it shared says who sees it now, such as "Shown to the group Front desk (2 members).", and one it deleted says "Deleted.".
+- A delete says "Saved a draft that deletes it. Nothing is removed until someone deploys it.", with **Open the Deploy screen**. A discarded draft says "Discarded.", with the same link.
 
 ### What it read
 

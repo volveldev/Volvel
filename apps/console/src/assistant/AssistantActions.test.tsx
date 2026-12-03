@@ -431,6 +431,17 @@ describe("other kinds", () => {
         link: "/t/t1/workspaces/w1/dashboards/d2",
         audience: { now: "only you", after: "the group Front desk (2 members)" },
       },
+  test("a delete: the card says what uses it; once done, a draft that deletes it and the Deploy screen (#381)", async () => {
+    const deploy = "/t/t1/workspaces/w1/release";
+    waiting({
+      tool: "delete_resource",
+      summary:
+        "Delete the script `hello/greet`: save a draft that removes it. Nothing is removed until someone deploys it. The flow `orders/run` names it: change it before it is deployed.",
+      inputs: [
+        { name: "kind", value: "script" },
+        { name: "path", value: "hello/greet" },
+      ],
+      diff: { removes: "resource", kind: "script", path: "hello/greet", revision: null },
     });
     onDecide = (one) => {
       one.status = "done";
@@ -461,6 +472,31 @@ describe("other kinds", () => {
         title: "Desk",
         link: "/t/t1/workspaces/w1/dashboards/d2",
       },
+        deletes: { kind: "script", path: "hello/greet", revision: 1 },
+        deployed: false,
+        link: deploy,
+      });
+    };
+    await opened();
+    expect(card().textContent).toContain(
+      "The flow orders/run names it: change it before it is deployed.",
+    );
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    const open = await within(panel()).findByRole("link", { name: "Open the Deploy screen" });
+    expect(open.getAttribute("href")).toBe(deploy);
+    expect(
+      within(card()).getByText(
+        "Saved a draft that deletes it. Nothing is removed until someone deploys it.",
+      ),
+    ).toBeTruthy();
+  });
+
+  test("a discard: once done, it says what is deployed stays (#381)", async () => {
+    waiting({
+      tool: "discard_draft",
+      summary:
+        "Discard the draft of the flow `orders/run`, revision 2: it stays as it was last deployed.",
+      diff: { removes: "draft", kind: "flow", path: "orders/run", revision: 2 },
     });
     onDecide = (one) => {
       one.status = "done";
@@ -476,7 +512,15 @@ describe("other kinds", () => {
     fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
     await within(panel()).findByText("Deleted.");
     expect(within(card()).queryByRole("link", { name: "Open the dashboard" })).toBeNull();
-    expect(within(card()).queryByRole("link", { name: "Desk" })).toBeNull();
+    expect(within(card()).queryByRole("link", { name: "Desk" })).toBeNull();kind: "flow", path: "orders/run" ,
+        stillDeployed: true,
+        link: "/t/t1/workspaces/w1/release",
+      });
+    };
+    await opened();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByRole("link", { name: "Open the Deploy screen" });
+    expect(within(card()).getByText("Discarded. What is deployed stays as it was.")).toBeTruthy();
   });
 
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {
