@@ -210,6 +210,8 @@ jobs:
       contents: read
       # The quarantine's check reads whether each entry's issue is open.
       issues: read
+      # Opengrep's findings go to code scanning.
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -221,6 +223,19 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      # Volvel's own rules (scripts/opengrep/), with the pinned Opengrep checked against its SHA-256.
+      - name: Opengrep holds the repository's rules
+        run: |
+          node scripts/opengrep.mjs test
+          node scripts/opengrep.mjs check --sarif opengrep.sarif
+      - name: Upload Opengrep's findings to code scanning
+        if: ${{ !cancelled() && hashFiles('opengrep.sarif') != '' }}
+        # A pull request from a fork, or Dependabot's, has no token that may write them.
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: opengrep.sarif
+          category: opengrep
       - name: Every test file is in exactly one unit shard
         run: node scripts/unit-shards.mjs check "${UNIT_SHARDS}"
       - run: pnpm build

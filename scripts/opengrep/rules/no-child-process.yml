@@ -1,0 +1,28 @@
+rules:
+  - id: no-child-process
+    languages: [typescript]
+    severity: ERROR
+    message: >-
+      Processes are started by the worker and the CLI, not by the control plane or the packages it
+      loads. Work that needs a process of its own is a task for a worker. See SECURITY.md, "Two
+      rules", rule 1, and docs/adr/0001-execution-boundary.md, rule 1.
+    paths:
+      include:
+        - /apps/*/src/
+        - /packages/*/src/
+      exclude:
+        - "*.test.ts"
+        - "*.test.tsx"
+        - "*.suite.ts"
+        - "*.suite.tsx"
+    patterns:
+      - pattern-either:
+          - pattern: import $M from "$MODULE"
+          - pattern: import * as $M from "$MODULE"
+          - pattern: import { $NAME } from "$MODULE"
+          - pattern: import "$MODULE"
+          - pattern: require("$MODULE")
+          - pattern: import("$MODULE")
+      - metavariable-regex:
+          metavariable: $MODULE
+          regex: ^(node:)?child_process$
