@@ -1263,6 +1263,8 @@ export interface AssistantConversationTable {
   /** Bigints, read as strings. */
   input_tokens: ColumnType<string, number | undefined, number | string>;
   output_tokens: ColumnType<string, number | undefined, number | string>;
+  /** Of the tokens sent, those read from the provider's cache (#463). Null while none reported. */
+  cached_tokens: ColumnType<string | null, number | null | undefined, number | string | null>;
   /** Set while a reply is being written (#262). */
   replying_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** Every new chat asks first; the person turns Auto on for one chat (#288). */
@@ -1337,6 +1339,8 @@ export interface AssistantUsageTable {
   /** Bigints, read as strings. */
   input_tokens: ColumnType<string, number | undefined, number | string>;
   output_tokens: ColumnType<string, number | undefined, number | string>;
+  /** Of the tokens sent, those read from the provider's cache (#463). Null while none reported. */
+  cached_tokens: ColumnType<string | null, number | null | undefined, number | string | null>;
   /** The same tokens by the thinking setting they were used with (#375). Written with SQL. */
   by_thinking: ColumnType<
     Partial<Record<AssistantThinking, { input: number; output: number }>>,

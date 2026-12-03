@@ -663,7 +663,7 @@ test("#267: the AI assistant's address opens its settings in the tenant", async 
   });
   routes[`GET ${base}/assistant/usage`] = () => ({
     month: "2026-12",
-    total: { input: 0, output: 0 },
+    total: { input: 0, output: 0, cached: null },
     conversations: 0,
     people: [],
   });

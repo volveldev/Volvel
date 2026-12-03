@@ -84,19 +84,24 @@ interface Unasked {
   workspace: { id: string; slug: string; name: string };
 }
 
+/** Tokens, with those of the sent read from the provider's cache: null when none were reported. */
+interface Used {
+  input: number;
+  output: number;
+  cached: number | null;
+}
+
 interface Usage {
   month: string;
-  total: { input: number; output: number };
+  total: Used;
   /** The total by the thinking setting it was used with; only the settings used. */
   thinking?: Partial<Record<Thinking, { input: number; output: number }>>;
   conversations: number;
-  people: {
+  people: ({
     memberId: string;
     name: string | null;
     email: string | null;
-    input: number;
-    output: number;
-  }[];
+  } & Used)[];
 }
 
 type CheckResult = "ok" | "refused" | "unreachable";
@@ -954,9 +959,18 @@ function UsageThisMonth({
       <>
         <p className="m-0">
           {count(used)} tokens{cap !== null ? ` of a cap of ${count(cap)}` : ", with no cap"}:{" "}
-          {count(data.total.input)} sent and {count(data.total.output)} written.{" "}
+          {data.total.cached === null
+            ? `${count(data.total.input)} sent and ${count(data.total.output)} written.`
+            : `${count(data.total.input)} sent, ${count(data.total.cached)} of them from the provider's cache, and ${count(data.total.output)} written.`}{" "}
           {counted(data.conversations, "conversation")} started this month.
         </p>
+        {data.total.cached !== null ? (
+          <p className="m-0 text-body-sm text-ink-muted">
+            Cached tokens are sent again on each step of a conversation, and the provider reads them
+            from its cache. Each provider bills them at a fraction of the price of other tokens
+            sent. They count toward the cap like any other.
+          </p>
+        ) : null}
         {byThinking.length > 0 ? (
           <p className="m-0 text-body-sm text-ink-muted">
             By thinking:{" "}
@@ -995,7 +1009,9 @@ function UsageThisMonth({
                   <span className="text-ink-muted">Someone no longer on the instance</span>
                 )}
                 <span className="text-body-sm tabular-nums text-ink-muted">
-                  {count(one.input)} sent · {count(one.output)} written
+                  {count(one.input)} sent
+                  {one.cached !== null ? ` · ${count(one.cached)} cached` : ""} ·{" "}
+                  {count(one.output)} written
                 </span>
               </li>
             ))}

@@ -55,6 +55,18 @@ const Tokens = Type.Object({
   output: Type.Integer({ description: "Tokens the provider wrote." }),
 });
 
+/** Tokens with the part of those sent that the provider read from its cache (#463). */
+const Used = Type.Object({
+  ...Tokens.properties,
+  cached: Type.Union([Type.Integer(), Type.Null()], {
+    description:
+      "Of the tokens sent, those the provider read from its prompt cache: part of `input`, not added to it. Null when the provider reported no cached figure, which is not the same as 0.",
+  }),
+});
+
+/** A cached figure as kept: a bigint read as a string, or null for none reported. */
+const cachedOf = (value: string | number | null) => (value === null ? null : Number(value));
+
 /** The tokens of each thinking setting, summed over people. */
 function byThinking(rows: Partial<Record<AssistantThinking, { input: number; output: number }>>[]) {
   const out: Partial<Record<AssistantThinking, { input: number; output: number }>> = {};
@@ -91,7 +103,7 @@ const Conversation = Type.Object({
   ),
   createdAt: Time,
   lastMessageAt: Time,
-  tokens: Tokens,
+  tokens: Used,
   mode: Mode,
 });
 
@@ -127,7 +139,7 @@ const Message = Type.Object({
   }),
   provider: NullableString,
   model: NullableString,
-  tokens: Type.Union([Tokens, Type.Null()], {
+  tokens: Type.Union([Used, Type.Null()], {
     description: "What the provider reported this reply used. Null for the person's messages.",
   }),
   stop: Type.Union(
@@ -251,6 +263,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           "c.last_message_at",
           "c.input_tokens",
           "c.output_tokens",
+          "c.cached_tokens",
           "c.mode",
           "w.id as workspace_id",
           "w.slug as workspace_slug",
@@ -266,7 +279,11 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           : null,
       createdAt: iso(row.created_at),
       lastMessageAt: iso(row.last_message_at),
-      tokens: { input: Number(row.input_tokens), output: Number(row.output_tokens) },
+      tokens: {
+        input: Number(row.input_tokens),
+        output: Number(row.output_tokens),
+        cached: cachedOf(row.cached_tokens),
+      },
       mode: row.mode,
     });
     /** Refuses Auto when a tenant admin turned it off (#288). */
@@ -534,7 +551,11 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             tokens:
               message.input_tokens === null && message.output_tokens === null
                 ? null
-                : { input: message.input_tokens ?? 0, output: message.output_tokens ?? 0 },
+                : {
+                    input: message.input_tokens ?? 0,
+                    output: message.output_tokens ?? 0,
+                    cached: message.cached_tokens,
+                  },
             stop: message.stop,
             stopMessage: message.stop_message,
             createdAt: iso(message.created_at),
@@ -688,7 +709,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           response: {
             200: Type.Object({
               month: Type.String(),
-              total: Tokens,
+              total: Used,
               thinking: Type.Object(
                 {
                   light: Type.Optional(Tokens),
@@ -711,7 +732,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
                     description: "Null for someone no longer on the instance.",
                   }),
                   email: Type.Union([Type.String(), Type.Null()]),
-                  ...Tokens.properties,
+                  ...Used.properties,
                 }),
                 { description: "Everyone who used any, the most first." },
               ),
@@ -731,6 +752,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             "member.email",
             "u.input_tokens as input",
             "u.output_tokens as output",
+            "u.cached_tokens as cached",
             "u.by_thinking",
           ])
           .where("u.tenant_id", "=", params.t)
@@ -751,6 +773,7 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             email: row.email,
             input: Number(row.input),
             output: Number(row.output),
+            cached: cachedOf(row.cached),
           }))
           .filter((one) => one.input + one.output > 0)
           .sort(
@@ -763,6 +786,10 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           total: {
             input: people.reduce((sum, one) => sum + one.input, 0),
             output: people.reduce((sum, one) => sum + one.output, 0),
+            // None when nobody's steps reported a cached figure, not 0.
+            cached: people.some((one) => one.cached !== null)
+              ? people.reduce((sum, one) => sum + (one.cached ?? 0), 0)
+              : null,
           },
           thinking: byThinking(rows.map((row) => row.by_thinking)),
           conversations: Number(started?.n ?? 0),

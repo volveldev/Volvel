@@ -44,9 +44,9 @@ const setUp = (more: Settings = {}): Settings => ({
   members: 3,
   ...more,
 });
-const usage = (input = 0, output = 0, people: unknown[] = []) => ({
+const usage = (input = 0, output = 0, people: unknown[] = [], cached: number | null = null) => ({
   month: "2026-12",
-  total: { input, output },
+  total: { input, output, cached },
   conversations: people.length,
   people,
 });
@@ -292,7 +292,7 @@ test("the cap: empty is no cap, and a cap below this month's use stops it at onc
   settings = setUp({ monthlyCapTokens: 5_000_000 });
   routes[`GET ${base}/assistant/usage`] = () =>
     usage(1200, 300, [
-      { memberId: "m2", name: "Bo", email: "bo@acme.test", input: 1200, output: 300 },
+      { memberId: "m2", name: "Bo", email: "bo@acme.test", input: 1200, output: 300, cached: null },
     ]);
   show(<AssistantSettings base={base} tenantId="t1" />);
   expect(await screen.findByText(/1,500 tokens of a cap of 5,000,000/)).toBeTruthy();
@@ -456,6 +456,56 @@ test("the usage says what was used at each thinking setting, only the ones used"
       "By thinking: Standard 1,200 tokens, 200 written; Thorough 800 tokens, 300 written.",
     ),
   ).toBeTruthy();
+});
+
+test("cached tokens are shown beside sent when a provider reported them, and not at all when none did", async () => {
+  settings = setUp();
+  routes[`GET ${base}/assistant/usage`] = () =>
+    usage(
+      62_000,
+      4_000,
+      [
+        {
+          memberId: "m2",
+          name: "Bo",
+          email: "bo@acme.test",
+          input: 50_000,
+          output: 3_000,
+          cached: 46_000,
+        },
+        {
+          memberId: "m3",
+          name: "Cy",
+          email: "cy@acme.test",
+          input: 12_000,
+          output: 1_000,
+          cached: null,
+        },
+      ],
+      46_000,
+    );
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(
+    await screen.findByText(
+      /62,000 sent, 46,000 of them from the provider's cache, and 4,000 written\./,
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText(/bills them at a fraction of the price/)).toBeTruthy();
+  const list = screen.getByRole("list", { name: "Who used the most" });
+  expect(list.textContent).toContain("50,000 sent · 46,000 cached · 3,000 written");
+  // Cy's provider reported no cached figure: none, not 0.
+  expect(list.textContent).toContain("12,000 sent · 1,000 written");
+});
+
+test("a month whose provider never reported cached tokens says nothing of a cache", async () => {
+  settings = setUp();
+  routes[`GET ${base}/assistant/usage`] = () =>
+    usage(1200, 300, [
+      { memberId: "m2", name: "Bo", email: "bo@acme.test", input: 1200, output: 300, cached: null },
+    ]);
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText(/1,200 sent and 300 written\./)).toBeTruthy();
+  expect(screen.queryAllByText(/cache/)).toHaveLength(0);
 });
 
 test("the list of runs without asking says when it is empty", async () => {

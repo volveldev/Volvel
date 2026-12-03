@@ -116,5 +116,6 @@
   "0115_assistant_auto.sql": "306d27349487e52249046e3bc3cdaa7da49142c75c60670ad72fcf031dd2da88",
   "0116_assistant_cut_off.sql": "a56e30c42eecf873976e56df1e7b5fe35d423c3b913abfc2b5c6ac7cfb31c90f",
   "0117_assistant_message_mode.sql": "d38fc3ab8d92e1639d083a4f8b727fc90e030b69aafec56a9ae10563600df3b6",
-  "0118_assistant_thinking.sql": "891939fab50fcc360e7f849e707afaf8e54549b06cd577a480c76bb3301f6e80"
+  "0118_assistant_thinking.sql": "891939fab50fcc360e7f849e707afaf8e54549b06cd577a480c76bb3301f6e80",
+  "0119_assistant_cached.sql": "ed01d57ca3b3be8a25ce57d9a3b109667e6e1498dca7f07983de5aed59e37a2f"
 }
