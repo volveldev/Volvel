@@ -925,3 +925,42 @@ for (const width of [1440, 390]) {
     await page.context().close();
   });
 }
+
+test("#460: two cards of one reply are decided in order, the second can't be pressed first, at phone width @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya", 390);
+  await page.setViewportSize({ width: 390, height: 780 });
+  const panel = await newChat(page, `${where.console}/runs`);
+  await ask(panel, "Draft two handbook pages");
+  const cards = logOf(panel).getByRole("region", { name: "A change the assistant asks to make" });
+  await expect(cards).toHaveCount(2);
+  const [first, second] = [cards.nth(0), cards.nth(1)];
+  await expect(first.getByRole("button", { name: "Do it" })).not.toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  // The second says it comes after, and its buttons are reached but not pressed.
+  await expect(second).toContainText("After the one above.");
+  const later = second.getByRole("button", { name: "Do it" });
+  await expect(later).toHaveAttribute("aria-disabled", "true");
+  await expect(later).toHaveAccessibleDescription("After the one above.");
+  await later.click({ force: true });
+  await expect(second).toContainText("After the one above.");
+  await expect(first.getByRole("button", { name: "Do it" })).toBeVisible();
+  // The message box stays open, and says what writing again does.
+  await expect(panel.getByText("Writing again sets the waiting changes aside.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoAxeViolations(page, "two cards waiting in order, on a phone");
+
+  // Decided in order: the second wakes, with the focus on its first button.
+  await first.getByRole("button", { name: "Don't" }).click();
+  await expect(first.locator("[data-outcome='declined']")).toBeVisible();
+  await expect(later).not.toHaveAttribute("aria-disabled", "true");
+  await expect(later).toBeFocused();
+  await second.getByRole("button", { name: "Don't" }).click();
+  await expect(logOf(panel).getByText(/Both pages are decided as you chose/)).toBeVisible();
+  await expect(second.locator("[data-outcome='declined']")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
+  await page.context().close();
+});

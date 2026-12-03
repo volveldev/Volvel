@@ -662,6 +662,7 @@ describe("a write waits for the person", () => {
     ]);
     const early = await decide(id, actions[1].id, "do").done();
     expect(early.status).toBe(409);
+    expect(early.json.code).toBe("not_in_order");
     const first = await decide(id, actions[0].id, "decline").done();
     expect(stopOf(first.events)).toEqual({
       reason: "waiting",
@@ -693,6 +694,10 @@ describe("a write waits for the person", () => {
     );
     expect(called.write_note ?? 0).toBe(before);
     expect(refused.events).toEqual([]);
+    // Still waiting, it can be declined: that needs no permission (#460).
+    const declined = await decide(id, action.id, "decline", "ray").done();
+    expect(declined.status).toBe(200);
+    expect(called.write_note ?? 0).toBe(before);
   });
 
   test("a new message declines what waited, kept as written again; pressing it then answers 409 in words", async () => {

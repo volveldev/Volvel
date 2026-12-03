@@ -21,6 +21,7 @@ import { AutoLine, AutoSwitch, QuestionCard } from "./Auto.tsx";
 import type { AssistantAccess } from "./access.ts";
 import {
   type Action,
+  behindOf,
   type ChatMode,
   type Conversation,
   clearRefusal,
@@ -43,6 +44,9 @@ import { ReplyText } from "./Reply.tsx";
 import { secretsIn, withoutSecrets } from "./secrets.ts";
 import { type ToolCall, ToolLines } from "./Tool.tsx";
 import { toolWords } from "./toolWords.ts";
+
+/** The composer's hint while a change waits: sending declines what waits (#269, #460). */
+const WROTE_AGAIN_HINT = "assistant-wrote-again";
 
 /** What the composer holds for each conversation, kept for the tab's life (POLISH-006). */
 const draftKey = (tenantId: string, conversation: string | undefined) =>
@@ -164,6 +168,7 @@ function useCardAnnouncements(
   actions: Action[],
   results: Map<string, ActionResult>,
   loaded: boolean,
+  behind: Set<string>,
 ): string {
   const [said, setSaid] = useState("");
   const seen = useRef<{ conversation: string | undefined; states: Map<string, string> } | null>(
@@ -193,7 +198,9 @@ function useCardAnnouncements(
     const changed = states.filter(
       ([one, state]) => before.get(one.id) !== state && state !== "working",
     );
-    const last = changed.at(-1);
+    // Several cards of one reply arriving: the one to decide first is said (#460).
+    const last =
+      changed.find(([one, state]) => state === "waiting" && !behind.has(one.id)) ?? changed.at(-1);
     if (last) setSaid(announcement(last[0], last[1]));
   }, [key, conversation, loaded]);
   return said;
@@ -294,6 +301,8 @@ export function AssistantPanel({
   const composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const [deciding, setDeciding] = useState<string>();
+  /** The card whose first button takes the focus once it may be pressed (#460). */
+  const [focusNext, setFocusNext] = useState<string>();
   /** Auto for a chat not made yet, sent when it is made (#288). */
   const [newMode, setNewMode] = useState<ChatMode>("ask_first");
   /** Why turning Auto on or off was refused, said under the switch. */
@@ -394,6 +403,8 @@ export function AssistantPanel({
   const actions = read.data?.actions ?? [];
   const results = resultsOf(messages);
   const actionCalls = new Set(actions.map((one) => one.callId));
+  // A reply's changes are decided in order: those behind an earlier one wait for it (#460).
+  const behind = behindOf(actions);
   const cardSaid = useCardAnnouncements(
     conversation,
     [
@@ -404,12 +415,17 @@ export function AssistantPanel({
     ],
     results,
     !conversation || read.data !== undefined,
+    behind,
   );
   // The change that waits for the person, if any: the marker beside the composer leads to it.
+  // The first one of its reply only: one refused while it still waits leads there, for its Don't (#460).
   const waiting = actions.find(
     (one) =>
       one.status === "pending" &&
-      cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }) === "waiting",
+      !behind.has(one.id) &&
+      ["waiting", "refused"].includes(
+        cardState(one, { now: Date.now(), refusal: chat.refusals?.[one.id] }),
+      ),
   );
   // The words the person was warned about: the warning shows while the draft is still those words.
   const [warned, setWarned] = useState<string>();
@@ -457,11 +473,21 @@ export function AssistantPanel({
     /** What the person typed in a binding card's secure field (#379): sent with Do it only. */
     secret?: string,
   ) => {
-    if (!conversation || busy || deciding) return;
-    clearRefusal(tenantId, conversation, action);
+    if (!conversation || busy || deciding || behind.has(action)) return;
+    // Don't on a refused card keeps the refusal said while it is declined (#460).
+    if (decision !== "decline") clearRefusal(tenantId, conversation, action);
     setDeciding(action);
+    // The card after it in the same reply, whose first button takes the focus once it may be pressed.
+    const decided = actions.find((one) => one.id === action);
+    const next = actions.find(
+      (one) =>
+        one.id !== action &&
+        one.status === "pending" &&
+        one.messageId === decided?.messageId &&
+        behind.has(one.id),
+    );
     try {
-      await decide({
+      const outcome = await decide({
         tenantId,
         conversation,
         action,
@@ -470,10 +496,36 @@ export function AssistantPanel({
         ...(secret ? { secret } : {}),
         before: messages.length,
       });
+      if (outcome === "accepted") setFocusNext(next?.id);
+      else {
+        // Refused: the focus stays with the card, which says why, and not on the page (#460).
+        setFocusNext(undefined);
+        document.getElementById(`assistant-action-${action}`)?.focus({ preventScroll: true });
+      }
     } finally {
       setDeciding(undefined);
     }
   };
+
+  // Once the card after the decided one may be pressed, its first button takes the focus (#460),
+  // not the top of the panel.
+  useEffect(() => {
+    if (!focusNext || busy) return;
+    if (actions.find((one) => one.id === focusNext)?.status !== "pending") {
+      setFocusNext(undefined);
+      return;
+    }
+    if (behind.has(focusNext)) return;
+    const button = document
+      .getElementById(`assistant-action-${focusNext}`)
+      ?.querySelector<HTMLElement>(
+        "[data-confirmation-actions] button:not([disabled]):not([aria-disabled='true'])",
+      );
+    if (!button) return;
+    setFocusNext(undefined);
+    button.focus({ preventScroll: true });
+    button.scrollIntoView({ block: "nearest", behavior: motion });
+  });
 
   const onUndo = async (action: string) => {
     if (!conversation) return;
@@ -574,6 +626,7 @@ export function AssistantPanel({
               : {}),
           })}
           answering={deciding === action.id}
+          behind={behind.has(action.id)}
           onAnswer={
             blocked || !conversation
               ? undefined
@@ -589,6 +642,7 @@ export function AssistantPanel({
           result={results.get(action.callId ?? "")}
           refusal={chat.refusals?.[action.id]}
           deciding={deciding === action.id}
+          behind={behind.has(action.id)}
           onDecide={
             blocked || !conversation
               ? undefined
@@ -851,6 +905,11 @@ export function AssistantPanel({
             Waiting for you
           </button>
         ) : null}
+        {waiting && !blocked && !busy ? (
+          <p id={WROTE_AGAIN_HINT} className="m-0 mb-2 text-meta text-ink-muted">
+            Writing again sets the waiting changes aside.
+          </p>
+        ) : null}
         {blocked ? (
           <p role="status" data-assistant-blocked="" className="m-0 text-body-sm text-ink-muted">
             {blocked}
@@ -876,6 +935,7 @@ export function AssistantPanel({
                 ref={composer}
                 data-slot-focus=""
                 aria-label="Message the assistant"
+                aria-describedby={waiting && !busy ? WROTE_AGAIN_HINT : undefined}
                 placeholder="Ask about this screen…"
                 rows={1}
                 value={draft}

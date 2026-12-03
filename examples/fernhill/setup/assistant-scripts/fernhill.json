@@ -847,6 +847,48 @@
         },
         { "type": "usage", "input": 3000, "output": 30 }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "draft two handbook pages",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here are two pages for the handbook. They are decided in the order I proposed them."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "doc",
+            "path": "handbook/opening-up",
+            "create": true,
+            "source": "---\ntitle: Opening up\n---\n\nUnlock the front door at 7:45, switch on the fridges' alarms, and check the overnight deliveries against their notes.\n"
+          }
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "doc",
+            "path": "handbook/closing-up",
+            "create": true,
+            "source": "---\ntitle: Closing up\n---\n\nCount the controlled drugs, lock the pharmacy cupboard, and set the alarm before 19:00.\n"
+          }
+        },
+        { "type": "usage", "input": 2700, "output": 180 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft two handbook pages",
+      "events": [
+        {
+          "type": "text",
+          "text": "Both pages are decided as you chose. A page you saved waits as a draft until someone deploys it."
+        },
+        { "type": "usage", "input": 3100, "output": 30 }
+      ]
     }
   ]
 }

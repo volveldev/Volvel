@@ -58,6 +58,8 @@ In **Ask first**, the way every new chat starts, when the assistant wants to cha
 
 Your permission is checked again when you press **Do it**. A change waits 30 minutes. After that the card says "Expired: ask again", and **Ask again** sends the request again. If you send another message while it waits, the card says "Declined: you wrote again". If the server refuses it, or it was tried and failed with no run to show, the card says "Refused:" and the reason.
 
+When one reply proposes several changes, you decide them in the order it proposed them. Only the first card has its buttons. Each card after it says "After the one above.", and its buttons come on once the one before it is decided, with the focus on them. A card that says "Refused:" while it still waits keeps **Don't**, so you can decline it and go on to the next. Under the message box, "Writing again sets the waiting changes aside." says that a new message declines all of them.
+
 The card stays in the conversation as the record of what happened. A card that is waiting is still there after you reload the page, and **Waiting for you**, above the message box, takes you to it.
 
 ::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the line Read 1 row of inventory, and a card that says what it will start, with the buttons Do it and Don't."}

@@ -10,6 +10,9 @@ import {
   outcomeWords,
 } from "./ActionCard.tsx";
 import {
+  AFTER_WORDS,
+  afterId,
+  behindProps,
   Confirmation,
   ConfirmationAccepted,
   ConfirmationActions,
@@ -207,6 +210,7 @@ export function QuestionCard({
   result,
   state,
   answering = false,
+  behind = false,
   onAnswer,
   onSkip,
 }: {
@@ -214,6 +218,8 @@ export function QuestionCard({
   result?: ActionResult | undefined;
   state: ConfirmationState;
   answering?: boolean;
+  /** An earlier change of the same reply still waits (#460): this one is answered after it. */
+  behind?: boolean;
   /** None while the reply that asked is still being written, or when the person can't send. */
   onAnswer?: ((answer: string) => void) | undefined;
   onSkip?: (() => void) | undefined;
@@ -221,14 +227,18 @@ export function QuestionCard({
   const { question, choices } = questionOf(action);
   const [own, setOwn] = useState("");
   const field = useId();
+  const cardId = `assistant-action-${action.id}`;
+  // Only a question that waits is held behind another.
+  const held = behind && state === "waiting" && !answering;
+  const inactive = held ? behindProps(cardId) : {};
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const words = own.trim();
-    if (words && onAnswer && !answering) onAnswer(words);
+    if (words && onAnswer && !answering && !held) onAnswer(words);
   };
   return (
     <Confirmation
-      id={`assistant-action-${action.id}`}
+      id={cardId}
       state={answering ? "working" : state}
       label="A question from the assistant"
     >
@@ -236,12 +246,17 @@ export function QuestionCard({
         <ReplyText text={question} />
       </ConfirmationTitle>
       <ConfirmationRequest>
-        <p className="m-0 text-meta text-ink-muted">
-          {answering
-            ? "Sending your answer…"
-            : onAnswer
-              ? "The assistant waits for your answer before it goes on."
-              : "Waits for your answer once the reply ends."}
+        <p
+          className="m-0 text-meta text-ink-muted"
+          {...(held && onAnswer ? { id: afterId(cardId), "data-behind": "" } : {})}
+        >
+          {held && onAnswer
+            ? AFTER_WORDS
+            : answering
+              ? "Sending your answer…"
+              : onAnswer
+                ? "The assistant waits for your answer before it goes on."
+                : "Waits for your answer once the reply ends."}
         </p>
       </ConfirmationRequest>
       {onAnswer ? (
@@ -255,7 +270,10 @@ export function QuestionCard({
                     key={choice}
                     size="small"
                     disabled={answering}
-                    onClick={() => onAnswer(choice)}
+                    {...inactive}
+                    onClick={() => {
+                      if (!held) onAnswer(choice);
+                    }}
                   >
                     {choice}
                   </Button>
@@ -270,7 +288,7 @@ export function QuestionCard({
                 id={field}
                 value={own}
                 maxLength={2000}
-                disabled={answering}
+                disabled={answering || held}
                 onChange={(event) => setOwn(event.target.value)}
                 placeholder={choices.length > 0 ? "Or write your own answer" : "Your answer"}
                 className="h-control min-w-0 flex-1 basis-40 rounded-control border border-line bg-canvas px-3 text-body-sm text-ink placeholder:text-ink-subtle focus:border-line-strong"
@@ -279,13 +297,22 @@ export function QuestionCard({
                 type="submit"
                 size="small"
                 variant="primary"
-                disabled={own.trim() === ""}
+                disabled={own.trim() === "" && !held}
                 loading={answering}
+                {...inactive}
               >
                 Answer
               </Button>
               {onSkip ? (
-                <Button size="small" variant="quiet" disabled={answering} onClick={onSkip}>
+                <Button
+                  size="small"
+                  variant="quiet"
+                  disabled={answering}
+                  {...inactive}
+                  onClick={() => {
+                    if (!held) onSkip();
+                  }}
+                >
                   Don't answer
                 </Button>
               ) : null}
@@ -314,6 +341,13 @@ export function QuestionCard({
               ? "Not answered in time"
               : "Not answered"}
         </p>
+        {state === "refused" && action.status === "pending" && onSkip ? (
+          // Refused, yet still waiting on the instance: it can be left, so what comes after it
+          // can be decided (#460).
+          <Button size="small" variant="quiet" className="self-start" onClick={onSkip}>
+            Don't answer
+          </Button>
+        ) : null}
       </ConfirmationRejected>
     </Confirmation>
   );

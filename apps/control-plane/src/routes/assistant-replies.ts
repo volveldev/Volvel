@@ -581,7 +581,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           summary:
             "Do, or decline, a change the assistant proposed, and read the reply that follows",
           description:
-            '`do` makes the change as the caller, checking their permission again now, and audits it as theirs with `via: "assistant"`, the conversation and the action. `decline` does nothing and writes nothing. Either way the assistant goes on from there, answered as a stream like a message\'s; while other changes of the same reply still wait, it ends with `stop: waiting`. A change is decided once: pressing it again, from this tab or another, answers 409 `action_closed`, as does one that waited 30 minutes or was declined when a new message was sent. Changes are decided in the order they were proposed. Needs `assistant:write`.',
+            '`do` makes the change as the caller, checking their permission again now, and audits it as theirs with `via: "assistant"`, the conversation and the action. `decline` does nothing and writes nothing. Either way the assistant goes on from there, answered as a stream like a message\'s; while other changes of the same reply still wait, it ends with `stop: waiting`. A change is decided once: pressing it again, from this tab or another, answers 409 `action_closed`, as does one that waited 30 minutes or was declined when a new message was sent. Changes are decided in the order they were proposed: one pressed before an earlier one still waits answers 409 `not_in_order`. Needs `assistant:write`.',
           tags: ["assistant"],
           produces: ["text/event-stream"],
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
@@ -649,7 +649,10 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("status", "=", "pending")
           .executeTakeFirst();
         if (before) {
-          throw conflict(
+          // Its own code, so the console keeps the card waiting behind the one before (#460).
+          throw new HttpError(
+            409,
+            "not_in_order",
             "Decide the change proposed before this one first: they are decided in order.",
           );
         }
