@@ -5,9 +5,13 @@ name: Pull request title
 #
 # The check is required of the merge queue too, so it runs on `merge_group`: there, each queued
 # pull request's own check of its title, as the title is now, must have passed.
+#
+# It runs on `pull_request`, not `pull_request_target`: it only reads the title, so it needs no
+# access to secrets or a write token, and GitHub restricts `pull_request_target` on public
+# repositories by default.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
   merge_group:
     types: [checks_requested]
@@ -49,7 +53,7 @@ jobs:
             if [ "${verdict}" != "success" ]; then failed=1; fi
           done
           exit "${failed}"
-      - if: github.event_name == 'pull_request_target'
+      - if: github.event_name == 'pull_request'
         uses: amannn/action-semantic-pull-request@v6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
