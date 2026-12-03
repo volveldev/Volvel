@@ -1,4 +1,4 @@
-# Decision 0013: models run in order on a runner of their own, and a table says when it last changed
+# Decision 0014: models run in order on a runner of their own, and a table says when it last changed
 
 Status: **proposed**, 2026-12-03. From the spike #397, for 0.10.0 (#412).
 Date: 2026-12-03.
