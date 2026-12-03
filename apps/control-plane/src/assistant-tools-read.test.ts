@@ -11,7 +11,7 @@ import {
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { ROWS_MAX, readTools } from "./kernel/assistant/read-tools.js";
+import { ROWS_DEFAULT, ROWS_MAX, RUNS_DEFAULT, readTools } from "./kernel/assistant/read-tools.js";
 import {
   type AssistantTool,
   assistantTools,
@@ -48,6 +48,7 @@ let alice: Client;
 let worker: Worker;
 let working: Promise<unknown>;
 const people: Record<string, { id: string; client: Client }> = {};
+const visits: Record<string, string> = {};
 
 // ---------------------------------------------------------------- the stand-in provider
 
@@ -91,8 +92,13 @@ function bundle(): Bundle {
       table(
         "visits",
         { pet: { type: "text" }, owner_id: { type: "uuid" } },
-        { policy: { type: "owner", column: "owner_id" } },
+        { policy: { type: "owner", column: "owner_id" }, display: "pet" },
       ),
+      // A note points to a visit, which Nina may see only when it is hers (#372).
+      table("notes", {
+        text: { type: "text" },
+        visit: { type: "reference", references: "visits", onDelete: "restrict" },
+      }),
       {
         kind: "script",
         schemaVersion: 1,
@@ -105,6 +111,45 @@ function bundle(): Bundle {
           timeoutSeconds: 30,
           retries: { limit: 0, delaySeconds: 0, backoff: false },
           uses: { connections: [], secrets: ["SUPPLIER_KEY"], variables: [] },
+        },
+      },
+      {
+        kind: "script",
+        schemaVersion: 1,
+        path: "ops/flaky",
+        ownership: "code" as const,
+        body: {
+          entry: "flaky",
+          input: { type: "object" },
+          output: { type: "object" },
+          timeoutSeconds: 30,
+          retries: { limit: 0, delaySeconds: 0, backoff: false },
+          uses: { connections: [], secrets: [], variables: [] },
+        },
+      },
+      {
+        kind: "flow",
+        schemaVersion: 1,
+        path: "ops/each",
+        ownership: "code" as const,
+        body: {
+          description: "Works through twelve items; the fifth and the tenth fail.",
+          nodes: {
+            by_hand: { type: "trigger", trigger: { type: "manual" } },
+            each: {
+              type: "foreach",
+              items: "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]",
+              script: "ops/flaky",
+              input: "{'n': item}",
+              concurrency: 4,
+              continueOnError: true,
+            },
+            done: { type: "set", values: { looked_at: "size(steps.each.output)" } },
+          },
+          edges: [
+            { from: "by_hand", to: "each" },
+            { from: "each", to: "done" },
+          ],
         },
       },
       {
@@ -136,6 +181,10 @@ function bundle(): Bundle {
       '  const key = await ctx.secret("SUPPLIER_KEY");\n' +
       '  ctx.log.info("Signed in with " + key);\n' +
       '  return { said: "Signed in with " + key, account: input.account };\n' +
+      "} };\n" +
+      "export const flaky = { execute: async (input) => {\n" +
+      '  if (input.n % 5 === 0) throw new Error("Item " + input.n + " would not go.");\n' +
+      "  return { n: input.n, done: true };\n" +
       "} };\n",
   };
   return { ...unsigned, digest: bundleDigest(unsigned) };
@@ -353,7 +402,16 @@ beforeAll(async () => {
   ] as const) {
     const visit = await people[who]?.client.post(`${ws()}/rows/visits`, { pet });
     expect(visit?.status, JSON.stringify(visit?.body)).toBe(201);
+    visits[pet] = visit?.body.items[0].id as string;
   }
+  // Notes, which everyone who reads rows sees: one on Nina's visit, one on Uma's.
+  const noted = await alice.post(`${ws()}/rows/notes`, {
+    rows: [
+      { text: "Booster due", visit: visits.Biscuit },
+      { text: "Limping", visit: visits.Juniper },
+    ],
+  });
+  expect(noted.status, JSON.stringify(noted.body)).toBe(201);
 
   await alice.put(`/tenants/${tenant}/assistant/settings`, {
     provider: "anthropic",
@@ -379,13 +437,50 @@ describe("rows, as the person reads them", () => {
   test("read_rows answers what the rows API answers the same member, with the same filter", async () => {
     const filter = { column: "status", op: "eq", value: "open" };
     const api = await people.uma?.client.get(
-      `${ws()}/rows/orders?filter=${encodeURIComponent(JSON.stringify(filter))}&sort=number&limit=20`,
+      `${ws()}/rows/orders?filter=${encodeURIComponent(JSON.stringify(filter))}&sort=number&limit=10`,
     );
     expect(api?.status).toBe(200);
     const read = await call("uma", "read_rows", { table: "orders", filter, sort: ["number"] });
     expect(read.rows.map((row: Any) => row.id)).toEqual(api?.body.items.map((row: Any) => row.id));
-    expect(read.rows).toHaveLength(20);
+    expect(read.rows).toHaveLength(ROWS_DEFAULT);
     expect(read.more).toBe(true);
+  });
+
+  test("a row's created_at and updated_at are given only when named (#372)", async () => {
+    const [row] = (await call("uma", "read_rows", { table: "orders", limit: 1 })).rows;
+    expect(Object.keys(row).sort()).toEqual(["api_key", "id", "number", "status", "total"]);
+    const [named] = (
+      await call("uma", "read_rows", {
+        table: "orders",
+        limit: 1,
+        columns: ["number", "created_at"],
+      })
+    ).rows;
+    expect(Object.keys(named).sort()).toEqual(["created_at", "id", "number"]);
+    const read = await tool("uma", "read_rows");
+    expect((read.inputSchema as Any).properties.columns.description).toContain("created_at");
+    expect(read.description).toContain("Name the `columns`");
+  });
+
+  test("a reference is its display and its ID, when the person may see the row it points to (#372)", async () => {
+    const all = await call("uma", "read_rows", { table: "notes", sort: ["text"] });
+    expect(all.rows.map((row: Any) => row.visit)).toEqual([
+      { display: "Biscuit", id: visits.Biscuit },
+      { display: "Juniper", id: visits.Juniper },
+    ]);
+    // Nina sees both notes, and only her own visit: Uma's stays an ID.
+    const hers = await call("nina", "read_rows", { table: "notes", sort: ["text"] });
+    expect(hers.rows.map((row: Any) => row.visit)).toEqual([
+      { display: "Biscuit", id: visits.Biscuit },
+      visits.Juniper,
+    ]);
+    expect(JSON.stringify(hers)).not.toContain("Juniper");
+    // A filter still finds a reference by its display.
+    const found = await call("uma", "read_rows", {
+      table: "notes",
+      filter: { column: "visit", op: "eq", value: "Juniper" },
+    });
+    expect(found.rows.map((row: Any) => row.text)).toEqual(["Limping"]);
   });
 
   test("never more than 50 rows, and `more` says some were left out", async () => {
@@ -453,7 +548,7 @@ describe("rows, as the person reads them", () => {
     expect(counted.message).toBe("You may not read rows of `orders`: that needs `data:read`.");
     // Omar still sees the tables and what they hold.
     const tables = await call("omar", "list_tables", {});
-    expect(tables.tables.map((one: Any) => one.name)).toEqual(["orders", "visits"]);
+    expect(tables.tables.map((one: Any) => one.name)).toEqual(["notes", "orders", "visits"]);
     const visits = await call("omar", "describe_table", { table: "visits" });
     expect(visits.policy).toContain("owner");
     expect(visits.columns.map((column: Any) => column.name)).toContain("owner_id");
@@ -565,15 +660,24 @@ describe("flow runs and approvals", () => {
     let read: Any;
     for (let i = 0; i < 100; i += 1) {
       read = await call("uma", "read_flow_run", { flowRunId });
-      if (read.steps.some((step: Any) => step.status === "waiting")) break;
+      if (read.held?.length > 0) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    // One of state and status: the state, which says it waits for a person (#372).
+    expect(read.state).toBe("waiting_approval");
+    expect(read.status).toBeUndefined();
     expect(read.steps.find((step: Any) => step.node === "approve")).toMatchObject({
-      status: "waiting",
+      state: "waiting_approval",
       waitsFor: `the approval "${TITLE}"`,
     });
+    expect(read.held).toEqual([
+      expect.objectContaining({ node: "approve", waitsFor: `the approval "${TITLE}"` }),
+    ]);
     const listed = await call("uma", "list_flow_runs", { flow: "inventory/reorder" });
-    expect(listed.flowRuns[0]).toMatchObject({ flowRunId, flow: "inventory/reorder" });
+    expect(listed.flow).toBe("inventory/reorder");
+    expect(listed.flowRuns[0]).toMatchObject({ flowRunId, state: "waiting_approval" });
+    expect(listed.flowRuns[0].flow).toBeUndefined();
+    expect(listed.flowRuns[0].status).toBeUndefined();
 
     // The shared list's list_approvals, as the assistant is given it.
     const approvalsOf = async (who: string) => {
@@ -585,6 +689,78 @@ describe("flow runs and approvals", () => {
     expect(await approvalsOf("pat")).toContain(flowRunId);
     expect(await approvalsOf("uma")).not.toContain(flowRunId);
   }, 30_000);
+
+  test("a for-each is summed up: its items counted, the failed ones in full, one step read with `step` (#372)", async () => {
+    const started = await alice.post(`${ws()}/flow-runs`, { flow: "ops/each", input: {} });
+    expect(started.status, JSON.stringify(started.body)).toBeLessThan(300);
+    const flowRunId = started.body.id as string;
+    let read: Any;
+    for (let i = 0; i < 300; i += 1) {
+      read = await call("uma", "read_flow_run", { flowRunId });
+      if (!["running", "queued"].includes(read.state)) break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    expect(read.state).toBe("succeeded");
+    expect(read.steps).toEqual([
+      expect.objectContaining({ node: "by_hand", state: "succeeded" }),
+      expect.objectContaining({
+        node: "each",
+        state: "succeeded",
+        items: { succeeded: 10, failed: 2 },
+      }),
+      expect.objectContaining({ node: "done", state: "succeeded", output: { looked_at: 12 } }),
+    ]);
+    // The two items that failed, in full, and no line per item.
+    expect(read.held.map((step: Any) => [step.node, step.item, step.state])).toEqual(
+      expect.arrayContaining([
+        ["each", "4", "failed"],
+        ["each", "9", "failed"],
+      ]),
+    );
+    expect(read.held).toHaveLength(2);
+    expect(read.held[0].error).toMatch(/Item (5|10) would not go\./);
+    expect(read.held[0].input).toEqual({ n: expect.any(Number) });
+    // Twelve items' runs would be most of it: the summary stays small.
+    expect(Buffer.byteLength(JSON.stringify(read))).toBeLessThan(3 * 1024);
+
+    const each = await call("uma", "read_flow_run", { flowRunId, step: "each" });
+    expect(each.step).toMatchObject({
+      node: "each",
+      state: "succeeded",
+      items: { succeeded: 10, failed: 2 },
+    });
+    expect([...each.step.heldItems].sort()).toEqual(["4", "9"]);
+    const item = await call("uma", "read_flow_run", { flowRunId, step: "each", item: "2" });
+    expect(item.step).toMatchObject({
+      node: "each",
+      item: "2",
+      state: "succeeded",
+      input: { n: 3 },
+      output: { n: 3, done: true },
+    });
+    const missing = await refusal(call("uma", "read_flow_run", { flowRunId, step: "nowhere" }));
+    expect(missing.message).toContain("No step `nowhere` ran in this flow run");
+    expect(missing.message).toContain("`each`");
+    const noItem = await refusal(
+      call("uma", "read_flow_run", { flowRunId, step: "each", item: "99" }),
+    );
+    expect(noItem.message).toContain("has no item `99`");
+
+    // The runs of its items: twenty unless told, each compact.
+    const runs = await call("uma", "list_runs", {});
+    expect(runs.runs.length).toBeLessThanOrEqual(RUNS_DEFAULT);
+    const [first] = runs.runs;
+    expect(Object.keys(first)).not.toContain("createdAt");
+    expect(first.startedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    const one = await call("uma", "list_runs", { script: "ops/flaky", limit: 1 });
+    expect(one.script).toBe("ops/flaky");
+    expect(one.runs).toHaveLength(1);
+    expect(one.runs[0].script).toBeUndefined();
+    expect(one.more).toBe(true);
+    // A run a flow started says so once.
+    expect(one.runs[0]).toMatchObject({ startedBy: "flow" });
+    expect(one.runs[0].trigger).toBeUndefined();
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------- resources
@@ -609,19 +785,127 @@ describe("resources", () => {
     });
     expect(drafted.status, JSON.stringify(drafted.body)).toBeLessThan(300);
 
+    // The draft alone, and a line that says it differs from what is deployed (#372).
     const read = await call("uma", "read_resource", { path: "ops/tally" });
     expect(read.path).toBe("ops/count");
     expect(read.moved).toContain("`ops/tally` is now `ops/count`");
-    expect(read.deployed[0].file).toBe("ops/count.flow.yaml");
-    expect(read.deployed[0].content).toContain("Counts the day's visits.");
-    expect(read.draft[0].content).toContain("Counts the day's visits, by pet.");
+    expect(read.version).toBe("draft");
+    expect(read.draft).toContain("differs from what is deployed");
+    expect(read.draft).toContain('version: "deployed"');
+    expect(read.files).toHaveLength(1);
+    expect(read.files[0].file).toBe("ops/count.flow.yaml");
+    expect(read.files[0].content).toContain("Counts the day's visits, by pet.");
+    expect(read.deployed).toBeUndefined();
 
-    const listed = await call("uma", "list_resources", { query: "ops/" });
+    const deployed = await call("uma", "read_resource", { path: "ops/count", version: "deployed" });
+    expect(deployed.version).toBe("deployed");
+    expect(deployed.draft).toContain("differs from this");
+    expect(deployed.files[0].content).toContain("Counts the day's visits.");
+    expect(deployed.files[0].content).not.toContain("by pet");
+
+    const listed = await call("uma", "list_resources", { query: "ops/count" });
     expect(listed.resources).toEqual([
       { path: "ops/count", kind: "flow", managedIn: "console", draft: "changes it" },
     ]);
     const scripts = await call("uma", "list_resources", { kind: "script" });
-    expect(scripts.resources.map((one: Any) => one.path)).toEqual(["inventory/supplier-check"]);
+    expect(scripts.resources.map((one: Any) => one.path)).toEqual([
+      "inventory/supplier-check",
+      "ops/flaky",
+    ]);
+  });
+
+  test("without a draft it is what is deployed, and a draft the same says so (#372)", async () => {
+    const plain = await call("uma", "read_resource", { path: "inventory/reorder" });
+    expect(plain.version).toBe("deployed");
+    expect(plain.draft).toBe("None: this is what is deployed.");
+    expect(plain.managedIn).toBe("repository");
+    const asDeployed = await call("uma", "read_resource", {
+      path: "inventory/reorder",
+      version: "deployed",
+    });
+    expect(asDeployed).toEqual(plain);
+  });
+
+  test("a resource's schemas are leaned as tool schemas are, and titles stay (#372)", async () => {
+    const body = {
+      description: "Books a visit.",
+      nodes: {
+        by_hand: {
+          type: "trigger",
+          trigger: {
+            type: "manual",
+            input: {
+              $schema: "https://json-schema.org/draft/2020-12/schema",
+              type: "object",
+              properties: {
+                visit: {
+                  type: "string",
+                  format: "uuid",
+                  pattern:
+                    "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$",
+                },
+                minutes: {
+                  type: "integer",
+                  minimum: -9007199254740991,
+                  maximum: 9007199254740991,
+                  title: "Minutes",
+                },
+                code: { type: "string", pattern: "^[A-Z]{3}$" },
+              },
+            },
+          },
+        },
+        approve: {
+          type: "approval",
+          title: "Book it",
+          detail: "trigger",
+          approvers: { groups: ["practice-managers"] },
+        },
+      },
+      edges: [{ from: "by_hand", to: "approve" }],
+    };
+    const put = await alice.put(`${ws()}/resources/ops/book`, {
+      kind: "flow",
+      schemaVersion: 1,
+      ownership: "ui",
+      body,
+    });
+    expect(put.status, JSON.stringify(put.body)).toBe(201);
+    const [file] = (await call("uma", "read_resource", { path: "ops/book" })).files;
+    for (const gone of ["$schema", "9007199254740991", "[0-9a-fA-F]{8}"]) {
+      expect(file.content, gone).not.toContain(gone);
+    }
+    for (const kept of ["format: uuid", "^[A-Z]{3}$", "title: Minutes", "title: Book it"]) {
+      expect(file.content, kept).toContain(kept);
+    }
+  });
+
+  test("`part` reads one step of a flow with its edges, or one column of a table (#372)", async () => {
+    const step = await call("uma", "read_resource", { path: "inventory/reorder", part: "approve" });
+    expect(step.part).toBe("approve");
+    const [file] = step.files;
+    expect(file.content).toContain("approve:");
+    expect(file.content).toContain(TITLE);
+    expect(file.content).not.toContain("by_hand:");
+    // The edges in and out of it, and no other.
+    expect(file.content).toContain("from: by_hand");
+    expect(file.content).toContain("to: place");
+    const whole = await call("uma", "read_resource", { path: "inventory/reorder" });
+    expect(file.content.length).toBeLessThan(whole.files[0].content.length);
+
+    const column = await call("uma", "read_resource", { path: "notes", part: "visit" });
+    expect(column.files[0].content).toContain("references: visits");
+    expect(column.files[0].content).not.toContain("text:");
+
+    const missing = await refusal(
+      call("uma", "read_resource", { path: "inventory/reorder", part: "nowhere" }),
+    );
+    expect(missing.message).toContain("There is no step `nowhere` in `inventory/reorder`");
+    expect(missing.message).toContain("`approve`");
+    const script = await refusal(
+      call("uma", "read_resource", { path: "inventory/supplier-check", part: "entry" }),
+    );
+    expect(script.message).toContain("a step of a flow or a column of a table");
   });
 
   test("a resource tool is not offered without resource:read, and refused in words if called", async () => {

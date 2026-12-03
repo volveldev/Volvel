@@ -31,7 +31,7 @@ Nothing is sent while the assistant is off, or for a tenant that has not set it 
 
 ## Rows and masking
 
-Rows reach the provider only as a tool returns them: filtered, at most 50 rows per call and 20 by default, with a flag when more were left out. They are read under the table's row rules, through the same code the console reads with. The assistant never sends a table whole. A file column gives the file's name, never its contents.
+Rows reach the provider only as a tool returns them: filtered, at most 50 rows per call and 10 by default, with a flag when more were left out. A row's `created_at` and `updated_at` are sent only when the assistant names them. They are read under the table's row rules, through the same code the console reads with. The assistant never sends a table whole. A file column gives the file's name, never its contents. A reference gives the display of the row it points to, with its ID, when the person may read that row; otherwise only the ID.
 
 Masking is always on. A value under a secret-named key is masked in rows, run inputs, outputs and logs, including the person's own runs. This is stricter than what an agent sees over MCP, which shows a caller their own runs unmasked, because what the assistant reads goes to a provider.
 

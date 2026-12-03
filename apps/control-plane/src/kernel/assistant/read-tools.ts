@@ -8,8 +8,8 @@
  *
  * Approvals, health and figures come from the shared list of #265, as MCP has them.
  */
-import type { JSONValue } from "@volvel/assistant";
-import { platformKinds, renderResourceFiles } from "@volvel/manifest";
+import { type JSONValue, leanSchema } from "@volvel/assistant";
+import { type BundleManifest, platformKinds, renderResourceFiles } from "@volvel/manifest";
 import { resourceManifest } from "../authoring.js";
 import { enterTable, pointedFor, type TableReader, tableDetail, tableList } from "../data/enter.js";
 import {
@@ -37,10 +37,16 @@ export const ANSWER_MAX_BYTES = 100 * 1024;
 export const RESOURCE_MAX_BYTES = 60 * 1024;
 /** The most rows one call reads, and how many it reads when not told. */
 export const ROWS_MAX = 50;
-export const ROWS_DEFAULT = 20;
+export const ROWS_DEFAULT = 10;
+/** A workspace table's columns the platform keeps, sent only when named (#372). */
+const UNASKED = new Set(["created_at", "updated_at"]);
 /** The most resources, tables, runs and flow runs one list gives. */
 export const LIST_MAX = 200;
+/** The most runs or flow runs one list gives, and how many it gives when not told. */
 export const RUNS_MAX = 50;
+export const RUNS_DEFAULT = 20;
+/** The most of a flow run's failed and waiting steps that are given in full. */
+export const HELD_MAX = 10;
 /** The most of a run's log that is sent: its last lines. */
 export const LOG_LINES = 200;
 /** The most groups `count_rows` answers, as the totals route does by default. */
@@ -168,9 +174,221 @@ export function policyWords(policy: Record<string, unknown>): string {
   return "open: whoever may read the table sees every row";
 }
 
+/**
+ * A resource as the model reads it: its schemas leaned as tool schemas are (`leanSchema`),
+ * without `$schema`, a `pattern` restating its `format`, or the bounds of every safe integer. The
+ * model copied them back into drafts, and they say nothing a draft needs (#372). Titles and the
+ * console's own keywords stay: they are part of what a person built.
+ */
+export const leanManifest = (manifest: BundleManifest): BundleManifest => ({
+  ...manifest,
+  body: leanSchema(manifest.body) as Record<string, unknown>,
+});
+
+/**
+ * One piece of a resource, as a manifest of its own so it is written as its file is: a step of
+ * a flow with the edges in and out of it, or a column of a table. A name that is not there is
+ * refused with the names that are.
+ */
+export function partOf(manifest: BundleManifest, part: string): BundleManifest {
+  const body = manifest.body as {
+    nodes?: Record<string, unknown>;
+    edges?: { from?: unknown; to?: unknown }[];
+    columns?: Record<string, unknown>;
+  };
+  const pieces =
+    manifest.kind === "flow"
+      ? { of: body.nodes, what: "step" }
+      : manifest.kind === "table"
+        ? { of: body.columns, what: "column" }
+        : undefined;
+  if (!pieces) {
+    throw badRequest(
+      `\`part\` reads a step of a flow or a column of a table, and \`${manifest.path}\` is a ${manifest.kind}. Read it whole, without \`part\`.`,
+    );
+  }
+  const names = Object.keys(pieces.of ?? {});
+  if (!names.includes(part)) {
+    const listed = names.slice(0, 50).map((name) => `\`${name}\``);
+    throw badRequest(
+      `There is no ${pieces.what} \`${part}\` in \`${manifest.path}\`. ${names.length === 0 ? `It has no ${pieces.what}s.` : `Its ${pieces.what}s: ${listed.join(", ")}${names.length > 50 ? ", …" : ""}.`}`,
+    );
+  }
+  const piece = { [part]: pieces.of?.[part] };
+  return {
+    ...manifest,
+    body:
+      manifest.kind === "flow"
+        ? {
+            nodes: piece,
+            edges: (body.edges ?? []).filter((edge) => edge.from === part || edge.to === part),
+          }
+        : { columns: piece },
+  };
+}
+
+/** What `read_resource` says of the draft beside the version it shows. */
+function draftWords(given: {
+  version: "draft" | "deployed";
+  deployed: boolean;
+  waiting: boolean;
+  removes: boolean;
+  differs: boolean;
+}): string {
+  if (!given.deployed) return "Not deployed yet: this is its draft.";
+  if (!given.waiting) return "None: this is what is deployed.";
+  if (given.removes) return "A draft waits to remove it. This is what is deployed.";
+  if (!given.differs) return "A draft waits, the same as what is deployed.";
+  return given.version === "draft"
+    ? 'This is the draft, which differs from what is deployed. Read what is deployed with `version: "deployed"`.'
+    : "A draft waits that differs from this. Read it without `version`.";
+}
+
 /** How long a run took, in milliseconds, once it has started. */
 const tookMs = (started: Date | null, finished: Date | null) =>
   started && finished ? finished.getTime() - started.getTime() : null;
+
+/** A time as the run lists send it: to the second. */
+const second = (date: Date) => date.toISOString().replace(/\.\d{3}Z$/, "Z");
+
+/** Who started a run, and what started it only where that says more: a flow's run says `flow` once. */
+const startedBy = (who: string, trigger: string) => ({
+  startedBy: who,
+  ...(trigger !== who ? { trigger } : {}),
+});
+
+const LIMIT_SCHEMA = { type: "integer", minimum: 1, maximum: RUNS_MAX } as const;
+
+/** How many runs a list gives: what was asked, within 1 and `RUNS_MAX`, or `RUNS_DEFAULT`. */
+const limitOf = (value: unknown) =>
+  Math.min(Math.max(Math.trunc(Number(value ?? RUNS_DEFAULT)) || RUNS_DEFAULT, 1), RUNS_MAX);
+
+type FlowStep = Awaited<ReturnType<typeof flowRunDetail>>["steps"][number];
+
+/** A step's output, at most this, is given on its line of a flow run's summary. */
+const STEP_LINE_OUTPUT = 512;
+
+/** What a waiting step waits for: an approval by its title, a time, or an event or a reply. */
+function waitOf(step: FlowStep) {
+  if (step.status !== "waiting") return {};
+  const title = (step.detail as { title?: unknown } | null)?.title;
+  if (typeof title === "string") return { waitsFor: `the approval "${title}"` };
+  return step.wakeAt ? { waitsUntil: step.wakeAt } : { waitsFor: "an event or a reply" };
+}
+
+/** One step in full: what it was given and gave, each within `max` bytes. */
+function fullStep(step: FlowStep, max: number) {
+  return {
+    node: step.node,
+    ...(step.item ? { item: step.item } : {}),
+    state: step.state,
+    ...waitOf(step),
+    ...(step.input !== null && step.input !== undefined ? { input: bounded(step.input, max) } : {}),
+    ...(step.output !== null && step.output !== undefined
+      ? { output: bounded(step.output, max) }
+      : {}),
+    ...(step.error ? { error: step.error.message } : {}),
+    ...(step.runId ? { runId: step.runId } : {}),
+    ...(step.childFlowRunId ? { childFlowRunId: step.childFlowRunId } : {}),
+  };
+}
+
+const countBy = (steps: FlowStep[]) => {
+  const counts: Record<string, number> = {};
+  for (const step of steps) counts[step.state] = (counts[step.state] ?? 0) + 1;
+  return counts;
+};
+
+/**
+ * A flow run's steps as `read_flow_run` sums them up (#372): a line for each step of the flow,
+ * in the order they ran, with its state and a small output; a for-each's items counted by state;
+ * and the failed and waiting steps, items too, in full. A for-each of a hundred items was most of
+ * an 8.6k-token answer.
+ */
+export function stepSummary(steps: FlowStep[]) {
+  const withItems = new Set(steps.flatMap((step) => (step.item ? [step.node] : [])));
+  const lines = new Map<string, Record<string, unknown>>();
+  for (const step of steps) {
+    const line = lines.get(step.node) ?? { node: step.node };
+    lines.set(step.node, line);
+    if (step.item) continue;
+    line.state = step.state;
+    Object.assign(line, waitOf(step));
+    if (step.output !== null && step.output !== undefined) {
+      const size = bytes(step.output);
+      if (size <= STEP_LINE_OUTPUT) line.output = step.output;
+      else line.outputBytes = size;
+    }
+  }
+  for (const node of withItems) {
+    const line = lines.get(node);
+    if (line) line.items = countBy(steps.filter((step) => step.node === node && step.item));
+  }
+  const held = steps.filter(
+    (step) =>
+      step.state === "failed" ||
+      // A for-each waits on its items, which are listed themselves.
+      (step.status === "waiting" && !(step.item === null && withItems.has(step.node))),
+  );
+  return fitList(
+    {
+      steps: [...lines.values()],
+      ...(held.length > 0
+        ? { held: held.slice(0, HELD_MAX).map((step) => fullStep(step, 4 * 1024)) }
+        : {}),
+      ...(held.length > HELD_MAX
+        ? {
+            heldMore: `${held.length - HELD_MAX} more steps failed or wait: read each with \`step\` and \`item\`.`,
+          }
+        : {}),
+      ...(steps.length > 0
+        ? {
+            note: "A step's line has its output when small, else its size (`outputBytes`): read a step in full with `step`.",
+          }
+        : {}),
+    },
+    "steps",
+  );
+}
+
+/** One step of a flow run in full, by its node and, for an item of a for-each, its key. */
+export function oneStep(steps: FlowStep[], node: string, item: string | undefined) {
+  const ran = steps.filter((step) => step.node === node);
+  if (ran.length === 0) {
+    const names = [...new Set(steps.map((step) => `\`${step.node}\``))];
+    throw badRequest(
+      `No step \`${node}\` ran in this flow run.${names.length > 0 ? ` These did: ${names.join(", ")}.` : ""}`,
+    );
+  }
+  const items = ran.filter((step) => step.item);
+  if (item !== undefined) {
+    const one = items.findLast((step) => step.item === item);
+    if (!one) {
+      throw badRequest(
+        items.length === 0
+          ? `The step \`${node}\` is not a for-each: read it without \`item\`.`
+          : `The step \`${node}\` has no item \`${item}\`. Its ${items.length} items are keyed ${items
+              .slice(0, 20)
+              .map((step) => `\`${step.item}\``)
+              .join(", ")}${items.length > 20 ? ", …" : ""}.`,
+      );
+    }
+    return { step: fullStep(one, 20 * 1024) };
+  }
+  const own = ran.findLast((step) => !step.item) ?? (ran.at(-1) as FlowStep);
+  const held = items.filter((step) => step.state === "failed" || step.status === "waiting");
+  return {
+    step: {
+      ...fullStep(own, 20 * 1024),
+      ...(items.length > 0
+        ? {
+            items: countBy(items),
+            ...(held.length > 0 ? { heldItems: held.slice(0, 50).map((step) => step.item) } : {}),
+          }
+        : {}),
+    },
+  };
+}
 
 /** The person's own `Caller`, as the shared code reads with it; `moved` is set on a rename. */
 const readerOf = (caller: Caller): TableReader => ({
@@ -329,7 +547,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "read_resource",
       effect: "read",
-      description: `Reads one resource by its path: its definition as it is deployed, and its draft's when one is waiting, each as the files \`volvel pull\` writes (YAML, and a script's TypeScript). A path it had before a rename is followed, and the answer says its new path. Cut at ${RESOURCE_MAX_BYTES / 1024} KB.`,
+      description: `Reads one resource by its path, as the files \`volvel pull\` writes (YAML, and a script's TypeScript): its draft when one waits, else what is deployed, and whether they differ. A renamed path is followed. Cut at ${RESOURCE_MAX_BYTES / 1024} KB.`,
       inputSchema: object(
         {
           path: {
@@ -337,6 +555,12 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             minLength: 1,
             maxLength: 255,
             description: "The resource's path: `inventory/reorder`.",
+          },
+          version: { enum: ["deployed"], description: "What is deployed, when a draft waits." },
+          part: {
+            type: "string",
+            maxLength: 100,
+            description: "Only a step of a flow, or a column of a table, by its name.",
           },
         },
         ["path"],
@@ -373,38 +597,58 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           live?.path ?? draft?.path ?? asked,
           "reading",
         );
+        const path = live?.path ?? draft?.path ?? asked;
         const deployed = live ? resourceManifest(live, live.ownership) : undefined;
+        const drafted = draft && !draft.deleted ? draftManifest(draft, deployed) : undefined;
+        if (input.version === "deployed" && !deployed) {
+          throw badRequest(
+            `\`${path}\` is not deployed yet: there is only its draft. Read it without \`version\`.`,
+          );
+        }
+        const shown = input.version === "deployed" ? deployed : (drafted ?? deployed);
+        if (!shown) {
+          // A draft that removes something never deployed: nothing is left to read.
+          throw notFound(`\`${path}\` in \`${workspace.slug}\``);
+        }
+        const rendered = (manifest: BundleManifest) =>
+          renderResourceFiles([manifest], platformKinds).map((file) => file.content);
+        const differs =
+          deployed !== undefined &&
+          drafted !== undefined &&
+          JSON.stringify(rendered(deployed)) !== JSON.stringify(rendered(drafted));
+        const version = shown === deployed ? "deployed" : "draft";
+        const part = string(input.part);
         let budget = RESOURCE_MAX_BYTES;
         let cut = false;
-        const files = (manifest: Parameters<typeof renderResourceFiles>[0][number]) =>
-          renderResourceFiles([manifest], platformKinds).map((file) => {
-            const shown = cutText(file.content, Math.max(budget, 0));
-            budget -= Buffer.byteLength(shown.text, "utf8");
-            if (shown.cut) cut = true;
-            return { file: file.path, content: shown.text };
-          });
+        const files = renderResourceFiles(
+          [leanManifest(part === undefined ? shown : partOf(shown, part))],
+          platformKinds,
+        ).map((file) => {
+          const kept = cutText(file.content, Math.max(budget, 0));
+          budget -= Buffer.byteLength(kept.text, "utf8");
+          if (kept.cut) cut = true;
+          return { file: file.path, content: kept.text };
+        });
         return {
           workspace: workspace.slug,
-          path: live?.path ?? draft?.path ?? asked,
-          kind: live?.kind ?? draft?.kind ?? "",
+          path,
+          kind: shown.kind,
           ...(found?.alias
             ? {
                 moved: `It was renamed: \`${found.alias.path}\` is now \`${found.alias.now}\`. Use the new path.`,
               }
             : {}),
-          ...(live
-            ? {
-                managedIn: live.ownership === "ui" ? "console" : "repository",
-                deployed: deployed ? files(deployed) : [],
-              }
-            : { deployed: "Not deployed yet: there is only a draft." }),
-          ...(draft
-            ? {
-                draft: draft.deleted
-                  ? "A draft waits to remove it."
-                  : files(draftManifest(draft, deployed)),
-              }
-            : {}),
+          ...(live ? { managedIn: live.ownership === "ui" ? "console" : "repository" } : {}),
+          version,
+          draft: draftWords({
+            version,
+            deployed: deployed !== undefined,
+            waiting: draft !== undefined,
+            removes: draft?.deleted === true,
+            differs,
+          }),
+          ...(part !== undefined ? { part } : {}),
+          files,
           ...(cut
             ? {
                 cut: `The files are longer than ${RESOURCE_MAX_BYTES / 1024} KB, and only their start is here.`,
@@ -559,21 +803,82 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               .execute()
           ).map((one) => [one.id, one.name]),
     );
+    const displays = await displaysOf(workspace, target, rows);
     return rows.map((row) => {
       const shown: Row = { ...row };
       for (const column of fileColumns) {
         const id = row[column.name];
         if (typeof id === "string") shown[column.name] = { file: names.get(id) ?? "a file" };
       }
+      for (const [name, byId] of displays) {
+        const id = row[name];
+        const display = typeof id === "string" ? byId.get(id) : undefined;
+        if (display !== undefined) shown[name] = { display, id };
+      }
       return redact(shown) as Row;
     });
+  };
+
+  /**
+   * What each reference in `rows` points to, by its display: column → ID → display. The rows
+   * pointed to are read as the person may read them, under that table's permission and rules;
+   * a reference to a table they may not read, or to a row they may not see, stays an ID.
+   */
+  const displaysOf = async (workspace: WorkspaceRef, target: RowTarget, rows: Row[]) => {
+    const found = new Map<string, Map<string, string>>();
+    const tables = new Map<string, Map<string, string>>();
+    for (const column of target.columns) {
+      if (!column.references) continue;
+      const ids = [
+        ...new Set(
+          rows.flatMap((row) =>
+            typeof row[column.name] === "string" ? [row[column.name] as string] : [],
+          ),
+        ),
+      ];
+      if (ids.length === 0) continue;
+      const known = tables.get(column.references) ?? new Map<string, string>();
+      tables.set(column.references, known);
+      const unknown = ids.filter((id) => !known.has(id));
+      if (unknown.length > 0) {
+        try {
+          const entry = await enterTable(
+            kernel,
+            readerOf(caller),
+            params(workspace),
+            column.references,
+            "read",
+          );
+          const display = entry.target.display;
+          if (display) {
+            const pointed = await withData(kernel, workspace.tenantId, entry.scope, (data) =>
+              findRows(data, entry.target, {
+                filter: { column: "id", op: "in", value: unknown },
+                limit: unknown.length,
+              }),
+            );
+            for (const one of pointed.items) {
+              const shown = (redact(one) as Row)[display];
+              if (typeof one.id === "string" && shown !== null && shown !== undefined) {
+                known.set(one.id, String(shown));
+              }
+            }
+          }
+        } catch (error) {
+          // Not theirs to read, or gone: the reference is sent as its ID.
+          if (!(error instanceof HttpError) || ![403, 404].includes(error.statusCode)) throw error;
+        }
+      }
+      found.set(column.name, known);
+    }
+    return found;
   };
 
   function readRowsTool(): AssistantTool {
     return {
       name: "read_rows",
       effect: "read",
-      description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. At most ${ROWS_MAX} rows, ${ROWS_DEFAULT} when not told; \`more\` says some were left out. Filter and pick columns to read only what is needed. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
+      description: `Reads rows of a table, as the person sees them: their permissions and the table's row policy decide which rows. ${ROWS_DEFAULT} unless told; \`more\` says some were left out. Name the \`columns\` you need, and filter. A reference is its row's display and ID. To count or total rows ("how many…", "how much…"), use count_rows instead.`,
       inputSchema: object(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
@@ -588,14 +893,9 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             type: "array",
             items: { type: "string", minLength: 1, maxLength: 100 },
             maxItems: 50,
-            description: "Only these columns. `id` is always given.",
+            description: "Only these, and `id`. `created_at` and `updated_at` only when named.",
           },
-          limit: {
-            type: "integer",
-            minimum: 1,
-            maximum: ROWS_MAX,
-            description: `How many rows, at most ${ROWS_MAX}. Default ${ROWS_DEFAULT}.`,
-          },
+          limit: { type: "integer", minimum: 1, maximum: ROWS_MAX },
         },
         ["table"],
       ),
@@ -618,13 +918,15 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             limit,
           }),
         );
-        const picked = columns
-          ? found.items.map((row) =>
-              Object.fromEntries(
-                Object.entries(row).filter(([name]) => name === "id" || columns.includes(name)),
-              ),
-            )
-          : found.items;
+        const picked = found.items.map((row) =>
+          Object.fromEntries(
+            Object.entries(row).filter(([name]) =>
+              columns
+                ? name === "id" || columns.includes(name)
+                : !(target.managed && UNASKED.has(name)),
+            ),
+          ),
+        );
         const more = found.nextOffset !== null || (found.nextAfter ?? null) !== null;
         return fitList(
           {
@@ -712,7 +1014,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "list_runs",
       effect: "read",
-      description: `Lists runs of scripts in the workspace, newest first: each with its status, when it started, how long it took and who started it. At most ${RUNS_MAX}. Someone who may not read every run is shown the runs they started. Read one, with its log, with read_run.`,
+      description: `Lists runs of scripts in the workspace, newest first: each with its status, when it started, how long it took and who started it. ${RUNS_DEFAULT} unless told. Someone who may not read every run is shown the runs they started. Read one, with its log, with read_run.`,
       inputSchema: object({
         script: {
           type: "string",
@@ -725,23 +1027,26 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           maxLength: 40,
           description: "Only runs started since this time: `2026-12-01T00:00:00Z`.",
         },
+        limit: LIMIT_SCHEMA,
       }),
       call: async (input) => {
         const workspace = await placeOf(input);
+        const limit = limitOf(input.limit);
+        const script = string(input.script);
         const { rows, own } = await listRuns(
           kernel,
           caller,
           params(workspace),
           {
-            script: string(input.script),
+            script,
             status: string(input.status) as "failed" | undefined,
             since: sinceOf(input.since),
-            limit: RUNS_MAX,
+            limit,
           },
           { orOwn: true },
         );
         const who = await startersOf(kernel, rows);
-        const shown = rows.slice(0, RUNS_MAX);
+        const shown = rows.slice(0, limit);
         return fitList(
           {
             workspace: workspace.slug,
@@ -750,19 +1055,21 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                   only: "You may not read every run here (that needs `run:read`), so these are the runs you started.",
                 }
               : {}),
+            ...(script !== undefined ? { script } : {}),
             runs: shown.map((row) => ({
               runId: row.id,
-              script: row.script_path,
+              // Said once above when the list is of one script.
+              ...(script === undefined ? { script: row.script_path } : {}),
               status: row.status,
-              createdAt: row.created_at.toISOString(),
-              ...(row.started_at ? { startedAt: row.started_at.toISOString() } : {}),
+              ...(row.started_at
+                ? { startedAt: second(row.started_at) }
+                : { queuedAt: second(row.created_at) }),
               ...(tookMs(row.started_at, row.finished_at) !== null
                 ? { tookMs: tookMs(row.started_at, row.finished_at) }
                 : {}),
-              startedBy: who(row),
-              trigger: row.trigger_type,
+              ...startedBy(who(row), row.trigger_type),
             })),
-            more: rows.length > RUNS_MAX,
+            more: rows.length > limit,
           },
           "runs",
         ) as unknown as JSONValue;
@@ -829,36 +1136,40 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "list_flow_runs",
       effect: "read",
-      description: `Lists runs of flows in the workspace, newest first: each with its status, when it started, how long it took and who started it. At most ${RUNS_MAX}. Someone who may not read every flow run is shown the ones they started. Read one, step by step, with read_flow_run.`,
+      description: `Lists runs of flows in the workspace, newest first: each with its state, when it started, how long it took and who started it. ${RUNS_DEFAULT} unless told. Someone who may not read every flow run is shown the ones they started. Read one with read_flow_run.`,
       inputSchema: object({
         flow: {
           type: "string",
           maxLength: 255,
           description: "Only this flow's runs, by its path.",
         },
+        // `running` includes the runs that wait for an approval or a time.
         status: { enum: ["running", "succeeded", "failed", "cancelled"] },
         since: {
           type: "string",
           maxLength: 40,
           description: "Only flow runs started since this time: `2026-12-01T00:00:00Z`.",
         },
+        limit: LIMIT_SCHEMA,
       }),
       call: async (input) => {
         const workspace = await placeOf(input);
+        const limit = limitOf(input.limit);
+        const flow = string(input.flow);
         const { rows, own } = await listFlowRuns(
           kernel,
           caller,
           params(workspace),
           {
-            flow: string(input.flow),
+            flow,
             status: string(input.status) as "failed" | undefined,
             since: sinceOf(input.since),
-            limit: RUNS_MAX,
+            limit,
           },
           { orOwn: true },
         );
         const who = await startersOf(kernel, rows);
-        const shown = rows.slice(0, RUNS_MAX);
+        const shown = rows.slice(0, limit);
         return fitList(
           {
             workspace: workspace.slug,
@@ -867,19 +1178,20 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                   only: "You may not read every flow run here (that needs `flow_run:read`), so these are the ones you started.",
                 }
               : {}),
+            ...(flow !== undefined ? { flow } : {}),
             flowRuns: shown.map((row) => ({
               flowRunId: row.id,
-              flow: row.flow_path,
-              status: row.status,
+              // Said once above when the list is of one flow.
+              ...(flow === undefined ? { flow: row.flow_path } : {}),
+              // Its state, which says what its status does and whether it waits for a person.
               state: row.state,
-              startedAt: row.created_at.toISOString(),
+              startedAt: second(row.created_at),
               ...(tookMs(row.created_at, row.finished_at) !== null
                 ? { tookMs: tookMs(row.created_at, row.finished_at) }
                 : {}),
-              startedBy: who(row),
-              trigger: row.trigger_type,
+              ...startedBy(who(row), row.trigger_type),
             })),
-            more: rows.length > RUNS_MAX,
+            more: rows.length > limit,
           },
           "flowRuns",
         ) as unknown as JSONValue;
@@ -892,7 +1204,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       name: "read_flow_run",
       effect: "read",
       description:
-        "Reads one flow run: its status, what it was given and gave, and each step's status and output, with the approval or the wait a step is held at. Secret values are always masked. Someone who may not read every flow run sees how their own ended, without its steps.",
+        "Reads one flow run: its state, input and output, and its steps summed up: each step's state, a for-each's items counted, and the failed and waiting steps in full. `step` reads one step in full, and `item` one item of a for-each. Secret values are always masked. Someone who may not read every flow run sees how their own ended, without its steps.",
       inputSchema: object(
         {
           flowRunId: {
@@ -901,6 +1213,8 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             maxLength: 64,
             description: "The flow run's ID.",
           },
+          step: { type: "string", maxLength: 100, description: "A step's name." },
+          item: { type: "string", maxLength: 100, description: "An item's key: `0`, `1`…" },
         },
         ["flowRunId"],
       ),
@@ -911,42 +1225,26 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           (permission) => `You may not read the flow run \`${id}\`: that needs \`${permission}\`.`,
           () => flowRunDetail(kernel, caller, { ...params(workspace), id: idOf(id, "flow run") }),
         );
-        const answer = {
+        const head = {
           workspace: workspace.slug,
           flowRunId: detail.id,
           flow: detail.flow,
-          status: detail.status,
           state: detail.state,
+        };
+        const asked = string(input.step);
+        if (asked !== undefined) {
+          return { ...head, ...oneStep(detail.steps, asked, string(input.item)) } as JSONValue;
+        }
+        const summary = stepSummary(detail.steps);
+        return {
+          ...head,
           startedAt: detail.createdAt,
           ...(detail.finishedAt ? { finishedAt: detail.finishedAt } : {}),
           ...(detail.error ? { error: detail.error.message } : {}),
-          input: bounded(detail.input, 10 * 1024),
-          ...(detail.status === "succeeded" ? { output: bounded(detail.output, 10 * 1024) } : {}),
-          steps: detail.steps.map((step) => {
-            const title = (step.detail as { title?: unknown }).title;
-            const held =
-              step.status === "waiting"
-                ? typeof title === "string"
-                  ? { waitsFor: `the approval "${title}"` }
-                  : step.wakeAt
-                    ? { waitsUntil: step.wakeAt }
-                    : { waitsFor: "an event or a reply" }
-                : {};
-            return {
-              node: step.node,
-              ...(step.item ? { item: step.item } : {}),
-              status: step.status,
-              ...held,
-              ...(step.output !== null && step.output !== undefined
-                ? { output: bounded(step.output, 4 * 1024) }
-                : {}),
-              ...(step.error ? { error: step.error.message } : {}),
-              ...(step.runId ? { runId: step.runId } : {}),
-              ...(step.childFlowRunId ? { childFlowRunId: step.childFlowRunId } : {}),
-            };
-          }),
-        };
-        return fitList(answer, "steps") as unknown as JSONValue;
+          input: bounded(detail.input, 4 * 1024),
+          ...(detail.status === "succeeded" ? { output: bounded(detail.output, 4 * 1024) } : {}),
+          ...summary,
+        } as unknown as JSONValue;
       },
     };
   }

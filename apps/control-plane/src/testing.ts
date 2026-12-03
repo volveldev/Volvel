@@ -356,8 +356,37 @@ export async function toolListsOf(
   memberId: string,
   workspace: WorkspaceRef,
 ): Promise<{ mcp: ListedTool[]; assistant: ListedTool[] }> {
+  const listed = ({ name, description, inputSchema }: ListedTool) => ({
+    name,
+    description,
+    inputSchema,
+  });
+  const mcp = await workspaceTools(t.kernel, memberCaller(t, memberId), workspace, {
+    via: "mcp",
+    mask: "others",
+  });
+  const assistant = await assistantToolsOf(t, memberId, workspace);
+  return {
+    mcp: mcp.map(listed),
+    assistant: prepareTools(assistant.map(toolSpec), translateSchema).tools.map(listed),
+  };
+}
+
+/**
+ * The assistant's tools for a member in a workspace, to call: for a test that measures what they
+ * answer on a real repository (#372). Nothing they would write is written.
+ */
+export function assistantToolsOf(t: TestApp, memberId: string, workspace: WorkspaceRef) {
+  return assistantTools(t.kernel, memberCaller(t, memberId), workspace, {
+    conversationId: "00000000-0000-0000-0000-000000000000",
+    tenantId: workspace.tenantId,
+  });
+}
+
+/** A member as a tool is called by them, checked as they are; nothing is written. */
+function memberCaller(t: TestApp, memberId: string): Caller {
   const principal = { type: "member" as const, id: memberId };
-  const caller: Caller = {
+  return {
     principal,
     allowed: async (permission, target) =>
       (await check(t.db, principal, permission, target)).allowed,
@@ -367,21 +396,6 @@ export async function toolListsOf(
     mutate: async () => {
       throw new Error("Nothing is written here.");
     },
-  };
-  const listed = ({ name, description, inputSchema }: ListedTool) => ({
-    name,
-    description,
-    inputSchema,
-  });
-  const mcp = await workspaceTools(t.kernel, caller, workspace, { via: "mcp", mask: "others" });
-  const chat = {
-    conversationId: "00000000-0000-0000-0000-000000000000",
-    tenantId: workspace.tenantId,
-  };
-  const assistant = await assistantTools(t.kernel, caller, workspace, chat);
-  return {
-    mcp: mcp.map(listed),
-    assistant: prepareTools(assistant.map(toolSpec), translateSchema).tools.map(listed),
   };
 }
 
