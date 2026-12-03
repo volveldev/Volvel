@@ -362,3 +362,32 @@ describe("discarding", () => {
     expect((await refusal(card("discard_draft", { path: "no/draft" }))).statusCode).toBe(404);
   });
 });
+
+describe("at the same time as a deploy", () => {
+  test("a discard waits behind a deploy holding the workspace, and neither deadlocks (#381)", async () => {
+    await t.admin.put(`${ws()}/drafts/hello/alone`, script("export default async () => ({});\n"));
+    const { diff } = await card("discard_draft", { path: "hello/alone" });
+    const discard = await tool("ada", "discard_draft");
+    let discarding: Promise<unknown> | undefined;
+    // As a deploy does: the workspace first, then the drafts it settles. A discard that locked the
+    // draft before holding the workspace deadlocked with it (Postgres 40P01).
+    await t.db.transaction().execute(async (trx) => {
+      await trx.selectFrom("workspace").select("id").where("id", "=", dev).forUpdate().execute();
+      discarding = discard
+        .call({ path: "hello/alone" }, { proposal: diff })
+        .catch((error: unknown) => error);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await trx
+        .selectFrom("resource_draft")
+        .select("revision")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", "hello/alone")
+        .forUpdate()
+        .execute();
+      // Longer than Postgres's deadlock_timeout (1s), so a deadlock would have been found.
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    });
+    expect(await discarding).toMatchObject({ discarded: { path: "hello/alone" } });
+    expect(await draftAt("hello/alone")).toBeUndefined();
+  });
+});
