@@ -56,6 +56,8 @@ jobs:
       - name: Postgres, an object store and Keycloak
         run: docker compose -f deploy/compose/compose.dev.yaml --profile sso up -d --wait
       - name: Build the image and run it beside them
+        # The assistant's scripted provider plays Fernhill's scripts, as in ci.yml: the seed turns
+        # the assistant on only when the instance offers it, and its pictures need it on.
         run: |
           docker build -t volvel/volvel:shots .
           docker run -d --name platform --network host \
@@ -67,6 +69,8 @@ jobs:
             -e BOOTSTRAP_ADMIN_EMAIL=admin@example.com -e BOOTSTRAP_ADMIN_PASSWORD=change-me-please \
             -e MANAGED_WORKERS=process -e MANAGED_WORKER_USER=same \
             -e EGRESS_ALLOW=127.0.0.0/8,::1,localhost \
+            -e ASSISTANT_SCRIPTS_DIR=/assistant-scripts \
+            -v "$PWD/examples/fernhill/setup/assistant-scripts:/assistant-scripts:ro" \
             volvel/volvel:shots
           for i in $(seq 1 60); do
             curl -fsS http://localhost:8080/api/v1/readyz > /dev/null && exit 0
