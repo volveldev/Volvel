@@ -1,18 +1,22 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { newId, sql } from "@volvel/db";
-import { checkDashboard, type DashboardBody, dashboardKind } from "@volvel/manifest";
+import type { DashboardBody } from "@volvel/manifest";
 import { Type } from "typebox";
-import { checkQuery, QueryRefused } from "../kernel/data/query/parse.js";
-import { badRequest, conflict, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
+import { conflict, notFound } from "../kernel/errors.js";
 import { access, type RequestContext, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { requireStanding } from "../kernel/pages/standing.js";
-import { unknownTables, workspaceTables } from "../kernel/pages.js";
-import { workspaceWidgets } from "../kernel/widgets.js";
+import {
+  checkedDashboard,
+  dashboardMember,
+  deleteDashboard,
+  MAX_DASHBOARDS,
+  makeDashboard,
+  openTo,
+  ownDashboard,
+  SAVED_ELSEWHERE,
+  saveDashboard,
+} from "../kernel/member-dashboards.js";
+import { unknownTables } from "../kernel/pages.js";
 import { AnyObject, Id, iso, NoContent, NullableString, Time, WorkspaceParams } from "./shared.js";
-
-/** The most dashboards one member may keep in one workspace. */
-export const MAX_DASHBOARDS = 20;
 
 const Summary = Type.Object({
   id: Id,
@@ -66,12 +70,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     const base = "/tenants/:t/workspaces/:w/dashboards";
 
     /** A dashboard is a member's. A key or an end user has none. */
-    const member = (ctx: RequestContext): string => {
-      if (ctx.principal.type !== "member" || !ctx.principal.id) {
-        throw forbiddenBecause("Dashboards belong to a member, so this needs a member's sign-in.");
-      }
-      return ctx.principal.id;
-    };
+    const member = (ctx: RequestContext): string => dashboardMember(ctx.principal);
     const rows = (workspace: WorkspaceRef) =>
       db
         .selectFrom("member_dashboard")
@@ -128,17 +127,6 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       revision: row.revision,
       updatedAt: iso(row.updated_at),
     });
-    /** Whether a dashboard is open to a member: theirs, shared with everyone, or with a group of theirs. */
-    const openTo = (me: string) =>
-      sql<boolean>`(
-        member_dashboard.member_id = ${me}
-        or member_dashboard.shared
-        or exists (
-          select 1 from dashboard_share s
-          join group_member g on g.group_id = s.group_id
-          where s.dashboard_id = member_dashboard.id and g.member_id = ${me}
-        )
-      )`;
     /** What a member's dashboard holds, as a dashboard of now. */
     const bodyOf = (row: { body: unknown }): DashboardBody => row.body as unknown as DashboardBody;
     const whole = async (workspace: WorkspaceRef, row: Row, me: string) => ({
@@ -188,51 +176,6 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       if (!row) throw notFound("The dashboard");
       return row;
     };
-    /** Checks what a dashboard is to hold, and gives it back as it will be kept. */
-    const checked = async (ctx: RequestContext, title: string, given: unknown) => {
-      const result = kernel.kinds.validateManifest({
-        kind: "dashboard",
-        schemaVersion: dashboardKind.schemaVersion,
-        path: "dashboard",
-        ownership: "ui",
-        body: given,
-      });
-      const tables = await workspaceTables(kernel, ctx.workspace as WorkspaceRef);
-      const issues = result.ok
-        ? // A member's dashboard is kept while it is being made: a widget still waiting for
-          // its source is saved, and drawn as waiting. It is never deployed.
-          checkDashboard(
-            result.value.body as unknown as DashboardBody,
-            (path) => tables.get(path),
-            await workspaceWidgets(kernel.db, (ctx.workspace as WorkspaceRef).id),
-            { incomplete: true },
-          )
-        : result.issues;
-      if (issues.length > 0) throw badRequest("The dashboard is not valid.", issues);
-      const body = given as DashboardBody;
-      const written = body.widgets.flatMap((widget, index) =>
-        Object.entries(widget.data ?? {}).flatMap(([name, input]) =>
-          "sql" in input.source ? [{ sql: input.source.sql, at: `${index}/data/${name}` }] : [],
-        ),
-      );
-      // SQL typed into a widget is SQL typed, and a data source's table is read through it: whoever
-      // saves it must hold what each asks.
-      await requireStanding(kernel, ctx, ctx.workspace as WorkspaceRef, [
-        { kind: "dashboard", path: "dashboard", body: given },
-      ]);
-      for (const one of written) {
-        try {
-          await checkQuery(one.sql, { schema: "q", tables: new Set(), anyTable: true });
-        } catch (error) {
-          if (!(error instanceof QueryRefused)) throw error;
-          throw badRequest("The dashboard is not valid.", [
-            { path: `/body/widgets/${one.at}/source/sql`, message: error.message },
-          ]);
-        }
-      }
-      return { ...body, title };
-    };
-
     app.get(
       base,
       {
@@ -298,43 +241,9 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, body }, reply) => {
         const me = member(ctx);
         const workspace = ctx.workspace as WorkspaceRef;
-        const id = newId();
         const title = body.title.trim();
-        const page = await checked(ctx, title, { widgets: [] });
-        await ctx.mutate(async (trx, audit) => {
-          const held = await trx
-            .selectFrom("member_dashboard")
-            .select((eb) => eb.fn.countAll<string>().as("n"))
-            .where("workspace_id", "=", workspace.id)
-            .where("member_id", "=", me)
-            .executeTakeFirstOrThrow();
-          if (Number(held.n) >= MAX_DASHBOARDS) {
-            throw new HttpError(
-              409,
-              "limit_reached",
-              `A member can keep ${MAX_DASHBOARDS} dashboards in a workspace. Delete one first.`,
-            );
-          }
-          await trx
-            .insertInto("member_dashboard")
-            .values({
-              id,
-              tenant_id: workspace.tenantId,
-              workspace_id: workspace.id,
-              member_id: me,
-              title,
-              body: JSON.stringify(page),
-            })
-            .execute();
-          await audit({
-            action: "dashboard.created",
-            targetType: "dashboard",
-            targetId: id,
-            tenantId: workspace.tenantId,
-            workspaceId: workspace.id,
-            details: { title },
-          });
-        });
+        const page = await checkedDashboard(kernel, ctx, workspace, title, { widgets: [] });
+        const id = await makeDashboard(ctx, workspace, me, page);
         return reply.code(201).send(await whole(workspace, await visible(workspace, id, me), me));
       },
     );
@@ -397,84 +306,20 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params, body }) => {
         const me = member(ctx);
         const workspace = ctx.workspace as WorkspaceRef;
-        const current = await visible(workspace, params.d, me);
-        if (current.member_id !== me)
-          throw forbiddenBecause("Only the member whose dashboard this is may change it.");
+        const current = await ownDashboard(kernel, workspace, params.d, me);
         if (body.revision !== undefined && body.revision !== current.revision) {
-          throw conflict(
-            "This dashboard was saved somewhere else since you opened it. Open it again.",
-          );
+          throw conflict(SAVED_ELSEWHERE);
         }
         const title = body.title?.trim() ?? current.title;
-        const page = body.body === undefined ? undefined : await checked(ctx, title, body.body);
-        await ctx.mutate(async (trx, audit) => {
-          // Only the save that read the revision now stored may write: a second one at once is refused.
-          const saved = await trx
-            .updateTable("member_dashboard")
-            .set({
-              title,
-              ...(page ? { body: JSON.stringify(page) } : {}),
-              ...(body.shared !== undefined ? { shared: body.shared } : {}),
-              revision: current.revision + 1,
-              updated_at: new Date(),
-            })
-            .where("id", "=", current.id)
-            .where("revision", "=", current.revision)
-            .executeTakeFirst();
-          if (Number(saved.numUpdatedRows) === 0) {
-            throw conflict(
-              "This dashboard was saved somewhere else since you opened it. Open it again.",
-            );
-          }
-          if (body.sharedWith !== undefined) {
-            const groups =
-              body.sharedWith.length === 0
-                ? []
-                : await trx
-                    .selectFrom("principal_group")
-                    .select("id")
-                    .where("tenant_id", "=", workspace.tenantId)
-                    .where("id", "in", body.sharedWith)
-                    .execute();
-            if (groups.length !== body.sharedWith.length) {
-              throw badRequest("Share it with groups of members of this tenant.", [
-                { path: "/sharedWith", message: "names a group that is not one of this tenant's" },
-              ]);
-            }
-            await trx
-              .deleteFrom("dashboard_share")
-              .where("dashboard_id", "=", current.id)
-              .execute();
-            if (groups.length > 0)
-              await trx
-                .insertInto("dashboard_share")
-                .values(
-                  groups.map((group) => ({
-                    dashboard_id: current.id,
-                    group_id: group.id,
-                    tenant_id: workspace.tenantId,
-                  })),
-                )
-                .execute();
-          }
-          await audit({
-            action:
-              body.shared !== undefined && body.shared !== current.shared
-                ? body.shared
-                  ? "dashboard.shared"
-                  : "dashboard.unshared"
-                : body.sharedWith !== undefined
-                  ? "dashboard.shared_with_groups"
-                  : "dashboard.saved",
-            targetType: "dashboard",
-            targetId: current.id,
-            tenantId: workspace.tenantId,
-            workspaceId: workspace.id,
-            details: {
-              title,
-              ...(body.sharedWith !== undefined ? { sharedWith: body.sharedWith } : {}),
-            },
-          });
+        const page =
+          body.body === undefined
+            ? undefined
+            : await checkedDashboard(kernel, ctx, workspace, title, body.body);
+        await saveDashboard(ctx, workspace, current, {
+          title,
+          body: page,
+          shared: body.shared,
+          sharedWith: body.sharedWith,
         });
         return whole(workspace, await visible(workspace, params.d, me), me);
       },
@@ -495,20 +340,7 @@ export function dashboardRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ ctx, params }, reply) => {
         const me = member(ctx);
         const workspace = ctx.workspace as WorkspaceRef;
-        const current = await visible(workspace, params.d, me);
-        if (current.member_id !== me)
-          throw forbiddenBecause("Only the member whose dashboard this is may change it.");
-        await ctx.mutate(async (trx, audit) => {
-          await trx.deleteFrom("member_dashboard").where("id", "=", current.id).execute();
-          await audit({
-            action: "dashboard.deleted",
-            targetType: "dashboard",
-            targetId: current.id,
-            tenantId: workspace.tenantId,
-            workspaceId: workspace.id,
-            details: { title: current.title },
-          });
-        });
+        await deleteDashboard(ctx, workspace, await ownDashboard(kernel, workspace, params.d, me));
         return reply.code(204).send(null);
       },
     );

@@ -57,7 +57,7 @@ const plural = (count: number, one: string, many = `${one}s`) =>
   `${count} ${count === 1 ? one : many}`;
 
 /** A permission refused, said in words the model can pass on. */
-async function sayingWhy<T>(words: string, check: () => Promise<T>): Promise<T> {
+export async function sayingWhy<T>(words: string, check: () => Promise<T>): Promise<T> {
   try {
     return await check();
   } catch (error) {

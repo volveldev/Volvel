@@ -76,7 +76,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **1 new message**, **2 new messages** … | Above the message box, when messages arrived while you were scrolled up. Scrolls to the end, which the conversation then follows. |
 | **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
-| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, canceling, approving or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
+| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, canceling, approving, sharing or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
 | **Send** | Sends the message. Disabled while the box is empty. |
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
@@ -93,7 +93,7 @@ A message is sent with where you are: the address without its query, the area, t
 
 | What you see | When |
 | --- | --- |
-| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." In Auto: "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, canceling, approving or removing anything." | A chat with no messages. |
+| **Ask about this screen or the product**, with "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm." In Auto: "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, canceling, approving, sharing or removing anything." | A chat with no messages. |
 | What you wrote, on the right | Each of your messages. |
 | The reply, on the left | Written as it arrives, as text with links, lists and code. A link to a help page opens it in the **Help** tab. A link that leaves the instance is marked "(opens another site)". A link to a screen of the console opens it. A picture in a reply is never loaded, and HTML is shown as words. |
 | **Thinking…** | After you send and before the first word. |
@@ -168,14 +168,18 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
 | Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Decides an approval | Card | Card |
 | Cancels a run or a flow run | Card | Card |
 | Pauses or resumes a trigger | Card | Card |
+| Shares a dashboard of yours, or stops sharing it | Card | Card |
 | Removes or discards anything | Card | Card |
 | Asks you a question | Waits for your answer | Waits for your answer |
 
 The assistant runs a script or starts a flow by its path, in the workspace you have open, with `run:write` or `flow_run:write` on it. Each is decided by its path: its card names the script or flow and each input it is given, and a tenant admin's list says which paths Auto runs by itself. A path renamed recently still reaches what it names now. An input that does not fit what the script or flow takes is refused before any card, and the assistant is told why.
+
+Sharing a dashboard of yours shows it, and the rows its widgets read, to others, so it always waits on a card, in Auto too. Its card names who sees it now and who will: everyone in the workspace who may see dashboards, groups with how many members each has, or only you. Deleting one always waits too, and its card ends with "Deleting cannot be undone.". The assistant makes, changes, shares and deletes only your own dashboards in the workspace you have open, never one another member shared with you or one the workspace keeps as a resource, and it needs `dashboard:write` and your own sign-in. A dashboard of yours keeps no earlier versions: in Auto, **Undo** puts back what it was, or deletes one it made, while nobody saved it since.
 
 Canceling cannot be undone and can leave work half done, so it always waits on a card, in Auto too. Its card says what the run has done so far, such as "It has been running for 3 minutes, and has written 12 log lines." or, for a flow run, which steps ended and which wait for an approval, and ends with "Canceling cannot be undone, and what it already did stays done." A pause or a resume names no flow or script a tenant admin could list, so Auto never does it by itself either. The assistant cancels, pauses and resumes in the workspace you have open, with `run:write`, `flow_run:write` or `trigger:write`.
 

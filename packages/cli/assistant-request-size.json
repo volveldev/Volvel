@@ -1,7 +1,7 @@
 {
-  "total": 21588,
+  "total": 23681,
   "sizes": {
-    "the instructions": 2763,
+    "the instructions": 2741,
     "tool run": 470,
     "tool start": 496,
     "tool describe": 305,
@@ -26,6 +26,10 @@
     "tool cancel_flow_run": 384,
     "tool pause_trigger": 665,
     "tool resume_trigger": 518,
+    "tool read_my_dashboards": 292,
+    "tool save_my_dashboard": 1088,
+    "tool share_my_dashboard": 471,
+    "tool delete_my_dashboard": 264,
     "tool search_docs": 714,
     "tool read_doc_page": 500,
     "tool where_am_i": 447,

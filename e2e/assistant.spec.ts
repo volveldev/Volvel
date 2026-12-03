@@ -313,6 +313,58 @@ test("#377: a cancel waits on its card in Auto too, says what the run did, and i
   await page.context().close();
 });
 
+test("#380: Maya's own dashboard is made on a card, changed by Auto, and shared and deleted only on cards @fernhill @builder", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const panel = await newChat(page, `${where.console}/dashboards`);
+  await ask(panel, "Make me a dashboard of the stock");
+  await expect(cardOf(panel)).toContainText(
+    'Make a dashboard of yours, "Stock on hand", in sandbox, with 1 widget.',
+  );
+  await expect(cardOf(panel)).toContainText("+ The assistant's dashboard");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/Stock on hand is made/)).toBeVisible({ timeout: 60_000 });
+  const mine = (await get(page, `${where.api}/dashboards`)).body.items.find(
+    (one: { title: string; mine: boolean }) => one.mine && one.title === "Stock on hand",
+  );
+  expect(mine, "the dashboard the assistant made").toBeTruthy();
+
+  // A change runs by itself in Auto, with Undo; sharing and deleting still ask.
+  await panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+  await ask(panel, "Call my stock dashboard Stock across the clinics");
+  await expect(logOf(panel).getByText(/renamed Stock across the clinics/)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(panel.locator('[data-auto-action="done"]').last()).toContainText(
+    'Saved your dashboard "Stock across the clinics"',
+  );
+  await ask(panel, "Show my stock dashboard to the practice managers");
+  const share = cardOf(panel);
+  await expect(share).toContainText(/the group Practice managers \(\d+ members?\)/);
+  await expect(share.getByText("Will be seen by")).toBeVisible();
+  await expectNoAxeViolations(page, "the assistant asking to share a dashboard");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/practice managers can see it now/)).toBeVisible({
+    timeout: 60_000,
+  });
+  const shared = (await get(page, `${where.api}/dashboards/${mine.id}`)).body;
+  expect(shared.sharedWith.map((one: { name: string }) => one.name)).toEqual(["Practice managers"]);
+
+  await ask(panel, "Delete my stock dashboard");
+  await expect(cardOf(panel)).toContainText("Deleting cannot be undone.");
+  await page.reload();
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(cardOf(panel).locator("[data-outcome='done']")).toContainText(/^Done by you · /, {
+    timeout: 60_000,
+  });
+  expect((await get(page, `${where.api}/dashboards/${mine.id}`)).status).toBe(404);
+  await panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
+  await page.context().close();
+});
+
 test("a declined change starts nothing @fernhill @operate", async ({ browser }) => {
   const { page, where } = await as(browser, "maya");
   const before = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body

@@ -483,6 +483,121 @@
     },
     {
       "when": "contains",
+      "text": "make me a dashboard of the stock",
+      "events": [
+        { "type": "text", "text": "I can make it. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "save_my_dashboard",
+          "input": {
+            "title": "Stock on hand",
+            "body": {
+              "description": "How much of each line the clinics hold.",
+              "widgets": [
+                {
+                  "id": "on_hand",
+                  "type": "core/stat",
+                  "title": "Units on hand",
+                  "at": { "x": 0, "y": 0, "w": 4, "h": 3 },
+                  "data": {
+                    "value": {
+                      "source": {
+                        "visual": {
+                          "table": "inventory",
+                          "measures": [{ "fn": "sum", "column": "on_hand", "as": "on_hand" }]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        { "type": "usage", "input": 2400, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "make me a dashboard of the stock",
+      "events": [
+        { "type": "text", "text": "Your dashboard Stock on hand is made. It is yours alone." },
+        { "type": "usage", "input": 2600, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "call my stock dashboard",
+      "events": [
+        { "type": "text", "text": "I can rename it and its widget." },
+        {
+          "type": "tool_call",
+          "name": "save_my_dashboard",
+          "input": {
+            "id": "{{save_my_dashboard.dashboard.id}}",
+            "title": "Stock across the clinics",
+            "changes": [{ "set": "widgets.on_hand.title", "to": "Units on hand, all clinics" }]
+          }
+        },
+        { "type": "usage", "input": 2500, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "call my stock dashboard",
+      "events": [
+        { "type": "text", "text": "It is renamed Stock across the clinics." },
+        { "type": "usage", "input": 2700, "output": 12 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "show my stock dashboard to the practice managers",
+      "events": [
+        { "type": "text", "text": "I can share it with them. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "share_my_dashboard",
+          "input": {
+            "id": "{{save_my_dashboard.dashboard.id}}",
+            "with": "groups",
+            "groups": ["Practice managers"]
+          }
+        },
+        { "type": "usage", "input": 2500, "output": 40 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "show my stock dashboard to the practice managers",
+      "events": [
+        { "type": "text", "text": "The practice managers can see it now, read-only." },
+        { "type": "usage", "input": 2700, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "delete my stock dashboard",
+      "events": [
+        { "type": "text", "text": "I can delete it. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "delete_my_dashboard",
+          "input": { "id": "{{save_my_dashboard.dashboard.id}}" }
+        },
+        { "type": "usage", "input": 2500, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "delete my stock dashboard",
+      "events": [
+        { "type": "text", "text": "It is deleted." },
+        { "type": "usage", "input": 2700, "output": 8 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "where is that in the help",
       "events": [
         {

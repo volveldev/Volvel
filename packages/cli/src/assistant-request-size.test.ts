@@ -30,8 +30,9 @@ import { buildRepository } from "./build.js";
 // each script and flow, took it to 21,566: 2,741 of instructions and 28 tools. The tool list alone
 // has its own budget, in bytes, in `assistant-tools-fernhill.test.ts` (#370); this one is that
 // list with the instructions, as the provider package is given them, so it stays above that
-// budget plus the instructions.
-const BUDGET = 22_000;
+// budget plus the instructions. #380's four tools for the person's own dashboards (read, save, share
+// and delete) took it to 23,681.
+const BUDGET = 23_800;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

@@ -2,7 +2,13 @@ import { Button, Switch } from "@volvel/ui";
 import { CircleAlert, CircleCheck, LoaderCircle, Undo2 } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Time } from "../kit/Time.tsx";
-import { type ActionResult, draftProposalOf, Made, outcomeWords } from "./ActionCard.tsx";
+import {
+  type ActionResult,
+  dashboardProposalOf,
+  draftProposalOf,
+  Made,
+  outcomeWords,
+} from "./ActionCard.tsx";
 import {
   Confirmation,
   ConfirmationAccepted,
@@ -36,7 +42,7 @@ export function AutoSwitch({
         label="Auto"
         hint={
           on
-            ? "Works through the task by itself. Still asks before running, canceling, approving or removing anything."
+            ? "Works through the task by itself. Still asks before running, canceling, approving, sharing or removing anything."
             : "Off: every change waits for you to press Do it."
         }
         checked={on}
@@ -55,7 +61,13 @@ const ICONS = {
 } as const;
 
 /** What Auto did, as it is said in the list: "Save a draft" is "Saved a draft". */
-const PAST: Record<string, string> = { Save: "Saved", Run: "Ran", Start: "Started", Use: "Used" };
+const PAST: Record<string, string> = {
+  Save: "Saved",
+  Make: "Made",
+  Run: "Ran",
+  Start: "Started",
+  Use: "Used",
+};
 export function doneWords(summary: string): string {
   // The first sentence says what was done; what a deploy would change is said under it.
   const first = summary.split(/(?<=\.) /)[0] ?? summary;
@@ -92,7 +104,15 @@ export function AutoLine({
         : "failed";
   const { Icon, tone, label } = ICONS[state];
   const draft = draftProposalOf(action.diff);
-  const undoable = state === "done" && draft !== undefined && onUndo !== undefined;
+  // A dashboard of the person's own Auto made or saved is undone too (#380).
+  const dashboard = dashboardProposalOf(action.diff);
+  const saved = dashboard?.base !== undefined;
+  const undoable = state === "done" && (draft !== undefined || saved) && onUndo !== undefined;
+  const back = saved
+    ? dashboard?.base?.create
+      ? "The dashboard it made is deleted."
+      : "The dashboard is back as it was."
+    : `The ${draft?.kind ?? "draft"} is back as it was.`;
   return (
     <div
       id={`assistant-action-${action.id}`}
@@ -138,7 +158,7 @@ export function AutoLine({
               · <Time value={action.undoneAt} />
             </>
           ) : null}
-          . The {draft?.kind ?? "draft"} is back as it was.
+          . {back}
         </p>
       ) : state === "failed" ? (
         <p className="m-0 pl-[22px] text-danger">
