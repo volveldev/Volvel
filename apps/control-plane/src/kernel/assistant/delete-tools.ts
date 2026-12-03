@@ -364,17 +364,15 @@ export function makeDeleteTools(
       const prepared = await prepareDiscard(input);
       const { kind, path } = prepared.removal;
       const revision = revisionOf(options?.proposal, prepared.removal);
-      await caller.mutate(async (trx, audit) => {
-        const now = await trx
-          .selectFrom("resource_draft")
-          .select("revision")
-          .where("workspace_id", "=", workspace.id)
-          .where("path", "=", path)
-          .forUpdate()
-          .executeTakeFirst();
-        if (!now || now.revision !== revision) throw changedSince();
-        await discardDraft(trx, audit, workspace, path);
-      });
+      if (revision === null) throw changedSince();
+      // The revision is checked by discardDraft under the workspace's hold, in the order every
+      // draft write takes its locks.
+      await caller.mutate((trx, audit) =>
+        discardDraft(trx, audit, workspace, path, {
+          revision,
+          changed: changedSince,
+        }),
+      );
       return {
         discarded: { kind, path },
         stillDeployed: prepared.deployed,

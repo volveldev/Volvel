@@ -753,9 +753,39 @@ async function keepInHistory(trx: Trx, draft: DraftRow, reason: "replaced" | "se
   `.execute(trx);
 }
 
-/** Sets a draft aside: it stops being a draft, and is kept whole in its history. */
-export async function discardDraft(trx: Trx, audit: Audit, workspace: WorkspaceRef, path: string) {
+/**
+ * Sets a draft aside: it stops being a draft, and is kept whole in its history. With `revision`,
+ * only the draft at that revision: one saved since is refused (`changed`, or the editor's
+ * `draft_changed` words). The revision is read under the workspace's hold, so the locks are taken
+ * in the order every draft write takes them (#381: read before it, they deadlocked with a save).
+ */
+export async function discardDraft(
+  trx: Trx,
+  audit: Audit,
+  workspace: WorkspaceRef,
+  path: string,
+  options: { revision?: number | undefined; changed?: (() => Error) | undefined } = {},
+) {
   await holdWorkspace(trx, workspace.id);
+  if (options.revision !== undefined) {
+    const now = await trx
+      .selectFrom("resource_draft")
+      .select("revision")
+      .where("workspace_id", "=", workspace.id)
+      .where("path", "=", path)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!now || now.revision !== options.revision) {
+      throw (
+        options.changed?.() ??
+        new HttpError(
+          409,
+          "draft_changed",
+          "Someone else saved this draft after you opened it. Reload it, then make your change again.",
+        )
+      );
+    }
+  }
   const removed = await setAside(trx, audit, workspace, path);
   // The draft that renamed a query drafted the console's dashboards that name it. They are
   // set aside with it: a dashboard naming the new path whose deployed one names the old path
