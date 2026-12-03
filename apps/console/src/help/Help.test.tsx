@@ -325,18 +325,19 @@ describe("the help panel", () => {
   test("with reduced motion it fades in and out where it stands, and does not slide (#386)", async () => {
     still = true;
     const faded: { opacity: number }[][] = [];
-    const animate = vi
-      .spyOn(HTMLElement.prototype, "animate")
-      .mockImplementation(function (this: HTMLElement, frames) {
-        faded.push(frames as { opacity: number }[]);
-        const move = {
-          onfinish: null as null | (() => void),
-          finished: Promise.resolve(),
-          cancel: () => {},
-        };
-        setTimeout(() => move.onfinish?.(), 0);
-        return move as unknown as Animation;
-      });
+    const animate = vi.spyOn(HTMLElement.prototype, "animate").mockImplementation(function (
+      this: HTMLElement,
+      frames,
+    ) {
+      faded.push(frames as { opacity: number }[]);
+      const move = {
+        onfinish: null as null | (() => void),
+        finished: Promise.resolve(),
+        cancel: () => {},
+      };
+      setTimeout(() => move.onfinish?.(), 0);
+      return move as unknown as Animation;
+    });
     show(<Screen />);
     act(() => openHelp("data-tables"));
     const wrap = panel().parentElement?.parentElement as HTMLElement;
