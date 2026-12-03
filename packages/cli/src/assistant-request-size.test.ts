@@ -24,9 +24,11 @@ import { buildRepository } from "./build.js";
  * A change that makes it smaller records the new sizes, with `RECORD_REQUEST_SIZE=1`, and lowers
  * the budget to just above the new total. One that has to make it larger says why, and raises it.
  */
-// 30,918 when it was first measured (#375, after #369): 2,513 of instructions and 48 tools. The trimming of
-// 0.9.1 (#369 to #372) lowers it.
-const BUDGET = 32_000;
+// 27,763 when it was first measured (#375, after #369, #370 and #377): 2,667 of instructions and
+// 46 tools. #371 and #372 lower it. The tool list alone has its own budget, in bytes, in
+// `assistant-tools-fernhill.test.ts` (#370); this one is that list with the instructions, as the
+// provider package is given them, so it stays above that budget plus the instructions.
+const BUDGET = 29_000;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
