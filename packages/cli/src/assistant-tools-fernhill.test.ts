@@ -33,7 +33,8 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
 
 /**
  * The most the assistant's list on Fernhill may be. It was 28,462 bytes in 48 tools before #370,
- * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46. A change that
+ * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46, and
+ * #373's `changes` on draft_flow and draft_table to 25,985. A change that
  * grows it past this raises it here, and says why; #371 (one run tool) lowers it.
  */
 const BUDGET = 26_000;
