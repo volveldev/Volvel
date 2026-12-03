@@ -1,5 +1,5 @@
 {
-  "total": 21324,
+  "total": 22176,
   "sizes": {
     "the instructions": 2737,
     "tool run": 470,
@@ -28,6 +28,8 @@
     "tool save_my_dashboard": 1088,
     "tool share_my_dashboard": 471,
     "tool delete_my_dashboard": 264,
+    "tool delete_resource": 565,
+    "tool discard_draft": 287,
     "tool search_docs": 714,
     "tool read_doc_page": 500,
     "tool where_am_i": 447,
