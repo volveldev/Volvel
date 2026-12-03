@@ -244,7 +244,8 @@ test("a screen has help beside it on F1, with the team's own notes, and nothing 
   await expect(help).toHaveAttribute("data-help-panel", "full");
   await expect(help.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
   await shot(page, "04-help-phone");
-  await help.getByRole("button", { name: "Close help" }).click();
+  // In the panel's header, beside the tabs when the assistant is there too (#385).
+  await page.getByRole("button", { name: "Close help" }).click();
 
   // The reference is in the help too, written from the code.
   await page.setViewportSize({ width: 1440, height: 900 });

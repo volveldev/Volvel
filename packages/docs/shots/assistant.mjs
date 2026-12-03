@@ -72,6 +72,15 @@ export default [
       ],
     },
   ),
+  // A link to the help in a reply, followed: the help, with the way back to the chat (#385).
+  shot("console/assistant-help-link", "events?assistant=", "assistant-sandbox", [COMPOSER], {
+    steps: [
+      ...ask("Where is that in the help?"),
+      { within: { role: "log", name: "Conversation" }, text: "Approvals are explained" },
+      { click: { role: "link", name: "the Approvals page of the help" } },
+      { role: "button", name: "Back to chat" },
+    ],
+  }),
   // At a phone's width the assistant takes the whole screen.
   shot(
     "console/assistant-phone",

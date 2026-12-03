@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { ApiError, api, apiFetch, invalidatePrefix, read, setRead } from "../api.ts";
-import { setConversation } from "../help/store.ts";
+import { noteAssistantActivity, setConversation } from "../help/store.ts";
 import { fetchStream } from "../kit/fetchStream.ts";
 import type { AssistantContext } from "./context.ts";
 
@@ -261,6 +261,8 @@ async function run(
         } catch {
           return;
         }
+        // Something the person has not seen, while the help is what the slot shows (#385).
+        if (["text", "tool", "action", "stop"].includes(event)) noteAssistantActivity();
         if (event === "text") {
           editTurn(key, (turn) => ({
             ...turn,

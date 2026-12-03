@@ -558,6 +558,13 @@ export const screens = (ctx: Polish) => [
       ? `${ctx.assistant.ws}/flows?assistant=${ctx.assistant.chat}`
       : `${ctx.ws}/flows?assistant=`,
   ],
+  // The same slot on its Help tab (#385), beside the assistant's: one region scrolls, the page.
+  [
+    "help dock",
+    ctx.assistant
+      ? `${ctx.assistant.ws}/flows?help=volvel-assistant`
+      : `${ctx.ws}/flows?help=volvel-assistant`,
+  ],
 ];
 
 /**
