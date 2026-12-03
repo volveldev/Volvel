@@ -39,7 +39,7 @@ A link to the help in a reply opens it on the **Help** tab, with the line "Opene
 | 768 px up to the above, or while an inspector already sits beside a list below 1680 px | Over the right edge, 380 px wide, on a scrim. A click on the scrim closes it. |
 | Under 768 px | The whole screen. The message box stays above the on-screen keyboard. |
 
-The panel is never a dialog: nothing behind it is dimmed out of reach, and the keyboard is not held in it. :kbd[Esc] closes it while focus is inside it, unless text is selected in the message box or a popover inside it is open. When it closes, focus goes back to what had it when the panel opened.
+Docked or over the page, the panel is never a dialog: nothing behind it is dimmed out of reach, and the keyboard is not held in it. :kbd[Esc] closes it while focus is inside it, unless text is selected in the message box or a popover inside it is open. When it closes, focus goes back to what had it when the panel opened.
 
 ### Resizing
 
@@ -47,9 +47,22 @@ Docked, the panel's left edge sets its width. Point at it and it shows a grip; d
 
 The edge can take focus with :kbd[Tab]. It is a separator named "Resize the panel" whose value is the width: :kbd[←] makes the panel 16 px wider, :kbd[→] 16 px narrower, and :kbd[Home] puts it back to 420 px. Over the right edge and on a phone the panel keeps its own width and has no edge to drag.
 
+### Popped out
+
+::screenshot{name=console/assistant-window alt="The Events screen at its full width, with the assistant in a window over its bottom-right corner. The window's header has a grip, the Help and Assistant tabs, and the Dock, Minimize and Close buttons; below it the chat answers which stock is low."}
+
+From 768 px wide, **Pop out the panel**, the picture-in-picture button in the panel's header, takes the panel out of the page into a window over it. The docked panel slides away and the page gets its full width back, while the window fades in, 420 × 640 px in the bottom-right corner the first time. In the window's header, **Dock the panel** puts it back beside the work at the width it had, and **Minimize the panel** shrinks it to a pill in its nearest corner.
+
+- **Moving.** Drag the window by its header. Let go within 16 px of an edge of the browser window, or of two edges, and it snaps there, 16 px in from the edge and under the console's top bar; while you drag, an outline shows where it will go. The grip at the left of the header, **Move or resize the panel**, takes focus with :kbd[Tab]: the arrow keys move the window by 16 px, and :kbd[Shift] with the arrow keys makes it wider or narrower, taller or shorter, by 16 px.
+- **Resizing.** Drag any edge or corner. The window is at least 320 × 360 px.
+- **Staying on screen.** When the browser window gets smaller, the window moves, and shrinks if it has to, so all of it stays in view. Made larger again, it is where you left it.
+- **The pill.** It says what the assistant is doing: "Assistant · working, step 3" while a reply is written, "Assistant · new activity" when it did something you have not seen, and otherwise the tab, "Help" or "Assistant". A click on it brings the window back as it was. The Help and Assistant buttons, :kbd[F1], :kbd[⌘J] and a link to the help bring it back too.
+
+The window is a dialog that is not modal, named "Help and Assistant" ("Help" for a person without the assistant): the page behind it stays in reach and focus is not held in it. :kbd[Esc] inside it closes it. Popped out or docked, focus goes to the button that undoes it; minimized, to the pill; brought back, into the window. Moving between screens in the same tenant keeps the window open with its place, size, tab, chat and scroll. Leaving the tenant, for another tenant or the instance's own screens, closes it and forgets its place and size; your chats stay, under **Chats**. Under 768 px there is no window: the panel takes the whole screen, whichever way it was last open, and has no **Pop out** button.
+
 ### Kept for the tab
 
-The browser tab keeps the panel for each tenant until it is closed: whether it is open, its width, its tab, the page of the help, and the chat. A reload opens it as it was, and focus stays on the page. Opened again from the header, :kbd[F1] or :kbd[⌘J], it opens as you last had it, on the tab you asked for. None of it is kept on the server or follows you to another device, and signing out forgets it.
+The browser tab keeps the panel for each tenant until it is closed: whether it is open, docked, popped out or minimized, its width, the window's place and size, its tab, the page of the help, and the chat. A reload opens it as it was, and focus stays on the page. Opened again from the header, :kbd[F1] or :kbd[⌘J], it opens as you last had it, on the tab you asked for. None of it is kept on the server or follows you to another device, and signing out forgets it.
 
 ## Controls
 
@@ -318,6 +331,8 @@ The panel asks again whether you have it after any of these refusals.
 | :kbd[←] :kbd[→] | The tabs | Move between **Help** and **Assistant**. |
 | :kbd[←] :kbd[→] | The panel's left edge, docked | Make the panel 16 px wider or narrower. |
 | :kbd[Home] | The panel's left edge, docked | Puts the panel back to 420 px. |
+| :kbd[←] :kbd[→] :kbd[↑] :kbd[↓] | **Move or resize the panel**, popped out | Move the window by 16 px. |
+| :kbd[Shift] with :kbd[←] :kbd[→] :kbd[↑] :kbd[↓] | **Move or resize the panel**, popped out | Make the window 16 px narrower, wider, shorter or taller. |
 | :kbd[Enter] | Message box | Sends. Not while an input method is composing text. |
 | :kbd[Shift+Enter] | Message box | A new line. |
 | :kbd[Esc] | In the panel | Closes it, and gives focus back. In the [Chats view](#the-chats-view) it goes back to the chat instead. |

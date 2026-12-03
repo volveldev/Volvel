@@ -448,6 +448,108 @@ test("the panel lies beside, over the edge and over the whole screen, as the hel
   await page.context().close();
 });
 
+test("#387: the panel pops out into a window that moves, resizes, follows across screens and a reload, and closes on leaving the tenant @fernhill @builder", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const panel = await newChat(page, `${where.console}/runs`);
+  await ask(panel, "Which stock is low?");
+  await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();
+
+  // Pop out: the docked panel leaves, the page gets its width back, and the window arrives.
+  await page.getByRole("button", { name: "Pop out the panel" }).click();
+  const win = page.getByRole("dialog", { name: "Help and Assistant" });
+  await expect(win).toBeVisible();
+  await expect(win).toHaveAttribute("aria-modal", "false");
+  await expect(win.getByRole("button", { name: "Dock the panel" })).toBeFocused();
+  await expect(page.locator('[data-slot-shell="docked"]')).toHaveCount(0);
+  await expect(panelOf(page)).toHaveAttribute("data-assistant-panel", "floating");
+  const first = await win.boundingBox();
+  expect(first && Math.round(first.x + first.width)).toBe(1440 - 16);
+
+  // Moved by its header's grip, it snaps to the top-left corner when let go near it.
+  const grab = await win.getByRole("button", { name: "Move or resize the panel" }).boundingBox();
+  if (!first || !grab) throw new Error("the window is not drawn");
+  const at = { x: grab.x + grab.width / 2, y: grab.y + grab.height / 2 };
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x - (first.x - 24), at.y - (first.y - 70), { steps: 8 });
+  await expect(page.getByText("Release to snap to the top-left corner")).toBeVisible();
+  await page.mouse.up();
+  await expect.poll(async () => (await win.boundingBox())?.x).toBe(16);
+  await expect.poll(async () => (await win.boundingBox())?.y).toBe(64);
+
+  // Resized from its bottom-right corner, and by the keyboard from its grip.
+  const corner = await win.locator('[data-slot-resize="se"]').boundingBox();
+  if (!corner) throw new Error("no corner to resize from");
+  await page.mouse.move(corner.x + 4, corner.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 84, corner.y - 96, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 0)).toBe(500);
+  await win.getByRole("button", { name: "Move or resize the panel" }).focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => Math.round((await win.boundingBox())?.width ?? 0)).toBe(516);
+  await expect.poll(async () => (await win.boundingBox())?.y).toBe(80);
+  const placed = await win.boundingBox();
+
+  // Another screen of the tenant, and a reload: the same window, chat and place.
+  await page.goto(`${where.console}/flows`);
+  await expect(win).toBeVisible();
+  await expect.poll(() => win.boundingBox()).toEqual(placed);
+  await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();
+  await page.reload();
+  await expect(win).toBeVisible();
+  await expect.poll(() => win.boundingBox()).toEqual(placed);
+  await expect(logOf(panel).getByText(/five stock lines with the least on hand/)).toBeVisible();
+
+  // Minimized, it is a pill in its corner; a click brings it back.
+  await win.getByRole("button", { name: "Minimize the panel" }).click();
+  const pill = page.locator("[data-slot-pill]");
+  await expect(pill).toBeFocused();
+  await expect(pill).toContainText("Assistant");
+  await expect(win).toBeHidden();
+  await pill.click();
+  await expect(win).toBeVisible();
+  await expect.poll(() => win.boundingBox()).toEqual(placed);
+
+  // A browser made narrower keeps all of the window in view.
+  await page.setViewportSize({ width: 900, height: 600 });
+  await expect
+    .poll(async () => {
+      const box = await win.boundingBox();
+      return box
+        ? box.x >= 0 && box.y >= 0 && box.x + box.width <= 900 && box.y + box.height <= 600
+        : false;
+    })
+    .toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expectNoAxeViolations(page, "the assistant popped out");
+
+  // Leaving the tenant closes it and forgets its place; back in the tenant, it opens docked.
+  await page.goto("/account/api-keys");
+  await expect(win).toHaveCount(0);
+  await page.goto(`${where.console}/runs`);
+  await expect(win).toHaveCount(0);
+  await page.locator("#main").focus();
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect(panelOf(page)).toHaveAttribute("data-assistant-panel", "docked");
+
+  // Dock from the window puts it back beside the work.
+  await page.getByRole("button", { name: "Pop out the panel" }).click();
+  await win.getByRole("button", { name: "Dock the panel" }).click();
+  await expect(win).toHaveCount(0);
+  await expect(panelOf(page)).toHaveAttribute("data-assistant-panel", "docked");
+  await expect(page.getByRole("button", { name: "Pop out the panel" })).toBeFocused();
+
+  // On a phone there is no window, and no Pop out.
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(panelOf(page)).toHaveAttribute("data-assistant-panel", "full");
+  await expect(page.getByRole("button", { name: "Pop out the panel" })).toHaveCount(0);
+  await page.context().close();
+});
+
 test("on a phone, a question, a confirmed start and a draft, end to end @fernhill @builder", async ({
   browser,
 }) => {

@@ -81,6 +81,20 @@ export default [
       { role: "button", name: "Back to chat" },
     ],
   }),
+  // Popped out (#387): a window over the page, which keeps its full width.
+  shot(
+    "console/assistant-window",
+    "events?assistant=&panel=floating",
+    "assistant-sandbox",
+    [COMPOSER],
+    {
+      steps: [
+        ...ask("Which stock is low?"),
+        { within: { role: "log", name: "Conversation" }, text: "five stock lines" },
+        { role: "button", name: "Dock the panel" },
+      ],
+    },
+  ),
   // At a phone's width the assistant takes the whole screen.
   shot(
     "console/assistant-phone",

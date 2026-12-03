@@ -566,6 +566,14 @@ export const screens = (ctx: Polish) => [
       ? `${ctx.assistant.ws}/flows?help=volvel-assistant`
       : `${ctx.ws}/flows?help=volvel-assistant`,
   ],
+  // The same slot popped out (#387): a window over the page, which keeps its full width. Under
+  // 768 px there is no window, and it is measured over the whole screen as above.
+  [
+    "assistant window",
+    ctx.assistant
+      ? `${ctx.assistant.ws}/flows?assistant=${ctx.assistant.chat}&panel=floating`
+      : `${ctx.ws}/flows?assistant=&panel=floating`,
+  ],
 ];
 
 /**
