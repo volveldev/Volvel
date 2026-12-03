@@ -4,11 +4,6 @@
 # A malicious-package report (MAL-) is never accepted here. `scripts/osv-ignores.mjs` checks this.
 
 [[IgnoredVulns]]
-id = "GHSA-qm7q-q8h9-jg8q"
-ignoreUntil = 2027-01-02
-reason = "dompurify 3.4.17 is pinned exactly by monaco-editor 0.58.0, its latest release; the fix is 3.4.18. Taken when monaco-editor releases with it, or sooner by an override if the owner decides."
-
-[[IgnoredVulns]]
 id = "GHSA-37g9-w4hg-h9qr"
 ignoreUntil = 2027-01-02
 reason = "ws 8.22.2 is a development dependency, through happy-dom in the unit tests, and never ships; the fix, 8.23.0, is in happy-dom's range and comes with the next lockfile refresh."
