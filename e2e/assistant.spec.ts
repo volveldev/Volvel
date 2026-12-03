@@ -964,3 +964,31 @@ test("#460: two cards of one reply are decided in order, the second can't be pre
   await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
   await page.context().close();
 });
+
+test("#462: a script kept in the repository is refused a draft in words that say where it is changed, at phone width @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya", 390);
+  await page.setViewportSize({ width: 390, height: 780 });
+  const panel = await newChat(page, `${where.console}/scripts`);
+  await ask(panel, "Retry the reminders three times");
+  await expect(logOf(panel).getByText(/so I can't draft it here/)).toBeVisible();
+  // No card: the refusal is the tool's answer, not the manifest's error.
+  await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
+  const line = logOf(panel).locator("[data-tool='draft_resource']");
+  await expect(line).toContainText(
+    "draft_resource did not work: reminders/send is kept in the repository",
+  );
+  await expect(line).not.toContainText("manifest");
+  await line.getByRole("button").click();
+  await expect(line.getByText(/is changed there and deployed/).last()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoAxeViolations(page, "a draft refused for a script kept in the repository");
+  expect((await get(page, `${where.api}/drafts/reminders/send`)).status).toBe(404);
+  // A reload keeps the line and the answer.
+  await page.reload();
+  await expect(logOf(panel).locator("[data-tool='draft_resource']")).toContainText(
+    "is kept in the repository",
+  );
+  await page.context().close();
+});

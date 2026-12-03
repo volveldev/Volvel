@@ -957,10 +957,15 @@ describe("run, start and describe take the path (#371)", () => {
       path: "inventory/quote",
       kind: "script",
       description: "Asks the supplier what an order would cost.",
+      managedIn: "repository",
       input: ORDER_INPUT,
       may: ["run"],
-      // Uma operates, and does not build (#390).
-      mayNot: { draft: "it needs `resource:write`", delete: "it needs `resource:write`" },
+      // It is defined in the repository's code: changed there, whoever asks (#462), before what
+      // Uma, who operates and does not build, lacks (#390).
+      mayNot: {
+        draft: "it is kept in the repository, and is changed there and deployed",
+        delete: "it is kept in the repository, and is removed there",
+      },
     });
     expect(await of("nina", "inventory/reorder")).toMatchObject({
       path: "inventory/reorder",

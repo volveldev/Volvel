@@ -9,7 +9,7 @@ import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { manualTrigger, startable } from "../tools/workspace-tools.js";
-import { type Answer, type AtPath, editAnswer, standingIn } from "./may.js";
+import { type Answer, type AtPath, editAnswer, inRepository, standingIn } from "./may.js";
 import type { Caller, ToolSource } from "./tools.js";
 
 export const CAN_I_ACTIONS = ["read", "run", "start", "draft", "delete"] as const;
@@ -104,11 +104,13 @@ export async function canI(
     }
     return { may: "no", why: `it needs \`${permission}\`` };
   }
+  // Kept in the repository: changed there, and said so before any draft is tried (#462).
+  const kept = { inRepository: inRepository(live), drafted: draft !== undefined && !draft.deleted };
   const there: AtPath | undefined =
     draft && !draft.deleted
-      ? { kind: draft.kind, body: draft.body, path }
+      ? { kind: draft.kind, body: draft.body, path, ...kept }
       : live
-        ? { kind: live.kind, body: live.body, path: live.path }
+        ? { kind: live.kind, body: live.body, path: live.path, ...kept }
         : undefined;
   // Nothing at the path is a new draft, for `draft`. For `delete`, nothing to delete.
   return editAnswer(standing, action, there);

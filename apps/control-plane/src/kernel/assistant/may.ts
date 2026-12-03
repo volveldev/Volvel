@@ -262,12 +262,44 @@ export interface AtPath {
   kind: string;
   body: unknown;
   path: string;
+  /**
+   * What is deployed there is kept in the repository, owned as code (#462): it is changed and
+   * removed there. `file` is the file that defines it, when the bundle said.
+   */
+  inRepository?: { file?: string | undefined } | undefined;
+  /**
+   * A draft waits over it. Over one kept in the repository, that is a take-over a person began in
+   * its editor: it is drafted like any other, and removed only once the take-over is deployed.
+   */
+  drafted?: boolean | undefined;
+}
+
+/** Whether what is deployed is kept in the repository (#462), and the file that defines it. */
+export const inRepository = (
+  live: { ownership: string; meta?: { source?: { file?: string } } | null } | undefined,
+): AtPath["inRepository"] =>
+  live?.ownership === "code" ? { file: live.meta?.source?.file } : undefined;
+
+/**
+ * Why a resource kept in the repository is not drafted or deleted here, in one set of words that
+ * `describe`, `can_i` and the draft tool share (#462). The console's script editor says it as
+ * "defined by the code in the tenant's repository, and is changed there".
+ */
+export function keptInRepository(
+  action: "draft" | "delete",
+  where: NonNullable<AtPath["inRepository"]>,
+  subject = "it",
+): string {
+  const kept = where.file ? `the repository, in \`${where.file}\`` : "the repository";
+  return action === "draft"
+    ? `${subject} is kept in ${kept}, and is changed there and deployed`
+    : `${subject} is kept in ${kept}, and is removed there`;
 }
 
 /**
  * Whether the person may draft, or delete, what is at a path (or make it, when nothing is there),
  * with the checks the editor's save makes, in its order (`saveDraftAs`): a development workspace,
- * `resource:write` or the narrow `interface:write` or `doc:write` for their kinds, and code's own
+ * a resource kept in the repository (#462), `resource:write` or the narrow `interface:write` or `doc:write` for their kinds, and code's own
  * permission and switch. What the draft holds, its SQL or data sources, is checked when it is
  * saved.
  */
@@ -278,6 +310,10 @@ export async function editAnswer(
 ): Promise<Answer> {
   if (!standing.dev) return { may: "no", why: PRODUCTION };
   if (action === "delete" && !there) return { may: "no", why: "there is nothing at that path" };
+  // No permission changes this answer: nobody drafts or deletes it here (#462).
+  if (there?.inRepository && (action === "delete" || !there.drafted)) {
+    return { may: "no", why: keptInRepository(action, there.inRepository) };
+  }
   if (!(await standing.holds("resource:write"))) {
     const held = {
       interface: await standing.holds("interface:write"),

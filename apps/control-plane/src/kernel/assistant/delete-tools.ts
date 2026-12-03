@@ -28,6 +28,7 @@ import type { Kernel } from "../kernel.js";
 import { requireStanding } from "../pages/standing.js";
 import { resolveResource } from "../resolve.js";
 import { deployScreen, refusalWords } from "./draft-tools.js";
+import { inRepository, keptInRepository } from "./may.js";
 import { kindWords } from "./screen.js";
 import type { AssistantTool, Caller, Summary, ToolSource } from "./tools.js";
 
@@ -202,9 +203,11 @@ export function makeDeleteTools(
     }
     const resource = found.resource;
     const path = resource.path;
-    if (resource.ownership === "code") {
+    // In the words `describe` and `can_i` say it in, before the delete is tried (#462).
+    const kept = inRepository(resource);
+    if (kept) {
       throw conflict(
-        `The ${word} \`${path}\` is managed in the repository. Remove it there, or take it over first.`,
+        `${keptInRepository("delete", kept, `The ${word} \`${path}\``)}, unless a person takes it over in its editor first.`,
       );
     }
     const draft = await draftAt(path);

@@ -37,8 +37,10 @@ import { buildRepository } from "./build.js";
 // under 610 for anyone) with the line that tells the model to check before it proposes, and can_i.
 // It saves the steps a refused card costs. #379 took it to 24,115 (+1,019): set_up_binding, the line
 // of the instructions that says never to ask for a password in the chat, and the summary's
-// "set up data sources and connections" in place of "connections".
-const BUDGET = 24_200;
+// "set up data sources and connections" in place of "connections". #462 took it to 24,224 (+109):
+// the sentence of the instructions that says a resource kept in the repository is changed there,
+// so the model no longer learns it from a refused draft, a step and a card's worth of tokens.
+const BUDGET = 24_300;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
