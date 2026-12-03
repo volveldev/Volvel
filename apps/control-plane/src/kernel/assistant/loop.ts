@@ -37,6 +37,7 @@ import {
   type Summary,
   summaryOf,
   type ToolChat,
+  toolSpec,
 } from "./tools.js";
 import { autoSummary, type ReplyStop, type StopDetail, stopWords } from "./words.js";
 
@@ -341,11 +342,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
     return why === "limit" ? ["limit", { limit: { kind: "time", seconds } }] : [why, {}];
   };
 
-  const specs = setup.tools.map(({ name, description, inputSchema }) => ({
-    name,
-    description,
-    inputSchema,
-  }));
+  const specs = setup.tools.map(toolSpec);
   const byName = new Map(setup.tools.map((tool) => [tool.name, tool]));
 
   try {

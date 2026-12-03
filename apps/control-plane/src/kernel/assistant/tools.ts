@@ -3,7 +3,7 @@
  * person, and the `Caller` they run with. The tools are the ones MCP offers, from the one shared
  * list (#265), plus the assistant's own (#263, #264, #266), each added here as a source.
  */
-import type { JSONValue, ToolEffect } from "@volvel/assistant";
+import type { JSONValue, ToolEffect, ToolSpec } from "@volvel/assistant";
 import type { AssistantMode } from "@volvel/db";
 import { validateJson } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
@@ -28,6 +28,24 @@ export interface AssistantTool extends Tool {
    * each tool that does not only read (#265, #266); `summaryOf` says it plainly otherwise.
    */
   describe?: (input: Record<string, unknown>) => Summary | Promise<Summary>;
+  /**
+   * Properties the tool takes that its schema, as a provider is given it, leaves out, because
+   * the system text says them once for every tool (#370): a reading tool's `workspace`. A call
+   * that names one is still checked against the whole `inputSchema`.
+   */
+  unsaid?: readonly string[];
+}
+
+/** A tool as a provider is told of it: its name, description and schema, less what is `unsaid`. */
+export function toolSpec(tool: AssistantTool): ToolSpec {
+  const { name, description, inputSchema, unsaid = [] } = tool;
+  if (unsaid.length === 0) return { name, description, inputSchema };
+  const properties = Object.fromEntries(
+    Object.entries((inputSchema.properties ?? {}) as Record<string, unknown>).filter(
+      ([key]) => !unsaid.includes(key),
+    ),
+  );
+  return { name, description, inputSchema: { ...inputSchema, properties } };
 }
 
 /** What a card says a call will do, and the change it makes, for a draft (#266). */

@@ -12,7 +12,13 @@ import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { ROWS_MAX, readTools } from "./kernel/assistant/read-tools.js";
-import { type AssistantTool, assistantTools, type Caller } from "./kernel/assistant/tools.js";
+import {
+  type AssistantTool,
+  assistantTools,
+  type Caller,
+  inputProblem,
+  toolSpec,
+} from "./kernel/assistant/tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { forbidden } from "./kernel/errors.js";
@@ -633,5 +639,16 @@ describe("resources", () => {
 
   test("every tool here only reads", async () => {
     for (const one of await toolsOf("uma")) expect(one.effect, one.name).toBe("read");
+  });
+
+  test("a provider is not told of each tool's workspace, and a call that names one is still taken (#370)", async () => {
+    for (const one of await toolsOf("uma")) {
+      const sent = toolSpec(one).inputSchema.properties as Record<string, unknown>;
+      expect(Object.keys(sent), one.name).not.toContain("workspace");
+      expect(Object.keys(one.inputSchema.properties as object), one.name).toContain("workspace");
+    }
+    const list = await tool("uma", "list_resources");
+    expect(inputProblem(list, { workspace: "dev", kind: "script" })).toBeUndefined();
+    expect(inputProblem(list, { workspce: "dev" })).toContain("does not fit its schema");
   });
 });

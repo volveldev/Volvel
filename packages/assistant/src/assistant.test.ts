@@ -545,6 +545,31 @@ describe("tool schemas", () => {
     });
   });
 
+  test("the default leaves out the console's keywords and titles, and keeps fields named so", () => {
+    const form = {
+      type: "object",
+      title: "Restock",
+      "x-order": ["line", "title"],
+      properties: {
+        line: { type: "string", "x-row-of": "stock_lines", title: "Stock line" },
+        title: { type: "string", description: "What the order is called." },
+        source: { type: "string", "x-pick": "connection" },
+        lines: { type: "array", items: { type: "object", title: "A line", properties: {} } },
+      },
+    };
+    expect(translateSchema(form).schema).toEqual({
+      type: "object",
+      properties: {
+        line: { type: "string" },
+        title: { type: "string", description: "What the order is called." },
+        source: { type: "string" },
+        lines: { type: "array", items: { type: "object", properties: {} } },
+      },
+    });
+    // MCP's trimming keeps them: an outside agent may draw a form from them.
+    expect(leanSchema(form)).toEqual(form);
+  });
+
   test("a tool's effect never reaches the provider", () => {
     const prepared = prepareTools(
       [{ name: "t", description: "d", inputSchema: { type: "object" }, effect: "remove" } as never],

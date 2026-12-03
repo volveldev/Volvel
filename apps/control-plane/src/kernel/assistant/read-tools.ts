@@ -119,6 +119,7 @@ const WORKSPACE_PROPERTY = {
   description:
     "The workspace's slug, to read another workspace of the tenant than the one the person is in.",
 } as const;
+// A provider is not told of `workspace` in each schema (`unsaid`): the system text says it once.
 
 const object = (
   properties: Record<string, unknown>,
@@ -954,5 +955,6 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
   if (tables) tools.push(listTablesTool(), describeTableTool());
   tools.push(readRowsTool(), countRowsTool());
   tools.push(listRunsTool(), readRunTool(), listFlowRunsTool(), readFlowRunTool());
-  return tools;
+  // Each takes `workspace`, which the system text says once for all of them (#370).
+  return tools.map((tool) => ({ ...tool, unsaid: ["workspace"] }));
 };
