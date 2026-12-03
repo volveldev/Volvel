@@ -19,11 +19,11 @@ export function good(log: Logger, message: string, tokenId: string) {
   return tokenId;
 }
 
-export function words(log: Logger, key: string, chosenPassword: string) {
+export function words(log: Logger, key: string, masterKey: string) {
   // ok: secret-to-log
   log.warn({ key }, "a stored object could not be removed");
   // ok: secret-to-log
   log.info("an OAuth provider gave no refresh token");
   // ruleid: secret-to-log
-  console.log(`The password is now: ${chosenPassword}`);
+  console.log(`The master key is ${masterKey}`);
 }
