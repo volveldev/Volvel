@@ -110,7 +110,7 @@ In Ask first, when the assistant wants to run a script, start a flow, decide an 
 | The sentence | What will happen, said first, such as "Start `inventory/reorder` with sku SKU-118, quantity 40." |
 | A production line | "This is a production workspace. What this changes, changes in production." and an amber edge, while the card waits and the workspace is production. |
 | The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input it is given, by name. |
-| **Once deployed** | For a draft that reaches outside once it is deployed, what it will do, in amber: a schedule or an event trigger that starts runs on its own, a webhook or a form at a public address, actions that run scripts or flows or change rows, an app or a documentation site anyone can open without signing in. |
+| **Once deployed** | For a draft that reaches outside once it is deployed, what it will do: a schedule or an event trigger that starts runs on its own, a webhook or a form at a public address, actions that run scripts or flows or change rows, an app or a documentation site anyone can open without signing in. |
 | The change | For a draft, what changes, as a before and after. It is cut to a height; **Show all** shows it whole and **Show less** cuts it again. |
 | The line under it | While it waits, the words in the next table. |
 | Buttons | **Do it** and **Don't**, or **Apply** and **Don't**. Neither has focus when the card arrives. |
