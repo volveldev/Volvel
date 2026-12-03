@@ -390,6 +390,78 @@
     },
     {
       "when": "contains",
+      "text": "cancel the reorder you started",
+      "events": [
+        { "type": "text", "text": "I can cancel that reorder. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "cancel_flow_run",
+          "input": { "flowRunId": "{{start_inventory__reorder.flowRunId}}" }
+        },
+        { "type": "usage", "input": 2100, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "cancel the reorder you started",
+      "events": [
+        {
+          "type": "text",
+          "text": "The reorder is canceled. Nothing was ordered from the supplier."
+        },
+        { "type": "usage", "input": 2300, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "pause the stock check",
+      "events": [
+        { "type": "text", "text": "I can pause the stock check. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "pause_trigger",
+          "input": {
+            "path": "inventory/half-hourly",
+            "reason": "Counting the stock by hand today."
+          }
+        },
+        { "type": "usage", "input": 1900, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "pause the stock check",
+      "events": [
+        {
+          "type": "text",
+          "text": "The stock check is paused. It starts no reorder until it is resumed."
+        },
+        { "type": "usage", "input": 2100, "output": 16 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "resume the stock check",
+      "events": [
+        { "type": "text", "text": "I can resume the stock check. It waits for you." },
+        {
+          "type": "tool_call",
+          "name": "resume_trigger",
+          "input": { "path": "inventory/half-hourly" }
+        },
+        { "type": "usage", "input": 1900, "output": 24 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "resume the stock check",
+      "events": [
+        { "type": "text", "text": "The stock check is resumed, and runs every half hour again." },
+        { "type": "usage", "input": 2100, "output": 14 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

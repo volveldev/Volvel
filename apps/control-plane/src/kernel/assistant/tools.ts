@@ -14,6 +14,7 @@ import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { askTools } from "./ask.js";
+import { controlTools } from "./control-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 import { draftTools } from "./draft-tools.js";
 import { readTools } from "./read-tools.js";
@@ -64,6 +65,7 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     draft: "asks",
     operate: "asks",
     decide: "asks",
+    cancel: "asks",
     remove: "asks",
     ask: "pauses",
   },
@@ -72,6 +74,8 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     draft: "runs",
     operate: "listed",
     decide: "asks",
+    // Cancelling a run cannot be undone and can leave work half done: it always asks (#377).
+    cancel: "asks",
     remove: "asks",
     ask: "pauses",
   },
@@ -146,6 +150,7 @@ export const TOOL_SOURCES: ToolSource[] = [
   workspaceSource,
   readTools,
   draftTools,
+  controlTools,
   docsAndScreenTools,
   askTools,
 ];

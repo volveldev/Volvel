@@ -195,7 +195,9 @@ describe("the Auto switch (#288)", () => {
     expect(box.textContent).toMatch(/every change waits for you/);
     fireEvent.click(await autoSwitch());
     await waitFor(() => expect(box.getAttribute("data-assistant-auto")).toBe("on"));
-    expect(box.textContent).toMatch(/by itself.*asks before running, approving or removing/);
+    expect(box.textContent).toMatch(
+      /by itself.*asks before running, canceling, approving or removing/,
+    );
   });
 
   test("is absent when a tenant admin turned Auto off", async () => {

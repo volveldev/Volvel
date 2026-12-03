@@ -342,6 +342,46 @@ describe("other kinds", () => {
     expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w2/runs/01JRUN000000000");
   });
 
+  test("a trigger paused: Paused, and a link to its row on the Triggers screen (#377)", async () => {
+    waiting({
+      tool: "pause_trigger",
+      summary:
+        "Pause the trigger `stock` of the flow `inventory/reorder`, which starts `inventory/reorder`.",
+      inputs: [
+        { name: "path", value: "inventory/reorder" },
+        { name: "node", value: "stock" },
+      ],
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({ trigger: "inventory/reorder", node: "stock", paused: true });
+    };
+    await opened();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    const link = await within(panel()).findByRole("link", { name: /Open the trigger/ });
+    expect(link.getAttribute("href")).toBe(
+      "/t/t1/workspaces/w1/triggers?trigger=inventory%2Freorder%23stock",
+    );
+    expect(within(card()).getByText(/^Paused\./)).toBeTruthy();
+  });
+
+  test("a trigger resumed under the workspace's pause says it is still held", async () => {
+    waiting({ tool: "resume_trigger", summary: "Resume the schedule `nightly`." });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({ trigger: "nightly", paused: false, stillHeldBy: "workspace" });
+    };
+    await opened();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    const link = await within(panel()).findByRole("link", { name: /Open the trigger/ });
+    expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w1/triggers?trigger=nightly");
+    expect(
+      within(card()).getByText(/^Resumed\. The workspace's pause still holds it\./),
+    ).toBeTruthy();
+  });
+
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {
     const link = "/t/t1/workspaces/w1/flows/edit/inventory/reorder";
     waiting({

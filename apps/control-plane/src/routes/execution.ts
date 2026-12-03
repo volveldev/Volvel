@@ -28,6 +28,7 @@ import "../kernel/execution/connection-health.js";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import { cancelRuns } from "../kernel/execution/bulk-cancel.js";
 import { loadBundle, MAX_BUNDLE_BYTES, storeBundle } from "../kernel/execution/bundles.js";
+import { cancelOneRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { BUILTIN_CONFIG_SCHEMAS, connectorSchema } from "../kernel/execution/connectors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { deployBundle } from "../kernel/execution/deploy.js";
@@ -46,14 +47,7 @@ import {
   shownPayloads,
   toRun,
 } from "../kernel/execution/run-view.js";
-import {
-  announceCanceled,
-  cancelRun,
-  readPayload,
-  type ScriptBody,
-  startRun,
-  takeCanceled,
-} from "../kernel/execution/runs.js";
+import { readPayload, type ScriptBody, startRun } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -62,6 +56,7 @@ import {
   runStateSql,
 } from "../kernel/execution/state.js";
 import { poolOfConnection, queueTask, type TaskRow, toTask } from "../kernel/execution/tasks.js";
+import { pauseTrigger, resumeTrigger } from "../kernel/execution/trigger-pauses.js";
 import {
   fireScheduleNow,
   fireWebhook,
@@ -1765,17 +1760,10 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       permission: string,
     ) => {
       await findWorkspace(kernel, params.t, params.w);
-      const found = await db
-        .selectFrom("run")
-        .select("resource_id")
-        .where("id", "=", params.id)
-        .where("workspace_id", "=", params.w)
-        .executeTakeFirst();
-      await ctx.authorize(permission, {
-        tenantId: params.t,
-        workspaceId: params.w,
-        ...(found?.resource_id ? { resourceId: found.resource_id } : {}),
-      });
+      await ctx.authorize(
+        permission,
+        await runTarget(db, "run", { tenantId: params.t, workspaceId: params.w, id: params.id }),
+      );
     };
 
     app.get(
@@ -1838,21 +1826,8 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }) => {
         await authorizeRun(ctx, params, "run:write");
-        let ended: ReturnType<typeof takeCanceled> = [];
-        const run = await ctx.mutate(async (trx, audit) => {
-          const cancelled = await cancelRun(kernel, trx, params.w, params.id);
-          ended = takeCanceled(trx);
-          await audit({
-            action: "run.cancelled",
-            targetType: "run",
-            targetId: params.id,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { script: cancelled.script_path },
-          });
-          return cancelled;
-        });
-        await announceCanceled(kernel, ended);
+        const at = { tenantId: params.t, workspaceId: params.w, id: params.id };
+        const run = await cancelOneRun(kernel, ctx, at);
         return toRun(run, (await findRun(params.w, params.id)).bundle_version);
       },
     );
@@ -2365,45 +2340,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query, body }, reply) => {
-        const path = params["*"];
-        const node = query.node ?? "";
-        const exists = await db
-          .selectFrom("trigger_state")
-          .innerJoin("resource", "resource.id", "trigger_state.resource_id")
-          .select("trigger_state.resource_id")
-          .where("trigger_state.workspace_id", "=", params.w)
-          .where("resource.path", "=", path)
-          .where("trigger_state.node_id", "=", node)
-          .executeTakeFirst();
-        if (!exists) throw notFound("That trigger");
-        await ctx.mutate(async (trx, audit) => {
-          await trx
-            .insertInto("trigger_pause")
-            .values({
-              workspace_id: params.w,
-              tenant_id: params.t,
-              path,
-              node_id: node,
-              reason: body.reason ?? "",
-              paused_by: ctx.principal.type === "member" ? ctx.principal.id : null,
-            })
-            .onConflict((c) =>
-              c.columns(["workspace_id", "path", "node_id"]).doUpdateSet({
-                reason: body.reason ?? "",
-                paused_at: new Date(),
-                paused_by: ctx.principal.type === "member" ? ctx.principal.id : null,
-              }),
-            )
-            .execute();
-          await audit({
-            action: "trigger.paused",
-            targetType: "trigger",
-            targetId: null,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { path, node, ...(body.reason ? { reason: body.reason } : {}) },
-          });
-        });
+        const at = {
+          tenantId: params.t,
+          workspaceId: params.w,
+          path: params["*"],
+          node: query.node ?? "",
+        };
+        await pauseTrigger(kernel, ctx, at, body.reason);
         return reply.code(204).send(null);
       },
     );
@@ -2423,25 +2366,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         },
       },
       async ({ ctx, params, query }, reply) => {
-        const path = params["*"];
-        const node = query.node ?? "";
-        await ctx.mutate(async (trx, audit) => {
-          const removed = await trx
-            .deleteFrom("trigger_pause")
-            .where("workspace_id", "=", params.w)
-            .where("path", "=", path)
-            .where("node_id", "=", node)
-            .executeTakeFirst();
-          if (Number(removed.numDeletedRows) === 0) throw notFound("A pause on that trigger");
-          await audit({
-            action: "trigger.resumed",
-            targetType: "trigger",
-            targetId: null,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { path, node },
-          });
-        });
+        const at = {
+          tenantId: params.t,
+          workspaceId: params.w,
+          path: params["*"],
+          node: query.node ?? "",
+        };
+        await resumeTrigger(ctx, at);
         return reply.code(204).send(null);
       },
     );
