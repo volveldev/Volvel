@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  assistantToolsOf,
   CORE_VERSION,
   type ListedTool,
   startTestApp,
   type TestApp,
   toolListsOf,
 } from "@volvel/control-plane/testing";
+import { type BundleManifest, platformKinds, renderResourceFiles } from "@volvel/manifest";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { buildRepository } from "./build.js";
 
@@ -33,14 +35,18 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
 
 /**
  * The most the assistant's list on Fernhill may be. It was 28,462 bytes in 48 tools before #370,
- * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46, and
- * #373's `changes` on draft_flow and draft_table to 25,985. A change that
+ * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46, #373's
+ * `changes` on draft_flow and draft_table to 25,985, and #372's `version`, `part`, `step`,
+ * `item` and `limit` of the reading tools further. A change that
  * grows it past this raises it here, and says why; #371 (one run tool) lowers it.
  */
 const BUDGET = 26_000;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };
+let sandbox: { id: string; tenantId: string; slug: string };
+let mayaId: string;
+let manifests: BundleManifest[];
 
 beforeAll(async () => {
   const built = await buildRepository({ directory: fernhill });
@@ -94,11 +100,10 @@ beforeAll(async () => {
       })),
     )
     .execute();
-  lists = await toolListsOf(t, maya.body.id, {
-    id: workspace.body.id,
-    tenantId,
-    slug: "sandbox",
-  });
+  sandbox = { id: workspace.body.id, tenantId, slug: "sandbox" };
+  mayaId = maya.body.id;
+  manifests = built.bundle.manifests;
+  lists = await toolListsOf(t, mayaId, sandbox);
 }, 120_000);
 
 afterAll(async () => {
@@ -152,4 +157,53 @@ test("no schema the assistant sends carries the console's keywords, titles or ea
 
 test("the assistant's list on Fernhill stays within its budget", () => {
   expect(size(lists.assistant)).toBeLessThanOrEqual(BUDGET);
+});
+
+/**
+ * `read_resource` on Fernhill's `inventory/reorder` (#372). It sent the deployed files and the
+ * draft's, both unleaned: 3,303 bytes without a draft and 6,550 with one, measured on a seeded
+ * instance at 670b0414. It sends the draft alone, leaned.
+ */
+test("read_resource sends the draft alone, leaned: under half what it sent with a draft", async () => {
+  const flow = manifests.find((one) => one.path === "inventory/reorder") as BundleManifest;
+  const body = flow.body as { description: string };
+  const drafted = { ...body, description: `${body.description} Checked again.` };
+  await t.db
+    .insertInto("resource_draft")
+    .values({
+      tenant_id: sandbox.tenantId,
+      workspace_id: sandbox.id,
+      key: flow.key ?? flow.path,
+      title: null,
+      path: flow.path,
+      kind: flow.kind,
+      schema_version: flow.schemaVersion,
+      body: JSON.stringify(drafted),
+      updated_by_type: "member",
+      updated_by_id: mayaId,
+    })
+    .execute();
+  const read = (await assistantToolsOf(t, mayaId, sandbox)).find(
+    (one) => one.name === "read_resource",
+  );
+  if (!read) throw new Error("Maya is not offered read_resource");
+  const answer = JSON.stringify(await read.call({ path: "inventory/reorder" }));
+  // What it sent before: both versions' files, as they are kept.
+  const files = (manifest: BundleManifest) =>
+    renderResourceFiles([manifest], platformKinds).map((file) => ({
+      file: file.path,
+      content: file.content,
+    }));
+  const before = JSON.stringify({
+    path: flow.path,
+    kind: flow.kind,
+    deployed: files(flow),
+    draft: files({ ...flow, ownership: "ui", body: drafted }),
+  });
+  expect(answer).toContain("Checked again.");
+  for (const gone of ["$schema", "9007199254740991"]) expect(answer, gone).not.toContain(gone);
+  expect(Buffer.byteLength(answer)).toBeLessThan(Buffer.byteLength(before) / 2);
+  // A step of it alone is smaller again.
+  const part = JSON.stringify(await read.call({ path: "inventory/reorder", part: "approve" }));
+  expect(Buffer.byteLength(part)).toBeLessThan(Buffer.byteLength(answer) / 3);
 });
