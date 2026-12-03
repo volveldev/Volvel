@@ -73,6 +73,12 @@ export interface ProviderAdapter {
    * (`anthropic`, `openai`, `google`). Data under any other key is never sent to this provider.
    */
   readonly metaKey: string;
+  /**
+   * Whether only the reply in progress keeps its reasoning, bound to the history before it: see
+   * `ModelAdapterDefinition.onlyCurrentReasoning`. The loop then never trims a tool result of the
+   * reply in progress (#374), so what that reasoning was made with is sent unchanged.
+   */
+  readonly onlyCurrentReasoning?: boolean;
   /** The models the key can use, read live from the provider. */
   listModels(key: string, signal?: AbortSignal): Promise<ModelInfo[]>;
   checkKey(key: string, signal?: AbortSignal): Promise<KeyCheck>;

@@ -98,6 +98,8 @@ export interface ReplySetup {
   system: string;
   tools: AssistantTool[];
   maxSteps: number;
+  /** About how many tokens of tool results are sent before the oldest are trimmed (#374). */
+  trimAt?: number;
   /** The chat's mode (#288). Ask first when absent. */
   mode?: ChatMode;
   /** In Auto: the flows and scripts the tenant admin lets the assistant run without asking. */
@@ -210,6 +212,103 @@ export function fitHistory(
     if (total <= max) break;
   }
   return { messages: messages.slice(from), cut: from > 0 };
+}
+
+/** About how many tokens the tool results sent may take before the oldest are trimmed (#374). */
+export const TRIM_AT_TOKENS = 40_000;
+
+/** Characters of JSON to a token, roughly, for every launch provider. */
+const CHARS_PER_TOKEN = 4;
+
+/** The steps whose results are never trimmed: the last few, which the model is working from. */
+export const TRIM_KEEP_STEPS = 3;
+
+/** A result smaller than this, in characters, is kept whole: its note would save little. */
+export const TRIM_MIN_CHARS = 1_000;
+
+/** What a trimmed result is sent as, in place of what the tool said. Always the same words. */
+export const trimNote = (name: string, step: number) =>
+  `Left out to save room: what ${name} answered at step ${step} of this chat. Call ${name} again to see it now.`;
+
+/**
+ * The messages sent, with the oldest tool results trimmed to a one-line note once they grow past
+ * `at` tokens (#374). What is kept and shown to the person is never changed: only what is sent.
+ *
+ * Rewriting an old message spoils the provider's prompt cache from that message on, so the cut
+ * moves only in large steps. Each time the results, counted from the start of the conversation,
+ * pass another half of `at` beyond `at` (a crossing), the cut moves to half of `at` behind it, so
+ * about half of `at` is left whole. Every crossing is found from the history alone, as it was when
+ * it was crossed, so between two crossings the messages sent are the same bytes at every step.
+ *
+ * - Never trimmed: the results of the last `TRIM_KEEP_STEPS` steps at the crossing, and, with
+ *   `onlyCurrentReasoning` (Anthropic), every result after the person's last message at the
+ *   crossing, which the reasoning sent back was made with (#353).
+ * - A call keeps its result's place, so no call is ever parted from its (trimmed) result.
+ * - A trimmed result stays trimmed: the cut only moves on. A read after it sends the whole answer.
+ */
+export function trimResults(
+  messages: Message[],
+  options: { at?: number; onlyCurrentReasoning?: boolean } = {},
+): { messages: Message[]; trimmed: number } {
+  const at = (options.at ?? TRIM_AT_TOKENS) * CHARS_PER_TOKEN;
+  const half = Math.max(1, Math.floor(at / 2));
+  interface Result {
+    message: number;
+    part: number;
+    /** The results' size so far, this one included. */
+    upTo: number;
+    /** The conversation's step it answers: its assistant message, counted from one. */
+    step: number;
+    big: boolean;
+  }
+  const results: Result[] = [];
+  /** Where each step starts and each of the person's messages is, by message. */
+  const steps: number[] = [];
+  const asked: number[] = [];
+  let total = 0;
+  for (const [index, message] of messages.entries()) {
+    if (message.role === "assistant") steps.push(index);
+    else if (message.role === "user") asked.push(index);
+    else {
+      for (const [part, one] of message.parts.entries()) {
+        if (one.type !== "tool_result") continue;
+        const size = JSON.stringify(one.content ?? null).length;
+        total += size;
+        results.push({
+          message: index,
+          part,
+          upTo: total,
+          step: steps.length,
+          big: size >= TRIM_MIN_CHARS,
+        });
+      }
+    }
+  }
+  if (total <= at) return { messages, trimmed: 0 };
+  // The last crossing: the results first passed `at + (crossings - 1) * half` there.
+  const crossings = Math.ceil((total - at) / half);
+  const passed = at + (crossings - 1) * half;
+  const crossedAt = results.find((one) => one.upTo > passed);
+  if (!crossedAt) return { messages, trimmed: 0 };
+  const cutTo = crossings * half;
+  // What was never trimmed at the crossing, from the history as it was then.
+  const stepsBefore = steps.filter((index) => index <= crossedAt.message);
+  let keepFrom = stepsBefore[Math.max(0, stepsBefore.length - TRIM_KEEP_STEPS)] ?? 0;
+  if (options.onlyCurrentReasoning) {
+    const lastAsked = asked.filter((index) => index < crossedAt.message).at(-1) ?? 0;
+    keepFrom = Math.min(keepFrom, lastAsked);
+  }
+  const trim = results.filter((one) => one.big && one.upTo <= cutTo && one.message < keepFrom);
+  if (trim.length === 0) return { messages, trimmed: 0 };
+  const out = messages.slice();
+  for (const one of trim) {
+    const message = out[one.message] as Message;
+    const parts = message.parts.slice();
+    const part = parts[one.part] as ToolResultPart;
+    parts[one.part] = { ...part, content: trimNote(part.name, one.step) };
+    out[one.message] = { ...message, parts };
+  }
+  return { messages: out, trimmed: trim.length };
 }
 
 interface Step {
@@ -368,7 +467,14 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       if (await setup.capReached()) return await finish("cap_reached");
       steps += 1;
       taskSteps += 1;
-      const fitted = fitHistory(messages);
+      // The oldest results trimmed first, from the whole history so a note's step is the same
+      // each time; then the oldest messages left out, if it is still too long.
+      const fitted = fitHistory(
+        trimResults(messages, {
+          at: setup.trimAt ?? TRIM_AT_TOKENS,
+          onlyCurrentReasoning: setup.adapter.onlyCurrentReasoning ?? false,
+        }).messages,
+      );
       cut ||= fitted.cut;
       const step: Step = { parts: [], text: "" };
       for await (const event of setup.adapter.stream(
