@@ -32,7 +32,7 @@ Supersedes: nothing. Extends decision 0009 (7), "one renderer", from flows to pi
    | 200 (339) | 145–159 | 329 | 372 | 36–41 |
    | 500 (862) | 1,123 | 3,635 | **throws** | 401 |
 
-   - The flows' `autoLayout` (`flowCanvas.ts:156`) lays a graph out up to six times, and passes every connection through a point of its own, so that named ports keep their order. A model has one way out, so a pipeline does not need this. It takes one pass.
+   - The flows' `autoLayout` (`flowCanvas.ts:153`) lays a graph out up to six times, and passes every connection through a point of its own, so that named ports keep their order. A model has one way out, so a pipeline does not need this. It takes one pass.
    - Up to about 200 nodes, that pass takes under a fifth of a second and can run as the page draws. Above that, it runs in a Web Worker, so the screen does not stop. The page shows the list view or the folders collapsed while it runs. The positions are kept per pipeline and version, so a graph is laid out once until it changes.
    - The graph opens with **folders collapsed** when it has more than about 200 models, and opens on a model's neighbourhood ("N levels up or down") when it is opened from a model.
    - At 500 nodes, `onlyRenderVisibleElements` (xyflow 13) is on, so only what is in view is drawn.
