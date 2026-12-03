@@ -614,6 +614,8 @@ describe("usage", () => {
     expect(usage.body).toEqual({
       month: thisMonth(),
       total: { input: 1300, output: 31 },
+      // Written here with no thinking setting, so under none of them.
+      thinking: {},
       conversations: Number(kept.n),
       people: [
         { memberId: vic.id, name: "vic", email: "vic@chats.example", input: 1000, output: 1 },
@@ -633,6 +635,7 @@ describe("usage", () => {
     expect(last.body).toEqual({
       month: "2020-01",
       total: { input: 0, output: 0 },
+      thinking: {},
       conversations: 0,
       people: [],
     });
