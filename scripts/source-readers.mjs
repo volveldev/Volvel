@@ -115,6 +115,7 @@ export const WHEN = {
   "packages/worker/src/worker.test.ts": ["packages/worker/src/"],
   // They read the docs, as written or as built.
   "apps/console/src/help/Help.test.tsx": ["packages/docs/"],
+  "apps/console/src/help/dock.test.tsx": ["packages/docs/"],
   "apps/console/src/help/scroll.test.tsx": ["packages/docs/"],
   "apps/control-plane/src/product-docs.test.ts": ["packages/docs/"],
   "packages/docs-site/src/export.test.ts": ["packages/docs/"],
