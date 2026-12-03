@@ -1,6 +1,6 @@
 # Decision 0014: models run in order on a runner of their own, and a table says when it last changed
 
-Status: **proposed**, 2026-12-03. From the spike #397, for 0.10.0 (#412).
+Status: **accepted**, 2026-12-03. From the spike #397, for 0.10.0 (#412).
 Date: 2026-12-03.
 Supersedes: nothing. Builds on decision 0012 (a model's write, #395), which says what one model run writes and on which pool. This record says when runs start, in what order, how many at a time, and how they are recorded.
 
