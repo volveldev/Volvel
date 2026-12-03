@@ -300,9 +300,14 @@ beforeAll(async () => {
     }),
     [{ type: "text", text: "Saved." }],
   );
-  say("zz start the unlisted flow", callOf("c_start", "start_inventory__restock", {}), [
+  say("zz start the unlisted flow", callOf("c_start", "start", { path: "inventory/restock" }), [
     { type: "text", text: "Started." },
   ]);
+  say(
+    "zz start the listed flow",
+    callOf("c_listed_start", "start", { path: "inventory/reorder" }),
+    [{ type: "text", text: "Started it." }],
+  );
   say("zz decide something", callOf("c_decide", "decide_thing", {}), [
     { type: "text", text: "Decided." },
   ]);
@@ -446,7 +451,10 @@ describe("what Auto still asks before", () => {
     const id = await conversation("auto");
     const { events } = await ask(id, "zz start the unlisted flow");
     const action = actionOf(events);
-    expect(action).toMatchObject({ tool: "start_inventory__restock" });
+    expect(action).toMatchObject({
+      tool: "start",
+      summary: "Start `inventory/restock`.",
+    });
     expect(stopOf(events).reason).toBe("waiting");
     expect(await autoRows(id)).toEqual([]);
   }, 60_000);
@@ -499,6 +507,30 @@ describe("the admin's list of what runs without asking", () => {
     expect(actionOf(asked.events)).toMatchObject({ tool: "operate_listed" });
     expect(stopOf(asked.events).reason).toBe("waiting");
     expect(called.operate_listed).toBe(1);
+
+    // The one start tool is gated by the path it is given (#371): the listed flow starts by
+    // itself, the unlisted one still asks.
+    const started = await conversation("auto");
+    const byItself = await ask(started, "zz start the listed flow");
+    expect(byItself.events.filter((one) => one.event === "action")).toEqual([]);
+    const [auto] = await autoRows(started);
+    expect(auto).toMatchObject({ tool: "start", auto: true, status: "done" });
+    expect(auto?.input).toEqual({ path: "inventory/reorder" });
+    const flowRun = await t.db
+      .selectFrom("flow_run")
+      .select(["trigger_detail"])
+      .where("workspace_id", "=", dev)
+      .where("flow_path", "=", "inventory/reorder")
+      .execute();
+    expect(flowRun.map((one) => one.trigger_detail)).toContainEqual({
+      via: "assistant",
+      conversationId: started,
+      actionId: auto?.id,
+      mode: "auto",
+    });
+    const unlisted = await ask(started, "zz start the unlisted flow");
+    expect(actionOf(unlisted.events)).toMatchObject({ tool: "start" });
+    expect(stopOf(unlisted.events).reason).toBe("waiting");
 
     await settings({ runWithoutAsking: [] });
   }, 60_000);

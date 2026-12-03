@@ -26,10 +26,12 @@ import { buildRepository } from "./build.js";
  */
 // 27,763 when it was first measured (#375, after #369, #370 and #377): 2,667 of instructions and
 // 46 tools. #373's patch form and #372's new reading inputs took it to 29,136 (the answers they
-// save are not in this fixed part); #371 lowers it. The tool list alone has its own budget, in bytes, in
-// `assistant-tools-fernhill.test.ts` (#370); this one is that list with the instructions, as the
-// provider package is given them, so it stays above that budget plus the instructions.
-const BUDGET = 30_000;
+// save are not in this fixed part). #371's one run, start and describe, in place of a tool for
+// each script and flow, took it to 21,566: 2,741 of instructions and 28 tools. The tool list alone
+// has its own budget, in bytes, in `assistant-tools-fernhill.test.ts` (#370); this one is that
+// list with the instructions, as the provider package is given them, so it stays above that
+// budget plus the instructions.
+const BUDGET = 22_000;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

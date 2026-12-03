@@ -30,7 +30,7 @@ Deleting a conversation does not lower the month's figures, so a cap cannot be d
 
 The model you choose decides the price per token, and the provider sets it.
 
-What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. Tokens read from the cache are still counted as sent, and count toward the cap.
+What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. The tools stay the same too, whatever the workspace holds: the assistant has one tool that runs any script and one that starts any flow, each given the path, and reads what a script or flow takes only when it needs to. Tokens read from the cache are still counted as sent, and count toward the cap.
 
 ## How hard it thinks
 

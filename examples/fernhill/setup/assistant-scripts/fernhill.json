@@ -113,14 +113,17 @@
         { "type": "text", "text": "I can start the reorder flow for that line. It waits for you." },
         {
           "type": "tool_call",
-          "name": "start_inventory__reorder",
+          "name": "start",
           "input": {
-            "line": "{{read_rows.rows.0.id}}",
-            "clinic": "northside",
-            "sku": "{{read_rows.rows.0.sku}}",
-            "item": "{{read_rows.rows.0.item}}",
-            "on_hand": "{{read_rows.rows.0.on_hand}}",
-            "quantity": 500
+            "path": "inventory/reorder",
+            "input": {
+              "line": "{{read_rows.rows.0.id}}",
+              "clinic": "northside",
+              "sku": "{{read_rows.rows.0.sku}}",
+              "item": "{{read_rows.rows.0.item}}",
+              "on_hand": "{{read_rows.rows.0.on_hand}}",
+              "quantity": 500
+            }
           }
         },
         { "type": "usage", "input": 2380, "output": 60 }
@@ -156,14 +159,17 @@
         { "type": "text", "text": "I can start the reorder flow for ten more. It waits for you." },
         {
           "type": "tool_call",
-          "name": "start_inventory__reorder",
+          "name": "start",
           "input": {
-            "line": "{{read_rows.rows.0.id}}",
-            "clinic": "northside",
-            "sku": "{{read_rows.rows.0.sku}}",
-            "item": "{{read_rows.rows.0.item}}",
-            "on_hand": "{{read_rows.rows.0.on_hand}}",
-            "quantity": 10
+            "path": "inventory/reorder",
+            "input": {
+              "line": "{{read_rows.rows.0.id}}",
+              "clinic": "northside",
+              "sku": "{{read_rows.rows.0.sku}}",
+              "item": "{{read_rows.rows.0.item}}",
+              "on_hand": "{{read_rows.rows.0.on_hand}}",
+              "quantity": 10
+            }
           }
         },
         { "type": "usage", "input": 2380, "output": 58 }
@@ -188,7 +194,7 @@
           "type": "tool_call",
           "name": "decide_approval",
           "input": {
-            "flowRunId": "{{start_inventory__reorder.flowRunId}}",
+            "flowRunId": "{{start.flowRunId}}",
             "node": "approve",
             "decision": "approve"
           }
@@ -317,14 +323,17 @@
         { "type": "text", "text": "I can start the reorder flow for that line. It waits for you." },
         {
           "type": "tool_call",
-          "name": "start_inventory__reorder",
+          "name": "start",
           "input": {
-            "line": "{{read_rows.rows.0.id}}",
-            "clinic": "northside",
-            "sku": "{{read_rows.rows.0.sku}}",
-            "item": "{{read_rows.rows.0.item}}",
-            "on_hand": "{{read_rows.rows.0.on_hand}}",
-            "quantity": 500
+            "path": "inventory/reorder",
+            "input": {
+              "line": "{{read_rows.rows.0.id}}",
+              "clinic": "northside",
+              "sku": "{{read_rows.rows.0.sku}}",
+              "item": "{{read_rows.rows.0.item}}",
+              "on_hand": "{{read_rows.rows.0.on_hand}}",
+              "quantity": 500
+            }
           }
         },
         { "type": "usage", "input": 2380, "output": 60 }
@@ -349,7 +358,7 @@
           "type": "tool_call",
           "name": "decide_approval",
           "input": {
-            "flowRunId": "{{start_inventory__reorder.flowRunId}}",
+            "flowRunId": "{{start.flowRunId}}",
             "node": "approve",
             "decision": "approve"
           }
@@ -396,7 +405,7 @@
         {
           "type": "tool_call",
           "name": "cancel_flow_run",
-          "input": { "flowRunId": "{{start_inventory__reorder.flowRunId}}" }
+          "input": { "flowRunId": "{{start.flowRunId}}" }
         },
         { "type": "usage", "input": 2100, "output": 30 }
       ]

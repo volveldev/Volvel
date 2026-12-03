@@ -175,6 +175,8 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | Removes or discards anything | Card | Card |
 | Asks you a question | Waits for your answer | Waits for your answer |
 
+The assistant runs a script or starts a flow by its path, in the workspace you have open, with `run:write` or `flow_run:write` on it. Each is decided by its path: its card names the script or flow and each input it is given, and a tenant admin's list says which paths Auto runs by itself. A path renamed recently still reaches what it names now. An input that does not fit what the script or flow takes is refused before any card, and the assistant is told why.
+
 Canceling cannot be undone and can leave work half done, so it always waits on a card, in Auto too. Its card says what the run has done so far, such as "It has been running for 3 minutes, and has written 12 log lines." or, for a flow run, which steps ended and which wait for an approval, and ends with "Canceling cannot be undone, and what it already did stays done." A pause or a resume names no flow or script a tenant admin could list, so Auto never does it by itself either. The assistant cancels, pauses and resumes in the workspace you have open, with `run:write`, `flow_run:write` or `trigger:write`.
 
 Never in either mode: deploy, change permissions or settings, or reach a secret. A draft open in an editor, yours in another tab or someone else's, waits on a card for **Apply** in Auto too. A tenant admin sets whether Auto is allowed, and which flows and scripts run without asking, on the [AI assistant](../../administer/reference/screens/assistant) screen. If it is not allowed, there is no switch, and turning it on in a chat that was in Auto is refused with "A tenant admin turned Auto off for this tenant, so every change waits on a card for you."
@@ -229,6 +231,8 @@ Each tool the assistant used is one quiet line under the reply, in plain words, 
 | "Looked at the screen you are on" | Where you are. |
 | "Listed the workspace's flows" or "Listed what the workspace holds" | A list of what a workspace holds. |
 | "Read `inventory/reorder`" | One thing a workspace holds. |
+| "Read what `inventory/reorder` takes" | What a script or flow does, the inputs it takes, and whether you may run or start it. |
+| "Run `inventory/quote`" or "Start `inventory/reorder`", marked **Failed** | A run or a start the instance refused before any card: a path that is not there or not yours to run, or an input that does not fit what the script or flow takes. The model is told every problem, and can try again. |
 | "Listed the tables", "Read the columns of `orders`" | The tables. |
 | "Read 20 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
 | "Listed the runs of `inventory/reorder`", "Listed the flow runs", "Read run `01J…`", "Listed the approvals waiting" | Runs and approvals. |

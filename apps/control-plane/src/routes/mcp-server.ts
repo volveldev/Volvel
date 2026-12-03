@@ -41,6 +41,16 @@ export interface Tool {
    * whose effect is not `read` (#265). MCP does not read it.
    */
   describe?: (input: Record<string, unknown>) => { summary: string } | Promise<{ summary: string }>;
+  /**
+   * For a tool that takes the path of what it runs, the assistant's `run` and `start` (#371): the
+   * script's or flow's own tool, named as the call was, and the input it is given, checked against
+   * its schema. Every gate reads what this returns: the card, the permission, and whether Auto
+   * runs it unasked. It throws, in words for the model, when the path is not one the caller may
+   * run, or the input does not fit. MCP does not read it.
+   */
+  resolve?: (
+    input: Record<string, unknown>,
+  ) => Promise<{ tool: Tool; input: Record<string, unknown> }>;
 }
 
 /**
