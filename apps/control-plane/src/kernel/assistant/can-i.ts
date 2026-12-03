@@ -7,6 +7,7 @@
 import type { JSONValue } from "@volvel/assistant";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { resolveResource } from "../resolve.js";
 import { manualTrigger, startable } from "../tools/workspace-tools.js";
 import { type Answer, type AtPath, editAnswer, standingIn } from "./may.js";
 import type { Caller, ToolSource } from "./tools.js";
@@ -59,13 +60,9 @@ export async function canI(
 ): Promise<Answer> {
   const { db } = kernel;
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  const [live, draft, standing] = await Promise.all([
-    db
-      .selectFrom("resource")
-      .select(["id", "kind", "path", "body"])
-      .where("workspace_id", "=", workspace.id)
-      .where("path", "=", path)
-      .executeTakeFirst(),
+  // What the path names, followed through a rename while its alias lasts, as `describe` does.
+  const [found, draft, standing] = await Promise.all([
+    resolveResource(db, workspace.id, path),
     db
       .selectFrom("resource_draft")
       .select(["kind", "path", "body", "deleted"])
@@ -74,6 +71,7 @@ export async function canI(
       .executeTakeFirst(),
     standingIn(kernel, caller, workspace),
   ]);
+  const live = found?.resource;
   const readable = live
     ? await caller.allowed("resource:read", { ...at, resourceId: live.id })
     : await standing.holds("resource:read");
@@ -110,7 +108,7 @@ export async function canI(
     draft && !draft.deleted
       ? { kind: draft.kind, body: draft.body, path }
       : live
-        ? { kind: live.kind, body: live.body, path }
+        ? { kind: live.kind, body: live.body, path: live.path }
         : undefined;
   // Nothing at the path is a new draft, for `draft`. For `delete`, nothing to delete.
   return editAnswer(standing, action, there);
