@@ -28,6 +28,7 @@ import { draftManifest } from "../git.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { resolveResource, resourcesOf } from "../resolve.js";
+import { startable } from "../tools/workspace-tools.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
 
@@ -470,7 +471,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     return {
       name: "list_resources",
       effect: "read",
-      description: `Lists what is deployed in the workspace: scripts, flows, tables, apps, pages and the rest, each with its path, kind, title, whether the console or a repository manages it, and whether a draft is waiting to change it. Drafts of things not deployed yet are listed too. At most ${LIST_MAX}.`,
+      description: `Lists what is deployed in the workspace: scripts, flows, tables, apps, pages and the rest, each with its path, kind, title, may (run or start) when the person may run or start it here, whether the console or a repository manages it, and whether a draft is waiting to change it. Drafts of things not deployed yet are listed too. At most ${LIST_MAX}.`,
       inputSchema: object({
         kind: {
           type: "string",
@@ -501,6 +502,11 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
           .execute();
         const draftOf = new Map(drafts.map((draft) => [draft.key, draft]));
         const keys = new Set(deployed.map((row) => row.key));
+        // What `run` and `start` take here, in the workspace the person is in (#371).
+        const runnable =
+          workspace.id === current?.id
+            ? await startable(caller, at(workspace), deployed)
+            : new Set<string>();
         const items = [
           ...deployed
             .filter((row) => !row.path.startsWith("core/"))
@@ -509,6 +515,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
               return {
                 path: row.path,
                 kind: row.kind,
+                ...(runnable.has(row.id) ? { may: row.kind === "script" ? "run" : "start" } : {}),
                 ...(row.title ? { title: row.title } : {}),
                 managedIn: row.ownership === "ui" ? "console" : "repository",
                 draft: draft ? (draft.deleted ? "removes it" : "changes it") : "none",

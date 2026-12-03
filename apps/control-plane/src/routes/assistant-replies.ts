@@ -20,7 +20,7 @@ import {
   assistantCaller,
   assistantTools,
   type ChatMode,
-  inputProblem,
+  resolveCall,
   type ToolChat,
   unaskedRuns,
 } from "../kernel/assistant/tools.js";
@@ -641,6 +641,26 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
                   "You may no longer do this here, or it is gone, so it was not done.",
                 );
           }
+          // `run` and `start` check the script or flow by path, now (#371): one the person may
+          // no longer run, or that is gone, is refused as a tool they lack would be.
+          if (tool.resolve && action.input && typeof action.input === "object") {
+            try {
+              await tool.resolve(action.input as Record<string, unknown>);
+            } catch (error) {
+              if (error instanceof HttpError && [403, 404].includes(error.statusCode)) {
+                throw action.permission
+                  ? new HttpError(
+                      403,
+                      "forbidden",
+                      `This needs the ${action.permission} permission, which you no longer hold here, so it was not done.`,
+                    )
+                  : forbiddenBecause(
+                      "You may no longer do this here, or it is gone, so it was not done.",
+                    );
+              }
+              if (!(error instanceof HttpError)) throw error;
+            }
+          }
           // Only a draft is applied in its editor: anything else is made here, at Do it.
           if (body.decision === "applied" && tool.effect !== "draft") {
             throw conflict("Only a change to a draft is applied in its editor. Press Do it.");
@@ -1032,7 +1052,6 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       emit: (event: ReplyEvent) => void,
       keep: <T>(change: (one: Db) => Promise<T>) => Promise<T>,
     ) {
-      const input = action.input as Record<string, unknown>;
       const settle = async (status: "done" | "failed", content: JSONValue, isError: boolean) => {
         await keep((one) =>
           one
@@ -1044,17 +1063,19 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         await keep((one) => answerCall(one, action.conversation_id, action, content, isError));
       };
       // A schema that changed since the change was proposed is the tool's refusal, in words.
-      const problem = inputProblem(tool, input as JSONValue);
-      if (problem) {
+      // `run` and `start` are resolved again, by path, to the tool they run now (#371).
+      const resolved = await resolveCall(tool, action.input as JSONValue);
+      if ("problem" in resolved) {
         emit({
           type: "tool",
           id: action.call_id,
           name: tool.name,
           phase: "failed",
-          summary: problem,
+          summary: resolved.problem,
         });
-        return settle("failed", problem, true);
+        return settle("failed", resolved.problem, true);
       }
+      const input = resolved.input;
       emit({
         type: "tool",
         id: action.call_id,
@@ -1064,7 +1085,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
       });
       try {
         // A draft is saved over what was read when it was proposed: the change the person saw.
-        const answer = await callTool(tool, input, {
+        const answer = await callTool(resolved.tool, input, {
           idempotencyKey: action.id,
           ...(action.diff !== null && action.diff !== undefined ? { proposal: action.diff } : {}),
         });

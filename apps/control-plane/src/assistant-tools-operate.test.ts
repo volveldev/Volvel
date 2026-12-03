@@ -12,6 +12,7 @@ import {
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { readTools } from "./kernel/assistant/read-tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import type { WorkspaceRef } from "./kernel/http.js";
@@ -264,6 +265,16 @@ const ASSISTANT: WorkspaceToolOptions = { via: "assistant", mask: "always" };
 const MCP: WorkspaceToolOptions = { via: "mcp", mask: "others" };
 const toolsOf = async (who: string, options = ASSISTANT) =>
   workspaceTools(t.kernel, callerOf(who), workspace(), options);
+/** The script's or flow's own tool, as the assistant's `run` or `start` resolves its path (#371). */
+const resolvedOf = async (
+  who: string,
+  name: "run" | "start",
+  path: string,
+  input: Record<string, unknown> = {},
+) => {
+  const tool = (await toolsOf(who)).find((one) => one.name === name);
+  return (await tool?.resolve?.({ path, input }))?.tool;
+};
 
 async function settledRun(id: string) {
   for (let i = 0; i < 200; i += 1) {
@@ -377,8 +388,8 @@ beforeAll(async () => {
       {
         type: "tool_call",
         id: "call_start",
-        name: "start_inventory__reorder",
-        input: { sku: "SKU-118", quantity: 40 },
+        name: "start",
+        input: { path: "inventory/reorder", input: { sku: "SKU-118", quantity: 40 } },
       },
     ],
     [{ type: "text", text: "The order is placed." }],
@@ -389,8 +400,8 @@ beforeAll(async () => {
       {
         type: "tool_call",
         id: "call_restock",
-        name: "start_inventory__restock",
-        input: { line, quantity: 5 },
+        name: "start",
+        input: { path: "inventory/restock", input: { line, quantity: 5 } },
       },
     ],
     [{ type: "text", text: "Restocked." }],
@@ -401,8 +412,8 @@ beforeAll(async () => {
       {
         type: "tool_call",
         id: "call_quote",
-        name: "run_inventory__quote",
-        input: { sku: "SKU-118", quantity: 40 },
+        name: "run",
+        input: { path: "inventory/quote", input: { sku: "SKU-118", quantity: 40 } },
       },
     ],
     [{ type: "text", text: "It comes to $378.00." }],
@@ -413,8 +424,8 @@ beforeAll(async () => {
       {
         type: "tool_call",
         id: "call_nina",
-        name: "start_inventory__reorder",
-        input: { sku: "SKU-118", quantity: 40 },
+        name: "start",
+        input: { path: "inventory/reorder", input: { sku: "SKU-118", quantity: 40 } },
       },
     ],
     [{ type: "text", text: "You may not start inventory/reorder, so I did not." }],
@@ -434,7 +445,10 @@ describe("the shared list", () => {
   test("runs, starts and decisions are the writes, and every other tool only reads", async () => {
     const tools = await toolsOf("uma");
     const writes = tools.filter((tool) => tool.effect !== "read").map((tool) => tool.name);
-    expect(writes.sort()).toEqual([
+    // One run and one start for every script and flow (#371); MCP keeps a tool for each.
+    expect(writes.sort()).toEqual(["decide_approval", "run", "start"]);
+    const mcp = (await toolsOf("uma", MCP)).filter((tool) => tool.effect !== "read");
+    expect(mcp.map((tool) => tool.name).sort()).toEqual([
       "decide_approval",
       "run_inventory__quote",
       "run_inventory__supplier_check",
@@ -444,8 +458,15 @@ describe("the shared list", () => {
     expect(tools.find((tool) => tool.name === "decide_approval")?.effect).toBe("decide");
     for (const tool of tools) {
       if (tool.effect === "read") expect(tool.describe, tool.name).toBeUndefined();
+      else if (tool.resolve) expect(tool.describe, tool.name).toBeUndefined();
       else expect(tool.describe, tool.name).toBeTypeOf("function");
     }
+    // What run and start resolve to says what it will do.
+    const quote = await resolvedOf("uma", "run", "inventory/quote", {
+      sku: "SKU-118",
+      quantity: 1,
+    });
+    expect(quote?.describe).toBeTypeOf("function");
   });
 
   test("a tool that writes (calls mutate) is marked as a write and says what it will do", () => {
@@ -454,7 +475,7 @@ describe("the shared list", () => {
       new URL("./kernel/tools/workspace-tools.ts", import.meta.url),
       "utf8",
     );
-    const pushed = source.split("tools.push({").slice(1);
+    const pushed = source.split(/tools\.push\(\{|byResource\.set\(resource\.id, \{/).slice(1);
     expect(pushed.length).toBeGreaterThanOrEqual(8);
     for (const one of pushed) {
       // The renamed alias copies its tool, and so its effect and summary.
@@ -469,13 +490,15 @@ describe("the shared list", () => {
   });
 
   test("the assistant is not offered the retry key: a confirmed action's id is its key; MCP keeps it", async () => {
-    const mine = (await toolsOf("uma")).find((tool) => tool.name === "run_inventory__quote");
+    const run = (await toolsOf("uma")).find((tool) => tool.name === "run");
+    const mine = await resolvedOf("uma", "run", "inventory/quote", { sku: "SKU-118", quantity: 4 });
     const mcp = (await toolsOf("uma", MCP)).find((tool) => tool.name === "run_inventory__quote");
+    expect(Object.keys((run?.inputSchema.properties ?? {}) as object)).toEqual(["path", "input"]);
     expect(Object.keys((mine?.inputSchema.properties ?? {}) as object)).toEqual([
       "sku",
       "quantity",
     ]);
-    expect(mine?.description).not.toContain("idempotencyKey");
+    expect(run?.description).not.toContain("idempotencyKey");
     expect(Object.keys((mcp?.inputSchema.properties ?? {}) as object)).toContain("idempotencyKey");
     expect(mcp?.description).toContain("Pass idempotencyKey to make a retry safe.");
   });
@@ -483,14 +506,15 @@ describe("the shared list", () => {
 
 describe("what each write says it will do", () => {
   test("a run and a start, in the platform's words", async () => {
-    const tools = await toolsOf("uma");
-    const of = (name: string) => tools.find((tool) => tool.name === name);
-    expect(await of("run_inventory__quote")?.describe?.({ sku: "SKU-118", quantity: 40 })).toEqual({
+    const given = { sku: "SKU-118", quantity: 40 };
+    const quote = await resolvedOf("uma", "run", "inventory/quote", given);
+    expect(await quote?.describe?.(given)).toEqual({
       summary: "Run `inventory/quote` with sku SKU-118, quantity 40.",
     });
-    expect(
-      await of("start_inventory__reorder")?.describe?.({ sku: "SKU-118", quantity: 40 }),
-    ).toEqual({ summary: "Start `inventory/reorder` with sku SKU-118, quantity 40." });
+    const reorder = await resolvedOf("uma", "start", "inventory/reorder", given);
+    expect(await reorder?.describe?.(given)).toEqual({
+      summary: "Start `inventory/reorder` with sku SKU-118, quantity 40.",
+    });
     // MCP's tool says the same, though MCP never asks for it.
     const mcp = (await toolsOf("uma", MCP)).find((tool) => tool.name === "run_inventory__quote");
     expect(
@@ -499,7 +523,7 @@ describe("what each write says it will do", () => {
   });
 
   test("a row named by its ID is said by its display value; a row that is not found keeps its ID", async () => {
-    const restock = (await toolsOf("uma")).find((tool) => tool.name === "start_inventory__restock");
+    const restock = await resolvedOf("uma", "start", "inventory/restock", { line, quantity: 5 });
     expect(await restock?.describe?.({ line, quantity: 5 })).toEqual({
       summary:
         "Start `inventory/restock` with line Gastrointestinal diet, canine, 27.5 lb bag, quantity 5.",
@@ -515,14 +539,14 @@ describe("what each write says it will do", () => {
       workspace(),
       ASSISTANT,
     );
-    expect(
-      await blind
-        .find((tool) => tool.name === "start_inventory__restock")
-        ?.describe?.({
-          line,
-          quantity: 5,
-        }),
-    ).toEqual({ summary: `Start \`inventory/restock\` with line ${line}, quantity 5.` });
+    const start = blind.find((tool) => tool.name === "start");
+    const resolved = await start?.resolve?.({
+      path: "inventory/restock",
+      input: { line, quantity: 5 },
+    });
+    expect(await resolved?.tool.describe?.({ line, quantity: 5 })).toEqual({
+      summary: `Start \`inventory/restock\` with line ${line}, quantity 5.`,
+    });
   });
 
   test("the card and its details name the row by its display value, and still do when it is read again", async () => {
@@ -544,11 +568,16 @@ describe("what each write says it will do", () => {
       .select("input")
       .where("id", "=", action.id)
       .executeTakeFirstOrThrow();
-    expect(kept.input).toEqual({ line, quantity: 5 });
+    expect(kept.input).toEqual({ path: "inventory/restock", input: { line, quantity: 5 } });
     // A row that is not there keeps its ID in the details.
     await t.db
       .updateTable("assistant_action")
-      .set({ input: JSON.stringify({ line: "01a235a7-82da-720f-8e35-ac24bda0179e", quantity: 5 }) })
+      .set({
+        input: JSON.stringify({
+          path: "inventory/restock",
+          input: { line: "01a235a7-82da-720f-8e35-ac24bda0179e", quantity: 5 },
+        }),
+      })
       .where("id", "=", action.id)
       .execute();
     const again = await people.uma?.client.get(`/tenants/${tenant}/assistant/conversations/${id}`);
@@ -559,9 +588,7 @@ describe("what each write says it will do", () => {
   });
 
   test("a secret-named input is redacted, a long one shortened, and nothing is raw JSON", async () => {
-    const signIn = (await toolsOf("uma")).find(
-      (tool) => tool.name === "run_inventory__supplier_check",
-    );
+    const signIn = await resolvedOf("uma", "run", "inventory/supplier-check", { account: "a" });
     const describe = signIn?.describe;
     if (!describe) throw new Error("The script's tool says nothing of what it will do.");
     const { summary } = await describe({
@@ -635,7 +662,7 @@ describe("through the assistant", () => {
     const asked = await ask("uma", id, "start inventory/reorder for SKU-118, 40");
     const action = actionOf(asked.events);
     expect(action).toMatchObject({
-      tool: "start_inventory__reorder",
+      tool: "start",
       summary: "Start `inventory/reorder` with sku SKU-118, quantity 40.",
     });
     const runs = () =>
@@ -722,17 +749,14 @@ describe("through the assistant", () => {
   }, 60_000);
 
   test("a member who may not start the flow is not offered it, and is told so when they ask", async () => {
-    expect((await toolsOf("nina")).map((tool) => tool.name)).not.toContain(
-      "start_inventory__reorder",
-    );
+    // Nina may start no flow at all, so she is not offered start; run is hers.
+    expect((await toolsOf("nina")).map((tool) => tool.name)).not.toContain("start");
     const id = await conversation("nina");
     const asked = await ask("nina", id, "nina reorders SKU-118");
-    expect(offered()).not.toContain("start_inventory__reorder");
-    expect(offered()).toContain("run_inventory__quote");
+    expect(offered()).not.toContain("start");
+    expect(offered()).toContain("run");
     expect(actionOf(asked.events)).toBeUndefined();
-    expect(lastPrompt()).toContain(
-      "There is no tool start_inventory__reorder, or the person may not use it.",
-    );
+    expect(lastPrompt()).toContain("There is no tool start, or the person may not use it.");
     const text = asked.events
       .filter((one) => one.event === "text")
       .map((one) => one.data.delta)
@@ -863,4 +887,146 @@ describe("what the assistant reads of a run", () => {
       token: "t-live-55501",
     });
   }, 60_000);
+});
+
+// ---------------------------------------------------------------- one run tool, by path
+
+describe("run, start and describe take the path (#371)", () => {
+  test("an input that does not fit is the tool's error, every problem in words, and no card is drawn", async () => {
+    say("quote it wrongly", [
+      {
+        type: "tool_call",
+        id: "call_wrong",
+        name: "run",
+        input: { path: "inventory/quote", input: { sku: 118 } },
+      },
+    ]);
+    const id = await conversation("uma");
+    const asked = await ask("uma", id, "quote it wrongly");
+    expect(actionOf(asked.events)).toBeUndefined();
+    const prompt = lastPrompt();
+    expect(prompt).toContain(
+      "The input for `inventory/quote` does not fit what it takes, so nothing was run:",
+    );
+    expect(prompt).toContain("quantity");
+    expect(prompt).toContain("describe says what it takes.");
+  }, 60_000);
+
+  test("a path that is missing, of the other kind, or not the person's to start is refused by path", async () => {
+    const start = (await toolsOf("uma")).find((tool) => tool.name === "start");
+    await expect(start?.resolve?.({ path: "inventory/nothing" })).rejects.toThrow(
+      "There is no script or flow `inventory/nothing` in this workspace.",
+    );
+    await expect(start?.resolve?.({ path: "inventory/quote" })).rejects.toThrow(
+      "`inventory/quote` is a script: run it with run.",
+    );
+    // Someone who may start inventory/restock only is offered start, and refused the rest.
+    const restock = (
+      await t.db
+        .selectFrom("resource")
+        .select("id")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", "inventory/restock")
+        .executeTakeFirstOrThrow()
+    ).id;
+    const some = await workspaceTools(
+      t.kernel,
+      {
+        ...callerOf("uma"),
+        allowedMany: async (permission, targets) =>
+          targets.map((one) => permission === "flow_run:write" && one.resourceId === restock),
+      },
+      workspace(),
+      ASSISTANT,
+    );
+    const narrow = some.find((tool) => tool.name === "start");
+    expect(some.map((tool) => tool.name)).not.toContain("run");
+    expect(
+      (await narrow?.resolve?.({ path: "inventory/restock", input: { line, quantity: 1 } }))?.tool
+        .resourceId,
+    ).toBe(restock);
+    await expect(narrow?.resolve?.({ path: "inventory/reorder" })).rejects.toThrow(
+      "The person may not start `inventory/reorder`: that needs `flow_run:write`.",
+    );
+  });
+
+  test("describe says what a path does, what it takes, and whether the person may run it", async () => {
+    const of = async (who: string, path: string) =>
+      (await toolsOf(who)).find((tool) => tool.name === "describe")?.call({ path });
+    expect(await of("uma", "inventory/quote")).toEqual({
+      path: "inventory/quote",
+      kind: "script",
+      description: "Asks the supplier what an order would cost.",
+      input: ORDER_INPUT,
+      may: "run",
+    });
+    expect(await of("nina", "inventory/reorder")).toMatchObject({
+      path: "inventory/reorder",
+      kind: "flow",
+      may: "no",
+      why: "It needs `flow_run:write`, which the person lacks here.",
+    });
+    await expect(of("uma", "inventory/nothing")).rejects.toThrow(
+      "There is no script or flow `inventory/nothing` in this workspace.",
+    );
+  });
+
+  test("a renamed path is followed to what it names now, while its alias lasts", async () => {
+    const quote = await t.db
+      .selectFrom("resource")
+      .select(["id", "tenant_id"])
+      .where("workspace_id", "=", dev)
+      .where("path", "=", "inventory/quote")
+      .executeTakeFirstOrThrow();
+    await t.db
+      .insertInto("resource_alias")
+      .values({
+        workspace_id: dev,
+        path: "inventory/price",
+        tenant_id: quote.tenant_id,
+        resource_id: quote.id,
+        kind: "script",
+        expires_at: new Date(Date.now() + 86_400_000),
+      })
+      .execute();
+    try {
+      const given = { sku: "SKU-118", quantity: 2 };
+      const renamed = await resolvedOf("uma", "run", "inventory/price", given);
+      expect(renamed?.resourceId).toBe(quote.id);
+      expect(await renamed?.describe?.(given)).toEqual({
+        summary: "Run `inventory/quote` with sku SKU-118, quantity 2.",
+      });
+      const described = await (await toolsOf("uma"))
+        .find((tool) => tool.name === "describe")
+        ?.call({ path: "inventory/price" });
+      expect(described).toMatchObject({ path: "inventory/quote", renamedFrom: "inventory/price" });
+    } finally {
+      await t.db
+        .deleteFrom("resource_alias")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", "inventory/price")
+        .execute();
+    }
+  });
+});
+
+test("list_resources marks what the person may run or start here (#371)", async () => {
+  const listed = async (who: string) => {
+    const tools = await readTools(t.kernel, callerOf(who), workspace(), {
+      conversationId: "00000000-0000-0000-0000-000000000000",
+      tenantId: tenant,
+    });
+    const answer = (await tools.find((tool) => tool.name === "list_resources")?.call({})) as {
+      resources: { path: string; may?: string }[];
+    };
+    return Object.fromEntries(answer.resources.map((one) => [one.path, one.may]));
+  };
+  expect(await listed("uma")).toMatchObject({
+    "inventory/quote": "run",
+    "inventory/reorder": "start",
+  });
+  // Nina runs scripts and starts no flow.
+  const nina = await listed("nina");
+  expect(nina["inventory/quote"]).toBe("run");
+  expect(nina["inventory/reorder"]).toBeUndefined();
 });

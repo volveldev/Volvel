@@ -38,7 +38,7 @@ import {
   type AssistantTool,
   type ChatMode,
   gateOf,
-  inputProblem,
+  resolveCall,
   type Summary,
   summaryOf,
   type ToolChat,
@@ -447,21 +447,31 @@ export async function runReply(setup: ReplySetup): Promise<void> {
       }
 
       // The step asked for tools. Each input is checked; reads run; the rest wait for the person.
-      const decided = calls.map((call) => {
-        const tool = byName.get(call.name);
-        if (!tool) {
-          return {
-            call,
-            result: {
-              content: `There is no tool ${call.name}, or the person may not use it.`,
-              isError: true,
-            },
-          } as const;
-        }
-        const problem = inputProblem(tool, call.input);
-        if (problem) return { call, tool, result: { content: problem, isError: true } } as const;
-        return { call, tool, input: call.input as Record<string, unknown> } as const;
-      });
+      // `run` and `start` are resolved to the script's or flow's own tool, which every gate reads
+      // from here on: its card, its permission, and Auto's list by path (#371).
+      const decided = await Promise.all(
+        calls.map(async (call) => {
+          const called = byName.get(call.name);
+          if (!called) {
+            return {
+              call,
+              result: {
+                content: `There is no tool ${call.name}, or the person may not use it.`,
+                isError: true,
+              },
+            } as const;
+          }
+          const resolved = await resolveCall(called, call.input);
+          if ("problem" in resolved) {
+            return {
+              call,
+              tool: called,
+              result: { content: resolved.problem, isError: true },
+            } as const;
+          }
+          return { call, tool: resolved.tool, input: resolved.input } as const;
+        }),
+      );
       type Valid = (typeof decided)[number] & {
         tool: AssistantTool;
         input: Record<string, unknown>;
@@ -590,7 +600,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
               position,
               workspace_id: setup.workspaceId,
               tool: one.tool.name,
-              input: JSON.stringify(one.input),
+              input: JSON.stringify(one.call.input),
               permission: one.tool.permission ?? null,
               summary,
               diff: diff === undefined ? null : JSON.stringify(diff),
@@ -669,7 +679,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
             position: calls.indexOf(one.call),
             workspace_id: setup.workspaceId,
             tool: one.tool.name,
-            input: JSON.stringify(one.input),
+            input: JSON.stringify(one.call.input),
             permission: one.tool.permission ?? null,
             summary,
             diff: diff === undefined ? null : JSON.stringify(diff),

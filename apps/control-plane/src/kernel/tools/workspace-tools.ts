@@ -6,9 +6,9 @@
  * caller's to say.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import { leanSchema, refers } from "@volvel/assistant";
+import { type JSONValue, leanSchema, modelSchema, refers } from "@volvel/assistant";
 import { sql } from "@volvel/db";
-import { derivedToolName, type FlowBody } from "@volvel/manifest";
+import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
 import { figuresFor, TenantHealthAnswer } from "../../routes/figures.js";
 import type { Tool } from "../../routes/mcp-server.js";
 import { HttpError } from "../errors.js";
@@ -288,25 +288,16 @@ export async function workspaceTools(
 
   /** The tool each resource got, to give it again under the names it had before a rename. */
   const named = new Map<string, { prefix: string; name: string }>();
-  // Who may start each, asked once for all the scripts and once for all the flows: a list of
-  // tools is not a statement or two for each of them.
-  const mayStart = new Map<string, boolean>();
-  for (const [kind, permission] of [
-    ["script", "run:write"],
-    ["flow", "flow_run:write"],
-  ] as const) {
-    const these = resources.filter((one) => one.kind === kind);
-    const answers = await ctx.allowedMany(
-      permission,
-      these.map((one) => ({ ...target, resourceId: one.id })),
-    );
-    for (const [index, one] of these.entries()) mayStart.set(one.id, answers[index] === true);
-  }
+  /**
+   * The tool that runs or starts each script and flow the caller may run or start, by the
+   * resource's id: MCP lists each, the assistant reaches each through `run` and `start` (#371).
+   */
+  const byResource = new Map<string, Tool>();
+  const mayStart = await startable(ctx, target, resources);
   for (const resource of resources) {
-    if (tools.length >= MAX_TOOLS) break;
     const scope = { ...target, resourceId: resource.id };
     if (resource.kind === "script") {
-      if (mayStart.get(resource.id) !== true) continue;
+      if (!mayStart.has(resource.id)) continue;
       const body = resource.body as { description?: string; input?: unknown; output?: unknown };
       const declared = objectSchema(body.input);
       const keyName = keyArgument(declared);
@@ -314,7 +305,7 @@ export async function workspaceTools(
         prefix: "run",
         name: resource.meta.mcp?.name ?? toolName("run", resource.path),
       });
-      tools.push({
+      byResource.set(resource.id, {
         name: resource.meta.mcp?.name ?? toolName("run", resource.path),
         description:
           `Runs the script ${resource.path}. ${body.description ?? ""} Waits a short while for it to end.${retry(keyName)}`
@@ -370,23 +361,15 @@ export async function workspaceTools(
       });
     } else {
       const body = resource.body as unknown as FlowBody & { description?: string };
-      const manual = Object.values(body.nodes ?? {}).some(
-        (node) => node.type === "trigger" && node.trigger.type === "manual",
-      );
-      if (!manual || mayStart.get(resource.id) !== true) continue;
+      if (!mayStart.has(resource.id)) continue;
       // The manual trigger may declare what it takes. The first one is the one started.
-      const first = Object.values(body.nodes ?? {}).find(
-        (node) => node.type === "trigger" && node.trigger.type === "manual",
-      ) as { trigger: { input?: unknown } } | undefined;
-      const declared = first?.trigger.input
-        ? objectSchema(first.trigger.input)
-        : { type: "object", additionalProperties: true };
+      const declared = inputOf(resource);
       const keyName = keyArgument(declared);
       named.set(resource.id, {
         prefix: "start",
         name: resource.meta.mcp?.name ?? toolName("start", resource.path),
       });
-      tools.push({
+      byResource.set(resource.id, {
         name: resource.meta.mcp?.name ?? toolName("start", resource.path),
         description:
           `Starts the flow ${resource.path} and waits a short while for it to end. ${body.description ?? ""}${retry(keyName)}`
@@ -444,9 +427,18 @@ export async function workspaceTools(
     }
   }
 
+  // MCP lists a tool for each, up to MAX_TOOLS: an outside agent gets no cache, and reads each
+  // tool's schema. The assistant is given three tools that take the path instead, so its list
+  // stays the same size, and the same bytes, whatever the workspace holds (#371).
+  if (via === "mcp") {
+    tools.push(...[...byResource.values()].slice(0, MAX_TOOLS));
+  } else {
+    tools.push(...(await byPath(kernel, ctx, workspace, resources, byResource)));
+  }
+
   // A tool's name follows its path. After a rename the name it had still answers, while the
   // alias of the path lasts, and says in its description what to call instead.
-  if (named.size > 0) {
+  if (via === "mcp" && named.size > 0) {
     const aliases = await db
       .selectFrom("resource_alias")
       .select(["resource_id", "path", "expires_at"])
@@ -767,6 +759,236 @@ export async function workspaceTools(
       },
     });
   }
+  return tools;
+}
+
+/** A script or flow of the workspace, as `workspaceTools` reads it. */
+interface Runnable {
+  id: string;
+  kind: string;
+  path: string;
+  body: unknown;
+}
+
+/** The manual trigger a flow is started by, the first one, or none. */
+function manualTrigger(body: unknown): { input?: unknown } | undefined {
+  const nodes = Object.values((body as FlowBody | undefined)?.nodes ?? {});
+  const first = nodes.find((node) => node.type === "trigger" && node.trigger.type === "manual") as
+    | { trigger: { input?: unknown } }
+    | undefined;
+  return first?.trigger;
+}
+
+/** What a script or flow takes: its declared input, or anything at all when it declares none. */
+function inputOf(resource: Runnable): Record<string, unknown> {
+  if (resource.kind === "script") return objectSchema((resource.body as { input?: unknown }).input);
+  const trigger = manualTrigger(resource.body);
+  return trigger?.input
+    ? objectSchema(trigger.input)
+    : { type: "object", additionalProperties: true };
+}
+
+/**
+ * The scripts the caller may run and the flows they may start by hand, by id: a flow needs a
+ * manual trigger. Asked once for all the scripts and once for all the flows, since a list is not
+ * a statement or two for each. MCP's tools, the assistant's `run` and `start`, and what
+ * `list_resources` marks as runnable all read it (#371, POLISH-013).
+ */
+export async function startable(
+  ctx: Pick<Caller, "allowedMany">,
+  target: { tenantId: string; workspaceId: string },
+  resources: readonly { id: string; kind: string; body: unknown }[],
+): Promise<Set<string>> {
+  const may = new Set<string>();
+  for (const [kind, permission] of [
+    ["script", "run:write"],
+    ["flow", "flow_run:write"],
+  ] as const) {
+    const these = resources.filter(
+      (one) => one.kind === kind && (kind === "script" || manualTrigger(one.body) !== undefined),
+    );
+    if (these.length === 0) continue;
+    const answers = await ctx.allowedMany(
+      permission,
+      these.map((one) => ({ ...target, resourceId: one.id })),
+    );
+    for (const [index, one] of these.entries()) if (answers[index] === true) may.add(one.id);
+  }
+  return may;
+}
+
+/**
+ * The assistant's `run`, `start` and `describe` (#371): one tool for every script, one for every
+ * flow, each taking the path, and one that says what a path takes. A call is resolved to the
+ * script's or flow's own tool, the one MCP lists, so every check, card, audit entry and run record
+ * is that tool's, and a tenant admin's list of what Auto runs unasked still decides by path. A
+ * path renamed while its alias lasts is followed to the resource it names now.
+ */
+async function byPath(
+  kernel: Kernel,
+  ctx: Caller,
+  workspace: WorkspaceRef,
+  resources: Runnable[],
+  byResource: ReadonlyMap<string, Tool>,
+): Promise<Tool[]> {
+  if (resources.length === 0) return [];
+  const target = { tenantId: workspace.tenantId, workspaceId: workspace.id };
+  const aliases = await kernel.db
+    .selectFrom("resource_alias")
+    .select(["resource_id", "path"])
+    .where("workspace_id", "=", workspace.id)
+    .where(
+      "resource_id",
+      "in",
+      resources.map((one) => one.id),
+    )
+    .where("expires_at", ">", new Date())
+    .execute();
+  const byId = new Map(resources.map((one) => [one.id, one]));
+  const atPath = new Map(resources.map((one) => [one.path, one]));
+  for (const alias of aliases) {
+    const now = byId.get(alias.resource_id);
+    if (now && !atPath.has(alias.path)) atPath.set(alias.path, now);
+  }
+  const pathOf = (input: Record<string, unknown>) =>
+    typeof input.path === "string" ? input.path.trim().replace(/^\/+|\/+$/g, "") : "";
+  const missing = (path: string) =>
+    new HttpError(
+      404,
+      "not_found",
+      `There is no script or flow \`${path}\` in this workspace. list_resources lists them.`,
+    );
+
+  /** The tool that runs or starts `path`, named as the call was, or why there is none. */
+  const resolver =
+    (name: "run" | "start", kind: "script" | "flow") => async (call: Record<string, unknown>) => {
+      const path = pathOf(call);
+      const resource = atPath.get(path);
+      if (!resource) throw missing(path);
+      if (resource.kind !== kind) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          resource.kind === "script"
+            ? `\`${path}\` is a script: run it with run.`
+            : `\`${path}\` is a flow: start it with start.`,
+        );
+      }
+      const own = byResource.get(resource.id);
+      if (!own) {
+        throw new HttpError(
+          403,
+          "forbidden",
+          kind === "flow" && !manualTrigger(resource.body)
+            ? `The flow \`${resource.path}\` has no manual trigger, so it cannot be started by hand.`
+            : `The person may not ${name} \`${resource.path}\`: that needs \`${kind === "script" ? "run:write" : "flow_run:write"}\`.`,
+        );
+      }
+      const input = (call.input ?? {}) as Record<string, unknown>;
+      // The input is checked as the script or trigger declares it, and every problem is said, so
+      // the model can correct the call (#371).
+      const issues = validateJson(inputOf(resource), input);
+      if (issues.length > 0) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          `The input for \`${resource.path}\` does not fit what it takes, so nothing was ${name === "run" ? "run" : "started"}: ${issues
+            .slice(0, 10)
+            .map((issue) => `${issue.path} ${issue.message}`)
+            .join("; ")}. describe says what it takes.`,
+        );
+      }
+      return { tool: { ...own, name }, input };
+    };
+
+  const callSchema = (what: string): Record<string, unknown> => ({
+    type: "object",
+    properties: {
+      path: { type: "string", minLength: 1, maxLength: 300, description: `The ${what}'s path.` },
+      input: {
+        type: "object",
+        description: `What the ${what} takes, as describe says. Leave it out when it takes nothing.`,
+      },
+    },
+    required: ["path"],
+    additionalProperties: false,
+  });
+  /** The generic tool only resolves: a call is made with the tool it resolves to. */
+  const unresolved = async () => {
+    throw new HttpError(
+      500,
+      "internal_error",
+      "A run or start is made by the tool it resolves to.",
+    );
+  };
+  const tools: Tool[] = [];
+  const kinds = new Set([...byResource.keys()].map((id) => byId.get(id)?.kind));
+  if (kinds.has("script")) {
+    tools.push({
+      name: "run",
+      description:
+        "Runs a script of this workspace by its path, and waits a short while for it to end. Call describe first unless you know what it takes.",
+      inputSchema: callSchema("script"),
+      outputSchema: runAnswerSchema(undefined),
+      failed: endedBadly,
+      effect: "operate",
+      permission: "run:write",
+      resolve: resolver("run", "script"),
+      call: unresolved,
+    });
+  }
+  if (kinds.has("flow")) {
+    tools.push({
+      name: "start",
+      description:
+        "Starts a flow of this workspace by its path, through its manual trigger, and waits a short while for it to end. Call describe first unless you know what it takes.",
+      inputSchema: callSchema("flow"),
+      outputSchema: FLOW_ANSWER_SCHEMA,
+      failed: endedBadly,
+      effect: "operate",
+      permission: "flow_run:write",
+      resolve: resolver("start", "flow"),
+      call: unresolved,
+    });
+  }
+  tools.push({
+    name: "describe",
+    effect: "read",
+    description:
+      "Says what a script or flow of this workspace does, what it takes as input, and whether the person may run or start it.",
+    inputSchema: {
+      type: "object",
+      properties: { path: { type: "string", minLength: 1, maxLength: 300 } },
+      required: ["path"],
+      additionalProperties: false,
+    },
+    call: async (call) => {
+      const path = pathOf(call);
+      const resource = atPath.get(path);
+      if (!resource) throw missing(path);
+      const own = byResource.get(resource.id);
+      // What a person may neither read nor run is not there, to them.
+      if (!own && !(await ctx.allowed("resource:read", { ...target, resourceId: resource.id }))) {
+        throw missing(path);
+      }
+      const script = resource.kind === "script";
+      const body = resource.body as { description?: string };
+      const why = own
+        ? undefined
+        : !script && !manualTrigger(resource.body)
+          ? "It has no manual trigger: it starts only on its own triggers."
+          : `It needs \`${script ? "run:write" : "flow_run:write"}\`, which the person lacks here.`;
+      return {
+        path: resource.path,
+        kind: resource.kind,
+        ...(resource.path !== path ? { renamedFrom: path } : {}),
+        ...(body.description ? { description: body.description } : {}),
+        input: modelSchema(inputOf(resource)) as JSONValue,
+        may: own ? (script ? "run" : "start") : "no",
+        ...(why ? { why } : {}),
+      };
+    },
+  });
   return tools;
 }
 

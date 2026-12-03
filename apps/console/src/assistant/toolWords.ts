@@ -42,6 +42,14 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
     }
     case "read_resource":
       return `Read ${named(given.path, "a resource")}`;
+    // One run, start and describe for every script and flow, by path (#371). A run or start that
+    // was carried out is its card; its line is one the instance refused before a card was drawn.
+    case "describe":
+      return `Read what ${named(given.path, "a script or flow")} takes`;
+    case "run":
+      return `Run ${named(given.path, "a script")}`;
+    case "start":
+      return `Start ${named(given.path, "a flow")}`;
     case "list_tables":
       return "Listed the tables";
     case "describe_table":

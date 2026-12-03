@@ -37,10 +37,11 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * The most the assistant's list on Fernhill may be. It was 28,462 bytes in 48 tools before #370,
  * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46, #373's
  * `changes` on draft_flow and draft_table to 25,985, and #372's `version`, `part`, `step`,
- * `item` and `limit` of the reading tools further. A change that
- * grows it past this raises it here, and says why; #371 (one run tool) lowers it.
+ * `item` and `limit` of the reading tools further, to about 26,460. #371's one run, start and
+ * describe, in place of a tool for each script and flow, took it to 18,868 in 28, and it no
+ * longer grows with the workspace. A change that grows it past this raises it here, and says why.
  */
-const BUDGET = 27_000;
+const BUDGET = 19_000;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };
@@ -133,15 +134,16 @@ test("the assistant is not offered the step and seed scripts, nor MCP's run read
   ]) {
     expect(names, left).not.toContain(left);
   }
-  // What it reads runs with, and the rest of Fernhill's scripts and flows, are there.
-  for (const kept of [
-    "read_run",
-    "read_flow_run",
-    "run_inventory__check",
-    "start_inventory__reorder",
-  ]) {
+  // What it reads runs with, and the one run, start and describe for every script and flow.
+  for (const kept of ["read_run", "read_flow_run", "run", "start", "describe"]) {
     expect(names, kept).toContain(kept);
   }
+});
+
+test("the assistant gets no tool for each script or flow: run and start take the path (#371)", () => {
+  const names = lists.assistant.map((tool) => tool.name);
+  expect(names.filter((name) => /^(run|start)_/.test(name))).toEqual([]);
+  expect(lists.mcp.map((tool) => tool.name)).toContain("start_inventory__reorder");
 });
 
 test("no schema the assistant sends carries the console's keywords, titles or each tool's workspace", () => {

@@ -9,6 +9,7 @@ import { validateJson } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
 import type { Db } from "../audit.js";
 import { boundInside } from "../authorize.js";
+import { HttpError } from "../errors.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { inputWords } from "../tools/words.js";
@@ -248,4 +249,26 @@ export function inputProblem(tool: AssistantTool, input: JSONValue): string | un
     .slice(0, 10)
     .map((issue) => `${issue.path} ${issue.message}`)
     .join("; ")}.`;
+}
+
+/**
+ * The tool a call is made with, and its input: the tool called, or, for `run` and `start`, the
+ * script's or flow's own tool and the input it is given (#371). Every gate reads what this
+ * returns. What is wrong with the call is said in words for the model, and nothing runs.
+ */
+export async function resolveCall(
+  tool: AssistantTool,
+  input: JSONValue,
+): Promise<{ tool: AssistantTool; input: Record<string, unknown> } | { problem: string }> {
+  const problem = inputProblem(tool, input);
+  if (problem) return { problem };
+  const given = input as Record<string, unknown>;
+  if (!tool.resolve) return { tool, input: given };
+  try {
+    const resolved = await tool.resolve(given);
+    return { tool: resolved.tool as AssistantTool, input: resolved.input };
+  } catch (error) {
+    if (error instanceof HttpError && error.statusCode < 500) return { problem: error.message };
+    throw error;
+  }
 }

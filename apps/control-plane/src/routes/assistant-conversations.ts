@@ -25,6 +25,20 @@ import {
   toPage,
 } from "./shared.js";
 
+/**
+ * What an action's card lists as its inputs: what the tool was given, or, for `run` and `start`,
+ * what the script or flow at the path is given (#371).
+ */
+function givenOf(action: { tool: string; input: unknown }): Record<string, unknown> | undefined {
+  const record = (value: unknown) =>
+    value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  const input = record(action.input);
+  if (input && (action.tool === "run" || action.tool === "start")) return record(input.input) ?? {};
+  return input;
+}
+
 const READ = "assistant:read";
 const WRITE = "assistant:write";
 
@@ -474,9 +488,9 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
         const tools = new Map<string, Awaited<ReturnType<typeof workspaceTools>>>();
         const shown = new Map<string, Record<string, unknown>>();
         for (const action of actions) {
-          const input = action.input;
+          const input = givenOf(action);
           if (!action.workspace_id || !action.workspace_slug) continue;
-          if (input === null || typeof input !== "object" || Array.isArray(input)) continue;
+          if (input === undefined) continue;
           if (
             !/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(
               JSON.stringify(input),
@@ -499,16 +513,13 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
           }
           const tool = offered.find((one) => one.name === action.tool);
           if (!tool) continue;
-          shown.set(
-            action.id,
-            await rowsInWords(
-              kernel,
-              caller,
-              workspace,
-              tool.inputSchema,
-              input as Record<string, unknown>,
-            ),
-          );
+          // `run` and `start` take the path: its script's or flow's schema says what names a row.
+          const schema = tool.resolve
+            ? (await tool.resolve(action.input as Record<string, unknown>).catch(() => undefined))
+                ?.tool.inputSchema
+            : tool.inputSchema;
+          if (!schema) continue;
+          shown.set(action.id, await rowsInWords(kernel, caller, workspace, schema, input));
         }
         return {
           ...conversationOf(row),
@@ -536,12 +547,9 @@ export function assistantConversationRoutes(kernel: Kernel): FastifyPluginAsyncT
             diff: action.diff ?? null,
             status: action.status,
             callId: action.call_id,
-            inputs: Object.entries(
-              shown.get(action.id) ??
-                (action.input && typeof action.input === "object" && !Array.isArray(action.input)
-                  ? (action.input as Record<string, unknown>)
-                  : {}),
-            ).map(([name, value]) => ({ name, value: valueWords(name, value) })),
+            inputs: Object.entries(shown.get(action.id) ?? givenOf(action) ?? {}).map(
+              ([name, value]) => ({ name, value: valueWords(name, value) }),
+            ),
             workspace:
               action.workspace_id && action.workspace_slug && action.workspace_name
                 ? {
