@@ -25,7 +25,7 @@ The button, the shortcut and the two entries are drawn only for a person who hol
 
 The panel has two tabs, **Help** and **Assistant** (the tab list is named "Beside the work"), at its top beside its close button, the X. The tabs show only for a person who has the assistant. :kbd[F1] shows the help and :kbd[⌘J] shows the assistant, each closing the panel when its own tab is already showing; :kbd[←], :kbd[→], :kbd[Home] and :kbd[End] on the tabs move between them. While the assistant does something and the help is showing, or the panel is closed, the **Assistant** tab carries a dot until you show it.
 
-The panel itself never scrolls. Its tabs, the chat's title and buttons stay at the top and the message box at the bottom; only the conversation scrolls, and on **Help** only the page. Each tab keeps its place: the help its page and where you were on it, the chat where you were in it, for each chat, and the words you typed. Moving between the tabs, opening another chat from **Chats** and back, or closing the panel and opening it again keeps it, until the page is reloaded.
+The panel itself never scrolls. Its tabs, the chat's title and buttons stay at the top and the message box at the bottom; only the conversation scrolls, and on **Help** only the page. Each tab keeps its place: the help its page and where you were on it, the chat where you were in it, for each chat, and the words you typed. Moving between the tabs, opening another chat from **Chats** and back, or closing the panel and opening it again keeps it. Where you were scrolled is kept until the page is reloaded.
 
 A link to the help in a reply opens it on the **Help** tab, with the line "Opened from your chat" and a **Back to chat** button. **Back to chat**, or the **Assistant** tab, shows the same chat where you left it.
 
@@ -35,11 +35,21 @@ A link to the help in a reply opens it on the **Help** tab, with the line "Opene
 
 | Window width | Placement |
 | --- | --- |
-| 1280 px and wider, and no inspector docked beside a list; or 1680 px and wider | Docked beside the work, 380 px wide. The page makes room for it and gives it back when it closes. |
+| 1280 px and wider, and no inspector docked beside a list; or 1680 px and wider | Docked beside the work, 420 px wide until you [resize it](#resizing). The page makes room for it and gives it back when it closes. |
 | 768 px up to the above, or while an inspector already sits beside a list below 1680 px | Over the right edge, 380 px wide, on a scrim. A click on the scrim closes it. |
 | Under 768 px | The whole screen. The message box stays above the on-screen keyboard. |
 
 The panel is never a dialog: nothing behind it is dimmed out of reach, and the keyboard is not held in it. :kbd[Esc] closes it while focus is inside it, unless text is selected in the message box or a popover inside it is open. When it closes, focus goes back to what had it when the panel opened.
+
+### Resizing
+
+Docked, the panel's left edge sets its width. Point at it and it shows a grip; drag it, and the width shows beside it in pixels until you let go. The width runs from 340 px to half the window, and a window made narrower makes the panel fit again. A double-click on the edge puts it back to 420 px.
+
+The edge can take focus with :kbd[Tab]. It is a separator named "Resize the panel" whose value is the width: :kbd[←] makes the panel 16 px wider, :kbd[→] 16 px narrower, and :kbd[Home] puts it back to 420 px. Over the right edge and on a phone the panel keeps its own width and has no edge to drag.
+
+### Kept for the tab
+
+The browser tab keeps the panel for each tenant until it is closed: whether it is open, its width, its tab, the page of the help, and the chat. A reload opens it as it was, and focus stays on the page. Opened again from the header, :kbd[F1] or :kbd[⌘J], it opens as you last had it, on the tab you asked for. None of it is kept on the server or follows you to another device, and signing out forgets it.
 
 ## Controls
 
@@ -306,6 +316,8 @@ The panel asks again whether you have it after any of these refusals.
 | :kbd[F1] | Anywhere except inside the assistant | Shows the help, or closes the panel when it shows. |
 | :kbd[F1] | Inside the assistant panel | Opens the help on this page, the topic `volvel-assistant`, in the **Help** tab. |
 | :kbd[←] :kbd[→] | The tabs | Move between **Help** and **Assistant**. |
+| :kbd[←] :kbd[→] | The panel's left edge, docked | Make the panel 16 px wider or narrower. |
+| :kbd[Home] | The panel's left edge, docked | Puts the panel back to 420 px. |
 | :kbd[Enter] | Message box | Sends. Not while an input method is composing text. |
 | :kbd[Shift+Enter] | Message box | A new line. |
 | :kbd[Esc] | In the panel | Closes it, and gives focus back. In the [Chats view](#the-chats-view) it goes back to the chat instead. |

@@ -1,6 +1,7 @@
 import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { CLOCK, fileName, missing, SHOTS, writeIndex } from "../packages/docs/screenshots.mjs";
+import { forgetPanel } from "./panel.ts";
 import { scenes as access } from "./scenes/access.ts";
 import { scenes as appBuilder } from "./scenes/app-builder.ts";
 import { scenes as apps } from "./scenes/apps.ts";
@@ -375,6 +376,9 @@ test("the pictures the documentation shows are taken @fernhill @docs", async ({ 
         (one) => one.themes.includes(theme) && who(one).email === as,
       )) {
         await shown.setViewportSize(shot.viewport);
+        // Each picture starts as its address does: the panel the last one opened, which the tab
+        // keeps (#386), is not carried into it.
+        await forgetPanel(shown);
         await shown.goto(
           shot.address.startsWith("/") ? shot.address : `${built[shot.setup].at}/${shot.address}`,
         );

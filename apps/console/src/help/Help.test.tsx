@@ -279,7 +279,7 @@ describe("the help panel", () => {
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });
 
-  test("beside the work, the room it takes is given and taken back over the sheets' time, as the inspector's is", async () => {
+  test("beside the work, the room it takes is given and taken back as the inspector's is, over the panel's own 200 ms (#386)", async () => {
     show(<Screen />);
     act(() => openHelp("data-tables"));
     const shell = panel().parentElement as HTMLElement;
@@ -287,10 +287,12 @@ describe("the help panel", () => {
     // The column that makes room is the one that moves, from none to the panel's own width.
     expect(wrap.hasAttribute("data-drawer")).toBe(true);
     expect(wrap.style.width).toBe("0px");
-    expect(wrap.className).toContain("transition-[width] motion-slow");
+    // Easing out as it arrives, and in as it leaves.
+    expect(wrap.className).toContain("transition-[width] motion-dock");
     expect(wrap.className).toContain("overflow-hidden");
     act(() => closeHelp());
     expect(wrap.hasAttribute("data-ending-style")).toBe(true);
+    expect(wrap.className).toContain("transition-[width] motion-dock-leave");
     expect(panel().hasAttribute("inert")).toBe(true);
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });
@@ -320,12 +322,31 @@ describe("the help panel", () => {
     await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
   });
 
-  test("with reduced motion it goes at once", async () => {
+  test("with reduced motion it fades in and out where it stands, and does not slide (#386)", async () => {
     still = true;
+    const faded: { opacity: number }[][] = [];
+    const animate = vi
+      .spyOn(HTMLElement.prototype, "animate")
+      .mockImplementation(function (this: HTMLElement, frames) {
+        faded.push(frames as { opacity: number }[]);
+        const move = {
+          onfinish: null as null | (() => void),
+          finished: Promise.resolve(),
+          cancel: () => {},
+        };
+        setTimeout(() => move.onfinish?.(), 0);
+        return move as unknown as Animation;
+      });
     show(<Screen />);
     act(() => openHelp("data-tables"));
+    const wrap = panel().parentElement?.parentElement as HTMLElement;
+    // No room is given over time: it is there at once, and fades in.
+    expect(wrap.style.width).toBe("");
+    expect(faded[0]?.map((frame) => frame.opacity)).toEqual([0, 1]);
     act(() => closeHelp());
-    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(faded[1]?.map((frame) => frame.opacity)).toEqual([1, 0]);
+    await waitFor(() => expect(screen.queryByRole("complementary")).toBeNull());
+    animate.mockRestore();
   });
 
   test("a link inside it opens the next page inside it, and Back returns to the screen's", async () => {

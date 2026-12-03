@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { forgetPanel } from "./panel.ts";
 import { signInWithPassword } from "./sign-in.ts";
 import { type Browser, test as base, expect, type Page } from "./test.ts";
 
@@ -579,6 +580,7 @@ export const NOT_MEASURED: string[] = [];
 
 /** Opens an address and waits until the screen has loaded. */
 export async function open(page: Page, path: string) {
+  await forgetPanel(page);
   if (path === "/") {
     // Opened fresh, "/" reopens the last place a member was: the list is reached from inside.
     await page.goto("/instance/members");

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { openAssistant, useHelp } from "../help/store.ts";
+import { getSlot, openAssistant, useHelp } from "../help/store.ts";
 import { useQueryValue } from "../router.tsx";
 
 /** The address's name for the assistant's conversation. */
@@ -17,9 +17,13 @@ export function useAssistantInAddress(tenantId: string | undefined) {
   const slot = useHelp();
   // The address last acted on, so that the address the slot itself wrote is not read as a request.
   const handled = useRef<string | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run again as the slot changes, read as it is now
   useEffect(() => {
     if (!tenantId) return;
-    const showing = slot.open && slot.tab === "assistant" ? (slot.conversation ?? "") : null;
+    // The slot as it is now, which a reload may have put back since this render (#386): an address
+    // that asks for what it already shows is not a request to open it again.
+    const now = getSlot();
+    const showing = now.open && now.tab === "assistant" ? (now.conversation ?? "") : null;
     if (asked !== null && asked !== handled.current && asked !== showing) {
       handled.current = asked;
       openAssistant(asked === "" ? null : asked);

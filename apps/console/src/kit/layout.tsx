@@ -152,38 +152,81 @@ function useSayDocked(open: boolean) {
 /** As long as `motion-slow` and a little more, in case the browser never says the move ended. */
 const DOCKING_MS = 280;
 
+/** Under reduced motion, how long the docked Help and Assistant panel fades in or out (#386). */
+const FADE_MS = 200;
+
 /**
  * Makes room for the docked inspector and takes it away again, over
  * `motion-slow`. The panel keeps its own width throughout and is uncovered,
  * so its text never reflows while it moves. The inspector and the help panel
  * both dock through it, so what is beside them gives and takes room smoothly. Under reduced motion it is there
  * or it is not.
+ *
+ * The help panel's (#386) is quicker, easing out as it arrives and in as it leaves (`speed`), and
+ * under reduced motion fades in and out where it stands (`fade`).
  */
 export function Docking({
   open,
   children,
+  speed = "sheet",
+  fade = false,
 }: {
   open: boolean;
   children: (leaving: boolean) => ReactNode;
+  /** The sheets' time, or the docked Help and Assistant panel's. */
+  speed?: "sheet" | "dock";
+  /** Under reduced motion, fades rather than appearing and going at once. */
+  fade?: boolean;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
+  const fading = useRef<Animation | undefined>(undefined);
+  /** Under reduced motion, the panel's opacity from one end to the other, where the browser can. */
+  const fadeTo = (shown: boolean, then?: () => void) => {
+    const panel = wrap.current?.firstElementChild as HTMLElement | null | undefined;
+    fading.current?.cancel();
+    fading.current = undefined;
+    if (!fade || typeof panel?.animate !== "function") {
+      then?.();
+      return;
+    }
+    const move = panel.animate([{ opacity: shown ? 0 : 1 }, { opacity: shown ? 1 : 0 }], {
+      duration: FADE_MS,
+      easing: shown ? "ease-out" : "ease-in",
+      fill: "forwards",
+    });
+    // Cancelling it rejects what it promised, which nobody waits on.
+    move.finished.catch(() => {});
+    fading.current = move;
+    move.onfinish = () => {
+      if (fading.current !== move) return;
+      fading.current = undefined;
+      // Arrived: the panel's own opacity again. Gone: it stays faded until it is taken away.
+      if (shown) move.cancel();
+      then?.();
+    };
+  };
   const [present, setPresent] = useState(open);
   // How much room it is given: none, a number of pixels while it moves, or its own once open.
   // It starts with none, so a panel that arrives already open slides in as well.
   const [room, setRoom] = useState<number | undefined>(0);
   const was = useRef(open);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `fadeTo` reads only refs and props
   useLayoutEffect(() => {
     if (was.current === open) return;
     was.current = open;
     if (open) {
+      fading.current?.cancel();
+      fading.current = undefined;
       setPresent(true);
       setRoom(0);
       return;
     }
     if (reducedMotion()) {
-      setPresent(false);
-      setRoom(0);
+      fadeTo(false, () => {
+        setPresent(false);
+        setRoom(0);
+      });
       return;
     }
     const node = wrap.current;
@@ -196,11 +239,13 @@ export function Docking({
   }, [open]);
 
   // Once it is on the page with no room, give it the room its panel wants.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `fadeTo` reads only refs and props
   useLayoutEffect(() => {
     const node = wrap.current;
     if (!open || !present || room !== 0 || !node) return;
     if (reducedMotion()) {
       setRoom(undefined);
+      fadeTo(true);
       return;
     }
     const wanted = (node.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0;
@@ -229,7 +274,7 @@ export function Docking({
       data-starting-style={open && room === 0 ? "" : undefined}
       data-ending-style={open ? undefined : ""}
       style={moving ? { width: room } : undefined}
-      className={`flex shrink-0 justify-start ${moving ? "overflow-hidden transition-[width] motion-slow" : ""}`}
+      className={`flex shrink-0 justify-start ${!moving ? "" : speed === "sheet" ? "overflow-hidden transition-[width] motion-slow" : open ? "overflow-hidden transition-[width] motion-dock" : "overflow-hidden transition-[width] motion-dock-leave"}`}
     >
       {children(!open)}
     </div>
