@@ -83,6 +83,13 @@ Before adding a dependency, check that:
 
 Adding a license to the allowlist is a decision for the owner.
 
+Two checks read `pnpm-lock.yaml` on every pull request and every Monday (the Audit workflow), each against its own database of advisories:
+
+- **Production dependencies have no high advisory**: `pnpm audit --prod --audit-level high`, against npm's database, for what ships.
+- **Dependencies have no known advisory (OSV)**: OSV-Scanner, against OSV.dev, which also carries GitHub's advisories and the OpenSSF's reports of malicious packages, for every dependency, development ones included, at any severity. Its results also go to code scanning, beside CodeQL's.
+
+To accept an advisory OSV-Scanner reports instead of fixing it, add an entry to `osv-scanner.toml`: its `id`, a `reason` that says why and what will end it, and an `ignoreUntil` no more than 90 days away. Once that date passes the job fails, naming the entry, until the advisory is fixed or given a new reason and date. Accepting one in a production dependency is the owner's say. A malicious-package report (an id starting `MAL-`) is never accepted: the package is removed. `scripts/osv-ignores.mjs` checks the file.
+
 ## Database
 
 - Only `packages/db` talks to Postgres. Everything else goes through the tenant router: `router.platform()` for instance-level tables, `router.forTenant(id)` for anything that belongs to a tenant.
