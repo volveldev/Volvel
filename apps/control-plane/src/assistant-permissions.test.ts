@@ -207,7 +207,6 @@ describe("the summary in the instructions", () => {
       expect(await summaryOf("devi")).toMatch(
         /No, as the tenant turned off code written in the console: draft scripts\./,
       );
-      expect(await namesOf("devi")).not.toContain("draft_script");
     } finally {
       await t.admin.patch(`/tenants/${tenant}`, { consoleCode: true });
     }
@@ -237,25 +236,22 @@ describe("the summary in the instructions", () => {
 });
 
 describe("the tools offered", () => {
-  test("Devi is not offered decide_approval; Dan not draft_script; production not the drafts", async () => {
+  test("Devi is not offered decide_approval, and production is not offered the drafts", async () => {
     expect(await namesOf("ada")).toEqual(
-      expect.arrayContaining(["decide_approval", "draft_flow", "draft_script", "can_i"]),
+      expect.arrayContaining(["decide_approval", "draft_resource", "can_i"]),
     );
     expect(await namesOf("devi")).not.toContain("decide_approval");
-    expect(await namesOf("devi")).toContain("draft_script");
-    const dan = await namesOf("dan");
-    expect(dan).toContain("draft_flow");
-    expect(dan).not.toContain("draft_script");
-    const inProduction = await namesOf("ada", prodWs());
-    for (const name of ["draft_flow", "draft_script", "draft_table"]) {
-      expect(inProduction).not.toContain(name);
-    }
+    expect(await namesOf("devi")).toContain("draft_resource");
+    // Dan may draft flows and tables: the one draft tool is his, and scripts are said to need
+    // `code:write` in the summary and by can_i.
+    expect(await namesOf("dan")).toContain("draft_resource");
+    expect(await namesOf("ada", prodWs())).not.toContain("draft_resource");
   });
 
   test("a grant on one script offers what that script needs, and nothing it can never use", async () => {
     const names = await namesOf("pat");
     expect(names).toEqual(expect.arrayContaining(["run", "describe", "cancel_run", "can_i"]));
-    for (const name of ["start", "cancel_flow_run", "pause_trigger", "draft_flow"]) {
+    for (const name of ["start", "cancel_flow_run", "pause_trigger", "draft_resource"]) {
       expect(names).not.toContain(name);
     }
   });
