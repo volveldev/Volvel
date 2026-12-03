@@ -17,9 +17,26 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
  * open, the draft is saved on the server at Do it, with the revision check, as the editor saves.
  */
 
-/** A change to a draft, as the assistant's draft tools write it on the card (the action's `diff`). */
+/** The kinds the assistant drafts by path (#376), each saved as its editor saves it. */
+export const DRAFT_KINDS = [
+  "flow",
+  "script",
+  "table",
+  "dashboard",
+  "app",
+  "interface",
+  "doc",
+  "query",
+  "schedule",
+  "trigger",
+] as const;
+export type DraftKind = (typeof DRAFT_KINDS)[number];
+export const isDraftKind = (kind: unknown): kind is DraftKind =>
+  (DRAFT_KINDS as readonly unknown[]).includes(kind);
+
+/** A change to a draft, as the assistant's draft tool writes it on the card (the action's `diff`). */
 export interface DraftProposal {
-  kind: "flow" | "script" | "table";
+  kind: DraftKind;
   path: string;
   file: string;
   before: string;
@@ -31,6 +48,8 @@ export interface DraftProposal {
   parts: string[];
   body: { before: Record<string, unknown> | null; after: Record<string, unknown> };
   link: string;
+  /** What the draft does outside once deployed: a schedule that starts runs, a public address (#376). */
+  reaches?: string[];
 }
 
 /** What applying a proposal in an open editor came to. */
@@ -39,10 +58,17 @@ export type Applied =
   | { applied: false; reason: "changed" | "not_open" | "read_only"; words: string };
 
 /** What each kind is called, in "This flow changed since the assistant read it." */
-const NOUNS: Record<DraftProposal["kind"], string> = {
+const NOUNS: Record<DraftKind, string> = {
   flow: "flow",
   script: "script",
   table: "table",
+  dashboard: "dashboard",
+  app: "app",
+  interface: "app",
+  doc: "page",
+  query: "query",
+  schedule: "schedule",
+  trigger: "trigger",
 };
 
 /** What a person is told while a change is applied, and after it is refused. */
@@ -65,7 +91,7 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
-/** The value at a part: `nodes/start` is `body.nodes.start`, `edges` is `body.edges`. */
+/** The value at a part: `nodes/start` is `body.nodes.start`, `edges` is `body.edges`, `widgets` is `body.widgets`. */
 function partOf(body: Record<string, unknown> | null, part: string): unknown {
   const [head = "", ...rest] = part.split("/");
   const top = body?.[head];
@@ -124,7 +150,7 @@ const changed = () => {
 };
 
 /** Whether the draft is open in an editor in this tab, which then takes the change by Apply. */
-export const openEditorFor = (kind: DraftProposal["kind"], path: string): boolean =>
+export const openEditorFor = (kind: DraftKind, path: string): boolean =>
   [...open].some((one) => one.kind === kind && one.path === path);
 
 /** `openEditorFor`, kept current as editors open and close: the card's Apply follows it. */
@@ -139,11 +165,7 @@ export function useEditorOpenFor(kind: string | undefined, path: string | undefi
     () => opened,
     () => opened,
   );
-  return (
-    (kind === "flow" || kind === "script" || kind === "table") &&
-    path !== undefined &&
-    openEditorFor(kind, path)
-  );
+  return isDraftKind(kind) && path !== undefined && openEditorFor(kind, path);
 }
 
 /** Applies a proposal in the editor that has its draft open, or says why it was not. */

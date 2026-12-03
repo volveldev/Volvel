@@ -6,7 +6,13 @@ import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
 import { ObjectLink, triggerKey } from "../kit/objects.tsx";
-import { applyInEditor, type DraftProposal, useEditorOpenFor } from "../kit/proposals.tsx";
+import {
+  applyInEditor,
+  type DraftKind,
+  type DraftProposal,
+  isDraftKind,
+  useEditorOpenFor,
+} from "../kit/proposals.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
@@ -28,7 +34,7 @@ export const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
   const one = diff as Partial<DraftProposal> | null | undefined;
   return one &&
     typeof one.path === "string" &&
-    (one.kind === "flow" || one.kind === "script" || one.kind === "table") &&
+    isDraftKind(one.kind) &&
     Array.isArray(one.parts) &&
     one.body
     ? (one as DraftProposal)
@@ -430,6 +436,19 @@ export function ActionCard({
         </p>
       ) : null}
       {rows.length > 0 ? <KeyValues stacked rows={rows} /> : null}
+      {proposal?.reaches?.length ? (
+        // What the draft does outside once deployed, before the person says yes to it (#376).
+        <div className="flex min-w-0 flex-col gap-1 text-meta" data-testid="draft-reaches">
+          <p className="m-0 font-medium text-ink">Once deployed</p>
+          <ul className="m-0 flex list-disc flex-col gap-1 pl-5 text-attention [overflow-wrap:anywhere]">
+            {proposal.reaches.map((one) => (
+              <li key={one}>
+                <ReplyText text={one} />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {diff ? (
         <div className="flex min-w-0 flex-col gap-1">
           <DiffView
@@ -461,7 +480,7 @@ export function ActionCard({
               : !onDecide
                 ? "Waits for you once the reply ends."
                 : here
-                  ? `The ${proposal?.kind ?? "draft"} is open here: Apply puts the change in its editor as one step to undo.`
+                  ? `The ${proposal ? kindLabel(proposal.kind).toLowerCase() : "draft"} is open here: Apply puts the change in its editor as one step to undo.`
                   : "Nothing is done until you press Do it."}
           </p>
         )}
@@ -523,8 +542,20 @@ export function ActionCard({
   );
 }
 
-const kindLabel = (kind: DraftProposal["kind"]) =>
-  kind === "flow" ? "Flow" : kind === "script" ? "Script" : "Table";
+/** What the card's row names the draft by. */
+const KIND_LABELS: Record<DraftKind, string> = {
+  flow: "Flow",
+  script: "Script",
+  table: "Table",
+  dashboard: "Dashboard",
+  app: "App",
+  interface: "Interface",
+  doc: "Page",
+  query: "Query",
+  schedule: "Schedule",
+  trigger: "Trigger",
+};
+const kindLabel = (kind: DraftKind) => KIND_LABELS[kind];
 
 /** The record of a change that was not done, in words. */
 export function outcomeWords(

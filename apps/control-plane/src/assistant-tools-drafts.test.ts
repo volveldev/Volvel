@@ -316,6 +316,7 @@ beforeAll(async () => {
   await person("bea", builder); // builds: flows, scripts and tables, and reads deployments
   await person("dan", flowsOnly); // writes resources, but not code
   await person("vic", reader); // reads only
+  await person("ida", await role("interface_maker", ["*:read", "interface:write"])); // apps only
 
   await alice.put(`/tenants/${tenant}/assistant/settings`, {
     provider: "anthropic",
@@ -326,7 +327,8 @@ beforeAll(async () => {
 
   say(
     "make a flow that asks a manager to approve orders over 5000",
-    callOf("call_flow", "draft_flow", {
+    callOf("call_flow", "draft_resource", {
+      kind: "flow",
       path: "inventory/large-orders",
       title: "Large orders",
       body: LARGE_ORDERS,
@@ -336,7 +338,8 @@ beforeAll(async () => {
   );
   say(
     "make reorder place two",
-    callOf("call_reorder", "draft_flow", {
+    callOf("call_reorder", "draft_resource", {
+      kind: "flow",
       path: "inventory/reorder",
       body: {
         ...REORDER,
@@ -347,7 +350,8 @@ beforeAll(async () => {
   );
   say(
     "write big orders backwards",
-    callOf("call_backwards", "draft_flow", {
+    callOf("call_backwards", "draft_resource", {
+      kind: "flow",
       path: "inventory/big-orders",
       body: BIG_ORDERS_BACKWARDS,
     }),
@@ -355,7 +359,8 @@ beforeAll(async () => {
   );
   say(
     "retitle the big orders approval",
-    callOf("call_retitle", "draft_flow", {
+    callOf("call_retitle", "draft_resource", {
+      kind: "flow",
       path: "inventory/big-orders",
       body: BIG_ORDERS_RETITLED,
     }),
@@ -363,7 +368,8 @@ beforeAll(async () => {
   );
   say(
     "write a script that adds one",
-    callOf("call_script", "draft_script", {
+    callOf("call_script", "draft_resource", {
+      kind: "script",
       path: "maths/add-one",
       source: "export default { execute: async (input: { n: number }) => ({ n: input.n + 1 }) };\n",
     }),
@@ -371,8 +377,9 @@ beforeAll(async () => {
   );
   say(
     "add a notes column to suppliers",
-    callOf("call_table", "draft_table", {
-      name: "suppliers",
+    callOf("call_table", "draft_resource", {
+      kind: "table",
+      path: "suppliers",
       body: { columns: { name: { type: "text" }, notes: { type: "text" } } },
     }),
     [{ type: "text", text: "The draft is saved; deploy it to add the column." }],
@@ -380,10 +387,20 @@ beforeAll(async () => {
   say(
     "draft everything in production",
     [
-      ...callOf("call_p1", "draft_flow", { path: "inventory/p", body: REORDER, create: true }),
-      ...callOf("call_p2", "draft_script", { path: "maths/p", source: "export default {};\n" }),
-      ...callOf("call_p3", "draft_table", {
-        name: "p",
+      ...callOf("call_p1", "draft_resource", {
+        kind: "flow",
+        path: "inventory/p",
+        body: REORDER,
+        create: true,
+      }),
+      ...callOf("call_p2", "draft_resource", {
+        kind: "script",
+        path: "maths/p",
+        source: "export default {};\n",
+      }),
+      ...callOf("call_p3", "draft_resource", {
+        kind: "table",
+        path: "p",
         body: { columns: { a: { type: "text" } } },
       }),
     ],
@@ -391,7 +408,8 @@ beforeAll(async () => {
   );
   say(
     "retitle the patched approval",
-    callOf("call_patch", "draft_flow", {
+    callOf("call_patch", "draft_resource", {
+      kind: "flow",
       path: "inventory/patched",
       changes: [{ set: "nodes.approve.title", to: "Approve a big order" }],
     }),
@@ -399,7 +417,8 @@ beforeAll(async () => {
   );
   say(
     "retitle the patched aprove step",
-    callOf("call_patch_bad", "draft_flow", {
+    callOf("call_patch_bad", "draft_resource", {
+      kind: "flow",
       path: "inventory/patched",
       changes: [{ set: "nodes.aprove.title", to: "Approve a big order" }],
     }),
@@ -407,7 +426,8 @@ beforeAll(async () => {
   );
   say(
     "patch the patched flow while alice saves",
-    callOf("call_patch_stale", "draft_flow", {
+    callOf("call_patch_stale", "draft_resource", {
+      kind: "flow",
       path: "inventory/patched",
       changes: [{ set: "nodes.approve.approvers.groups", to: ["owners"] }],
     }),
@@ -415,15 +435,17 @@ beforeAll(async () => {
   );
   say(
     "patch a notes column onto suppliers",
-    callOf("call_patch_table", "draft_table", {
-      name: "suppliers",
+    callOf("call_patch_table", "draft_resource", {
+      kind: "table",
+      path: "suppliers",
       changes: [{ add: "columns.notes", value: { type: "text" } }],
     }),
     [{ type: "text", text: "The draft adds the column." }],
   );
   say(
     "a flow that is not a flow",
-    callOf("call_bad", "draft_flow", {
+    callOf("call_bad", "draft_resource", {
+      kind: "flow",
       path: "inventory/bad",
       body: {
         nodes: { start: { type: "trigger", trigger: { type: "manual" } } },
@@ -431,6 +453,57 @@ beforeAll(async () => {
       },
     }),
     [{ type: "text", text: "That was not a flow." }],
+  );
+  // Any kind with a draft, by its path (#376).
+  say(
+    "reorder every morning",
+    callOf("call_schedule", "draft_resource", {
+      kind: "schedule",
+      path: "inventory/every-morning",
+      body: { flow: "inventory/reorder", cron: "0 7 * * 1-5", timezone: "Europe/London" },
+      create: true,
+    }),
+    [{ type: "text", text: "Scheduled, once deployed." }],
+  );
+  say(
+    "a webhook that adds one",
+    callOf("call_webhook", "draft_resource", {
+      kind: "trigger",
+      path: "maths/on-call",
+      body: { type: "webhook", script: "maths/add-one" },
+      create: true,
+    }),
+    [{ type: "text", text: "The trigger is drafted." }],
+  );
+  say(
+    "a page about returns",
+    callOf("call_doc", "draft_resource", {
+      kind: "doc",
+      path: "handbook/returns",
+      source: "---\ntitle: Returns\n---\n\nParcels come back on Tuesdays.\n",
+      create: true,
+    }),
+    [{ type: "text", text: "The page is drafted." }],
+  );
+  say(
+    "a stock dashboard",
+    callOf("call_dashboard", "draft_resource", {
+      kind: "dashboard",
+      path: "ops/stock",
+      body: { title: "Stock", widgets: [] },
+      create: true,
+    }),
+    [{ type: "text", text: "The dashboard is drafted." }],
+  );
+  say(
+    "an app maker schedules something",
+    callOf("call_ida", "draft_resource", {
+      kind: "schedule",
+      path: "inventory/ida-schedule",
+      body: { flow: "inventory/reorder", cron: "0 7 * * *" },
+      create: true,
+    }),
+    [{ type: "text", text: "That is not yours to draft." }],
   );
 }, 90_000);
 
@@ -441,7 +514,7 @@ afterAll(async () => {
 
 // ---------------------------------------------------------------- drafting a flow
 
-describe("draft_flow", () => {
+describe("draft_resource", () => {
   test("a new flow: a card with the new file, nothing saved until Do it, then a draft and a link, never a deploy", async () => {
     const before = await activeBundle();
     const id = await conversation("bea");
@@ -450,12 +523,11 @@ describe("draft_flow", () => {
       id,
       "make a flow that asks a manager to approve orders over 5000",
     );
-    expect(offered()).toEqual(
-      expect.arrayContaining(["draft_flow", "draft_script", "draft_table"]),
-    );
+    expect(offered()).toContain("draft_resource");
+    expect(offered()).not.toContain("draft_flow");
     const action = actionOf(asked.events);
     expect(action).toMatchObject({
-      tool: "draft_flow",
+      tool: "draft_resource",
       summary:
         "Save a draft of the flow `inventory/large-orders` (new). Nothing changes in the running workspace until someone deploys it.",
     });
@@ -559,7 +631,7 @@ describe("draft_flow", () => {
     expect(done.status).toBe(200);
     expect(toolEvents(done.events).at(-1)).toMatchObject({
       phase: "failed",
-      summary: `draft_flow did not work: ${CHANGED_WORDS}`,
+      summary: `draft_resource did not work: ${CHANGED_WORDS}`,
     });
     const now = (await alice.get(`${ws()}/drafts/inventory/reorder`)).body;
     expect(now.revision).toBe(second.body.revision);
@@ -580,7 +652,7 @@ describe("draft_flow", () => {
     );
     expect(applied.status).toBe(200);
     expect(toolEvents(applied.events)).toContainEqual(
-      expect.objectContaining({ name: "draft_flow", phase: "done" }),
+      expect.objectContaining({ name: "draft_resource", phase: "done" }),
     );
     const { status, result } = await resultOf(action.id);
     expect(status).toBe("done");
@@ -604,9 +676,9 @@ describe("draft_flow", () => {
     expect(actionOf(asked.events)).toBeUndefined();
     expect(toolEvents(asked.events)).toContainEqual(
       expect.objectContaining({
-        name: "draft_flow",
+        name: "draft_resource",
         phase: "failed",
-        summary: "draft_flow did not work: The manifest is not valid.",
+        summary: "draft_resource did not work: The manifest is not valid.",
       }),
     );
     expect((await alice.get(`${ws()}/drafts/inventory/bad`)).status).toBe(404);
@@ -650,10 +722,10 @@ describe("a change to part of a flow or a table (#373)", () => {
     expect(actionOf(asked.events)).toBeUndefined();
     expect(toolEvents(asked.events)).toContainEqual(
       expect.objectContaining({
-        name: "draft_flow",
+        name: "draft_resource",
         phase: "failed",
         summary:
-          "draft_flow did not work: Change 1 (set `nodes.aprove.title`): `nodes` has no `aprove`. It has `by_hand`, `check` and `approve`. Nothing was changed.",
+          "draft_resource did not work: Change 1 (set `nodes.aprove.title`): `nodes` has no `aprove`. It has `by_hand`, `check` and `approve`. Nothing was changed.",
       }),
     );
   }, 60_000);
@@ -676,7 +748,7 @@ describe("a change to part of a flow or a table (#373)", () => {
     const done = await decide("bea", id, action.id);
     expect(toolEvents(done.events).at(-1)).toMatchObject({
       phase: "failed",
-      summary: `draft_flow did not work: ${CHANGED_WORDS}`,
+      summary: `draft_resource did not work: ${CHANGED_WORDS}`,
     });
     const now = (await alice.get(`${ws()}/drafts/inventory/patched`)).body;
     expect(now.revision).toBe(hers.body.revision);
@@ -695,13 +767,13 @@ describe("a change to part of a flow or a table (#373)", () => {
 
 // ---------------------------------------------------------------- scripts, and who may
 
-describe("draft_script and who is offered the tools", () => {
+describe("draft_resource: a script, and who is offered the tool", () => {
   test("a script: the diff is of its source; Do it saves it and says its schemas are read from the code", async () => {
     const id = await conversation("bea");
     const asked = await ask("bea", id, "write a script that adds one");
     const action = actionOf(asked.events);
     expect(action).toMatchObject({
-      tool: "draft_script",
+      tool: "draft_resource",
       summary:
         "Save a draft of the script `maths/add-one` (new). Nothing changes in the running workspace until someone deploys it.",
     });
@@ -714,13 +786,13 @@ describe("draft_script and who is offered the tools", () => {
     expect((await alice.get(`${ws()}/drafts/maths/add-one`)).status).toBe(200);
   }, 60_000);
 
-  test("a member without code:write is refused draft_script in the editor's words; one without resource:write is not offered the tools", async () => {
+  test("a member without code:write is refused a script in the editor's words; one without resource:write is not offered the tools", async () => {
     const id = await conversation("dan");
     const asked = await ask("dan", id, "write a script that adds one");
     expect(actionOf(asked.events)).toBeUndefined();
     expect(toolEvents(asked.events)).toContainEqual(
       expect.objectContaining({
-        name: "draft_script",
+        name: "draft_resource",
         phase: "failed",
         summary: expect.stringContaining("code:write"),
       }),
@@ -728,9 +800,7 @@ describe("draft_script and who is offered the tools", () => {
 
     const other = await conversation("vic");
     await ask("vic", other, "write a script that adds one");
-    expect(offered()).not.toContain("draft_flow");
-    expect(offered()).not.toContain("draft_script");
-    expect(offered()).not.toContain("draft_table");
+    expect(offered()).not.toContain("draft_resource");
   }, 60_000);
 });
 
@@ -806,7 +876,7 @@ describe("a draft keeps the file's order (#356)", () => {
 
 // ---------------------------------------------------------------- tables
 
-describe("draft_table", () => {
+describe("draft_resource", () => {
   test("a column added is a draft: not in the database until someone deploys it from the Deploy screen", async () => {
     const before = await activeBundle();
     const id = await conversation("bea");
@@ -847,9 +917,9 @@ describe("a production workspace", () => {
     expect(actionOf(asked.events)).toBeUndefined();
     const failed = toolEvents(asked.events).filter((one) => one.phase === "failed");
     expect(failed.map((one) => one.name).sort()).toEqual([
-      "draft_flow",
-      "draft_script",
-      "draft_table",
+      "draft_resource",
+      "draft_resource",
+      "draft_resource",
     ]);
     for (const one of failed) expect(one.summary).toContain(PRODUCTION_WORDS);
     expect(
@@ -914,4 +984,86 @@ describe("never a deploy", () => {
       "Connection 1: names nothing",
     );
   });
+});
+
+// ---------------------------------------------------------------- any kind, by its path (#376)
+
+describe("draft_resource: any kind with a draft", () => {
+  test("a schedule: its card says it starts runs on its own once deployed; Do it saves the draft", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "reorder every morning")).events);
+    expect(action).toMatchObject({
+      tool: "draft_resource",
+      summary:
+        "Save a draft of the schedule `inventory/every-morning` (new). Nothing changes in the running workspace until someone deploys it.",
+    });
+    expect(action.diff).toMatchObject({
+      kind: "schedule",
+      file: expect.stringContaining("inventory/every-morning"),
+      reaches: [
+        "It starts the flow `inventory/reorder` on its own, at `0 7 * * 1-5` (Europe/London).",
+      ],
+      link: `/t/${tenant}/workspaces/${dev}/resources/edit/schedule/inventory/every-morning`,
+    });
+    expect((await alice.get(`${ws()}/drafts/inventory/every-morning`)).status).toBe(404);
+    expect((await decide("bea", id, action.id)).status).toBe(200);
+    const { result } = await resultOf(action.id);
+    expect(result).toMatchObject({
+      saved: { kind: "schedule", path: "inventory/every-morning", new: true },
+      deployed: false,
+      onceDeployed: [expect.stringContaining("on its own")],
+    });
+    expect((await alice.get(`${ws()}/drafts/inventory/every-morning`)).status).toBe(200);
+  }, 60_000);
+
+  test("a webhook trigger: the card says it opens a public address, and nothing says the address", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "a webhook that adds one")).events);
+    expect(action.diff.reaches).toEqual([
+      "It opens a public address: whoever has it can call it to start the script `maths/add-one`. Requests are not checked for a signature.",
+    ]);
+    expect((await decide("bea", id, action.id)).status).toBe(200);
+    const { result } = await resultOf(action.id);
+    expect(result.saved).toMatchObject({ kind: "trigger", path: "maths/on-call" });
+    const said = JSON.stringify({ action, result });
+    expect(said).not.toContain("/hooks/");
+    expect(said).not.toContain(t.config.publicUrl);
+  }, 60_000);
+
+  test("a page of documentation is given as its file; a dashboard as its body", async () => {
+    const id = await conversation("bea");
+    const doc = actionOf((await ask("bea", id, "a page about returns")).events);
+    expect(doc.diff).toMatchObject({
+      kind: "doc",
+      after: expect.stringContaining("Parcels come back on Tuesdays."),
+      link: `/t/${tenant}/workspaces/${dev}/docs/edit/handbook/returns`,
+    });
+    expect(doc.summary).toContain("page of documentation `handbook/returns` (new)");
+    expect((await decide("bea", id, doc.id)).status).toBe(200);
+    expect((await alice.get(`${ws()}/drafts/handbook/returns`)).body.body).toEqual({
+      source: "---\ntitle: Returns\n---\n\nParcels come back on Tuesdays.\n",
+    });
+
+    const other = await conversation("bea");
+    const board = actionOf((await ask("bea", other, "a stock dashboard")).events);
+    expect(board.diff).toMatchObject({
+      kind: "dashboard",
+      link: `/t/${tenant}/workspaces/${dev}/dashboards/at/ops/stock`,
+    });
+    expect(board.diff.reaches).toBeUndefined();
+    expect((await decide("bea", other, board.id)).status).toBe(200);
+    expect((await alice.get(`${ws()}/drafts/ops/stock`)).body.kind).toBe("dashboard");
+  }, 60_000);
+
+  test("someone who may write only interfaces is offered those kinds alone, and another is never proposed", async () => {
+    const id = await conversation("ida");
+    const asked = await ask("ida", id, "an app maker schedules something");
+    const tool = (calls.at(-2)?.tools ?? calls.at(-1)?.tools ?? []).find(
+      (one) => (one as { name: string }).name === "draft_resource",
+    ) as { inputSchema: { properties: { kind: { enum: string[] } } } } | undefined;
+    expect(tool?.inputSchema.properties.kind.enum).toEqual(["app", "interface"]);
+    // A kind the schema does not offer is never proposed, nor saved.
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect((await alice.get(`${ws()}/drafts/inventory/ida-schedule`)).status).toBe(404);
+  }, 60_000);
 });

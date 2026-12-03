@@ -10,6 +10,7 @@ import { ago } from "../../kit/format.ts";
 import { useHistory } from "../../kit/history.ts";
 import { takeOverNotice, takingOverNotice } from "../../kit/ownership.ts";
 import { DraftPresence } from "../../kit/presence.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../../kit/proposals.tsx";
 import { RemoveDraftButton } from "../../kit/RemoveDraftButton.tsx";
 import {
   DeviceSwitch,
@@ -256,6 +257,20 @@ export function AppBuilder({
       return next;
     });
   };
+
+  // The assistant's proposals for this app are applied here, while it is open (#376): the whole
+  // body laid on as one step to undo, as restoring an earlier draft is, saved by the autosave.
+  const { applying } = useProposalApplier({
+    kind: "interface",
+    path,
+    read: () => (latest.current ?? { title: "", pages: [] }) as unknown as Record<string, unknown>,
+    write: (next) =>
+      change((draft) => {
+        for (const key of Object.keys(draft) as (keyof InterfaceBody)[]) delete draft[key];
+        Object.assign(draft, structuredClone(next as unknown as InterfaceBody));
+      }, APPLIED_LABEL),
+    readOnly: readOnly || !body,
+  });
 
   const ids = body?.pages.map((one) => one.id).join(",");
   // biome-ignore lint/correctness/useExhaustiveDependencies: `ids` stands for the pages
@@ -658,7 +673,8 @@ export function AppBuilder({
   };
 
   return (
-    <>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <ApplyingNotice applying={applying} />
       {page ? (
         <PageEditor
           root={root}
@@ -777,7 +793,7 @@ export function AppBuilder({
         current={body}
         onRestore={restoreDraft}
       />
-    </>
+    </div>
   );
 }
 

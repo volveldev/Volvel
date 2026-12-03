@@ -28,6 +28,7 @@ import { ErrorState, Pending } from "../../kit/LoadState.tsx";
 import { MarkdownEditor } from "../../kit/markdown/MarkdownEditor.tsx";
 import { PageHeader } from "../../kit/PageHeader.tsx";
 import { DraftPresence } from "../../kit/presence.tsx";
+import { ApplyingNotice, useProposalApplier } from "../../kit/proposals.tsx";
 import { useTitleObject } from "../../kit/title.ts";
 import { navigate, useNavigationGuard, useQueryValue } from "../../router.tsx";
 import { deletePage, folderItems, keepPage, MoveDialog, PATH, useProduct } from "./Docs.tsx";
@@ -157,6 +158,20 @@ export function DocEditor({
   const [retitling, setRetitling] = useState(false);
   const [retitleText, setRetitleText] = useState("");
   const handle = useRef<CodeEditorHandle | null>(null);
+  // The assistant's proposals for this page's draft land here while it is open (decision 0010, 3).
+  // The page is saved by Save, as its typing is: Apply leaves it unsaved, and the guard says so.
+  const { applying } = useProposalApplier({
+    kind: "doc",
+    path,
+    read: () => ({ source: draft.value() ?? source ?? "" }),
+    write: (body) => {
+      const next = String(body.source ?? "");
+      // Through the editor's history where it is there: one step, which its Undo takes back.
+      if (handle.current) handle.current.apply(next);
+      else typeSource(next);
+    },
+    readOnly: opened.data?.page.state === "removed",
+  });
   const product = useProduct();
   const brand = useBrand();
   const { resources } = useWorkspaceTerms(tenantId, workspaceId);
@@ -539,7 +554,8 @@ export function DocEditor({
         />
       ) : null}
 
-      <Panel className="flex min-h-0 flex-col overflow-hidden p-0">
+      <Panel className="relative flex min-h-0 flex-col overflow-hidden p-0">
+        <ApplyingNotice applying={applying} />
         <MarkdownEditor
           profile="docs"
           label={`Source of ${where || "the new page"}`}

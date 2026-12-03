@@ -433,8 +433,9 @@ describe("presence through the API", () => {
         {
           type: "tool_call",
           id: "c_draft",
-          name: "draft_flow",
+          name: "draft_resource",
           input: {
+            kind: "flow",
             path: "inventory/reorder",
             body: {
               nodes: {
