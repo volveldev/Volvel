@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { prepareTools, translateSchema } from "@volvel/assistant";
+import {
+  prepareTools,
+  SCRIPTED_KEY,
+  type ScriptedModelOptions,
+  scriptedAdapter,
+  translateSchema,
+} from "@volvel/assistant";
 import { Database, sql } from "@volvel/db";
 import { createTestDatabase } from "@volvel/db/testing";
 import { SDK_VERSION } from "@volvel/sdk";
@@ -7,6 +13,7 @@ import type { RouteOptions } from "fastify";
 import { buildApp, describeApi as describe } from "./app.js";
 import type { Config } from "./config.js";
 import { assistantTools, toolSpec } from "./kernel/assistant/tools.js";
+import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { recentAuthLog } from "./kernel/auth.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { bootstrapAdmin } from "./kernel/bootstrap.js";
@@ -389,3 +396,30 @@ export const CORE_VERSION: string = SDK_VERSION;
 export const describeApi = (version = "0.0.0", config: Partial<Config> = {}) =>
   describe({ version, config: testConfig(config) });
 export { DEFAULT_THEME, themeCss } from "./kernel/apps/theme.js";
+
+/** What one step of the assistant was sent: the spec's call, as the provider package is given it. */
+export type AssistantCall = Parameters<NonNullable<ScriptedModelOptions["onCall"]>>[0];
+
+/**
+ * Puts a scripted stand-in in place of Anthropic's adapter, for a test in another package: every
+ * step is answered with `text`, and `onCall` is given what the step was sent. Anthropic is then
+ * set up with `key`. Returns what puts the real adapter back.
+ */
+export function standInForAnthropic(onCall: (call: AssistantCall) => void, text = "Done.") {
+  const real = PROVIDER_ADAPTERS.anthropic;
+  PROVIDER_ADAPTERS.anthropic = (options) => ({
+    ...scriptedAdapter({
+      script: { turns: [{ events: [{ type: "text", text }] }] },
+      fetch: options.fetch,
+      onCall,
+    }),
+    id: "anthropic",
+  });
+  return {
+    key: SCRIPTED_KEY,
+    restore: () => {
+      if (real) PROVIDER_ADAPTERS.anthropic = real;
+      else Reflect.deleteProperty(PROVIDER_ADAPTERS, "anthropic");
+    },
+  };
+}

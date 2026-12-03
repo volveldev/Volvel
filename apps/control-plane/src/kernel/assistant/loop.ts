@@ -24,7 +24,12 @@ import type {
   ToolResultPart,
   TurnError,
 } from "@volvel/assistant";
-import { type AssistantProvider, type AssistantStop, newId } from "@volvel/db";
+import {
+  type AssistantProvider,
+  type AssistantStop,
+  type AssistantThinking,
+  newId,
+} from "@volvel/db";
 import type { Db } from "../audit.js";
 import { addResults, appendMessage } from "../conversations.js";
 import { HttpError } from "../errors.js";
@@ -88,6 +93,8 @@ export interface ReplySetup {
   adapter: ProviderAdapter;
   key: string;
   model: string;
+  /** How hard the model thinks, as the tenant admin set it (#375). The provider's default when absent. */
+  thinking?: AssistantThinking;
   system: string;
   tools: AssistantTool[];
   maxSteps: number;
@@ -281,7 +288,9 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         tenantId: setup.tenantId,
         role,
         parts,
-        ...(role === "assistant" ? { provider: setup.provider, model: setup.model } : {}),
+        ...(role === "assistant"
+          ? { provider: setup.provider, model: setup.model, thinking: setup.thinking ?? null }
+          : {}),
         ...(extra.usage ? { usage: extra.usage } : {}),
         ...(extra.stop ? { stop: extra.stop } : {}),
         ...(extra.stopMessage ? { stopMessage: extra.stopMessage } : {}),
@@ -370,6 +379,7 @@ export async function runReply(setup: ReplySetup): Promise<void> {
           messages: fitted.messages,
           tools: specs,
           maxOutputTokens: MAX_OUTPUT_TOKENS,
+          ...(setup.thinking ? { thinking: setup.thinking } : {}),
         },
         setup.signal,
       )) {

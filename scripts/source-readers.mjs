@@ -124,6 +124,7 @@ export const WHEN = {
   "packages/cli/src/build.test.ts": ["examples/acme/", "packages/sdk/", "packages/widget-frame/"],
   "packages/cli/src/convert.test.ts": ["examples/", "packages/sdk/"],
   "packages/cli/src/dev-site.test.ts": ["examples/"],
+  "packages/cli/src/assistant-request-size.test.ts": ["examples/fernhill/"],
   "packages/cli/src/example.test.ts": ["examples/acme/", "packages/sdk/"],
   "packages/cli/src/assistant-tools-fernhill.test.ts": [
     "examples/fernhill/",

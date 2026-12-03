@@ -386,6 +386,24 @@ describe("the settings", () => {
     );
   });
 
+  test("how hard it thinks is Standard until a tenant admin changes it, and the change is audited (#375)", async () => {
+    expect((await alice.get(settings())).body.thinking).toBe("standard");
+    const changed = await alice.put(settings(), { thinking: "thorough" });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body.thinking).toBe("thorough");
+    const wrong = await alice.put(settings(), { thinking: "maximum" });
+    expect(wrong.status).toBe(400);
+    const vic = people.vic?.client as Client;
+    expect((await vic.put(settings(), { thinking: "light" })).status).toBe(403);
+    expect((await alice.put(settings(), { thinking: "standard" })).body.thinking).toBe("standard");
+    const entries = (await alice.get(`/tenants/${tenant}/audit?area=assistant&limit=100`)).body
+      .items as Any[];
+    expect(entries.filter((one) => one.details?.thinking).map((one) => one.details)).toEqual([
+      { thinking: "standard", key: "kept" },
+      { thinking: "thorough", key: "kept" },
+    ]);
+  });
+
   test("checking the saved key keeps what was found; checking a sent one keeps nothing", async () => {
     const saved = await alice.post(`${settings()}/check`, { provider: "scripted" });
     expect(saved.status, JSON.stringify(saved.body)).toBe(200);

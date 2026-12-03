@@ -1,4 +1,4 @@
-import { Button, CheckboxField, Notice, SelectField, TextField } from "@volvel/ui";
+import { Button, CheckboxField, Notice, RadioCards, SelectField, TextField } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api, type Loaded, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
@@ -45,8 +45,35 @@ interface Settings {
   /** Members who may use it: given `assistant:write` at the tenant. */
   members: number;
   autoAllowed: boolean;
+  thinking: Thinking;
   runWithoutAsking: Unasked[];
 }
+
+type Thinking = "light" | "standard" | "thorough";
+
+/** Each thinking setting, and what it costs, in the words of the screen (#375). */
+const THINKING: readonly { value: Thinking; title: string; line: string }[] = [
+  {
+    value: "light",
+    title: "Light",
+    line: "Thinks briefly. The fewest tokens and the quickest replies, for questions and small changes. It may miss a step in a long task.",
+  },
+  {
+    value: "standard",
+    title: "Standard",
+    line: "Thinks as much as most tasks need. The default.",
+  },
+  {
+    value: "thorough",
+    title: "Thorough",
+    line: "Thinks longest before each step, for long or tricky tasks. Replies are slower, and each step can write several times the tokens.",
+  },
+];
+const THINKING_NAME: Record<Thinking, string> = {
+  light: "Light",
+  standard: "Standard",
+  thorough: "Thorough",
+};
 
 /** A deployed flow or script the assistant may start without asking. */
 interface Unasked {
@@ -60,6 +87,8 @@ interface Unasked {
 interface Usage {
   month: string;
   total: { input: number; output: number };
+  /** The total by the thinking setting it was used with; only the settings used. */
+  thinking?: Partial<Record<Thinking, { input: number; output: number }>>;
   conversations: number;
   people: {
     memberId: string;
@@ -95,6 +124,7 @@ interface Draft {
   enabled?: boolean | undefined;
   cap?: string | undefined;
   autoAllowed?: boolean | undefined;
+  thinking?: Thinking | undefined;
   /** The whole list as it would be saved. Undefined: as saved. */
   runs?: Unasked[] | undefined;
 }
@@ -186,6 +216,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
   const keyAfter = typed !== "" ? true : draft.keyRemoved ? false : keyStored;
   const model = draft.model !== undefined ? draft.model : providerChanged ? null : data.model;
   const autoAllowed = draft.autoAllowed ?? data.autoAllowed;
+  const thinking = draft.thinking ?? data.thinking;
   const runs = draft.runs ?? data.runWithoutAsking;
   const enabled = draft.keyRemoved ? false : (draft.enabled ?? data.enabled);
   const capText =
@@ -223,6 +254,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     draft.enabled !== undefined ||
     draft.cap !== undefined ||
     draft.autoAllowed !== undefined ||
+    draft.thinking !== undefined ||
     draft.runs !== undefined;
 
   const change = (next: Partial<Draft>) => {
@@ -315,6 +347,9 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     }
     if (draft.autoAllowed !== undefined && draft.autoAllowed !== data.autoAllowed) {
       body.autoAllowed = draft.autoAllowed;
+    }
+    if (draft.thinking !== undefined && draft.thinking !== data.thinking) {
+      body.thinking = draft.thinking;
     }
     if (draft.runs !== undefined) body.runWithoutAsking = draft.runs.map((run) => run.resourceId);
     if (Object.keys(body).length === 0) {
@@ -567,6 +602,22 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
                 })
               }
             />
+            <div className="flex flex-col gap-1">
+              <span aria-hidden="true" className="text-body-sm font-medium text-ink">
+                Thinking
+              </span>
+              <RadioCards
+                label="Thinking"
+                options={THINKING}
+                value={thinking}
+                onChange={(next) => change({ thinking: next === data.thinking ? undefined : next })}
+              />
+              <p className="m-0 text-body-sm text-ink-muted">
+                How long the model thinks before each answer and each step of a task. Providers bill
+                thinking as tokens written, so it counts toward the cap. A model that doesn&apos;t
+                think is not affected.
+              </p>
+            </div>
             <CheckboxField
               name="enabled"
               label="Turned on"
@@ -895,6 +946,10 @@ function UsageThisMonth({
     const used = data.total.input + data.total.output;
     const over = cap !== null && used >= cap;
     const top = data.people.slice(0, TOP);
+    const byThinking = THINKING.flatMap(({ value }) => {
+      const used = data.thinking?.[value];
+      return used && used.input + used.output > 0 ? [[value, used] as const] : [];
+    });
     return (
       <>
         <p className="m-0">
@@ -902,6 +957,18 @@ function UsageThisMonth({
           {count(data.total.input)} sent and {count(data.total.output)} written.{" "}
           {counted(data.conversations, "conversation")} started this month.
         </p>
+        {byThinking.length > 0 ? (
+          <p className="m-0 text-body-sm text-ink-muted">
+            By thinking:{" "}
+            {byThinking
+              .map(
+                ([level, used]) =>
+                  `${THINKING_NAME[level]} ${count(used.input + used.output)} tokens, ${count(used.output)} written`,
+              )
+              .join("; ")}
+            .
+          </p>
+        ) : null}
         {over ? (
           <Notice tone="attention">
             Stopped for this month. The assistant starts again on {nextMonthStarts(data.month)}{" "}

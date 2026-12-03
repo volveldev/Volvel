@@ -275,6 +275,31 @@ describe("The Anthropic adapter", () => {
     }
   });
 
+  test("the thinking setting is Claude's effort, sent only to a model that thinks adaptively (#375)", async () => {
+    const sentWith = async (thinking: TurnRequest["thinking"], model = MODEL) => {
+      const made = fake([stream("text.sse")]);
+      const asked = { ...request([ask], model), ...(thinking ? { thinking } : {}) };
+      for await (const _ of made.adapter.stream(asked, new AbortController().signal));
+      return made.requests()[0]?.body as Record<string, unknown>;
+    };
+    for (const [level, effort] of [
+      ["light", "low"],
+      ["standard", "medium"],
+      ["thorough", "high"],
+    ] as const) {
+      const body = await sentWith(level);
+      expect(body.output_config, level).toEqual({ effort });
+      // The effort goes with adaptive thinking, never in place of it.
+      expect(body.thinking, level).toEqual({ type: "adaptive" });
+    }
+    // No setting: the API's default, as before.
+    expect(await sentWith(undefined)).not.toHaveProperty("output_config");
+    // A model before adaptive thinking is sent neither: some of them refuse an effort.
+    const older = await sentWith("thorough", "claude-sonnet-4-5-20250929");
+    expect(older).not.toHaveProperty("output_config");
+    expect(older).not.toHaveProperty("thinking");
+  });
+
   test("thinking and redacted thinking go back byte for byte, in their place, after the stored JSON round trip", async () => {
     const made = fake([stream("thinking_tool_use.sse"), stream("after_tool.sse")]);
     const first = await run(made.adapter, [ask]);

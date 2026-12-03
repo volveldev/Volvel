@@ -26,7 +26,7 @@ import {
   type LanguageModelV4Prompt,
   type LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
-import type { AdapterOptions, KeyCheck, ModelInfo, ProviderAdapter } from "./adapter.js";
+import type { AdapterOptions, KeyCheck, ModelInfo, ProviderAdapter, Thinking } from "./adapter.js";
 import { isContextText } from "./conversation.js";
 import { modelAdapter } from "./convert.js";
 import { ERROR_KINDS, type ErrorKind } from "./events.js";
@@ -323,6 +323,12 @@ export interface ScriptedAdapterOptions extends Partial<AdapterOptions>, Scripte
  * `scripted-ok` and refuses any other key. It makes no network call: aborting a step aborts the
  * signal its model was given, where a provider's model aborts its `fetch`.
  */
+const SCRIPTED_REASONING: Record<Thinking, "low" | "medium" | "high"> = {
+  light: "low",
+  standard: "medium",
+  thorough: "high",
+};
+
 export function scriptedAdapter(options: ScriptedAdapterOptions): ProviderAdapter {
   const model = scriptedModel(options.script, options);
   return modelAdapter(
@@ -330,6 +336,8 @@ export function scriptedAdapter(options: ScriptedAdapterOptions): ProviderAdapte
       id: "scripted",
       metaKey: SCRIPTED_META_KEY,
       model: () => model,
+      // The setting as the spec's own, so a test sees which one a step was sent with.
+      thinking: (level) => ({ reasoning: SCRIPTED_REASONING[level] }),
       listModels: async () => SCRIPTED_MODELS.map((m) => ({ ...m })),
       checkKey: async (key): Promise<KeyCheck> =>
         key === SCRIPTED_KEY

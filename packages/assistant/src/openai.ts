@@ -21,6 +21,8 @@ import type {
   ModelAdapterDefinition,
   ModelInfo,
   ProviderAdapter,
+  Thinking,
+  ThinkingOptions,
 } from "./adapter.js";
 import { modelAdapter } from "./convert.js";
 import type { BodyCode } from "./errors.js";
@@ -151,12 +153,32 @@ export const openaiBodyCode: BodyCode = (status, body) => {
   return undefined;
 };
 
+/** The reasoning effort for each thinking setting (#375). */
+const EFFORT: Record<Thinking, "low" | "medium" | "high"> = {
+  light: "low",
+  standard: "medium",
+  thorough: "high",
+};
+
+/**
+ * The reasoning effort a model is asked for, as the spec's `reasoning` setting rather than the
+ * package's `reasoningEffort`: the package sends it as `reasoning.effort` only to a model that
+ * reasons, and moves it to the nearest effort the model takes (`gpt-5-pro` takes only `high`), so
+ * no model is sent an effort it refuses. Its reasoning summaries stay off, as they were: the
+ * package asks for them once an effort is set, and they are not shown.
+ */
+export const openaiThinking = (level: Thinking): ThinkingOptions => ({
+  reasoning: EFFORT[level],
+  providerOptions: { openai: { reasoningSummary: null } },
+});
+
 export const openaiDefinition: ModelAdapterDefinition = {
   id: "openai",
   metaKey: "openai",
   model: ({ key, model, fetch, baseURL }) =>
     createOpenAI({ apiKey: key, fetch, baseURL: baseURL ?? OPENAI_BASE_URL }).languageModel(model),
   providerOptions: { openai: { store: false } },
+  thinking: openaiThinking,
   listModels,
   bodyCode: openaiBodyCode,
 };

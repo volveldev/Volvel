@@ -173,12 +173,16 @@ adapterContract("The OpenAI adapter", {
 
 const ask: Message = { role: "user", parts: [{ type: "text", text: "How did run 01J go?" }] };
 
-async function run(messages: Message[], options: { key?: string } = {}) {
+async function run(
+  messages: Message[],
+  options: { key?: string; model?: string; thinking?: TurnRequest["thinking"] } = {},
+) {
   const { fetch } = recordingFetch();
   const adapter = openaiAdapter({ fetch, baseURL: base });
   const request: TurnRequest = {
+    ...(options.thinking ? { thinking: options.thinking } : {}),
     key: options.key ?? KEY,
-    model: OPENAI_SUGGESTED_MODEL,
+    model: options.model ?? OPENAI_SUGGESTED_MODEL,
     system: "You are the assistant.",
     messages,
     tools: [
@@ -215,6 +219,25 @@ describe("The OpenAI adapter's requests", () => {
     expect(body.tools).toEqual([
       expect.objectContaining({ type: "function", name: "get_run", strict: false }),
     ]);
+  });
+
+  test("carry the thinking setting as the reasoning effort, only to a model that reasons, and one it takes (#375)", async () => {
+    const reasoningOf = async (thinking?: TurnRequest["thinking"], model?: string) => {
+      answers = [{ stream: "text" }];
+      await run([ask], { ...(thinking ? { thinking } : {}), ...(model ? { model } : {}) });
+      const sent = received.filter((r) => r.path === "/v1/responses").at(-1);
+      return JSON.parse(sent?.body ?? "{}").reasoning;
+    };
+    // The effort alone: no reasoning summary is asked for, as none was before, and none is shown.
+    expect(await reasoningOf("light", "gpt-5.2")).toEqual({ effort: "low" });
+    expect(await reasoningOf("standard", "gpt-5.2")).toEqual({ effort: "medium" });
+    expect(await reasoningOf("thorough", "gpt-5.2")).toEqual({ effort: "high" });
+    // A model that takes one effort only is sent that one, not refused.
+    expect(await reasoningOf("light", "gpt-5-pro")).toEqual({ effort: "high" });
+    // A model that does not reason is sent no reasoning at all.
+    expect(await reasoningOf("thorough", "gpt-4.1")).toBeUndefined();
+    // No setting: OpenAI's default, as before.
+    expect(await reasoningOf(undefined, "gpt-5.2")).toBeUndefined();
   });
 
   test("never use OPENAI_API_KEY or OPENAI_BASE_URL from the environment", async () => {

@@ -26,3 +26,10 @@ Checked by: writer, code, 2026-12-02. Nothing was run for this page. A claim not
 | What a step sends again is read from the prompt cache; OpenAI and Gemini cache by themselves, Volvel marks Anthropic's | `packages/assistant/src/anthropic.ts:163` (#354) | builder, code and unit test, 2026-12-02 | holds |
 | Tokens read from the cache are counted as sent and toward the cap | `packages/assistant/src/convert.ts:321`, `:323`, `apps/control-plane/src/kernel/conversations.ts:217` | builder, code, 2026-12-02 | holds |
 
+| Thinking is billed as tokens written; the three settings and what each costs | `apps/console/src/screens/AssistantSettings.tsx:55`, `:616` | writer, code, 2026-12-02 | holds |
+| Anthropic effort low, medium, high, sent only to a model that takes adaptive thinking (Claude Opus 4.6 and Sonnet 4.6 and later) | `packages/assistant/src/anthropic.ts:47`, `:248`, `:259` | writer, code and unit test, 2026-12-02 | holds |
+| OpenAI reasoning effort low, medium, high; none to a model that does not reason; `gpt-5-pro` is sent the one it takes | `packages/assistant/src/openai.ts:157`, `:170`; the thinking test in `packages/assistant/src/openai.test.ts` | writer, code and unit test, 2026-12-02 | holds |
+| Gemini 3 and later a level low, medium, high; Gemini 2.5 a budget of 1,024, 2,048 or 4,096; Gemini 2.0 and earlier nothing | `packages/assistant/src/gemini.ts:144`, `:155`, `:169` | writer, code and unit test, 2026-12-02 | holds |
+| On Claude, effort also sets how much it writes and how many tools it calls | `@ai-sdk/anthropic` 4.0.113: "Effort spent on thinking, text, and tool calls." | writer, code, 2026-12-02 | holds |
+| A change applies from the next message, in every conversation | `apps/control-plane/src/routes/assistant-replies.ts:134` (the settings are read for each message) | writer, code, 2026-12-02 | holds |
+| "By thinking:" on Usage this month, and `thinking` in the usage API | `apps/console/src/screens/AssistantSettings.tsx:962`, `apps/control-plane/src/routes/assistant-conversations.ts:759` | writer, code, 2026-12-02 | holds |

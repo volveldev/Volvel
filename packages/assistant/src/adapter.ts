@@ -3,7 +3,11 @@
  * and never asks which provider it is, so a provider is added by registering an adapter, with no
  * change to the loop.
  */
-import type { LanguageModelV4, SharedV4ProviderOptions } from "@ai-sdk/provider";
+import type {
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+  SharedV4ProviderOptions,
+} from "@ai-sdk/provider";
 import type { FetchFunction } from "@ai-sdk/provider-utils";
 import type { Message } from "./conversation.js";
 import type { BodyCode } from "./errors.js";
@@ -31,6 +35,22 @@ export interface ModelInfo {
 /** Whether a key works, with words for the person when it does not. */
 export type KeyCheck = { status: "ok" } | { status: "refused" | "unreachable"; words: string };
 
+/**
+ * How hard the model thinks before it answers, as a tenant admin sets it (#375). Thinking is
+ * billed as output, so what a step costs follows it. Each adapter maps it to its provider's own
+ * setting; a model that does not think is sent nothing.
+ */
+export type Thinking = "light" | "standard" | "thorough";
+
+export const THINKING_LEVELS: readonly Thinking[] = ["light", "standard", "thorough"];
+
+/** What a request carries for a thinking setting: the provider's options, or the spec's own. */
+export interface ThinkingOptions {
+  providerOptions?: SharedV4ProviderOptions;
+  /** The spec's reasoning setting, which the provider package fits to what the model takes. */
+  reasoning?: LanguageModelV4CallOptions["reasoning"];
+}
+
 export interface TurnRequest {
   /** The tenant's key. It goes only to its own provider, in the request's authentication. */
   key: string;
@@ -41,6 +61,8 @@ export interface TurnRequest {
   tools: ToolSpec[];
   /** The most tokens the reply may take. */
   maxOutputTokens: number;
+  /** How hard the model thinks. Absent: nothing is said, and the provider's default applies. */
+  thinking?: Thinking;
 }
 
 export interface ProviderAdapter {
@@ -87,6 +109,11 @@ export interface ModelAdapterDefinition {
   model(settings: { key: string; model: string } & AdapterOptions): LanguageModelV4;
   /** Provider options every request carries, such as `{ openai: { store: false } }`. */
   providerOptions?: SharedV4ProviderOptions;
+  /**
+   * What a request carries for a thinking setting, with this `model`. Nothing for a model that
+   * does not think, so it is never sent a setting it would refuse.
+   */
+  thinking?: (level: Thinking, model: string) => ThinkingOptions;
   listModels(key: string, options: AdapterOptions, signal?: AbortSignal): Promise<ModelInfo[]>;
   /** Defaults to listing the models: a refused key is refused there too. */
   checkKey?(key: string, options: AdapterOptions, signal?: AbortSignal): Promise<KeyCheck>;

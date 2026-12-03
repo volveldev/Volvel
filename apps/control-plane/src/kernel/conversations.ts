@@ -1,5 +1,5 @@
 import type { Message, Part } from "@volvel/assistant";
-import { type AssistantStop, newId, sql } from "@volvel/db";
+import { type AssistantStop, type AssistantThinking, newId, sql } from "@volvel/db";
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
 
@@ -86,6 +86,8 @@ export interface NewMessage {
   mode?: "ask_first" | "auto" | null;
   provider?: string | null;
   model?: string | null;
+  /** The thinking setting the assistant's step was written with (#375). */
+  thinking?: AssistantThinking | null;
   usage?: Usage | null;
   stop?: AssistantStop | null;
   /** What the person was told when the reply ended. */
@@ -136,15 +138,20 @@ export async function appendMessage(
         input_tokens: input,
         output_tokens: output,
         cached_tokens: message.usage?.cached ?? null,
+        thinking: message.thinking ?? null,
         stop: message.stop ?? null,
         stop_message: message.stopMessage ?? null,
       })
       .execute();
     if (input !== null || output !== null) {
-      await addUsage(trx, message.tenantId, conversation.member_id, {
-        input: input ?? 0,
-        output: output ?? 0,
-      });
+      await addUsage(
+        trx,
+        message.tenantId,
+        conversation.member_id,
+        { input: input ?? 0, output: output ?? 0 },
+        new Date(),
+        message.thinking,
+      );
     }
     const title =
       conversation.title === null && message.role === "user" ? titleFrom(textOf(parts)) : null;
@@ -210,7 +217,15 @@ export async function addUsage(
   memberId: string,
   usage: { input: number; output: number },
   now = new Date(),
+  thinking?: AssistantThinking | null,
 ): Promise<void> {
+  // The tokens under the setting they were used with, added to what the month has under it.
+  const had = sql`assistant_usage.by_thinking -> ${thinking ?? ""}::text`;
+  const byThinking = thinking
+    ? sql<string>`assistant_usage.by_thinking || jsonb_build_object(${thinking}::text, jsonb_build_object(
+        'input', coalesce((${had} ->> 'input')::bigint, 0) + ${usage.input},
+        'output', coalesce((${had} ->> 'output')::bigint, 0) + ${usage.output}))`
+    : sql<string>`assistant_usage.by_thinking`;
   await db
     .insertInto("assistant_usage")
     .values({
@@ -219,11 +234,19 @@ export async function addUsage(
       month: thisMonth(now),
       input_tokens: usage.input,
       output_tokens: usage.output,
+      ...(thinking
+        ? {
+            by_thinking: JSON.stringify({
+              [thinking]: { input: usage.input, output: usage.output },
+            }),
+          }
+        : {}),
     })
     .onConflict((oc) =>
       oc.columns(["tenant_id", "month", "member_id"]).doUpdateSet({
         input_tokens: sql`assistant_usage.input_tokens + ${usage.input}`,
         output_tokens: sql`assistant_usage.output_tokens + ${usage.output}`,
+        by_thinking: byThinking,
       }),
     )
     .execute();

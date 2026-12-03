@@ -22,6 +22,8 @@ import type {
   ModelAdapterDefinition,
   ModelInfo,
   ProviderAdapter,
+  Thinking,
+  ThinkingOptions,
 } from "./adapter.js";
 import { modelAdapter } from "./convert.js";
 import type { BodyCode } from "./errors.js";
@@ -242,6 +244,21 @@ function logRefusals(log: Log | undefined) {
   });
 }
 
+/** Claude's effort for each thinking setting (#375): `medium` is Opus 5.5's and Haiku 5.5's default. */
+const EFFORT: Record<Thinking, "low" | "medium" | "high"> = {
+  light: "low",
+  standard: "medium",
+  thorough: "high",
+};
+
+/**
+ * The effort a Claude model is asked for, which sets how much adaptive thinking it does (and how
+ * much it writes and calls tools). Only the models that take adaptive thinking are sent one: the
+ * earlier models are sent no thinking setting, as before, and some of them refuse an effort.
+ */
+export const anthropicThinking = (level: Thinking, model: string): ThinkingOptions =>
+  takesAdaptiveThinking(model) ? { providerOptions: { anthropic: { effort: EFFORT[level] } } } : {};
+
 const base = (options: AdapterOptions) =>
   (options.baseURL ?? ANTHROPIC_BASE_URL).replace(/\/+$/, "");
 
@@ -321,6 +338,7 @@ export const anthropicDefinition: ModelAdapterDefinition = {
       ),
       log,
     ),
+  thinking: anthropicThinking,
   listModels: listAnthropicModels,
   bodyCode: anthropicBodyCode,
   stopOf: anthropicStop,
