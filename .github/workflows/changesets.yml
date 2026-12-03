@@ -29,13 +29,13 @@ jobs:
     name: Release pull request and tag
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Back to what main was before this push (github.event.before), however many commits it carried.
           fetch-depth: 0
           token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -76,7 +76,7 @@ jobs:
 
       - name: What there is to do
         id: mode
-        uses: changesets/action/select-mode@v2.1.2
+        uses: changesets/action/select-mode@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
 
       # Not changesets/action/version: it reads a CHANGELOG.md in every package that moved, and
       # Volvel keeps one, at the root. The pull request says what the release will say.
