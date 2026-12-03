@@ -33,9 +33,10 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
 
 /**
  * The most the assistant's list on Fernhill may be. It was 28,462 bytes in 48 tools before #370,
- * and 23,189 in 42 after. A change that grows it past this raises it here, and says why.
+ * and 23,189 in 42 after. #377's cancel and pause tools took it to 25,151 in 46. A change that
+ * grows it past this raises it here, and says why; #371 (one run tool) lowers it.
  */
-const BUDGET = 25_000;
+const BUDGET = 26_000;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };
