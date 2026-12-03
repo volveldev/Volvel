@@ -32,6 +32,12 @@ const WAIT_MS = 25_000;
 const FIGURES_MAX_HOURS = 24 * 30;
 /** The most scripts and flows offered as tools. An agent is not helped by more. */
 const MAX_TOOLS = 200;
+/**
+ * Scripts the assistant is not offered to run (#370): the built-in step scripts a flow's steps
+ * call (`core/table-read`), which `list_resources` does not list either, and a repository's seed
+ * scripts (`setup/seed-demo`). MCP still offers them.
+ */
+const UNOFFERED = ["core/", "setup/"];
 
 const toolName = derivedToolName;
 
@@ -189,13 +195,18 @@ export async function workspaceTools(
     return inputWords(await rowsInWords(kernel, ctx, workspace, schema, input));
   };
   const tools: Tool[] = [];
-  const resources = await db
-    .selectFrom("resource")
-    .select(["id", "kind", "path", "body", "meta"])
-    .where("workspace_id", "=", workspace.id)
-    .where("kind", "in", ["script", "flow"])
-    .orderBy("path")
-    .execute();
+  const resources = (
+    await db
+      .selectFrom("resource")
+      .select(["id", "kind", "path", "body", "meta"])
+      .where("workspace_id", "=", workspace.id)
+      .where("kind", "in", ["script", "flow"])
+      .orderBy("path")
+      .execute()
+  ).filter((one) => via === "mcp" || !UNOFFERED.some((prefix) => one.path.startsWith(prefix)));
+  /** What a still-running run's answer says to call next: the assistant reads it as it lists it. */
+  const readsRun = via === "mcp" ? "get_run" : "read_run";
+  const readsFlowRun = via === "mcp" ? "get_flow_run" : "read_flow_run";
 
   const ended = async <Row extends { status: string }>(read: () => Promise<Row>): Promise<Row> => {
     const deadline = Date.now() + WAIT_MS;
@@ -253,7 +264,7 @@ export async function workspaceTools(
     ...(run.status === "succeeded" ? { output } : {}),
     ...(error !== undefined ? { error } : {}),
     ...(["queued", "running"].includes(run.status)
-      ? { note: "Still running. Call get_run with this runId to see how it ends." }
+      ? { note: `Still running. Call ${readsRun} with this runId to see how it ends.` }
       : {}),
   });
   const showFlowRun = async (run: Awaited<ReturnType<typeof readFlowRun>>, shielded: boolean) => {
@@ -269,7 +280,7 @@ export async function workspaceTools(
       ...(error !== undefined ? { error: shielded ? redactText(error, known) : error } : {}),
       ...(run.status === "running"
         ? {
-            note: "Still running. It may be waiting for an approval or a delay. Call get_flow_run with this flowRunId later.",
+            note: `Still running. It may be waiting for an approval or a delay. Call ${readsFlowRun} with this flowRunId later.`,
           }
         : {}),
     };
@@ -460,41 +471,46 @@ export async function workspaceTools(
 
   const mine = (startedById: string | null) =>
     ctx.principal.id !== null && startedById === ctx.principal.id;
-  tools.push({
-    name: "get_run",
-    effect: "read",
-    description: "Reads a run of a script: its status, and its output or error once it has ended.",
-    inputSchema: {
-      type: "object",
-      properties: { runId: { type: "string", description: "The runId a run tool returned." } },
-      required: ["runId"],
-      additionalProperties: false,
-    },
-    call: async (input) => {
-      const run = await readRun(String(input.runId));
-      const own = mine(run.started_by_id);
-      if (!own) await ctx.authorize("run:read", target);
-      return showRun(run, !own || mask === "always");
-    },
-  });
-  tools.push({
-    name: "get_flow_run",
-    effect: "read",
-    description:
-      "Reads a flow run: its status, and its output or error once it has ended. A flow can wait a long time for an approval.",
-    inputSchema: {
-      type: "object",
-      properties: { flowRunId: { type: "string" } },
-      required: ["flowRunId"],
-      additionalProperties: false,
-    },
-    call: async (input) => {
-      const run = await readFlowRun(String(input.flowRunId));
-      const own = mine(run.started_by_id);
-      if (!own) await ctx.authorize("flow_run:read", target);
-      return showFlowRun(run, !own || mask === "always");
-    },
-  });
+  // The assistant reads a run with read_run and read_flow_run, which say more: it is not offered
+  // these as well (#370).
+  if (via === "mcp") {
+    tools.push({
+      name: "get_run",
+      effect: "read",
+      description:
+        "Reads a run of a script: its status, and its output or error once it has ended.",
+      inputSchema: {
+        type: "object",
+        properties: { runId: { type: "string", description: "The runId a run tool returned." } },
+        required: ["runId"],
+        additionalProperties: false,
+      },
+      call: async (input) => {
+        const run = await readRun(String(input.runId));
+        const own = mine(run.started_by_id);
+        if (!own) await ctx.authorize("run:read", target);
+        return showRun(run, !own || mask === "always");
+      },
+    });
+    tools.push({
+      name: "get_flow_run",
+      effect: "read",
+      description:
+        "Reads a flow run: its status, and its output or error once it has ended. A flow can wait a long time for an approval.",
+      inputSchema: {
+        type: "object",
+        properties: { flowRunId: { type: "string" } },
+        required: ["flowRunId"],
+        additionalProperties: false,
+      },
+      call: async (input) => {
+        const run = await readFlowRun(String(input.flowRunId));
+        const own = mine(run.started_by_id);
+        if (!own) await ctx.authorize("flow_run:read", target);
+        return showFlowRun(run, !own || mask === "always");
+      },
+    });
+  }
 
   if (await ctx.allowed("approval:read", target)) {
     tools.push({

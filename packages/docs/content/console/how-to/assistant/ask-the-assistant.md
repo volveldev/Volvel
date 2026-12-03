@@ -35,8 +35,8 @@ The reply is written as it arrives. With each message the console tells the assi
 ## What it can do
 
 - **Answer from the documentation and from your screen.** It searches the product's documentation and links the pages it used. A link to a page opens in the **Help** tab.
-- **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. If you may not read something, it says what you lack.
-- **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
+- **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. It reads the workspace you are in; name another workspace of the tenant to ask about that one. If you may not read something, it says what you lack.
+- **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. It does not run the built-in step scripts (`core/…`) or a repository's seed scripts (`setup/…`). Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
 - **Draft flows, scripts and tables.** It saves a draft, the same one the editor would save. It never deploys: a person deploys from the editor or the **Deploy** screen. In Auto it saves the draft by itself, with **Undo**.
 - **Ask you a question.** When it is not sure what you meant, it asks, and waits for your answer.
 

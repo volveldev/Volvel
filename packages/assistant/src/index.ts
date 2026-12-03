@@ -69,6 +69,7 @@ export {
   type JsonSchema,
   type Log,
   leanSchema,
+  modelSchema,
   type PreparedTools,
   prepareTools,
   refers,

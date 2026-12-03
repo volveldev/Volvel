@@ -5,7 +5,7 @@
  * the shared one (`streamTurn`).
  *
  * - Tools go as full JSON Schema in `parametersJsonSchema` (#289), through the default
- *   `translateSchema`: trimmed by `leanSchema`, never translated to a subset; a schema with
+ *   `translateSchema`: trimmed by `modelSchema`, never translated to a subset; a schema with
  *   `$ref` is left out.
  * - The thought signature Gemini asks to have sent back arrives in a part's
  *   `providerMetadata.google` and is kept, unchanged, as `meta.google` on that part.

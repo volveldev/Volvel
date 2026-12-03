@@ -1,13 +1,18 @@
 import { randomBytes } from "node:crypto";
+import { prepareTools, translateSchema } from "@volvel/assistant";
 import { Database, sql } from "@volvel/db";
 import { createTestDatabase } from "@volvel/db/testing";
 import { SDK_VERSION } from "@volvel/sdk";
 import type { RouteOptions } from "fastify";
 import { buildApp, describeApi as describe } from "./app.js";
 import type { Config } from "./config.js";
+import { assistantTools, toolSpec } from "./kernel/assistant/tools.js";
 import { recentAuthLog } from "./kernel/auth.js";
+import { check, checkMany } from "./kernel/authorize.js";
 import { bootstrapAdmin } from "./kernel/bootstrap.js";
+import type { WorkspaceRef } from "./kernel/http.js";
 import { TELEMETRY_OFF } from "./kernel/telemetry.js";
+import { type Caller, workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { MemoryObjectStore, type ObjectStore } from "./storage.js";
 
 export const ADMIN = { email: "operator@example.com", password: "operator-password-1" };
@@ -326,6 +331,52 @@ export async function startTestApp(
 }
 
 export type TestApp = Awaited<ReturnType<typeof startTestApp>>;
+
+/** A tool as it is listed: by MCP, or to a provider for the assistant. */
+export interface ListedTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+/**
+ * The tools a member has in a workspace: as MCP lists them, and as a provider is given them for
+ * the assistant (#370), checked as the member is. For a test that measures them on a real
+ * repository's resources.
+ */
+export async function toolListsOf(
+  t: TestApp,
+  memberId: string,
+  workspace: WorkspaceRef,
+): Promise<{ mcp: ListedTool[]; assistant: ListedTool[] }> {
+  const principal = { type: "member" as const, id: memberId };
+  const caller: Caller = {
+    principal,
+    allowed: async (permission, target) =>
+      (await check(t.db, principal, permission, target)).allowed,
+    allowedMany: async (permission, targets) =>
+      (await checkMany(t.db, principal, permission, targets)).map((one) => one.allowed),
+    authorize: async () => undefined,
+    mutate: async () => {
+      throw new Error("Nothing is written here.");
+    },
+  };
+  const listed = ({ name, description, inputSchema }: ListedTool) => ({
+    name,
+    description,
+    inputSchema,
+  });
+  const mcp = await workspaceTools(t.kernel, caller, workspace, { via: "mcp", mask: "others" });
+  const chat = {
+    conversationId: "00000000-0000-0000-0000-000000000000",
+    tenantId: workspace.tenantId,
+  };
+  const assistant = await assistantTools(t.kernel, caller, workspace, chat);
+  return {
+    mcp: mcp.map(listed),
+    assistant: prepareTools(assistant.map(toolSpec), translateSchema).tools.map(listed),
+  };
+}
 
 /** The API's OpenAPI description, made with no database to connect to. */
 /**

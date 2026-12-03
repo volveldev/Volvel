@@ -1,7 +1,7 @@
 /**
  * Tool schemas as an agent is given them. MCP (`apps/control-plane/src/routes/mcp.ts`) and the
  * assistant trim them with the same function, so an agent outside and the assistant inside see
- * the same tools.
+ * the same tools; a provider is also spared the keywords no model uses (`modelSchema`).
  */
 
 /** A JSON Schema, as plain data. */
@@ -32,6 +32,45 @@ export function leanSchema(schema: unknown): unknown {
       .map(([key, value]) => [key, leanSchema(value)]),
   );
 }
+
+/**
+ * Keywords no model uses: the console's own (`x-order` keeps a form's order, `x-pick` and
+ * `x-row-of` say what a field picks from) and `title`, a form's label beside the `description`
+ * a model reads. MCP keeps them, since an outside agent may draw a form from them (#370).
+ */
+const UNSAID = new Set(["x-order", "x-pick", "x-row-of", "title"]);
+
+/** Keywords whose value maps names to subschemas: its keys are names, not keywords. */
+const NAMED = new Set([
+  "properties",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "dependentSchemas",
+]);
+
+const withoutUnsaid = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutUnsaid);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => !UNSAID.has(key))
+      .map(([key, inner]) => [
+        key,
+        NAMED.has(key) && inner !== null && typeof inner === "object" && !Array.isArray(inner)
+          ? Object.fromEntries(
+              Object.entries(inner).map(([name, one]) => [name, withoutUnsaid(one)]),
+            )
+          : withoutUnsaid(inner),
+      ]),
+  );
+};
+
+/**
+ * A schema as a provider is given it: `leanSchema`, and without the keywords no model uses. A
+ * property named like one of them (a field called `title`) is kept.
+ */
+export const modelSchema = (schema: unknown): unknown => withoutUnsaid(leanSchema(schema));
 
 /** Whether a schema refers to definitions elsewhere in its document, which do not travel. */
 export const refers = (schema: unknown): boolean =>
@@ -82,12 +121,12 @@ export interface Translated {
 export type TranslateSchema = (schema: JsonSchema) => Translated;
 
 /**
- * The default: JSON Schema as it is, trimmed by `leanSchema`. Every provider at launch takes
+ * The default: JSON Schema as it is, trimmed by `modelSchema`. Every provider at launch takes
  * JSON Schema whole (Gemini through `parametersJsonSchema`, #289). A schema with `$ref` cannot be
  * given, since its definitions do not travel with it.
  */
 export const translateSchema: TranslateSchema = (schema) =>
-  refers(schema) ? { losses: ["$ref"] } : { schema: leanSchema(schema) as JsonSchema, losses: [] };
+  refers(schema) ? { losses: ["$ref"] } : { schema: modelSchema(schema) as JsonSchema, losses: [] };
 
 /** One line for the log. It names tools and keywords, nothing a person typed. */
 export type Log = (message: string, details: Record<string, unknown>) => void;

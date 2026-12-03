@@ -836,7 +836,7 @@ describe("what the assistant reads of a run", () => {
 
     say(
       `check run ${run.id}`,
-      [{ type: "tool_call", id: "call_check", name: "get_run", input: { runId: run.id } }],
+      [{ type: "tool_call", id: "call_check", name: "read_run", input: { runId: run.id } }],
       [{ type: "text", text: "It signed in." }],
     );
     const id = await conversation("uma");

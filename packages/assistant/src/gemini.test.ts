@@ -16,7 +16,7 @@ import { errorWords } from "./errors.js";
 import type { TurnEvent } from "./events.js";
 import { GEMINI_SUGGESTED_MODEL, geminiAdapter } from "./gemini.js";
 import { pickerModels } from "./models.js";
-import type { JsonSchema, Log, ToolSpec } from "./schema.js";
+import { type JsonSchema, type Log, modelSchema, type ToolSpec } from "./schema.js";
 
 const FIXTURES = new URL("./fixtures/gemini/", import.meta.url);
 const fixture = (name: string) => readFileSync(new URL(name, FIXTURES), "utf8");
@@ -303,7 +303,7 @@ describe("tool schemas go to Gemini as JSON Schema", () => {
     tools: { name: string; inputSchema: JsonSchema }[];
   };
 
-  test("every Fernhill script's and flow start's input, and every fixed MCP tool, is sent unchanged as parametersJsonSchema", async () => {
+  test("every Fernhill script's and flow start's input, and every fixed MCP tool, is sent as parametersJsonSchema, less the keywords no model uses", async () => {
     const names = fernhill.tools.map((tool) => tool.name);
     // The recording holds Fernhill's scripts and flow starts and the fixed tools.
     expect(names.filter((name) => name.startsWith("run_")).length).toBeGreaterThan(20);
@@ -332,9 +332,10 @@ describe("tool schemas go to Gemini as JSON Schema", () => {
     for (const tool of fernhill.tools) {
       const one = declared.find((d) => d.name === tool.name);
       expect(one, tool.name).toBeDefined();
-      expect(one?.parametersJsonSchema, tool.name).toEqual(tool.inputSchema);
+      expect(one?.parametersJsonSchema, tool.name).toEqual(modelSchema(tool.inputSchema));
       expect(one, tool.name).not.toHaveProperty("parameters");
     }
+    expect(JSON.stringify(declared)).not.toContain("x-order");
     // Nothing was left out or lost.
     expect(lines).toEqual([]);
   });
