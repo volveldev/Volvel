@@ -140,7 +140,7 @@ describe("a person's own conversations", () => {
     expect(made.body).toMatchObject({
       title: null,
       workspace: { id: dev, slug: "dev", name: "Dev" },
-      tokens: { input: 0, output: 0 },
+      tokens: { input: 0, output: 0, cached: null },
     });
     const id = made.body.id as string;
 
@@ -154,7 +154,7 @@ describe("a person's own conversations", () => {
     expect(listed.body.items.map((one: Any) => one.id)).toEqual([id]);
     expect(listed.body.items[0]).toMatchObject({
       title: "Which flows failed last night?",
-      tokens: { input: 120, output: 30 },
+      tokens: { input: 120, output: 30, cached: null },
     });
 
     const renamed = await uma.patch(`${conversations()}/${id}`, { title: "  Night failures " });
@@ -180,7 +180,7 @@ describe("a person's own conversations", () => {
     expect(read.body.messages[1]).toMatchObject({
       provider: "scripted",
       model: "scripted-quick",
-      tokens: { input: 120, output: 30 },
+      tokens: { input: 120, output: 30, cached: null },
     });
 
     expect((await uma.delete(`${conversations()}/${id}`)).status).toBe(204);
@@ -590,16 +590,27 @@ describe("usage", () => {
     await t.db.deleteFrom("assistant_usage").where("tenant_id", "=", tenant).execute();
     const one = (await uma.client.post(conversations(), {})).body.id as string;
     await exchange(one, tenant, "first", { input: 100, output: 10 });
-    await exchange(one, tenant, "second", { input: 200, output: 20 });
+    // Only the second step reported a cached figure (#463): the first counts as none, not 0.
+    await exchange(one, tenant, "second", { input: 200, output: 20, cached: 150 });
     const two = (await vic.client.post(conversations(), {})).body.id as string;
     await exchange(two, tenant, "third", { input: 1000, output: 1 });
     // Another tenant's do not count here.
     const elsewhere = (await uma.client.post(conversations(other), {})).body.id as string;
     await exchange(elsewhere, other, "not here", { input: 9999, output: 9999 });
 
-    expect((await uma.client.get(`${conversations()}/${one}`)).body.tokens).toEqual({
-      input: 300,
-      output: 30,
+    const read = (await uma.client.get(`${conversations()}/${one}`)).body;
+    expect(read.tokens).toEqual({ input: 300, output: 30, cached: 150 });
+    expect(read.messages.map((one: Any) => one.tokens)).toEqual([
+      null,
+      { input: 100, output: 10, cached: null },
+      null,
+      { input: 200, output: 20, cached: 150 },
+    ]);
+    // A provider that never reported one: none, not 0.
+    expect((await vic.client.get(`${conversations()}/${two}`)).body.tokens).toEqual({
+      input: 1000,
+      output: 1,
+      cached: null,
     });
 
     // A tenant admin reads it with assistant_settings:read; a person using the assistant does not.
@@ -613,18 +624,33 @@ describe("usage", () => {
       .executeTakeFirstOrThrow();
     expect(usage.body).toEqual({
       month: thisMonth(),
-      total: { input: 1300, output: 31 },
+      total: { input: 1300, output: 31, cached: 150 },
       // Written here with no thinking setting, so under none of them.
       thinking: {},
       conversations: Number(kept.n),
       people: [
-        { memberId: vic.id, name: "vic", email: "vic@chats.example", input: 1000, output: 1 },
-        { memberId: uma.id, name: "uma", email: "uma@chats.example", input: 300, output: 30 },
+        {
+          memberId: vic.id,
+          name: "vic",
+          email: "vic@chats.example",
+          input: 1000,
+          output: 1,
+          cached: null,
+        },
+        {
+          memberId: uma.id,
+          name: "uma",
+          email: "uma@chats.example",
+          input: 300,
+          output: 30,
+          cached: 150,
+        },
       ],
     });
     expect((await alice.get(`/tenants/${tenant}/assistant/usage`)).body.total).toEqual({
       input: 1300,
       output: 31,
+      cached: 150,
     });
     const forbidden = await uma.client.get(`/tenants/${tenant}/assistant/usage`);
     expect(forbidden.status).toBe(403);
@@ -634,7 +660,7 @@ describe("usage", () => {
     const last = await alice.get(`/tenants/${tenant}/assistant/usage?month=2020-01`);
     expect(last.body).toEqual({
       month: "2020-01",
-      total: { input: 0, output: 0 },
+      total: { input: 0, output: 0, cached: null },
       thinking: {},
       conversations: 0,
       people: [],
@@ -644,7 +670,7 @@ describe("usage", () => {
     // Deleting a conversation does not lower the month's usage, so the cap cannot be dodged.
     expect((await uma.client.delete(`${conversations()}/${one}`)).status).toBe(204);
     const after = (await alice.get(`/tenants/${tenant}/assistant/usage`)).body;
-    expect(after.total).toEqual({ input: 1300, output: 31 });
+    expect(after.total).toEqual({ input: 1300, output: 31, cached: 150 });
     // The conversation itself is no longer counted: only what is kept is.
     expect(after.conversations).toBe(Number(kept.n) - 1);
   });

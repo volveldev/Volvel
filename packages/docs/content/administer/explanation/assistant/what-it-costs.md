@@ -1,6 +1,6 @@
 ---
 title: What the AI assistant costs
-description: "The tenant pays its own provider for the assistant's tokens: how tokens are counted per message, conversation and month, where to see usage, what makes a conversation cost more, what the Thinking setting does, and what the monthly cap does."
+description: "The tenant pays its own provider for the assistant's tokens: how tokens are counted per message, conversation and month, what cached input is, where to see usage, what makes a conversation cost more, what the Thinking setting does, and what the monthly cap does."
 subjects: [access]
 ---
 
@@ -8,15 +8,25 @@ The assistant is paid for by the tenant, to the provider the tenant admin chose,
 
 ## How use is counted
 
-A provider counts in **tokens**: pieces of text, in and out. After each call to the provider, Volvel keeps what the provider reported: the tokens **sent** to it and the tokens it **wrote**. They are kept per message, and added up per conversation and per month. Volvel does not estimate them.
+A provider counts in **tokens**: pieces of text, in and out. After each call to the provider, Volvel keeps what the provider reported: the tokens **sent** to it, how many of those it read from its cache (**cached**), and the tokens it **wrote**. They are kept per message, and added up per conversation and per month. Volvel does not estimate them.
+
+### Cached input
+
+Each step of a conversation sends the instructions, the tools and the conversation so far again. A provider keeps what it was sent recently in a prompt cache, and when a step starts with the same text, it reads that part from the cache instead of reading it anew. Those are the **cached** tokens. They are part of the tokens sent, not added to them.
+
+Each provider bills cached tokens at a fraction of the price of other tokens sent; its price list says how much. So two months with the same tokens sent can cost quite different amounts: the more of them cached, the less they cost. On the Fernhill example in 0.9.1, steps after the first read most of their input from Anthropic's cache.
+
+Cached tokens still count toward the monthly cap in full, as tokens sent.
+
+Anthropic, OpenAI and Gemini each report a cached figure with every call, 0 when nothing was read from the cache. A provider that reports none shows none, not 0. Cached tokens are counted per month from 0.9.1 on; a conversation counts those of its messages kept from before.
 
 Your provider's own bill is the one that charges you. The figures in Volvel are what the provider reported for each call.
 
 ## Where to see it
 
-Open **Tenant**, **Governance**, **AI assistant**, and read **Usage this month**: the tokens used against the cap, how many were sent and how many were written, how many conversations were started this month, and the five people who used the most. It is for whoever may read the assistant's settings, and it never shows what anyone said.
+Open **Tenant**, **Governance**, **AI assistant**, and read **Usage this month**: the tokens used against the cap, how many were sent, how many of those were cached, and how many were written, how many conversations were started this month, and the five people who used the most. It is for whoever may read the assistant's settings, and it never shows what anyone said.
 
-The same figures are in the API: `GET /tenants/{t}/assistant/usage?month=YYYY-MM`, in total and per person, for a month counted in UTC. A month is kept for 13 months.
+The same figures are in the API: `GET /tenants/{t}/assistant/usage?month=YYYY-MM`, in total and per person, for a month counted in UTC, with `cached` beside `input` and `output` (`null` when no cached figure was reported). A month is kept for 13 months. Each person reads their own conversations' tokens, cached among them, from `GET /tenants/{t}/assistant/conversations/{id}`, per conversation and per message; nobody else can.
 
 Deleting a conversation does not lower the month's figures, so a cap cannot be dodged by deleting. A conversation is counted among the conversations started only while it is kept. Its tokens stay counted.
 
@@ -30,7 +40,7 @@ Deleting a conversation does not lower the month's figures, so a cap cannot be d
 
 The model you choose decides the price per token, and the provider sets it.
 
-What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. The tools stay the same too, whatever the workspace holds: the assistant has one tool that runs any script and one that starts any flow, each given the path, and reads what a script or flow takes only when it needs to. A tool the person can never use in the workspace is left out. A change to a flow or a table is sent as the part that changes, not the whole. Tokens read from the cache are still counted as sent, and count toward the cap.
+What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. The tools stay the same too, whatever the workspace holds: the assistant has one tool that runs any script and one that starts any flow, each given the path, and reads what a script or flow takes only when it needs to. A tool the person can never use in the workspace is left out. A change to a flow or a table is sent as the part that changes, not the whole. Tokens read from the cache are still counted as sent, and count toward the cap; **Usage this month** says how many of them were cached, as [above](#cached-input).
 
 On the Fernhill example, the instructions and tools every step sends for its practice owner are about 24,000 characters, about 6,000 tokens, in 0.9.1. In 0.9.0 the tools alone were about 7,200 tokens a step, and grew with each script and flow.
 

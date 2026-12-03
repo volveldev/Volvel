@@ -122,6 +122,7 @@ export async function appendMessage(
     const id = newId();
     const input = message.usage?.input ?? null;
     const output = message.usage?.output ?? null;
+    const cached = message.usage?.cached ?? null;
     await trx
       .insertInto("assistant_message")
       .values({
@@ -137,7 +138,7 @@ export async function appendMessage(
         model: message.model ?? null,
         input_tokens: input,
         output_tokens: output,
-        cached_tokens: message.usage?.cached ?? null,
+        cached_tokens: cached,
         thinking: message.thinking ?? null,
         stop: message.stop ?? null,
         stop_message: message.stopMessage ?? null,
@@ -148,7 +149,7 @@ export async function appendMessage(
         trx,
         message.tenantId,
         conversation.member_id,
-        { input: input ?? 0, output: output ?? 0 },
+        { input: input ?? 0, output: output ?? 0, ...(cached !== null ? { cached } : {}) },
         new Date(),
         message.thinking,
       );
@@ -161,6 +162,7 @@ export async function appendMessage(
         last_message_at: new Date(),
         input_tokens: sql`input_tokens + ${input ?? 0}`,
         output_tokens: sql`output_tokens + ${output ?? 0}`,
+        ...(cached !== null ? { cached_tokens: sql`coalesce(cached_tokens, 0) + ${cached}` } : {}),
         ...(title ? { title } : {}),
       })
       .where("id", "=", message.conversationId)
@@ -215,7 +217,7 @@ export async function addUsage(
   db: Db | Trx,
   tenantId: string,
   memberId: string,
-  usage: { input: number; output: number },
+  usage: { input: number; output: number; cached?: number },
   now = new Date(),
   thinking?: AssistantThinking | null,
 ): Promise<void> {
@@ -234,6 +236,8 @@ export async function addUsage(
       month: thisMonth(now),
       input_tokens: usage.input,
       output_tokens: usage.output,
+      // Of the tokens sent, those the provider read from its cache. Null until a step reports one.
+      cached_tokens: usage.cached ?? null,
       ...(thinking
         ? {
             by_thinking: JSON.stringify({
@@ -247,6 +251,9 @@ export async function addUsage(
         input_tokens: sql`assistant_usage.input_tokens + ${usage.input}`,
         output_tokens: sql`assistant_usage.output_tokens + ${usage.output}`,
         by_thinking: byThinking,
+        ...(usage.cached !== undefined
+          ? { cached_tokens: sql`coalesce(assistant_usage.cached_tokens, 0) + ${usage.cached}` }
+          : {}),
       }),
     )
     .execute();
