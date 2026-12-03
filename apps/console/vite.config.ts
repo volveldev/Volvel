@@ -84,8 +84,38 @@ function builderPreload(): Plugin {
   };
 }
 
+/**
+ * Monaco's ESM build carries its own copy of DOMPurify (`vs/base/browser/dompurify/dompurify.js`)
+ * rather than importing the `dompurify` package it lists as a dependency, so a security fix in
+ * DOMPurify reaches the console only through this: the copy is swapped for the package, whose
+ * version the root `package.json` pins with an override for `monaco-editor>dompurify`. The build
+ * fails if the copy is bundled anyway, as it would be if a release of Monaco moved it.
+ */
+function monacoDompurify(): Plugin {
+  const vendored = /\/monaco-editor\/esm\/vs\/base\/browser\/dompurify\/dompurify\.js$/;
+  return {
+    name: "volvel-monaco-dompurify",
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (!importer || !source.endsWith("/dompurify/dompurify.js")) return null;
+      const from = importer.replaceAll("\\", "/");
+      if (!from.includes("/monaco-editor/esm/vs/base/browser/")) return null;
+      return this.resolve("dompurify", importer, { ...options, skipSelf: true });
+    },
+    buildEnd() {
+      for (const id of this.getModuleIds()) {
+        if (vendored.test(id.replaceAll("\\", "/"))) {
+          throw new Error(
+            `Monaco's own copy of DOMPurify was bundled (${id}). Point volvel-monaco-dompurify at where Monaco now imports it from.`,
+          );
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss(), help(), builderPreload()],
+  plugins: [react(), tailwindcss(), help(), builderPreload(), monacoDompurify()],
   // The root vitest.config.ts is what `pnpm test` reads. Run from this folder, vitest reads this
   // file instead, and without the setup the tests loaded Monaco and printed its clipboard
   // CancellationErrors at teardown (#159). The timeouts are the root's, for the same reason.
