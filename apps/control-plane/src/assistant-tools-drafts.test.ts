@@ -271,6 +271,14 @@ beforeAll(async () => {
     create: true,
   });
   expect(big.status, JSON.stringify(big.body)).toBe(200);
+  // A flow the assistant changes in part (#373).
+  const patched = await alice.put(`${ws()}/drafts/inventory/patched`, {
+    kind: "flow",
+    schemaVersion: 1,
+    body: LARGE_ORDERS,
+    create: true,
+  });
+  expect(patched.status, JSON.stringify(patched.body)).toBe(200);
 
   const role = async (name: string, permissions: string[]) => {
     const made = await alice.post(`/tenants/${tenant}/roles`, { name, permissions });
@@ -380,6 +388,38 @@ beforeAll(async () => {
       }),
     ],
     [{ type: "text", text: "Drafts are made in a dev workspace." }],
+  );
+  say(
+    "retitle the patched approval",
+    callOf("call_patch", "draft_flow", {
+      path: "inventory/patched",
+      changes: [{ set: "nodes.approve.title", to: "Approve a big order" }],
+    }),
+    [{ type: "text", text: "Retitled by a patch." }],
+  );
+  say(
+    "retitle the patched aprove step",
+    callOf("call_patch_bad", "draft_flow", {
+      path: "inventory/patched",
+      changes: [{ set: "nodes.aprove.title", to: "Approve a big order" }],
+    }),
+    [{ type: "text", text: "There is no such step." }],
+  );
+  say(
+    "patch the patched flow while alice saves",
+    callOf("call_patch_stale", "draft_flow", {
+      path: "inventory/patched",
+      changes: [{ set: "nodes.approve.approvers.groups", to: ["owners"] }],
+    }),
+    [{ type: "text", text: "Someone saved it since." }],
+  );
+  say(
+    "patch a notes column onto suppliers",
+    callOf("call_patch_table", "draft_table", {
+      name: "suppliers",
+      changes: [{ add: "columns.notes", value: { type: "text" } }],
+    }),
+    [{ type: "text", text: "The draft adds the column." }],
   );
   say(
     "a flow that is not a flow",
@@ -570,6 +610,86 @@ describe("draft_flow", () => {
       }),
     );
     expect((await alice.get(`${ws()}/drafts/inventory/bad`)).status).toBe(404);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- changing part of a body
+
+describe("a change to part of a flow or a table (#373)", () => {
+  test("a one-field edit by patch: the same card as a whole body, and Do it saves only that field", async () => {
+    const before = (await alice.get(`${ws()}/drafts/inventory/patched`)).body;
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "retitle the patched approval")).events);
+    expect(action.summary).toBe(
+      "Save a draft of `inventory/patched`: 2 lines changed. Nothing changes in the running workspace until someone deploys it.",
+    );
+    expect(action.diff.base).toEqual({ revision: before.revision, create: false });
+    expect(action.diff.parts).toEqual(["nodes/approve"]);
+    const lines = { b: action.diff.before.split("\n"), a: action.diff.after.split("\n") };
+    expect(lines.a.filter((line: string, index: number) => line !== lines.b[index])).toEqual([
+      expect.stringContaining("title: Approve a big order"),
+    ]);
+
+    const done = await decide("bea", id, action.id);
+    expect(done.status).toBe(200);
+    expect((await resultOf(action.id)).status).toBe("done");
+    const now = (await alice.get(`${ws()}/drafts/inventory/patched`)).body;
+    expect(now.revision).toBeGreaterThan(before.revision);
+    expect(now.body).toEqual({
+      ...before.body,
+      nodes: {
+        ...before.body.nodes,
+        approve: { ...before.body.nodes.approve, title: "Approve a big order" },
+      },
+    });
+  }, 60_000);
+
+  test("a path that is not there is refused in words that name what is, and nothing is proposed", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "retitle the patched aprove step");
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect(toolEvents(asked.events)).toContainEqual(
+      expect.objectContaining({
+        name: "draft_flow",
+        phase: "failed",
+        summary:
+          "draft_flow did not work: Change 1 (set `nodes.aprove.title`): `nodes` has no `aprove`. It has `by_hand`, `check` and `approve`. Nothing was changed.",
+      }),
+    );
+  }, 60_000);
+
+  test("a patch over a revision someone saved since is refused at Do it in the editor's words, and saves nothing", async () => {
+    const id = await conversation("bea");
+    const action = actionOf(
+      (await ask("bea", id, "patch the patched flow while alice saves")).events,
+    );
+    expect(action.diff.parts).toEqual(["nodes/approve"]);
+    const current = (await alice.get(`${ws()}/drafts/inventory/patched`)).body;
+    const hers = await alice.put(`${ws()}/drafts/inventory/patched`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: { ...current.body, edges: current.body.edges.slice(0, 1) },
+      revision: current.revision,
+    });
+    expect(hers.status, JSON.stringify(hers.body)).toBe(200);
+
+    const done = await decide("bea", id, action.id);
+    expect(toolEvents(done.events).at(-1)).toMatchObject({
+      phase: "failed",
+      summary: `draft_flow did not work: ${CHANGED_WORDS}`,
+    });
+    const now = (await alice.get(`${ws()}/drafts/inventory/patched`)).body;
+    expect(now.revision).toBe(hers.body.revision);
+    expect(now.body.nodes.approve.approvers).toEqual({ groups: ["practice-managers"] });
+  }, 60_000);
+
+  test("a table's column added by patch is proposed as the column added", async () => {
+    const id = await conversation("bea");
+    const action = actionOf((await ask("bea", id, "patch a notes column onto suppliers")).events);
+    expect(action.summary).toBe(
+      "Save a draft that adds the column `notes` to `suppliers`. Nothing changes in the database until it is deployed.",
+    );
+    expect(action.diff.parts).toEqual(["columns/notes"]);
   }, 60_000);
 });
 
