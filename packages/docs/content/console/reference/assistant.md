@@ -240,7 +240,8 @@ Each tool the assistant used is one quiet line under the reply, in plain words, 
 | "Looked at the screen you are on" | Where you are. |
 | "Listed the workspace's flows" or "Listed what the workspace holds" | A list of what a workspace holds. |
 | "Read `inventory/reorder`" | One thing a workspace holds. |
-| "Read what `inventory/reorder` takes" | What a script or flow does, the inputs it takes, and whether you may run or start it. |
+| "Read what `inventory/reorder` takes" | What a script or flow does, the inputs it takes, and whether you may run or start, draft or delete it. |
+| "Checked whether you may draft `inventory/reorder`" | Whether you may read, run, start, draft or delete one path, and why not. Nothing is tried. |
 | "Run `inventory/quote`" or "Start `inventory/reorder`", marked **Failed** | A run or a start the instance refused before any card: a path that is not there or not yours to run, or an input that does not fit what the script or flow takes. The model is told every problem, and can try again. |
 | "Listed the tables", "Read the columns of `orders`" | The tables. |
 | "Read 20 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
@@ -358,10 +359,22 @@ When the panel opens, the message box has focus. When you move to the assistant 
 | --- | --- |
 | Open the assistant and send messages | `assistant:write`, from `assistant_user` or a role that names it. No wildcard gives it, and a service account, an end user or an app sign-in is refused. |
 | Read, rename and delete your own chats, in the Chats view or through the API | `assistant:read`, which `assistant_user` holds. With `assistant:read` alone the panel opens on the Chats view and you cannot send. |
-| Do something it proposes | The permission that something needs, checked again at **Do it**. The assistant is not offered a tool whose permission you lack. |
+| Do something it proposes | The permission that something needs, checked again at **Do it**. The assistant is not offered a tool you can never use in the workspace. |
 | Set the assistant up | `assistant_settings:write`. |
 
 What the assistant does is recorded in the audit log as you, marked `via: "assistant"`. A run it started says so in its trigger.
+
+### What it knows of your permissions
+
+The assistant knows what you may do before it tries, so it does not propose a change that will be refused. It knows it three ways, each read from your roles in the workspace you have open:
+
+| What | What it says |
+| --- | --- |
+| A summary in its instructions | Per area, whether you may: read; draft flows, tables, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
+| The tools it is offered | A tool you can never use in the workspace is left out: **decide an approval** without `approval:write`, a draft in a production workspace, a script's draft without `code:write`. |
+| One path | It can ask whether you may read, run, start, draft or delete one path, and why not, without trying. Reading what a script or flow takes says the same for it. |
+
+When you may not do something, the assistant says so plainly, and that a tenant admin grants permissions. It is never more than you have: it is read from the roles every request is checked against, every tool checks them again when it runs, and **Do it** checks them once more. A refusal still says the instance's own words. The summary changes when your roles or the workspace change, and is sent to the provider with the instructions ([What the assistant sends](../../administer/explanation/assistant/what-the-assistant-sends)).
 
 ## Related
 

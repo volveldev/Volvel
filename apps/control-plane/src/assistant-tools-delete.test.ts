@@ -14,6 +14,7 @@ import {
   type Caller,
   GATE,
   gateOf,
+  offeredTo,
 } from "./kernel/assistant/tools.js";
 import { mutate } from "./kernel/audit.js";
 import { check, checkMany } from "./kernel/authorize.js";
@@ -81,7 +82,11 @@ const callerOf = (who: string): Caller => {
     actionId: "01a1e7f7-0000-7000-8000-0000000a0381",
   });
 };
-const toolsOf = (who: string, where = workspace()) => deleteTools(t.kernel, callerOf(who), where);
+/** The tools as the person is offered them: less those they can never use there (#390). */
+const toolsOf = async (who: string, where = workspace()) => {
+  const caller = callerOf(who);
+  return offeredTo(t.kernel, caller, where, await deleteTools(t.kernel, caller, where));
+};
 const tool = async (who: string, name: string): Promise<AssistantTool> => {
   const found = (await toolsOf(who)).find((one) => one.name === name);
   if (!found) throw new Error(`${who} is not offered ${name}`);

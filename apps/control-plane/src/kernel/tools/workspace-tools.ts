@@ -11,6 +11,7 @@ import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
 import { figuresFor, TenantHealthAnswer } from "../../routes/figures.js";
 import type { Tool } from "../../routes/mcp-server.js";
+import { editAnswer, standingIn } from "../assistant/may.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -771,7 +772,7 @@ interface Runnable {
 }
 
 /** The manual trigger a flow is started by, the first one, or none. */
-function manualTrigger(body: unknown): { input?: unknown } | undefined {
+export function manualTrigger(body: unknown): { input?: unknown } | undefined {
   const nodes = Object.values((body as FlowBody | undefined)?.nodes ?? {});
   const first = nodes.find((node) => node.type === "trigger" && node.trigger.type === "manual") as
     | { trigger: { input?: unknown } }
@@ -955,7 +956,7 @@ async function byPath(
     name: "describe",
     effect: "read",
     description:
-      "Says what a script or flow of this workspace does, what it takes as input, and whether the person may run or start it.",
+      "Says what a script or flow of this workspace does, what it takes as input, and what the person may do with it.",
     inputSchema: {
       type: "object",
       properties: { path: { type: "string", minLength: 1, maxLength: 300 } },
@@ -972,20 +973,37 @@ async function byPath(
         throw missing(path);
       }
       const script = resource.kind === "script";
+      const verb = script ? "run" : "start";
       const body = resource.body as { description?: string };
-      const why = own
-        ? undefined
-        : !script && !manualTrigger(resource.body)
-          ? "It has no manual trigger: it starts only on its own triggers."
-          : `It needs \`${script ? "run:write" : "flow_run:write"}\`, which the person lacks here.`;
+      // Whether the person may run or start it, draft it and delete it, and why not (#390): the
+      // checks `can_i` and the draft tools make.
+      const standing = await standingIn(kernel, ctx, workspace);
+      const there = { kind: resource.kind, body: resource.body, path: resource.path };
+      const [draft, remove] = await Promise.all([
+        editAnswer(standing, "draft", there),
+        editAnswer(standing, "delete", there),
+      ]);
+      const mayNot: Record<string, string> = {};
+      if (!own) {
+        mayNot[verb] =
+          !script && !manualTrigger(resource.body)
+            ? "it has no manual trigger: it starts only on its own triggers"
+            : `it needs \`${script ? "run:write" : "flow_run:write"}\``;
+      }
+      if (draft.may === "no") mayNot.draft = draft.why;
+      if (remove.may === "no") mayNot.delete = remove.why;
       return {
         path: resource.path,
         kind: resource.kind,
         ...(resource.path !== path ? { renamedFrom: path } : {}),
         ...(body.description ? { description: body.description } : {}),
         input: modelSchema(inputOf(resource)) as JSONValue,
-        may: own ? (script ? "run" : "start") : "no",
-        ...(why ? { why } : {}),
+        may: [
+          ...(own ? [verb] : []),
+          ...(draft.may === "yes" ? ["draft"] : []),
+          ...(remove.may === "yes" ? ["delete"] : []),
+        ],
+        ...(Object.keys(mayNot).length > 0 ? { mayNot } : {}),
       };
     },
   });

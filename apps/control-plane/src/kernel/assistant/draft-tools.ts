@@ -886,6 +886,9 @@ export function makeDraftTools(
     },
     effect: "draft",
     permission: "resource:write",
+    // Drafts are for a development workspace: in production the tool is never usable, so it is
+    // not offered (#390). Which kinds it offers follows what the person may write (`kinds`).
+    needs: { any: ["resource:write", "interface:write", "doc:write"], dev: true },
     describe: async (input): Promise<Summary> => {
       const prepared = await prepareOf(input);
       return { summary: prepared.summary, diff: prepared.proposal as unknown as JSONValue };

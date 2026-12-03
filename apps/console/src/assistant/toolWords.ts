@@ -46,6 +46,14 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
     // was carried out is its card; its line is one the instance refused before a card was drawn.
     case "describe":
       return `Read what ${named(given.path, "a script or flow")} takes`;
+    // Whether the person may do something to a path, asked before proposing it (#390).
+    case "can_i": {
+      const action = text(given.action);
+      const path = named(given.path, "a path");
+      return action
+        ? `Checked whether you may ${action} ${path}`
+        : `Checked what you may do with ${path}`;
+    }
     case "run":
       return `Run ${named(given.path, "a script")}`;
     case "start":

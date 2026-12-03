@@ -109,13 +109,14 @@ const listed = (names: string[]) =>
 export const dashboardTools: ToolSource = async (kernel, caller, workspace) => {
   // A dashboard is a member's: a key or an end user is offered none of these (#380).
   if (!workspace || caller.principal.type !== "member" || !caller.principal.id) return [];
-  const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  const tools: AssistantTool[] = [];
-  if (await caller.allowed("dashboard:read", at)) tools.push(readTool(kernel, caller, workspace));
-  if (await caller.allowed("dashboard:write", at)) {
-    tools.push(...writeTools(kernel, caller, workspace));
-  }
-  return tools;
+  // Each tool `needs` its permission in the workspace, and is left out for someone who lacks it
+  // there (#390).
+  return [
+    { ...readTool(kernel, caller, workspace), needs: { any: ["dashboard:read"] } },
+    ...writeTools(kernel, caller, workspace).map(
+      (tool): AssistantTool => ({ ...tool, needs: { any: ["dashboard:write"] } }),
+    ),
+  ];
 };
 
 /** Who sees a dashboard, in words: everyone, its groups with how many are in each, or only you. */

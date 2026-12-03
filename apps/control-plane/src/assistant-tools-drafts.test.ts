@@ -25,8 +25,6 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
  */
 
 const PASSWORD = "a-good-long-password";
-const PRODUCTION_WORDS =
-  "Resources are edited in a dev workspace and reach production by promotion.";
 const CHANGED_WORDS =
   "Someone else saved this draft after you opened it. Reload it, then make your change again.";
 
@@ -47,7 +45,7 @@ const turns: ScriptTurn[] = [];
 const say = (text: string, ...steps: ScriptEvent[][]) => {
   for (const events of steps) turns.push({ when: "contains", text, events });
 };
-const calls: { tools?: unknown[] }[] = [];
+const calls: { tools?: unknown[]; prompt?: { role: string; content: unknown }[] }[] = [];
 const standIn = (options: AdapterOptions): ProviderAdapter => ({
   ...scriptedAdapter({
     script: { turns },
@@ -57,6 +55,12 @@ const standIn = (options: AdapterOptions): ProviderAdapter => ({
   id: "anthropic",
 });
 const offered = () => (calls.at(-1)?.tools ?? []).map((tool) => (tool as { name: string }).name);
+/** The instructions the last step was sent: they end with what the person may do (#390). */
+const instructions = () =>
+  (calls.at(-1)?.prompt ?? [])
+    .filter((message) => message.role === "system")
+    .map((message) => message.content)
+    .join("\n");
 const callOf = (id: string, name: string, input: Record<string, unknown>): ScriptEvent[] => [
   { type: "tool_call", id, name, input: input as never },
 ];
@@ -911,17 +915,15 @@ describe("draft_resource", () => {
 // ---------------------------------------------------------------- production
 
 describe("a production workspace", () => {
-  test("every draft tool is refused in the production words, and nothing is proposed", async () => {
+  test("the draft tool is not offered, the instructions say why, and nothing is proposed", async () => {
     const id = await conversation("alice", prod);
     const asked = await ask("alice", id, "draft everything in production", prod);
     expect(actionOf(asked.events)).toBeUndefined();
-    const failed = toolEvents(asked.events).filter((one) => one.phase === "failed");
-    expect(failed.map((one) => one.name).sort()).toEqual([
-      "draft_resource",
-      "draft_resource",
-      "draft_resource",
-    ]);
-    for (const one of failed) expect(one.summary).toContain(PRODUCTION_WORDS);
+    // Known before trying (#390): a production workspace takes no drafts.
+    expect(offered()).not.toContain("draft_resource");
+    expect(instructions()).toMatch(
+      /No, as this is a production workspace[^:]*: draft flows, tables, schedules and triggers; draft scripts;/,
+    );
     expect(
       await t.db
         .selectFrom("assistant_action")

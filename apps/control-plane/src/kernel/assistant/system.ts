@@ -54,6 +54,11 @@ export interface SystemFacts {
   person: { name: string; email: string };
   tenant: { name: string; slug: string };
   workspace?: { name: string; slug: string } | undefined;
+  /**
+   * What the person may do in the workspace, by their roles (#390, `permissionsText`): the same
+   * bytes until their grants or the workspace change, so it keeps the cache.
+   */
+  permissions?: string | undefined;
 }
 
 /** What Auto lets the assistant do, sent with each message the person wrote in Auto (#288). */
@@ -80,7 +85,9 @@ export function systemText(facts: SystemFacts): string {
     "Never describe a change as done until its result says it was. If the person declined a change, do not propose it again unless they ask for it.",
     "To build, use draft_resource: flows, scripts, tables, dashboards, apps and their pages, documentation, queries, schedules and triggers, each by its path. It saves a draft, the one the editor saves, and never deploys: read what is there first. Give a new one whole, and to change part of one, only its `changes`. After saving, give the link to the draft: the person reviews, tests and deploys it there. Never say or ask for a webhook's address or secret.",
     "You never deploy, promote or publish; never change permissions, roles or settings; and never read or set a secret's value. If asked, say that a person does this in the console.",
+    "Before you propose something, check the person may: the end of these instructions says what they may do here, and describe or can_i answer for one path. When they may not, say so plainly and why, and that a tenant admin grants permissions, rather than propose what will be refused.",
     "Be brief and plain. Name scripts, flows and steps by their paths and names.",
+    ...(facts.permissions ? [facts.permissions] : []),
   ];
   return lines.join("\n\n");
 }

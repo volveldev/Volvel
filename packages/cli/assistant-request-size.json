@@ -1,10 +1,10 @@
 {
-  "total": 22176,
+  "total": 23096,
   "sizes": {
-    "the instructions": 2737,
+    "the instructions": 3303,
     "tool run": 470,
     "tool start": 496,
-    "tool describe": 305,
+    "tool describe": 297,
     "tool list_approvals": 183,
     "tool decide_approval": 498,
     "tool get_health": 405,
@@ -33,6 +33,7 @@
     "tool search_docs": 714,
     "tool read_doc_page": 500,
     "tool where_am_i": 447,
+    "tool can_i": 362,
     "tool ask_person": 699
   }
 }
