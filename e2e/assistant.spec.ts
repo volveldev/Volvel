@@ -975,20 +975,22 @@ test("#462: a script kept in the repository is refused a draft in words that say
   await expect(logOf(panel).getByText(/so I can't draft it here/)).toBeVisible();
   // No card: the refusal is the tool's answer, not the manifest's error.
   await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
-  const line = logOf(panel).locator("[data-tool='draft_resource']");
-  await expect(line).toContainText(
-    "draft_resource did not work: reminders/send is kept in the repository",
+  const line = () => logOf(panel).locator("[data-tool='draft_resource']");
+  await expect(line()).toContainText("Failed: Used draft_resource");
+  expect((await get(page, `${where.api}/drafts/reminders/send`)).status).toBe(404);
+  // Reloaded, the line opens on what came back: the refusal, not the manifest's error.
+  await page.reload();
+  await expect(logOf(panel).getByText(/so I can't draft it here/)).toBeVisible();
+  const opener = line().getByRole("button", { name: "Failed: Used draft_resource" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
+  // Fernhill's scripts are defined in TypeScript, whose file a bundle does not name.
+  await expect(line()).toContainText(
+    "`reminders/send` is kept in the repository, and is changed there and deployed: the assistant does not draft it.",
   );
-  await expect(line).not.toContainText("manifest");
-  await line.getByRole("button").click();
-  await expect(line.getByText(/is changed there and deployed/).last()).toBeVisible();
+  await expect(line()).not.toContainText("manifest");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expectNoAxeViolations(page, "a draft refused for a script kept in the repository");
-  expect((await get(page, `${where.api}/drafts/reminders/send`)).status).toBe(404);
-  // A reload keeps the line and the answer.
-  await page.reload();
-  await expect(logOf(panel).locator("[data-tool='draft_resource']")).toContainText(
-    "is kept in the repository",
-  );
   await page.context().close();
 });

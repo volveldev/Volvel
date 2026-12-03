@@ -912,7 +912,7 @@
       "events": [
         {
           "type": "text",
-          "text": "`reminders/send` is kept in the repository, in `src/scripts.ts`, so I can't draft it here. Change `retries.limit` to 3 there, then deploy."
+          "text": "`reminders/send` is kept in the repository, so I can't draft it here. Change `retries.limit` to 3 where the repository's code defines it, then deploy."
         },
         { "type": "usage", "input": 2900, "output": 40 }
       ]
