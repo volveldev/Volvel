@@ -559,6 +559,29 @@
     },
     {
       "when": "contains",
+      "text": "what is in the old records",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "list_tables",
+          "input": { "source": "old-records" }
+        },
+        { "type": "usage", "input": 1950, "output": 18 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "what is in the old records",
+      "events": [
+        {
+          "type": "text",
+          "text": "These are the tables of the old records database, read only. Name one and I will read its columns or a few of its rows. I never change rows in an outside database."
+        },
+        { "type": "usage", "input": 2700, "output": 34 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "tell me everything",
       "delayMs": 120,
       "events": [

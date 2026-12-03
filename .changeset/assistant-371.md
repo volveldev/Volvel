@@ -11,6 +11,5 @@
   said, so the assistant can correct it. Everything is still decided by path: the card names the
   script or flow and its inputs, a tenant admin's list of what Auto runs by itself still applies,
   the audit log and the run still say "via AI assistant", and a recently renamed path still
-  reaches what it names now. The tool list no longer grows with the workspace: on Fernhill it is
-  about 29% smaller, and the instructions and tools every step sends about 26% smaller. MCP still
-  offers a tool for each script and flow.
+  reaches what it names now. The tool list no longer grows with the workspace. MCP still offers a
+  tool for each script and flow.

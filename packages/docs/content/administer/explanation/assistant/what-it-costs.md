@@ -23,14 +23,16 @@ Deleting a conversation does not lower the month's figures, so a cap cannot be d
 ## What makes a conversation cost more
 
 - **A long conversation.** Each step sends the conversation so far, with the instructions and the tools' descriptions. The longer it is, the more each message sends. Start a new chat for a new subject. A conversation too long for the model is sent with its oldest messages left out, and says so.
-- **Tool results.** When the assistant reads rows, run logs or a page of the documentation, what it reads goes to the provider on that step and stays part of the conversation sent on the steps after it.
+- **Tool results.** When the assistant reads rows, run logs or a page of the documentation, what it reads goes to the provider on that step and stays part of the conversation sent on the steps after it. Reads are kept short: 10 rows unless it asks for more, a flow run summed up by step, a flow or script as its draft or what is deployed, not both. Once the results a chat sends back pass about 40,000 tokens, the oldest are sent as a one-line note, and the assistant reads again what it needs. An operator sets that threshold with `ASSISTANT_TRIM_AT`.
 - **Several steps in one reply.** A reply is not one call to the provider. The assistant calls it, runs the tools it asked for, and calls it again with the results, until it has finished. One reply makes at most `ASSISTANT_MAX_STEPS` calls (20 by default), and each call is counted.
 
 - **Thinking.** A model that thinks writes its thinking before each answer and each step, and the provider bills it as tokens written, at the price of output. How long it thinks is the **Thinking** setting, below.
 
 The model you choose decides the price per token, and the provider sets it.
 
-What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. The tools stay the same too, whatever the workspace holds: the assistant has one tool that runs any script and one that starts any flow, each given the path, and reads what a script or flow takes only when it needs to. Tokens read from the cache are still counted as sent, and count toward the cap.
+What a step sends again, the tools, the instructions and the conversation so far, is mostly read from the provider's prompt cache, which the provider charges for at a lower price. OpenAI and Gemini cache by themselves; for Anthropic, Volvel marks what may be cached. The instructions stay the same for the whole conversation, and where the person is goes with their message, so a message sent from another page still reads the conversation so far from the cache. The tools stay the same too, whatever the workspace holds: the assistant has one tool that runs any script and one that starts any flow, each given the path, and reads what a script or flow takes only when it needs to. A tool the person can never use in the workspace is left out. A change to a flow or a table is sent as the part that changes, not the whole. Tokens read from the cache are still counted as sent, and count toward the cap.
+
+On the Fernhill example, the instructions and tools every step sends for its practice owner are about 24,000 characters, about 6,000 tokens, in 0.9.1. In 0.9.0 the tools alone were about 7,200 tokens a step, and grew with each script and flow.
 
 ## How hard it thinks
 

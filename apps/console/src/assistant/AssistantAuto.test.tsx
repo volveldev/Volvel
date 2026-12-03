@@ -196,7 +196,7 @@ describe("the Auto switch (#288)", () => {
     fireEvent.click(await autoSwitch());
     await waitFor(() => expect(box.getAttribute("data-assistant-auto")).toBe("on"));
     expect(box.textContent).toMatch(
-      /by itself.*asks before running, canceling, approving, sharing or removing/,
+      /by itself.*asks before running, pausing, canceling, approving, sharing, binding or removing/,
     );
   });
 

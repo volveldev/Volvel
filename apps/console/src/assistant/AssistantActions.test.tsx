@@ -619,3 +619,45 @@ describe("the Chats view in the panel", () => {
     }
   });
 });
+
+describe("a binding card's password (#379, #382)", () => {
+  const BIND = {
+    tool: "set_up_binding",
+    summary: "Bind the data source `erp` in `sandbox` to `db.example:5432/erp` as `reader`.",
+    diff: {
+      binding: {
+        kind: "data_source",
+        path: "erp",
+        connector: "postgres",
+        stored: false,
+        keepsStored: false,
+      },
+    } as unknown as Action["diff"],
+  };
+
+  test("what is typed on the card goes with Do it, in the request that decides it", async () => {
+    waiting(BIND);
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+    };
+    await opened();
+    fireEvent.change(within(card()).getByLabelText("Password"), {
+      target: { value: "s3cret-typed-here" },
+    });
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText(/Done by you/);
+    expect(decided).toEqual([
+      { action: "a1", body: { decision: "do", secret: "s3cret-typed-here" } },
+    ]);
+  });
+
+  test("Don't sends no password", async () => {
+    waiting(BIND);
+    await opened();
+    fireEvent.change(within(card()).getByLabelText("Password"), { target: { value: "typed" } });
+    fireEvent.click(within(card()).getByRole("button", { name: "Don't" }));
+    await waitFor(() => expect(decided).toHaveLength(1));
+    expect(decided[0]?.body).toEqual({ decision: "decline" });
+  });
+});

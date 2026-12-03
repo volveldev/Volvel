@@ -635,7 +635,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
               name="autoAllowed"
               label="Auto allowed"
               checked={autoAllowed}
-              hint="In Auto the assistant works through a task by itself. It runs what can be undone, such as reads and drafts, and still asks before running anything else, deciding an approval or removing anything. Turning this off turns Auto off in every chat."
+              hint="In Auto the assistant works through a task by itself. It runs what can be undone, such as reads, drafts and changes to a person's own dashboards, and still asks before running anything else, pausing or canceling, deciding an approval, sharing, binding or removing anything. Turning this off turns Auto off in every chat."
               onChange={(next) =>
                 change({ autoAllowed: next === data.autoAllowed ? undefined : next })
               }

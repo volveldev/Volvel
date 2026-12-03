@@ -25,6 +25,12 @@ function countOf(result: unknown, key: string): number | undefined {
   return Array.isArray(list) ? list.length : undefined;
 }
 
+/** " in the data source `erp`", for a table tool that read one; nothing for the workspace's own. */
+const inSource = (given: Record<string, unknown>) => {
+  const source = text(given.source);
+  return source ? ` in the data source \`${source}\`` : "";
+};
+
 export function toolWords(name: string, input: unknown, result?: unknown): string {
   const given = (input ?? {}) as Record<string, unknown>;
   switch (name) {
@@ -58,17 +64,21 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
       return `Run ${named(given.path, "a script")}`;
     case "start":
       return `Start ${named(given.path, "a flow")}`;
-    case "list_tables":
-      return "Listed the tables";
+    // With `source`, the four table tools read a data source's tables instead (#378): the line
+    // names it, so a read of an outside database is never taken for one of the workspace's.
+    case "list_tables": {
+      const source = text(given.source);
+      return source ? `Listed the tables of the data source \`${source}\`` : "Listed the tables";
+    }
     case "describe_table":
-      return `Read the columns of ${named(given.table, "a table")}`;
+      return `Read the columns of ${named(given.table, "a table")}${inSource(given)}`;
     case "read_rows": {
       const n = countOf(result, "rows");
-      const table = named(given.table, "a table");
+      const table = `${named(given.table, "a table")}${inSource(given)}`;
       return n === undefined ? `Read rows of ${table}` : `Read ${counted(n, "row")} of ${table}`;
     }
     case "count_rows":
-      return `Counted the rows of ${named(given.table, "a table")}`;
+      return `Counted the rows of ${named(given.table, "a table")}${inSource(given)}`;
     case "list_runs": {
       const script = text(given.script);
       return script ? `Listed the runs of \`${script}\`` : "Listed the runs";

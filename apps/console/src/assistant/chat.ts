@@ -390,6 +390,11 @@ export async function decide(options: {
    */
   decision: "do" | "decline" | "applied" | "answer";
   answer?: string;
+  /**
+   * What the person typed in a binding card's secure field (#379). It goes with Do it, in this
+   * request's body, from the browser to the instance only, and is kept nowhere here.
+   */
+  secret?: string;
   before: number;
 }): Promise<"accepted" | Failure> {
   const { tenantId, conversation } = options;
@@ -413,6 +418,7 @@ export async function decide(options: {
     {
       decision: options.decision,
       ...(options.decision === "answer" ? { answer: options.answer } : {}),
+      ...(options.decision === "do" && options.secret ? { secret: options.secret } : {}),
     },
   );
   if (answer !== "accepted") {

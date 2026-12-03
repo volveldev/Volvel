@@ -15,6 +15,7 @@ The assistant is a chat in the console. It uses your tenant's own API key with a
 - You need the permission `assistant:write`. It comes from the built-in role `assistant_user`, or from a role that names it. No wildcard gives it, so a tenant admin does not have it until someone gives it to them. A tenant admin gives it under **Members & access**, or from the **AI assistant** screen with **Give it to someone**. See [AI assistant](../../../administer/reference/screens/assistant).
 - A tenant admin has set the assistant up: a provider, its key and a model, and turned it on. Until then the chat says so. The set-up is on the same screen.
 - You are in a tenant. The screens of the instance and of your account have no assistant.
+- The tenant pays its provider for what the assistant reads and writes, counted in tokens. A long chat costs more than a new one, and how hard the model thinks is a tenant admin's **Thinking** setting. See [What the AI assistant costs](../../../administer/explanation/assistant/what-it-costs).
 
 Without the permission the console shows no **Ask the assistant** button, and :kbd[⌘J] (:kbd[Ctrl+J]) does nothing.
 
@@ -36,7 +37,10 @@ The reply is written as it arrives. With each message the console tells the assi
 
 - **Answer from the documentation and from your screen.** It searches the product's documentation and links the pages it used. A link to a page opens in the **Help** tab.
 - **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. It reads the workspace you are in; name another workspace of the tenant to ask about that one. If you may not read something, it says what you lack.
+- **Read your data sources.** Ask about an outside database bound to the workspace, and it lists its tables, reads a table's columns, and reads or counts its rows, as the **Data sources** screen does, with your `data_source:read`. It only reads: it never changes an outside database's rows.
 - **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. It does not run the built-in step scripts (`core/…`) or a repository's seed scripts (`setup/…`). Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
+- **Cancel a run, and pause or resume a trigger, with your confirmation.** A cancel's card says what the run has done so far, and that canceling cannot be undone. It waits for you in Auto too, and so does a pause or a resume.
+- **Make, change, share and delete your own dashboards.** A new or changed dashboard of yours waits on a card, or in Auto is saved by itself with **Undo**. Sharing it, or stopping sharing it, and deleting it always wait for you: the card names who sees it now and who will. It works only on your own dashboards, never on one shared with you.
 - **Draft what you build.** Flows, scripts, tables, dashboards, apps and their pages, pages of documentation, saved queries, schedules and triggers, each by its path. It saves a draft, the same one the editor would save, with the same checks. It never deploys: a person deploys from the editor or the **Deploy** screen. In a production workspace it drafts nothing. In Auto it saves the draft by itself, with **Undo**. It never reads or says a webhook's address or secret.
 - **Propose deleting, with your confirmation.** In a development workspace it can save a draft that deletes a script, flow, table, app or other resource, or set a draft aside. It always waits for you, in Auto too. The card names what uses the resource and how to bring it back, and nothing is removed until someone deploys. It does not delete a table's rows, connections, data sources, roles or bindings.
 - **Set up a data source or connection, with your confirmation.** Say where the database or service is. It shows a card with a field for the password, which never goes to the assistant. See [Set up a data source or connection](#set-up-a-data-source-or-connection).
@@ -56,7 +60,7 @@ Your permission is checked again when you press **Do it**. A change waits 30 min
 
 The card stays in the conversation as the record of what happened. A card that is waiting is still there after you reload the page, and **Waiting for you**, above the message box, takes you to it.
 
-::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the lines Read 20 rows of orders and Start inventory/reorder, and a card that says what it will start, with the buttons Do it and Don't."}
+::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the line Read 1 row of inventory, and a card that says what it will start, with the buttons Do it and Don't."}
 
 When a draft would reach outside once it is deployed, the card says so under **Once deployed**: a schedule that starts runs on its own, a trigger that opens a public address or form, a page whose actions run scripts or change rows, or an app or documentation site anyone can open without signing in.
 
@@ -74,7 +78,7 @@ When the change is a draft that is open in its editor in this tab, the card says
 
 ### What it read
 
-Under a reply, each thing the assistant read is a quiet line in plain words, such as "Searched the docs for 'approval'" or "Read 20 rows of `orders`". Several in a row fold into "Read 6 things". Press a line to open it: it shows the tool, its arguments and a short summary of what came back.
+Under a reply, each thing the assistant read is a quiet line in plain words, such as "Searched the docs for 'approval'" or "Read 10 rows of `orders`". Several in a row fold into "Read 6 things". Press a line to open it: it shows the tool, its arguments and a short summary of what came back.
 
 ## Set up a data source or connection
 
@@ -89,6 +93,10 @@ You can ask the assistant to set up a data source, an outside Postgres database,
 
 The done card says "Bound, and the check passed." or "Bound, but the check failed:" and the reason, and "Its draft waits to be deployed." when it saved a draft. It links to "Open the data source" or "Open the connection". A data source is checked at once. A connection is tested by a worker: if that takes more than 20 seconds, the card says the test goes on, and the connection's page shows what it finds. An oauth2 connection is not tested: a person authorizes it on its page.
 
+::screenshot{name=console/assistant-binding alt="The Data sources screen with the assistant docked: the message Connect the old records database, and a card to save a draft of the data source old-records and bind it, with a Password field that goes to this instance and never to the assistant, and the buttons Do it and Don't."}
+
+Once a data source is bound, ask about it, such as "What is in the old records?". The line under the reply names the data source: "Listed the tables of the data source `old-records`".
+
 If you type a password or key in the message box, the console does not send it. A warning shows above the box: "This looks like a password or key. What you send goes to the AI provider and stays in this chat. To set up a data source or connection, ask the assistant: it puts a field for the password on its card." Press **Remove it** to take it out of the message, or **Send anyway**.
 
 ## Let it work through a task: Auto
@@ -96,7 +104,7 @@ If you type a password or key in the message box, the console does not send it. 
 In Ask first every change waits on a card. For a task of many steps, such as drafting a flow and the script it needs, you can turn on **Auto** and the assistant goes on by itself, as far as what you can undo.
 
 :::steps
-1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, canceling, approving, sharing or removing anything." With it off: "Off: every change waits for you to press Do it."
+1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, pausing, canceling, approving, sharing, binding or removing anything." With it off: "Off: every change waits for you to press Do it."
 2. Send your message. The assistant works through the task. What it did by itself is a quiet line under the reply.
 3. When the task ends, read the lines, and press **Undo** on a draft you do not want.
 :::
@@ -108,7 +116,7 @@ The switch holds for that chat, and stays on after a reload. Every new chat star
 | What it does | Ask first | Auto |
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
-| Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Saves a draft of something it builds | Card | Runs, with Undo |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Decides an approval | Card | Card |
@@ -197,3 +205,4 @@ Every line the panel can show is in [The assistant](../../reference/assistant).
 - [AI assistant](../../../administer/reference/screens/assistant), the tenant admin's screen
 - [Set up the AI assistant](../../../administer/how-to/assistant/set-up-the-assistant), for a tenant admin
 - [What the assistant sends](../../../administer/explanation/assistant/what-the-assistant-sends) to the provider, and what it never sends
+- [What the AI assistant costs](../../../administer/explanation/assistant/what-it-costs)

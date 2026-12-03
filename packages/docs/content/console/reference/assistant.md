@@ -76,7 +76,7 @@ The browser tab keeps the panel for each tenant until it is closed: whether it i
 | **1 new message**, **2 new messages** … | Above the message box, when messages arrived while you were scrolled up. Scrolls to the end, which the conversation then follows. |
 | **Jump to latest** | In the same place, when the conversation is not at its end and nothing new arrived. Scrolls to the end. |
 | **Message the assistant** | The message box, with the placeholder "Ask about this screen…". It grows with what you type, to a limit. :kbd[Enter] sends, :kbd[Shift+Enter] adds a line. What you typed and did not send is kept for the tab, for each chat. |
-| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, canceling, approving, sharing or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
+| **Auto**, a switch under the message box | Turns [Auto](#auto) on or off for this chat. It says "Works through the task by itself. Still asks before running, pausing, canceling, approving, sharing, binding or removing anything." while on, and "Off: every change waits for you to press Do it." while off. Kept on the chat, also after a reload; a new chat starts off. Not shown when a tenant admin turned Auto off. |
 | **Send** | Sends the message. Disabled while the box is empty. |
 | **Stop** | Takes the place of **Send** while a reply is being written. Ends the reply and keeps what was written. |
 | **Continue** | Under a reply that was cut at the model's limit. Sends "Continue" for you. |
@@ -290,7 +290,9 @@ Each tool the assistant used is one quiet line under the reply, in plain words, 
 | "Checked whether you may draft `inventory/reorder`" | Whether you may read, run, start, draft or delete one path, and why not. Nothing is tried. |
 | "Run `inventory/quote`" or "Start `inventory/reorder`", marked **Failed** | A run or a start the instance refused before any card: a path that is not there or not yours to run, or an input that does not fit what the script or flow takes. The model is told every problem, and can try again. |
 | "Listed the tables", "Read the columns of `orders`" | The tables. |
-| "Read 20 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
+| "Read 10 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
+| "Listed the tables of the data source `erp`", "Read 10 rows of `invoices` in the data source `erp`" | A data source's tables and rows, read only. |
+| "Listed your dashboards", or "Read your dashboard" and its title | Your own dashboards. |
 | "Listed the runs of `inventory/reorder`", "Listed the flow runs", "Read run `01J…`", "Listed the approvals waiting" | Runs and approvals. |
 | "Read the tenant's health", "Read the tenant's figures" | The tenant's health and figures. |
 | "Used `<tool>`" | A tool these words do not know, by its name. |
@@ -410,13 +412,35 @@ When the panel opens, the message box has focus. When you move to the assistant 
 
 What the assistant does is recorded in the audit log as you, marked `via: "assistant"`. A run it started says so in its trigger.
 
+### What each action needs, and what it reaches
+
+Reading works in the workspace you are in, or in another one of the tenant you name. Every change is made in the workspace you have open. Whether it waits on a card is in [Auto](#auto).
+
+| Action | Needs | What it reaches |
+| --- | --- | --- |
+| Answer from the docs and your screen | `assistant:write` | The product's documentation, and where you are. |
+| Read what a workspace holds: definitions, tables and rows, runs, approvals, health and figures | The read permission the console checks for each, such as `resource:read`, `table:read` or `run:read` | What you may read, masked. Rows under the table's row rules, 10 at a time unless it asks for more, at most 50. |
+| Read a data source | `data_source:read` | The tables, columns and rows of the outside database, read only, as the Data sources screen reads them, through the egress guard. It never changes their rows. |
+| Run a script or start a flow | `run:write` or `flow_run:write`, on the workspace or the path | Whatever the script or flow does: mail, payments, other systems. |
+| Decide an approval | `approval:write` | The run that waits on it, which goes on or takes its refused path. |
+| Cancel a run or a flow run | `run:write` or `flow_run:write`, on the workspace or the path | The run stops. What it already did stays done. |
+| Pause or resume a trigger | `trigger:write` | The schedule, webhook, event trigger or form, which stops or starts again starting runs. |
+| Save a draft of what it builds | `resource:write`, or `interface:write` or `doc:write` for apps and documentation alone. A script also needs `code:write`, and the tenant's switch for code written in the console. A development workspace only. | A draft. Nothing runs or changes until someone deploys it. |
+| Make or change a dashboard of yours | `dashboard:write`, and your own sign-in | Your dashboard. Those you shared it with see a change at once. |
+| Share a dashboard of yours, or stop sharing it | `dashboard:write`, and your own sign-in | Who sees it, and through it what its widgets read: each reader sees only the rows they may read. |
+| Delete a dashboard of yours | `dashboard:write`, and your own sign-in | Your dashboard, for good. |
+| Delete a resource, or set a draft aside | `resource:write`. A development workspace only. | A draft that removes it, which someone deploys; or the draft set aside. Not a table's rows, connections, data sources, roles or bindings. |
+| Set up a data source or connection | `data_source:write` or `connection:write`, and `resource:write` to save its draft | The address you name, through the egress guard, with the password you type on the card. |
+
+It never deploys, promotes or publishes, changes permissions, roles or settings, reads or sets a secret's value, or reads the audit log or SQL results.
+
 ### What it knows of your permissions
 
 The assistant knows what you may do before it tries, so it does not propose a change that will be refused. It knows it three ways, each read from your roles in the workspace you have open:
 
 | What | What it says |
 | --- | --- |
-| A summary in its instructions | Per area, whether you may: read; draft flows, tables, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
+| A summary in its instructions | Per area, whether you may: read; draft flows, tables, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; set up data sources and connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
 | The tools it is offered | A tool you can never use in the workspace is left out: **decide an approval** without `approval:write`, a draft in a production workspace, a script's draft without `code:write`. |
 | One path | It can ask whether you may read, run, start, draft or delete one path, and why not, without trying. Reading what a script or flow takes says the same for it. |
 
