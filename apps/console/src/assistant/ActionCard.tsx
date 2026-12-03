@@ -5,7 +5,7 @@ import { StateAnnouncer } from "../kit/Announce.tsx";
 import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
-import { ObjectLink } from "../kit/objects.tsx";
+import { ObjectLink, triggerKey } from "../kit/objects.tsx";
 import { applyInEditor, type DraftProposal, useEditorOpenFor } from "../kit/proposals.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -122,29 +122,34 @@ function RunResult({
 }) {
   const [live, setLive] = useState(() => going(run.status));
   const root = `/tenants/${tenantId}/workspaces/${workspaceId}`;
-  const read = useLoad<{ status: string; startedAt?: string | null; finishedAt?: string | null }>(
-    `${root}/${run.flow ? "flow-runs" : "runs"}/${run.id}`,
-    { every: live ? 3000 : undefined },
-  );
+  const read = useLoad<{
+    status: string;
+    state?: string;
+    startedAt?: string | null;
+    finishedAt?: string | null;
+  }>(`${root}/${run.flow ? "flow-runs" : "runs"}/${run.id}`, { every: live ? 3000 : undefined });
   const status = read.data?.status ?? run.status;
+  // The state the runs list shows (a flow held at an approval, a run canceled), not the stored
+  // status, whose `cancelled` no pill knows (#377).
+  const state = stateOf(read.data?.state ?? (status === "cancelled" ? "canceled" : status));
   useEffect(() => {
     if (read.data && !going(read.data.status)) setLive(false);
   }, [read.data]);
   return (
     <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
-      <StatePill state={stateOf(status)} />
+      <StatePill state={state} />
       {read.data?.startedAt ? (
         <Elapsed from={read.data.startedAt} to={read.data.finishedAt} />
       ) : null}
       <Link to={`/t/${tenantId}/workspaces/${workspaceId}/runs/${run.id}`} className={TEXT_LINK}>
         Open the run <span className="font-mono">{shortId(run.id)}</span>
       </Link>
-      <StateAnnouncer state={stateOf(status)} label="The run" />
+      <StateAnnouncer state={state} label="The run" />
     </p>
   );
 }
 
-/** What a done action made: a run, a decided approval's run, or a draft. */
+/** What a done action made: a run (started or canceled), a decided approval's run, a trigger paused or resumed, or a draft. */
 export function Made({
   tenantId,
   action,
@@ -169,6 +174,31 @@ export function Made({
           className={TEXT_LINK}
         >
           Open the run <span className="font-mono">{shortId(flowRunId)}</span>
+        </Link>
+      </p>
+    );
+  }
+  // A trigger paused or resumed (#377): what it is now, and its row on the Triggers screen.
+  if (typeof content.paused === "boolean" && typeof content.trigger === "string" && workspace) {
+    const key = triggerKey({
+      path: content.trigger,
+      node: typeof content.node === "string" ? content.node : null,
+    });
+    const held =
+      content.stillHeldBy === "instance"
+        ? " The instance's pause still holds it."
+        : content.stillHeldBy === "workspace"
+          ? " The workspace's pause still holds it."
+          : "";
+    return (
+      <p className="m-0 min-w-0 text-meta">
+        {content.paused ? "Paused." : "Resumed."}
+        {held}{" "}
+        <Link
+          to={`/t/${tenantId}/workspaces/${workspace.id}/triggers?trigger=${encodeURIComponent(key)}`}
+          className={`${TEXT_LINK} break-all`}
+        >
+          Open the trigger <span className="font-mono">{key}</span>
         </Link>
       </p>
     );

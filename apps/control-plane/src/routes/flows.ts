@@ -13,6 +13,7 @@ import {
 } from "../kernel/errors.js";
 import { cancelFlowRuns } from "../kernel/execution/bulk-cancel.js";
 import { bundleManifest, payloadSchemas } from "../kernel/execution/bundles.js";
+import { cancelOneFlowRun, runTarget } from "../kernel/execution/cancel-one.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import {
   escapeRegex,
@@ -21,7 +22,7 @@ import {
   REDACTED,
   redact,
 } from "../kernel/execution/redact.js";
-import { announceCanceled, readPayload, takeCanceled } from "../kernel/execution/runs.js";
+import { readPayload } from "../kernel/execution/runs.js";
 import {
   flowStateSql,
   type RunState,
@@ -42,14 +43,11 @@ import {
 import { type ContextStep, expressionContext } from "../kernel/flows/context.js";
 import { decidedVia, decidedWords, deciderLabel } from "../kernel/flows/decided-words.js";
 import {
-  announceCanceledFlows,
-  cancelFlowRun,
   decideApproval,
   deciderOf,
   keptNodes,
   kickFlow,
   startFlowRun,
-  takeCanceledFlows,
 } from "../kernel/flows/engine.js";
 import { eventSchema, publishEvent } from "../kernel/flows/events.js";
 import { ExpressionError } from "../kernel/flows/expressions.js";
@@ -760,17 +758,14 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       permission: string,
     ) => {
       await findWorkspace(kernel, params.t, params.w);
-      const row = await db
-        .selectFrom("flow_run")
-        .select("resource_id")
-        .where("id", "=", params.id)
-        .where("workspace_id", "=", params.w)
-        .executeTakeFirst();
-      await ctx.authorize(permission, {
-        tenantId: params.t,
-        workspaceId: params.w,
-        ...(row?.resource_id ? { resourceId: row.resource_id } : {}),
-      });
+      await ctx.authorize(
+        permission,
+        await runTarget(db, "flow_run", {
+          tenantId: params.t,
+          workspaceId: params.w,
+          id: params.id,
+        }),
+      );
     };
 
     const flowRuns = (workspaceId: string, from: typeof db = db) => flowRunsOf(from, workspaceId);
@@ -1299,26 +1294,11 @@ export function flowRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params }) => {
         await authorizeRun(ctx, params, "flow_run:write");
-        let ended: ReturnType<typeof takeCanceled> = [];
-        let endedFlows: ReturnType<typeof takeCanceledFlows> = [];
-        const cancelled = await ctx.mutate(async (trx, audit) => {
-          const flowRun = await cancelFlowRun(kernel, trx, params.w, params.id);
-          ended = takeCanceled(trx);
-          endedFlows = takeCanceledFlows(trx);
-          await audit({
-            action: "flow_run.cancelled",
-            targetType: "flow_run",
-            targetId: params.id,
-            tenantId: params.t,
-            workspaceId: params.w,
-            details: { flow: flowRun.flow_path },
-          });
-          return flowRun;
+        await cancelOneFlowRun(kernel, ctx, {
+          tenantId: params.t,
+          workspaceId: params.w,
+          id: params.id,
         });
-        // A canceled sub-flow lets the flow that started it move on.
-        if (cancelled.parent_flow_run_id) kickFlow(kernel, cancelled.parent_flow_run_id);
-        await announceCanceled(kernel, ended);
-        await announceCanceledFlows(kernel, endedFlows);
         return toFlowRun(
           await flowRuns(params.w).where("flow_run.id", "=", params.id).executeTakeFirstOrThrow(),
         );

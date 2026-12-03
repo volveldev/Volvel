@@ -255,6 +255,64 @@ test("#351: the approvals history says Maya decided via AI assistant, and names 
   await page.context().close();
 });
 
+test("#377: a cancel waits on its card in Auto too, says what the run did, and is done by Do it @fernhill @operate", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const panel = await newChat(page, `${where.console}/runs`);
+  await ask(panel, "Reorder the lowest line");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/The reorder has started/)).toBeVisible({
+    timeout: 60_000,
+  });
+  const conversation = new URL(page.url()).searchParams.get("assistant");
+  const runs = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=20`)).body;
+  const started = runs.items.find(
+    (one: { trigger?: { via?: string; conversationId?: string } }) =>
+      one.trigger?.via === "assistant" && one.trigger.conversationId === conversation,
+  );
+  expect(started, "a flow run started from this conversation").toBeTruthy();
+
+  // Canceling cannot be undone, so Auto does not do it by itself (owner, #377).
+  const label = panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true });
+  await label.click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+  await ask(panel, "Cancel the reorder you started");
+  const card = cardOf(panel);
+  await expect(card).toContainText(
+    new RegExp(`^Cancel the flow run ${started.id} of inventory/reorder\\.`),
+  );
+  // What it did so far, and that it cannot be undone.
+  await expect(card).toContainText(/waits? for an approval/);
+  await expect(card).toContainText(
+    "Canceling cannot be undone, and what it already did stays done.",
+  );
+  const doIt = panel.getByRole("button", { name: "Do it" });
+  await expect(doIt).toBeVisible();
+  await expect(doIt).not.toBeFocused();
+  await expectNoAxeViolations(page, "the assistant asking to cancel a run");
+
+  await doIt.click();
+  await expect(logOf(panel).getByText(/The reorder is canceled/)).toBeVisible({
+    timeout: 60_000,
+  });
+  await expect(card.locator("[data-outcome='done']")).toContainText(/^Done by you · /);
+  await expect
+    .poll(async () => (await get(page, `${where.api}/flow-runs/${started.id}`)).body?.status)
+    .toBe("cancelled");
+  // A reload keeps the record, with a link to the run.
+  await page.reload();
+  await expect(cardOf(panel).locator("[data-outcome='done']")).toContainText(/^Done by you · /);
+  // Turned off again, so a chat made later starts from asking first.
+  await panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true }).click();
+  await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
+  await cardOf(panel)
+    .getByRole("link", { name: /^Open the run/ })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/runs/${started.id}`));
+  await page.context().close();
+});
+
 test("a declined change starts nothing @fernhill @operate", async ({ browser }) => {
   const { page, where } = await as(browser, "maya");
   const before = (await get(page, `${where.api}/flow-runs?flow=inventory/reorder&limit=50`)).body

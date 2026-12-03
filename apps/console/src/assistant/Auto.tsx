@@ -36,7 +36,7 @@ export function AutoSwitch({
         label="Auto"
         hint={
           on
-            ? "Works through the task by itself. Still asks before running, approving or removing anything."
+            ? "Works through the task by itself. Still asks before running, canceling, approving or removing anything."
             : "Off: every change waits for you to press Do it."
         }
         checked={on}
