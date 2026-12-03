@@ -24,7 +24,7 @@ import { buildRepository } from "./build.js";
  * A change that makes it smaller records the new sizes, with `RECORD_REQUEST_SIZE=1`, and lowers
  * the budget to just above the new total. One that has to make it larger says why, and raises it.
  */
-// 30,715 when it was first measured (#375): 2,310 of instructions and 48 tools. The trimming of
+// 30,918 when it was first measured (#375, after #369): 2,513 of instructions and 48 tools. The trimming of
 // 0.9.1 (#369 to #372) lowers it.
 const BUDGET = 32_000;
 

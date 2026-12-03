@@ -1,7 +1,7 @@
 {
-  "total": 30715,
+  "total": 30918,
   "sizes": {
-    "the instructions": 2310,
+    "the instructions": 2513,
     "tool run_agent__clinic_day": 506,
     "tool run_agent__find_client": 425,
     "tool run_agent__low_stock": 318,
