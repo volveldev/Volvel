@@ -1,5 +1,6 @@
 # One image for every deployment mode. Differences between modes are configuration.
-FROM node:26-slim AS build
+# The base image is named by digest, which cannot be moved as a tag can; Dependabot keeps it current.
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build
 WORKDIR /repo
 # Node 25 and later do not ship corepack, so pnpm is installed at the version package.json pins.
 RUN npm install -g pnpm@9.15.0
@@ -41,7 +42,7 @@ RUN node scripts/third-party-notices.mjs --out /repo/THIRD_PARTY_NOTICES.md
 # It includes the worker, which the control plane starts for tenants that have work.
 RUN pnpm --filter @volvel/control-plane deploy --prod /out
 
-FROM node:26-slim
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 # Managed workers run as vxrun, a user of their own, so a tenant's script can neither read
 # the control plane's environment nor signal it. Switching users needs CAP_SETUID and
 # CAP_SETGID. Only node-cp, the copy of node the control plane runs on, holds them: a
