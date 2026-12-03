@@ -1,6 +1,6 @@
 # Decision 0013: a derived table is a custom table that a model builds
 
-Status: **proposed**, 2026-12-03. The owner accepts it.
+Status: **accepted**, 2026-12-03. The owner accepts it.
 Date: 2026-12-03.
 Prompted by: #396, part of 0.10.0 (#412). Decision 0012 (#395) covers how a model's write is built. This record covers the table that the write goes to.
 
