@@ -2,11 +2,14 @@ import { Appear, Tooltip } from "@volvel/ui";
 import { BookOpen, Sparkles, X } from "lucide-react";
 import {
   type KeyboardEvent,
+  type PointerEvent,
   type ReactNode,
   type RefObject,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { AssistantPanel } from "../assistant/AssistantPanel.tsx";
 import type { AssistantAccess } from "../assistant/access.ts";
@@ -15,13 +18,19 @@ import { Docking, useInspectorDocked, useWide, WIDE } from "../kit/layout.tsx";
 import { useUrlParam } from "../router.tsx";
 import { HelpPanel } from "./HelpPanel.tsx";
 import {
+  clampDock,
   closeHelp,
+  DOCK,
+  dockLimits,
+  enterSlotSession,
   focusOnSlotTabs,
   openHelp,
   type SlotTab,
+  setDockWidth,
   showTab,
   takeOpener,
   useHelp,
+  useSlotLayout,
 } from "./store.ts";
 
 /** From here up there is room for a list, its inspector and the slot, all three side by side. */
@@ -66,8 +75,14 @@ export function SideDock({
   /** Whether the person has the assistant here: its tab, and the strip, only then. */
   assistant?: AssistantAccess;
 } = {}) {
+  // The tenant's slot as this tab's session kept it (#386): before anything else asks the store,
+  // so a reload opens it as it was and the address's own requests are read after.
+  useLayoutEffect(() => enterSlotSession(tenantId), [tenantId]);
   const slot = useHelp();
   const { open } = slot;
+  const { dockWidth } = useSlotLayout();
+  const windowWidth = useWindowWidth();
+  const width = clampDock(dockWidth, windowWidth);
   const wide = useWide(WIDE.inspector);
   const widest = useWide(THREE_ACROSS);
   const tablet = useWide(WIDE.rail);
@@ -216,18 +231,22 @@ export function SideDock({
   );
 
   if (docked) {
-    // Beside the work: the room it takes is given and taken back over the same time and curve
-    // as the inspector's (`Docking`), so the page reflows as the panel moves, not after it.
+    // Beside the work: the room it takes is given and taken back as the inspector's is
+    // (`Docking`), so the page reflows as the panel moves, not after it, over the panel's own
+    // 200 ms (#386). Its left edge sets its width, which the session keeps.
     return (
-      <Docking open={open}>
+      <Docking open={open} speed="dock" fade>
         {(leaving) => (
           // biome-ignore lint/a11y/noStaticElementInteractions: Escape from anywhere in the slot, its header too, closes it
           <div
             ref={shell}
+            id="slot-shell"
             data-slot-shell="docked"
             onKeyDown={onKeyDown}
-            className="flex h-full min-h-0 w-[380px] shrink-0 flex-col overflow-hidden border-line border-l"
+            style={{ width }}
+            className="relative flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-line border-l"
           >
+            {leaving ? null : <DockEdge width={width} windowWidth={windowWidth} shell={shell} />}
             {header}
             {panels(leaving)}
           </div>
@@ -265,6 +284,148 @@ export function SideDock({
         {header}
         {panels(false)}
       </Appear>
+    </>
+  );
+}
+
+/** The window's width, kept up to date as it is resized. */
+function useWindowWidth(): number {
+  return useSyncExternalStore(
+    (listener) => {
+      addEventListener("resize", listener);
+      return () => removeEventListener("resize", listener);
+    },
+    () => innerWidth,
+    () => 1440,
+  );
+}
+
+/**
+ * The docked panel's left edge (#386): dragged, it sets the panel's width, from 340 px to half the
+ * window, with the width beside it while it moves; double-clicked, it goes back to 420 px. It is a
+ * separator with a value, so the keyboard and a screen reader can read and change it too: the
+ * arrow keys by 16 px, Home back to 420 px.
+ *
+ * While it is dragged, the panel's width is set on the page directly and given to the store once
+ * let go: nothing else is drawn again, and nothing animates, while the edge moves.
+ */
+function DockEdge({
+  width,
+  windowWidth,
+  shell,
+}: {
+  width: number;
+  windowWidth: number;
+  shell: RefObject<HTMLDivElement | null>;
+}) {
+  const { min, max } = dockLimits(windowWidth);
+  const drag = useRef<{ x: number; from: number; to: number } | undefined>(undefined);
+  // The width shown beside the edge: while it is dragged, and while the keyboard is on it.
+  const [live, setLive] = useState<number | undefined>(undefined);
+  const [keyed, setKeyed] = useState(false);
+  const label = useRef<HTMLSpanElement>(null);
+  const shown = live ?? (keyed ? width : undefined);
+
+  // The label stands beside the edge, over the page, vertically in the middle of the panel.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placed again whenever the width it shows changes
+  useLayoutEffect(() => {
+    const box = shell.current?.getBoundingClientRect();
+    if (!label.current || !box) return;
+    label.current.style.right = `${innerWidth - box.left + 8}px`;
+    label.current.style.top = `${box.top + box.height / 2}px`;
+  }, [shown, windowWidth, shell]);
+
+  const resizeTo = (next: number) => setDockWidth(clampDock(next, windowWidth));
+
+  const end = (event: PointerEvent<HTMLDivElement>) => {
+    const was = drag.current;
+    if (!was) return;
+    drag.current = undefined;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    document.documentElement.removeAttribute("data-resizing-slot");
+    setLive(undefined);
+    resizeTo(was.to);
+  };
+
+  return (
+    <>
+      {/* biome-ignore lint/a11y/useSemanticElements: a separator that moves is a widget, not an hr */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the panel"
+        aria-controls="slot-shell"
+        aria-valuenow={width}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuetext={`${width} pixels wide`}
+        tabIndex={0}
+        data-slot-edge=""
+        data-dragging={live === undefined ? undefined : ""}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || !shell.current) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const from = shell.current.offsetWidth;
+          drag.current = { x: event.clientX, from, to: from };
+          document.documentElement.setAttribute("data-resizing-slot", "");
+          setLive(from);
+        }}
+        onPointerMove={(event) => {
+          const was = drag.current;
+          if (!was || !shell.current) return;
+          // The edge is on the panel's left: moving it left makes the panel wider.
+          const to = clampDock(was.from + was.x - event.clientX, windowWidth);
+          if (to === was.to) return;
+          was.to = to;
+          shell.current.style.width = `${to}px`;
+          setLive(to);
+        }}
+        onPointerUp={end}
+        onPointerCancel={end}
+        onLostPointerCapture={end}
+        onDoubleClick={() => resizeTo(DOCK.initial)}
+        onFocus={(event) => setKeyed(event.currentTarget.matches(":focus-visible"))}
+        onBlur={() => setKeyed(false)}
+        onKeyDown={(event) => {
+          const next =
+            event.key === "ArrowLeft"
+              ? width + DOCK.step
+              : event.key === "ArrowRight"
+                ? width - DOCK.step
+                : event.key === "Home"
+                  ? DOCK.initial
+                  : undefined;
+          if (next === undefined) return;
+          event.preventDefault();
+          setKeyed(true);
+          resizeTo(next);
+        }}
+        className="group absolute inset-y-0 left-0 layer-sticky w-1.5 cursor-col-resize touch-none outline-none"
+      >
+        {/* The edge's line and its grip, in the action colour while it is pointed at, held or
+            focused. */}
+        <span
+          aria-hidden="true"
+          className="absolute inset-y-0 left-0 w-0.5 bg-action opacity-0 transition-opacity motion-fast group-hover:opacity-100 group-focus-visible:bg-focus group-focus-visible:opacity-100 group-data-[dragging]:bg-action group-data-[dragging]:opacity-100"
+        />
+        <span
+          aria-hidden="true"
+          className="absolute top-1/2 left-0 h-8 w-1 -translate-y-1/2 rounded-full bg-action opacity-0 transition-opacity motion-fast group-hover:opacity-100 group-focus-visible:bg-focus group-focus-visible:opacity-100 group-data-[dragging]:bg-action group-data-[dragging]:opacity-100"
+        />
+      </div>
+      {shown === undefined ? null : (
+        <span
+          ref={label}
+          aria-hidden="true"
+          data-slot-width=""
+          className="pointer-events-none fixed layer-popover -translate-y-1/2 rounded-control border border-line bg-raised px-2 py-1 font-mono text-meta text-ink shadow-overlay"
+        >
+          {shown} px
+        </span>
+      )}
     </>
   );
 }

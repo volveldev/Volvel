@@ -4,7 +4,13 @@ import { ArrowDown, ArrowLeft, History, SquarePen, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type ApiError, useLoadOf } from "../api.ts";
 import { useKeptScroll } from "../help/scroll.ts";
-import { closeHelp, focusOnSlotTabs, openAssistant, useHelp } from "../help/store.ts";
+import {
+  closeHelp,
+  focusOnSlotTabs,
+  openAssistant,
+  openedByRestore,
+  useHelp,
+} from "../help/store.ts";
 import { useCan } from "../kit/Can.tsx";
 import { reducedMotion } from "../kit/motion.ts";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
@@ -313,7 +319,7 @@ export function AssistantPanel({
 
   // Opened: the composer takes focus, so the person can type at once.
   useEffect(() => {
-    if (focusOnSlotTabs()) return;
+    if (focusOnSlotTabs() || openedByRestore()) return;
     (composer.current ?? heading.current)?.focus({ preventScroll: true });
   }, []);
 

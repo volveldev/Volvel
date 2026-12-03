@@ -240,8 +240,9 @@ test("icons are 14, 16 or 20 px, and no character stands in for one", () => {
 
 /**
  * Motion is named by a token (07 §7.10): a transition says how long with
- * `motion-instant`, `motion-fast`, `motion-base` or `motion-slow`, never a
- * duration of its own, and the only things that loop or play are the running
+ * `motion-instant`, `motion-fast`, `motion-base` or `motion-slow` (and the
+ * docked Help and Assistant panel `motion-dock` or `motion-dock-leave`, #386),
+ * never a duration of its own, and the only things that loop or play are the running
  * icon, a spinner, a loading shape and a row arriving. Under reduced motion,
  * nothing moves at all.
  */
@@ -257,7 +258,10 @@ test("every transition is timed by a motion token, and reduced motion stops all 
         /className/.test(`${lines[index - 1]}${line}`)
       ) {
         const classes = line.match(/\btransition(-[\w[\],-]+)?/g) ?? [];
-        if (classes.length > 0 && !/\bmotion-(instant|fast|base|slow)\b/.test(line)) {
+        if (
+          classes.length > 0 &&
+          !/\bmotion-(instant|fast|base|slow|dock|dock-leave)\b/.test(line)
+        ) {
           found.push(`${where} a transition without a motion token`);
         }
       }
@@ -813,7 +817,9 @@ test("the top bar's items do not wrap at a larger type scale", () => {
   expect(search?.[1]).toContain("whitespace-nowrap");
   expect(search?.[1]).toMatch(/md:w-\[calc\(14rem\*var\(--vx-type-scale,1\)\)\]/);
   expect(search?.[1]).not.toMatch(/md:w-56/);
-  expect(shell).toMatch(/min-w-0 flex-1 truncate text-left md:inline">\s*Search or jump to…/);
+  expect(shell).toMatch(/min-w-0 flex-1 truncate text-left md:inline[^"]*">\s*Search or jump to…/);
+  // Beside a docked panel that takes half the window (#386), the bar folds by its own width.
+  expect(search?.[1]).toContain("@max-2xl/top:w-auto");
 });
 
 test("the trail keeps room for the workspace and the page at 1280 px: the tenant name and promotes-to wait for 1440", () => {

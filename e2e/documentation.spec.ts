@@ -226,9 +226,18 @@ test("a screen has help beside it on F1, with the team's own notes, and nothing 
   await help.getByRole("button", { name: "Back to the help for this page" }).click();
   await expect(help.getByRole("heading", { name: "Tables", exact: true })).toBeVisible();
 
-  // It follows to another screen, and Escape closes it from inside.
+  // It follows to another screen, even across a page load, as the tab keeps it (#386), at the
+  // width it was left at. Escape closes it from inside, and F1 opens it again.
+  const edge = page.getByRole("separator", { name: "Resize the panel" });
+  await edge.focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(edge).toHaveAttribute("aria-valuenow", "452");
   await page.goto(`/t/${made.tenant}/workspaces/${made.dev}/runs`);
-  await expect(page.getByRole("button", { name: "Help for this page" })).toBeVisible();
+  await expect(help.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
+  await expect(edge).toHaveAttribute("aria-valuenow", "452");
+  await help.getByRole("heading", { name: "Runs", exact: true }).press("Escape");
+  await expect(help).toHaveCount(0);
   await page.locator("#main").focus();
   await page.keyboard.press("F1");
   await expect(help.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();

@@ -180,3 +180,11 @@ body.vx-cel .monaco-hover .hover-row.status-bar {
   font-size: inherit;
   line-height: 1.55;
 }
+
+/* The docked Help and Assistant panel's edge is being dragged (#386): the pointer says so wherever
+ * it goes, and no text is selected on the way. */
+:root[data-resizing-slot],
+:root[data-resizing-slot] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}

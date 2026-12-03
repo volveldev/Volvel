@@ -26,6 +26,7 @@ import {
   closeHelp,
   focusOnSlotTabs,
   followHelp,
+  openedByRestore,
   openHelp,
   showPageHelp,
   showTab,
@@ -164,7 +165,7 @@ export function HelpPanel({
 
   // Opened: the heading takes focus, so the keyboard and a screen reader are in the panel.
   useEffect(() => {
-    if (focusOnSlotTabs()) return;
+    if (focusOnSlotTabs() || openedByRestore()) return;
     heading.current?.focus();
   }, []);
 

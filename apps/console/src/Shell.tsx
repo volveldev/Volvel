@@ -1146,7 +1146,9 @@ export function Shell({
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-line border-b bg-canvas pr-3 pl-2 md:pr-4 md:pl-3">
+        {/* The bar is measured by its own width, not the window's: the docked Help and Assistant
+            panel can take half the window (#386), and the bar then folds as on a narrower screen. */}
+        <header className="@container/top flex h-12 shrink-0 items-center justify-between gap-3 border-line border-b bg-canvas pr-3 pl-2 md:pr-4 md:pl-3">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -1319,7 +1321,7 @@ export function Shell({
             {tenantId && workspaceId && drafts > 0 ? (
               <Link
                 to={`/t/${tenantId}/workspaces/${workspaceId}/release`}
-                className="hidden h-7 items-center gap-1.5 rounded-control border border-line px-3 text-meta text-ink no-underline hover:bg-surface lg:flex"
+                className="hidden h-7 items-center gap-1.5 rounded-control border border-line px-3 text-meta text-ink no-underline hover:bg-surface lg:flex @max-2xl/top:hidden"
               >
                 <Junction kind="pending" size={5} />
                 <span className="font-mono">{drafts}</span>
@@ -1373,13 +1375,13 @@ export function Shell({
               // includes what is seen (WCAG 2.5.3). On a phone only the icon shows.
               aria-label={`Search or jump to… ${formatCombo("Mod+K")}`}
               aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
-              className="flex h-8 items-center gap-2 rounded-control text-meta whitespace-nowrap text-ink-subtle hover:text-ink md:h-7 md:w-[calc(14rem*var(--vx-type-scale,1))] md:min-w-0 md:shrink md:border md:border-line md:bg-structure md:pr-1.5 md:pl-3"
+              className="flex h-8 items-center gap-2 rounded-control text-meta whitespace-nowrap text-ink-subtle hover:text-ink md:h-7 md:w-[calc(14rem*var(--vx-type-scale,1))] md:min-w-0 md:shrink md:border md:border-line md:bg-structure md:pr-1.5 md:pl-3 @max-2xl/top:w-auto @max-2xl/top:border-0 @max-2xl/top:bg-transparent @max-2xl/top:px-0"
             >
-              <Search aria-hidden="true" size={16} className="mx-1.5 md:mx-0" />
-              <span className="hidden min-w-0 flex-1 truncate text-left md:inline">
+              <Search aria-hidden="true" size={16} className="mx-1.5 md:mx-0 @max-2xl/top:mx-1.5" />
+              <span className="hidden min-w-0 flex-1 truncate text-left md:inline @max-2xl/top:hidden">
                 Search or jump to…
               </span>
-              <kbd className="hidden shrink-0 rounded-inner border border-line px-1 font-mono text-tag md:inline">
+              <kbd className="hidden shrink-0 rounded-inner border border-line px-1 font-mono text-tag md:inline @max-2xl/top:hidden">
                 {formatCombo("Mod+K")}
               </kbd>
             </button>

@@ -19,8 +19,47 @@ export type HelpTarget = string;
 /** The slot's two tabs. */
 export type SlotTab = "help" | "assistant";
 
+/**
+ * How the slot is shown while it is open, and how it opens again (#386): docked beside the work,
+ * floating over it, or floating and shrunk to a pill. Floating and minimized are the floating
+ * window's (#387); until it is built, every mode is drawn docked.
+ */
+export type SlotMode = "docked" | "floating" | "minimized";
+
+/** Where the floating window is, in the window's pixels (#387). */
+export interface FloatRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The slot's size in each mode: what the person last made it, kept for the session. */
+export interface SlotLayout {
+  /** The docked panel's width, as the person left it. Drawn within `dockLimits` of the window. */
+  dockWidth: number;
+  /** The floating window's place and size, once it has one. */
+  floatRect: FloatRect | undefined;
+}
+
+/** The docked panel's widths (#386): 340 px at least, half the window at most, 420 px to start. */
+export const DOCK = { min: 340, initial: 420, step: 16, share: 0.5 } as const;
+
+/** The widest and narrowest the docked panel may be in a window this wide. */
+export function dockLimits(windowWidth: number): { min: number; max: number } {
+  return { min: DOCK.min, max: Math.max(DOCK.min, Math.floor(windowWidth * DOCK.share)) };
+}
+
+/** A width the docked panel may have in a window this wide: the one asked for, within the limits. */
+export function clampDock(width: number, windowWidth: number): number {
+  const { min, max } = dockLimits(windowWidth);
+  return Math.round(Math.min(max, Math.max(min, width)));
+}
+
 export interface HelpState {
   open: boolean;
+  /** How it shows while open, and how the top bar's buttons and keys open it again (#386). */
+  mode: SlotMode;
   /** Which tab shows. The assistant's only for a person who has it. */
   tab: SlotTab;
   /** The screen's own topic, when it has one. */
@@ -37,6 +76,7 @@ export interface HelpState {
 
 const CLOSED: HelpState = {
   open: false,
+  mode: "docked",
   tab: "help",
   topic: undefined,
   target: undefined,
@@ -50,18 +90,54 @@ const declared: { owner: string; topic: string }[] = [];
 let state: HelpState = CLOSED;
 const listeners = new Set<() => void>();
 
+const FIRST_LAYOUT: SlotLayout = { dockWidth: DOCK.initial, floatRect: undefined };
+let layout: SlotLayout = FIRST_LAYOUT;
+const layoutListeners = new Set<() => void>();
+
 function set(next: Partial<HelpState>) {
   const merged = { ...state, ...next };
   if ((Object.keys(merged) as (keyof HelpState)[]).every((key) => merged[key] === state[key]))
     return;
   state = merged;
   for (const listener of listeners) listener();
+  keep();
+}
+
+function setLayout(next: Partial<SlotLayout>) {
+  const merged = { ...layout, ...next };
+  if (merged.dockWidth === layout.dockWidth && merged.floatRect === layout.floatRect) return;
+  layout = merged;
+  for (const listener of layoutListeners) listener();
+  keep();
+}
+
+/**
+ * The topic the help's page was followed from, when that page was put back from the session (#386):
+ * until the screen has said that topic again, the topics it passes through on the way (its
+ * section's, then its page's) do not leave the page behind.
+ */
+let settling: string | undefined;
+let settled: ReturnType<typeof setTimeout> | undefined;
+
+/** How long a screen put back by a reload has to say its own topic again. */
+const SETTLING_MS = 2000;
+
+function endSettling() {
+  settling = undefined;
+  if (settled !== undefined) clearTimeout(settled);
+  settled = undefined;
 }
 
 function retopic() {
   const topic = declared.at(-1)?.topic ?? section;
+  if (topic === state.topic) return;
+  if (settling !== undefined) {
+    if (topic === settling) endSettling();
+    set({ topic });
+    return;
+  }
   // Another screen: what was followed from the last one is left behind.
-  if (topic !== state.topic) set({ topic, target: undefined, fromChat: false });
+  set({ topic, target: undefined, fromChat: false });
 }
 
 /** Says the topic of where the reader is in the navigation. The shell's, and nobody else's. */
@@ -99,6 +175,8 @@ export function HelpTopic({ topic }: { topic: string }) {
 let opener: Element | null = null;
 
 function opening() {
+  restored = false;
+  endSettling();
   if (!state.open && typeof document !== "undefined") opener = document.activeElement;
 }
 
@@ -126,6 +204,7 @@ export function openHelpFromChat(target: HelpTarget) {
  * is still on the errand the chat sent them on.
  */
 export function followHelp(target: HelpTarget) {
+  endSettling();
   set({ open: true, tab: "help", target });
 }
 
@@ -198,11 +277,13 @@ export function toggleAssistant() {
  * no longer on an errand from the chat.
  */
 export function showTab(tab: SlotTab) {
+  restored = false;
   set(tab === "assistant" ? { tab, unread: false, fromChat: false } : { tab });
 }
 
 /** Goes back to the screen's own help. */
 export function showPageHelp() {
+  endSettling();
   set({ target: undefined, fromChat: false });
 }
 
@@ -252,8 +333,14 @@ export function resetHelp() {
   declared.length = 0;
   opener = null;
   places.clear();
+  sessionKey = undefined;
+  restored = false;
+  endSettling();
+  forgetKeptSlots();
   state = CLOSED;
+  layout = FIRST_LAYOUT;
   for (const listener of listeners) listener();
+  for (const listener of layoutListeners) listener();
 }
 
 /**
@@ -263,4 +350,184 @@ export function resetHelp() {
 export function focusOnSlotTabs(): boolean {
   if (typeof document === "undefined") return false;
   return !!document.activeElement?.closest('[role="tablist"]')?.closest("[data-slot-shell]");
+}
+
+/** The slot's size in each mode, kept up to date. */
+export function useSlotLayout(): SlotLayout {
+  return useSyncExternalStore(
+    (listener) => {
+      layoutListeners.add(listener);
+      return () => layoutListeners.delete(listener);
+    },
+    () => layout,
+    () => layout,
+  );
+}
+
+/** The slot's size in each mode as it is now, for a test or a caller outside a component. */
+export const getSlotLayout = (): Readonly<SlotLayout> => layout;
+
+/** The docked panel's width, as the person left it by its edge (#386). */
+export function setDockWidth(width: number) {
+  setLayout({ dockWidth: Math.round(width) });
+}
+
+/** The floating window's place and size, as the person left them (#387). */
+export function setFloatRect(rect: FloatRect | undefined) {
+  setLayout({ floatRect: rect });
+}
+
+/**
+ * Shows the slot in another mode, which is also the one it opens in next: Pop out and Dock, and
+ * the pill's minimize and restore (#387).
+ */
+export function setSlotMode(mode: SlotMode) {
+  set({ mode });
+}
+
+/**
+ * What the tab's session keeps of the slot for each tenant (#386): the mode, the sizes, the tab,
+ * the page of the help and the chat. Only for this tab on this device; none of it reaches the
+ * server. Where each tab and chat was scrolled to is kept in memory, above, for the page's life.
+ */
+export interface KeptSlot {
+  /** "closed", or the mode it was open in. */
+  mode: "closed" | SlotMode;
+  /** The mode it opens in next, which a closed slot needs as well. */
+  opens: SlotMode;
+  dockWidth: number;
+  floatRect?: FloatRect | undefined;
+  tab: SlotTab;
+  /** The help's page, and the screen's topic it was followed from. */
+  page?: { target: HelpTarget; topic?: string | undefined; fromChat: boolean } | undefined;
+  /** The open chat. */
+  chat?: string | undefined;
+}
+
+/** What the tab's session keeps of the slot is kept under names that begin with this. */
+const KEPT_SLOT_PREFIX = "vx.slot:";
+
+/** Forgets what the tab's session kept of the slot, for every tenant: at sign-out, and for tests. */
+export function forgetKeptSlots() {
+  try {
+    for (const name of Object.keys(sessionStorage)) {
+      if (name.startsWith(KEPT_SLOT_PREFIX)) sessionStorage.removeItem(name);
+    }
+  } catch {
+    // Storage that cannot be reached holds nothing to forget.
+  }
+}
+
+/** Where a tenant's slot is kept in the tab's session. With no tenant, the instance screens'. */
+export const keptSlotKey = (tenantId: string | undefined) =>
+  `${KEPT_SLOT_PREFIX}${tenantId ?? "instance"}`;
+
+/** The session's key the slot is kept under now: none until the slot has said its tenant. */
+let sessionKey: string | undefined;
+
+/**
+ * The slot was opened by the session, after a reload, and not by the person: its panels leave
+ * focus where the page put it.
+ */
+let restored = false;
+
+/** Whether the open slot was put back by the session, rather than opened by the person. */
+export const openedByRestore = () => restored;
+
+function keep() {
+  if (sessionKey === undefined) return;
+  const kept: KeptSlot = {
+    mode: state.open ? state.mode : "closed",
+    opens: state.mode,
+    dockWidth: layout.dockWidth,
+    floatRect: layout.floatRect,
+    tab: state.tab,
+    page:
+      state.target === undefined
+        ? undefined
+        : { target: state.target, topic: settling ?? state.topic, fromChat: state.fromChat },
+    chat: state.conversation,
+  };
+  try {
+    sessionStorage.setItem(sessionKey, JSON.stringify(kept));
+  } catch {
+    // Without the tab's storage the slot still works; it is only not put back after a reload.
+  }
+}
+
+const MODES: readonly string[] = ["docked", "floating", "minimized"];
+const isMode = (value: unknown): value is SlotMode => MODES.includes(value as string);
+
+/** What the session kept under a key, taking only what has the shape it should. */
+function readKept(key: string): KeptSlot | undefined {
+  let kept: Partial<KeptSlot> | null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return undefined;
+    kept = JSON.parse(raw) as Partial<KeptSlot> | null;
+  } catch {
+    return undefined;
+  }
+  if (!kept || typeof kept !== "object") return undefined;
+  const rect = kept.floatRect;
+  const page = kept.page;
+  return {
+    mode: isMode(kept.mode) ? kept.mode : "closed",
+    opens: isMode(kept.opens) ? kept.opens : "docked",
+    dockWidth: Number.isFinite(kept.dockWidth) ? (kept.dockWidth as number) : DOCK.initial,
+    floatRect:
+      rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) ? rect : undefined,
+    tab: kept.tab === "assistant" ? "assistant" : "help",
+    page:
+      page && typeof page.target === "string"
+        ? {
+            target: page.target,
+            topic: typeof page.topic === "string" ? page.topic : undefined,
+            fromChat: page.fromChat === true,
+          }
+        : undefined,
+    chat: typeof kept.chat === "string" ? kept.chat : undefined,
+  };
+}
+
+/**
+ * The slot of the tenant on screen (#386), said by the slot as each tenant is entered, and after a
+ * reload. What the tab's session kept for that tenant is put back. A tenant with nothing kept
+ * keeps how the slot is shown and its sizes, but not the last tenant's chat or page of the help.
+ */
+export function enterSlotSession(tenantId: string | undefined) {
+  const key = keptSlotKey(tenantId);
+  if (key === sessionKey) return;
+  const first = sessionKey === undefined;
+  // Nothing is written while the next tenant's is being put back.
+  sessionKey = undefined;
+  endSettling();
+  const kept = readKept(key);
+  if (kept) {
+    const open = kept.mode !== "closed";
+    if (open && !state.open) restored = true;
+    if (kept.page && kept.page.topic !== state.topic) {
+      const topic = kept.page.topic;
+      settling = topic;
+      // A screen that never says that topic again is another screen: the page is left behind.
+      settled = setTimeout(() => {
+        endSettling();
+        if (state.topic !== topic) set({ target: undefined, fromChat: false });
+      }, SETTLING_MS);
+    }
+    set({
+      open,
+      mode: kept.mode === "closed" ? kept.opens : kept.mode,
+      tab: kept.tab,
+      target: kept.page?.target,
+      fromChat: kept.page?.fromChat ?? false,
+      conversation: kept.chat,
+      unread: false,
+    });
+    setLayout({ dockWidth: kept.dockWidth, floatRect: kept.floatRect });
+  } else if (!first) {
+    set({ target: undefined, fromChat: false, conversation: undefined, unread: false });
+  }
+  sessionKey = key;
+  keep();
 }
