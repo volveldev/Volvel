@@ -95,16 +95,11 @@ const sentence = (text: string) => `${text[0]?.toUpperCase() ?? ""}${text.slice(
 
 export const deleteTools: ToolSource = async (kernel, caller, workspace) => {
   if (!workspace) return [];
-  const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  // Only in a development workspace: production changes by deploy and promotion (owner, #381).
-  const type = await kernel.db
-    .selectFrom("workspace")
-    .select("type")
-    .where("id", "=", workspace.id)
-    .executeTakeFirst();
-  if (type?.type !== "dev") return [];
-  if (!(await caller.allowed("resource:write", at))) return [];
-  return makeDeleteTools(kernel, caller, workspace);
+  // Only in a development workspace, to someone with resource:write: production changes by deploy
+  // and promotion (owner, #381). Each tool `needs` it, and is left out otherwise (#390).
+  return makeDeleteTools(kernel, caller, workspace).map(
+    (tool): AssistantTool => ({ ...tool, needs: { any: ["resource:write"], dev: true } }),
+  );
 };
 
 /** What a delete or discard card carries, for the save at Do it: the draft's revision it read. */

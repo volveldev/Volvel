@@ -43,9 +43,9 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * 20,993. #376's one draft_resource, in place of draft_flow, draft_script and draft_table, lowered
  * it to 18,638. #381's delete_resource and discard_draft, which always ask, took it to 19,492.
  * #390's can_i, which answers whether the person may do something to a path without trying it,
- * took it to LIST_TOTAL. A change that grows it past this raises it here, and says why.
+ * added 355, to 19,847 in 33. A change that grows it past this raises it here, and says why.
  */
-const BUDGET = 99_999;
+const BUDGET = 19_950;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };
