@@ -382,6 +382,103 @@ describe("other kinds", () => {
     ).toBeTruthy();
   });
 
+  test("a dashboard's save shows its diff, names it, and once done opens it (#380)", async () => {
+    const link = "/t/t1/workspaces/w1/dashboards/d1";
+    waiting({
+      tool: "save_my_dashboard",
+      summary:
+        'Save your dashboard "Orders": 2 lines changed. A dashboard of yours keeps no earlier versions.',
+      inputs: [{ name: "id", value: "d1" }],
+      diff: {
+        kind: "dashboard",
+        id: "d1",
+        title: "Orders",
+        link,
+        before: "title: Orders\n",
+        after: "title: All orders\n",
+        beforeLabel: "Saved, revision 1",
+        afterLabel: "The assistant's change",
+        base: { revision: 1, create: false },
+      },
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({ dashboard: { id: "d1", title: "All orders", revision: 2, new: false }, link });
+    };
+    await opened();
+    expect(within(card()).getByText(/Saved, revision 1/)).toBeTruthy();
+    expect(within(card()).getByRole("link", { name: "Orders" }).getAttribute("href")).toBe(link);
+    // The dashboard is named; its ID is not shown as an input.
+    expect(within(card()).queryByText("d1")).toBeNull();
+    expect(within(card()).queryByRole("button", { name: "Apply" })).toBeNull();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    const open = await within(panel()).findByRole("link", { name: "Open the dashboard" });
+    expect(open.getAttribute("href")).toBe(link);
+    expect(within(card()).getByText("Saved.")).toBeTruthy();
+    expect(within(card()).queryByText(/Saved as a draft/)).toBeNull();
+  });
+
+  test("a dashboard's share names who sees it now and who will (#380)", async () => {
+    waiting({
+      tool: "share_my_dashboard",
+      summary:
+        'Share your dashboard "Desk" with the group Front desk (2 members). They can look and not change it, and each sees only the rows they may read. Now it is shown to only you.',
+      diff: {
+        kind: "dashboard",
+        id: "d2",
+        title: "Desk",
+        link: "/t/t1/workspaces/w1/dashboards/d2",
+        audience: { now: "only you", after: "the group Front desk (2 members)" },
+      },
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({
+        dashboard: { id: "d2", title: "Desk" },
+        shownTo: "the group Front desk (2 members)",
+        link: "/t/t1/workspaces/w1/dashboards/d2",
+      });
+    };
+    await opened();
+    expect(within(card()).getByText("Seen now by")).toBeTruthy();
+    expect(within(card()).getByText("only you")).toBeTruthy();
+    expect(within(card()).getByText("Will be seen by")).toBeTruthy();
+    expect(within(card()).getAllByText("the group Front desk (2 members)").length).toBe(1);
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText("Shown to the group Front desk (2 members).");
+  });
+
+  test("a dashboard deleted says so, with no link to what is gone (#380)", async () => {
+    waiting({
+      tool: "delete_my_dashboard",
+      summary:
+        'Delete your dashboard "Desk", with 1 widget. It is removed for you. No table and no row is touched. Deleting cannot be undone.',
+      diff: {
+        kind: "dashboard",
+        id: "d2",
+        title: "Desk",
+        link: "/t/t1/workspaces/w1/dashboards/d2",
+      },
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({
+        dashboard: { id: "d2", title: "Desk" },
+        deleted: true,
+        link: "/t/t1/workspaces/w1/dashboards",
+      });
+    };
+    await opened();
+    expect(within(card()).getByText(/Deleting cannot be undone\./)).toBeTruthy();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText("Deleted.");
+    expect(within(card()).queryByRole("link", { name: "Open the dashboard" })).toBeNull();
+    expect(within(card()).queryByRole("link", { name: "Desk" })).toBeNull();
+  });
+
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {
     const link = "/t/t1/workspaces/w1/flows/edit/inventory/reorder";
     waiting({

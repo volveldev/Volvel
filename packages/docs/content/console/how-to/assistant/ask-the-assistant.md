@@ -65,6 +65,7 @@ When the change is a draft of a flow, script or table that is open in the editor
 - A run it canceled shows the run as **Canceled**, with "Open the run".
 - A trigger it paused or resumed says "Paused." or "Resumed.", with "Open the trigger" and its path. When the workspace's or the instance's pause still holds it, the line says so.
 - A draft says "Saved as a draft. Nothing is deployed." or, after **Apply**, "Applied in the editor. Nothing is deployed.", with **Open the draft**. Deploying is still yours to do.
+- A dashboard of yours it made or changed says "Made. It is yours alone until you share it." or "Saved.", with **Open the dashboard**. One it shared says who sees it now, such as "Shown to the group Front desk (2 members).", and one it deleted says "Deleted.".
 
 ### What it read
 
@@ -75,7 +76,7 @@ Under a reply, each thing the assistant read is a quiet line in plain words, suc
 In Ask first every change waits on a card. For a task of many steps, such as drafting a flow and the script it needs, you can turn on **Auto** and the assistant goes on by itself, as far as what you can undo.
 
 :::steps
-1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, canceling, approving or removing anything." With it off: "Off: every change waits for you to press Do it."
+1. Turn on the **Auto** switch under the message box. With it on, the line beside it says "Works through the task by itself. Still asks before running, canceling, approving, sharing or removing anything." With it off: "Off: every change waits for you to press Do it."
 2. Send your message. The assistant works through the task. What it did by itself is a quiet line under the reply.
 3. When the task ends, read the lines, and press **Undo** on a draft you do not want.
 :::
@@ -88,10 +89,12 @@ The switch holds for that chat, and stays on after a reload. Every new chat star
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
 | Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Decides an approval | Card | Card |
 | Cancels a run or a flow run | Card | Card |
 | Pauses or resumes a trigger | Card | Card |
+| Shares a dashboard of yours, or stops sharing it | Card | Card |
 | Removes or discards anything | Card | Card |
 | Asks you a question | Waits for your answer | Waits for your answer |
 

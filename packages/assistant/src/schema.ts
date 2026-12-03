@@ -95,9 +95,18 @@ export interface ToolSpec {
  *
  * `ask` is the assistant asking the person a question (`ask_person`): it changes nothing, and
  * the loop waits for the answer. `cancel` stops a run, which cannot be undone and can leave work
- * half done (#377): it always asks, Auto too.
+ * half done (#377): it always asks, Auto too. `share` shows something of the person's, and the rows
+ * it reads, to other people (#380): it always asks, Auto too.
  */
-export type ToolEffect = "read" | "draft" | "operate" | "decide" | "cancel" | "remove" | "ask";
+export type ToolEffect =
+  | "read"
+  | "draft"
+  | "operate"
+  | "decide"
+  | "cancel"
+  | "share"
+  | "remove"
+  | "ask";
 
 export const TOOL_EFFECTS: readonly ToolEffect[] = [
   "read",
@@ -105,6 +114,7 @@ export const TOOL_EFFECTS: readonly ToolEffect[] = [
   "operate",
   "decide",
   "cancel",
+  "share",
   "remove",
   "ask",
 ];

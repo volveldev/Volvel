@@ -196,7 +196,7 @@ describe("the Auto switch (#288)", () => {
     fireEvent.click(await autoSwitch());
     await waitFor(() => expect(box.getAttribute("data-assistant-auto")).toBe("on"));
     expect(box.textContent).toMatch(
-      /by itself.*asks before running, canceling, approving or removing/,
+      /by itself.*asks before running, canceling, approving, sharing or removing/,
     );
   });
 
@@ -279,6 +279,45 @@ describe("what Auto did by itself (#288)", () => {
     const alert = await within(panel()).findByRole("alert");
     expect(alert.textContent).toBe("The draft changed since. Nothing was undone.");
     expect(alert.closest("[data-auto-action]")).toBeTruthy();
+  });
+
+  test("a dashboard Auto made: Made, its link, and Undo; once undone it says it is deleted (#380)", async () => {
+    const link = "/t/t1/workspaces/w1/dashboards/d1";
+    const made = autoDraft({
+      tool: "save_my_dashboard",
+      summary:
+        'Make a dashboard of yours, "Orders", in `sandbox`, with 1 widget. It is yours alone until you share it.',
+      diff: {
+        kind: "dashboard",
+        id: null,
+        title: "Orders",
+        link: null,
+        before: "",
+        after: "title: Orders\n",
+        base: { revision: null, create: true },
+      } as never,
+    });
+    const result = {
+      call1: { dashboard: { id: "d1", title: "Orders", revision: 1, new: true }, link },
+    };
+    conversation([made], result);
+    await opened();
+    const line = await waitFor(() => {
+      const found = panel().querySelector('[data-auto-action="done"]') as HTMLElement | null;
+      if (!found) throw new Error("no line");
+      return found;
+    });
+    expect(line.textContent).toMatch(/^Done by itself: Made a dashboard of yours, "Orders"/);
+    expect(
+      within(line).getByRole("link", { name: "Open the dashboard" }).getAttribute("href"),
+    ).toBe(link);
+    fireEvent.click(within(line).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    cleanup();
+    resetChats();
+    conversation([{ ...made, undoneAt: new Date().toISOString() }], result);
+    await opened();
+    await within(panel()).findByText(/The dashboard it made is deleted\./);
   });
 
   test("an undone one says so and offers no Undo", async () => {

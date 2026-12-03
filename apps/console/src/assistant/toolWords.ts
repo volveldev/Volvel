@@ -82,6 +82,11 @@ export function toolWords(name: string, input: unknown, result?: unknown): strin
       return "Read the tenant's health";
     case "get_figures":
       return "Read the tenant's figures";
+    case "read_my_dashboards": {
+      const title = text((result as Record<string, unknown> | null | undefined)?.title);
+      if (given.id === undefined) return "Listed your dashboards";
+      return title ? `Read your dashboard "${title}"` : "Read a dashboard of yours";
+    }
     default:
       return `Used \`${name}\``;
   }

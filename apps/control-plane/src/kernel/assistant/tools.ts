@@ -16,6 +16,7 @@ import { inputWords } from "../tools/words.js";
 import { type Caller, mayStartHere, workspaceTools } from "../tools/workspace-tools.js";
 import { askTools } from "./ask.js";
 import { controlTools } from "./control-tools.js";
+import { dashboardTools } from "./dashboard-tools.js";
 import { docsAndScreenTools } from "./docs-tools.js";
 import { draftTools } from "./draft-tools.js";
 import { readTools } from "./read-tools.js";
@@ -85,6 +86,7 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     operate: "asks",
     decide: "asks",
     cancel: "asks",
+    share: "asks",
     remove: "asks",
     ask: "pauses",
   },
@@ -95,6 +97,8 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
     decide: "asks",
     // Cancelling a run cannot be undone and can leave work half done: it always asks (#377).
     cancel: "asks",
+    // Sharing shows the person's dashboard, and the rows it reads, to others: it always asks (#380).
+    share: "asks",
     remove: "asks",
     ask: "pauses",
   },
@@ -170,6 +174,7 @@ export const TOOL_SOURCES: ToolSource[] = [
   readTools,
   draftTools,
   controlTools,
+  dashboardTools,
   docsAndScreenTools,
   askTools,
 ];

@@ -3,6 +3,7 @@ import type { JSONValue } from "@volvel/assistant";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { ANSWER_MAX, ASK_PERSON, answerResult, SKIPPED_RESULT } from "../kernel/assistant/ask.js";
+import { type DashboardProposal, undoDashboardSave } from "../kernel/assistant/dashboard-tools.js";
 import type { DraftProposal } from "../kernel/assistant/draft-tools.js";
 import {
   ACTION_TTL_MS,
@@ -802,7 +803,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         schema: {
           summary: "Undo a draft the assistant saved by itself in Auto",
           description:
-            "Puts the draft back as it was before the assistant saved it: the draft it had, or none, when there was none, so what is deployed shows again. Only for a draft Auto saved by itself (`auto`), once, and only while nobody saved the draft since: someone's later work is never lost (`draft_changed`). A draft open in an editor is undone there, with the editor's own Undo (`draft_open`). Made as the caller, with the editor's checks, and audited as theirs with `via: \"assistant\"`. The assistant is told, so it does not count on the draft. Needs `assistant:write`.",
+            "Puts the draft back as it was before the assistant saved it: the draft it had, or none, when there was none, so what is deployed shows again. A dashboard of the person's own it saved gets back what it had, and one it made is deleted, while nobody saved it since. Only for a draft Auto saved by itself (`auto`), once, and only while nobody saved the draft since: someone's later work is never lost (`draft_changed`). A draft open in an editor is undone there, with the editor's own Undo (`draft_open`). Made as the caller, with the editor's checks, and audited as theirs with `via: \"assistant\"`. The assistant is told, so it does not count on the draft. Needs `assistant:write`.",
           tags: ["assistant"],
           params: Type.Object({ t: Id, id: Id, actionId: Id }),
           response: { 200: Type.Object({ undone: Type.Literal(true), link: Type.String() }) },
@@ -819,6 +820,42 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           .where("tenant_id", "=", params.t)
           .executeTakeFirst();
         if (!action) throw notFound("The change");
+        // A dashboard of the person's own Auto made or changed (#380): put back as it was.
+        const dashboard = action.diff as DashboardProposal | null;
+        const made = (action.result as { dashboard?: { id?: unknown; revision?: unknown } } | null)
+          ?.dashboard;
+        if (dashboard?.kind === "dashboard") {
+          if (
+            !action.auto ||
+            action.status !== "done" ||
+            action.tool !== "save_my_dashboard" ||
+            typeof made?.id !== "string" ||
+            typeof made.revision !== "number"
+          ) {
+            throw conflict(
+              "Only a dashboard the assistant saved by itself, in Auto, is undone here.",
+            );
+          }
+          if (action.undone_at) {
+            throw new HttpError(409, "action_closed", "This was already undone.");
+          }
+          const workspace = await workspaceOf(params.t, action.workspace_id);
+          if (!workspace) throw notFound("The workspace");
+          const caller = assistantCaller(ctx, { conversationId: params.id, actionId: action.id });
+          const link = await undoDashboardSave(kernel, caller, workspace, dashboard, {
+            id: made.id,
+            revision: made.revision,
+          });
+          await ctx.keepPreference(async (keep) => {
+            await keep
+              .updateTable("assistant_action")
+              .set({ undone_at: new Date() })
+              .where("id", "=", action.id)
+              .execute();
+            await markUndone(keep, params.id, action);
+          });
+          return { undone: true as const, link };
+        }
         const proposal = action.diff as DraftProposal | null;
         const saved = (action.result as { saved?: { revision?: unknown; path?: unknown } } | null)
           ?.saved;

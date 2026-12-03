@@ -530,7 +530,7 @@ export function AssistantPanel({
           <p className="m-0 font-medium">Ask about this screen or the product</p>
           <p className="m-0 text-ink-muted">
             {auto
-              ? "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, canceling, approving or removing anything."
+              ? "The assistant reads the product's documentation and knows the screen you are on. It acts as you. In Auto it works through your task by itself, saving drafts you can undo, and still asks before running, canceling, approving, sharing or removing anything."
               : "The assistant reads the product's documentation and knows the screen you are on. It acts as you, and changes nothing until you confirm."}
           </p>
         </div>

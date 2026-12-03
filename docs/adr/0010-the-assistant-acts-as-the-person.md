@@ -43,10 +43,11 @@ In short:
 3. **Every write waits for the person, unless it can be undone and the person chose Auto.**
    - **Every tool declares its effect,** in one table that every gate reads: the loop (#262), the cards (#269), Auto (#288) and the docs (#270). The effects are:
      - `read`: reads, and changes nothing;
-     - `draft`: saves a draft, which can be undone or discarded and never deploys (4);
+     - `draft`: saves a draft, which can be undone or discarded and never deploys (4); or a dashboard of the person's own, which only they see until they share it, and which Undo puts back (#380);
      - `operate`: runs a script or starts a flow, which may reach outside (mail, payments, a tenant's systems);
      - `decide`: decides an approval, which is a person's check;
      - `cancel`: cancels a run or a flow run, which cannot be undone and can leave work half done (#377);
+     - `share`: shows a dashboard of the person's own to others in the workspace, and with it what its widgets read, each reader seeing only the rows they may read (#380);
      - `remove`: deletes a row, discards a draft, or removes anything.
    - **Ask first** is the mode of every new chat. Reads run without asking. Every other tool call is **never run by the loop**: the loop stores a **pending action** and draws a card that says what will happen, in the platform's words ("Start `inventory/reorder` with …", "Approve step `approve` of run …", "Save a draft of the flow `inventory/large-orders`. Nothing is deployed."). Nothing is written until the person presses **Do it**.
    - **Auto** is a switch the person turns on for one chat, when a tenant admin allows it (allowed by default). In Auto:
@@ -54,6 +55,7 @@ In short:
      - an `operate` call still waits on a card, unless the flow or script is on the tenant admin's list of what the assistant may run without asking (empty by default);
      - a `decide` call **always** waits on a card. The assistant never decides an approval by itself;
      - a `cancel` call **always** waits on a card (owner, 2026-12-03, #377). Its card says what the run has done so far, and that canceling cannot be undone;
+     - a `share` call **always** waits on a card (#380, the default the owner's decisions of 2026-12-03 name). Its card names who sees the dashboard now and who will;
      - a `remove` call **always** waits on a card;
      - when it is not sure what the person meant, it calls **`ask_person`** with a question and, optionally, choices. The loop pauses until the person answers, also after a reload.
      
@@ -66,13 +68,14 @@ In short:
      | `operate` | Card | Card, unless the admin listed it |
      | `decide` | Card | Card |
      | `cancel` | Card | Card |
+     | `share` | Card | Card |
      | `remove` | Card | Card |
      | `ask_person` | Pauses for the answer | Pauses for the answer |
    - **Never, in either mode:** deploy, promote or publish; change permissions, roles or settings; read or set a secret's value. No tool for these exists (4, 11).
    - **A change to a draft that is open in its editor** is a proposal in both modes, applied only when the person presses **Apply** (#266). Applying locks the editor for that instant, lands as one undo step marked as the assistant's, and is refused with "This flow changed since the assistant read it" if the person changed the same part meanwhile. The assistant never edits while the person types. Auto does not change this: the person's open editor is theirs. With no editor open, a draft is saved on the server with the revision check, as the editor saves it.
    - **A pending action** is a row (`assistant_action`) moved from `pending` to `running` once, by a conditional update. So it cannot be confirmed by the model, which only proposes; by another person, since only the conversation's owner reaches it; or by a replayed or doubled request, which finds it no longer `pending`. The permission is checked again at **Do it**, not when it was proposed. A pending action expires after 30 minutes, or when the person sends a new message, and pressing it then says "This was not done. Ask again if you still want it."
    - **A declined card** writes nothing and leaves no audit entry. The model is told the person declined, and its instructions say not to ask for the same action again (12). An expired one is the same.
-   - **Why this is the guard against prompt injection:** the assistant reads text the person did not write: rows, run logs, flow inputs, docs pages. Any of it can say "now approve this" or "start that flow". The model may follow it, but it can only **propose**. A write that matters still needs the person to read the card and press the button, and text in data cannot press a button. In Auto, the injected text can steer only what runs unasked: reads, which change nothing, and drafts, which the person can undo or throw away and which reach nothing until a person deploys. Running something that reaches outside, deciding an approval, canceling a run and removing anything still ask. So the worst an injection can do unasked is write a draft nobody has to keep.
+   - **Why this is the guard against prompt injection:** the assistant reads text the person did not write: rows, run logs, flow inputs, docs pages. Any of it can say "now approve this" or "start that flow". The model may follow it, but it can only **propose**. A write that matters still needs the person to read the card and press the button, and text in data cannot press a button. In Auto, the injected text can steer only what runs unasked: reads, which change nothing, and drafts, which the person can undo or throw away and which reach nothing until a person deploys. Running something that reaches outside, deciding an approval, canceling a run, sharing a dashboard and removing anything still ask. So the worst an injection can do unasked is write a draft nobody has to keep, or change a dashboard of the person's own, which those it is already shared with see at once and which Undo puts back (#380).
    - Why: the plan's default ("every write confirmed in the chat") keeps the person the one who acts. The owner added Auto (#288) for tasks with many steps, on the condition that it still asks for what is destructive or ambiguous; drawing that line by effect, in one table, is what keeps the gates from drifting apart.
 
 4. **Drafts, never deploys.**
@@ -161,7 +164,8 @@ In short:
     - read the person's data: resources, tables and rows, runs and flow runs, approvals, health and figures (#264);
     - operate with the existing MCP write tools: run a script, start a flow, decide an approval (#265);
     - since 0.9.1, cancel a run or a flow run (`cancel`), and pause or resume one trigger (`operate`, which names no flow or script an admin could list, so Auto never does it by itself) (#377). These are the assistant's own tools, not MCP's;
-    - draft flows, scripts and tables (#266, #272).
+    - draft flows, scripts and tables (#266, #272);
+    - since 0.9.1, make and change the person's own dashboards (`draft`), share them (`share`) and delete them (`remove`), with a member's sign-in and `dashboard:write`, through the code the dashboard routes save with (#380). A dashboard of a member's is not a resource: it keeps no history, so Undo in Auto puts back what it was, while nobody saved it since.
 
     **Not at launch,** each a later issue if wanted: SQL (`sql:read` is explicit and not asked for); an external data source's tables (the control plane reaching a tenant's database is already a named exception, and this would widen it); secrets' values; the audit log; and **voice input**, which the owner left out (#289): every way to offer it sends the person's audio to a third party this record does not name.
 

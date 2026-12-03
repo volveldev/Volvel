@@ -1,6 +1,6 @@
 import { Button } from "@volvel/ui";
 import { useEffect, useState } from "react";
-import { useLoad } from "../api.ts";
+import { invalidatePrefix, useLoad } from "../api.ts";
 import { StateAnnouncer } from "../kit/Announce.tsx";
 import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
@@ -32,6 +32,29 @@ export const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
     Array.isArray(one.parts) &&
     one.body
     ? (one as DraftProposal)
+    : undefined;
+};
+
+/**
+ * A change to a dashboard of the person's own an action carries (#380): which one, and for a save
+ * the diff, for a share who sees it now and after. It has no editor to apply in.
+ */
+export interface DashboardProposal {
+  kind: "dashboard";
+  id: string | null;
+  title: string;
+  link: string | null;
+  before?: string;
+  after?: string;
+  beforeLabel?: string;
+  afterLabel?: string;
+  base?: { revision: number | null; create: boolean };
+  audience?: { now: string; after: string };
+}
+export const dashboardProposalOf = (diff: unknown): DashboardProposal | undefined => {
+  const one = diff as Partial<DashboardProposal> | null | undefined;
+  return one && one.kind === "dashboard" && typeof one.title === "string"
+    ? (one as DashboardProposal)
     : undefined;
 };
 
@@ -161,6 +184,17 @@ export function Made({
 }) {
   const workspace = action.workspace;
   const content = (result?.content ?? {}) as Record<string, unknown>;
+  // A dashboard of the person's own changed (#380): the Dashboards screen behind shows it now.
+  const dashboardDone =
+    dashboardProposalOf(action.diff) !== undefined && result !== undefined && !result.isError;
+  const workspaceId = workspace?.id;
+  // Read again once it is done, and again once it is undone.
+  const changed = `${dashboardDone}:${action.undoneAt ?? ""}`;
+  useEffect(() => {
+    if (changed.startsWith("true") && workspaceId) {
+      invalidatePrefix(`/tenants/${tenantId}/workspaces/${workspaceId}/dashboards`);
+    }
+  }, [changed, tenantId, workspaceId]);
   const run = runOf(content);
   if (run && workspace)
     return <RunResult tenantId={tenantId} workspaceId={workspace.id} run={run} />;
@@ -176,6 +210,28 @@ export function Made({
           Open the run <span className="font-mono">{shortId(flowRunId)}</span>
         </Link>
       </p>
+    );
+  }
+  // A dashboard of the person's own made, saved, shared or deleted (#380), and where it is.
+  const dashboard = dashboardProposalOf(action.diff);
+  if (dashboard && typeof content.dashboard === "object" && content.dashboard) {
+    const made = content.dashboard as { new?: unknown };
+    const said = content.deleted
+      ? "Deleted."
+      : typeof content.shownTo === "string"
+        ? `Shown to ${content.shownTo}.`
+        : made.new
+          ? "Made. It is yours alone until you share it."
+          : "Saved.";
+    return (
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 text-meta">
+        <ReplyText text={said} />
+        {!content.deleted && typeof content.link === "string" ? (
+          <Link to={content.link} className={TEXT_LINK}>
+            Open the dashboard
+          </Link>
+        ) : null}
+      </div>
     );
   }
   // A trigger paused or resumed (#377): what it is now, and its row on the Triggers screen.
@@ -254,6 +310,18 @@ export function ActionCard({
   onAskAgain?: (() => void) | undefined;
 }) {
   const proposal = draftProposalOf(action.diff);
+  const dashboard = dashboardProposalOf(action.diff);
+  // What the diff is of: a draft's file, or a dashboard of the person's own (#380).
+  const diff =
+    proposal ??
+    (dashboard && typeof dashboard.before === "string" && typeof dashboard.after === "string"
+      ? {
+          before: dashboard.before,
+          after: dashboard.after,
+          beforeLabel: dashboard.beforeLabel ?? "Saved",
+          afterLabel: dashboard.afterLabel ?? "The assistant's change",
+        }
+      : undefined);
   const here = useEditorOpenFor(proposal?.kind, proposal?.path);
   const [applying, setApplying] = useState(false);
   const [all, setAll] = useState(false);
@@ -307,8 +375,33 @@ export function ActionCard({
           },
         ]
       : []),
+    // A dashboard of the person's own: which one, and for a share who sees it now and after.
+    ...(dashboard
+      ? [
+          {
+            label: "Dashboard",
+            value:
+              dashboard.link && state !== "done" ? (
+                <Link
+                  to={dashboard.link}
+                  className={`${TEXT_LINK} block min-w-0 [overflow-wrap:anywhere]`}
+                >
+                  {dashboard.title}
+                </Link>
+              ) : (
+                <span className="block min-w-0 [overflow-wrap:anywhere]">{dashboard.title}</span>
+              ),
+          },
+          ...(dashboard.audience
+            ? [
+                { label: "Seen now by", value: <ReplyText text={dashboard.audience.now} /> },
+                { label: "Will be seen by", value: <ReplyText text={dashboard.audience.after} /> },
+              ]
+            : []),
+        ]
+      : []),
     // A draft's change is its diff; anything else shows what it is given.
-    ...(proposal
+    ...(proposal || dashboard
       ? []
       : (action.inputs ?? []).map((one) => ({
           label: one.name,
@@ -337,13 +430,13 @@ export function ActionCard({
         </p>
       ) : null}
       {rows.length > 0 ? <KeyValues stacked rows={rows} /> : null}
-      {proposal ? (
+      {diff ? (
         <div className="flex min-w-0 flex-col gap-1">
           <DiffView
-            before={proposal.before}
-            after={proposal.after}
-            beforeLabel={proposal.beforeLabel}
-            afterLabel={proposal.afterLabel}
+            before={diff.before}
+            after={diff.after}
+            beforeLabel={diff.beforeLabel}
+            afterLabel={diff.afterLabel}
             maxHeight={all ? "none" : "12rem"}
           />
           <Button size="small" variant="quiet" onClick={() => setAll(!all)}>
