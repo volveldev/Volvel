@@ -40,9 +40,10 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * `item` and `limit` of the reading tools further, to about 26,460. #371's one run, start and
  * describe, in place of a tool for each script and flow, took it to 18,868 in 28, and it no
  * longer grows with the workspace. #380's four tools for the person's own dashboards took it to
- * 20,993. A change that grows it past this raises it here, and says why.
+ * 20,993. #376's one draft_resource, in place of draft_flow, draft_script and draft_table, lowered
+ * it to 18,638. A change that grows it past this raises it here, and says why.
  */
-const BUDGET = 21_100;
+const BUDGET = 18_800;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

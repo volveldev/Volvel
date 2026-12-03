@@ -1,7 +1,16 @@
 // @vitest-environment happy-dom
-import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { forgetHelp } from "../../help/content.ts";
+import { applyInEditor, type DraftProposal, openEditorFor } from "../../kit/proposals.tsx";
 import { answer, show } from "../../testing.tsx";
 import { DocEditor } from "./DocEditor.tsx";
 import { Docs } from "./Docs.tsx";
@@ -910,6 +919,54 @@ describe("the page editor", () => {
     await waitFor(() => expect(box.value).toBe(opened));
     fireEvent.click(redo());
     await waitFor(() => expect(box.value).toContain("More."));
+  });
+
+  describe("a change the assistant proposed (#376)", () => {
+    const path = "handbook/support/refunds";
+    const proposed = (before: string, after: string): DraftProposal => ({
+      kind: "doc",
+      path,
+      file: `${path}.md`,
+      before,
+      after,
+      beforeLabel: "Deployed",
+      afterLabel: "The assistant's draft",
+      base: { revision: 3, create: false },
+      parts: ["source"],
+      body: { before: { source: before }, after: { source: after } },
+      link: `${link}/docs/edit/${path}`,
+    });
+
+    test("lands as one step to undo, left for Save; Undo takes back exactly it", async () => {
+      editor(path);
+      const box = await source();
+      await waitFor(() => expect(openEditorFor("doc", path)).toBe(true));
+      const opened = box.value;
+      const changed = text("title: Refund an order", "Rewritten by the assistant.\n");
+      let applied: unknown;
+      await act(async () => {
+        applied = await applyInEditor(proposed(opened, changed));
+      });
+      expect(applied).toEqual({ applied: true });
+      expect(box.value).toBe(changed);
+      // Saved by Save, as typing is.
+      expect(sent("PUT")).toHaveLength(0);
+      fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+      await waitFor(() => expect(box.value).toBe(opened));
+    });
+
+    test("a page that changed since the assistant read it is refused, and nothing moves", async () => {
+      editor(path);
+      const box = await source();
+      await waitFor(() => expect(openEditorFor("doc", path)).toBe(true));
+      const opened = box.value;
+      let applied: unknown;
+      await act(async () => {
+        applied = await applyInEditor(proposed("Something older.\n", "Something new.\n"));
+      });
+      expect(applied).toMatchObject({ applied: false, reason: "changed" });
+      expect(box.value).toBe(opened);
+    });
   });
 
   test("a component is inserted where the cursor is, at the depth of what it is in", async () => {

@@ -32,6 +32,7 @@ import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -415,6 +416,18 @@ export function DashboardView({
   useHelpTopic(editingNow ? "data-dashboards-editor" : undefined);
   useShortcut("undo", history.undo, { enabled: editingNow });
   useShortcut("redo", history.redo, { enabled: editingNow });
+  // The assistant's proposals for a dashboard the workspace keeps are applied here while it is
+  // open in the editor (#376); a member's own dashboard has no path and is not drafted.
+  const { applying } = useProposalApplier({
+    kind: "dashboard",
+    path: editingNow && resource?.path ? resource.path : undefined,
+    read: () => (loaded?.body ?? {}) as unknown as Record<string, unknown>,
+    write: (next) => {
+      history.record(APPLIED_LABEL);
+      restoring.current(next as unknown as DashboardBody);
+    },
+    readOnly: !editingNow || clash !== undefined,
+  });
 
   // When each widget's answer was read. The dashboard is as old as the oldest of them.
   const [readAt, setReadAt] = useState<Record<string, number>>({});
@@ -721,7 +734,8 @@ export function DashboardView({
 
   if (edit) {
     return (
-      <>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <ApplyingNotice applying={applying} />
         <PageEditor
           root={root}
           link={link}
@@ -772,7 +786,7 @@ export function DashboardView({
         />
         {sharingDialog}
         {describeDialog}
-      </>
+      </div>
     );
   }
 

@@ -1,14 +1,17 @@
 /**
- * The assistant's drafting tools (#266, decision 0010, 4): `draft_flow`, `draft_script` and
- * `draft_table`. Each saves a draft, the same draft the editor would save, through the editors'
- * own save (`saveDraftAs`) and so with every check it makes; and none deploys.
+ * The assistant's drafting tool (#266, decision 0010, 4; #376): `draft_resource`, for any kind
+ * that has a draft (`DRAFT_KINDS`), by its path. It saves a draft, the same draft the editor would
+ * save, through the editors' own save (`saveDraftAs`) and so with every check it makes; and it
+ * never deploys.
  *
- * - **Before proposing** (`describe`), a tool checks what it can without writing: a dev
- *   workspace, `code:write` for a script, the standing check, the body as the kind's schema and
- *   the editor's own checks hold it, and `path_taken` for something new. A refusal here is the
+ * - **Before proposing** (`describe`), it checks what it can without writing: a dev workspace,
+ *   the permission for the kind (`interface:write` or `doc:write` alone hold their own kinds),
+ *   `code:write` for a script, the standing check, the body as the kind's schema and the
+ *   editor's own checks hold it, and `path_taken` for something new. A refusal here is the
  *   model's answer, and no card is drawn. Otherwise it reads the draft there is now (its
  *   revision) and writes the card: the summary, and the diff of the repository file before and
- *   after, from `renderResourceFiles`.
+ *   after, from `renderResourceFiles`, and what the draft does outside once deployed (`reaches`):
+ *   a schedule that starts runs, a public address, actions that change rows, a public site.
  * - **At Do it** (`call`), it saves with the revision it read when it proposed. Someone who saved
  *   since is answered with the editor's `draft_changed` words, and nothing is saved.
  * - **After saving,** it reports the editor's problems, and what a deploy would refuse, from the
@@ -34,14 +37,39 @@ import {
   type TableBody,
 } from "@volvel/manifest";
 import { checkedDraftBody, devWorkspace, pathTaken } from "../authoring.js";
-import { mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js";
-import { conflict } from "../errors.js";
+import { mayDraft, mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js";
+import { badRequest, conflict, forbiddenBecause } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { requireStanding } from "../pages/standing.js";
 import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, Summary, ToolChat, ToolSource } from "./tools.js";
+
+/** The kinds the assistant drafts by path (#376). Not connections, data sources, bindings or roles. */
+export const DRAFT_KINDS = [
+  "flow",
+  "script",
+  "table",
+  "dashboard",
+  "app",
+  "interface",
+  "doc",
+  "query",
+  "schedule",
+  "trigger",
+] as const;
+export type DraftKind = (typeof DRAFT_KINDS)[number];
+
+/**
+ * The kinds whose editor takes a proposal by Apply (`useProposalApplier`): a draft of one open in
+ * its editor waits for Apply there, and is never saved behind it. An app has no such editor.
+ */
+export const APPLIED_IN_EDITOR: readonly DraftKind[] = DRAFT_KINDS.filter((kind) => kind !== "app");
+
+/** The schema version a kind's draft is saved at: its newest, as its editor saves it. */
+export const schemaVersionOf = (kind: string): number =>
+  Math.max(1, ...platformKinds.filter((one) => one.kind === kind).map((one) => one.schemaVersion));
 
 /** What nothing deployed means, said on every card of a draft (POLISH-010). */
 const NOT_DEPLOYED = "Nothing changes in the running workspace until someone deploys it.";
@@ -62,7 +90,7 @@ const NEW_SCRIPT = {
  * read, for the save at Do it and for Apply in an open editor.
  */
 export interface DraftProposal {
-  kind: "flow" | "script" | "table";
+  kind: DraftKind;
   path: string;
   /** The repository file the diff is of, or the source for a script. */
   file: string;
@@ -78,6 +106,8 @@ export interface DraftProposal {
   body: { before: Record<string, unknown> | null; after: Record<string, unknown> };
   /** The draft in its editor, in the console. */
   link: string;
+  /** What the draft does outside once deployed, said on the card (#376). */
+  reaches?: string[];
 }
 
 /** What is at a path now: its draft, and what is deployed. */
@@ -142,7 +172,13 @@ const named = (names: string[]) => {
 /** A body as its repository file, as `volvel pull` writes it. */
 function fileOf(kind: string, path: string, body: Record<string, unknown> | null) {
   if (!body) return { file: "", content: "" };
-  const manifest: BundleManifest = { kind, schemaVersion: 1, path, ownership: "ui", body };
+  const manifest: BundleManifest = {
+    kind,
+    schemaVersion: schemaVersionOf(kind),
+    path,
+    ownership: "ui",
+    body,
+  };
   const files = renderResourceFiles([manifest], platformKinds);
   const main = files.find((one) => one.path.endsWith(".yaml")) ?? files[0];
   return { file: main?.path ?? "", content: main?.content ?? "" };
@@ -245,7 +281,7 @@ const changedKeys = (before: Record<string, unknown>, after: Record<string, unkn
 
 /** The parts of a body a change touches, which an open editor checks before it applies them. */
 function partsOf(
-  kind: "flow" | "script" | "table",
+  kind: DraftKind,
   before: Record<string, unknown> | null,
   after: Record<string, unknown>,
 ): string[] {
@@ -277,17 +313,34 @@ function partsOf(
 /** The draft's address in the console, in its editor. */
 export function editorLink(
   workspace: WorkspaceRef,
-  kind: "flow" | "script" | "table",
+  kind: DraftKind,
   path: string,
   step?: string,
 ): string {
   const root = `/t/${workspace.tenantId}/workspaces/${workspace.id}`;
-  if (kind === "flow") {
-    return `${root}/flows/edit/${encodeURI(path)}${step ? `?step=${encodeURIComponent(step)}` : ""}`;
+  const at = encodeURI(path);
+  switch (kind) {
+    case "flow":
+      return `${root}/flows/edit/${at}${step ? `?step=${encodeURIComponent(step)}` : ""}`;
+    case "script":
+      return `${root}/scripts/edit/${at}`;
+    case "table":
+      // The table's screen shows its draft's definition (#272); the Deploy screen lists it too.
+      return `${root}/tables/${at}?view=definition`;
+    case "dashboard":
+      return `${root}/dashboards/at/${at}`;
+    case "interface":
+      return `${root}/screens/${at}`;
+    case "doc":
+      return `${root}/docs/edit/${at}`;
+    case "query":
+      return `${root}/queries?query=${encodeURIComponent(path)}`;
+    case "schedule":
+    case "trigger":
+      return `${root}/resources/edit/${kind}/${at}`;
+    case "app":
+      return `${root}/apps`;
   }
-  if (kind === "script") return `${root}/scripts/edit/${encodeURI(path)}`;
-  // The table's screen shows its draft's definition (#272); the Deploy screen lists it too.
-  return `${root}/tables/${encodeURI(path)}?view=definition`;
 }
 
 /** The Deploy screen, where every draft is listed and deployed. */
@@ -370,7 +423,7 @@ export async function flowProblemsOf(
 
 /** A change the tool would make, checked as far as it can be without writing, and its card. */
 interface Prepared {
-  kind: "flow" | "script" | "table";
+  kind: DraftKind;
   path: string;
   title?: string | undefined;
   body: Record<string, unknown>;
@@ -378,13 +431,85 @@ interface Prepared {
   summary: string;
 }
 
-/** The tools that draft, offered to someone who may write the workspace's resources. */
+/** What each kind is called on a card: "Save a draft of the schedule `…`". */
+const NOUNS: Record<DraftKind, string> = {
+  flow: "flow",
+  script: "script",
+  table: "table",
+  dashboard: "dashboard",
+  app: "app",
+  interface: "interface",
+  doc: "page of documentation",
+  query: "query",
+  schedule: "schedule",
+  trigger: "trigger",
+};
+
+const MANUAL_STEPS = ["update", "create", "delete"];
+const RUN_STEPS = ["script", "flow"];
+
+/** The steps of a page's actions anywhere in a body: whether any run code, and whether any change rows. */
+function actionsOf(body: unknown, found = { runs: false, rows: false }) {
+  if (Array.isArray(body)) for (const item of body) actionsOf(item, found);
+  else if (isRecord(body)) {
+    if (typeof body.do === "string") {
+      if (RUN_STEPS.includes(body.do)) found.runs = true;
+      if (MANUAL_STEPS.includes(body.do)) found.rows = true;
+    }
+    for (const value of Object.values(body)) actionsOf(value, found);
+  }
+  return found;
+}
+
+/** What a start of a flow, or a trigger or schedule, does by itself once deployed, in words. */
+function startWords(
+  start: Record<string, unknown>,
+  what: string,
+  enabled: boolean,
+): string | undefined {
+  if (!enabled) return undefined;
+  if (start.type === "webhook") {
+    const verify = isRecord(start.verify) ? start.verify : undefined;
+    return `It opens a public address: whoever has it can call it to start ${what}.${verify ? ` Each request must be signed with the secret \`${String(verify.secret)}\`.` : " Requests are not checked for a signature."}`;
+  }
+  if (start.type === "form") {
+    return start.access === "signed_in"
+      ? `It serves a form, to people signed in to the tenant's portal, that starts ${what}.`
+      : `It serves a public form: anyone with its address can send it to start ${what}.`;
+  }
+  if (start.type === "schedule" || typeof start.cron === "string") {
+    const zone = typeof start.timezone === "string" ? start.timezone : "UTC";
+    return `It starts ${what} on its own, at \`${String(start.cron)}\` (${zone}).`;
+  }
+  if (start.type === "event") {
+    return `It starts ${what} on its own, each time the event \`${String(start.event)}\` is published.`;
+  }
+  return undefined;
+}
+
+/** The kinds the tool drafts for whoever holds only `interface:write` or `doc:write`. */
+const HELD_KINDS = { interface: ["interface", "app"], doc: ["doc", "app"] } as const;
+
+/**
+ * The tool that drafts, offered to someone who may write the workspace's resources, or only its
+ * interfaces or documentation: then only those kinds are offered (#376).
+ */
 export const draftTools: ToolSource = async (kernel, caller, workspace, chat) => {
   if (!workspace) return [];
   const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  // Someone who may write only interfaces or documentation drafts none of these kinds.
-  if (!(await caller.allowed("resource:write", at))) return [];
-  return makeDraftTools(kernel, caller, workspace, chat);
+  let kinds: DraftKind[];
+  if (await caller.allowed("resource:write", at)) {
+    // A script without `code:write` is refused in the editor's words, which say what it needs.
+    kinds = [...DRAFT_KINDS];
+  } else {
+    const held = new Set<DraftKind>([
+      ...((await caller.allowed("interface:write", at)) ? HELD_KINDS.interface : []),
+      ...((await caller.allowed("doc:write", at)) ? HELD_KINDS.doc : []),
+    ]);
+    kinds = DRAFT_KINDS.filter((kind) => held.has(kind));
+  }
+  if (kinds.length === 0) return [];
+  return makeDraftTools(kernel, caller, workspace, chat, kinds);
 };
 
 export function makeDraftTools(
@@ -392,14 +517,126 @@ export function makeDraftTools(
   caller: Caller,
   workspace: WorkspaceRef,
   chat?: ToolChat,
+  kinds: readonly DraftKind[] = DRAFT_KINDS,
 ): AssistantTool[] {
+  /** The resources of a kind, as a deploy would find them: what is deployed, with the drafts over it. */
+  async function standingOf(kind: string) {
+    const [deployed, drafts] = await Promise.all([
+      kernel.db
+        .selectFrom("resource")
+        .select(["path", "body"])
+        .where("workspace_id", "=", workspace.id)
+        .where("kind", "=", kind)
+        .execute(),
+      kernel.db
+        .selectFrom("resource_draft")
+        .select(["path", "body", "deleted"])
+        .where("workspace_id", "=", workspace.id)
+        .where("kind", "=", kind)
+        .execute(),
+    ]);
+    const byPath = new Map<string, Record<string, unknown>>();
+    for (const row of deployed) byPath.set(row.path, row.body as Record<string, unknown>);
+    for (const row of drafts) {
+      if (row.deleted) byPath.delete(row.path);
+      else byPath.set(row.path, row.body as Record<string, unknown>);
+    }
+    return byPath;
+  }
+
+  /** Whether anyone may open the app at `path` without signing in: a binding to `anonymous`. */
+  async function isPublic(path: string): Promise<boolean> {
+    const bindings = await standingOf("binding");
+    return [...bindings.values()].some(
+      (one) =>
+        one.resource === path &&
+        (one.principal as { type?: unknown } | undefined)?.type === "anonymous",
+    );
+  }
+
+  /**
+   * What the draft does outside once it is deployed, for the card (#376): a schedule or a trigger
+   * that starts runs by itself, a public address or form, actions that run code or change rows,
+   * an app or a site anyone may open. A flow says only the starts its change adds or changes.
+   */
+  async function reachesOf(
+    kind: DraftKind,
+    path: string,
+    body: Record<string, unknown>,
+    before: Record<string, unknown> | null,
+  ): Promise<string[]> {
+    const said: string[] = [];
+    const enabled = body.enabled !== false;
+    if (kind === "schedule") {
+      const what =
+        typeof body.flow === "string"
+          ? `the flow \`${body.flow}\``
+          : `the script \`${String(body.script)}\``;
+      const words = startWords(body, what, enabled);
+      if (words) said.push(words);
+    } else if (kind === "trigger") {
+      const words = startWords(body, `the script \`${String(body.script)}\``, enabled);
+      if (words) said.push(words);
+    } else if (kind === "flow") {
+      const nodes = (body.nodes ?? {}) as Record<string, Record<string, unknown>>;
+      const was = (before?.nodes ?? {}) as Record<string, unknown>;
+      for (const [name, node] of Object.entries(nodes)) {
+        if (node.type !== "trigger" || !isRecord(node.trigger)) continue;
+        if (sameJson(was[name], node)) continue;
+        const words = startWords(
+          node.trigger,
+          `the flow from its step \`${name}\``,
+          node.trigger.enabled !== false,
+        );
+        if (words) said.push(words);
+      }
+    } else if (kind === "interface" || kind === "dashboard") {
+      const { runs, rows } = actionsOf(kind === "interface" ? body.pages : body.widgets);
+      const does = [runs ? "run scripts or flows" : "", rows ? "change rows" : ""].filter(Boolean);
+      if (does.length > 0) {
+        said.push(
+          `Its ${kind === "interface" ? "pages have actions" : "widgets have actions"} that ${does.join(" and ")}: whoever may open ${kind === "interface" ? "the app" : "the dashboard"} can use them.`,
+        );
+      }
+      if (kind === "interface") {
+        const apps = await standingOf("app");
+        for (const [appPath, app] of apps) {
+          if (app.interface === path && (await isPublic(appPath))) {
+            said.push(
+              `It is served by the public app \`${appPath}\`: anyone with its address can open it, without signing in.`,
+            );
+          }
+        }
+      }
+    } else if (kind === "app") {
+      if (body.published !== false && (await isPublic(path))) {
+        said.push(
+          typeof body.docs === "string"
+            ? "The documentation site is public: anyone with its address can read it, without signing in."
+            : "It is public: anyone with its address can open it, without signing in.",
+        );
+      }
+    } else if (kind === "doc") {
+      const folder = path.split("/")[0];
+      const apps = await standingOf("app");
+      for (const [appPath, app] of apps) {
+        if (app.docs === folder && app.published !== false && (await isPublic(appPath))) {
+          said.push(
+            `It is a page of the public documentation site \`${appPath}\`: anyone can read it, without signing in.`,
+          );
+        }
+      }
+    }
+    return said;
+  }
+
   /**
    * Checks a change before it is proposed, reads what is there, and writes the card. Throws the
-   * editor's refusal: a production workspace, `code:write`, standing, a body that is not valid,
-   * a path that is taken, a resource of another kind.
+   * editor's refusal: a production workspace, the permission for the kind, `code:write`,
+   * standing, a body that is not valid, a path that is taken, a resource of another kind.
    */
   async function prepare(
-    kind: "flow" | "script" | "table",
+    kind: DraftKind,
     path: string,
     makeBody: (now: Record<string, unknown> | null) => Record<string, unknown>,
     options: { create?: boolean | undefined; title?: string | undefined },
@@ -422,12 +659,14 @@ export function makeDraftTools(
         : (draft.body as Record<string, unknown>)
       : ((resource?.body as Record<string, unknown> | undefined) ?? null);
     const given = makeBody(now);
+    // Someone who may write only interfaces or documentation drafts only those (#376).
+    await mayDraft(kernel, caller, workspace, { kind, path, body: given });
     await requireStanding(kernel, caller, workspace, [{ kind, path, body: given }]);
     const key = draft?.key ?? resource?.key ?? path;
     const checked = checkedDraftBody(
       kernel,
       workspace,
-      { kind, schemaVersion: 1, path, body: given },
+      { kind, schemaVersion: schemaVersionOf(kind), path, body: given },
       key,
     );
     // In the order of what is there, so a change that only reorders it shows as none (#356).
@@ -441,6 +680,7 @@ export function makeDraftTools(
     const before = kind === "script" ? { file: "", content: source(now) } : fileOf(kind, path, now);
     const after =
       kind === "script" ? { file: "", content: source(body) } : fileOf(kind, path, body);
+    const reaches = await reachesOf(kind, path, body, now);
     const proposal: DraftProposal = {
       kind,
       path,
@@ -459,6 +699,7 @@ export function makeDraftTools(
       parts: partsOf(kind, now, body),
       body: { before: now, after: body },
       link: editorLink(workspace, kind, path),
+      ...(reaches.length > 0 ? { reaches } : {}),
     };
     const changed = changedLines(before.content, after.content);
     let summary: string;
@@ -485,7 +726,7 @@ export function makeDraftTools(
           ? `Save a draft that ${said.join(", and ")} ${said.length > 1 ? "of" : added.length ? "to" : removed.length ? "from" : "of"} \`${path}\`. ${NOT_IN_DATABASE}`
           : `Save a draft of the table \`${path}\`: ${lines(changed)} changed. ${NOT_IN_DATABASE}`;
     } else if (isNew) {
-      summary = `Save a draft of the ${kind} \`${path}\` (new). ${NOT_DEPLOYED}`;
+      summary = `Save a draft of the ${NOUNS[kind]} \`${path}\` (new). ${NOT_DEPLOYED}`;
     } else if (changed === 0 && proposal.parts.length === 0) {
       summary = `Save a draft of \`${path}\` as it is: nothing in it changes. ${NOT_DEPLOYED}`;
     } else {
@@ -496,14 +737,15 @@ export function makeDraftTools(
 
   /**
    * Saves what was proposed, over the revision it read then; reports the editor's problems, what
-   * a deploy would refuse, and where the draft is. Never deploys.
+   * a deploy would refuse, and where the draft is. Never deploys, and never says a webhook's
+   * address: it is made at deploy, and the trigger's page shows it.
    */
   async function save(prepared: Prepared, proposal: DraftProposal | undefined): Promise<JSONValue> {
     // Saved over what the person saw on the card; without a card (nothing proposed), over what is there now.
     const base = proposal?.base ?? prepared.proposal.base;
     const saved = await saveDraftAs(kernel, caller, workspace, {
       kind: prepared.kind,
-      schemaVersion: 1,
+      schemaVersion: schemaVersionOf(prepared.kind),
       path: prepared.path,
       body: prepared.body,
       ...(base.revision !== null ? { revision: base.revision } : {}),
@@ -513,12 +755,16 @@ export function makeDraftTools(
     const problems =
       prepared.kind === "flow"
         ? await flowProblemsOf(kernel, workspace, saved.draft.body as Record<string, unknown>)
-        : [];
+        : (saved.problems ?? []).map((one) => ({
+            message: inWords(`${one.path} ${one.message}`.trim()),
+            node: undefined,
+          }));
     const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
     const preview = (await caller.allowed("deployment:read", at))
       ? await previewDrafts(kernel, caller, workspace, [prepared.path])
       : undefined;
     const step = problems.find((one) => one.node)?.node;
+    const reaches = prepared.proposal.reaches ?? [];
     return {
       saved: {
         kind: prepared.kind,
@@ -531,6 +777,7 @@ export function makeDraftTools(
         prepared.kind === "table"
           ? `Saved as a draft. Nothing changed in the database: it changes when someone deploys the draft from the Deploy screen.`
           : `Saved as a draft. Nothing is deployed: the person reviews, tests and deploys it in its editor.`,
+      ...(reaches.length > 0 ? { onceDeployed: reaches } : {}),
       problems: problems.map((one) => ({
         message: one.message,
         ...(one.node ? { step: one.node } : {}),
@@ -557,11 +804,6 @@ export function makeDraftTools(
     } as JSONValue;
   }
 
-  const PATH = { type: "string", pattern: PATH_PATTERN, maxLength: 255 };
-  const TITLE = { type: "string", minLength: 1, maxLength: 200, description: "What people read." };
-  const AGAIN =
-    "If Do it answers that someone saved the draft since, read the draft again and offer to propose the change from the new version.";
-
   /**
    * What `changes` are applied to (#373): what is there now when proposing; at Do it, what the
    * card was proposed over, so the save is the change the person saw, and a draft saved since is
@@ -570,54 +812,80 @@ export function makeDraftTools(
   const baseOf = (now: Record<string, unknown> | null, proposal: DraftProposal | undefined) =>
     proposal ? proposal.body.before : now;
 
-  const flowOf = (input: Record<string, unknown>, proposal?: DraftProposal) =>
-    prepare(
-      "flow",
-      String(input.path),
-      // Which way it is drawn, where its steps are and what it says of itself stay as the
-      // person left them, unless the change gives them.
-      (now) =>
-        bodyFrom(input, baseOf(now, proposal), "flow", (body) => ({
-          ...(now?.direction !== undefined ? { direction: now.direction } : {}),
-          ...(now?.layout !== undefined ? { layout: now.layout } : {}),
-          ...(now?.description !== undefined ? { description: now.description } : {}),
-          ...body,
-        })),
-      { create: input.create === true, title: input.title as string | undefined },
+  /** The body the call gives, from `body`, `changes` or `source`, over what is there. */
+  const bodyOf = (
+    kind: DraftKind,
+    input: Record<string, unknown>,
+    now: Record<string, unknown> | null,
+    proposal: DraftProposal | undefined,
+  ): Record<string, unknown> => {
+    const base = baseOf(now, proposal);
+    if (input.source !== undefined) {
+      if (kind !== "script" && kind !== "doc") {
+        throw badRequest(
+          `Only a script or a page of documentation is given as \`source\`: give the ${NOUNS[kind]}'s \`body\`, or its \`changes\`.`,
+        );
+      }
+      if (input.changes !== undefined) {
+        throw badRequest("Give the whole `source`, or `changes`: not both.");
+      }
+      const code = String(input.source);
+      if (kind === "doc") return { source: code };
+      // A script's description, input and output stay as they are, unless `body` gives them.
+      return {
+        ...(base ?? NEW_SCRIPT),
+        ...(isRecord(input.body) ? input.body : {}),
+        source: { language: "typescript", code },
+      };
+    }
+    if (kind === "script" && isRecord(input.body))
+      return { ...(base ?? NEW_SCRIPT), ...input.body };
+    return bodyFrom(input, base, NOUNS[kind], (body) =>
+      kind === "flow"
+        ? // Which way it is drawn, where its steps are and what it says of itself stay as the
+          // person left them, unless the change gives them.
+          {
+            ...(now?.direction !== undefined ? { direction: now.direction } : {}),
+            ...(now?.layout !== undefined ? { layout: now.layout } : {}),
+            ...(now?.description !== undefined ? { description: now.description } : {}),
+            ...body,
+          }
+        : body,
     );
-  const scriptOf = (input: Record<string, unknown>) =>
-    prepare(
-      "script",
-      String(input.path),
-      (now) => ({
-        ...(now ?? NEW_SCRIPT),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.input !== undefined ? { input: input.input } : {}),
-        ...(input.output !== undefined ? { output: input.output } : {}),
-        source: { language: "typescript", code: String(input.source) },
-      }),
-      { title: input.title as string | undefined },
-    );
-  const tableOf = (input: Record<string, unknown>, proposal?: DraftProposal) =>
-    prepare(
-      "table",
-      String(input.name),
-      (now) => bodyFrom(input, baseOf(now, proposal), "table", (body) => body),
-      {},
-    );
+  };
 
-  const tool = (
-    name: string,
-    description: string,
-    inputSchema: Record<string, unknown>,
-    prepareOf: (input: Record<string, unknown>, proposal?: DraftProposal) => Promise<Prepared>,
-    permission: string,
-  ): AssistantTool => ({
-    name,
-    description,
-    inputSchema,
+  const prepareOf = (input: Record<string, unknown>, proposal?: DraftProposal) => {
+    const kind = input.kind as DraftKind;
+    if (!kinds.includes(kind)) {
+      throw forbiddenBecause(
+        `You may not draft a ${NOUNS[kind] ?? String(kind)} here: you may draft ${kinds.map((one) => NOUNS[one]).join(", ")}.`,
+      );
+    }
+    return prepare(kind, String(input.path), (now) => bodyOf(kind, input, now, proposal), {
+      create: input.create === true,
+      title: input.title as string | undefined,
+    });
+  };
+
+  const tool: AssistantTool = {
+    name: "draft_resource",
+    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A script is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { enum: [...kinds] },
+        path: { type: "string", pattern: PATH_PATTERN, maxLength: 255 },
+        title: { type: "string", minLength: 1, maxLength: 200, description: "What people read." },
+        body: { type: "object" },
+        changes: CHANGES_SCHEMA,
+        source: { type: "string", minLength: 1, maxLength: 200_000 },
+        create: { type: "boolean", description: "A new one: a path that is taken is refused." },
+      },
+      required: ["kind", "path"],
+      additionalProperties: false,
+    },
     effect: "draft",
-    permission,
+    permission: "resource:write",
     describe: async (input): Promise<Summary> => {
       const prepared = await prepareOf(input);
       return { summary: prepared.summary, diff: prepared.proposal as unknown as JSONValue };
@@ -626,88 +894,6 @@ export function makeDraftTools(
       const proposal = options?.proposal as DraftProposal | undefined;
       return save(await prepareOf(input, proposal), proposal);
     },
-  });
-
-  return [
-    tool(
-      "draft_flow",
-      `Save a draft of a flow: the same draft the flow editor saves, checked by the same rules. It never deploys: the person reviews, tests and deploys it in the flow editor. \`body\` is the whole flow, \`nodes\` by step name and \`edges\`, as read_resource gives it: for a new flow (say \`create\`) or a rewrite; otherwise \`changes\`. Read the flow first when it exists. Unfinished steps are kept, and listed as problems. ${AGAIN}`,
-      {
-        type: "object",
-        properties: {
-          path: { ...PATH, description: "The flow's path, such as inventory/large-orders." },
-          title: TITLE,
-          body: {
-            type: "object",
-            description: "The flow's body: `nodes` by step name, and `edges`.",
-            properties: { nodes: { type: "object" }, edges: { type: "array" } },
-            required: ["nodes", "edges"],
-          },
-          changes: CHANGES_SCHEMA,
-          create: {
-            type: "boolean",
-            description: "True for a new flow: a path that is taken is refused.",
-          },
-        },
-        required: ["path"],
-        additionalProperties: false,
-      },
-      flowOf,
-      "resource:write",
-    ),
-    tool(
-      "draft_script",
-      `Save a draft of a script: its TypeScript source, as the script editor saves it, checked by the same rules. It never deploys. Its input and output are read from the code after saving. Read the script first when it exists. ${AGAIN}`,
-      {
-        type: "object",
-        properties: {
-          path: { ...PATH, description: "The script's path, such as inventory/quote." },
-          title: TITLE,
-          description: { type: "string", maxLength: 500 },
-          source: {
-            type: "string",
-            minLength: 1,
-            maxLength: 200_000,
-            description: "The whole TypeScript source.",
-          },
-          input: {
-            type: "object",
-            description: "The input's JSON Schema, when the code does not export one.",
-          },
-          output: {
-            type: "object",
-            description: "The output's JSON Schema, when the code does not export one.",
-          },
-        },
-        required: ["path", "source"],
-        additionalProperties: false,
-      },
-      scriptOf,
-      "code:write",
-    ),
-    tool(
-      "draft_table",
-      `Save a draft of a table's definition. Nothing reaches the database until someone deploys the draft from the Deploy screen. \`body\` is the whole definition (\`columns\` by name, and \`policy\`, \`indexes\` or \`description\` where it has them), as read_resource or describe_table gives it: a column left out is removed. Or give \`changes\` to part of it. ${AGAIN}`,
-      {
-        type: "object",
-        properties: {
-          name: { ...PATH, description: "The table's name, such as suppliers." },
-          body: {
-            type: "object",
-            description: "The table's whole definition.",
-            properties: { columns: { type: "object" } },
-            required: ["columns"],
-          },
-          changes: {
-            ...CHANGES_SCHEMA,
-            description: `As draft_flow's changes, such as {"add":"columns.notes","value":{"type":"text"}}.`,
-          },
-        },
-        required: ["name"],
-        additionalProperties: false,
-      },
-      tableOf,
-      "resource:write",
-    ),
-  ];
+  };
+  return [tool];
 }

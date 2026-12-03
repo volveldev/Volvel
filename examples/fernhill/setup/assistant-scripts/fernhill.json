@@ -223,8 +223,9 @@
         },
         {
           "type": "tool_call",
-          "name": "draft_flow",
+          "name": "draft_resource",
           "input": {
+            "kind": "flow",
             "path": "assistant/large-orders",
             "title": "Large orders",
             "body": {
@@ -264,8 +265,9 @@
         },
         {
           "type": "tool_call",
-          "name": "draft_flow",
+          "name": "draft_resource",
           "input": {
+            "kind": "flow",
             "path": "assistant/auto-large-orders",
             "title": "Large orders, by Auto",
             "body": {
@@ -283,8 +285,9 @@
         },
         {
           "type": "tool_call",
-          "name": "draft_script",
+          "name": "draft_resource",
           "input": {
+            "kind": "script",
             "path": "assistant/auto-quote",
             "title": "Quote an order, by Auto",
             "source": "export default { execute: async (input: { quantity: number }) => ({ total: input.quantity * 12 }) };\n"
@@ -605,6 +608,136 @@
           "text": "Approvals are explained on [the Approvals page of the help](?help=operate-approvals): who is asked, where they decide, and what happens on each answer."
         },
         { "type": "usage", "input": 1400, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a stock dashboard",
+      "events": [
+        { "type": "text", "text": "Here is a draft of a dashboard for stock." },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "dashboard",
+            "path": "assistant/stock",
+            "title": "Stock",
+            "body": {
+              "title": "Stock",
+              "description": "What is running low, by clinic.",
+              "widgets": []
+            },
+            "create": true
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a stock dashboard",
+      "events": [
+        {
+          "type": "text",
+          "text": "The dashboard is saved as a draft. Open it to add its widgets, and deploy it when it is right."
+        },
+        { "type": "usage", "input": 3000, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a page for the front desk",
+      "events": [
+        { "type": "text", "text": "Here is a draft of an app with one page for the front desk." },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "interface",
+            "path": "assistant/front-desk",
+            "title": "Front desk",
+            "body": {
+              "title": "Front desk",
+              "pages": [{ "id": "today", "title": "Today", "widgets": [] }]
+            },
+            "create": true
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a page for the front desk",
+      "events": [
+        {
+          "type": "text",
+          "text": "The app's page is saved as a draft. Open it in the builder to lay it out, and deploy it when it is right."
+        },
+        { "type": "usage", "input": 3000, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a handbook page on returns",
+      "events": [
+        { "type": "text", "text": "Here is a draft of a handbook page on returns." },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "doc",
+            "path": "handbook/returns",
+            "create": true,
+            "source": "---\ntitle: Returns\n---\n\nA client brings back unused stock within 14 days. Refund it from the invoice, and put the stock back on hand.\n"
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a handbook page on returns",
+      "events": [
+        {
+          "type": "text",
+          "text": "The page is saved as a draft. Open it to read it through, and deploy it when it is right."
+        },
+        { "type": "usage", "input": 3000, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a nightly stock check",
+      "events": [
+        { "type": "text", "text": "Here is a draft of a schedule that checks stock every night." },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "schedule",
+            "path": "assistant/nightly-check",
+            "create": true,
+            "body": {
+              "description": "Checks stock every night.",
+              "script": "inventory/check",
+              "cron": "0 2 * * *",
+              "timezone": "America/Los_Angeles"
+            }
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 120 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a nightly stock check",
+      "events": [
+        {
+          "type": "text",
+          "text": "The schedule is saved as a draft. Once deployed it starts the stock check every night at 2:00."
+        },
+        { "type": "usage", "input": 3000, "output": 30 }
       ]
     }
   ]

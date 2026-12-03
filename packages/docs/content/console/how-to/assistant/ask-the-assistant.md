@@ -37,7 +37,7 @@ The reply is written as it arrives. With each message the console tells the assi
 - **Answer from the documentation and from your screen.** It searches the product's documentation and links the pages it used. A link to a page opens in the **Help** tab.
 - **Read your data, as you may.** Ask which orders are still open, why last night's import failed, or what waits for your approval. It reads rows, runs, flow runs and definitions through the same checks as the console, and masks values under a secret-like name. It reads the workspace you are in; name another workspace of the tenant to ask about that one. If you may not read something, it says what you lack.
 - **Operate, with your confirmation.** It can run a script, start a flow and decide an approval. It does not run the built-in step scripts (`core/…`) or a repository's seed scripts (`setup/…`). Each waits for you, and in Auto too, unless a tenant admin listed the flow or script: see below.
-- **Draft flows, scripts and tables.** It saves a draft, the same one the editor would save. It never deploys: a person deploys from the editor or the **Deploy** screen. In Auto it saves the draft by itself, with **Undo**.
+- **Draft what you build.** Flows, scripts, tables, dashboards, apps and their pages, pages of documentation, saved queries, schedules and triggers, each by its path. It saves a draft, the same one the editor would save, with the same checks. It never deploys: a person deploys from the editor or the **Deploy** screen. In a production workspace it drafts nothing. In Auto it saves the draft by itself, with **Undo**. It never reads or says a webhook's address or secret.
 - **Ask you a question.** When it is not sure what you meant, it asks, and waits for your answer.
 
 ## Confirm or decline a change
@@ -56,7 +56,9 @@ The card stays in the conversation as the record of what happened. A card that i
 
 ::screenshot{name=console/assistant-change alt="A flow open in the console with the assistant docked on the right: the message Order more of the lowest line, the lines Read 20 rows of orders and Start inventory/reorder, and a card that says what it will start, with the buttons Do it and Don't."}
 
-When the change is a draft of a flow, script or table that is open in the editor in this tab, the card says "The flow is open here: Apply puts the change in its editor as one step to undo." and its button is **Apply** instead of **Do it**. **Apply** puts the change in the editor, where you save it as you save your own changes. If the draft is open in someone else's editor or in another tab, **Do it** is refused, and nothing is saved behind them.
+When a draft would reach outside once it is deployed, the card says so under **Once deployed**: a schedule that starts runs on its own, a trigger that opens a public address or form, a page whose actions run scripts or change rows, or an app or documentation site anyone can open without signing in.
+
+When the change is a draft that is open in its editor in this tab, the card says "The flow is open here: Apply puts the change in its editor as one step to undo." (or the dashboard, the page, the schedule, and so on) and its button is **Apply** instead of **Do it**. Flows, scripts, tables, dashboards, apps' pages, pages of documentation, saved queries, schedules and triggers take a change this way. A page of documentation and a saved query keep it unsaved until you press **Save**, as your own typing is. **Apply** puts the change in the editor, where you save it as you save your own changes. If the draft is open in someone else's editor or in another tab, **Do it** is refused, and nothing is saved behind them.
 
 ### What a done card links to
 

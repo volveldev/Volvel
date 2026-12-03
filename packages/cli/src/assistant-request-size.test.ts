@@ -31,8 +31,9 @@ import { buildRepository } from "./build.js";
 // has its own budget, in bytes, in `assistant-tools-fernhill.test.ts` (#370); this one is that
 // list with the instructions, as the provider package is given them, so it stays above that
 // budget plus the instructions. #380's four tools for the person's own dashboards (read, save, share
-// and delete) took it to 23,681.
-const BUDGET = 23_800;
+// and delete) took it to 23,681. #376's one draft_resource, in place of three draft tools, lowered
+// it to 21,324.
+const BUDGET = 21_500;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

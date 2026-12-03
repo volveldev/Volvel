@@ -1,7 +1,7 @@
 {
-  "total": 23681,
+  "total": 21324,
   "sizes": {
-    "the instructions": 2741,
+    "the instructions": 2737,
     "tool run": 470,
     "tool start": 496,
     "tool describe": 305,
@@ -19,9 +19,7 @@
     "tool read_run": 370,
     "tool list_flow_runs": 690,
     "tool read_flow_run": 736,
-    "tool draft_flow": 1664,
-    "tool draft_script": 1100,
-    "tool draft_table": 1218,
+    "tool draft_resource": 1629,
     "tool cancel_run": 391,
     "tool cancel_flow_run": 384,
     "tool pause_trigger": 665,

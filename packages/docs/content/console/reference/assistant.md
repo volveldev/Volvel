@@ -103,13 +103,14 @@ A message is sent with where you are: the address without its query, the area, t
 
 ## The change card
 
-In Ask first, when the assistant wants to run a script, start a flow, decide an approval, cancel a run, pause or resume a trigger, or save a draft of a flow, script or table, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
+In Ask first, when the assistant wants to run a script, start a flow, decide an approval, cancel a run, pause or resume a trigger, or save a draft of something it builds, it shows a card, the section "A change the assistant asks to make". Nothing is done until you press **Do it**. The card is never focused for you, and :kbd[Enter] in the message box never presses one of its buttons.
 
 | Part | What it shows |
 | --- | --- |
 | The sentence | What will happen, said first, such as "Start `inventory/reorder` with sku SKU-118, quantity 40." |
 | A production line | "This is a production workspace. What this changes, changes in production." and an amber edge, while the card waits and the workspace is production. |
-| The details | **Where**: the workspace, with a production tag when it is production. For a draft, the flow, script or table and its path, as a link, with the whole path on hover. For anything else, each input it is given, by name. |
+| The details | **Where**: the workspace, with a production tag when it is production. For a draft, its kind (flow, script, table, dashboard, app, interface, page, query, schedule or trigger) and its path, as a link, with the whole path on hover. For anything else, each input it is given, by name. |
+| **Once deployed** | For a draft that reaches outside once it is deployed, what it will do: a schedule or an event trigger that starts runs on its own, a webhook or a form at a public address, actions that run scripts or flows or change rows, an app or a documentation site anyone can open without signing in. |
 | The change | For a draft, what changes, as a before and after. It is cut to a height; **Show all** shows it whole and **Show less** cuts it again. |
 | The line under it | While it waits, the words in the next table. |
 | Buttons | **Do it** and **Don't**, or **Apply** and **Don't**. Neither has focus when the card arrives. |
@@ -118,12 +119,12 @@ In Ask first, when the assistant wants to run a script, start a flow, decide an 
 | --- | --- |
 | **Do it** | Makes the change as you, with your permissions checked again at that moment. Pressed twice, it writes once. |
 | **Don't** | Declines it. Nothing is written and no audit entry is made. The assistant is told, and does not propose it again unless asked. |
-| **Apply** | Instead of **Do it**, when the change is to a draft of a flow, script or table that is open in the editor in this tab. Puts the change in that editor as one step to undo, and writes nothing. If the draft changed meanwhile it says why under the card, and nothing is applied. |
+| **Apply** | Instead of **Do it**, when the change is to a draft that is open in its editor in this tab: a flow, script, table, dashboard, app's pages, page of documentation, saved query, schedule or trigger. Puts the change in that editor as one step to undo, and writes nothing. If the draft changed meanwhile it says why under the card, and nothing is applied. |
 
 | Line under the card | When |
 | --- | --- |
 | "Nothing is done until you press Do it." | Waiting. |
-| "The flow is open here: Apply puts the change in its editor as one step to undo." (or "script", "table") | Waiting, with its draft open in this tab. |
+| "The flow is open here: Apply puts the change in its editor as one step to undo." (or "script", "table", "dashboard", "interface", "page", "query", "schedule", "trigger") | Waiting, with its draft open in this tab. |
 | "Waits for you once the reply ends." | The reply that asked is still being written. The buttons come when it ends. |
 | "Being done…" | **Do it** was pressed and the change is running. |
 | The refusal's words, with **Ask again** when the draft changed | **Do it** or **Apply** was refused and the card still waits: the draft is open in someone else's editor or another tab of yours, it changed, or it is not open here. In amber. |
@@ -167,7 +168,7 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | What it does | Ask first | Auto |
 | --- | --- | --- |
 | Reads (docs, rows, runs, definitions) | Runs | Runs |
-| Saves a draft of a flow, script or table | Card | Runs, with Undo |
+| Saves a draft of something it builds | Card | Runs, with Undo |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
 | Decides an approval | Card | Card |

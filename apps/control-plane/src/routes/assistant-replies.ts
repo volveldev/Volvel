@@ -4,7 +4,13 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import { ANSWER_MAX, ASK_PERSON, answerResult, SKIPPED_RESULT } from "../kernel/assistant/ask.js";
 import { type DashboardProposal, undoDashboardSave } from "../kernel/assistant/dashboard-tools.js";
-import type { DraftProposal } from "../kernel/assistant/draft-tools.js";
+import {
+  APPLIED_IN_EDITOR,
+  DRAFT_KINDS,
+  type DraftKind,
+  type DraftProposal,
+  schemaVersionOf,
+} from "../kernel/assistant/draft-tools.js";
 import {
   ACTION_TTL_MS,
   answerCall,
@@ -863,7 +869,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
           !action.auto ||
           action.status !== "done" ||
           !proposal ||
-          !["flow", "script", "table"].includes(proposal.kind) ||
+          !(DRAFT_KINDS as readonly string[]).includes(proposal.kind) ||
           typeof saved?.revision !== "number"
         ) {
           throw conflict("Only a draft the assistant saved by itself, in Auto, is undone here.");
@@ -905,7 +911,7 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
         } else if (proposal.body.before) {
           await saveDraftAs(kernel, caller, workspace, {
             kind: proposal.kind,
-            schemaVersion: 1,
+            schemaVersion: schemaVersionOf(proposal.kind),
             path,
             body: proposal.body.before,
             revision: saved.revision,
@@ -971,11 +977,9 @@ export function assistantReplyRoutes(kernel: Kernel): FastifyPluginAsyncTypebox 
     ): string | undefined {
       const proposal = diff as { kind?: unknown; path?: unknown } | null;
       if (typeof proposal?.path !== "string") return undefined;
-      // Every editor of a draft takes a proposal by Apply (a flow's, a script's, a table's), so
-      // any of them open makes the change wait, never saved behind it. Other diffs are no draft's.
-      if (proposal.kind !== "flow" && proposal.kind !== "script" && proposal.kind !== "table") {
-        return undefined;
-      }
+      // Every editor of a draft that takes a proposal by Apply (#376), open, makes the change
+      // wait, never saved behind it. Other diffs are no draft's, or have no such editor.
+      if (!APPLIED_IN_EDITOR.includes(proposal.kind as DraftKind)) return undefined;
       const editors = kernel.stream.presence.editors({
         tenantId: workspace.tenantId,
         workspaceId: workspace.id,

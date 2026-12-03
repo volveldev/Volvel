@@ -129,6 +129,28 @@ export interface DraftSave {
 }
 
 /**
+ * Whether `caller` may write this draft: `resource:write`, or `interface:write` or `doc:write`
+ * for the kinds they hold, both at the path and in the body (#376: the assistant's draft tool
+ * asks this before it proposes, and the save asks it again). `full` is the wide permission.
+ */
+export async function mayDraft(
+  kernel: Kernel,
+  caller: Pick<DraftCaller, "allowed" | "authorize">,
+  workspace: WorkspaceRef,
+  input: Pick<DraftSave, "path" | "kind" | "body" | "deleted">,
+): Promise<{ full: boolean }> {
+  const { full, held } = await enterDrafts(caller, workspace, "resource:write");
+  if (!full) {
+    const there = await screenAt(kernel, workspace, input.path, held);
+    const theirs = input.deleted
+      ? there === true
+      : fitsHeld(held, input.kind, input.body, input.path);
+    if (!theirs || there === false) throw forbidden("resource:write");
+  }
+  return { full };
+}
+
+/**
  * Saves a draft as `caller`, with every check the editor's save makes, in its order:
  *
  * 1. `resource:write`, or `interface:write` or `doc:write` alone for those kinds;
@@ -145,14 +167,7 @@ export async function saveDraftAs(
   workspace: WorkspaceRef,
   input: DraftSave,
 ) {
-  const { full, held } = await enterDrafts(caller, workspace, "resource:write");
-  if (!full) {
-    const there = await screenAt(kernel, workspace, input.path, held);
-    const theirs = input.deleted
-      ? there === true
-      : fitsHeld(held, input.kind, input.body, input.path);
-    if (!theirs || there === false) throw forbidden("resource:write");
-  }
+  const { full } = await mayDraft(kernel, caller, workspace, input);
   if (isCodeKind(input.kind)) await mayWriteCode(kernel, caller, workspace);
   await requireStanding(kernel, caller, workspace, [
     { kind: input.kind, path: input.path, body: input.body, deleted: input.deleted },

@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { type ApiError, api, useLoad, useLoadOf } from "../api.ts";
 import { ask, failureText, notify, takenText } from "../ask.tsx";
 // The editor is large and is loaded when a query is first written.
+import type { CodeEditorHandle } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft } from "../kit/draftApi.ts";
@@ -15,6 +16,7 @@ import { ErrorState, Loading, LoadState } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
+import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { ReadTable } from "../kit/ReadTable.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
@@ -142,6 +144,16 @@ function declaredProblems(all: Parameter[]) {
         ? readTyped(one.type, one.default).problem
         : undefined,
   }));
+}
+
+/** The body a save sends for a query as it is on screen. */
+function queryBody(now: QueryDraft): Record<string, unknown> {
+  const all = parametersFor(now.sql, now.declared);
+  return {
+    ...(now.description.trim() ? { description: now.description.trim() } : {}),
+    sql: now.sql,
+    ...(all.length > 0 ? { parameters: all.map(written) } : {}),
+  };
 }
 
 /** A parameter as the manifest keeps it: a default as its type, an empty label and a false `required` left out. */
@@ -273,11 +285,7 @@ export function Queries({
         {
           kind: "query",
           schemaVersion: 1,
-          body: {
-            ...(now.description.trim() ? { description: now.description.trim() } : {}),
-            sql: now.sql,
-            ...(all.length > 0 ? { parameters: all.map(written) } : {}),
-          },
+          body: queryBody(now),
         },
         // A query not yet named is a create: it never replaces what is at the path. One with no
         // draft yet makes its first.
@@ -398,6 +406,27 @@ export function Queries({
     await saved.reload();
     await drafted.reload();
   };
+
+  // The assistant's proposals for this query's draft land here while it is open (decision 0010, 3).
+  // The query is saved by Save, as its typing is: Apply leaves it unsaved, and Leave asks first.
+  const sqlEditor = useRef<CodeEditorHandle | null>(null);
+  const { applying } = useProposalApplier({
+    kind: "query",
+    path: current?.path,
+    read: () => queryBody({ sql: text, description, declared, ...keep.value() }),
+    write: (body) => {
+      const sql = typeof body.sql === "string" ? body.sql : "";
+      // The text goes through the editor's history, one step its Undo takes back; the
+      // description and the parameters beside it are set with it, and have no history.
+      if (sqlEditor.current && sql !== (keep.value()?.sql ?? text)) sqlEditor.current.apply(sql);
+      edit({
+        sql,
+        description: typeof body.description === "string" ? body.description : "",
+        declared: Array.isArray(body.parameters) ? (body.parameters as Parameter[]) : [],
+      });
+    },
+    readOnly: removing || !mayKeep || !schema.data?.maySql,
+  });
 
   // The editor completes from what the workspace has.
   useEffect(() => {
@@ -687,10 +716,12 @@ export function Queries({
             />
           ) : null}
           {/* The editor draws its own frame: a second border around it is a box in a box. */}
-          <div>
+          <div className="relative">
+            <ApplyingNotice applying={applying} />
             <Suspense fallback={<Loading />}>
               <CodeEditor
                 label="The query"
+                handle={sqlEditor}
                 language="sql"
                 path={`queries/${open ?? "new"}.sql`}
                 value={text}

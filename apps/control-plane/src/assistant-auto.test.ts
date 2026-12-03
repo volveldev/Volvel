@@ -277,13 +277,15 @@ beforeAll(async () => {
   say(
     "zz auto drafts two things",
     [
-      ...callOf("c_flow", "draft_flow", {
+      ...callOf("c_flow", "draft_resource", {
+        kind: "flow",
         path: "inventory/auto-made",
         title: "Auto made",
         body: FLOW("2"),
         create: true,
       }),
-      ...callOf("c_script", "draft_script", {
+      ...callOf("c_script", "draft_resource", {
+        kind: "script",
         path: "maths/auto-one",
         source:
           "export default { execute: async (input: { n: number }) => ({ n: input.n + 1 }) };\n",
@@ -293,7 +295,8 @@ beforeAll(async () => {
   );
   say(
     "zz ask-first draft",
-    callOf("c_ask_flow", "draft_flow", {
+    callOf("c_ask_flow", "draft_resource", {
+      kind: "flow",
       path: "inventory/asked-for",
       body: FLOW("3"),
       create: true,
@@ -339,7 +342,8 @@ beforeAll(async () => {
   );
   say(
     "zz draft on the open path",
-    callOf("c_open", "draft_flow", {
+    callOf("c_open", "draft_resource", {
+      kind: "flow",
       path: "inventory/open-one",
       body: FLOW("4"),
       create: true,
@@ -348,7 +352,8 @@ beforeAll(async () => {
   );
   say(
     "zz audit a flow",
-    callOf("c_audit", "draft_flow", {
+    callOf("c_audit", "draft_resource", {
+      kind: "flow",
       path: "inventory/audited",
       body: FLOW("11"),
       create: true,
@@ -357,7 +362,8 @@ beforeAll(async () => {
   );
   say(
     "zz undo a new flow",
-    callOf("c_undo_new", "draft_flow", {
+    callOf("c_undo_new", "draft_resource", {
+      kind: "flow",
       path: "inventory/undo-new",
       body: FLOW("5"),
       create: true,
@@ -366,17 +372,26 @@ beforeAll(async () => {
   );
   say(
     "zz change the restock draft",
-    callOf("c_undo_old", "draft_flow", { path: "inventory/restock", body: FLOW("9") }),
+    callOf("c_undo_old", "draft_resource", {
+      kind: "flow",
+      path: "inventory/restock",
+      body: FLOW("9"),
+    }),
     [{ type: "text", text: "Changed it." }],
   );
   say(
     "zz change the reorder draft",
-    callOf("c_undo_changed", "draft_flow", { path: "inventory/reorder", body: FLOW("8") }),
+    callOf("c_undo_changed", "draft_resource", {
+      kind: "flow",
+      path: "inventory/reorder",
+      body: FLOW("8"),
+    }),
     [{ type: "text", text: "Changed it." }],
   );
   say(
     "zz draft after auto off",
-    callOf("c_off", "draft_flow", {
+    callOf("c_off", "draft_resource", {
+      kind: "flow",
       path: "inventory/after-off",
       body: FLOW("6"),
       create: true,
@@ -404,15 +419,15 @@ describe("Auto drafts by itself", () => {
     expect(stop.message).toContain("Auto did these 2 things by itself");
     const rows = await autoRows(id);
     expect(rows.map((row) => [row.tool, row.status])).toEqual([
-      ["draft_flow", "done"],
-      ["draft_script", "done"],
+      ["draft_resource", "done"],
+      ["draft_resource", "done"],
     ]);
     expect(await draftRow("inventory/auto-made")).toBeTruthy();
     expect(await draftRow("maths/auto-one")).toBeTruthy();
     const shown = (await loaded(id)).actions;
     expect(shown.map((one: Any) => [one.tool, one.status, one.auto, one.undoneAt])).toEqual([
-      ["draft_flow", "done", true, null],
-      ["draft_script", "done", true, null],
+      ["draft_resource", "done", true, null],
+      ["draft_resource", "done", true, null],
     ]);
   }, 60_000);
 
@@ -434,7 +449,7 @@ describe("Auto drafts by itself", () => {
     const plain = await conversation();
     const asked = await ask(plain, "zz ask-first draft");
     const action = actionOf(asked.events);
-    expect(action.tool).toBe("draft_flow");
+    expect(action.tool).toBe("draft_resource");
     const done = await decideWith(plain, action.id, { decision: "do" });
     expect(done.status).toBe(200);
     const confirmed = await auditOfAction(action.id);
@@ -618,7 +633,7 @@ describe("an open editor wins", () => {
     try {
       const id = await conversation("auto");
       const { events } = await ask(id, "zz draft on the open path");
-      expect(actionOf(events)).toMatchObject({ tool: "draft_flow" });
+      expect(actionOf(events)).toMatchObject({ tool: "draft_resource" });
       expect(stopOf(events).reason).toBe("waiting");
       expect(await autoRows(id)).toEqual([]);
       expect(await draftRow("inventory/open-one")).toBeUndefined();
@@ -710,7 +725,7 @@ describe("when an admin turns Auto off", () => {
       expect((await loaded(existing)).mode).toBe("ask_first");
 
       const { events } = await ask(existing, "zz draft after auto off");
-      expect(actionOf(events)).toMatchObject({ tool: "draft_flow" });
+      expect(actionOf(events)).toMatchObject({ tool: "draft_resource" });
       expect(stopOf(events).reason).toBe("waiting");
       expect(await draftRow("inventory/after-off")).toBeUndefined();
     } finally {

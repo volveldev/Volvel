@@ -11,7 +11,7 @@ import {
 } from "@volvel/ui";
 import { useEffect, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
-import { failureText, takenText } from "../ask.tsx";
+import { failureText, notify, takenText } from "../ask.tsx";
 import { FieldAbout } from "../help/FieldAbout.tsx";
 import { BeautifyJson } from "../kit/Beautify.tsx";
 import { useEditedObject } from "../kit/current.ts";
@@ -19,12 +19,14 @@ import { DeployMenu } from "../kit/DeployMenu.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
+import { useShortcut } from "../kit/keys.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { EDITED_KINDS, type EditedKind, isEditedKind, ProductionNotice } from "../kit/objects.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
 import { listenChoices } from "../kit/platformEvents.ts";
 import { DraftPresence } from "../kit/presence.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { StatePill, Tag } from "../kit/status.tsx";
@@ -43,6 +45,26 @@ import { ScheduleFields } from "./ScheduleForm.tsx";
 export { EDITED_KINDS, type EditedKind, isEditedKind };
 
 type Body = Record<string, unknown>;
+
+/** The parts of a body that are written as JSON, as text. A schedule's input is a form of its own. */
+function jsonParts(next: Body, noun: string): Record<string, string> {
+  return {
+    ...(next.payload ? { payload: JSON.stringify(next.payload, null, 2) } : {}),
+    ...(next.input && typeof next.input === "object" && noun !== "schedule"
+      ? { input: JSON.stringify(next.input, null, 2) }
+      : {}),
+  };
+}
+
+/** The body a save sends: the settings, with the JSON parts as the person wrote them. */
+function bodyToSend(snap: Unsaved): Body {
+  const written: Body = { ...snap.body };
+  for (const [name, value] of Object.entries(snap.json)) {
+    if (value.trim() === "") delete written[name];
+    else written[name] = JSON.parse(value);
+  }
+  return written;
+}
 
 /** What a save sends: the three things the editor holds. */
 interface Unsaved {
@@ -194,11 +216,7 @@ export function ResourceEditor({
   // and what is typed while one is in flight is saved after it.
   const draft = useDraftSave<Unsaved, { body: Body; revision: number }>({
     send: (snap, at) => {
-      const written: Body = { ...snap.body };
-      for (const [name, value] of Object.entries(snap.json)) {
-        if (value.trim() === "") delete written[name];
-        else written[name] = JSON.parse(value);
-      }
+      const written = bodyToSend(snap);
       return putDraft<{ body: Body; revision: number }>(
         root,
         snap.path,
@@ -241,13 +259,7 @@ export function ResourceEditor({
 
   useEffect(() => {
     let current = true;
-    const jsonOf = (next: Body): Record<string, string> => ({
-      ...(next.payload ? { payload: JSON.stringify(next.payload, null, 2) } : {}),
-      // A schedule's input is a form of its own.
-      ...(next.input && typeof next.input === "object" && about.noun !== "schedule"
-        ? { input: JSON.stringify(next.input, null, 2) }
-        : {}),
-    });
+    const jsonOf = (next: Body) => jsonParts(next, about.noun);
     const open = (next: Body, as: typeof state, at?: number) => {
       if (!current) return;
       setBody(next);
@@ -317,6 +329,65 @@ export function ResourceEditor({
     }, 3000);
     return () => clearTimeout(timer);
   }, [dirty, busy, editable, state, body, json]);
+
+  // The assistant's proposals for a schedule's or a trigger's draft land here while it is open
+  // (decision 0010, 3). This editor keeps no history, so a change applied is kept with what it
+  // replaced: one step, taken back by Undo in the toast or by Ctrl+Z while nothing else was typed.
+  const applied = useRef<{ before: Unsaved; after: Unsaved }>(undefined);
+  const undoApplied = () => {
+    const step = applied.current;
+    applied.current = undefined;
+    // Something typed since is the person's: it is not put back over.
+    const now = draft.value();
+    if (
+      !step ||
+      JSON.stringify([now?.body, now?.json]) !== JSON.stringify([step.after.body, step.after.json])
+    ) {
+      return;
+    }
+    setBody(step.before.body);
+    setJson(step.before.json);
+    draft.edit(step.before);
+  };
+  // The toast's Undo outlives this render: it takes the latest.
+  const undoRef = useRef(undoApplied);
+  undoRef.current = undoApplied;
+  // Ctrl+Z through the shortcut registry, which leaves a field's own undo to the field.
+  useShortcut(
+    "undo",
+    () => {
+      if (!applied.current) return false;
+      undoApplied();
+    },
+    { enabled: editable },
+  );
+  const { applying } = useProposalApplier({
+    kind: kind === "trigger" ? "trigger" : "schedule",
+    path: (kind === "schedule" || kind === "trigger") && body ? opened : undefined,
+    read: () => {
+      const now = draft.value();
+      try {
+        return bodyToSend({ path, body: body ?? {}, json, ...now });
+      } catch {
+        return { ...(now?.body ?? body ?? {}) };
+      }
+    },
+    write: (next) => {
+      const now = draft.value();
+      const before: Unsaved = { path, body: body ?? {}, json, ...now };
+      const settings = { ...next };
+      setBody(settings);
+      const parts = jsonParts(settings, about.noun);
+      setJson(parts);
+      const after: Unsaved = { path: before.path, body: settings, json: parts };
+      draft.edit(after);
+      applied.current = { before, after };
+      notify.success(`Applied ${APPLIED_LABEL}.`, {
+        action: { label: "Undo", onClick: () => undoRef.current() },
+      });
+    },
+    readOnly: !editable || state === "removed",
+  });
 
   if (problem && !body) return <Notice tone="danger">{problem}</Notice>;
   if (!body) return <Loading />;
@@ -574,7 +645,8 @@ export function ResourceEditor({
       ) : null}
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
 
-      <Panel as="div" className="flex max-w-2xl flex-col gap-3 p-4">
+      <Panel as="div" className="relative flex max-w-2xl flex-col gap-3 p-4">
+        <ApplyingNotice applying={applying} />
         {kind === "connection" || kind === "connection_group" ? (
           <>
             <ComboboxField
