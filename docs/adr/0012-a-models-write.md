@@ -1,6 +1,6 @@
 # Decision 0012: a model's write is built by the platform from a checked SELECT
 
-Status: **proposed**, 2026-12-03. The owner accepts it.
+Status: **accepted**, 2026-12-03. The owner accepts it.
 Date: 2026-12-03.
 Prompted by: #395, part of 0.10.0 (#412). Decision 0013 (#396) covers the derived table the write goes to. This record covers the write.
 Amends: decision 0003, "Limits" and "Views" (see section 7).
