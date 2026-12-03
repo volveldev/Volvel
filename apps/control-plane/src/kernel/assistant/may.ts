@@ -209,7 +209,7 @@ const AREAS: readonly [string, Needs][] = [
   ["data sources", { any: ["data_source:read"] }],
   // Binding a data source or a connection: `set_up_binding` (#379), offered with either; each kind
   // is checked again at the call.
-  ["bindings", { any: ["data_source:write", "connection:write"] }],
+  ["set up data sources and connections", { any: ["data_source:write", "connection:write"] }],
   ["own dashboards", { any: ["dashboard:write"] }],
   ["delete", { all: ["resource:write"], dev: true }],
 ];
