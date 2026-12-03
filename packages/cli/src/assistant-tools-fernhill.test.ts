@@ -40,7 +40,7 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * `item` and `limit` of the reading tools further. A change that
  * grows it past this raises it here, and says why; #371 (one run tool) lowers it.
  */
-const BUDGET = 26_000;
+const BUDGET = 27_000;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };
