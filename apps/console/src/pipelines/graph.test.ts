@@ -250,7 +250,11 @@ test("what starts a model, in words", () => {
       { type: "inputs" },
       { type: "manual" },
     ]),
-  ).toEqual(["On schedule 0 6 * * * (Europe/Madrid)", "When its inputs change", "By hand"]);
+  ).toEqual([
+    "On schedule every day at 06:00 (Europe/Madrid)",
+    "When its inputs change",
+    "By hand",
+  ]);
 });
 
 test("a model file last deployed from the repository is a card kept in the repository (#485)", () => {

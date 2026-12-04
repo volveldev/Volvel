@@ -9,6 +9,7 @@ import {
   type WriteMode,
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
+import { timeWords } from "../screens/scheduleWords.ts";
 
 /**
  * The pipeline graph's data, apart from React (#404, decision 0015): the workspace's models and
@@ -65,6 +66,7 @@ export interface ModelStatusAnswer {
     status: string;
     finishedAt: string | null;
     error: { code: string; message: string } | null;
+    rows?: { inserted: number; updated: number; deleted: number } | null;
   } | null;
   lastSucceededAt: string | null;
   inputsChanged: boolean;
@@ -88,6 +90,7 @@ export interface RunFacts extends ModelFacts {
   lastRunId?: string | null | undefined;
   lastError?: string | null | undefined;
   lastFinishedAt?: string | null | undefined;
+  lastRows?: { inserted: number; updated: number; deleted: number } | null | undefined;
   lastSucceededAt?: string | null | undefined;
   nextRunAt?: string | null | undefined;
   stale?: boolean | undefined;
@@ -108,6 +111,7 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
       lastRunId: one.last?.id ?? null,
       lastError: one.last?.error?.message ?? null,
       lastFinishedAt: one.last?.finishedAt ?? null,
+      lastRows: one.last?.rows ?? null,
       lastSucceededAt: one.lastSucceededAt,
       nextRunAt: one.nextRunAt,
       stale: one.stale,
@@ -613,7 +617,7 @@ export function startsOf(triggers: readonly ModelTrigger[]): string[] {
   if (triggers.length === 0) return ["By hand"];
   return triggers.map((trigger) =>
     trigger.type === "schedule"
-      ? `On schedule ${trigger.cron}${trigger.timezone && trigger.timezone !== "UTC" ? ` (${trigger.timezone})` : ""}`
+      ? `On schedule ${timeWords(trigger.cron) ?? trigger.cron}${trigger.timezone && trigger.timezone !== "UTC" ? ` (${trigger.timezone})` : ""}`
       : trigger.type === "inputs"
         ? "When its inputs change"
         : "By hand",

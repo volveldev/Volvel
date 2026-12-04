@@ -128,7 +128,7 @@ export function Alerts({
   return (
     <Page
       title="Alerts"
-      description="Who is told when a script or a flow fails for the last time. A script's own onFailure replaces this workspace's default, as a whole. More failures of one script within ten minutes of an alert are counted on it, not sent again."
+      description="Who is told when a script, a flow or a model run fails for the last time. A script's own onFailure replaces this workspace's default, as a whole. More failures of one script within ten minutes of an alert are counted on it, not sent again."
     >
       <section aria-label="Default" className="flex max-w-2xl flex-col gap-3">
         <h2 className="m-0 text-title font-semibold">This workspace's default</h2>

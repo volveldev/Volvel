@@ -494,6 +494,7 @@ export function PipelineGraph({
         preview.request,
       );
       setPreview(undefined);
+      setChoosing(undefined);
       notify.success(`Started a run of ${counted(preview.paths.length, "model")}.`, {
         link: { label: "Open the run", href: `${link}/pipeline-runs/${pipelineRun.id}` },
       });
@@ -1079,7 +1080,12 @@ function PipelineList({
           header: "Last run",
           width: "w-[6rem]",
           priority: 3,
-          cell: () => <span className="text-ink-subtle">Never</span>,
+          cell: (row) =>
+            row.facts?.lastFinishedAt ? (
+              when(row.facts.lastFinishedAt)
+            ) : (
+              <span className="text-ink-subtle">Never</span>
+            ),
         },
       ]}
     />
@@ -1157,7 +1163,10 @@ function NodeDrawer({
             explain
           />
           {node.description ? <p className="m-0 text-ink-muted">{node.description}</p> : null}
-          {node.facts?.lastError && (node.status === "failed" || node.status === "blocked") ? (
+          {node.facts?.lastError &&
+          (node.status === "failed" ||
+            node.status === "blocked" ||
+            node.status === "tests_failing") ? (
             <Notice tone="danger">{node.facts.lastError}</Notice>
           ) : null}
           <KeyValues
@@ -1175,7 +1184,8 @@ function NodeDrawer({
                   <WriteModeSentence
                     mode={node.writeMode ?? "replace"}
                     keys={node.mergeKey ?? []}
-                    last={null}
+                    last={node.facts?.lastRows ?? null}
+                    ran={Boolean(node.facts?.lastFinishedAt)}
                   />
                 ),
               },
@@ -1442,14 +1452,14 @@ function PauseControl({
             {own ? "Resume" : "Pause"}
           </Button>
         )}
-        {pausedFolder && node.folder ? (
+        {node.folder ? (
           <Button
             size="small"
             disabled={!mayPause}
-            onClick={() => onPause(node.folder, false, `the folder ${node.folder}`)}
+            onClick={() => onPause(node.folder, !pausedFolder, `the folder ${node.folder}`)}
           >
-            <CirclePlay size={14} aria-hidden />
-            Resume the folder
+            {pausedFolder ? <CirclePlay size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+            {pausedFolder ? "Resume the folder" : "Pause the folder"}
           </Button>
         ) : null}
       </span>

@@ -17,13 +17,14 @@ import { Plus, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useLoad } from "../api.ts";
 import { useMay } from "../kit/Can.tsx";
-import { SectionLabel } from "../kit/layout.tsx";
+import { SectionLabel, useWide, WIDE } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import {
   ImpactPreview,
   type ImpactReader,
   ModelStatusPill,
   modelStatusOf,
+  type WriteCounts,
   type WriteMode,
   WriteModeSentence,
   writeModeSentence,
@@ -274,10 +275,14 @@ export function ModelSettings({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Part label="Status">
-        <ModelStatusLine root={root} link={link} path={path} deployed={deployed !== undefined} />
-        <p className="m-0 text-body-sm text-ink-muted">
-          <WriteModeSentence mode={mode} keys={body.mergeKey ?? []} />
-        </p>
+        <ModelStatusLine
+          root={root}
+          link={link}
+          path={path}
+          deployed={deployed !== undefined}
+          mode={mode}
+          keys={body.mergeKey ?? []}
+        />
       </Part>
 
       <Part label="Reads">
@@ -863,17 +868,28 @@ function ModelStatusLine({
   link,
   path,
   deployed,
+  mode,
+  keys,
 }: {
   root: string;
   link: string;
   path: string;
   deployed: boolean;
+  mode: WriteMode;
+  keys: readonly string[];
 }) {
+  const sentence = (last?: WriteCounts | null, ran = false) => (
+    <p className="m-0 text-body-sm text-ink-muted">
+      <WriteModeSentence mode={mode} keys={keys} last={last ?? null} ran={ran} />
+    </p>
+  );
   const streaming = useStreamConnected();
   const answer = useLoad<ModelStatusList>(deployed ? `${root}/models/status` : null, {
     every: streaming ? undefined : 10_000,
   });
   const may = useMay(root, "model_run:write");
+  // A phone shows a model's status and history only, as the graph does: runs start on a wider screen.
+  const tablet = useWide(WIDE.rail);
   if (!deployed) {
     return (
       <>
@@ -881,6 +897,7 @@ function ModelStatusLine({
         <p className="m-0 text-body-sm text-ink-muted">
           A run runs what is deployed, so it can run once this model is deployed.
         </p>
+        {sentence()}
       </>
     );
   }
@@ -905,6 +922,7 @@ function ModelStatusLine({
       {facts?.lastError && failed ? (
         <p className="m-0 text-body-sm text-danger [overflow-wrap:anywhere]">{facts.lastError}</p>
       ) : null}
+      {sentence(facts?.lastRows, Boolean(facts?.lastFinishedAt))}
       <dl className="m-0 flex flex-col gap-1 text-body-sm">
         {facts?.lastFinishedAt ? (
           <div className="flex flex-wrap gap-x-2">
@@ -927,7 +945,7 @@ function ModelStatusLine({
           </div>
         ) : null}
       </dl>
-      <span className="flex flex-wrap items-center gap-2">
+      <span className={tablet ? "flex flex-wrap items-center gap-2" : "hidden"}>
         <Button
           size="small"
           disabled={!may("model_run:write")}
