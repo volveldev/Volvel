@@ -1,5 +1,6 @@
 import { Button } from "@volvel/ui";
 import { useLoad } from "../api.ts";
+import { useMay } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { ago, counted } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
@@ -57,6 +58,10 @@ export function Pipelines({
   });
   // Without the runner's answer no status is known: none is shown, rather than Never built (#494).
   const unknown = Boolean(runner.error) && !runner.data;
+  // A model is written here only with resource:write, which the editor's Save takes too: without
+  // it nothing offers a new model (#494).
+  const may = useMay(root, "resource:write");
+  const writable = editable && may("resource:write");
   const [filter, setFilter] = useUrlParam<PipelineFilter>("filter", "all");
   const [search, setSearch] = useUrlParam("q", "");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
@@ -94,7 +99,7 @@ export function Pipelines({
       title="Pipelines"
       needs={{ base: root, permission: "resource:write", what: "this workspace's models" }}
       description="A pipeline is a folder of models. A model is a SQL query whose result Volvel keeps in a derived table, and runs after the models it reads."
-      actions={editable ? newModel() : undefined}
+      actions={writable ? newModel() : undefined}
       toolbar={
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex h-8 w-64 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
@@ -222,11 +227,18 @@ export function Pipelines({
                     derived tables.
                   </span>
                   <span>
-                    {editable ? (
+                    {writable ? (
                       <>
                         Write a model here, or add a <Code>{"<path>.model.yaml"}</Code> file to your
                         repository's resources folder and run <Code>volvel deploy</Code>. A folder
                         of models is a pipeline.
+                      </>
+                    ) : editable ? (
+                      <>
+                        Models are added from the tenant's repository, as{" "}
+                        <Code>{"<path>.model.yaml"}</Code> files and <Code>volvel deploy</Code>, or
+                        here by someone who may change this workspace's resources. A folder of
+                        models is a pipeline.
                       </>
                     ) : (
                       <>
@@ -237,7 +249,7 @@ export function Pipelines({
                   </span>
                 </span>
               ),
-              ...(editable ? { action: newModel() } : {}),
+              ...(writable ? { action: newModel() } : {}),
             }
       }
       inspector={
@@ -254,7 +266,7 @@ export function Pipelines({
                 <Button variant="primary" onClick={() => navigate(pipelineHref(link, open.folder))}>
                   Open the graph
                 </Button>
-                {editable ? (
+                {writable ? (
                   <Button onClick={() => navigate(newModelHref(link, open.folder))}>
                     New model here
                   </Button>

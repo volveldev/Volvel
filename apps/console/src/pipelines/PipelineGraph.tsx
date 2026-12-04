@@ -274,6 +274,10 @@ export function PipelineGraph({
   const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
     every: streaming ? undefined : 10_000,
   });
+  // Without the runner's answer no model is known to be failing or stale: the filter for them is
+  // not offered, and `RunsUnknown` above the graph says why (#494).
+  const statusesUnknown = Boolean(runner.error) && !runner.data;
+  const attentionOnly = only === "attention" && !statusesUnknown;
   const may = useMay(root, "model_run:write", "trigger:write");
   const mayRun = may("model_run:write");
   const mayPause = may("trigger:write");
@@ -343,7 +347,7 @@ export function PipelineGraph({
     let kept: Set<string> | undefined;
     if (focus && pipeline.nodes.has(focus))
       kept = neighbourhood(pipeline.edges, focus, levelsOf(up as Level), levelsOf(down as Level));
-    if (only === "attention") {
+    if (attentionOnly) {
       const attention = new Set<string>();
       for (const node of pipeline.nodes.values()) {
         if (node.kind !== "model" || !NEEDS_ATTENTION.includes(node.status ?? "never_built"))
@@ -354,7 +358,7 @@ export function PipelineGraph({
       kept = kept ? new Set([...kept].filter((one) => attention.has(one))) : attention;
     }
     return kept;
-  }, [pipeline, focus, up, down, only]);
+  }, [pipeline, focus, up, down, attentionOnly]);
 
   const graph = useMemo(
     () => (pipeline ? drawnGraph(pipeline, { keep, collapsed }) : { nodes: [], edges: [] }),
@@ -545,7 +549,7 @@ export function PipelineGraph({
   };
 
   const showGraph = tablet && view === "graph";
-  const filtered = Boolean(focus) || only === "attention";
+  const filtered = Boolean(focus) || attentionOnly;
   const listRows = pipeline.order
     .map((path) => pipeline.nodes.get(path) as PipelineNode)
     .filter((node) => node && (!keep || keep.has(node.id)) && matches(node, search ?? ""));
@@ -593,16 +597,21 @@ export function PipelineGraph({
         </label>
         <FilterChips<"all" | "attention">
           label="Which models"
-          value={only}
+          value={attentionOnly ? "attention" : "all"}
           onChange={(next) => setOnly(next === "all" ? undefined : next)}
           options={[
             { value: "all", label: "All", count: models.length },
-            {
-              value: "attention",
-              label: "Only failing or stale",
-              count: models.filter((one) => NEEDS_ATTENTION.includes(one.status ?? "never_built"))
-                .length,
-            },
+            ...(statusesUnknown
+              ? []
+              : [
+                  {
+                    value: "attention" as const,
+                    label: "Only failing or stale",
+                    count: models.filter((one) =>
+                      NEEDS_ATTENTION.includes(one.status ?? "never_built"),
+                    ).length,
+                  },
+                ]),
           ]}
         />
         {focus ? (
@@ -784,9 +793,9 @@ export function PipelineGraph({
             ) : null}
             {graph.nodes.length === 0 ? (
               <EmptyCanvas
-                title={only === "attention" ? "No model is failing or stale" : "Nothing to show"}
+                title={attentionOnly ? "No model is failing or stale" : "Nothing to show"}
                 text={
-                  only === "attention"
+                  attentionOnly
                     ? "Every model's last run kept its rows, and none has an input that changed since."
                     : "Nothing matches what is chosen."
                 }

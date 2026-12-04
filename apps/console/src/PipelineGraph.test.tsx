@@ -151,6 +151,8 @@ test("on a phone, the graph is its list in run order, each model with its status
   ]);
   // No run has been recorded for either.
   expect(within(list).getAllByText("Never built")).toHaveLength(2);
+  // The runner answered: the filter for what needs attention is offered.
+  expect(screen.getByText(/Only failing or stale/)).toBeTruthy();
   fireEvent.click(within(list).getAllByText("sales/daily")[0] as HTMLElement);
   const drawer = await screen.findByRole("dialog");
   expect(within(drawer).getByText("In the repository")).toBeTruthy();
@@ -207,6 +209,8 @@ test("when the runs cannot be read, it says the statuses are not known", async (
   expect(await screen.findByText(/their statuses are not known/)).toBeTruthy();
   // No status is shown rather than an untrue one (#494).
   expect(screen.queryByText("Never built")).toBeNull();
+  // Nothing is known to be failing or stale, so that filter is not offered (#494).
+  expect(screen.queryByText(/Only failing or stale/)).toBeNull();
 });
 
 test("from a tablet up, a run shows what it changes first, then starts and says where to follow it", async () => {
