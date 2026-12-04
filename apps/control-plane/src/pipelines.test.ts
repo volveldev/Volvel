@@ -187,6 +187,15 @@ describe("a run by hand", () => {
     expect(new Date(second.startedAt) >= new Date(first.finishedAt)).toBe(true);
     expect(new Date(third.startedAt) >= new Date(second.finishedAt)).toBe(true);
     expect(third.rows).toMatchObject({ inserted: 1 });
+    // The derived table's page reads the same runs, with what started them (#408).
+    const table = await alice.get(`${ws()}/tables/sales/report`);
+    expect(table.status, JSON.stringify(table.body)).toBe(200);
+    expect(table.body.model.runs[0]).toMatchObject({
+      pipelineRunId: asked.id,
+      status: "succeeded",
+      trigger: "manual",
+      from: "console",
+    });
     console.log(`measure: a cascade of 3 models ran in ${took} ms from start to end`);
   });
 
