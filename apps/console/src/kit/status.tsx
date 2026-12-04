@@ -13,6 +13,7 @@ import {
   GitBranch,
   Hourglass,
   Info,
+  LinkBroken,
   LoaderCircle,
   Lock,
   type LucideIcon,
@@ -22,7 +23,6 @@ import {
   ShieldCheck,
   ToggleRight,
   TriangleAlert,
-  LinkBroken,
   UserRoundCheck,
 } from "lucide-react";
 import type { ReactNode } from "react";
