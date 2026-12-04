@@ -277,6 +277,6 @@ export async function numericColumns(
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);
-  const described = await describe(trx, path, select);
+  const described = await describe(trx, path, select.sql);
   return described.filter((column) => column.type === "numeric").map((column) => column.name);
 }
