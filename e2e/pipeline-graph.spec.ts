@@ -49,6 +49,8 @@ test.beforeAll(async ({ browser }) => {
     slug: "dev",
     name: "Dev",
     type: "dev",
+    // A dev workspace starts with its triggers paused: its models would all say Paused.
+    triggersPaused: false,
   });
   const W = `/tenants/${tenant.id}/workspaces/${dev.id}`;
   link = `/t/${tenant.id}/workspaces/${dev.id}`;
@@ -130,7 +132,7 @@ test("each model is one card with its table below, tables it reads are plain car
   await page.context().close();
 });
 
-test("choosing a card opens its drawer, a reload keeps it, and a run says first what it changes and why it cannot start yet @pipelines", async ({
+test("choosing a card opens its drawer, a reload keeps it, and a run says first what it changes @pipelines", async ({
   browser,
 }) => {
   const page = await open(browser, 1440, "dark");
@@ -149,8 +151,6 @@ test("choosing a card opens its drawer, a reload keeps it, and a run says first 
   await expect(sheet.getByRole("region", { name: "What this changes" })).toContainText(
     "This run and the models after it change 2 tables",
   );
-  await expect(sheet.getByRole("button", { name: /Run 2 models/ })).toBeDisabled();
-  await expect(sheet.getByText(/there is no runner for them yet/).first()).toBeVisible();
   await expectNoAxeViolations(page, "what a run of a model and what reads it changes");
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
@@ -190,5 +190,36 @@ test("on a phone, in dark, the graph is its list with each model's status, and n
   await expect(drawer.getByText("It has not run yet. Readers see an empty table.")).toBeVisible();
   await expect(drawer.getByRole("button", { name: /^Run/ })).toHaveCount(0);
   expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.context().close();
+});
+
+// Last: it builds the tables the tests above see as never built.
+test("a run with what reads it starts, says so, and the models are built @pipelines", async ({
+  browser,
+}) => {
+  const page = await open(browser, 1440, "light");
+  await page
+    .getByTestId("pipeline-graph")
+    .locator('.react-flow__node[data-id="sales/daily_revenue"]')
+    .click();
+  const drawer = page.getByRole("complementary", { name: "The model chosen" });
+  await drawer.getByRole("button", { name: "Run with what reads it…" }).click();
+  const sheet = page.getByRole("dialog", { name: "Run with what reads it" });
+  await sheet.getByRole("button", { name: /Run 2 models/ }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText("Started a run of 2 models.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the run" })).toHaveAttribute(
+    "href",
+    /\/pipeline-runs\/[0-9a-f-]{36}$/,
+  );
+  // The runner builds both, in order, and the cards say so without a reload.
+  const graph = page.getByTestId("pipeline-graph");
+  for (const path of ["sales/daily_revenue", "reports/revenue_by_region"]) {
+    await expect(graph.locator(`.react-flow__node[data-id="${path}"]`)).not.toHaveAttribute(
+      "aria-label",
+      /Never built|Queued|Running/,
+      { timeout: 30_000 },
+    );
+  }
   await page.context().close();
 });

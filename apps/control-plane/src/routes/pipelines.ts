@@ -497,7 +497,10 @@ export const pipelineRoutes =
       }),
       stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
       freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
-      paused: Type.Boolean({ description: "Its schedule and inputs changed are held." }),
+      paused: Type.Boolean({
+        description:
+          "Its schedule or inputs changed is held by a pause. False for a model that has neither.",
+      }),
       pausedBy: Type.Union(
         [
           Type.Literal("model"),
@@ -686,7 +689,9 @@ export const pipelineRoutes =
               inputsChanged: (changed.get(node.path)?.changed.length ?? 0) > 0,
               stale: !!good && within !== null && now - new Date(good).getTime() > within * 1000,
               freshnessSeconds: within,
-              paused: pausedBy !== null,
+              // A pause holds what starts a model by itself: one with no schedule and no inputs
+              // trigger has nothing held, though `pausedBy` says what would hold it.
+              paused: pausedBy !== null && triggers.some((one) => one !== "manual"),
               pausedBy,
               nextRunAt: next === undefined || pausedBy ? null : iso(new Date(next)),
               triggers,
