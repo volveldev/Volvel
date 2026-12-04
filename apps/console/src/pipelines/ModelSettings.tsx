@@ -40,6 +40,7 @@ import {
   type ModelTrigger,
   PLATFORM_COLUMNS,
   settingOf,
+  testText,
 } from "./model.ts";
 
 /** A column the derived table will have: its name, and its type once a preview has said it. */
@@ -60,22 +61,6 @@ const TEST_KINDS: { value: ModelTest["type"]; label: string }[] = [
   { value: "accepted_values", label: "One of a list" },
   { value: "references", label: "Found in another table" },
 ];
-
-/** What a test holds a run to, in a sentence. */
-export function testText(test: ModelTest): string {
-  switch (test.type) {
-    case "not_null":
-      return `No row leaves ${test.column || "the column"} empty.`;
-    case "unique":
-      return test.columns.length > 1
-        ? `No two rows have the same ${test.columns.join(", ")}.`
-        : `No two rows have the same ${test.columns[0] || "value"}.`;
-    case "accepted_values":
-      return `${test.column || "The column"} is one of ${test.values.length} values.`;
-    case "references":
-      return `Every ${test.column || "value"} is in ${test.table || "another table"}${test.to && test.to !== "id" ? `.${test.to}` : ""}.`;
-  }
-}
 
 /** Seconds as a number of the largest unit that says them whole: 3600 is 1 hour. */
 const UNITS = [

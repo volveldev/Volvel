@@ -203,10 +203,71 @@ const Column = Type.Object({
     }),
   ),
   status: Type.Union([Type.Literal("active"), Type.Literal("retired")]),
+  retiredAt: Type.Optional(
+    Type.Union([Type.String({ format: "date-time" }), Type.Null()], {
+      description: "For a retired column: when it left the definition.",
+    }),
+  ),
   held: Type.Union([Type.Integer(), Type.Null()], {
     description: "For a retired column: how many rows still hold a value in it.",
   }),
 });
+
+/** What a derived table's page says about the model that builds it (#408). */
+const DerivedModel = Type.Object(
+  {
+    writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+    mergeKey: Type.Array(Type.String(), { description: "For `merge`: the key's columns." }),
+    tests: Type.Array(AnyObject, {
+      description: "The tests its runs hold the rows to, as the model declares them.",
+    }),
+    keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
+      description: "Where the model is kept: where it was last deployed from.",
+    }),
+    runs: Type.Array(
+      Type.Object({
+        id: Type.String(),
+        pipelineRunId: Type.Union([Type.String(), Type.Null()]),
+        status: Type.String({
+          description:
+            "`waiting`, `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` or `cancelled` (decision 0014).",
+        }),
+        trigger: Type.Union([Type.String(), Type.Null()], {
+          description: "`manual`, `schedule`, `inputs` or `retry`, when known.",
+        }),
+        from: Type.Union([Type.String(), Type.Null()], {
+          description: "`console`, `cli`, `api` or `assistant`, when known.",
+        }),
+        writeMode: Type.String(),
+        rows: Type.Union([
+          Type.Object({
+            inserted: Type.Integer(),
+            updated: Type.Integer(),
+            deleted: Type.Integer(),
+          }),
+          Type.Null(),
+        ]),
+        tests: Type.Array(
+          Type.Object({
+            test: AnyObject,
+            passed: Type.Boolean(),
+            failing: Type.Integer(),
+            sample: Type.Array(AnyObject),
+          }),
+        ),
+        error: NullableString,
+        createdAt: Type.String({ format: "date-time" }),
+        startedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),
+        finishedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),
+      }),
+      {
+        description:
+          "The model's newest runs, newest first, at most 20. Empty until it has run: the run log has every run.",
+      },
+    ),
+  },
+  { description: "For a derived table: how its model writes it, its tests, and its runs." },
+);
 
 /** Tells subscribers that rows changed. Nothing is stored unless something listens. */
 export async function announceRows(
@@ -487,6 +548,13 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     "For a derived table, the path of the model that builds it (decision 0013): its rows are read like any table's, and written only by the model's runs.",
                 }),
               ),
+              changedAt: Type.Optional(
+                Type.Union([Type.String({ format: "date-time" }), Type.Null()], {
+                  description:
+                    "When a statement last wrote its rows, from its change mark (decision 0014, section 5), a few seconds behind the write. Null when none has since the mark was kept.",
+                }),
+              ),
+              model: Type.Optional(DerivedModel),
               display: Type.Optional(
                 Type.Union([NullableString], {
                   description: "The column that stands for a row where another table refers to it.",

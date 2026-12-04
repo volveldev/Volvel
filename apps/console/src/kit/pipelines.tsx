@@ -208,10 +208,13 @@ export function DerivedTag() {
 export const derivedNote = (builtBy: string): string =>
   `Built by ${builtBy}. Change the model, not the rows.`;
 
-/** The same sentence with the model's path set as code, for a place that draws it. */
+/**
+ * The same sentence with the model's path set as code, for a place that draws it. A long path
+ * breaks where it must, never past the edge of a phone's window (#408).
+ */
 export function DerivedNote({ builtBy, link }: { builtBy: string; link?: string | undefined }) {
   return (
-    <span>
+    <span className="min-w-0 [overflow-wrap:anywhere]">
       Built by{" "}
       {link ? (
         <Link to={objectHref(link, "model", builtBy)} className="font-mono text-code">

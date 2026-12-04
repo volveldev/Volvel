@@ -66,11 +66,18 @@ import {
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { UsedBy, useReferences } from "../kit/references.tsx";
+import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
 import { Code, DraftMark, StatePill, Tag } from "../kit/status.tsx";
+import { Time } from "../kit/Time.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { type CreateConfig, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import {
+  DerivedFacts,
+  DerivedHistory,
+  type DerivedModelFacts,
+  DerivedTests,
+} from "../pipelines/DerivedTable.tsx";
 import { Link, navigate, useNavigationGuard, useUrlParam, useUrlState } from "../router.tsx";
 import {
   ChangeTypeDialog,
@@ -480,7 +487,10 @@ function RowsBrowser(
         {/* What a read-only table says stands in the row. The keys are behind a button: two
             lines above every grid kept its first row far from the top (P4-1). */}
         {props.readOnlyNote ? (
-          <p className="m-0 text-body-sm text-ink-muted">{props.readOnlyNote}</p>
+          // A long table path in it breaks where it must, never past a phone's edge (#408).
+          <p className="m-0 min-w-0 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
+            {props.readOnlyNote}
+          </p>
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {props.readOnlyNote ? null : (
@@ -1930,6 +1940,8 @@ interface TableColumn {
   /** Values the column had and no longer offers. Rows may still hold them. */
   retiredValues?: string[];
   status: "active" | "retired";
+  /** For a retired column: when it left the definition. */
+  retiredAt?: string | null;
   held: number | null;
 }
 
@@ -1948,6 +1960,10 @@ interface TableDetail extends MaybeDerived {
   rowCount: number;
   stored: { schema: string; table: string };
   columns: TableColumn[];
+  /** When a statement last wrote its rows (#423). */
+  changedAt?: string | null;
+  /** For a derived table: how its model writes it, its tests and its runs (#408). */
+  model?: DerivedModelFacts;
 }
 
 const SYSTEM_COLUMNS: RowColumn[] = [
@@ -2037,7 +2053,11 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   // A change to the definition is a draft until it is deployed (#272).
   const drafted = useTableDraft<TableBody>(root, name);
   useEditedObject("This table", root, "table", name);
-  const [view, setView] = useUrlParam<"rows" | "definition">("view", "rows", { push: true });
+  const [asked, setView] = useUrlParam<"rows" | "definition" | "history" | "tests">(
+    "view",
+    "rows",
+    { push: true },
+  );
   // The definition waits for the draft the first time only: after that, a draft made or saved
   // is read while the editor stays up, with its undo history.
   const read = useRef(false);
@@ -2071,6 +2091,9 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   const data = live ?? detailWithDraft(undefined, name, drafted.body as TableBody);
   const draft = drafted.row ?? null;
   const retired = data.status === "retired";
+  // A derived table also has its history and its tests (#408); any other table opens its rows there.
+  const derived = Boolean(data.builtBy) && !retired;
+  const view = !derived && (asked === "history" || asked === "tests") ? "rows" : asked;
   const active = data.columns.filter((column) => column.status === "active");
   // The definition shows what the draft would make it; the rows are what is deployed.
   const defined =
@@ -2089,9 +2112,12 @@ export function TableView({ root, name, link }: { root: string; name: string; li
     </button>
   );
   const tabs = onlyDraft ? null : (
-    <div className="flex shrink-0 gap-1">
+    <div className="flex shrink-0 flex-wrap gap-1">
       {tab("rows", "Rows")}
-      {tab("definition", "Definition")}
+      {/* A derived table's columns come from its model's SELECT: there is nothing to define here. */}
+      {tab("definition", derived ? "Schema" : "Definition")}
+      {derived ? tab("history", "History") : null}
+      {derived ? tab("tests", "Tests") : null}
     </div>
   );
 
@@ -2100,21 +2126,15 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       fill
       helpKey="table"
       title={data.name}
+      state={data.builtBy ? <DerivedTag /> : undefined}
       action={
-        data.builtBy || (!retired && !onlyDraft) ? (
-          <span className="flex flex-wrap items-center gap-2">
-            {data.builtBy ? <DerivedTag /> : null}
-            {!retired && !onlyDraft ? (
-              <Button
-                size="small"
-                onClick={() =>
-                  navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)
-                }
-              >
-                New model reading this
-              </Button>
-            ) : null}
-          </span>
+        !retired && !onlyDraft ? (
+          <Button
+            size="small"
+            onClick={() => navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)}
+          >
+            New model reading this
+          </Button>
         ) : undefined
       }
       description={
@@ -2124,6 +2144,19 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       }
     >
       <AttachedPages {...workspaceOf(root)} kind="table" path={data.name} />
+      {derived && data.builtBy ? (
+        <DerivedFacts
+          root={root}
+          link={link}
+          table={{
+            name: data.name,
+            builtBy: data.builtBy,
+            managedIn: data.managedIn,
+            changedAt: data.changedAt,
+            model: data.model,
+          }}
+        />
+      ) : null}
       {draft ? (
         <TableDraftNotice
           root={root}
@@ -2210,7 +2243,21 @@ export function TableView({ root, name, link }: { root: string; name: string; li
             ...SYSTEM_COLUMNS,
           ]}
         />
-      ) : retired ? null : (
+      ) : retired ? null : derived && data.builtBy && (view === "history" || view === "tests") ? (
+        // The one scroller of this tab, as the definition's is.
+        <div className="min-h-0 flex-1 overflow-auto">
+          {view === "history" ? (
+            <DerivedHistory
+              link={link}
+              builtBy={data.builtBy}
+              model={data.model}
+              changedAt={data.changedAt}
+            />
+          ) : (
+            <DerivedTests link={link} builtBy={data.builtBy} model={data.model} />
+          )}
+        </div>
+      ) : (
         // The one scroller of this tab: the page itself does not scroll.
         <div className="min-h-0 flex-1 overflow-auto">
           {read.current ? (
@@ -2947,8 +2994,11 @@ function Definition({
   // A link from a read that was stopped for taking too long lands here, on the indexes.
   const [at] = useUrlParam("at", "");
   const indexesHeading = useRef<HTMLHeadingElement>(null);
+  // A derived table's header lists the first of what reads it, and links here for the rest.
+  const readersHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (at === "indexes") indexesHeading.current?.scrollIntoView?.({ block: "start" });
+    if (at === "readers") readersHeading.current?.scrollIntoView?.({ block: "start" });
   }, [at]);
   const indexes = table.indexes ?? [];
   const [failure, setFailure] = useState<string>();
@@ -3343,12 +3393,27 @@ function Definition({
         </p>
       </section>
 
+      {table.builtBy ? (
+        <section className="flex flex-col gap-2" aria-labelledby="readers-heading">
+          <h2
+            id="readers-heading"
+            ref={readersHeading}
+            tabIndex={-1}
+            className="m-0 text-title font-semibold"
+          >
+            What reads it
+          </h2>
+          <ReferenceList root={root} link={link} kind="table" name={table.name} />
+        </section>
+      ) : null}
+
       {retired.length > 0 ? (
         <section className="flex flex-col gap-2">
           <h2 className="m-0 text-title font-semibold">Retired columns</h2>
           <p className="m-0 max-w-measure text-ink-muted">
-            These left the definition. They are hidden from rows, and what they held is kept until
-            someone deletes it here.
+            {table.builtBy
+              ? "These left the model's SELECT. They are hidden from rows, and what they held is kept until someone deletes it here."
+              : "These left the definition. They are hidden from rows, and what they held is kept until someone deletes it here."}
           </p>
           <DataTable<TableColumn>
             variant="static"
@@ -3360,6 +3425,15 @@ function Definition({
             columns={[
               { header: "Column", cell: (row) => <Code>{row.name}</Code> },
               { header: "Held", priority: 2, cell: (row) => typeLabel(row.type) },
+              {
+                header: "Left",
+                cell: (row) =>
+                  row.retiredAt ? (
+                    <Time value={row.retiredAt} mode="ago" />
+                  ) : (
+                    <span className="text-ink-subtle">Not recorded</span>
+                  ),
+              },
               {
                 header: "Still holds",
                 priority: 2,

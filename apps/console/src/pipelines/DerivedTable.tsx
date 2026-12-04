@@ -1,0 +1,433 @@
+/**
+ * A derived table's page (#408): what built it, what reads it, its history and its tests. The
+ * table's page in Data › Tables draws these beside its rows and its schema when the table is
+ * built by a model (`builtBy`), from the table's own detail (`model`, `changedAt`).
+ *
+ * Runs come from the runner's records (decision 0014). Until a model has run, its table says
+ * so, in each place, in the shared words of #402.
+ */
+import { EmptyState } from "@volvel/ui";
+import { useLoad } from "../api.ts";
+import { DataTable } from "../kit/DataTable.tsx";
+import { count, duration, listOf } from "../kit/format.ts";
+import { ObjectLink, objectHref } from "../kit/objects.tsx";
+import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
+import {
+  type ModelStatus,
+  ModelStatusPill,
+  modelRunState,
+  modelStatusOf,
+  readersCounted,
+  type WriteMode,
+  WriteModeSentence,
+} from "../kit/pipelines.tsx";
+import { type Reference, UsedBy } from "../kit/references.tsx";
+import { Code, OwnershipTag, StatePill } from "../kit/status.tsx";
+import { Time } from "../kit/Time.tsx";
+import { Link } from "../router.tsx";
+import { type ModelTest, testText } from "./model.ts";
+
+/** One of a run's tests, as the runner records it. */
+export interface DerivedTestResult {
+  test: ModelTest;
+  passed: boolean;
+  failing: number;
+  sample: Record<string, unknown>[];
+}
+
+/** One run of a derived table's model, as the table's detail lists it (decision 0014, section 1). */
+export interface DerivedRun {
+  id: string;
+  pipelineRunId: string | null;
+  status: string;
+  /** Null while the pipeline run's record is not read (#401). */
+  trigger: string | null;
+  from: string | null;
+  writeMode: string;
+  rows: { inserted: number; updated: number; deleted: number } | null;
+  tests: DerivedTestResult[];
+  error: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+/** What a derived table's detail says of the model that builds it. */
+export interface DerivedModelFacts {
+  writeMode: WriteMode;
+  mergeKey: string[];
+  tests: ModelTest[];
+  /** Where the model is kept (#489). */
+  keptIn?: OwnedIn | undefined;
+  runs: DerivedRun[];
+}
+
+/** The statuses of a model run that has not ended. */
+const LIVE = new Set(["waiting", "queued", "running"]);
+
+/** The run that is going on, and the last one that ended and did something (a skip did nothing). */
+export function runsNowAndLast(runs: readonly DerivedRun[]): {
+  current: DerivedRun | null;
+  last: DerivedRun | null;
+} {
+  return {
+    current: runs.find((run) => LIVE.has(run.status)) ?? null,
+    last: runs.find((run) => !LIVE.has(run.status) && run.status !== "skipped") ?? null,
+  };
+}
+
+/** The model's status, from its runs, by the one rule every pipelines screen uses. */
+export function derivedStatus(runs: readonly DerivedRun[]): {
+  status: ModelStatus;
+  built: boolean;
+} {
+  const { current, last } = runsNowAndLast(runs);
+  return {
+    status: modelStatusOf({ current, last }),
+    built: runs.some((run) => run.status === "succeeded"),
+  };
+}
+
+/** What a trigger and where it came from say: "By hand, from the CLI", "On its schedule". */
+export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
+  const from =
+    run.from === "cli"
+      ? "the CLI"
+      : run.from === "api"
+        ? "the API"
+        : run.from === "assistant"
+          ? "the assistant"
+          : run.from === "console"
+            ? "the console"
+            : null;
+  switch (run.trigger) {
+    case "schedule":
+      return "On its schedule";
+    case "inputs":
+      return "Its inputs changed";
+    case "retry":
+      return from ? `A retry, from ${from}` : "A retry";
+    case null:
+      return from ? `From ${from}` : "";
+    default:
+      return from ? `By hand, from ${from}` : "By hand";
+  }
+}
+
+/** "1,204 new, 18 changed, 3 removed": what a run wrote, by kind, the kinds it wrote. */
+export function rowsWritten(rows: DerivedRun["rows"]): string {
+  if (!rows) return "Nothing written";
+  const parts = [
+    rows.inserted > 0 ? `${count(rows.inserted)} new` : "",
+    rows.updated > 0 ? `${count(rows.updated)} changed` : "",
+    rows.deleted > 0 ? `${count(rows.deleted)} removed` : "",
+  ].filter(Boolean);
+  return parts.length === 0 ? "No row changed" : listOf(parts);
+}
+
+/** A key a test is known by, the same in the model and in a run's results. */
+const testKey = (test: ModelTest) => JSON.stringify(test);
+
+/**
+ * The header's facts: its status with what readers see, when its rows last changed, the model
+ * that built it and where that is kept, and what reads it.
+ */
+export function DerivedFacts({
+  root,
+  link,
+  table,
+}: {
+  root: string;
+  link: string;
+  table: {
+    name: string;
+    builtBy: string;
+    managedIn: string;
+    changedAt?: string | null | undefined;
+    model?: DerivedModelFacts | undefined;
+  };
+}) {
+  const runs = table.model?.runs ?? [];
+  const { status, built } = derivedStatus(runs);
+  const readers = useLoad<{ items: Reference[] }>(
+    `${root}/references?${new URLSearchParams({ kind: "table", name: table.name })}`,
+  );
+  const items = readers.data?.items ?? [];
+  return (
+    <section aria-label="About this derived table" className="min-w-0">
+      {/* Label and value side by side at every width, so the rows keep the room below. On a
+          phone it says the status and the model only (the owner's "status and history" for
+          phones): when the rows last changed is in History, and what reads it in Schema. */}
+      <dl className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-body-sm sm:gap-x-6">
+        <dt className="text-ink-subtle">Status</dt>
+        <dd className="m-0 min-w-0">
+          <ModelStatusPill status={status} built={built} explain />
+        </dd>
+        <div className="hidden sm:contents">
+          <dt className="text-ink-subtle">Rows last changed</dt>
+          <dd className="m-0 min-w-0">
+            <ChangedAt at={table.changedAt} />
+          </dd>
+        </div>
+        {/* The rows tab says why its rows are not changed here (`derivedNote`): this names the model. */}
+        <dt className="text-ink-subtle">Built by</dt>
+        <dd className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <ObjectLink
+            link={link}
+            kind="model"
+            path={table.builtBy}
+            className="min-w-0 font-mono text-code [overflow-wrap:anywhere]"
+          >
+            {table.builtBy}
+          </ObjectLink>
+          <OwnershipTag place={ownedIn(table.managedIn, table.model?.keptIn)} />
+        </dd>
+        <div className="hidden sm:contents">
+          <dt className="text-ink-subtle">Read by</dt>
+          <dd className="m-0 flex min-w-0 flex-col gap-0.5">
+            {items.length > 0 ? <span>{readersCounted(items.map((one) => one.by))}</span> : null}
+            <UsedBy
+              uses={items}
+              link={link}
+              all={`${link}/tables/${table.name}?view=definition&at=readers`}
+              failed={Boolean(readers.error)}
+              loaded={Boolean(readers.data)}
+            />
+          </dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+/** When a table's rows last changed, from its change mark, or that they have not. */
+function ChangedAt({ at }: { at: string | null | undefined }) {
+  return at ? (
+    <Time value={at} mode="ago" />
+  ) : (
+    <span className="text-ink-muted">Not since it was made</span>
+  );
+}
+
+/** The runs that wrote the table: one row each, newest first, with what each wrote by kind. */
+export function DerivedHistory({
+  link,
+  builtBy,
+  model,
+  changedAt,
+}: {
+  link: string;
+  builtBy: string;
+  model: DerivedModelFacts | undefined;
+  changedAt?: string | null | undefined;
+}) {
+  const runs = model?.runs ?? [];
+  return (
+    <section aria-labelledby="derived-history" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="derived-history" className="m-0 text-title font-semibold">
+          History
+        </h2>
+        <p className="m-0 max-w-measure text-ink-muted">
+          {model ? <WriteModeSentence mode={model.writeMode} keys={model.mergeKey} /> : null} Each
+          run of the model writes its rows in one step: readers see the rows of the last good run
+          until the next one ends.
+        </p>
+        <p className="m-0 text-body-sm">
+          <span className="text-ink-subtle">Rows last changed:</span> <ChangedAt at={changedAt} />
+        </p>
+      </div>
+      <DataTable<DerivedRun>
+        variant="static"
+        framed
+        label="Runs that wrote this table"
+        rows={runs}
+        rowKey={(run) => run.id}
+        empty={
+          <EmptyState title="Never built">
+            The model <Code wrap>{builtBy}</Code> has not run yet, so nothing has written this table
+            and readers see it empty. Each run will be listed here, with the rows it added, changed
+            and removed, and how its tests went.
+          </EmptyState>
+        }
+        columns={[
+          {
+            header: "Run",
+            cell: (run) => (
+              <span className="flex flex-col gap-1">
+                <StatePill state={modelRunState(run.status)} />
+                {run.error ? (
+                  <span className="text-meta text-danger [overflow-wrap:anywhere]">
+                    {run.error}
+                  </span>
+                ) : null}
+              </span>
+            ),
+          },
+          {
+            header: "Started",
+            cell: (run) => (
+              <span className="flex flex-col">
+                <Time value={run.startedAt ?? run.createdAt} mode="ago" />
+                <span className="text-meta text-ink-muted">{startedBy(run)}</span>
+              </span>
+            ),
+          },
+          {
+            header: "Rows written",
+            cell: (run) => rowsWritten(run.rows),
+          },
+          {
+            header: "Tests",
+            priority: 2,
+            cell: (run) => testsSaid(run.tests),
+          },
+          {
+            header: "Took",
+            priority: 3,
+            align: "end",
+            cell: (run) =>
+              run.startedAt && run.finishedAt
+                ? duration(new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime())
+                : "",
+          },
+        ]}
+      />
+      {runs.length > 0 ? (
+        <p className="m-0 text-body-sm text-ink-muted">
+          The newest {runs.length === 1 ? "run" : `${count(runs.length)} runs`}. Every run of{" "}
+          <Code wrap>{builtBy}</Code> is in the run log, under Operate.{" "}
+          <Link className="text-action underline" to={`${link}/runs`}>
+            Open the run log
+          </Link>
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+/** "3 passed", "1 of 3 failed", or nothing for a run that ran none. */
+function testsSaid(tests: readonly DerivedTestResult[]): string {
+  if (tests.length === 0) return "";
+  const failed = tests.filter((one) => !one.passed).length;
+  return failed === 0
+    ? `${count(tests.length)} passed`
+    : `${count(failed)} of ${count(tests.length)} failed`;
+}
+
+/**
+ * Each test the model holds its rows to, with how it went in the last run that ran tests and a
+ * few of the rows that failed it.
+ */
+export function DerivedTests({
+  link,
+  builtBy,
+  model,
+}: {
+  link: string;
+  builtBy: string;
+  model: DerivedModelFacts | undefined;
+}) {
+  const tests = model?.tests ?? [];
+  const runs = model?.runs ?? [];
+  // The last run that got as far as its tests: a failed or blocked run never ran them.
+  const tested = runs.find((run) => run.tests.length > 0);
+  const results = new Map((tested?.tests ?? []).map((one) => [testKey(one.test), one]));
+  const editAt = objectHref(link, "model", builtBy);
+  return (
+    <section aria-labelledby="derived-tests" className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1">
+        <h2 id="derived-tests" className="m-0 text-title font-semibold">
+          Tests
+        </h2>
+        <p className="m-0 max-w-measure text-ink-muted">
+          A run checks its rows against these before they are kept. When one fails, the run keeps
+          nothing and readers keep the rows of the last good run.
+          {tested?.finishedAt ? (
+            <>
+              {" "}
+              Results of the run that ended <Time value={tested.finishedAt} mode="ago" />.
+            </>
+          ) : null}
+        </p>
+      </div>
+      {tests.length === 0 ? (
+        <EmptyState
+          title="No tests"
+          action={
+            <Link className="text-action underline" to={editAt}>
+              Add a test to the model
+            </Link>
+          }
+        >
+          The model <Code wrap>{builtBy}</Code> holds its rows to no test. A test can say a column
+          is never empty, is unique, is one of a list, or is found in another table.
+        </EmptyState>
+      ) : (
+        <ul aria-label="Tests" className="m-0 flex list-none flex-col gap-2 p-0">
+          {tests.map((test) => {
+            const result = results.get(testKey(test));
+            return (
+              <li
+                key={testKey(test)}
+                className="flex min-w-0 flex-col gap-2 rounded-panel border border-line px-4 py-3"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
+                  {result ? (
+                    <StatePill
+                      state={result.passed ? "succeeded" : "tests_failing"}
+                      detail={
+                        result.passed
+                          ? undefined
+                          : `${count(result.failing)} ${result.failing === 1 ? "row" : "rows"}`
+                      }
+                    >
+                      {result.passed ? "Passed" : "Failed"}
+                    </StatePill>
+                  ) : (
+                    <StatePill state="never_built">Not run yet</StatePill>
+                  )}
+                </div>
+                {result && !result.passed && result.sample.length > 0 ? (
+                  <FailingRows sample={result.sample} />
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** A few of the rows that failed a test, as a small table of their columns. */
+function FailingRows({ sample }: { sample: Record<string, unknown>[] }) {
+  const columns = [...new Set(sample.flatMap((row) => Object.keys(row)))].slice(0, 6);
+  return (
+    <div className="min-w-0 overflow-x-auto">
+      <DataTable<{ at: number; row: Record<string, unknown> }>
+        variant="static"
+        framed
+        label="Rows that failed"
+        rows={sample.map((row, at) => ({ at, row }))}
+        rowKey={(one) => String(one.at)}
+        empty={null}
+        columns={columns.map((name, index) => ({
+          key: name,
+          header: name,
+          ...(index > 1 ? { priority: 2 as const } : {}),
+          cell: (one) => (
+            <span className="font-mono text-code [overflow-wrap:anywhere]">
+              {one.row[name] === null || one.row[name] === undefined
+                ? "empty"
+                : typeof one.row[name] === "object"
+                  ? JSON.stringify(one.row[name])
+                  : String(one.row[name])}
+            </span>
+          ),
+        }))}
+      />
+    </div>
+  );
+}

@@ -2,6 +2,8 @@ import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
+import { foldChanges } from "./kernel/data/marks.js";
+import { createModelRun, runModel } from "./kernel/data/model-run.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -289,6 +291,50 @@ from orders group by region`,
     // The row written before is still there, with its value.
     const rows = (await alice.get(`${ws()}/rows/sales/daily`)).body.items;
     expect(rows.map((one: Any) => one.region)).toEqual(["north"]);
+  });
+
+  test("its page is told how its model writes, its tests, its runs, when it changed and when columns left (#408)", async () => {
+    await foldChanges(t.db);
+    const daily = (await alice.get(`${ws()}/tables/sales/daily`)).body;
+    expect(daily.model).toEqual({
+      writeMode: "merge",
+      mergeKey: ["region"],
+      tests: [],
+      keptIn: "repository",
+      // No run of it yet.
+      runs: [],
+    });
+    // A run is listed, newest first, with what it wrote by kind.
+    const ran = await runModel(
+      t.kernel,
+      await createModelRun(t.kernel, { workspaceId: dev, path: "sales/daily" }),
+    );
+    const runs = (await alice.get(`${ws()}/tables/sales/daily`)).body.model.runs;
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      id: ran.id,
+      pipelineRunId: null,
+      status: ran.status,
+      trigger: null,
+      writeMode: "merge",
+    });
+    if (ran.status === "succeeded") {
+      expect(runs[0].rows).toEqual({
+        inserted: Number(ran.rows_inserted ?? 0),
+        updated: Number(ran.rows_updated ?? 0),
+        deleted: Number(ran.rows_deleted ?? 0),
+      });
+    }
+    // The row written by hand above is the last write the change mark has.
+    expect(typeof daily.changedAt).toBe("string");
+    const extra = daily.columns.find((one: Any) => one.name === "extra");
+    expect(extra.status).toBe("retired");
+    expect(Date.parse(extra.retiredAt)).toBeGreaterThan(Date.now() - 10 * 60_000);
+    expect(daily.columns.find((one: Any) => one.name === "region").retiredAt).toBeUndefined();
+    // A table no model builds says nothing of one.
+    const orders = (await alice.get(`${ws()}/tables/orders`)).body;
+    expect(orders.model).toBeUndefined();
+    expect(orders).toHaveProperty("changedAt");
   });
 
   test("a model whose input changed is described again, though the model did not change", async () => {

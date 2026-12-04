@@ -168,11 +168,14 @@ export function Page({
   mono = false,
   fill = false,
   helpKey,
+  state,
   children,
 }: {
   title: string;
   description?: string | undefined;
   action?: ReactNode;
+  /** What the object is or how it is, beside its name: a tag or a state. */
+  state?: ReactNode;
   /** The title is a path or an ID. */
   mono?: boolean;
   /** `form` keeps a page of fields to a readable measure; `full` lets a list use the room. */
@@ -198,6 +201,7 @@ export function Page({
         mono={mono}
         description={description}
         actions={action}
+        state={state}
         {...(helpKey ? { helpKey } : {})}
         // A workbench's heading, as the lists that fill the window have (P4-1).
         oneRow={fill}

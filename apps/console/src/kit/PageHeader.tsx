@@ -74,16 +74,17 @@ export function PageHeader({
   const [seen] = useSeen(helpKey, Boolean(description));
   const { topic } = useHelp();
   const folded = Boolean(helpKey && description && (helpSeen ?? seen));
+  // A name with no space in it (a long table path, an ID) breaks where it must rather than run
+  // past the window's edge and be cut (#408: a derived table's path at 768 and 390 px). Only a
+  // bar's or a compact code name is cut, with an ellipsis.
   const heading = (
     <h1
-      className={`m-0 min-w-0 ${
+      className={`m-0 min-w-0 max-w-full ${
         bar
-          ? "max-w-full shrink-0 truncate text-title"
+          ? "shrink-0 truncate text-title"
           : mono
-            ? `font-mono text-title ${compact ? "truncate" : "break-words"}`
-            : size === "display-lg"
-              ? "text-display-lg"
-              : "text-display"
+            ? `font-mono text-title ${compact ? "truncate" : "[overflow-wrap:anywhere]"}`
+            : `${size === "display-lg" ? "text-display-lg" : "text-display"} [overflow-wrap:anywhere]`
       }`}
     >
       {title}
