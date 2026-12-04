@@ -8,6 +8,7 @@ import { ModelStatusPill } from "../kit/pipelines.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import { Code, DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
+import { listFactsOf, type ModelStatusList } from "../pipelines/graph.ts";
 import {
   folderName,
   type GraphModel,
@@ -20,6 +21,7 @@ import {
   pipelineRows,
 } from "../pipelines/pipelineRows.ts";
 import { Link, navigate, useUrlParam } from "../router.tsx";
+import { useStreamConnected } from "../stream.ts";
 import { timeWords } from "./scheduleWords.ts";
 
 type PipelineFilter = "all" | "failing" | "behind" | "draft";
@@ -47,11 +49,19 @@ export function Pipelines({
     `${root}/models/graph${editable ? "?drafts=true" : ""}`,
   );
   const deployed = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
+  // Each model's runs (#401), live on the workspace's stream; polled only while it is down. A
+  // person who may not read model runs sees the folders without their health.
+  const streaming = useStreamConnected();
+  const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
+    every: streaming ? undefined : 10_000,
+  });
   const [filter, setFilter] = useUrlParam<PipelineFilter>("filter", "all");
   const [search, setSearch] = useUrlParam("q", "");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
   const items =
-    graph.data && deployed.data ? pipelineRows(graph.data, deployed.data.items) : undefined;
+    graph.data && deployed.data
+      ? pipelineRows(graph.data, deployed.data.items, listFactsOf(runner.data))
+      : undefined;
   const all = items ?? [];
   const wanted = search.trim().toLowerCase();
   const rows = all.filter(
@@ -69,6 +79,7 @@ export function Pipelines({
   const reload = () => {
     graph.reload();
     deployed.reload();
+    runner.reload();
   };
   const newModel = (folder?: string) => (
     <Button variant="primary" onClick={() => navigate(newModelHref(link, folder))}>

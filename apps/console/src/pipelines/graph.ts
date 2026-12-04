@@ -59,11 +59,17 @@ export interface TableAnswer {
 export interface ModelStatusAnswer {
   path: string;
   folder: string;
-  current: { id: string; pipelineRunId: string | null; status: string } | null;
+  current: {
+    id: string;
+    pipelineRunId: string | null;
+    status: string;
+    startedAt?: string | null;
+  } | null;
   last: {
     id: string;
     pipelineRunId: string | null;
     status: string;
+    startedAt?: string | null;
     finishedAt: string | null;
     error: { code: string; message: string } | null;
     rows?: { inserted: number; updated: number; deleted: number } | null;
@@ -118,6 +124,26 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
     });
   }
   return out;
+}
+
+/**
+ * The runner's answer as Build › Pipelines reads it (#405's `pipelineRows`): the same facts as
+ * the graph's, whether a run ever kept a model's rows, and when its last cascade started.
+ */
+export function listFactsOf(
+  answer: ModelStatusList | undefined,
+): Record<string, RunFacts & { built: boolean; cascadeAt: string | null }> {
+  const facts = factsOf(answer);
+  return Object.fromEntries(
+    (answer?.models ?? []).map((one) => [
+      one.path,
+      {
+        ...(facts.get(one.path) as RunFacts),
+        built: one.lastSucceededAt !== null,
+        cascadeAt: one.current?.startedAt ?? one.last?.startedAt ?? null,
+      },
+    ]),
+  );
 }
 
 export interface PipelineNode {
