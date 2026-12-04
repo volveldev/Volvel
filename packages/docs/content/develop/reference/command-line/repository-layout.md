@@ -18,6 +18,8 @@ A tenant's repository is a folder of YAML files and TypeScript that `volvel buil
     - index.ts
   - platform/
     - cli-ideas.table.yaml
+    - revenue/
+      - daily_by_clinic.model.yaml
     - docs/
       - support/refunds.md
   - tenant/
@@ -33,12 +35,12 @@ A tenant's repository is a folder of YAML files and TypeScript that `volvel buil
 
 | Path | What it is | Who writes it |
 | --- | --- | --- |
-| `platform/` | The **console's folder**: every resource that is a file, named `<path>.<kind>.yaml`. The console edits these too. | `volvel pull`, `volvel convert`, or you. |
-| `src/index.ts` | The **entry file**: every resource defined in code is exported from it. Only its exports count, and each definition is exported by name: a list is not deployed. Two `export *` that give the same name cancel that name out. | You. `volvel init` writes it. |
-| `package.json`, `tsconfig.json`, `.gitignore` | A starter's dependency on `@volvel/sdk` at `^0.5.0`; a TypeScript settings file that includes `src` and `.platform/*.d.ts`; a `.gitignore` listing `node_modules/` and `.platform/`. | `volvel init`, once. |
+| `platform/` | The **console's folder**: every resource that is a file, named `<path>.<kind>.yaml`, such as a table's `<path>.table.yaml` and a model's `<path>.model.yaml`. The console edits these too. | `volvel pull`, `volvel convert`, or you. |
+| `src/index.ts` | The **entry file**: every resource defined in code is exported from it. Only its exports count, and each definition is exported by name: a list is not deployed. Two `export *` that give the same name cancel that name out. | You. A starter made by `volvel init` keeps its entry file at `scripts/hello.ts` and says so in `volvel.yaml`. |
+| `package.json`, `tsconfig.json`, `.gitignore` | A starter's dependency on `@volvel/sdk` at `^0.9.1`; a TypeScript settings file that includes `scripts` and `.platform/*.d.ts`; a `.gitignore` listing `node_modules/` and `.platform/`. | `volvel init`, once. |
 | `platform/docs/` | Pages of documentation, as `<path>.md`. The page's path is its place under the folder. | `volvel pull`, or you. |
 | `tenant/` | The tenant's access, as `<key>.<kind>.yaml`, for example `tenant/groups/tech-desk.group.yaml`. These files are read by `volvel tenant ...`, not by `build` or `deploy`. | `volvel tenant pull`, or you. |
-| `volvel.yaml` | Says where things are, when they are not at the defaults. Optional. | You. No starter makes one. `volvel convert` writes one when the repository has no `platform/` folder. |
+| `volvel.yaml` | Says where things are, when they are not at the defaults. Optional. | You. A starter made by `volvel init` writes one that says `entry: scripts/hello.ts` and `resources: resources`, so its console's folder is `resources/`. `volvel convert` writes one when the repository has no `platform/` folder. |
 | `.platform/` | What the CLI keeps in the repository. List it in `.gitignore`. | The CLI. |
 
 `.platform/` holds:
@@ -96,6 +98,7 @@ With that file, `volvel build` of a repository that holds `src/lending/items.tab
 - A script, a connector and a trigger source may also have a `.ts` of the same name beside the YAML, which holds its code. No other kind pairs with a `.ts`. Files like `vite.config.ts` or `orders.test.ts` belong to no resource.
 - A page is `<path>.md` under a folder of pages. It starts with its title between two lines of `---` (`title: ...`); a page without them fails the build with `A page starts with its title between two lines of "---"`.
 - Inside a YAML file the keys are `schemaVersion` (a whole number from 1) and `body` (a mapping), which are required, and `key`, `path` and `title`, which are optional. Any other key is an error naming the file: `has keys other than key, path, title, schemaVersion and body`.
+- A model's file, `revenue/daily_by_clinic.model.yaml`, is the model `revenue/daily_by_clinic`, and that path is also the path of the table it builds. A model has no `.ts` beside it; its SQL is a block in the file, `sql: |`, so that `volvel build` can name the line; a file whose SQL is written another way fails the build. Its folder, `revenue`, is its pipeline. See [Models in detail](../pipelines/models-in-detail).
 - A path is lowercase letters, digits, hyphens and underscores, in folders. One path names one resource across all kinds.
 - A file of an app: each part of its name may begin with one `_` or `.` followed by a letter or digit. `.` and `..` are refused, with a message that names the file and the rule.
 

@@ -1,0 +1,172 @@
+---
+title: Models in detail
+description: "What the fields of a model file say beyond the kind page: the table its SELECT makes, what each write mode does to rows, the tests, the statuses, the triggers, the limits, the table-changed event and the routes."
+subjects: [models, pipelines]
+since: "0.10"
+---
+
+A model is a resource of kind `model`, written as `<path>.model.yaml` or with `defineModel`. The fields it may hold are on [the model kind](../kinds/model), which is drawn from the code. This page says what they do. For writing one, see [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository).
+
+## The table the SELECT makes
+
+The derived table is at the model's path. Its columns are the columns of the SELECT, in order, named as the SELECT names them. Every derived table also has the columns every table has: `id`, `created_at` and `updated_at`.
+
+The SQL must be one SELECT that a query could run, of at most 20,000 characters, with no parameters. It reads every row of what it names, whatever the row rules of those tables say. Its functions are those of [SQL functions](../sql-functions). A table, or another model's derived table, is named by its path, in double quotes when the path has a `/` or a `-`.
+
+The build and every deploy refuse:
+
+- a column with no name (`sum(x)` without `as`), a name that is not small letters, digits and `_` from a letter, one longer than 55 characters, `id`, `created_at` or `updated_at`, and a name the SELECT gives twice;
+- a table that is not there, with the nearest names suggested;
+- a model that reads its own table, and models that read each other in a circle;
+- a model at the path of a custom table;
+- a `mergeKey` on a model that does not merge, and a merge without one;
+- a column named in `mergeKey`, `columns`, `display`, `indexes`, `rules` or `tests` that the SELECT does not give;
+- a `columns.*.references` that names a derived table, or a rule that allows more than `read`;
+- two `inputs` triggers, two `manual` triggers, a `manual` trigger beside others, and an `inputs` trigger whose `longestWaitSeconds` is less than its `quietSeconds`.
+
+### Column types
+
+Postgres describes the SELECT when the model is deployed. Its types become the table's:
+
+| The SELECT gives | The column is |
+| --- | --- |
+| `smallint`, `integer`, `bigint` | `integer` |
+| `real`, `double precision`, `numeric` (what `sum` and `avg` give) | `number` |
+| `text`, `varchar`, `char`, `name` | `text` |
+| `boolean` | `boolean` |
+| `timestamptz` | `timestamp` |
+| `date` | `date` |
+| `json`, `jsonb` | `json` |
+| `uuid` | `uuid`, or a reference to a table when its note in `columns` says `references` |
+
+A `numeric` is kept as a `number`, which holds about 15 significant digits. The deploy review says so for each such column: round in the SQL, or cast to text, where every digit matters.
+
+Any other type is refused with the cast to write instead: a time without a time zone (`day at time zone 'UTC'`), an array (`to_jsonb(x)` or `array_to_string(x, ', ')`), an interval (`x::text`). A `references` note on a column that is not a `uuid` is refused. A column that refers to a table is emptied when the row it refers to is deleted.
+
+### What a deploy does to the table
+
+A model is described again at every deploy, so a change to a table it reads reaches its table too.
+
+- A column the SELECT gives now is added.
+- A column it no longer gives is retired, with its values.
+- A type that widens is widened. A type that does not widen keeps its old values in a retired column and gets a new column under the same name, for the next run to fill. The deploy says which.
+- A model renamed with `renamedFrom` takes its table and rows with it.
+- A model that is removed retires its table, and its rows are kept.
+- A merge model's key is kept unique, and an empty value counts as one value. Changing a merge model's key to columns that the rows the table holds already repeat is refused before anything is deployed, naming the first repeated values and how many rows hold each.
+
+## What each write mode does
+
+A run writes in one transaction. A person or an app reading the table sees the rows it had until the run ends, never an empty table. A run that does not end well changes nothing.
+
+| Mode | Rows | `id` | `updated_at` | Counts |
+| --- | --- | --- | --- | --- |
+| `replace` (the default) | Deletes every row, then adds the SELECT's rows. | New for every row, at every run. | Set to the run's time on every row. | `deleted` is the rows there were, `inserted` the rows now. |
+| `append` | Adds the SELECT's rows to the rows there are. Deletes nothing. | New for each row added. | The row's time of adding. | `inserted` is the rows added. |
+| `merge` | Adds a row whose `mergeKey` is new. Changes the row that has the key, only where a value that is not in the key differs. Deletes nothing: a row the SELECT no longer gives stays. | New for a row added. A changed row keeps its `id`. | Moved only when the row changed. | `inserted`, `updated`. A row whose values are the same is not written. |
+
+Every row added also gets a `created_at` of its own. A merge whose columns are all in its key only adds rows.
+
+A run writes at most `MODEL_ROWS_MOST` rows (1,000,000 by default). A run that reaches a limit fails and says which:
+
+| Limit | Setting | Default | What the run says, with the default |
+| --- | --- | --- | --- |
+| Rows | `MODEL_ROWS_MOST` | 1,000,000 | `The SELECT gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Narrow the SELECT, or write it as a merge of what changed.` |
+| Time of one statement | `MODEL_STATEMENT_TIMEOUT_MS` | 300,000 ms, at most 3,600,000 | `The run took longer than 5 minutes, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.` |
+| Waiting for a lock | none | 15 seconds | `A table the model reads or writes was held by another change, such as a deploy, for over 15 seconds. Nothing was written. Run it again.` |
+
+The settings are in [the settings reference](../../../self-host/reference/settings). A merge whose SELECT gives one key twice writes nothing, and says which key, how many repeat and in how many rows, with a few examples. A run stops with `Postgres refused the write: …` when a value does not fit its column.
+
+## Tests
+
+`tests` is a list of at most 50. They run in the run's transaction, after the rows are written and before they are kept. When one fails, nothing the run wrote is kept, the table keeps the rows it had, and the run ends as `tests failed`.
+
+| Test | Fails when | Notes |
+| --- | --- | --- |
+| `not_null` | A row has an empty `column`. | |
+| `unique` | Two rows hold the same values in `columns` (one to five of them). | Looks at the whole table, since a row written now may repeat one written before. |
+| `accepted_values` | A row's `column` is not one of `values` (up to 200). | An empty value passes. A number is matched as a number. |
+| `references` | A row's `column` is not in the `to` column of `table`, a table or a derived table. `to` is `id` when left out. | An empty value passes. |
+
+All but `unique` look at the rows the run wrote: every row for `replace`, and for `append` and `merge` the rows added or changed by this run. A run that wrote no row passes them. A failed test keeps the count of rows that broke it, and up to 5 of them, by the table's column names. For `unique`, up to 5 values with the number of rows that hold each. Each failure is also said in a sentence, such as `"clinic" holds a value not in its list in 1 row.`
+
+## Statuses
+
+A model's status is one word, the same in the console, the graph and the table's page. It is worked out in this order: what is going now, what went wrong last, a pause, then whether its inputs moved on.
+
+| Status | When | What readers of the table see |
+| --- | --- | --- |
+| Running | A run of it is going. | The rows of its last good run, until the run ends. |
+| Queued | A run of it waits for its turn, for the models it reads, or for another run of itself. | The same. |
+| Failed | Its last run failed. | The rows of its last good run. |
+| Tests failing | Its last run's tests failed, so its rows were not kept. | The same. |
+| Blocked | A model it reads did not succeed in its last run, so it did not run. | The same. |
+| Never built | It has never run. | An empty table. |
+| Paused | It has a schedule or inputs trigger and a pause holds it. | The rows of its last good run, or an empty table when it never ran. |
+| Stale | An input changed after its last good run read it, or its last good run is older than `freshness.withinSeconds`. | The rows of its last good run. |
+| Fresh | None of the above. | Rows built from the newest inputs. |
+
+A pipeline, a folder of models, shows the worst of its models' statuses: Failed, Tests failing, Blocked, Stale, Running, Queued, Paused, Never built, Fresh, in that order.
+
+A run's own status is a different word, as the API and `volvel run` print it. A model run is `waiting` (for the models it reads or for another run of itself), `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` (paused) or `cancelled`. A pipeline run, which is one start of one or more models, is `running`, `succeeded`, `failed` or `cancelled`.
+
+## Triggers
+
+`triggers` says what starts a model by itself, besides a person, the CLI or the API asking. It holds at most 10. Left out, the model runs only when asked.
+
+| Trigger | Fields | Starts a run |
+| --- | --- | --- |
+| `schedule` | `cron`, a five-field expression; `timezone`, an IANA name, default `UTC`. | At the times the expression gives. A model may have several. |
+| `inputs` | `quietSeconds`, 0 to 86,400, default 60; `longestWaitSeconds`, 1 to 86,400, default 600. | When a table the SELECT reads has changed since the model's last good run read it, and has then been unchanged for `quietSeconds`, or has kept changing for `longestWaitSeconds`. A burst of writes starts one run. |
+| `manual` | None. | Never by itself. It says that only a person, the CLI or the API starts the model, so it is the only trigger. |
+
+A schedule and `inputs` run the models that read the model's table too, after it. A start by trigger is skipped when a run of the model is already waiting to start: that run reads the newest rows anyway.
+
+A pause holds a model's schedule and its `inputs`, and the runs a model it reads would start after it. A model, a folder of models, a workspace whose triggers are paused (a new dev workspace starts so) and the instance can each hold one. A run that a person asks for still runs the model asked for. Pause with `PUT …/models/pauses/<path>` and resume with `DELETE`; both need `trigger:write`.
+
+When a model's last good run is older than `freshness.withinSeconds` (60 to 31,536,000), it is Stale and the workspace's failure alert is sent once, until a run succeeds. A model that has never run is not stale.
+
+Each model runs one run at a time. A workspace runs at most `MODEL_RUNS_AT_ONCE` model runs at once (2 by default), across every replica, and one replica at most `MODEL_RUNS_PER_REPLICA` (2).
+
+## The `platform/table-changed` event
+
+A run that changed its table sends one event for the run, never one for each row. A run that changed nothing sends none, and a run sends no `platform/row-changed`. A flow or a script can start on it. The payload, as the [platform events](../platform-events) list it:
+
+| Payload | Holds | What it is |
+| --- | --- | --- |
+| `table` | text | The derived table's path. |
+| `model` | text | The model's path. |
+| `run` | text | The model run. |
+| `mode` | text | `replace`, `append` or `merge`. |
+| `inserted` | number | Rows added. |
+| `updated` | number | Rows changed. |
+| `deleted` | number | Rows taken away. |
+
+## The routes
+
+All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in [the pipelines API](../api/pipelines). The command line uses `models/run` and `pipeline-runs/{id}`.
+
+| Route | What it does | Needs |
+| --- | --- | --- |
+| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `to` runs only the models on a path from it to those named, at most 50. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
+| `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` or `status`. | `model_run:read` |
+| `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
+| `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
+| `POST …/pipeline-runs/{id}/retry` | A new pipeline run of the same models, asked for the same way. Refused for one that has not ended. | `model_run:write` |
+| `GET …/models/status` | Each deployed model's current and last run, whether its inputs changed, whether it is stale or paused, and when its schedule next runs. | `model_run:read` |
+| `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a folder of models. | `trigger:write` |
+| `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
+| `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |
+| `GET …/models/graph` | The models, the tables they read and the order they run in; with `drafts=true`, as the drafts will make it. | `resource:read` |
+
+A run records where it was asked from: `console`, `cli`, `api`, `assistant` or `trigger`. A request with the header `x-volvel-client: cli` is recorded as from the CLI. The permissions are in [the permissions reference](../../../administer/reference/permissions).
+
+## 409 `derived_table`
+
+Every write to the rows of a derived table, by a person, the API, a script, a page action or an app, is refused with status 409 and the code `derived_table`: `Built by revenue/clinic_summary. Change the model, not the rows.` The table's own write rules refuse it too, so a write that got past the API is refused in the database. See [error codes](../errors#derived_table).
+
+## Related
+
+- [The model kind](../kinds/model)
+- [The pipelines API](../api/pipelines)
+- [Run models from the command line](../../how-to/pipelines/run-models-from-the-cli)
+- [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository)

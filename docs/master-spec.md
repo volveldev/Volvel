@@ -26,7 +26,7 @@ All of these run on the same platform and share its identity, permissions, run h
 - **Custom internal apps** for a business.
 - **Business workflows**, from simple to complex.
 - **Integrations** between a client's systems.
-- **Data pipelines and ETL jobs**, built on the workflow engine.
+- **Data pipelines**: tables derived from other tables and kept current, written as SQL models (see Data pipelines). Processes that move data between systems are flows.
 
 The smallest case must stay economical. A single script that makes one system talk to another must run with full run history and alerts, without a deployment of its own.
 
@@ -98,6 +98,10 @@ These terms have one meaning each across the spec, the code and every phase doc.
 | Connector | A reusable adapter for one kind of external system. |
 | Connection | A configured instance of a connector, with credentials, bound per workspace. |
 | Custom table | A table defined by a tenant and managed as a resource. |
+| Model | One SELECT over a workspace's tables and how its result is written: replace, append or merge. A resource. |
+| Derived table | The custom table a model builds, at the model's path. Only its model's runs write it; it is read like any table. |
+| Pipeline | A folder of models. Its models run in the order they read each other. |
+| Input | A table a model reads. Not a data source, which is an external database. |
 | Data source | A database the platform can read and write: workspace tables or an external database. |
 | App | A user interface resource built and served by the platform. |
 | Member | A developer or client staff member with a platform identity and roles. |
@@ -241,6 +245,8 @@ A UI-managed resource can also be written by hand as a file anywhere in the repo
 
 Script, flow, trigger, schedule, event definition, connector, connection, secret, variable, custom table, data source, app, role, binding and branding theme. Adding a kind must not require changes to permissions, audit or sync.
 
+The `model` kind (0.10) builds a custom table from its SELECT. The table is not a resource of its own: it is the model's, at the model's path ([decision 0013](adr/0013-a-derived-table-is-a-custom-table.md)).
+
 The `doc` kind, added in phase 20, is the one agreed exception. It has a permission kind of its own, so that someone can be allowed to write documentation and nothing else, and it is kept in a repository as a Markdown file and not as YAML, so that a page reads as a page.
 
 ## Identity and permissions
@@ -321,6 +327,7 @@ Postgres is the only platform database, custom tables live in one schema per wor
 - Row policies are enforced for every caller, including scripts acting on behalf of an end user.
 - Who is asking is told to the database as a claim the control plane signs. A row policy checks the signature with a key the connection that reads rows cannot reach, so nothing run on that connection can claim to be someone else.
 - A workspace's tables can be asked a question in SQL, and only asked: one SELECT, read by Postgres's own parser and written again from what was read, over the workspace's tables by their paths, calling only functions on a list the platform keeps. Each table named needs the permission to read its rows, and each table's row policy applies to whoever asks. It has a permission of its own, which is explicit. A query kept by name is a resource, and is run by whoever may read its tables. The row API takes no SQL. [Decision 0003](adr/0003-read-only-sql.md) records the design.
+- A model's SELECT is checked and rebuilt the same way, and the platform writes its rows: it builds the `INSERT`, the delete of a replace and the conflict clause of a merge itself, so no SQL a tenant writes ever writes. A run reads every row of its inputs, writes only its own derived table, and has its own pool, timeout and row cap. People, apps and scripts cannot write a derived table ([decision 0012](adr/0012-a-models-write.md)).
 - A column may hold one of a list of values, or several. The database holds it to them. A value that leaves the list is retired like a column: kept on the rows that hold it and offered no more.
 - A reference says what happens when the row it points to is deleted, and a table says which column stands for a row where another table points to it.
 
@@ -435,7 +442,11 @@ Nodes can be placed freely on a canvas. Positions are stored apart from the logi
 
 ### Data pipelines
 
-ETL jobs are flows. Steps pass references to files or staging tables. Large datasets must never travel through flow state.
+Derived data is kept by models, not flows ([decision 0012](adr/0012-a-models-write.md)). A model is one SELECT over a workspace's tables, written in a repository as `<path>.model.yaml` or in the console, with the same file and the same checks; a pipeline is a folder of them. The platform builds each model's derived table, works out the order from what each reads, runs it on a schedule, when its inputs change or when asked, and runs what reads it after it. A run writes in one transaction, and the model's tests run inside it: a test that fails keeps the rows there were. Runs have a runner and a queue of their own and are recorded beside script and flow runs ([decision 0014](adr/0014-models-run-on-a-runner-of-their-own.md)). A model's derived table is a custom table, so everything that reads tables reads it ([decision 0013](adr/0013-a-derived-table-is-a-custom-table.md)).
+
+Flows stay for processes: moving data between systems, waiting for people, calling out. Steps pass references to files or staging tables. Large datasets must never travel through flow state.
+
+Pipelines arrive over four releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), more data sources (0.12), and quality and operations (0.13). Whether an analytical store beside Postgres is used is decided in 0.11, against Postgres being the only required stateful service.
 
 ### Engine
 

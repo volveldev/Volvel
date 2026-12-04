@@ -13,3 +13,12 @@ Lines are current at commit `5ebf1c80` (branch phase-31-write-the-docs). Paths a
 | `--version`, `-v`, `version`; `<command> --help`. | `cli/cli.ts:1377-1384`; run | second agent, 2026-11-23 (writer: writer, run on the instance 2026-11-23) | holds as run |
 | Unknown option exits 2 with Node's message. | run: `Unknown option '--bogus' ...` exit 2 | second agent, 2026-11-23 (writer: writer, run on the instance 2026-11-23) | holds as run |
 | Exit 2 for an unknown command and for `Unknown option`; exit 130 for a real Ctrl+C (SIGINT) of `logs -f`; `--port abc`, `--input nope`, `--input @missing.json`, an `init` into a folder with files, and `--message ""` give the texts the page quotes. | `cli/cli.ts`; run | second agent, 2026-11-23, run | holds as run |
+
+## `volvel run <model>`, checked again (0.10, issue #410), 2026-12-04
+
+Commit `6c27126c`. Written by the writer, from the code and the runs in the run logs of the pipelines how-tos; a second agent checks later. No change to the page was needed.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `run <model>` flags: `--tenant`, `--workspace` (both required), `--downstream` or `--to` (repeat or commas; not both), `--no-wait`, `--json`; any of the first five makes `run` start a model on the instance. | `packages/cli/src/model-run.ts:66-92,186-188`; `commands.ts:118-120` | writer, 2026-12-04 | holds as run |
+| Exit 1 for a failed pipeline run, 3 for canceled, 130 for Ctrl+C. | `model-run.ts:167-176`; `follow.ts:161` | writer, 2026-12-04 | holds as run for 1; 3 and 130 as read |

@@ -1,0 +1,110 @@
+---
+title: How pipelines work
+description: What a model, a derived table, a pipeline and an input are, where a model is kept, how a run writes and is tested, what starts a run and what it starts after it, who a model runs as, and the limits.
+subjects: [pipelines, models]
+since: "0.10"
+---
+
+A pipeline keeps figures current. You write a **model**, one `SELECT` over the workspace's tables, and Volvel keeps its result in a table of its own. At a time you set, or when what the model reads changes, the model runs again, and the models that read its table run after it. This page explains how that works. To write one, follow [Write a model in the console](../../how-to/pipelines/write-a-model-in-the-console).
+
+## What pipelines are for
+
+Use a pipeline for data that is worked out from other data and read in many places: a day's takings for each clinic, a stock count, a table that an app or a dashboard shows. The numbers are made once, in one place, and everything reads the same table.
+
+A flow is for a process: steps, a person who approves, a webhook that is answered. A flow moves from step to step and ends. A model has no steps. It says what a table should hold, and a run makes the table hold it.
+
+## The idea
+
+Four words carry the rest of this page.
+
+- **A model** is one `SELECT` and how its rows are written. In a repository it is the file `<path>.model.yaml`, with the SQL under `sql: |`. Its other settings are its write mode, notes on its columns, who may read its rows, what starts it, how fresh it must be and its tests.
+- **A derived table** is the table a model builds. It is at the model's path: the model `revenue/daily_by_clinic` builds the table `revenue/daily_by_clinic`. Its columns are the ones the `SELECT` gives, named as the `SELECT` names them, and Postgres describes their types when the model is deployed. Apps, dashboards, queries and scripts read it as they read any table. Nobody edits its rows: a write from a person, the API, a script, a page action or an app is refused with `409 derived_table`, "Built by `<model>`. Change the model, not the rows."
+- **A pipeline** is a folder of models. Models at the top of the workspace, in no folder, are the pipeline the screens call **Top level**.
+- **An input** is a table a model reads. It can be a table you made, or the derived table of another model. A model that reads another model's table runs after it, and that order is the pipeline. A data source is a different thing, an external database, and a model does not read one.
+
+Fernhill's `revenue` pipeline has two models. `revenue/daily_by_clinic` reads `invoices` and `clinics`, and builds a row for each clinic and day. `revenue/clinic_summary` reads `revenue/daily_by_clinic`, and builds one row for each clinic. The second runs after the first. The [Pipelines screen](../../reference/screens/build/pipelines) lists the pipelines of a workspace, and [the pipeline graph](../../reference/screens/build/pipeline-graph) draws them.
+
+## Where a model is kept
+
+A model is kept where it was last deployed from, and every screen says so with one of two phrases.
+
+- **In the repository.** The model came from the tenant's repository with `volvel deploy`, from CI, or from a git sync pull that changed it. Its editor is read only, and you change it in the repository.
+- **In the console.** The model was made in the console, or it was taken over and its draft deployed. You change it in its editor, and a change is a draft until it is deployed.
+
+**Take it over** moves a model from the first place to the second. Once its draft is deployed it is kept in the console, and a deploy of the repository is refused until `volvel pull` brings the console's change into the repository, or `--force` takes the model back. See [Take over a repository model](../../how-to/pipelines/take-over-a-repository-model).
+
+A model is written in a dev workspace and promoted to a production workspace. A production workspace shows its models as they were deployed and does not change them.
+
+## How a run writes
+
+A run reads every row its inputs hold, runs the `SELECT`, and writes the result into the derived table in one transaction. The model's write mode says how.
+
+| Write mode | What the run does with the rows |
+| --- | --- |
+| `replace` (the default) | Puts the `SELECT`'s rows in place of all the rows there were. |
+| `append` | Adds the `SELECT`'s rows to the rows there are. |
+| `merge` | Adds a row whose `mergeKey` is new, and changes the row that has it, only where a value changed. The row keeps its ID. The key is one to five columns. |
+
+In the console the modes are **Replace all rows**, **Add rows** and **Merge on a key**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again.
+
+A merge needs a key that the `SELECT` gives once for each row. A `SELECT` that repeats a key writes nothing: the run fails, and says which key repeats and in how many rows.
+
+Because the write is one transaction, a person or an app that reads the table sees the rows there were until the run is done, and then the new ones all at once. It does not see an empty table in between. A run that changed the table sends one `platform/table-changed` event, which a flow or a script can start on.
+
+## Tests
+
+A model can list tests its rows must pass: `not_null`, `unique`, `accepted_values` and `references`. The console words them **Never empty**, **Unique**, **One of a list** and **Found in another table**.
+
+The tests run in the run's own transaction, after the rows are written and before they are kept. A test looks at the rows the run wrote. The exception is `unique`, which looks at the whole table, because a row written now may repeat a row written before.
+
+When a test fails, nothing the run wrote is kept. The derived table holds the rows it had, and the run ends as **Tests failing**, which is a different ending from **Failed**. The run keeps a few of the rows that broke each test, and they are on the table's **Tests** tab, so you can see what to fix. See [Find out why a run failed](../../how-to/pipelines/find-out-why-a-run-failed).
+
+## Freshness
+
+A model can say how old its table may be. With `freshness` set to `withinSeconds: 7200`, a table whose last successful run ended more than two hours ago is **Stale**, and the workspace's failure alert is sent once, until a run succeeds again. The least value is 60 seconds. Freshness says so and sends the alert. It does not start a run.
+
+A model is also **Stale** when an input changed after its last run read it.
+
+## What starts a run
+
+A run is started by one of three things.
+
+- **A schedule.** A cron expression and a time zone, as any schedule has. `daily_by_clinic` runs at the top of every hour, in `America/Los_Angeles`. A model may have more than one.
+- **Its inputs changed.** The model runs once a table it reads has changed and then been quiet for `quietSeconds` (60 by default), or has kept changing for `longestWaitSeconds` (600 by default). A burst of writes starts one run, not one for each write. Every way of writing a table counts: the row API, a script, a page action, an app, an import and a clone.
+- **A person.** From the pipeline graph, with `volvel run`, or with the API.
+
+A model with no schedule and no inputs trigger runs only when someone asks.
+
+### A run starts what reads the model
+
+A run that a schedule or an inputs change starts also runs the models that read the model's table, directly or not, in order. A run by a person runs one model unless the person asks for more. On the graph, **Run…** runs the model, **Run with what reads it…** adds every model that reads it, and **Run from here to…** runs the models on the way to the ones you choose. Each shows which tables the run would change before it starts.
+
+Each model of the run waits for the models it reads. When one of them fails, or fails its tests, the models that read it are **Blocked**: they do not run, and their tables keep the rows they had. The other models of the run go on. The run ends as failed when any model of it did not succeed.
+
+A model with a pause on it, or in a paused folder, is skipped in a run that a schedule or an inputs change starts, and in a run by a person that did not name it. The models after it run on the rows it had. A person's run that names the model still runs it. A dev workspace starts with its triggers paused, so a schedule there does not fire until the triggers are resumed, and its models show **Paused**.
+
+A model runs once at a time. A second run of it waits behind the first. A schedule or an inputs change that finds a run of the same model already waiting to start does not make another, because the run that waits will read the newest rows.
+
+## Who a model runs as
+
+A model reads every row of the tables it reads. Your own access to rows, and the row rules of an input, do not narrow what a run reads. The derived table has its own `rules` and its own `data:read`, and they decide who reads its rows.
+
+So a derived table can show rows that some people cannot see in an input. The deploy review warns when a model's row rules are looser than an input's: its table is open and an input's rules decide, it has rules and an input keeps each person to their own rows, or the two differ and cannot be compared. Read the warning before you deploy, and give the model rules as strict as those of its inputs. Fernhill's two models carry `rules` that keep a person to the clinics of their groups.
+
+The editor's **Preview** is different: it reads as you do, so rows your access hides are left out of it.
+
+## Limits
+
+| Limit | Value | Set by |
+| --- | --- | --- |
+| One statement of a run | 5 minutes | `MODEL_STATEMENT_TIMEOUT_MS`, up to 1 hour |
+| Rows one run writes | 1,000,000 | `MODEL_ROWS_MOST` |
+| Model runs at once in a workspace | 2 | `MODEL_RUNS_AT_ONCE` |
+| SQL in one model | 20,000 characters | The model's definition |
+| Tests in one model | 50 | The model's definition |
+
+The first three are an operator's settings: see [sizing and scaling](../../../self-host/explanation/running/sizing-and-scaling). A run that passes the time or the rows fails, says which limit it passed, and leaves the table as it was.
+
+## What is not there
+
+A model's work is one `SELECT`. `defineModel` writes the same model in TypeScript, but the work stays SQL: a model that runs code is not in this release. A model reads the tables of its own workspace and does not read a data source. A table that is stale is not rebuilt on its own: freshness sends the alert, and a schedule or an inputs change starts the run.

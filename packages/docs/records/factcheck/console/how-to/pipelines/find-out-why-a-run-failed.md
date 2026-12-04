@@ -1,0 +1,27 @@
+# Fact-check record: console/how-to/pipelines/find-out-why-a-run-failed
+
+Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026-12-04. Paths: CO = `apps/console/src`, CP = `apps/control-plane/src`. Written by the page's writer; checked by a second agent on 2026-12-04. Run on `http://localhost:8410` as Devi Shah; see `packages/docs/records/runs/console/how-to/pipelines/find-out-why-a-run-failed.md`.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Pipelines shows **Failed** or **Tests failing** under **Health**, and the **Failing** chip counts it | `content/console/reference/screens/build/pipelines.md`; CO/kit/pipelines.tsx:119-135 | second agent, 2026-12-04 | holds |
+| Reading model runs needs `model_run:read`, running again `model_run:write` | CP/routes/operations.ts:124; CO/screens/Runs.tsx:405-422 | second agent, 2026-12-04 | holds |
+| Runs: **Kind** **Models**, the **Failed** chip; a pipeline run with a model that did not succeed is **Failed** | CO/screens/Runs.tsx:895-905; CP/kernel/pipelines.ts:340-366; ADR 0014 section 2; seen in the run | second agent, 2026-12-04 | holds |
+| **Result** names the first model that did not succeed: "2 models did not succeed. "<model>": <message>" | seen in the run (`/activity` summary); CP/kernel/pipelines.ts:355-362 | second agent, 2026-12-04 | holds |
+| The run's panel: state, error, **Asked for**, **Started**, **Finished**, **Started by**, **Version**, **Run ID**, "N models" each with state and message | CO/screens/Runs.tsx:1262-1320 | second agent, 2026-12-04 | holds |
+| Failed: "Postgres refused the write: <message>. Nothing was written." | CP/kernel/data/model-run.ts:566-570 | second agent, 2026-12-04 | holds |
+| Failed on time: "The run took longer than 5 minutes, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped." | CP/kernel/data/model-run.ts:541-547 | second agent, 2026-12-04 | holds |
+| Failed on rows: "The SELECT gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST)." | CP/kernel/data/model-run.ts:494-498 | second agent, 2026-12-04 | holds |
+| A repeated merge key: "The key (...) is given more than once by the SELECT: N keys, in N rows, such as ..." | CP/kernel/data/model-run.ts:588-607 | second agent, 2026-12-04 | holds |
+| Tests failing: one sentence per failed test (`"col" is empty in N rows.`, `N values of (cols) are held by more than one row.`, `"col" holds a value not in its list in N rows.`, `"col" holds a value not in "table"'s "to" in N rows.`) | CP/kernel/data/model-run.ts:515-520, 610-625 | second agent, 2026-12-04 | holds |
+| A tests-failed run writes nothing: "A test of the rows failed, so they were not kept: the table holds the rows it had." | CP/kernel/data/model-run.ts:515-523; seen in the run | second agent, 2026-12-04 | holds |
+| Blocked: `"<model>", which it reads, did not succeed, so it was not run. Its table keeps the rows it had.`; blocked by failed, tests failed, blocked or canceled | CP/kernel/pipelines.ts:39, 294 | second agent, 2026-12-04 | holds |
+| A derived table's page: **Status**, **Tests** tab ("clinic is one of 2 values.", **Failed**, "1 row", the rows), **History** tab ("Nothing written", "1 of 1 failed") | CO/pipelines/DerivedTable.tsx:119, 243-290, 356-420; seen in the run | second agent, 2026-12-04 | holds |
+| The run keeps a few of the rows that broke each test | CP/kernel/data/model-run.ts:43, 671, 719 | second agent, 2026-12-04 | holds |
+| **Preview** shows the rows a model gives | CO/pipelines/ModelPreview.tsx | second agent, 2026-12-04 | holds |
+| Row menu **Run again…**; dialog "Run <target> again?" with "The same request runs again, on what is deployed now."; **Run again**; "Started again." | CO/screens/Runs.tsx:625-665 | second agent, 2026-12-04 | holds |
+| **Run again** is offered for a model run that is not going, to someone who may run models | CO/screens/Runs.tsx:638-640 | second agent, 2026-12-04 | holds |
+| The new run's **Started by** reads **Retry** | CO/kit/starts.ts:17; CO/screens/Runs.tsx:1282; seen in the run | second agent, 2026-12-04 | holds |
+| **When** defaults to the last 24 hours; **Everything kept**; runs are kept 30 days unless the tenant sets another number | CO/screens/Runs.tsx:110-115; CP/config-vars.ts:327-331 (`RETENTION_RUNS_DAYS`, "unless a tenant says otherwise") | second agent, 2026-12-04 | corrected: the page said runs are kept 30 days without the tenant's own number |
+| **Stale**: an input changed after the last run read it, or the last good run is older than the freshness | CO/kit/pipelines.tsx:98-110; CP/kernel/pipelines.ts:801-853 | second agent, 2026-12-04 | holds |
+| "Only a draft makes this model: it can be run once it is deployed." | CO/pipelines/PipelineGraph.tsx:1276 | second agent, 2026-12-04 | holds |

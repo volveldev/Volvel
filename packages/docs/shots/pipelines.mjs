@@ -1,0 +1,50 @@
+// The pictures of the area "pipelines". Each entry is described at SHOTS in ../screenshots.mjs.
+// They are Fernhill's Sandbox as the seed leaves it, with the pipeline of
+// examples/fernhill/platform/revenue deployed and run once: the scene is the built-in "fernhill"
+// (Sandbox), nothing is added or changed, and nothing is pressed.
+import { THEMES, TIMES, VIEW } from "./common.mjs";
+
+const MAYA = "fernhill:maya.brooks@fernhill.example";
+
+// When a pipeline last ran, as the list says it (how long ago, or a date): the day the pictures
+// are taken, not a fact of the screen.
+const AGO = {
+  role: "gridcell",
+  hasText:
+    "ago$|^just now|^in \\d|^\\d{4}-\\d\\d-\\d\\d$|\\d{4}, \\d+:\\d\\d\\s[AP]M|^[A-Z][a-z]{2} \\d",
+};
+
+const shot = (name, address, ready, extra = {}) => ({
+  name,
+  address,
+  as: MAYA,
+  setup: "fernhill",
+  themes: THEMES,
+  viewport: VIEW,
+  ready,
+  steps: [],
+  mask: TIMES,
+  ...extra,
+});
+
+export default [
+  shot("console/pipelines-list", "pipelines", [{ role: "link", name: "revenue" }], {
+    mask: [...TIMES, AGO],
+  }),
+  shot("console/pipeline-graph", "pipelines/graph?folder=revenue", [
+    { role: "heading", name: "Pipeline revenue" },
+    { text: "revenue/clinic_summary" },
+  ]),
+  shot(
+    "console/pipelines-model-editor",
+    "pipelines/edit/revenue/daily_by_clinic",
+    [{ text: "Passes the checks a deploy runs." }],
+    {
+      // The time of the last run, in the status part of the panel.
+      mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"],
+    },
+  ),
+  shot("console/derived-table", "tables/revenue/clinic_summary", [
+    { within: { role: "grid", name: "Rows of revenue/clinic_summary" }, text: "northside" },
+  ]),
+];

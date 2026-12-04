@@ -43,3 +43,24 @@ Checked by: second agent, 2026-11-23. Method: every bold label and quoted text o
 | At 390 px, 768 px, light and dark: no horizontal scroll, the toolbar wraps. | run | holds as run |
 
 Not run: the 10,000 limit, the failure dialog "N done, M not done".
+
+## Model runs (0.10, added 2026-12-04)
+
+Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), paths under `apps/console/src` unless given. Walked in Sandbox of a Fernhill seed at `http://localhost:8410`, as Maya Brooks, 1440 and 390 px, Kind set to Models. Written by the page's writer; checked by a second agent on 2026-12-04, against the code at this commit. Issue #406 (the run page of a model run) is not built: the page describes the inspector only.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Header line "Scripts, flows and models that ran here; a flow's steps are part of its run, and a model's run is a request to run one model or several." | screens/Runs.tsx:866-869 | second agent, 2026-12-04 | holds |
+| Kind options Scripts, flows and models / Scripts / Flows / Models | screens/Runs.tsx:899-904 | second agent, 2026-12-04 | holds |
+| A model run is a pipeline run: one row for a request to run one model or several; Target is the model asked for; icon "Model" | screens/Runs.tsx:68-70,191-200,757-775; `apps/control-plane/src/routes/operations.ts:206-222` | second agent, 2026-12-04 | holds |
+| Chips "In the pipeline *folder*" and "Writing *table*" with ✕; set from the row menu or `?folder=` and `?table=`; they apply to model runs only (the server's conditions are on `model_run`) | screens/Runs.tsx:974-995,736-744; `apps/control-plane/src/routes/operations.ts:216-227` | second agent, 2026-12-04 | holds |
+| Cancel N queued is not offered for Kind Flows or Models, and cancels script runs only | screens/Runs.tsx:1009-1016,430-440 | second agent, 2026-12-04 | holds |
+| Cancel by age… is offered with `run:write`, `flow_run:write` or `model_run:write` and cancels flow and script runs | screens/Runs.tsx:1018-1022; screens/CancelOlder.tsx | second agent, 2026-12-04 | holds. Confirmed: the button is offered on `mayAnyRun` (screens/Runs.tsx:422,1018) and its dialog cancels flow and script runs only, so someone with only `model_run:write` is offered a button that cancels no model run (reported) |
+| Trigger words for a model run: By hand, Schedule, Inputs changed, Retry | kit/starts.ts:7-18; `apps/control-plane/src/routes/pipelines.ts:68-74` | second agent, 2026-12-04 | holds |
+| Row menu for a model run: Run again… ("Run *model* again?", "The same request runs again, on what is deployed now.", toast "Started again." with Open it), Cancel text, Only runs in the pipeline *folder* | screens/Runs.tsx:638-670,709-715,736-745 | second agent, 2026-12-04 | holds |
+| Checked rows: Cancel and Run again include model runs, each asked on its own; the Run again text names models | screens/Runs.tsx:488-526,567-585 | second agent, 2026-12-04 | holds |
+| The inspector of a model run: state, error, Asked for, Started, Finished, Started by, Version (link), Run ID, "N models" with each model's state, error or "N added, N changed, N removed"; "No model has started yet."; no Cancel run | screens/Runs.tsx:1224-1325 | second agent, 2026-12-04 | holds |
+| Permissions: a kind the person may not read is left out; model runs need `model_run:read` and, to cancel or run again, `model_run:write` at the workspace | `apps/control-plane/src/routes/operations.ts:114-129`; `apps/control-plane/src/routes/pipelines.ts:322,366,395,431`; screens/Runs.tsx:405-424 | second agent, 2026-12-04 | holds |
+| Address parameters `kind=model`, `folder`, `table` | screens/Runs.tsx:178-182,232-233 | second agent, 2026-12-04 | holds |
+| The header names, the chip "Of *path*" and the ✕ chips, the "Asked for" wordings ("*model*, to a, b", "*model*, and every model that reads it"), "N models", the Version link to `deployments`, Cancel "Models still waiting do not run…", the batch "Cancel N runs?" and "Run N runs again?" texts, and Model runs being canceled one at a time (`pipeline-runs/{id}/cancel` and `/retry`) | screens/Runs.tsx:515-543,596-600,702-715,970-995,1249-1300; screens/Tenant.tsx:714-719 | second agent, 2026-12-04 | holds |
+| A model run's Open opens the run in the inspector: the address `pipeline-runs/{id}` redirects to `runs?run={id}` | screens/Tenant.tsx:714-719 | second agent, 2026-12-04 | holds |
