@@ -107,8 +107,9 @@ export const ALLOWED = {
     // (column defaults, an enum's values, a rule's attribute name); and the dollar-quoted body
     // of a row rule's function, from physical names and an attribute name the schema checks.
     "apps/control-plane/src/kernel/data/apply.ts": 5,
-    // A schema's comment, which takes no bound parameter: a timestamp the code makes, quoted.
-    "apps/control-plane/src/kernel/data/query/views.ts": 1,
+    // A schema's comment and a view's, which take no bound parameter: a sha256 hex the code
+    // makes, quoted (two).
+    "apps/control-plane/src/kernel/data/query/views.ts": 2,
     // An operator from the fixed COMPARE table, checked before; a bucket from the fixed BUCKETS
     // list, checked before (two); a group's position, a number.
     "apps/control-plane/src/kernel/data/rows.ts": 4,

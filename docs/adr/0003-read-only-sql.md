@@ -1,7 +1,7 @@
 # Decision 0003: read-only SQL over a workspace's tables
 
 Status: **accepted as proposed** 2026-11-18. The owner asked for phase 18 to be built through M9 without stopping here, so the open decisions at the end were taken as recommended, and each is the owner's to change. Built as M7 to M9 of phase 18, which records where this text and the code disagree.
-Date: 2026-11-18.
+Date: 2026-11-18. Amended 2026-12-04 by decision 0012, section 7 (#411): "Views" and "Limits" now say what the code does.
 Prompted by: the owner's notes after phase 17. Dashboards read one table at a time, nothing can join two, and an analyst has no way to ask a question the row API was not built for.
 
 ## Summary
@@ -52,9 +52,13 @@ The SQL sent is the deparsed tree.
 
 ### 3. Views
 
-Each workspace gets a schema `q_<workspace>` beside its `ws_<workspace>`. For each live table it holds a view named for the table's path, selecting the live columns under the names they have now, with `security_invoker = true`, so the table's row policy applies to whoever asks. Retired tables and columns are not there. The views are rebuilt at the end of every deploy that changes a table, and when a tenant is imported. The parsed tree's relations are rewritten to `q_<workspace>."<path>"`.
+Each workspace gets a schema `q_<workspace>` beside its `ws_<workspace>`. For each live table it holds a view named for the table's path, selecting the live columns under the names they have now, with `security_invoker = true`, so the table's row policy applies to whoever asks. Retired tables and columns are not there. The parsed tree's relations are rewritten to `q_<workspace>."<path>"`.
 
 A table called `loans` and one called `lending/loans` are both written as their path: `loans`, `"lending/loans"`.
+
+**When the views are made** (amended, #411). A query that is about to run makes the views it reads when they are out of date. What all of them were made from is kept as the schema's comment, so a workspace whose tables have not changed costs one look at it. Each view keeps what it was made from as its own comment, and only the views whose table changed are dropped and made again, one at a time, never the whole schema with `CASCADE`. The making waits for a lock at most 5 s (`lock_timeout`); past that, the query is answered 503 `busy`, "try again", rather than queueing every query of the workspace behind one long reader. A view the query does not read is made when nothing holds it, or left for a later query. A change Postgres refuses while a view reads the table (a column's type, a column or a table purged) drops the views that read it in the deploy's transaction, and the next query makes them again (`kernel/data/query/views.ts`, `kernel/data/apply.ts`).
+
+This covers every way a table changes: a deploy, an import, a clone, a promotion, a restore and a teardown. Rebuilding at the end of a deploy and on import, as first written here, covered two of them.
 
 ### 4. Each table's permission
 
@@ -70,7 +74,7 @@ Before running, every table the tree names is authorized for the caller as a row
 
 ### Limits
 
-A query runs in a `READ ONLY` transaction on a pool of its own (2 connections for each database by default), behind the tenant gate, with its own statement timeout (`SQL_STATEMENT_TIMEOUT_MS`, 15 s by default), and returns at most 1,000 rows unless asked for more, never more than 10,000, and never more than 5 MB. A result cut short says so.
+A query runs in a `READ ONLY` transaction on the rows pool (`DATA_POOL_SIZE` for each database), behind the tenant gate that keeps one tenant to its share of it, with the rows' statement timeout (`SQL_STATEMENT_TIMEOUT_MS`, 15 s by default), and returns at most 1,000 rows unless asked for more, never more than 10,000, and never more than 5 MB. A result cut short says so.
 
 ### Permission
 
@@ -86,7 +90,7 @@ Running SQL that was typed is recorded: who, the workspace, a hash of the rebuil
 
 - The row API is unchanged in what it accepts, and gains guard 5.
 - A function an analyst wants and the list lacks is a refusal, and a platform change to add it.
-- Queries share the tenant's database with its apps. The pool and the timeout bound what one query can take. A read replica is the next step if that is not enough, and nothing here blocks it.
+- Queries share the tenant's database, and its pool, with its apps (amended, #411: the pool of 2 first written here was not built). Both stop a statement at 15 s, and the gate keeps each tenant to its share, so a separate pool would only keep a tenant's analysts from slowing its own apps. A statement that runs for minutes, a model's, has a pool of its own (decision 0012, section 6). The timeout bounds what one query can take. A read replica is the next step if that is not enough, and nothing here blocks it.
 - External data sources are not queried. No row policy exists there, and joining across databases is federation.
 - A dedicated tenant database gets the same schema, key and views.
 
