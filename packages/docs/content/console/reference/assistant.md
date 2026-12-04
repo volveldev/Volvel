@@ -307,7 +307,7 @@ Reads in a row fold into one line, "Read 6 things", with ", one did not work" in
 | --- | --- |
 | **New chat** | Starts an empty chat and goes back to it. Not shown to someone who can read but not send. |
 | **Search your chats by title** | Shown when there is a chat. Narrows the list as you type, ignoring case. The X, **Clear the search box**, empties it. |
-| **Your chats**, the list | Your chats, newest first by last message, 20 at a time. Each shows its title, cut to one line with the whole on hover ("New chat" before it has one), and when its last message was, with a mark on the one that is open. Pressing one opens it. |
+| **Your chats**, the list | Your chats, newest first by last message, 20 at a time. Each shows its title, cut to one line with the whole on hover ("New chat" before it has one), when its last message was, and, once it has had a reply, the tokens it used in the words of the tenant's usage: "12,400 sent · 9,800 cached · 300 written", with the cached part only when the provider reported one ([what the assistant costs](../../administer/explanation/assistant/what-it-costs#cached-input)). The one that is open has a mark. Pressing one opens it. |
 | **Load more** | Shown while there are more. It says "Loading…" while it reads. |
 | **Rename <title>**, the pencil | Turns the title into a field named "Title of <title>". :kbd[Enter] saves, :kbd[Escape] puts the old title back. The most is 80 characters. |
 | **Delete <title>**, the bin | Asks "Delete this chat? It is removed for good.", naming the chat, with **Delete chat**. If the chat was open, the panel goes to a new chat. |

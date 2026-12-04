@@ -11,6 +11,7 @@ import {
   hm,
   middle,
   stamp,
+  tokensUsed,
 } from "./format.ts";
 
 /**
@@ -86,4 +87,12 @@ test("counts, sizes, spans and identifiers", () => {
   expect(middle("r_01HX5K2M9F2K")).toBe("r_01HX…M9F2K");
   expect(middle("01a1e7f7-0000-7000-8000-000000000999")).toBe("01a1e7…00999");
   expect(middle("short")).toBe("short");
+});
+
+test("tokensUsed: sent, cached only when reported, and written, in one set of words (#463)", () => {
+  expect(tokensUsed({ input: 24_000, output: 300, cached: 21_500 })).toBe(
+    "24,000 sent · 21,500 cached · 300 written",
+  );
+  expect(tokensUsed({ input: 1_800, output: 40, cached: null })).toBe("1,800 sent · 40 written");
+  expect(tokensUsed({ input: 5, output: 1, cached: 0 })).toBe("5 sent · 0 cached · 1 written");
 });
