@@ -294,8 +294,20 @@ export function PipelineGraph({
       draftBodies,
       tables: tables.data?.items ?? [],
       facts,
+      // The runner did not answer: no status is known (#494).
+      factsKnown: !(runner.error && !runner.data),
     });
-  }, [deployed.data, drafted.data, drafts, resources.data, tables.data, draftBodies, facts]);
+  }, [
+    deployed.data,
+    drafted.data,
+    drafts,
+    resources.data,
+    tables.data,
+    draftBodies,
+    facts,
+    runner.error,
+    runner.data,
+  ]);
 
   const folders = useMemo(
     () =>
@@ -390,12 +402,14 @@ export function PipelineGraph({
   const statuses = useMemo(() => {
     const runs = new Map<string, { state: State }>();
     for (const node of graph.nodes) {
-      if (node.type === "folder") runs.set(node.id, { state: node.status });
-      else if (node.type === "model")
+      // Without the runner's answer no status is known: a card shows none, not Never built (#494).
+      if (node.type === "folder") {
+        if (!(runner.error && !runner.data)) runs.set(node.id, { state: node.status });
+      } else if (node.type === "model" && node.node.statusKnown !== false)
         runs.set(node.id, { state: node.node.status ?? "never_built" });
     }
     return runs;
-  }, [graph]);
+  }, [graph, runner.data]);
 
   const canvasNodes = useMemo<CanvasNode[]>(() => {
     if (!positions) return [];
@@ -1070,9 +1084,12 @@ function PipelineList({
         {
           header: "Status",
           width: "w-[9rem]",
-          cell: (row) => (
-            <ModelStatusPill status={row.status ?? "never_built"} built={row.built ?? false} />
-          ),
+          cell: (row) =>
+            row.statusKnown !== false ? (
+              <ModelStatusPill status={row.status ?? "never_built"} built={row.built ?? false} />
+            ) : (
+              <span className="text-ink-subtle">Not known</span>
+            ),
         },
         { header: "Reads", priority: 2, cell: (row) => names(row.reads) },
         { header: "Read by", priority: 2, cell: (row) => names(row.readBy) },
@@ -1157,11 +1174,13 @@ function NodeDrawer({
             {node.place ? <OwnershipTag place={node.place} /> : null}
             <DraftMark draft={node.draft} />
           </span>
-          <ModelStatusPill
-            status={node.status ?? "never_built"}
-            built={node.built ?? false}
-            explain
-          />
+          {node.statusKnown !== false ? (
+            <ModelStatusPill
+              status={node.status ?? "never_built"}
+              built={node.built ?? false}
+              explain
+            />
+          ) : null}
           {node.description ? <p className="m-0 text-ink-muted">{node.description}</p> : null}
           {node.facts?.lastError &&
           (node.status === "failed" ||
@@ -1376,7 +1395,9 @@ function FolderDrawer({
             >
               {model.id}
             </button>
-            <ModelStatusPill status={model.status ?? "never_built"} />
+            {model.statusKnown !== false ? (
+              <ModelStatusPill status={model.status ?? "never_built"} />
+            ) : null}
           </li>
         ))}
       </ul>

@@ -771,9 +771,10 @@ export function RunsWorkbench({
       header: "Target",
       // From a tablet up a path or a model name keeps 14rem. On a phone the state keeps its room
       // (a wide target there squeezed "Waiting for approval" to a few letters a line).
-      // A width, not a min-width: the table's layout is fixed, where a min-width is not kept, and a
-      // model run's target was cut to "/da…" at 1440 (#494).
-      width: "md:w-[14rem] 3xl:w-[20rem]",
+      // Kept 14rem from a tablet up, and counted so: the table's layout is fixed, where a min-width
+      // was not kept, and a model run's target was cut to "/da…" at 1440 (#494).
+      wide: "tablet",
+      width: "3xl:w-[20rem]",
       cell: (one) => (
         <span className="flex min-w-0 items-center gap-1.5">
           <KindIcon kind={one.kind} />

@@ -205,6 +205,8 @@ test("when the runs cannot be read, it says the statuses are not known", async (
   statusFails = true;
   show(<PipelineGraph root={root} link={link} editable />);
   expect(await screen.findByText(/their statuses are not known/)).toBeTruthy();
+  // No status is shown rather than an untrue one (#494).
+  expect(screen.queryByText("Never built")).toBeNull();
 });
 
 test("from a tablet up, a run shows what it changes first, then starts and says where to follow it", async () => {

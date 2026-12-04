@@ -168,6 +168,11 @@ export interface PipelineNode {
   tests?: number;
   description?: string;
   status?: ModelStatus;
+  /**
+   * Whether `status` is known: false when the runner's answer is missing (no `model_run:read`, or
+   * the request failed), where a status worked out from no runs would say Never built (#494).
+   */
+  statusKnown?: boolean;
   /** What the runner says of it (#401), once it has said. */
   facts?: RunFacts;
   /** Whether a run of it has ever kept its rows. */
@@ -223,6 +228,7 @@ export function buildPipeline({
   draftBodies = new Map(),
   tables = [],
   facts = new Map(),
+  factsKnown = true,
 }: {
   deployed: ModelGraphAnswer;
   drafted?: ModelGraphAnswer | undefined;
@@ -232,6 +238,8 @@ export function buildPipeline({
   tables?: readonly TableAnswer[];
   /** What the runner says of each model (#401). Without it, a model has never been built. */
   facts?: ReadonlyMap<string, RunFacts>;
+  /** Whether the runner answered: without it no model's status is known, save a new draft's. */
+  factsKnown?: boolean;
 }): Pipeline {
   const shown = drafted ?? deployed;
   const wasDeployed = new Set(deployed.models.map((one) => one.path));
@@ -284,6 +292,7 @@ export function buildPipeline({
       tests: body.tests?.length ?? 0,
       ...(body.description ? { description: body.description } : {}),
       status: modelStatusOf(said),
+      statusKnown: factsKnown || facts.has(model.path) || draft === "new",
       ...(facts.has(model.path) ? { facts: said } : {}),
       built: Boolean(said.last) || (table?.rowCount ?? 0) > 0,
     });
