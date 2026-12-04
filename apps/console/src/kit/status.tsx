@@ -263,10 +263,19 @@ const TAGS: Record<TagTone, string> = {
 };
 
 /** A tag in capitals, outlined (production filled): an environment, where something comes from, or a lifecycle. */
-export function Tag({ tone = "neutral", children }: { tone?: TagTone; children: ReactNode }) {
+export function Tag({
+  tone = "neutral",
+  wrap = false,
+  children,
+}: {
+  tone?: TagTone;
+  /** Words that may break at their spaces in a narrow cell, rather than be cut at its edge. */
+  wrap?: boolean;
+  children: ReactNode;
+}) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${TAGS[tone]}`}
+      className={`inline-flex items-center rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${wrap ? "max-w-full" : "shrink-0 whitespace-nowrap"} ${TAGS[tone]}`}
     >
       {children}
     </span>
@@ -301,7 +310,12 @@ export function DraftMark({
  * resource's `ownership` into the place.
  */
 export function OwnershipTag({ place }: { place: OwnedIn }) {
-  return <Tag tone={place === "repository" ? "repository" : "neutral"}>{ownedInWord(place)}</Tag>;
+  // Three words, longer than the one-word tags it replaced: in a narrow cell they wrap.
+  return (
+    <Tag wrap tone={place === "repository" ? "repository" : "neutral"}>
+      {ownedInWord(place)}
+    </Tag>
+  );
 }
 
 /** The environment of a workspace, the same everywhere: production is always amber. */

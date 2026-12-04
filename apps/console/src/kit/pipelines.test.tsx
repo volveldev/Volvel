@@ -117,7 +117,7 @@ describe("derived tables", () => {
     expect(derivedLeftOut([...tables, { name: "weekly", builtBy: "weekly" }])).toMatch(
       /^2 derived tables are left out: a model builds their rows/,
     );
-    expect(derivedLeftOut([{ name: "orders" }])).toBeUndefined();
+    expect(derivedLeftOut([{ builtBy: null }])).toBeUndefined();
   });
 });
 
