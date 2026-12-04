@@ -18,6 +18,7 @@ import { CliError } from "./errors.js";
 import { type Followed, followRun, Stopped } from "./follow.js";
 import { inputOf } from "./input.js";
 import { init, runLocally } from "./local.js";
+import { isModelRun, runModel } from "./model-run.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { tenantExport, tenantImport } from "./tenant-move.js";
@@ -123,6 +124,8 @@ export async function request(
       method: send?.method ?? "GET",
       headers: {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
+        // A run the instance starts for this request records that it came from the CLI.
+        "x-volvel-client": "cli",
         ...(send?.body !== undefined ? { "content-type": "application/json" } : {}),
       },
       ...(send?.body !== undefined ? { body: JSON.stringify(send.body) } : {}),
@@ -1398,6 +1401,7 @@ const HANDLERS: Record<CommandName, (rest: string[], io: Io) => Promise<number>>
   },
   run: async (rest, io) => {
     if (rest.includes("--remote")) return await runRemote(rest, io);
+    if (isModelRun(rest)) return await runModel(rest, io);
     await runLocally(rest, io);
     return 0;
   },

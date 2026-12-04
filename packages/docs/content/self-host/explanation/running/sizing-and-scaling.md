@@ -96,8 +96,13 @@ Every tenant's table requests share one pool of connections per replica, on the 
 | `MODEL_POOL_SIZE` | 2 | Connections for model runs, per database that holds tenants' tables and per replica. |
 | `MODEL_STATEMENT_TIMEOUT_MS` | 300000 | How long one statement of a model's run may take. Past it the run fails and its table keeps the rows it had. |
 | `MODEL_ROWS_MOST` | 1000000 | The most rows one model run may write. A run whose SELECT gives more fails, and its table keeps the rows it had. |
+| `MODEL_TEMP_FILE_LIMIT_MB` | 1024 | The most disk one statement of a model's run may spill to Postgres's temporary files. Past it the run fails and its table keeps the rows it had. 0 for no limit. |
+| `MODEL_RUNS_AT_ONCE` | 2 | Model runs one workspace runs at once, across every replica. |
+| `MODEL_RUNS_PER_REPLICA` | 2 | Model runs one replica runs at once, whatever workspace they are of. Keep it at most `MODEL_POOL_SIZE`. |
 
 Model runs have a pool of their own, so a run that takes minutes never holds a connection a page or a query needs. Its connections are opened only when a model runs.
+
+A model whose SELECT sorts or joins more than fits in memory spills to temporary files on the database's disk: one such run wrote 1.3 GB before its time ran out. `MODEL_TEMP_FILE_LIMIT_MB` is set on each model connection as `temp_file_limit`. Postgres lets only a superuser set it, unless it was granted: on Postgres 15 and later, Volvel grants it to its data role when its owner role may (`grant set on parameter temp_file_limit`). Where it may not, the log says so once, and model runs are held only by the server's own `temp_file_limit`: set one there.
 
 Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + MODEL_POOL_SIZE + 3` connections: 2 more for the queue and 1 to listen for changes to runs. A dedicated database adds 5, 5 and `MODEL_POOL_SIZE` for each replica, and a data source adds 4. Keep the total across replicas under the database's `max_connections`.
 

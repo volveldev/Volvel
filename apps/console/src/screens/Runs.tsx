@@ -5,12 +5,13 @@ import {
   CircleX,
   FileCode2,
   Lightbulb,
+  Network,
   RotateCcw,
   Workflow,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, useLoad } from "../api.ts";
+import { type ApiError, api, useLoad } from "../api.ts";
 import { ask, copyText, notify } from "../ask.tsx";
 import { StateAnnouncer } from "../kit/Announce.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
@@ -26,11 +27,12 @@ import {
   useDensity,
 } from "../kit/DataTable.tsx";
 import { Elapsed, WaitedAndRan } from "../kit/Elapsed.tsx";
-import { hm, stamp } from "../kit/format.ts";
+import { count, counted, hm, stamp } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues, MasterDetail, NextStep } from "../kit/layout.tsx";
 import { Junction } from "../kit/motifs.tsx";
 import { PageHeader } from "../kit/PageHeader.tsx";
+import { modelRunState } from "../kit/pipelines.tsx";
 import { Reconnecting } from "../kit/Reconnecting.tsx";
 import { LIVE_STATES, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -63,8 +65,11 @@ type Filter =
   | "failed"
   | "canceled";
 
+/** What a row of the list is a run of. A model's is a pipeline run: one request to run models. */
+type Kind = "script" | "flow" | "model";
+
 interface Activity {
-  kind: "script" | "flow";
+  kind: Kind;
   id: string;
   target: string;
   state: RunState;
@@ -173,6 +178,8 @@ const RUNS_URL = {
   q: { type: "string" },
   tag: { type: "list" },
   target: { type: "string" },
+  folder: { type: "string" },
+  table: { type: "string" },
   sort: { type: "string" },
   dir: { type: "string" },
   cols: { type: "list" },
@@ -180,11 +187,11 @@ const RUNS_URL = {
 } as const;
 
 /** The run's kind as a small icon before its path. */
-function KindIcon({ kind }: { kind: "script" | "flow" }) {
-  const Icon = kind === "flow" ? Workflow : FileCode2;
+function KindIcon({ kind }: { kind: Kind }) {
+  const Icon = kind === "flow" ? Workflow : kind === "model" ? Network : FileCode2;
   return (
     <Icon
-      aria-label={kind === "flow" ? "Flow" : "Script"}
+      aria-label={kind === "flow" ? "Flow" : kind === "model" ? "Model" : "Script"}
       role="img"
       size={14}
       className="shrink-0 text-ink-subtle"
@@ -192,8 +199,15 @@ function KindIcon({ kind }: { kind: "script" | "flow" }) {
   );
 }
 
+/** Where a run's own page is: a model's is a pipeline run's. */
+const pageOf = (link: string, one: { kind: Kind; id: string }) =>
+  `${link}/${one.kind === "model" ? "pipeline-runs" : "runs"}/${one.id}`;
+
+/** The folder a model is in: everything before the last slash. */
+const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+
 /**
- * Every run of the workspace, script and flow, in one list, with the chosen
+ * Every run of the workspace, script, flow and model, in one list, with the chosen
  * one beside it: what happened, why it failed and what to do, its attempts
  * and its log. Its filters, its search, its order and the run chosen are in the
  * address, so a reload, a shared link or the back button keeps them.
@@ -214,7 +228,8 @@ export function RunsWorkbench({
   )
     ? (wanted as Filter)
     : "all";
-  const kind = url.kind === "script" || url.kind === "flow" ? url.kind : "all";
+  const kind =
+    url.kind === "script" || url.kind === "flow" || url.kind === "model" ? url.kind : "all";
   const hours = WINDOWS.some((one) => one.value === url.when) ? url.when : "24";
   const search = url.q;
   const tags = url.tag;
@@ -249,6 +264,8 @@ export function RunsWorkbench({
   if (search) query.set("q", search);
   for (const one of tags) query.append("tag", one);
   if (url.target) query.set("target", url.target);
+  if (url.folder) query.set("folder", url.folder);
+  if (url.table) query.set("table", url.table);
   if (sort) {
     query.set("sort", sort.key);
     query.set("dir", sort.dir);
@@ -364,32 +381,50 @@ export function RunsWorkbench({
   const flowRun = useLoad<{ flow?: string }>(
     notListed && stepRun.error ? `${root}/flow-runs/${selected}` : null,
   );
-  const missing = notListed && Boolean(stepRun.error) && Boolean(flowRun.error);
+  // A pipeline run (a model's) older than the list's window, or opened from its own address.
+  const pipelineRun = useLoad<{ pipelineRun: PipelineRun }>(
+    notListed && stepRun.error && flowRun.error ? `${root}/pipeline-runs/${selected}` : null,
+  );
+  const missing =
+    notListed && Boolean(stepRun.error) && Boolean(flowRun.error) && Boolean(pipelineRun.error);
   useTitleObject(selected ? (picked ? `Run of ${picked.target}` : "Run") : undefined);
   // A window that ends before it starts holds no run: the counts of the one before it are not its own.
   const counts = backwards ? {} : (list.data?.stateCounts ?? {});
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const filtered = status !== "all" || Boolean(search) || tags.length > 0 || Boolean(url.target);
+  const filtered =
+    status !== "all" ||
+    Boolean(search) ||
+    tags.length > 0 ||
+    Boolean(url.target) ||
+    Boolean(url.folder) ||
+    Boolean(url.table);
   const queued = counts.queued ?? 0;
   const inProgress = LIVE.reduce((sum, state) => sum + (counts[state] ?? 0), 0);
   const [cancelOlder, setCancelOlder] = useState(false);
   // What this person may do is asked before the controls are drawn (OPS-35).
-  const may = useMay(root, "run:write", "flow_run:write");
-  // Cancel and Run again count a grant on the run's own script or flow, as the server does.
+  const may = useMay(root, "run:write", "flow_run:write", "model_run:write");
+  // Cancel and Run again count a grant on the run's own script or flow, as the server does. A
+  // model's run is the workspace's: `model_run:write`, held or not.
   const mayOn = useMayEach(
     root,
-    items.map((one) => ({
-      kind: one.kind,
-      path: one.target,
-      permission: one.kind === "flow" ? "flow_run:write" : "run:write",
-    })),
+    items
+      .filter((one) => one.kind !== "model")
+      .map((one) => ({
+        kind: one.kind,
+        path: one.target,
+        permission: one.kind === "flow" ? "flow_run:write" : "run:write",
+      })),
   );
   const mayAct = (one: { kind: string; target: string }) =>
-    mayOn(one.kind, one.target, one.kind === "flow" ? "flow_run:write" : "run:write");
-  const mayAnyRun = may("run:write") || may("flow_run:write");
+    one.kind === "model"
+      ? may("model_run:write")
+      : mayOn(one.kind, one.target, one.kind === "flow" ? "flow_run:write" : "run:write");
+  const mayAnyRun = may("run:write") || may("flow_run:write") || may("model_run:write");
   const [retryOn, setRetryOn] = useState<Activity>();
   const narrowedBy = [
     url.target ? `of ${url.target}` : "",
+    url.folder ? `in the pipeline ${url.folder}` : "",
+    url.table ? `that write ${url.table}` : "",
     search ? `matching "${search}"` : "",
     tags.length > 0 ? `tagged ${tags.join(" and ")}` : "",
   ];
@@ -450,7 +485,30 @@ export function RunsWorkbench({
   const batch = useBatch();
   const kindOf = (id: string) => items.find((one) => one.id === id);
   const nameOf = (id: string) => kindOf(id)?.target ?? id;
-  /** Sends one batch per kind: script runs and flow runs have their own routes. */
+  /** A model's runs have no batch route: each pipeline run is asked on its own, and each answer kept. */
+  const modelBatch = async (ids: string[], action: "cancel" | "retry"): Promise<BatchAnswer> => {
+    const results: BatchAnswer["results"] = [];
+    for (const id of ids) {
+      try {
+        const done = await api.post<{ pipelineRun: { id: string } }>(
+          `${root}/pipeline-runs/${id}/${action}`,
+        );
+        results.push({ id, ok: true, status: 200, runId: done.pipelineRun.id });
+      } catch (error) {
+        const failure = error as Partial<ApiError>;
+        results.push({
+          id,
+          ok: false,
+          status: failure.status ?? 500,
+          detail: (error as Error).message,
+          ...(failure.requestId ? { requestId: failure.requestId } : {}),
+        });
+      }
+    }
+    const done = results.filter((one) => one.ok).length;
+    return { results, done, failed: results.length - done };
+  };
+  /** Sends one batch per kind: script runs, flow runs and model runs have their own routes. */
   const runBatch = async (
     ids: string[],
     script: "cancel" | "rerun" | undefined,
@@ -458,7 +516,10 @@ export function RunsWorkbench({
   ): Promise<BatchAnswer> => {
     const scripts = ids.filter((id) => kindOf(id)?.kind === "script");
     const flows = ids.filter((id) => kindOf(id)?.kind === "flow");
+    const models = ids.filter((id) => kindOf(id)?.kind === "model");
     const answers: BatchAnswer[] = [];
+    if (script && models.length > 0)
+      answers.push(await modelBatch(models, script === "cancel" ? "cancel" : "retry"));
     if (script && scripts.length > 0)
       answers.push(
         await inSlices(scripts, (ids) =>
@@ -506,7 +567,7 @@ export function RunsWorkbench({
   const againChecked = async (ids: string[]) => {
     const sure = await ask.confirm({
       title: `Run ${plural(ids.length, "run")} again?`,
-      text: `${sample(ids)}. Scripts run again with the same input, on the version they ran; flows retry from their failed step, or from the start if none failed.${ids.some((id) => kindOf(id)?.source) ? " A trigger source's runs are left out: its trigger starts it." : ""}`,
+      text: `${sample(ids)}. Scripts run again with the same input, on the version they ran; flows retry from their failed step, or from the start if none failed; models run again as asked, on what is deployed now.${ids.some((id) => kindOf(id)?.source) ? " A trigger source's runs are left out: its trigger starts it." : ""}`,
       action: "Run again",
     });
     if (!sure) return;
@@ -516,7 +577,10 @@ export function RunsWorkbench({
     const otherFlows = ids.filter(
       (id) => kindOf(id)?.kind === "flow" && kindOf(id)?.state !== "failed",
     );
-    const scripts = ids.filter((id) => kindOf(id)?.kind === "script" && !kindOf(id)?.source);
+    const scripts = ids.filter(
+      (id) =>
+        (kindOf(id)?.kind === "script" && !kindOf(id)?.source) || kindOf(id)?.kind === "model",
+    );
     const send = async (subset: string[]) => {
       const parts = await Promise.all([
         runBatch(
@@ -555,7 +619,7 @@ export function RunsWorkbench({
   };
 
   const actionsOf = (one: Activity): MenuItem[] => {
-    const page = `${link}/runs/${one.id}`;
+    const page = pageOf(link, one);
     const going = LIVE.includes(one.state);
     // The run page's own commands, which ask first: the new run is offered, and the list catches up.
     const again = {
@@ -571,6 +635,38 @@ export function RunsWorkbench({
     const mine = mayAct(one);
     return [
       { label: "Open", onSelect: () => navigate(page) },
+      ...(mine && one.kind === "model" && !going
+        ? [
+            {
+              label: "Run again…",
+              onSelect: () =>
+                void ask
+                  .confirm({
+                    title: `Run ${one.target} again?`,
+                    text: "The same request runs again, on what is deployed now.",
+                    action: "Run again",
+                  })
+                  .then((sure) =>
+                    sure
+                      ? api
+                          .post<{ pipelineRun: { id: string } }>(
+                            `${root}/pipeline-runs/${one.id}/retry`,
+                          )
+                          .then((done) => {
+                            notify.success("Started again.", {
+                              action: {
+                                label: "Open it",
+                                onClick: () =>
+                                  navigate(`${link}/pipeline-runs/${done.pipelineRun.id}`),
+                              },
+                            });
+                            refresh();
+                          }, notify.error)
+                      : undefined,
+                  ),
+            },
+          ]
+        : []),
       ...(mine && one.kind === "script" && !going && !one.source
         ? [
             {
@@ -613,7 +709,9 @@ export function RunsWorkbench({
                     text:
                       one.kind === "flow"
                         ? "The flow stops, with every step it has going."
-                        : "The run stops where it is.",
+                        : one.kind === "model"
+                          ? "Models still waiting do not run. One that is running has its statement canceled, and keeps its last rows."
+                          : "The run stops where it is.",
                     action: "Cancel the run",
                     cancel: "Keep it",
                     danger: true,
@@ -622,7 +720,7 @@ export function RunsWorkbench({
                     sure
                       ? api
                           .post(
-                            `${root}/${one.kind === "flow" ? "flow-runs" : "runs"}/${one.id}/cancel`,
+                            `${root}/${one.kind === "flow" ? "flow-runs" : one.kind === "model" ? "pipeline-runs" : "runs"}/${one.id}/cancel`,
                           )
                           .then(refresh, notify.error)
                       : undefined,
@@ -635,6 +733,14 @@ export function RunsWorkbench({
         separated: true,
         onSelect: () => setUrl({ target: one.target }),
       },
+      ...(one.kind === "model" && folderOf(one.target)
+        ? [
+            {
+              label: `Only runs in the pipeline ${folderOf(one.target)}`,
+              onSelect: () => setUrl({ folder: folderOf(one.target) }),
+            },
+          ]
+        : []),
       { label: "Copy the run ID", onSelect: () => void copyText(one.id, "Run ID copied.") },
       {
         label: "Copy a link to it",
@@ -657,7 +763,7 @@ export function RunsWorkbench({
         <span className="flex min-w-0 items-center gap-1.5">
           <KindIcon kind={one.kind} />
           <Link
-            to={`${link}/runs/${one.id}`}
+            to={pageOf(link, one)}
             className="min-w-0 font-mono text-code text-ink no-underline hover:underline"
           >
             <Truncate mode="middle">{one.target}</Truncate>
@@ -757,7 +863,8 @@ export function RunsWorkbench({
           title="Runs"
           state={
             <p className="m-0 min-w-64 max-w-xl truncate lg:flex-1 lg:basis-64 text-meta text-ink-muted">
-              Scripts and flows that ran here; a flow's steps are part of its run.
+              Scripts, flows and models that ran here; a flow's steps are part of its run, and a
+              model's run is a request to run one model or several.
               {list.data?.keptDays
                 ? ` Kept ${list.data.keptDays} day${list.data.keptDays === 1 ? "" : "s"}.`
                 : ""}
@@ -789,9 +896,10 @@ export function RunsWorkbench({
                 }}
                 className="h-8 rounded-control border border-line-control bg-surface px-2 text-body-sm"
               >
-                <option value="all">Scripts and flows</option>
+                <option value="all">Scripts, flows and models</option>
                 <option value="script">Scripts</option>
                 <option value="flow">Flows</option>
+                <option value="model">Models</option>
               </select>
               <select
                 aria-label="When"
@@ -864,6 +972,26 @@ export function RunsWorkbench({
               Of <Mono>{url.target}</Mono> <X aria-hidden="true" size={14} />
             </button>
           ) : null}
+          {url.folder ? (
+            <button
+              type="button"
+              onClick={() => setUrl({ folder: undefined })}
+              aria-label={`Stop showing only runs in the pipeline ${url.folder}`}
+              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+            >
+              In the pipeline <Mono>{url.folder}</Mono> <X aria-hidden="true" size={14} />
+            </button>
+          ) : null}
+          {url.table ? (
+            <button
+              type="button"
+              onClick={() => setUrl({ table: undefined })}
+              aria-label={`Stop showing only runs that write ${url.table}`}
+              className="flex items-center gap-1 rounded-control border border-line px-2 py-0.5 text-meta hover:bg-surface"
+            >
+              Writing <Mono>{url.table}</Mono> <X aria-hidden="true" size={14} />
+            </button>
+          ) : null}
           {tags.map((one) => (
             <button
               key={one}
@@ -880,6 +1008,7 @@ export function RunsWorkbench({
             {queued > 0 &&
             (status === "all" || status === "queued") &&
             kind !== "flow" &&
+            kind !== "model" &&
             may("run:write") ? (
               <Button size="small" onClick={cancelQueued}>
                 Cancel {queued} queued
@@ -962,6 +1091,8 @@ export function RunsWorkbench({
                 </p>
               ) : looked.error && !picked ? (
                 <ErrorState error={looked.error} onRetry={looked.reload} />
+              ) : !picked && pipelineRun.data ? (
+                <PipelineRunPanel root={root} link={link} id={selected} />
               ) : !picked && flowRun.data ? (
                 <Notice tone="info">
                   This flow run is not in the list: it may have started before the time shown, or be
@@ -984,6 +1115,8 @@ export function RunsWorkbench({
                 </div>
               ) : !picked ? (
                 <Loading />
+              ) : picked.kind === "model" ? (
+                <PipelineRunPanel root={root} link={link} id={picked.id} />
               ) : picked.kind === "flow" ? (
                 <FlowRunSummary run={picked} link={link} />
               ) : (
@@ -1023,7 +1156,7 @@ export function RunsWorkbench({
           rowKey={(one) => one.id}
           selected={selected}
           onOpen={open}
-          href={(one) => `${link}/runs/${one.id}`}
+          href={(one) => pageOf(link, one)}
           checked={checked}
           onCheck={setChecked}
           batch={(keys) =>
@@ -1059,7 +1192,14 @@ export function RunsWorkbench({
               ? {
                   onClear: () => {
                     setTyped("");
-                    setUrl({ status: undefined, q: undefined, tag: [], target: undefined });
+                    setUrl({
+                      status: undefined,
+                      q: undefined,
+                      tag: [],
+                      target: undefined,
+                      folder: undefined,
+                      table: undefined,
+                    });
                   },
                 }
               : undefined
@@ -1076,6 +1216,110 @@ export function RunsWorkbench({
         />
       </MasterDetail>
       {batch.dialog}
+    </div>
+  );
+}
+
+/** What a pipeline run is: one request to run a model, or several. */
+interface PipelineRun {
+  id: string;
+  status: string;
+  model: string;
+  models: string[];
+  downstream: boolean;
+  to: string[];
+  trigger: string;
+  from: string;
+  retryOf: string | null;
+  error: string | null;
+  bundleVersion: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+interface ModelRunRow {
+  id: string;
+  path: string;
+  status: string;
+  rows: { inserted: number; updated: number; deleted: number } | null;
+  error: { code: string; message: string } | null;
+}
+
+/** What the run asked for, in words. */
+function askedFor(run: PipelineRun): string {
+  if (run.to.length > 0) return `${run.model}, to ${run.to.join(", ")}`;
+  if (run.downstream) return `${run.model}, and every model that reads it`;
+  return run.model;
+}
+
+/**
+ * A pipeline run in the inspector: what was asked, how it ended, and each model run in it, in the
+ * order they ran. The run's own page is #406's; its address leads here until then.
+ */
+function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: string }) {
+  const streaming = useStreamConnected();
+  const found = useLoad<{ pipelineRun: PipelineRun; modelRuns: ModelRunRow[] }>(
+    `${root}/pipeline-runs/${id}`,
+    { every: streaming ? undefined : 5000 },
+  );
+  if (found.error && !found.data) return <ErrorState error={found.error} onRetry={found.reload} />;
+  if (!found.data) return <Loading />;
+  const { pipelineRun: run, modelRuns } = found.data;
+  return (
+    <div className="flex flex-col gap-4">
+      <StatePill state={modelRunState(run.status)} />
+      {run.error ? <Notice tone="danger">{run.error}</Notice> : null}
+      <KeyValues
+        rows={[
+          { label: "Asked for", value: askedFor(run), mono: true },
+          { label: "Started", value: <Time value={run.createdAt} />, mono: true },
+          {
+            label: "Finished",
+            value: run.finishedAt ? <Time value={run.finishedAt} /> : "—",
+            mono: true,
+          },
+          { label: "Started by", value: TRIGGER[run.trigger] ?? run.trigger },
+          ...(run.bundleVersion !== null
+            ? [
+                {
+                  label: "Version",
+                  value: <Link to={`${link}/deployments`}>v{run.bundleVersion}</Link>,
+                  mono: true,
+                },
+              ]
+            : []),
+          { label: "Run ID", value: <Identifier value={run.id} label="Copy the run ID" /> },
+        ]}
+      />
+      <section aria-label="Model runs" className="flex flex-col gap-2">
+        <h3 className="m-0 text-label text-ink-subtle uppercase">
+          {counted(modelRuns.length, "model")}
+        </h3>
+        {modelRuns.length === 0 ? (
+          <p className="m-0 text-ink-muted">No model has started yet.</p>
+        ) : (
+          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+            {modelRuns.map((one) => (
+              <li key={one.id} className="flex flex-col gap-1">
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <Mono className="[overflow-wrap:anywhere]">{one.path}</Mono>
+                  <StatePill state={modelRunState(one.status)} />
+                </span>
+                {one.error ? (
+                  <span className="text-meta text-danger [overflow-wrap:anywhere]">
+                    {one.error.message}
+                  </span>
+                ) : one.rows ? (
+                  <span className="text-meta text-ink-muted">
+                    {count(one.rows.inserted)} added, {count(one.rows.updated)} changed,{" "}
+                    {count(one.rows.deleted)} removed
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

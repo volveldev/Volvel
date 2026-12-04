@@ -54,6 +54,68 @@ export interface TableAnswer {
 }
 
 /** One node: a model and its derived table, or a table a model reads. */
+/** One model's entry in `GET /models/status` (#401). */
+export interface ModelStatusAnswer {
+  path: string;
+  folder: string;
+  current: { id: string; pipelineRunId: string | null; status: string } | null;
+  last: {
+    id: string;
+    pipelineRunId: string | null;
+    status: string;
+    finishedAt: string | null;
+    error: { code: string; message: string } | null;
+  } | null;
+  lastSucceededAt: string | null;
+  inputsChanged: boolean;
+  stale: boolean;
+  paused: boolean;
+  pausedBy: "model" | "folder" | "workspace" | "instance" | null;
+  nextRunAt: string | null;
+}
+
+/** `GET /models/status`. */
+export interface ModelStatusList {
+  runsAtOnce: number;
+  pausedFolders: string[];
+  models: ModelStatusAnswer[];
+}
+
+/** What the runner says of a model: the facts its status is worked out from, and what the drawer adds. */
+export interface RunFacts extends ModelFacts {
+  pausedBy?: ModelStatusAnswer["pausedBy"] | undefined;
+  pipelineRunId?: string | null | undefined;
+  lastRunId?: string | null | undefined;
+  lastError?: string | null | undefined;
+  lastFinishedAt?: string | null | undefined;
+  lastSucceededAt?: string | null | undefined;
+  nextRunAt?: string | null | undefined;
+  stale?: boolean | undefined;
+}
+
+/** The facts of each model, by path, from the runner's answer. */
+export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFacts> {
+  const out = new Map<string, RunFacts>();
+  for (const one of answer?.models ?? []) {
+    out.set(one.path, {
+      current: one.current,
+      last: one.last,
+      // A model past its freshness target is as out of date as one whose input moved on.
+      inputsChanged: one.inputsChanged || one.stale,
+      paused: one.paused,
+      pausedBy: one.pausedBy,
+      pipelineRunId: one.current?.pipelineRunId ?? one.last?.pipelineRunId ?? null,
+      lastRunId: one.last?.id ?? null,
+      lastError: one.last?.error?.message ?? null,
+      lastFinishedAt: one.last?.finishedAt ?? null,
+      lastSucceededAt: one.lastSucceededAt,
+      nextRunAt: one.nextRunAt,
+      stale: one.stale,
+    });
+  }
+  return out;
+}
+
 export interface PipelineNode {
   id: string;
   kind: "model" | "input";
@@ -76,6 +138,8 @@ export interface PipelineNode {
   tests?: number;
   description?: string;
   status?: ModelStatus;
+  /** What the runner says of it (#401), once it has said. */
+  facts?: RunFacts;
   /** Whether a run of it has ever kept its rows. */
   built?: boolean;
   /** A table a model names that the workspace does not have. */
@@ -137,7 +201,7 @@ export function buildPipeline({
   draftBodies?: ReadonlyMap<string, ModelResource["body"]>;
   tables?: readonly TableAnswer[];
   /** What the runner says of each model (#401). Without it, a model has never been built. */
-  facts?: ReadonlyMap<string, ModelFacts>;
+  facts?: ReadonlyMap<string, RunFacts>;
 }): Pipeline {
   const shown = drafted ?? deployed;
   const wasDeployed = new Set(deployed.models.map((one) => one.path));
@@ -190,6 +254,7 @@ export function buildPipeline({
       tests: body.tests?.length ?? 0,
       ...(body.description ? { description: body.description } : {}),
       status: modelStatusOf(said),
+      ...(facts.has(model.path) ? { facts: said } : {}),
       built: Boolean(said.last) || (table?.rowCount ?? 0) > 0,
     });
   }

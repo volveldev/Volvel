@@ -452,6 +452,8 @@ test("w-builder 1: the link of every kind of Recent item opens what it names", a
   // A run, script or flow, is its own page.
   expect(pageOf(T, named("flow_run", "r2"))).toBe(`${ws}/runs/r2`);
   expect(pageOf(T, named("run", "r1"))).toBe(`${ws}/runs/r1`);
+  // A pipeline run, a model's, is its own address.
+  expect(pageOf(T, named("pipeline_run", "pr1"))).toBe(`${ws}/pipeline-runs/pr1`);
 });
 
 test("p31 fc: Start flow offers only a flow that has been deployed, as Run script does", async () => {

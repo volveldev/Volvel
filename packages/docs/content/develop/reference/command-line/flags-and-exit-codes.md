@@ -19,6 +19,7 @@ The list of every command is [The volvel command](../cli), drawn from the same s
 | `schemas` | `--dir`. |
 | `run <script>` | `--dir`, `--entry`, `--resources`, `--input <json>` or `--input @<file>`. |
 | `run <script or flow> --remote` | `--remote`, `--tenant`, `--workspace`, `--input`, `--dir`, `--entry`, `--resources`, and `--script` or `--flow` to say which when the path is both. |
+| `run <model>` | `--tenant`, `--workspace` (both required), `--downstream` or `--to <model>` (repeat it, or separate models with commas; not both), `--no-wait`, `--json`. Any of `--tenant`, `--workspace`, `--downstream`, `--to` or `--no-wait` makes `run` start a model on the instance, not a script on this machine. |
 | `dev [app]` | `--tenant`, `--workspace` (both required), `--port <n>`, `--no-strict`, `--dir`, `--entry`, `--resources`. The port is a whole number from 1 to 65535 and defaults to 5174; a port that is taken is replaced by the next free one. |
 | `deploy` | `--tenant`, `--workspace`, `--preview`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--dir`, `--entry`, `--resources`. |
 | `promote` | `--tenant`, `--workspace`, `--preview`, `--confirm-breaking`, `--message <text>`, `--json`, `--allow-delete <path>` (repeat it), `--dir`. `--dir` only says where to read the commit for `--message`: there is no `--entry` or `--resources`. |
@@ -63,9 +64,9 @@ Notes on single flags:
 | Code | When |
 | --- | --- |
 | 0 | The command did what it was asked. `logs` without `-f` on a run that has not ended also exits 0. A pull or promotion that finished but warned exits 0. |
-| 1 | The build failed, the instance refused, a flag or file was wrong (`CliError`), a run **failed**, `volvel pull` kept files you changed, `volvel status` found the instance not ready, or something unexpected happened. An unexpected fault prints one line, `Unexpected: <message>. Run again with VOLVEL_DEBUG=1 for the trace.` |
+| 1 | The build failed, the instance refused, a flag or file was wrong (`CliError`), a run, or a model's pipeline run, **failed**, `volvel pull` kept files you changed, `volvel status` found the instance not ready, or something unexpected happened. An unexpected fault prints one line, `Unexpected: <message>. Run again with VOLVEL_DEBUG=1 for the trace.` |
 | 2 | An unknown command, or flags the command does not take. The usage is printed. |
-| 3 | A run that `run --remote` or `logs -f` followed was **canceled**. |
+| 3 | A run that `run --remote`, `run <model>` or `logs -f` followed was **canceled**. |
 | 4 | `volvel promote --preview` to a production workspace that would refuse for breaking changes without `--confirm-breaking`. |
 | 130 | Ctrl+C while following a run. The run goes on. |
 

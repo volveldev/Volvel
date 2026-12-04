@@ -135,6 +135,8 @@ function targetHref(entry: Entry, tenantId: string | undefined): string | undefi
     case "run":
     case "flow_run":
       return ws ? `${ws}/runs/${entry.targetId}` : undefined;
+    case "pipeline_run":
+      return ws ? `${ws}/pipeline-runs/${entry.targetId}` : undefined;
     case "resource":
       return ws ? `${ws}/resources/edit/${entry.targetId}` : undefined;
     default:

@@ -267,6 +267,21 @@ export const OWNED_TABLES: OwnedTable[] = [
     stored: ["input_ref", "output_ref"],
   },
   {
+    table: "pipeline_run",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    // A retry refers to the run it retries, and IDs grow with time. Before its model runs.
+    key: ["id"],
+    export: "history",
+  },
+  {
+    table: "model_freshness",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
+    export: "history",
+  },
+  {
     table: "model_run",
     ofTenant: own,
     ofWorkspace: inWorkspace,

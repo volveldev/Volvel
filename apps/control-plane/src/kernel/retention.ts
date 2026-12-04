@@ -12,6 +12,8 @@ export type Policy = RetentionDays;
 export interface Pruned {
   runs: number;
   flowRuns: number;
+  /** Pipeline runs, each with its model runs (#401). */
+  pipelineRuns: number;
   events: number;
   refusals: number;
   figures: number;
@@ -121,6 +123,7 @@ export async function pruneOnce(
       const pruned: Pruned = {
         runs: 0,
         flowRuns: 0,
+        pipelineRuns: 0,
         events: 0,
         refusals: 0,
         figures: 0,
@@ -167,7 +170,14 @@ export async function pruneOnce(
 async function prune(
   kernel: Kernel,
   select: ReturnType<typeof sql>,
-  table: "event" | "webhook_refusal" | "scim_refusal" | "task" | "assistant_conversation",
+  table:
+    | "event"
+    | "webhook_refusal"
+    | "scim_refusal"
+    | "task"
+    | "assistant_conversation"
+    | "pipeline_run"
+    | "model_freshness",
   deadline: number,
 ): Promise<number> {
   let total = 0;
@@ -236,6 +246,25 @@ async function pruneTenant(
     pruned.payloads += removed.payloads;
     if (roots.rows.length < batch) break;
   }
+
+  // Pipeline runs that ended, kept as long as runs are; their model runs go with them.
+  pruned.pipelineRuns += await prune(
+    kernel,
+    sql`select id from pipeline_run where tenant_id = ${tenantId}
+      and finished_at < now() - make_interval(days => ${policy.runsDays})
+      order by finished_at limit ${batch}`,
+    "pipeline_run",
+    deadline,
+  );
+  // Times a table was stale, once it is fresh again.
+  await prune(
+    kernel,
+    sql`select id from model_freshness where tenant_id = ${tenantId}
+      and fresh_at < now() - make_interval(days => ${policy.runsDays})
+      order by fresh_at limit ${batch}`,
+    "model_freshness",
+    deadline,
+  );
 
   pruned.files += await pruneFileHistory(kernel, tenantId, policy.auditDays, batch, deadline);
 

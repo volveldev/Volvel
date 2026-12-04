@@ -35,7 +35,7 @@ If you pressed **Delete anyway**, the entry also has `tablesLeftIn`, the name of
 
 ## If it does not work
 
-- **"N runs and M flow runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."** The tenant is busy. Pause its triggers (an operator can [pause every trigger](pausing-triggers) at once), then let the runs finish or cancel them from each workspace's runs list, which needs an access grant to the tenant. Try again.
+- **"N runs, M flow runs and K model runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."** The tenant is busy. Pause its triggers (an operator can [pause every trigger](pausing-triggers) at once), then let the runs finish or cancel them from each workspace's runs list, which needs an access grant to the tenant. Try again.
 - **No Delete button.** The inspector shows **Delete** to operators only. A tenant admin cannot delete the tenant.
 - **The button stays disabled.** The slug typed does not match. The slug is the one shown under **Slug** in the inspector, not the name.
 - **The dialog "Delete NAME without dropping its tables?" appears.** The location holding the tenant's tables is down, and the tenant has workspaces. The message in the dialog is the database's own error. See the result above for what **Delete anyway** leaves.

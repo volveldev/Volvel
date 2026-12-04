@@ -53,7 +53,7 @@ A clone gets what is deployed in the source, with each resource's key, title and
 
 The dialog is "Delete *workspace*?" and says "This deletes the workspace with its resources, secrets, run history, tables and files. It cannot be undone." For a production workspace it says: "This is a production workspace. Deleting it deletes what the tenant runs: its resources, secrets, run history, tables with every row, and files. Nothing brings it back. Export the tenant first if any of it may be wanted." The button stays disabled until you type the slug. Without `workspace_production:write`, confirming a production workspace's deletion is refused with "This needs the workspace_production:write permission. …" and the workspace stays.
 
-A workspace is not deleted while a clone of it is being made ("A clone of this workspace is still being made. Try again when it has finished."), or while runs are in progress ("*N* runs and *N* flow runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."). After it is deleted the screen goes to the list of workspaces.
+A workspace is not deleted while a clone of it is being made ("A clone of this workspace is still being made. Try again when it has finished."), or while runs are in progress ("*N* runs, *N* flow runs and *N* model runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."). After it is deleted the screen goes to the list of workspaces.
 
 ## Access
 

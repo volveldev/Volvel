@@ -37,9 +37,11 @@ const ActivityStatus = Type.Union([
 type ActivityStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled";
 
 const Activity = Type.Object({
-  kind: Type.Union([Type.Literal("script"), Type.Literal("flow")]),
+  kind: Type.Union([Type.Literal("script"), Type.Literal("flow"), Type.Literal("model")]),
   id: Id,
-  target: Type.String({ description: "The script's or the flow's path." }),
+  target: Type.String({
+    description: "The script's or the flow's path, or for a model run the model asked for.",
+  }),
   status: ActivityStatus,
   state: RunStateSchema,
   trigger: Type.String({ description: "What started it: manual, schedule, webhook, event, form…" }),
@@ -76,7 +78,7 @@ const Diagnosis = Type.Object({
 });
 
 interface ActivityRow {
-  kind: "script" | "flow";
+  kind: "script" | "flow" | "model";
   id: string;
   target: string;
   status: ActivityStatus;
@@ -116,29 +118,34 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       w: string,
     ) => {
       const at = { tenantId: t, workspaceId: w };
-      const [scripts, flows] = await Promise.all([
+      const [scripts, flows, models] = await Promise.all([
         ctx.allowed("run:read", at),
         ctx.allowed("flow_run:read", at),
+        ctx.allowed("model_run:read", at),
       ]);
-      if (!scripts && !flows) throw forbidden("run:read");
-      return { scripts, flows };
+      if (!scripts && !flows && !models) throw forbidden("run:read");
+      return { scripts, flows, models };
     };
 
     /** Script runs that are not a step of a flow, and flow runs that are not a step of another. */
     const union = (
       w: string,
-      may: { scripts: boolean; flows: boolean },
+      may: { scripts: boolean; flows: boolean; models: boolean },
       filters: {
         from?: Date | undefined;
         to?: Date | undefined;
         target?: string | undefined;
         q?: string | undefined;
         tags?: string[] | undefined;
+        /** A pipeline: a folder of models. Only model runs, any of whose models is in it. */
+        folder?: string | undefined;
+        /** A derived table. Only model runs, any of whose models wrote it. */
+        table?: string | undefined;
       },
     ) => {
       const parts = [];
       /** What a search matches: the start of the path, the exact ID or tag, or the error. */
-      const matching = (alias: "r" | "f", path: string) => {
+      const matching = (alias: "r" | "f" | "p", path: string) => {
         const conditions = [];
         if (filters.q) {
           const q = filters.q;
@@ -164,7 +171,9 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ],
           sql` and `,
         );
-      if (may.scripts)
+      // A folder or a table is a model run's: the other kinds have none.
+      const modelsOnly = Boolean(filters.folder || filters.table);
+      if (may.scripts && !modelsOnly)
         parts.push(sql`
           select 'script' as kind, r.id, r.script_path as target, r.status::text as status,
             ${runStateSql("r.status", "r.scheduled_for")} as state, r.trigger_type, (r.trigger_detail ? 'relay') as source, r.attempt, r.max_attempts, r.error->>'message' as error,
@@ -178,7 +187,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ${filters.target ? sql`and r.script_path = ${filters.target}` : sql``}
             ${matching("r", "script_path")}
         `);
-      if (may.flows)
+      if (may.flows && !modelsOnly)
         parts.push(sql`
           select 'flow' as kind, f.id, f.flow_path as target,
             case when f.status = 'running' and exists (
@@ -195,6 +204,29 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ${filters.target ? sql`and f.flow_path = ${filters.target}` : sql``}
             ${matching("f", "flow_path")}
         `);
+      if (may.models)
+        parts.push(sql`
+          select 'model' as kind, p.id, p.model_path as target, p.status::text as status,
+            ${runStateSql("p.status")} as state, p.trigger_type, false as source, 1 as attempt, 1 as max_attempts,
+            p.error->>'message' as error, p.error_summary, null::text as output_summary, p.tags,
+            coalesce(b.version, 0) as version, p.created_at, null::timestamptz as scheduled_for,
+            null::timestamptz as wake_at, p.created_at as started_at, p.finished_at
+          from pipeline_run p left join bundle b on b.id = p.bundle_id
+          where p.workspace_id = ${w} and ${window("p.created_at")}
+            ${filters.target ? sql`and p.model_path = ${filters.target}` : sql``}
+            ${
+              filters.folder
+                ? sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id and starts_with(m.model_path, ${`${filters.folder}/`}))`
+                : sql``
+            }
+            ${
+              filters.table
+                ? sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id and m.table_path = ${filters.table})`
+                : sql``
+            }
+            ${matching("p", "model_path")}
+        `);
+      if (parts.length === 0) return sql`select null::text as kind, null::uuid as id where false`;
       return sql.join(parts, sql` union all `);
     };
 
@@ -203,9 +235,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: { access: access.workspace("workspace:read") },
         schema: {
-          summary: "Script and flow runs together, newest first",
+          summary: "Script, flow and model runs together, newest first",
           description:
-            "Steps of a flow are left out: they are part of their flow's run. A flow run with a " +
+            "Steps of a flow are left out: they are part of their flow's run, as a model's run is " +
+            "part of its pipeline run, listed as kind `model`. A flow run with a " +
             "step waiting for a person is `waiting`. `counts` is per status over the same window " +
             "and target, whatever `status` is asked for. Only the kinds of run the caller may " +
             "read are listed.",
@@ -220,7 +253,21 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 description: "Only runs in this state. `waiting` is either kind of waiting.",
               }),
             ),
-            kind: Type.Optional(Type.Union([Type.Literal("script"), Type.Literal("flow")])),
+            kind: Type.Optional(
+              Type.Union([Type.Literal("script"), Type.Literal("flow"), Type.Literal("model")]),
+            ),
+            folder: Type.Optional(
+              Type.String({
+                maxLength: 255,
+                description: "Only model runs that ran a model in this folder (a pipeline).",
+              }),
+            ),
+            table: Type.Optional(
+              Type.String({
+                maxLength: 255,
+                description: "Only model runs that wrote this derived table.",
+              }),
+            ),
             target: Type.Optional(Type.String({ maxLength: 500 })),
             q: Type.Optional(
               Type.String({
@@ -267,8 +314,11 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         await findWorkspace(kernel, params.t, params.w);
         const keptDays = (await effectivePolicy(kernel, params.t)).runsDays;
         const may = await readable(ctx, params.t, params.w);
-        if (query.kind === "script") may.flows = false;
-        if (query.kind === "flow") may.scripts = false;
+        if (query.kind) {
+          may.scripts &&= query.kind === "script";
+          may.flows &&= query.kind === "flow";
+          may.models &&= query.kind === "model";
+        }
         const args = pageArgs(query);
         const filters = {
           from: query.from ? new Date(query.from) : undefined,
@@ -276,8 +326,13 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           target: query.target,
           q: query.q?.trim() || undefined,
           tags: query.tag === undefined ? undefined : ([] as string[]).concat(query.tag),
+          folder: query.folder,
+          table: query.table,
         };
-        if (!may.scripts && !may.flows) {
+        if (
+          (!may.scripts && !may.flows && !may.models) ||
+          ((query.folder || query.table) && !may.models)
+        ) {
           return { items: [], nextCursor: null, counts: {}, stateCounts: {}, keptDays };
         }
         const all = union(params.w, may, filters);

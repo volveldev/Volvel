@@ -17,7 +17,8 @@ export type RecentKind =
   | "schedule"
   | "app"
   | "run"
-  | "flow_run";
+  | "flow_run"
+  | "pipeline_run";
 
 /**
  * Remembers that the member opened something, for the palette's Recent list.

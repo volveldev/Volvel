@@ -98,7 +98,7 @@ When it works, the console says "Tenant NAME is made." with the link **Open NAME
 
 What is removed: every workspace, resource, secret, custom table and file of the tenant, for good. What stays: the tenant's audit entries, which move to the instance's [audit log](audit-log) (entry `tenant.deleted`), and its members' accounts, which belong to the instance.
 
-Deletion is refused while the tenant has runs queued or running, or flow runs running. The refusal reads "N runs and M flow runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."
+Deletion is refused while the tenant has runs queued or running, flow runs running, or model runs not ended. The refusal reads "N runs, M flow runs and K model runs are still in progress. Pause the triggers, let them finish or cancel them, then try again."
 
 If the database location holding the tenant's tables does not answer, and the tenant has workspaces, the console asks a second question: "Delete NAME without dropping its tables?" It repeats the location's error, and says that if you go on the tenant is deleted here and its tables stay in that database, where someone who runs it must drop them. Its button is **Delete anyway**. The log entry then names the location (`tablesLeftIn`) and the schemas left. The steps are in [Delete a tenant](../../how-to/instance/deleting-a-tenant).
 

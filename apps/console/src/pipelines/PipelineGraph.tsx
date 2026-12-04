@@ -1,9 +1,11 @@
 import { Button, Notice, SelectField, SideSheet } from "@volvel/ui";
 import { type Edge, useReactFlow } from "@xyflow/react";
-import { Focus, FolderClosed, FolderOpen, Play, Workflow } from "lucide-react";
+import { CirclePlay, Focus, FolderClosed, FolderOpen, Pause, Play, Workflow } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, useLoad } from "../api.ts";
+import { failureText, notify } from "../ask.tsx";
 import type { Positions } from "../flowCanvas.ts";
+import { useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -22,14 +24,13 @@ import {
   type ImpactAction,
   ImpactPreview,
   type ImpactTable,
-  type ModelFacts,
   ModelStatusPill,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
 import { useReferences } from "../kit/references.tsx";
 import { Code, DraftMark, OwnershipTag, type State } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
-import { Page } from "../ListScreen.tsx";
+import { Page, when } from "../ListScreen.tsx";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { CanvasFrame, FIT } from "../screens/CanvasFrame.tsx";
 import {
@@ -47,18 +48,21 @@ import {
   miniMapClass,
   useMiniMapShown,
 } from "../screens/flow/FlowMiniMap.tsx";
+import { useStreamConnected } from "../stream.ts";
 import {
   buildPipeline,
   type DrawnGraph,
   type DrawnNode,
   drawnGraph,
   drawnSize,
+  factsOf,
   folderBoxes,
   LARGE,
   layOut,
   layoutKey,
   type ModelGraphAnswer,
   type ModelResource,
+  type ModelStatusList,
   matches,
   NEEDS_ATTENTION,
   neighbourhood,
@@ -74,13 +78,22 @@ import {
  * The pipeline graph (#404, decision 0015): each model and the table it builds as one card, the
  * tables they read, and the order they run in, drawn by the flow canvas. A list view draws the
  * same graph for the keyboard, for screen readers and for a phone. Selecting a card opens its
- * drawer. Running needs the runner (#401): the run actions show what a run would change, and the
- * run itself waits for it.
+ * drawer. Each status is the runner's (`GET /models/status`, kept current by the event stream,
+ * #401); the run actions show what a run would change, and Run starts it.
  */
 
-/** What the run actions say until the runner is here (#401). */
-export const NO_RUNNER =
-  "Models can't be run from the console in this version: there is no runner for them yet.";
+/** What a run asks for: `POST /models/run`. */
+interface RunRequest {
+  model: string;
+  downstream?: boolean;
+  to?: string[];
+}
+
+/** What a person without the permission is told, where a control is held back. */
+const MAY_NOT_RUN =
+  "Starting a run of a model needs the model_run:write permission in this workspace.";
+const MAY_NOT_PAUSE =
+  "Pausing a model or a folder needs the trigger:write permission in this workspace.";
 
 /** The levels a neighbourhood can show, each way. */
 const LEVELS = ["1", "2", "3", "all"] as const;
@@ -234,7 +247,10 @@ export function PipelineGraph({
     action: ImpactAction;
     title: string;
     paths: string[];
+    request: RunRequest;
   }>();
+  const [starting, setStarting] = useState(false);
+  const [refused, setRefused] = useState<string>();
   const [mapShown, setMapShown] = useMiniMapShown();
 
   const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
@@ -242,14 +258,22 @@ export function PipelineGraph({
   const resources = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
   const tables = useLoad<{ items: TableAnswer[] }>(`${root}/tables${drafts ? "?drafts=true" : ""}`);
   const readers = useReferences(root, "table");
+  // What the runner says of each model; the event stream marks it out of date, and while the
+  // stream is down it is asked for every few seconds.
+  const streaming = useStreamConnected();
+  const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
+    every: streaming ? undefined : 10_000,
+  });
+  const may = useMay(root, "model_run:write", "trigger:write");
+  const mayRun = may("model_run:write");
+  const mayPause = may("trigger:write");
   // The bodies of the models a draft changes: what starts them and their tests, as drafted.
   const draftBodies = useDraftBodies(
     root,
     drafts ? (drafted.data?.models.filter((one) => one.draft).map((one) => one.path) ?? []) : [],
   );
-  // What the runner says of each model arrives with it (#401), and with it the live updates of
-  // the workspace's event stream. Until then every model has never been built.
-  const facts = useMemo(() => new Map<string, ModelFacts>(), []);
+  const facts = useMemo(() => factsOf(runner.data), [runner.data]);
+  const pausedFolders = useMemo(() => new Set(runner.data?.pausedFolders ?? []), [runner.data]);
 
   const pipeline = useMemo<Pipeline | undefined>(() => {
     if (!deployed.data || (drafts && !drafted.data)) return undefined;
@@ -460,6 +484,41 @@ export function PipelineGraph({
       </Page>
     );
 
+  const startRun = async () => {
+    if (!preview) return;
+    setStarting(true);
+    setRefused(undefined);
+    try {
+      const { pipelineRun } = await api.post<{ pipelineRun: { id: string } }>(
+        `${root}/models/run`,
+        preview.request,
+      );
+      setPreview(undefined);
+      notify.success(`Started a run of ${counted(preview.paths.length, "model")}.`, {
+        link: { label: "Open the run", href: `${link}/pipeline-runs/${pipelineRun.id}` },
+      });
+    } catch (caught) {
+      // Said where the person is looking, not in a toast behind the sheet.
+      setRefused(failureText(caught));
+    } finally {
+      setStarting(false);
+    }
+  };
+  /** Pauses or resumes a model or a folder: its schedule and inputs-changed starts are held, not a person's Run. */
+  const setPaused = async (path: string, paused: boolean, what: string) => {
+    try {
+      if (paused) await api.put(`${root}/models/pauses/${path}`, {});
+      else await api.delete(`${root}/models/pauses/${path}`);
+      notify.success(
+        paused
+          ? `Paused ${what}. It runs only when started by hand.`
+          : `Resumed ${what}. It runs again when its schedule or its inputs say so.`,
+      );
+    } catch (caught) {
+      notify.error(caught);
+    }
+  };
+
   const showGraph = tablet && view === "graph";
   const filtered = Boolean(focus) || only === "attention";
   const listRows = pipeline.order
@@ -550,6 +609,19 @@ export function PipelineGraph({
           </Button>
         ) : null}
       </div>
+      {runner.error && !runner.data ? (
+        <Notice
+          tone="danger"
+          action={
+            <Button size="small" onClick={() => void runner.reload()}>
+              Try again
+            </Button>
+          }
+        >
+          The runs of these models could not be read, so the statuses shown are not known. Try
+          again.
+        </Notice>
+      ) : null}
       {models.length === 0 ? (
         <EmptyCanvas
           title={drafts ? "No models, deployed or in a draft" : "No models yet"}
@@ -605,6 +677,10 @@ export function PipelineGraph({
                     pipeline={pipeline}
                     drafts={drafts}
                     running={tablet}
+                    mayRun={mayRun}
+                    mayPause={mayPause}
+                    pausedFolder={pausedFolders.has(selected.folder)}
+                    onPause={(path, paused, what) => void setPaused(path, paused, what)}
                     onPick={(id) => setChosen(id)}
                     {...(tablet && selected.folder
                       ? {
@@ -620,6 +696,7 @@ export function PipelineGraph({
                       setDown(levels.down === "1" ? undefined : levels.down);
                     }}
                     onRun={(action) => {
+                      setRefused(undefined);
                       if (action === "choose") {
                         setChoosing({ from: selected.id, to: [] });
                         setChosen(undefined);
@@ -634,6 +711,10 @@ export function PipelineGraph({
                           selected.id,
                           action === "run" ? "alone" : "downstream",
                         ),
+                        request:
+                          action === "run"
+                            ? { model: selected.id }
+                            : { model: selected.id, downstream: true },
                       });
                     }}
                   />
@@ -642,6 +723,9 @@ export function PipelineGraph({
                     folder={selectedFolder}
                     pipeline={pipeline}
                     onPick={(id) => setChosen(id)}
+                    paused={pausedFolders.has(selectedFolder)}
+                    mayPause={mayPause}
+                    onPause={(path, paused, what) => void setPaused(path, paused, what)}
                   />
                 ) : null}
               </Inspector>
@@ -661,13 +745,15 @@ export function PipelineGraph({
                       size="small"
                       variant="primary"
                       disabled={choosing.to.length === 0}
-                      onClick={() =>
+                      onClick={() => {
+                        setRefused(undefined);
                         setPreview({
                           action: "run_downstream",
                           title: "Run from here to the models chosen",
                           paths: runSet(pipeline, choosing.from, choosing.to),
-                        })
-                      }
+                          request: { model: choosing.from, to: choosing.to },
+                        });
+                      }}
                     >
                       What this run changes
                     </Button>
@@ -761,20 +847,25 @@ export function PipelineGraph({
                 A run runs what is deployed. A model in a draft runs as it is once it is deployed.
               </p>
             ) : null}
-            <p className="m-0 text-meta text-ink-muted" id="run-unavailable">
-              {NO_RUNNER}
-            </p>
+            {refused ? <Notice tone="danger">{refused}</Notice> : null}
+            {mayRun ? null : (
+              <p className="m-0 text-meta text-ink-muted" id="run-unavailable">
+                {MAY_NOT_RUN}
+              </p>
+            )}
             <span className="flex flex-wrap gap-2">
               <Button
                 variant="primary"
-                disabled
-                aria-describedby="run-unavailable"
-                tooltip={NO_RUNNER}
+                disabled={!mayRun || starting}
+                {...(mayRun ? {} : { "aria-describedby": "run-unavailable", tooltip: MAY_NOT_RUN })}
+                onClick={() => void startRun()}
               >
                 <Play size={14} aria-hidden />
-                {preview && preview.paths.length > 1
-                  ? `Run ${counted(preview.paths.length, "model")}`
-                  : "Run"}
+                {starting
+                  ? "Starting…"
+                  : preview && preview.paths.length > 1
+                    ? `Run ${counted(preview.paths.length, "model")}`
+                    : "Run"}
               </Button>
               <Button onClick={() => setPreview(undefined)}>Close</Button>
             </span>
@@ -1005,8 +1096,18 @@ function NodeDrawer({
   onFocus,
   onRun,
   onCollapse,
+  mayRun,
+  mayPause,
+  pausedFolder,
+  onPause,
 }: {
   node: PipelineNode;
+  /** Whether this person may start runs and pause models here. */
+  mayRun: boolean;
+  mayPause: boolean;
+  /** Whether the model's folder is paused as a whole. */
+  pausedFolder: boolean;
+  onPause: (path: string, paused: boolean, what: string) => void;
   pipeline: Pipeline;
   drafts: boolean;
   /** Collapses the model's folder into one card, on the graph. */
@@ -1056,8 +1157,17 @@ function NodeDrawer({
             explain
           />
           {node.description ? <p className="m-0 text-ink-muted">{node.description}</p> : null}
+          {node.facts?.lastError && (node.status === "failed" || node.status === "blocked") ? (
+            <Notice tone="danger">{node.facts.lastError}</Notice>
+          ) : null}
           <KeyValues
             rows={[
+              ...(node.facts?.lastFinishedAt
+                ? [{ label: "Last run", value: when(node.facts.lastFinishedAt) }]
+                : []),
+              ...(node.facts?.nextRunAt
+                ? [{ label: "Next run", value: when(node.facts.nextRunAt) }]
+                : []),
               { label: "Folder", value: node.folder || "At the top", mono: Boolean(node.folder) },
               {
                 label: "Writes",
@@ -1143,6 +1253,14 @@ function NodeDrawer({
           </Button>
         </span>
       ) : null}
+      {node.kind === "model" && node.draft !== "new" ? (
+        <PauseControl
+          node={node}
+          mayPause={mayPause}
+          pausedFolder={pausedFolder}
+          onPause={onPause}
+        />
+      ) : null}
       {node.kind === "model" && running && node.draft === "new" ? (
         <p className="m-0 text-meta text-ink-muted">
           Only a draft makes this model: it can be run once it is deployed.
@@ -1151,16 +1269,25 @@ function NodeDrawer({
         <section aria-label="Run" className="flex flex-col gap-2">
           <h3 className="m-0 text-label text-ink-subtle uppercase">Run</h3>
           <p className="m-0 text-meta text-ink-muted">
-            Each shows what the run would change first. {NO_RUNNER}
+            Each shows what the run would change first.
+            {mayRun ? "" : ` ${MAY_NOT_RUN}`}
           </p>
           <span className="flex flex-wrap gap-2">
-            <Button size="small" onClick={() => onRun("run")}>
+            <Button size="small" onClick={() => onRun("run")} disabled={!mayRun}>
               Run…
             </Button>
-            <Button size="small" onClick={() => onRun("run_downstream")} disabled={reaches === 0}>
+            <Button
+              size="small"
+              onClick={() => onRun("run_downstream")}
+              disabled={reaches === 0 || !mayRun}
+            >
               Run with what reads it…
             </Button>
-            <Button size="small" onClick={() => onRun("choose")} disabled={reaches === 0}>
+            <Button
+              size="small"
+              onClick={() => onRun("choose")}
+              disabled={reaches === 0 || !mayRun}
+            >
               Run from here to…
             </Button>
           </span>
@@ -1201,10 +1328,16 @@ function FolderDrawer({
   folder,
   pipeline,
   onPick,
+  paused,
+  mayPause,
+  onPause,
 }: {
   folder: string;
   pipeline: Pipeline;
   onPick: (id: string) => void;
+  paused: boolean;
+  mayPause: boolean;
+  onPause: (path: string, paused: boolean, what: string) => void;
 }) {
   const models = pipeline.order
     .map((path) => pipeline.nodes.get(path) as PipelineNode)
@@ -1214,6 +1347,7 @@ function FolderDrawer({
       <p className="m-0 text-ink-muted">
         {counted(models.length, "model")} in this folder, in the order they run.
       </p>
+      <FolderPause folder={folder} paused={paused} mayPause={mayPause} onPause={onPause} />
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
         {models.map((model) => (
           <li key={model.id} className="flex flex-wrap items-center justify-between gap-2">
@@ -1229,5 +1363,96 @@ function FolderDrawer({
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Pause or resume of a whole folder: one control, one sentence, in the drawer of a folder and of a model in it. */
+function FolderPause({
+  folder,
+  paused,
+  mayPause,
+  onPause,
+}: {
+  folder: string;
+  paused: boolean;
+  mayPause: boolean;
+  onPause: (path: string, paused: boolean, what: string) => void;
+}) {
+  if (!folder) return null;
+  return (
+    <section aria-label="The folder's schedule" className="flex flex-col gap-2">
+      <p className="m-0 text-meta text-ink-muted">
+        {paused
+          ? "This folder is paused: none of its models runs on a schedule or when its inputs change. A person's Run still runs."
+          : "Pausing the folder holds the schedule and the inputs-changed starts of every model in it. A person's Run still runs."}
+        {mayPause ? "" : ` ${MAY_NOT_PAUSE}`}
+      </p>
+      <span>
+        <Button
+          size="small"
+          disabled={!mayPause}
+          onClick={() => onPause(folder, !paused, `the folder ${folder}`)}
+        >
+          {paused ? <CirclePlay size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+          {paused ? "Resume the folder" : "Pause the folder"}
+        </Button>
+      </span>
+    </section>
+  );
+}
+
+/** Pause or resume of one model, and what holds it when its folder or the workspace does. */
+function PauseControl({
+  node,
+  mayPause,
+  pausedFolder,
+  onPause,
+}: {
+  node: PipelineNode;
+  mayPause: boolean;
+  pausedFolder: boolean;
+  onPause: (path: string, paused: boolean, what: string) => void;
+}) {
+  const by = node.facts?.pausedBy ?? null;
+  const own = by === "model";
+  if (by === "workspace" || by === "instance")
+    return (
+      <p className="m-0 text-meta text-ink-muted">
+        {by === "workspace"
+          ? "Every model in this workspace is paused."
+          : "Every model on this instance is paused."}{" "}
+        It is resumed where it was paused.
+      </p>
+    );
+  return (
+    <section aria-label="Its schedule" className="flex flex-col gap-2">
+      <h3 className="m-0 text-label text-ink-subtle uppercase">Schedule</h3>
+      <p className="m-0 text-meta text-ink-muted">
+        {own
+          ? "Paused: it does not run on a schedule or when its inputs change. A person's Run still runs."
+          : by === "folder"
+            ? "Its folder is paused, so it does not run on a schedule or when its inputs change."
+            : "Pausing holds its schedule and its inputs-changed starts. A person's Run still runs."}
+        {mayPause ? "" : ` ${MAY_NOT_PAUSE}`}
+      </p>
+      <span className="flex flex-wrap gap-2">
+        {by === "folder" ? null : (
+          <Button size="small" disabled={!mayPause} onClick={() => onPause(node.id, !own, node.id)}>
+            {own ? <CirclePlay size={14} aria-hidden /> : <Pause size={14} aria-hidden />}
+            {own ? "Resume" : "Pause"}
+          </Button>
+        )}
+        {pausedFolder && node.folder ? (
+          <Button
+            size="small"
+            disabled={!mayPause}
+            onClick={() => onPause(node.folder, false, `the folder ${node.folder}`)}
+          >
+            <CirclePlay size={14} aria-hidden />
+            Resume the folder
+          </Button>
+        ) : null}
+      </span>
+    </section>
   );
 }

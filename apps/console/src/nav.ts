@@ -165,6 +165,7 @@ export const WORKSPACE_SECTIONS: Record<
 /** Addresses that belong to another screen in the navigation: a flow's run is a run. */
 const SECTION_ALIASES: Record<string, string> = {
   "flow-runs": "runs",
+  "pipeline-runs": "runs",
   changes: "release",
   deployments: "release",
 };

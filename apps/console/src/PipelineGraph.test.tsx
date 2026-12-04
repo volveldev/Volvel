@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { NO_RUNNER, PipelineGraph } from "./pipelines/PipelineGraph.tsx";
+import { PipelineGraph } from "./pipelines/PipelineGraph.tsx";
 import { show } from "./testing.tsx";
 
 configure({ asyncUtilTimeout: 15_000 });
@@ -47,18 +47,69 @@ const DRAFTED = {
 
 /** Whether the window is a tablet's or wider: running is offered from there up. */
 let wide = false;
+/** What `GET /models/status` answers, and the writes the test saw. */
+let status: unknown = { runsAtOnce: 4, pausedFolders: [], models: [] };
+let statusFails = false;
+let posted: { path: string; method: string; body: unknown }[] = [];
+let runRefusal: { status: number; message: string } | undefined;
+
+const fact = (path: string, over: Record<string, unknown> = {}) => ({
+  path,
+  folder: "sales",
+  current: null,
+  last: null,
+  lastSucceededAt: null,
+  inputsChanged: false,
+  stale: false,
+  paused: false,
+  pausedBy: null,
+  nextRunAt: null,
+  ...over,
+});
+const ended = (status: string, over: Record<string, unknown> = {}) => ({
+  id: "mr1",
+  pipelineRunId: "pr1",
+  status,
+  finishedAt: "2026-12-04T10:00:00Z",
+  error: null,
+  rows: null,
+  ...over,
+});
 
 beforeEach(() => {
   history.replaceState(null, "", "/");
   wide = false;
+  status = { runsAtOnce: 4, pausedFolders: [], models: [] };
+  statusFails = false;
+  posted = [];
+  runRefusal = undefined;
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
     media: query,
     addEventListener: () => {},
     removeEventListener: () => {},
   }));
-  vi.stubGlobal("fetch", async (address: string) => {
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
     const [path, query] = address.split("?");
+    const method = init?.method ?? "GET";
+    if (method !== "GET") {
+      posted.push({
+        path: path as string,
+        method,
+        body: init?.body ? JSON.parse(init.body as string) : undefined,
+      });
+      if (path === `${api}/models/run` && runRefusal)
+        return new Response(JSON.stringify({ code: "refused", title: runRefusal.message }), {
+          status: runRefusal.status,
+        });
+      if (path === `${api}/models/run`)
+        return new Response(JSON.stringify({ pipelineRun: { id: "pr9" } }), { status: 201 });
+      return new Response(null, { status: 204 });
+    }
+    if (path === `${api}/models/status`)
+      return statusFails
+        ? new Response(JSON.stringify({ error: { message: "no" } }), { status: 500 })
+        : new Response(JSON.stringify(status), { status: 200 });
     const body =
       path === `${api}/models/graph`
         ? query?.includes("drafts")
@@ -98,7 +149,7 @@ test("on a phone, the graph is its list in run order, each model with its status
     expect.stringContaining("sales/daily"),
     expect.stringContaining("sales/weekly"),
   ]);
-  // Until the runner records a run (#401), no model has been built.
+  // No run has been recorded for either.
   expect(within(list).getAllByText("Never built")).toHaveLength(2);
   fireEvent.click(within(list).getAllByText("sales/daily")[0] as HTMLElement);
   const drawer = await screen.findByRole("dialog");
@@ -118,7 +169,45 @@ test("with drafts, a model only a draft makes is marked, with what starts it as 
   expect(monthly.textContent).toContain("Draft, never deployed");
 });
 
-test("from a tablet up, running a model shows what it changes first, and says why it cannot run yet", async () => {
+test("each model shows the status the runner gives it, a paused one as paused", async () => {
+  status = {
+    runsAtOnce: 4,
+    pausedFolders: [],
+    models: [
+      fact("sales/daily", { last: ended("succeeded"), lastSucceededAt: "2026-12-04T10:00:00Z" }),
+      fact("sales/weekly", { last: ended("succeeded"), paused: true, pausedBy: "model" }),
+    ],
+  };
+  show(<PipelineGraph root={root} link={link} editable />);
+  const list = await screen.findByLabelText("Models in run order");
+  await waitFor(() => expect(within(list).getByText("Paused")).toBeTruthy());
+  expect(within(list).getByText("Fresh")).toBeTruthy();
+});
+
+test("a failed run shows as failed, and one whose input moved on as stale", async () => {
+  status = {
+    runsAtOnce: 4,
+    pausedFolders: [],
+    models: [
+      fact("sales/daily", {
+        last: ended("failed", { error: { code: "x", message: "No column day." } }),
+      }),
+      fact("sales/weekly", { last: ended("succeeded"), inputsChanged: true }),
+    ],
+  };
+  show(<PipelineGraph root={root} link={link} editable />);
+  const list = await screen.findByLabelText("Models in run order");
+  await waitFor(() => expect(within(list).getByText("Failed")).toBeTruthy());
+  expect(within(list).getByText("Stale")).toBeTruthy();
+});
+
+test("when the runs cannot be read, it says the statuses are not known", async () => {
+  statusFails = true;
+  show(<PipelineGraph root={root} link={link} editable />);
+  expect(await screen.findByText(/statuses shown are not known/)).toBeTruthy();
+});
+
+test("from a tablet up, a run shows what it changes first, then starts and says where to follow it", async () => {
   wide = true;
   history.replaceState(null, "", "/?view=list&model=sales/daily");
   show(<PipelineGraph root={root} link={link} editable />);
@@ -128,10 +217,51 @@ test("from a tablet up, running a model shows what it changes first, and says wh
   const sheet = await screen.findByRole("dialog", { name: "Run with what reads it" });
   const impact = within(sheet).getByRole("region", { name: "What this changes" });
   expect(impact.textContent).toContain("This run and the models after it change 2 tables");
-  expect(within(sheet).getAllByText(NO_RUNNER).length).toBeGreaterThan(0);
-  expect(
-    (within(sheet).getByRole("button", { name: /Run 2 models/ }) as HTMLButtonElement).disabled,
-  ).toBe(true);
+  fireEvent.click(within(sheet).getByRole("button", { name: /Run 2 models/ }));
+  await waitFor(() =>
+    expect(posted).toContainEqual({
+      path: `${api}/models/run`,
+      method: "POST",
+      body: { model: "sales/daily", downstream: true },
+    }),
+  );
+  expect(await screen.findByText("Started a run of 2 models.")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
+    `${link}/pipeline-runs/pr9`,
+  );
+});
+
+test("running one model alone asks for that model only, and a refusal is said in the sheet", async () => {
+  wide = true;
+  runRefusal = { status: 409, message: "This model is paused by its workspace." };
+  history.replaceState(null, "", "/?view=list&model=sales/daily");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
+  fireEvent.click(await within(drawer).findByRole("button", { name: "Run…" }));
+  const sheet = await screen.findByRole("dialog", { name: "Run this model" });
+  fireEvent.click(within(sheet).getByRole("button", { name: "Run" }));
+  expect(await within(sheet).findByText(/paused by its workspace/)).toBeTruthy();
+  expect(posted[0]?.body).toEqual({ model: "sales/daily" });
+});
+
+test("a model held by its folder offers to resume the folder", async () => {
+  wide = true;
+  status = {
+    runsAtOnce: 4,
+    pausedFolders: ["sales"],
+    models: [fact("sales/daily", { last: ended("succeeded"), paused: true, pausedBy: "folder" })],
+  };
+  history.replaceState(null, "", "/?view=list&model=sales/daily");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
+  fireEvent.click(await within(drawer).findByRole("button", { name: "Resume the folder" }));
+  await waitFor(() =>
+    expect(posted).toContainEqual({
+      path: `${api}/models/pauses/sales`,
+      method: "DELETE",
+      body: undefined,
+    }),
+  );
 });
 
 test("a workspace with no models says what a model is and where it is written", async () => {

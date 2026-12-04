@@ -418,6 +418,16 @@ export const PERMISSION_KINDS: readonly PermissionKind[] = [
     },
   },
   {
+    kind: "model_run",
+    label: "Model runs",
+    group: "Data",
+    scope: "workspace",
+    verbs: {
+      read: "See the runs of models: what each wrote, its tests and its errors.",
+      write: "Run a model, with what reads it, and cancel and retry its runs.",
+    },
+  },
+  {
     kind: "sql",
     label: "Queries in SQL",
     group: "Data",

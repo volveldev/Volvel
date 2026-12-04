@@ -76,6 +76,7 @@ export const HELD_AGAIN: Readonly<Record<string, LockMode | null>> = {
   flow: null,
   flow_run: null,
   interface: null,
+  model_run: null,
   resource: null,
   run: null,
   script: null,

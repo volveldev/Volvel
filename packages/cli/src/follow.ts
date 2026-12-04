@@ -95,7 +95,11 @@ async function readStream(
     response = await fetch(
       `${settings.url.replace(/\/+$/, "")}/api/v1/tenants/${tenantId}/stream`,
       {
-        headers: { authorization: `Bearer ${settings.token}`, accept: "text/event-stream" },
+        headers: {
+          authorization: `Bearer ${settings.token}`,
+          accept: "text/event-stream",
+          "x-volvel-client": "cli",
+        },
         signal,
       },
     );

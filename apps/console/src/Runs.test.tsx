@@ -467,3 +467,137 @@ test("a viewer is offered no Cancel, Cancel by age or Run again, and an operator
   fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
   expect(await screen.findByRole("menuitem", { name: "Run again…" })).toBeTruthy();
 });
+
+/** The list holds one pipeline run, a model's, and the pipeline run's page answers. */
+function serveModelRun(state = "failed") {
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    asked.push(address);
+    const path = address.split("?")[0] as string;
+    if (init.method === "POST") {
+      sent.push({ address, body: JSON.parse((init.body as string) ?? "null") });
+      return new Response(JSON.stringify({ pipelineRun: { id: "pr2" } }), { status: 201 });
+    }
+    const run = {
+      id: "pr1",
+      status: state === "canceled" ? "cancelled" : state,
+      model: "sales/daily",
+      models: ["sales/daily"],
+      downstream: true,
+      to: [],
+      trigger: "manual",
+      from: "console",
+      retryOf: null,
+      error: "A model failed.",
+      bundleVersion: 3,
+      createdAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+    };
+    const value = path.endsWith("/pipeline-runs/pr1")
+      ? {
+          pipelineRun: run,
+          modelRuns: [
+            {
+              id: "m1",
+              path: "sales/daily",
+              status: "succeeded",
+              rows: { inserted: 120, updated: 0, deleted: 3 },
+              error: null,
+            },
+            {
+              id: "m2",
+              path: "sales/weekly",
+              status: "failed",
+              rows: null,
+              error: { code: "x", message: "No column day." },
+            },
+          ],
+        }
+      : path.endsWith("/activity")
+        ? {
+            items: [
+              {
+                kind: "model",
+                id: "pr1",
+                target: "sales/daily",
+                status: state,
+                state,
+                trigger: "manual",
+                attempt: 1,
+                maxAttempts: 1,
+                error: null,
+                errorSummary: null,
+                tags: [],
+                bundleVersion: 3,
+                createdAt: new Date().toISOString(),
+                startedAt: new Date().toISOString(),
+                finishedAt: state === "running" ? null : new Date().toISOString(),
+              },
+            ],
+            nextCursor: null,
+            counts: {},
+            stateCounts: { [state]: 1 },
+          }
+        : { items: [] };
+    return new Response(JSON.stringify(value), { status: 200 });
+  });
+}
+
+test("a model's run is a row with the model icon, linked to its pipeline run, and Models narrows the list", async () => {
+  serveModelRun();
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  const link = await screen.findByRole("link", { name: "sales/daily" });
+  expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w1/pipeline-runs/pr1");
+  expect(screen.getByRole("img", { name: "Model" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "model" } });
+  await waitFor(() => expect(lists().at(-1)).toContain("kind=model"));
+  expect(location.search).toContain("kind=model");
+});
+
+test("the pipeline and the table in the address narrow the runs, and can be taken off", async () => {
+  serveModelRun();
+  history.replaceState(null, "", "/t/t1/workspaces/w1/runs?folder=sales&table=sales/daily");
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  expect(lists()[0]).toContain("folder=sales");
+  expect(lists()[0]).toContain("table=sales%2Fdaily");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Stop showing only runs in the pipeline sales" }),
+  );
+  await waitFor(() => expect(lists().at(-1)).not.toContain("folder="));
+});
+
+test("a pipeline run chosen shows its model runs: path, state, rows written or the error", async () => {
+  serveModelRun();
+  history.replaceState(null, "", "/t/t1/workspaces/w1/runs?run=pr1");
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  const models = await screen.findByRole("region", { name: "Model runs" });
+  expect(within(models).getByText("sales/weekly")).toBeTruthy();
+  expect(within(models).getByText("No column day.")).toBeTruthy();
+  expect(within(models).getByText("120 added, 0 changed, 3 removed")).toBeTruthy();
+  expect(screen.getByText("A model failed.")).toBeTruthy();
+});
+
+test("Run again on a model's run asks first, then retries that pipeline run", async () => {
+  serveModelRun();
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Run again…" }));
+  const said = await answer("Run again");
+  expect(said).toContain("Run sales/daily again?");
+  await waitFor(() =>
+    expect(sent).toEqual([{ address: `/api/v1${root}/pipeline-runs/pr1/retry`, body: {} }]),
+  );
+});
+
+test("Cancel on a running model run goes to its pipeline run", async () => {
+  serveModelRun("running");
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Cancel" }));
+  await answer("Cancel the run");
+  await waitFor(() =>
+    expect(sent).toEqual([{ address: `/api/v1${root}/pipeline-runs/pr1/cancel`, body: {} }]),
+  );
+});

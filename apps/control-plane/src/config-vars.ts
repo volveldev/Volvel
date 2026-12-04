@@ -105,6 +105,24 @@ export const CONFIG_VARS = {
     description:
       "The most rows one model run may write. A run whose SELECT gives more fails, and the table keeps the rows it had.",
   },
+  MODEL_TEMP_FILE_LIMIT_MB: {
+    group: "Database",
+    default: "1024",
+    description:
+      "The most disk, in megabytes, one statement of a model's run may spill to Postgres's temporary files before it is stopped. 0 for no limit. Set on the models' connections when Postgres lets the data role have it (Postgres 15 and later, with the owner role able to grant it).",
+  },
+  MODEL_RUNS_AT_ONCE: {
+    group: "Database",
+    default: "2",
+    description:
+      "How many model runs a workspace runs at once, across every replica, unless its settings say otherwise.",
+  },
+  MODEL_RUNS_PER_REPLICA: {
+    group: "Database",
+    default: "2",
+    description:
+      "How many model runs one replica runs at once, whatever workspace they are of, so that one replica cannot use up its model connections.",
+  },
 
   S3_ENDPOINT: {
     group: "Files",

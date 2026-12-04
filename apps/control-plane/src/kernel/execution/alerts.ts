@@ -13,7 +13,7 @@ import { onTaskEnded, poolOfConnection, queueTask } from "./tasks.js";
  */
 onTaskEnded("deliver", async (kernel, task, outcome, db) => {
   const [table, id] = (task.subject ?? "").split(":") as [string, string | undefined];
-  if (!id || (table !== "run" && table !== "flow_run")) return;
+  if (!id || !(ALERTED as readonly string[]).includes(table)) return;
   const result =
     "result" in outcome
       ? { notified: true }
@@ -24,6 +24,10 @@ onTaskEnded("deliver", async (kernel, task, outcome, db) => {
     where id = ${id} and tenant_id = ${task.tenant_id}
   `.execute(db);
 });
+
+/** The records an alert is kept on: each says, in its `alert`, what was sent. */
+const ALERTED = ["run", "flow_run", "pipeline_run", "model_freshness"] as const;
+type Alerted = (typeof ALERTED)[number];
 
 interface FailedRun {
   id: string;
@@ -114,9 +118,74 @@ export async function alertFlowFailure(
   }
 }
 
+/** The same for a pipeline run that failed (#401): the workspace's alert, as for a flow. */
+export async function alertPipelineFailure(
+  kernel: Kernel,
+  run: {
+    id: string;
+    tenant_id: string;
+    workspace_id: string;
+    model_path: string;
+    error: { message: string } | null;
+  },
+): Promise<void> {
+  await keep(
+    kernel,
+    "pipeline_run",
+    run.id,
+    await alert(kernel, "pipeline_run", {
+      tenantId: run.tenant_id,
+      workspaceId: run.workspace_id,
+      id: run.id,
+      name: run.model_path,
+      attempt: 1,
+      error: run.error?.message ?? "The pipeline run failed.",
+    }),
+  );
+}
+
+/** A model's table past its freshness (#401), through the same alert as a failure. */
+export async function alertModelStale(
+  kernel: Kernel,
+  stale: {
+    id: string;
+    tenant_id: string;
+    workspace_id: string;
+    model_path: string;
+    message: string;
+  },
+): Promise<void> {
+  await keep(
+    kernel,
+    "model_freshness",
+    stale.id,
+    await alert(kernel, "model_freshness", {
+      tenantId: stale.tenant_id,
+      workspaceId: stale.workspace_id,
+      id: stale.id,
+      name: stale.model_path,
+      attempt: 1,
+      error: stale.message,
+    }),
+  );
+}
+
+async function keep(
+  kernel: Kernel,
+  table: Alerted,
+  id: string,
+  outcome: Record<string, unknown> | undefined,
+) {
+  if (!outcome) return;
+  // A worker may have delivered already; what it said stands.
+  await sql`update ${sql.table(table)} set alert = ${JSON.stringify(outcome)}::jsonb || coalesce(alert, '{}'::jsonb) where id = ${id}`.execute(
+    kernel.db,
+  );
+}
+
 async function alert(
   kernel: Kernel,
-  table: "run" | "flow_run",
+  table: Alerted,
   failure: Failure,
 ): Promise<Record<string, unknown> | undefined> {
   const workspace = await kernel.db
@@ -198,7 +267,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `Run failed: ${summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${table === "model_freshness" ? "Table stale" : table === "pipeline_run" ? "Model run failed" : "Run failed"}: ${summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },
@@ -225,10 +294,11 @@ export const ALERT_WINDOW_MS = 10 * 60_000;
  */
 async function gate(
   kernel: Kernel,
-  table: "run" | "flow_run",
+  table: Alerted,
   failure: Failure,
 ): Promise<{ suppressed: true; sameAs: string } | { suppressed: false; missed: number }> {
-  const column = table === "run" ? sql`script_path` : sql`flow_path`;
+  const column =
+    table === "run" ? sql`script_path` : table === "flow_run" ? sql`flow_path` : sql`model_path`;
   return kernel.db.transaction().execute(async (trx) => {
     await sql`select pg_advisory_xact_lock(hashtext(${`alert:${failure.workspaceId}:${table}:${failure.name}`}))`.execute(
       trx,

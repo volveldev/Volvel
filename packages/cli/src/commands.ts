@@ -113,6 +113,12 @@ export const COMMANDS = [
     "Run it on the instance from this build, as a preview and not the deployed version, in a dev workspace, and follow it. Nothing is deployed.",
   ),
   entry(
+    "run",
+    REPOSITORY,
+    "run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>[,<model>…]] [--no-wait] [--json]",
+    "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --to runs from this model to the models named (repeat it or separate them with commas); it cannot go with --downstream. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled. The flags --tenant and --workspace tell it from a script run on this machine.",
+  ),
+  entry(
     "pull",
     REPOSITORY,
     "pull --tenant <slug> --workspace <slug> [--deployed] [--force]",

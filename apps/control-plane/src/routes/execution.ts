@@ -10,7 +10,7 @@ import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/authoring.js";
 import { forgetHealth } from "../kernel/data/health.js";
-import { badRequest, guestStart, HttpError, notFound } from "../kernel/errors.js";
+import { badRequest, conflict, guestStart, HttpError, notFound } from "../kernel/errors.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { bindGroupMember } from "../kernel/execution/bindings.js";
 import {
@@ -1873,7 +1873,11 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   }),
                   type: Type.String(),
                   script: Type.String({ description: "The path of the script or flow it starts." }),
-                  targetKind: Type.Union([Type.Literal("script"), Type.Literal("flow")]),
+                  targetKind: Type.Union([
+                    Type.Literal("script"),
+                    Type.Literal("flow"),
+                    Type.Literal("model"),
+                  ]),
                   event: NullableString,
                   enabled: Type.Boolean(),
                   cron: NullableString,
@@ -2206,7 +2210,11 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           }),
           response: {
             201: Type.Object({
-              kind: Type.Union([Type.Literal("script"), Type.Literal("flow")]),
+              kind: Type.Union([
+                Type.Literal("script"),
+                Type.Literal("flow"),
+                Type.Literal("model"),
+              ]),
               id: Id,
             }),
           },
@@ -2216,6 +2224,11 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const path = wildPath({ "*": body.path });
         const started = await ctx.mutate(async (trx, audit) => {
           const made = await fireScheduleNow(kernel, trx, params.w, path, body.node ?? "");
+          if (made.kind === "none") {
+            throw conflict(
+              "A run of the model is already waiting to start. It will read the newest rows.",
+            );
+          }
           await audit({
             action: "schedule.fired",
             targetType: "schedule",

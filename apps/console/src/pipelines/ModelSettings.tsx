@@ -16,6 +16,7 @@ import {
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useLoad } from "../api.ts";
+import { useMay } from "../kit/Can.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import {
@@ -28,9 +29,12 @@ import {
   writeModeSentence,
 } from "../kit/pipelines.tsx";
 import type { Reference } from "../kit/references.tsx";
-import { Link } from "../router.tsx";
+import { when } from "../ListScreen.tsx";
+import { Link, navigate } from "../router.tsx";
 import { type Policy, RowRulesEditor } from "../screens/RowRules.tsx";
 import { WhenFields } from "../screens/ScheduleForm.tsx";
+import { useStreamConnected } from "../stream.ts";
+import { factsOf, type ModelStatusList } from "./graph.ts";
 import {
   type ModelBody,
   type ModelChange,
@@ -270,8 +274,7 @@ export function ModelSettings({
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Part label="Status">
-        {/* Until the runner records runs (#401), a model has never run: it is drawn so. */}
-        <ModelStatusPill status={modelStatusOf({ last: null })} built={false} explain />
+        <ModelStatusLine root={root} link={link} path={path} deployed={deployed !== undefined} />
         <p className="m-0 text-body-sm text-ink-muted">
           <WriteModeSentence mode={mode} keys={body.mergeKey ?? []} />
         </p>
@@ -847,5 +850,97 @@ function TestFields({
         </div>
       )}
     </fieldset>
+  );
+}
+
+/**
+ * What the runner says of this model (#401): its status as the graph and the lists show it, when
+ * it last ran and what it said, and a way to run it, from the graph, where what the run would
+ * change is shown first. A model only a draft makes has not run: a run runs what is deployed.
+ */
+function ModelStatusLine({
+  root,
+  link,
+  path,
+  deployed,
+}: {
+  root: string;
+  link: string;
+  path: string;
+  deployed: boolean;
+}) {
+  const streaming = useStreamConnected();
+  const answer = useLoad<ModelStatusList>(deployed ? `${root}/models/status` : null, {
+    every: streaming ? undefined : 10_000,
+  });
+  const may = useMay(root, "model_run:write");
+  if (!deployed) {
+    return (
+      <>
+        <ModelStatusPill status="never_built" built={false} explain />
+        <p className="m-0 text-body-sm text-ink-muted">
+          A run runs what is deployed, so it can run once this model is deployed.
+        </p>
+      </>
+    );
+  }
+  if (answer.error && !answer.data) {
+    return (
+      <p className="m-0 flex flex-wrap items-center gap-2 text-body-sm text-danger">
+        Its runs could not be read.
+        <Button size="small" onClick={() => void answer.reload()}>
+          Try again
+        </Button>
+      </p>
+    );
+  }
+  if (!answer.data) return <p className="m-0 text-body-sm text-ink-muted">Reading its runs…</p>;
+  const facts = factsOf(answer.data).get(path);
+  // The model is deployed but the runner has not listed it yet: it has not run.
+  const status = modelStatusOf(facts ?? { last: null });
+  const failed = status === "failed" || status === "blocked" || status === "tests_failing";
+  return (
+    <>
+      <ModelStatusPill status={status} built={Boolean(facts?.last)} explain />
+      {facts?.lastError && failed ? (
+        <p className="m-0 text-body-sm text-danger [overflow-wrap:anywhere]">{facts.lastError}</p>
+      ) : null}
+      <dl className="m-0 flex flex-col gap-1 text-body-sm">
+        {facts?.lastFinishedAt ? (
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-ink-muted">Last run</dt>
+            <dd className="m-0">
+              {facts.pipelineRunId ? (
+                <Link to={`${link}/pipeline-runs/${facts.pipelineRunId}`}>
+                  {when(facts.lastFinishedAt)}
+                </Link>
+              ) : (
+                when(facts.lastFinishedAt)
+              )}
+            </dd>
+          </div>
+        ) : null}
+        {facts?.nextRunAt ? (
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-ink-muted">Next run</dt>
+            <dd className="m-0">{when(facts.nextRunAt)}</dd>
+          </div>
+        ) : null}
+      </dl>
+      <span className="flex flex-wrap items-center gap-2">
+        <Button
+          size="small"
+          disabled={!may("model_run:write")}
+          onClick={() => navigate(`${link}/pipelines/graph?view=list&model=${path}`)}
+        >
+          Run from the graph…
+        </Button>
+        {may("model_run:write") ? null : (
+          <span className="text-meta text-ink-muted">
+            Starting a run needs the model_run:write permission.
+          </span>
+        )}
+      </span>
+    </>
   );
 }

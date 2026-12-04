@@ -213,3 +213,40 @@ test("a run followed while the stream is up is read again now and then, so a mis
     vi.useRealTimers();
   }
 });
+
+test("a model run and a pipeline run have the model statuses and the run log read again (#401)", async () => {
+  show(
+    <Tab>
+      <Watch path="/tenants/t1/workspaces/w1/models/status" />
+      <Watch path="/tenants/t1/workspaces/w2/models/status" />
+    </Tab>,
+  );
+  await screen.findByText("read /tenants/t1/workspaces/w1/models/status");
+  act(() => FakeSource.last?.emit("ready", {}));
+
+  act(() =>
+    FakeSource.last?.emit("model_run", {
+      k: "model_run",
+      w: "w1",
+      id: "m1",
+      s: "running",
+      p: "sales/daily",
+      pipeline: "pr1",
+    }),
+  );
+  await waitFor(() => expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(2));
+  expect(reads("/tenants/t1/workspaces/w2/models/status")).toBe(1);
+
+  // Past the debounce, a pipeline run's end reads them again.
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  act(() =>
+    FakeSource.last?.emit("pipeline_run", {
+      k: "pipeline_run",
+      w: "w1",
+      id: "pr1",
+      s: "succeeded",
+      p: "sales/daily",
+    }),
+  );
+  await waitFor(() => expect(reads("/tenants/t1/workspaces/w1/models/status")).toBe(3));
+});

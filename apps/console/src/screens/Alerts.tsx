@@ -11,7 +11,8 @@ import { Link } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
 
 interface AlertRow {
-  kind: "run" | "flow_run";
+  /** A failed run, flow run or pipeline run, or a model's table past its freshness. */
+  kind: "run" | "flow_run" | "pipeline_run" | "model_stale";
   id: string;
   name: string;
   at: string;
@@ -244,9 +245,19 @@ export function Alerts({
             {shown.map((one) => (
               <li key={one.id} className="flex flex-col gap-0.5 py-2">
                 <span className="flex flex-wrap items-center gap-2">
-                  <Link to={`${link}/runs/${one.id}`} className="font-mono text-code">
+                  <Link
+                    to={
+                      one.kind === "pipeline_run"
+                        ? `${link}/pipeline-runs/${one.id}`
+                        : one.kind === "model_stale"
+                          ? `${link}/pipelines/graph?view=list&model=${encodeURIComponent(one.name)}`
+                          : `${link}/runs/${one.id}`
+                    }
+                    className="font-mono text-code"
+                  >
                     {one.name}
                   </Link>
+                  {one.kind === "model_stale" ? <Badge>Stale</Badge> : null}
                   <span className="text-meta text-ink-muted">{ago(one.at)}</span>
                   {one.notified === true ? (
                     <StatePill state="posted" />

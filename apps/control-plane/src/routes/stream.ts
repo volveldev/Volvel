@@ -22,14 +22,16 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "What changes in the tenant's runs, as server-sent events",
           description:
             "A `text/event-stream` that stays open. Each event names what changed and where, " +
-            "never the data: `run`, `flow_run` and `step` when a status changes, `log` when a " +
+            "never the data: `run`, `flow_run`, `step`, `pipeline_run` and `model_run` when a " +
+            "status changes, `log` when a " +
             "run writes log lines (at most twice a second per run), and `snapshot` when " +
             "events may have been missed, after which everything shown should be read again. " +
             "`presence` `{k, w, p}` says that who is in the draft at `p` changed, never who: " +
             "it is sent where the caller holds `resource:read`, and an editor showing that draft " +
             "reads `GET …/presence/*` again. " +
             "Only what the caller may read is sent: script runs in workspaces where it holds " +
-            "`run:read`, flow runs and steps where it holds `flow_run:read`. A caller with " +
+            "`run:read`, flow runs and steps where it holds `flow_run:read`, pipeline runs and model " +
+            "runs where it holds `model_run:read`. A caller with " +
             "neither anywhere in the tenant, such as an end user of an app, is sent the events " +
             "of the runs and flow runs it started itself, and at most two such streams. " +
             "Otherwise at most five streams per caller. Proxies in front must not buffer the " +
@@ -40,7 +42,7 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           response: {
             200: Type.String({
               description:
-                "`text/event-stream`. Each event's `data` is JSON: `{k, w, id, flow?, node?, s?, p?}`.",
+                "`text/event-stream`. Each event's `data` is JSON: `{k, w, id, flow?, node?, s?, p?, pipeline?}`. `k` is `run`, `flow_run`, `step`, `log`, `pipeline_run` or `model_run`.",
             }),
           },
         },
@@ -55,15 +57,19 @@ export function streamRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .select("id")
           .where("tenant_id", "=", params.t)
           .execute();
-        const may = new Map<string, { scripts: boolean; flows: boolean; drafts: boolean }>();
+        const may = new Map<
+          string,
+          { scripts: boolean; flows: boolean; models: boolean; drafts: boolean }
+        >();
         for (const { id } of workspaces) {
           const at = { tenantId: params.t, workspaceId: id };
-          const [scripts, flows, drafts] = await Promise.all([
+          const [scripts, flows, models, drafts] = await Promise.all([
             ctx.allowed("run:read", at),
             ctx.allowed("flow_run:read", at),
+            ctx.allowed("model_run:read", at),
             ctx.allowed("resource:read", at),
           ]);
-          if (scripts || flows || drafts) may.set(id, { scripts, flows, drafts });
+          if (scripts || flows || models || drafts) may.set(id, { scripts, flows, models, drafts });
         }
         // Someone who may read no runs here follows their own, as `GET runs/:id` lets them
         // read those. Someone with no standing in the tenant is told it is not there, as
