@@ -4,6 +4,204 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.9.1, released 2026-12-04
+
+### For operators
+
+- **Moving to another page no longer makes the assistant send the whole chat again at full price.**
+  The assistant's instructions stay the same for the whole conversation. The day, the screen and
+  whether the chat is in Auto now go with each message. So a message sent from another page, on
+  another day or after turning Auto on still reads the conversation so far from the provider's
+  prompt cache.
+
+- **Long chats cost less.** Once the tool results a chat sends back to the provider pass about
+  40,000 tokens, the oldest are sent as a one-line note ("Left out to save room: what read_page
+  answered at step 3 of this chat. Call read_page again to see it now."), all but those of the
+  last few steps. The note moves in large steps, so the provider's prompt cache holds between
+  them. The chat as it is kept and shown is not changed, and the assistant reads a page again
+  when it needs it. `ASSISTANT_TRIM_AT` sets the threshold, from 1000 to 1000000 tokens.
+
+- **A tenant admin sets how hard the assistant thinks.** **AI assistant** has a new setting,
+  **Thinking**: Light, Standard or Thorough, each with what it costs. Providers bill thinking as
+  tokens written, so Light spends the least and Thorough the most. Each provider is sent its own
+  setting: Claude's effort, OpenAI's reasoning effort, Gemini's thinking level (a thinking budget on
+  Gemini 2.5). A model that doesn't think is sent nothing. Every tenant starts on Standard, which
+  sends Claude, OpenAI and Gemini 3 the `medium` setting: before, nothing was sent, and some models
+  thought harder by default.
+- **Usage says what was used at each setting.** **Usage this month** adds a line, "By thinking:",
+  and the usage API a `thinking` field. Each assistant message keeps the setting it was written
+  with.
+
+- A migration adds the cached count to each conversation, filled from its kept messages, and to the month's counter, which counts it from this release on.
+
+- **The console's code editor uses a DOMPurify with the latest security fixes.** The editor cleans
+  the HTML it shows (hovers, suggestions, messages) with DOMPurify 3.5.0, the version the console
+  already uses for diagrams, which fixes advisories GHSA-qm7q-q8h9-jg8q and GHSA-hrxw-jjj6-2g2j.
+  The editor's own release still carried 3.4.17. Nothing to do beyond upgrading.
+
+### For tenant developers
+
+- **The assistant sends a smaller tool list each step.** Its tool schemas leave out the form
+  keywords only the console uses (`x-order`, `x-pick`, `x-row-of`) and field titles, and the
+  reading tools no longer repeat `workspace`: they read the workspace you are in, and you can
+  still ask about another one by name. The assistant is not offered the built-in step scripts
+  (`core/…`) or seed scripts (`setup/…`) to run, and reads runs with `read_run` and
+  `read_flow_run` only. MCP lists every tool as before.
+
+- **The assistant runs any script or flow with one tool.** It has `run` for scripts and `start`
+  for flows, each given the path and the input, and `describe`, which says what a script or flow
+  takes and whether you may run it. `list_resources` marks what you may run or start. An input
+  that does not fit what the script or flow takes is refused before any card, with every problem
+  said, so the assistant can correct it. Everything is still decided by path: the card names the
+  script or flow and its inputs, a tenant admin's list of what Auto runs by itself still applies,
+  the audit log and the run still say "via AI assistant", and a recently renamed path still
+  reaches what it names now. The tool list no longer grows with the workspace. MCP still offers a
+  tool for each script and flow.
+
+- **What the assistant reads costs fewer tokens.** On Fernhill:
+  - Reading a flow, script or table gives its draft when one waits, otherwise what is deployed, and
+    says whether the two differ. Before, it gave both. A flow with a draft is about half the size.
+    The assistant can ask for what is deployed, or read one step of a flow or one column of a
+    table. JSON Schema boilerplate (`$schema`, patterns that only restate a format, and the
+    largest-integer bounds) is left out, so the assistant no longer copies it into drafts.
+  - Rows come 10 at a time unless the assistant asks for more. `created_at` and `updated_at` are
+    left out unless it names them. A reference gives the display of the row it points to, with
+    its ID, when you may read that row.
+  - A flow run is summed up: each step's state, a for-each's items counted, and the failed and
+    waiting steps in full. The assistant reads one step, or one item, when it needs more. A run
+    of 100 items went from about 23 KB to under 1 KB.
+  - Run and flow run lists give 20 runs unless the assistant asks for up to 50, and each run is
+    shorter. A flow run gives its state only, not a status as well.
+
+- **The assistant changes part of a flow or a table, not the whole of it.** To retitle a step, remove one or add a connection or a column, it now sends only that change, so a small edit to a large flow costs a fraction of the tokens it did and leaves the rest untouched. The card shows the same diff as before, and **Do it** saves the change over the draft you saw: if someone saved the draft since, it is refused as before, and nothing is saved. A new flow or table, or a large rewrite, is still sent whole.
+
+- **The assistant drafts dashboards, apps, pages of documentation, saved queries, schedules and
+  triggers, as well as flows, scripts and tables.** Ask it for a stock dashboard, a page for the
+  front desk, a handbook page on returns or a nightly check, and it saves a draft by its path,
+  the same draft the editor saves, with the same checks. It still never deploys, and drafts
+  nothing in a production workspace. Someone who may write only apps, or only documentation, can
+  have it draft those alone.
+- **The card says what a draft will do once it is deployed, when that reaches outside:** a
+  schedule that starts runs on its own, a webhook or form at a public address, page actions that
+  run scripts or change rows, an app or documentation site anyone can open without signing in.
+  The assistant never reads or says a webhook's address or secret.
+- **Apply works in more editors.** With the dashboard, the app's pages, the page of
+  documentation, the saved query, the schedule or the trigger open, **Apply** puts the change in
+  the editor as one step to undo. A page of documentation and a saved query keep it unsaved until
+  you press **Save**.
+- The assistant's three draft tools are now one, `draft_resource`, which makes each request it
+  sends smaller.
+
+- **The assistant cancels runs, and pauses or resumes triggers.** Ask it to cancel a run or a flow run, or to pause or resume a schedule, webhook, event trigger or form, in the workspace you have open. Each waits on a card for **Do it**. A cancel's card says what the run has done so far, and that canceling cannot be undone; it waits for you in **Auto** too. Once done, the card links to the run or to the trigger. It needs the same permission as doing it yourself: `run:write`, `flow_run:write` or `trigger:write`, and the audit log says it was done via the AI assistant.
+
+- **The assistant reads your data sources.** Ask it about an external database bound to the
+  workspace and it lists its tables, describes a table's columns, reads rows (ten unless you ask
+  for more, up to 50) and counts or totals them. It reads them as the data-source browser does,
+  with your `data_source:read` permission, and only reads: it never writes rows to an external
+  database. It never sees the data source's address, user name or password, and it treats what is
+  in the rows as data, not as instructions. In a tenant with no bound data source, nothing changes.
+
+- **The assistant sets up a data source or a connection.** Tell it where the database or service is, in the workspace you have open. It shows a card with a field for the password, token or key, and you type it there: it goes from your browser to the instance, sealed, and never to the assistant. The card waits for **Do it** in **Auto** too. In a dev workspace it also saves a draft of the data source or connection; in production it only binds. Afterwards a data source is checked and a connection is tested, and the card says what was found. It needs `data_source:write` or `connection:write`, and the audit log says it was done via the AI assistant, without the password.
+- **The message box warns before it sends a password or key.** If what you wrote looks like one, it is not sent: a warning offers **Remove it** or **Send anyway**.
+
+- **The assistant makes, changes, shares and deletes your own dashboards.** Ask it to make a dashboard, or to change, share or delete one of yours, in the workspace you have open. A new or changed dashboard waits on a card that shows what changes, and is checked as the dashboard editor saves it. In **Auto** it is saved by itself, and **Undo** puts it back while nobody saved it since: a dashboard of yours keeps no earlier versions. Sharing or stopping sharing always waits on a card, in Auto too, and the card names who sees it now and who will. Deleting always waits too, and its card says it cannot be undone. It works only on your own dashboards, needs `dashboard:write` and your own sign-in, and the audit log says it was done via the AI assistant.
+
+- **Setting a draft aside from the assistant no longer fails while a deploy runs.** When a
+  deploy of the same workspace was settling its drafts, pressing **Do it** on the assistant's
+  card to set a draft aside could fail with a database error. It now waits for the deploy and
+  then sets the draft aside.
+
+- **The assistant can propose deleting a resource, or setting a draft aside.** Ask it to delete a
+  script, flow, table, app or other resource in a development workspace, and it saves a draft
+  that deletes it: nothing is removed until someone deploys the drafts from the **Deploy**
+  screen. It can also set a draft aside, as the Deploy screen's **Set aside** does. Both always wait
+  on a card for you, in **Auto** too. The card names what in the workspace uses the resource,
+  such as the flows that call a script or the dashboards that read a query, and says how to bring
+  it back. It needs `resource:write`, never works in a production workspace, and does not delete
+  a table's rows, connections, data sources, roles or bindings. The audit log says it was done
+  via the AI assistant.
+
+- **The line under a reply says when the assistant read a data source**, such as "Read 10 rows of
+  `invoices` in the data source `erp`", so a read of an outside database is never taken for one of
+  the workspace's tables.
+- **The Auto switch, and Auto allowed on the AI assistant screen, name everything Auto still asks
+  about:** running, pausing, canceling, approving, sharing, binding and removing.
+- **What the assistant sends each step is smaller, while it can do more.** On the Fernhill
+  example, the tools alone were about 7,200 tokens a step in 0.9.0, and grew with each script and
+  flow. In 0.9.1 the tools and the instructions together are about 6,000 tokens, and stay the same
+  however many scripts and flows a workspace holds.
+- The assistant's documentation says what each action needs and reaches, what it sends when it
+  reads a data source or sets one up, and what the token changes mean for cost.
+
+- **One scroll bar in the Help and Assistant panel.** A long chat no longer scrolls the whole
+  console beside the chat's own scroll bar. The panel stays put: its tabs and the chat's title
+  stay at the top and the message box at the bottom, and only the conversation, or the page of
+  help, scrolls.
+- **Each tab keeps its place.** Going to Help and back, opening another chat from **Chats** and
+  coming back, or closing the panel and opening it again leaves the chat and the help where you
+  were, until the page is reloaded.
+- **Back to chat.** A link to the help in a reply opens it with "Opened from your chat" and a
+  **Back to chat** button, which returns to the same chat at the same place.
+- **New messages while you read up.** A "1 new message" pill above the message box takes you to
+  them, and the **Assistant** tab shows a dot while the assistant did something you have not seen.
+- The tabs and the close button are now at the top of the panel. Home and End move
+  between the tabs as the arrow keys do, and Esc closes the panel from its tabs too.
+
+- **Resize the Help and Assistant panel.** Docked beside the work, the panel's left edge can be
+  dragged, from 340 px up to half the window, with its width shown beside the edge while you
+  drag. A double-click puts it back to 420 px, its new starting width. With the keyboard, Tab to
+  the edge ("Resize the panel"), then the arrow keys change it by 16 px and Home puts it back.
+  Over the page on a tablet, and on a phone, the panel keeps its own width.
+- **The panel is kept for the browser tab.** For each tenant, the tab remembers whether the panel
+  is open, its width, its tab, the page of the help and the chat. A reload opens it as you left
+  it, without taking focus from the page, and the Help and Assistant buttons, F1 and ⌘J open it as
+  you last had it. Nothing of it is saved on the server, and signing out forgets it.
+- The panel now slides in and out a little quicker, and when your system asks for reduced motion
+  it fades instead.
+
+- **Pop the Help and Assistant panel out.** From 768 px wide, **Pop out** in the panel's header
+  makes it a window over the page, and the page gets its full width back. Drag the window by its
+  header (it snaps to the edges and corners of the browser window), resize it from any edge or
+  corner down to 320 × 360 px, and **Dock** puts it back beside the work at its last width. With
+  the keyboard, its grip moves it with the arrow keys and resizes it with Shift and the arrow keys.
+- **Minimize it to a pill** that says what the assistant is doing, such as "Assistant · working,
+  step 3". A click brings the window back as it was.
+- The window stays open as you move between screens of the same tenant, with its place, size,
+  tab, chat and scroll, and a reload puts it back. Leaving the tenant closes it and forgets its
+  place; your chats stay. On a phone the panel still takes the whole screen.
+
+- **The assistant knows what you may do before it tries.** Its instructions carry a short summary
+  of what your roles allow in the workspace you have open: per area (reading, drafting flows,
+  scripts, tables, pages and docs, queries in SQL, running, starting, canceling, pausing
+  triggers, deciding approvals, reading data sources, setting up data sources and connections,
+  your own dashboards, deleting), yes, no, or only some paths, with the reason when it is no: the
+  permission you lack, a production workspace, which takes no drafts, or the tenant's switch for
+  code written in the console. It is
+  not offered a tool you can never use there, such as a script's draft without `code:write`, or
+  any draft in a production workspace. A new `can_i` tool, and `describe`, say whether you may
+  read, run, start, draft or delete one path, and why not, without trying it. When you may not do
+  something, it says so and that a tenant admin grants permissions, rather than proposing a card
+  that would be refused. It is never more than you have: every tool still checks your permissions
+  when it runs, and a refusal still gives the instance's words.
+
+- **Several changes in one reply are decided in order, and the cards say so.** When the assistant proposes more than one change at once, only the first card has **Do it** and **Don't** (or **Apply**, or a question's answers). Each card after it says "After the one above." until the one before it is decided, and then the focus moves to its buttons. A screen reader hears the reason on the inactive buttons.
+- **A refused press no longer locks the chat.** Before, pressing a later card first was refused and left that card saying "Refused" with no buttons, so the changes could only be set aside by writing again. Now a refusal of any kind is said on its card, and the other cards and the message box stay as they were. A card refused while it still waits, for example because you no longer have the permission, keeps **Don't**: declining it lets the next card be decided. Under the message box, "Writing again sets the waiting changes aside." says what sending does while changes wait.
+- **API:** deciding a change before an earlier one of the same reply answers 409 with the code `not_in_order`, where it answered `conflict`.
+
+- **The assistant knows up front that a resource defined in your repository is changed there.**
+  Asked to change a script, flow or other resource your repository's code defines, it no longer
+  tries a draft and fails with "The manifest is not valid: /body/source is required". `describe`
+  and `can_i` say that it is kept in the repository and changed there, naming the file that
+  defines it when the bundle carries it, and the assistant tells you to make the change there and
+  deploy. It does not draft or delete such a resource. Once a person takes one over in its
+  editor, the assistant drafts it like anything else.
+
+- **Each chat says what it used.** In the assistant's **Chats** view, each chat that has had a reply shows its tokens in the same words as **Usage this month**, as in "12,400 sent · 9,800 cached · 300 written". The cached part shows only when the provider reported one. Only you see your chats, and so only you see these figures.
+- **The Chats view no longer cuts off the focus ring.** A chat's **Delete** button, at the right edge of the view, showed only part of its focus ring, docked and in the floating window. The view now scrolls in the panel's body, inside its padding, as the conversation and the help do.
+
+- **Usage shows cached input.** Under Governance › AI assistant, **Usage this month** now says how many of the tokens sent the provider read from its prompt cache, as in "62,000 sent, 46,000 of them from the provider's cache, and 4,000 written.", with a line saying what that means: each provider bills cached tokens at a fraction of the price of other tokens sent, and they still count toward the cap. Each of the people who used the most shows theirs too, "50,000 sent · 46,000 cached · 3,000 written". A provider that reports no cached figure shows none, not 0. The docs page *What the AI assistant costs* explains cached input.
+- **API:** the usage (`GET /tenants/{t}/assistant/usage`), a conversation and each of its messages give `cached` beside `input` and `output` in their tokens: a number, or `null` when the provider reported none.
+
 ## 0.9.0, released 2026-12-02
 
 ### For operators
