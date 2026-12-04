@@ -757,8 +757,9 @@ export function RunsWorkbench({
     },
     {
       header: "Target",
-      // A path or a model name stays readable at every width: the table scrolls before it is squeezed.
-      wide: true,
+      // From a tablet up a path or a model name keeps 14rem. On a phone the state keeps its room
+      // (a wide target there squeezed "Waiting for approval" to a few letters a line).
+      width: "md:min-w-[14rem] 3xl:w-[20rem]",
       cell: (one) => (
         <span className="flex min-w-0 items-center gap-1.5">
           <KindIcon kind={one.kind} />
