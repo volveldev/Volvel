@@ -19,8 +19,12 @@ const shot = (name, address, setup, ready, extra = {}) => ({
   ...extra,
 });
 
-/** Asks the assistant a question as a person does: type it, press Enter. */
-const ask = (text) => [{ type: text }, { press: "Enter" }];
+/**
+ * Asks the assistant a question as a person does: click the composer, type, press Enter. The click
+ * is needed: each shot reloads its address, and a panel put back by a reload leaves the focus
+ * where it is (#416), so the composer does not have it.
+ */
+const ask = (text) => [{ click: COMPOSER }, { type: text }, { press: "Enter" }];
 
 export default [
   // The tenant admin's screen, with the assistant turned on and the scripted provider.
@@ -56,7 +60,6 @@ export default [
   // Setting up a data source (#379): the card with its password field. Nothing is typed or pressed.
   shot("console/assistant-binding", "sources?assistant=", "assistant-sandbox", [COMPOSER], {
     steps: [
-      { click: COMPOSER },
       ...ask("Connect the old records database"),
       // A password field has no role of its own: it is found by its place on the card.
       { css: "[data-binding-secret] input[type=password]" },
@@ -72,8 +75,6 @@ export default [
     {
       steps: [
         { click: { role: "switch", name: "Auto" } },
-        // The switch keeps the focus: the message is typed in the composer.
-        { click: COMPOSER },
         ...ask("In Auto, draft the large orders flow"),
         {
           within: { role: "log", name: "Conversation" },

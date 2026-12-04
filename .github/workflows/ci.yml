@@ -583,6 +583,13 @@ jobs:
           E2E_FERNHILL: ${{ matrix.fernhill && '1' || '0' }}
           # Each spec's time, for the groups to be cut by (scripts/browser-groups.mjs record).
           E2E_TIMES: ${{ github.workspace }}/browser-times.json
+          # The assistant's pictures, taken by the group that holds screenshots.spec.ts, into a
+          # folder of the runner's: their scripted turns are found to work before a tag, not by
+          # the release (0.9.1 waited on one). They press nothing, so Fernhill is left as it was;
+          # the Auto picture, which saves drafts by itself, waits for the release.
+          SCREENSHOTS: "1"
+          SCREENSHOTS_ONLY: console/assistant-settings,console/assistant-change,console/assistant-binding,console/assistant-help-link,console/assistant-window,console/assistant-phone
+          SCREENSHOTS_OUT: ${{ runner.temp }}/screenshots
         run: pnpm e2e
       - name: Logs
         if: failure()
