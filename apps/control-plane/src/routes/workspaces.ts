@@ -52,6 +52,10 @@ const Workspace = Type.Object({
       "True while an operator has paused every trigger in the instance, whatever `triggersPaused` says. The operator's reason is not given here.",
   }),
   concurrencyLimit: Type.Integer({ description: "How many runs may be in progress at once." }),
+  modelRunsAtOnce: Type.Integer({
+    description:
+      "How many model runs run at once here: what was set, or the instance's default (`MODEL_RUNS_AT_ONCE`, 2) when nothing was. The rest wait their turn.",
+  }),
   timeZone: Type.String({
     description:
       "The IANA zone schedules here are written in unless they say otherwise, such as Europe/Berlin.",
@@ -77,11 +81,12 @@ interface WorkspaceRow {
   linked_workspace_id: string | null;
   triggers_paused: boolean;
   concurrency_limit: number;
+  model_runs_at_once?: number | null;
   time_zone?: string;
   failure_alert: { script?: string; notify?: string };
   created_at: Date;
 }
-const toWorkspace = (row: WorkspaceRow, pausedByInstance: boolean) => ({
+const toWorkspace = (row: WorkspaceRow, pausedByInstance: boolean, modelRunsByDefault: number) => ({
   id: row.id,
   tenantId: row.tenant_id,
   slug: row.slug,
@@ -91,6 +96,7 @@ const toWorkspace = (row: WorkspaceRow, pausedByInstance: boolean) => ({
   triggersPaused: row.triggers_paused,
   pausedByInstance,
   concurrencyLimit: row.concurrency_limit,
+  modelRunsAtOnce: row.model_runs_at_once ?? modelRunsByDefault,
   timeZone: row.time_zone ?? "UTC",
   failureAlert: row.failure_alert,
   createdAt: iso(row.created_at),
@@ -102,6 +108,7 @@ const shellOf = (whole: ReturnType<typeof toWorkspace>) => ({
   onlyInside: true,
   linkedWorkspaceId: null,
   concurrencyLimit: 0,
+  modelRunsAtOnce: 0,
   failureAlert: {},
 });
 
@@ -240,7 +247,11 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         if (whole.allowed) {
           // Goes through authorize so that operator access is recorded.
           await ctx.authorize("workspace:read", { tenantId: params.t });
-          return { items: rows.map((row) => toWorkspace(row, byInstance)) };
+          return {
+            items: rows.map((row) =>
+              toWorkspace(row, byInstance, kernel.config.limits.modelRunsAtOnce),
+            ),
+          };
         }
         const readable: typeof rows = [];
         // A workspace where the caller holds a grant on a resource is listed for its name alone.
@@ -264,8 +275,8 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         return {
           items: listed.map((row) =>
             inside.includes(row)
-              ? shellOf(toWorkspace(row, byInstance))
-              : toWorkspace(row, byInstance),
+              ? shellOf(toWorkspace(row, byInstance, kernel.config.limits.modelRunsAtOnce))
+              : toWorkspace(row, byInstance, kernel.config.limits.modelRunsAtOnce),
           ),
         };
       },
@@ -327,7 +338,15 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           });
           return row;
         });
-        return reply.code(201).send(toWorkspace(workspace, await instanceTriggersPaused(kernel)));
+        return reply
+          .code(201)
+          .send(
+            toWorkspace(
+              workspace,
+              await instanceTriggersPaused(kernel),
+              kernel.config.limits.modelRunsAtOnce,
+            ),
+          );
       },
     );
 
@@ -401,7 +420,11 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .selectAll()
           .where("id", "=", params.w)
           .executeTakeFirstOrThrow();
-        const whole = toWorkspace(row, await instanceTriggersPaused(kernel));
+        const whole = toWorkspace(
+          row,
+          await instanceTriggersPaused(kernel),
+          kernel.config.limits.modelRunsAtOnce,
+        );
         return ctx.insideOnly ? shellOf(whole) : whole;
       },
     );
@@ -412,7 +435,7 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         config: { access: access.workspace("workspace:write") },
         schema: {
           summary:
-            "Change a workspace's name, link, run limit or failure alert, or pause its triggers",
+            "Change a workspace's name, link, run limits or failure alert, or pause its triggers",
           description:
             "The type cannot be changed. While `triggersPaused` is true, nothing in the " +
             "workspace starts by itself: schedules do not fire, webhooks answer 503 and " +
@@ -425,6 +448,14 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             linkedWorkspaceId: Type.Optional(NullableId),
             triggersPaused: Type.Optional(Type.Boolean()),
             concurrencyLimit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })),
+            modelRunsAtOnce: Type.Optional(
+              Type.Integer({
+                minimum: 1,
+                maximum: 10,
+                description:
+                  "How many model runs run at once here, from 1 to 10. More at once is more load on the database. The runner reads it as each model is queued: no restart.",
+              }),
+            ),
             timeZone: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
             failureAlert: Type.Optional(
               Type.Object(
@@ -496,6 +527,9 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               linked_workspace_id: linked,
               triggers_paused: body.triggersPaused ?? current.triggers_paused,
               concurrency_limit: body.concurrencyLimit ?? current.concurrency_limit,
+              ...(body.modelRunsAtOnce !== undefined
+                ? { model_runs_at_once: body.modelRunsAtOnce }
+                : {}),
               time_zone: body.timeZone ?? current.time_zone,
               ...(body.failureAlert ? { failure_alert: JSON.stringify(body.failureAlert) } : {}),
             })
@@ -523,13 +557,18 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               name: updated.name,
               linkedWorkspaceId: linked,
               concurrencyLimit: updated.concurrency_limit,
+              modelRunsAtOnce: updated.model_runs_at_once,
               timeZone: updated.time_zone,
               failureAlert: updated.failure_alert,
             },
           });
           return updated;
         });
-        return toWorkspace(row, await instanceTriggersPaused(kernel));
+        return toWorkspace(
+          row,
+          await instanceTriggersPaused(kernel),
+          kernel.config.limits.modelRunsAtOnce,
+        );
       },
     );
 

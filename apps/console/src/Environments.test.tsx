@@ -482,6 +482,30 @@ test("a workspace's run limit is set from its settings, from 1 to 1000, saved wi
   await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ concurrencyLimit: 5 }));
 });
 
+test("model runs at once are set from the workspace's settings, from 1 to 10, with what more costs (#491)", async () => {
+  routes[`GET /api/v1${base}/workspaces/w-dev`] = () => [
+    200,
+    { timeZone: "UTC", concurrencyLimit: 20, modelRunsAtOnce: 2 },
+  ];
+  routes[`PATCH /api/v1${base}/workspaces/w-dev`] = () => [200, {}];
+  show(<WorkspaceSettings base={base} tenantId="t1" workspace={dev} reload={() => {}} />);
+  const field = (await screen.findByLabelText("Model runs at once")) as HTMLInputElement;
+  await waitFor(() => expect(field.value).toBe("2"));
+  expect(screen.getByText(/More at once means more load on the database\./)).toBeTruthy();
+  fireEvent.input(field, { target: { value: "11" } });
+  expect(await screen.findByText("A whole number from 1 to 10.")).toBeTruthy();
+  // The name is not blamed for a limit out of range.
+  expect(screen.queryByText("A workspace needs a name.")).toBeNull();
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  expect(sent("PATCH")).toHaveLength(0);
+  expect(
+    await screen.findByText(/Model runs at once must be a whole number from 1 to 10/),
+  ).toBeTruthy();
+  fireEvent.input(field, { target: { value: "4" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+  await waitFor(() => expect(sent("PATCH")[0]?.body).toEqual({ modelRunsAtOnce: 4 }));
+});
+
 test("a run limit left empty is saved with the other settings, and says it stays as it is (P31)", async () => {
   routes[`GET /api/v1${base}/workspaces/w-dev`] = () => [
     200,

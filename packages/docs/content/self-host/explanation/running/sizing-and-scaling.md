@@ -97,7 +97,7 @@ Every tenant's table requests share one pool of connections per replica, on the 
 | `MODEL_STATEMENT_TIMEOUT_MS` | 300000 | How long one statement of a model's run may take. Past it the run fails and its table keeps the rows it had. |
 | `MODEL_ROWS_MOST` | 1000000 | The most rows one model run may write. A run whose SELECT gives more fails, and its table keeps the rows it had. |
 | `MODEL_TEMP_FILE_LIMIT_MB` | 1024 | The most disk one statement of a model's run may spill to Postgres's temporary files. Past it the run fails and its table keeps the rows it had. 0 for no limit. |
-| `MODEL_RUNS_AT_ONCE` | 2 | Model runs one workspace runs at once, across every replica. |
+| `MODEL_RUNS_AT_ONCE` | 2 | Model runs one workspace runs at once, across every replica, until a tenant admin sets **Model runs at once** (1 to 10) in the workspace's settings. |
 | `MODEL_RUNS_PER_REPLICA` | 2 | Model runs one replica runs at once, whatever workspace they are of. Keep it at most `MODEL_POOL_SIZE`. |
 
 Model runs have a pool of their own, so a run that takes minutes never holds a connection a page or a query needs. Its connections are opened only when a model runs.

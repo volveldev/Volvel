@@ -7,6 +7,7 @@ import { ask, failureText, notify, takenText } from "../ask.tsx";
 // The editor is large and is loaded when a query is first written.
 import type { CodeEditorHandle } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
+import { PermissionTo } from "../kit/Can.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
@@ -674,8 +675,9 @@ export function Queries({
             <Notice tone="plain">
               {editable ? (
                 <>
-                  You can run queries here but not keep them: that takes the permission to write
-                  resources (<code>resource:write</code>). Ask whoever manages roles in this tenant.
+                  You can run queries here but not keep them: that takes{" "}
+                  <PermissionTo permission="resource:write" />. Ask whoever manages roles in this
+                  tenant.
                 </>
               ) : (
                 <>
@@ -691,8 +693,8 @@ export function Queries({
           {keep.clashed ? <DraftClash what="query" mine={() => text} onTake={takeTheirs} /> : null}
           {schema.data.maySql ? null : (
             <Notice tone="plain">
-              You cannot write or run SQL: that takes the permission to read with SQL (
-              <code>sql:read</code>), which a role has only when it names it.{" "}
+              You cannot write or run SQL: that takes <PermissionTo permission="sql:read" />, which
+              a role has only when it names it.{" "}
               {byName
                 ? "This query is deployed, so it can be run by name."
                 : current

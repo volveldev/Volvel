@@ -12,7 +12,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, api, apiFetch, useLoad } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { Can, useNeeds } from "../kit/Can.tsx";
-import { count, endSentence } from "../kit/format.ts";
+import { count, counted, endSentence } from "../kit/format.ts";
 import { ListCollection } from "../kit/ListCollection.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import {
@@ -201,9 +201,34 @@ export function WorkspaceControls({
 }
 
 /**
+ * A whole number a workspace's settings screen changes, such as a limit: `null` while it is not
+ * touched, `undefined` while it is emptied (which keeps what is stored: there is no workspace
+ * without one), and whether what was typed is out of `min`..`max`.
+ */
+function useWholeSetting(stored: number | undefined, min: number, max: number) {
+  const [typed, setTyped] = useState<number | undefined | null>(null);
+  const bad =
+    typed !== null &&
+    typed !== undefined &&
+    (!Number.isInteger(typed) || typed < min || typed > max);
+  return {
+    typed,
+    set: setTyped,
+    reset: () => setTyped(null),
+    shown: typed === null ? stored : typed,
+    bad,
+    changed: typed !== null && typed !== undefined && typed !== stored,
+    hint:
+      typed === undefined && stored !== undefined
+        ? `Left empty, it stays at ${stored}.`
+        : `${min} to ${max}.`,
+  };
+}
+
+/**
  * A workspace's settings screen. Its settings (where it promotes to, its time
- * zone) are changed together and saved from the bar at the foot; pausing,
- * copying and deleting are actions, and act at once.
+ * zone, its limits) are changed together and saved from the bar at the foot;
+ * pausing, copying and deleting are actions, and act at once.
  */
 export function WorkspaceSettings({
   base,
@@ -217,10 +242,14 @@ export function WorkspaceSettings({
   reload: () => void;
 }) {
   const root = `${base}/workspaces/${workspace.id}`;
-  const detail = useLoad<{ timeZone?: string; concurrencyLimit?: number }>(root);
+  const detail = useLoad<{
+    timeZone?: string;
+    concurrencyLimit?: number;
+    modelRunsAtOnce?: number;
+  }>(root);
   const storedZone = detail.data?.timeZone ?? "UTC";
-  const storedLimit = detail.data?.concurrencyLimit;
-  const [limit, setLimit] = useState<number | undefined | null>(null);
+  const limit = useWholeSetting(detail.data?.concurrencyLimit, 1, 1000);
+  const modelRuns = useWholeSetting(detail.data?.modelRunsAtOnce, 1, 10);
   const [zone, setZone] = useState<string>();
   const [linked, setLinked] = useState<string | null>();
   const [name, setName] = useState<string>();
@@ -230,16 +259,10 @@ export function WorkspaceSettings({
     timeZone: zone ?? storedZone,
     linkedWorkspaceId: linked !== undefined ? linked : workspace.linkedWorkspaceId,
   };
-  const shownLimit = limit === null ? storedLimit : limit;
-  // Emptied, the field means the limit stays as it is: there is no workspace without one.
-  const limitBad =
-    limit !== null &&
-    limit !== undefined &&
-    (!Number.isInteger(limit) || limit < 1 || limit > 1000);
-  const limitChanged = limit !== null && limit !== undefined && limit !== storedLimit;
-  const blank = draft.name.trim() === "" || limitBad;
+  const blank = draft.name.trim() === "" || limit.bad || modelRuns.bad;
   const dirty =
-    limitChanged ||
+    limit.changed ||
+    modelRuns.changed ||
     draft.name.trim() !== workspace.name ||
     draft.timeZone !== storedZone ||
     draft.linkedWorkspaceId !== workspace.linkedWorkspaceId;
@@ -247,16 +270,19 @@ export function WorkspaceSettings({
     setName(undefined);
     setZone(undefined);
     setLinked(undefined);
-    setLimit(null);
+    limit.reset();
+    modelRuns.reset();
   };
   const save = async () => {
     if (blank) {
       // The field says what is wrong, but at a phone's width it is out of sight: say it here too.
       notify.error(
         new Error(
-          limitBad
+          limit.bad
             ? "The run limit must be a whole number from 1 to 1000. Correct it, then save."
-            : "A workspace needs a name. Give it one, then save.",
+            : modelRuns.bad
+              ? "Model runs at once must be a whole number from 1 to 10. Correct it, then save."
+              : "A workspace needs a name. Give it one, then save.",
         ),
       );
       return;
@@ -266,7 +292,8 @@ export function WorkspaceSettings({
       await api.patch(root, {
         ...(draft.name.trim() !== workspace.name ? { name: draft.name.trim() } : {}),
         ...(draft.timeZone !== storedZone ? { timeZone: draft.timeZone } : {}),
-        ...(limitChanged ? { concurrencyLimit: limit } : {}),
+        ...(limit.changed ? { concurrencyLimit: limit.typed } : {}),
+        ...(modelRuns.changed ? { modelRunsAtOnce: modelRuns.typed } : {}),
         ...(draft.linkedWorkspaceId !== workspace.linkedWorkspaceId
           ? { linkedWorkspaceId: draft.linkedWorkspaceId }
           : {}),
@@ -301,7 +328,7 @@ export function WorkspaceSettings({
                 required
                 onChange={setName}
                 hint={`What people read in lists and the switcher. Its address, ${workspace.slug}, does not change.`}
-                {...(blank ? { error: "A workspace needs a name." } : {})}
+                {...(draft.name.trim() === "" ? { error: "A workspace needs a name." } : {})}
               />
             </div>
           </Panel>
@@ -325,7 +352,7 @@ export function WorkspaceSettings({
         <TimeZoneSetting zone={draft.timeZone} onZone={setZone} />
         <section aria-labelledby="run-limit" className="flex flex-col gap-3">
           <h2 id="run-limit" className="m-0 text-title">
-            Run limit
+            Run limits
           </h2>
           <Panel className="flex flex-col gap-3 p-4">
             <p className="m-0 text-ink-muted">
@@ -335,17 +362,30 @@ export function WorkspaceSettings({
               <NumberField
                 name="concurrencyLimit"
                 label="Runs at once"
-                value={shownLimit}
+                value={limit.shown}
                 min={1}
                 max={1000}
                 step={1}
-                onChange={setLimit}
-                hint={
-                  limit === undefined && storedLimit !== undefined
-                    ? `Left empty, it stays at ${storedLimit}.`
-                    : "1 to 1000."
-                }
-                {...(limitBad ? { error: "A whole number from 1 to 1000." } : {})}
+                onChange={limit.set}
+                hint={limit.hint}
+                {...(limit.bad ? { error: "A whole number from 1 to 1000." } : {})}
+              />
+            </div>
+            <p className="m-0 text-ink-muted">
+              How many models of this workspace may run at once; the rest wait their turn. More at
+              once means more load on the database.
+            </p>
+            <div className="w-full max-w-xs">
+              <NumberField
+                name="modelRunsAtOnce"
+                label="Model runs at once"
+                value={modelRuns.shown}
+                min={1}
+                max={10}
+                step={1}
+                onChange={modelRuns.set}
+                hint={modelRuns.hint}
+                {...(modelRuns.bad ? { error: "A whole number from 1 to 10." } : {})}
               />
             </div>
           </Panel>
@@ -1357,9 +1397,13 @@ export function TenantImport() {
         <div className="flex max-w-measure flex-col gap-3">
           <Notice tone="attention">
             <strong>{report.tenant.name}</strong> was imported:{" "}
-            {count(Object.values(report.counts).reduce((sum, n) => sum + n, 0))} rows and{" "}
-            {count(report.objects)} stored objects. Members created: {report.members.created}.
-            Members linked to accounts already here: {report.members.linked}.
+            {counted(
+              Object.values(report.counts).reduce((sum, n) => sum + n, 0),
+              "row",
+            )}{" "}
+            and {counted(report.objects, "stored object")}. Members created:{" "}
+            {report.members.created}. Members linked to accounts already here:{" "}
+            {report.members.linked}.
           </Notice>
           {report.members.created > 0 ? (
             <Notice tone="attention">
