@@ -8,6 +8,7 @@ import {
   type ScriptTurn,
   scriptedAdapter,
 } from "@volvel/assistant";
+import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import {
   changedLines,
@@ -1067,5 +1068,133 @@ describe("draft_resource: any kind with a draft", () => {
     // A kind the schema does not offer is never proposed, nor saved.
     expect(actionOf(asked.events)).toBeUndefined();
     expect((await alice.get(`${ws()}/drafts/inventory/ida-schedule`)).status).toBe(404);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------- kept in the repository
+
+describe("a resource kept in the repository (#462)", () => {
+  /** A bundle as `volvel deploy` builds it from TypeScript: a script and a flow defined in code. */
+  const fromRepository = (): Bundle => {
+    const manifests: BundleManifest[] = [
+      {
+        kind: "script",
+        schemaVersion: 1,
+        path: "reminders/send",
+        ownership: "code",
+        source: { file: "src/scripts.ts", generated: false },
+        body: {
+          entry: "send",
+          input: { type: "object" },
+          output: { type: "object" },
+          timeoutSeconds: 30,
+          retries: { limit: 2, delaySeconds: 10, backoff: false },
+          uses: { connections: [], secrets: [], variables: [] },
+        },
+      },
+      { kind: "flow", schemaVersion: 1, path: "reminders/daily", ownership: "code", body: REORDER },
+    ];
+    const unsigned = {
+      // Format 4 carries the file that defines it (`source`).
+      formatVersion: 4 as const,
+      sdkVersion: "0.9.0",
+      core: { min: "0.0.0", below: "99.0.0" },
+      manifests,
+      code: "export const send = { execute: async () => ({ sent: 0 }) };\n",
+      assets: [],
+    };
+    return { ...unsigned, digest: bundleDigest(unsigned) };
+  };
+  const KEPT = "is kept in the repository, in `src/scripts.ts`, and is changed there and deployed";
+  /** What the tools answered in the last reply, as the model was sent it. */
+  const answered = () => JSON.stringify(calls.at(-1)?.prompt ?? []);
+
+  beforeAll(async () => {
+    const uploaded = await alice.post(`${ws()}/bundles`, fromRepository());
+    expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
+    const deployed = await alice.post(`${ws()}/deployments`, { bundleId: uploaded.body.id });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    say(
+      "may i change how often reminders send retries",
+      [
+        ...callOf("call_can_kept", "can_i", { action: "draft", path: "reminders/send" }),
+        ...callOf("call_describe_kept", "describe", { path: "reminders/send" }),
+      ],
+      [{ type: "text", text: "It is kept in the repository." }],
+    );
+    say(
+      "make reminders send retry three times",
+      callOf("call_kept", "draft_resource", {
+        kind: "script",
+        path: "reminders/send",
+        changes: [{ set: "retries.limit", to: 3 }],
+      }),
+      [{ type: "text", text: "Change it in the repository." }],
+    );
+    say(
+      "place three daily reminders",
+      callOf("call_kept_flow", "draft_resource", {
+        kind: "flow",
+        path: "reminders/daily",
+        changes: [{ set: "nodes.place.values.placed", to: "3" }],
+      }),
+      [{ type: "text", text: "Done." }],
+    );
+  }, 60_000);
+
+  test("can_i and describe say it is changed in the repository, before any draft is tried; the instructions say it once", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "may i change how often reminders send retries");
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect(toolEvents(asked.events).filter((one) => one.phase === "failed")).toEqual([]);
+    const said = answered();
+    // can_i's `why` and describe's `mayNot.draft`, in the same words, naming the file.
+    expect(said.split(`it ${KEPT}`).length - 1).toBe(2);
+    expect(said).toContain(
+      "it is kept in the repository, in `src/scripts.ts`, and is removed there",
+    );
+    expect(said).toMatch(/managedIn\\*":\\*"repository/);
+    expect(instructions()).toContain(
+      "A resource kept in the repository (managedIn: repository) is changed there and deployed, never drafted here.",
+    );
+  }, 60_000);
+
+  test("draft_resource refuses a change to it in those words, naming the file, not with the manifest's error", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "make reminders send retry three times");
+    expect(actionOf(asked.events)).toBeUndefined();
+    const failed = toolEvents(asked.events).find((one) => one.name === "draft_resource");
+    expect(failed).toMatchObject({ phase: "failed" });
+    // A script the repository built without its source cannot be taken over: no such hint.
+    expect(failed.summary).toBe(
+      `draft_resource did not work: \`reminders/send\` ${KEPT}: the assistant does not draft it.`,
+    );
+    expect((await alice.get(`${ws()}/drafts/reminders/send`)).status).toBe(404);
+  }, 60_000);
+
+  test("a flow kept in the repository is refused too, with the take-over its editor offers; once a person takes it over, it is drafted", async () => {
+    const id = await conversation("bea");
+    const asked = await ask("bea", id, "place three daily reminders");
+    expect(actionOf(asked.events)).toBeUndefined();
+    expect(toolEvents(asked.events)).toContainEqual(
+      expect.objectContaining({
+        name: "draft_resource",
+        phase: "failed",
+        summary:
+          "draft_resource did not work: `reminders/daily` is kept in the repository, and is changed there and deployed: the assistant does not draft it. To change it in the console instead, a person takes it over in its editor.",
+      }),
+    );
+
+    // Alice takes it over in the flow editor, by saving a draft of it.
+    const taken = await alice.put(`${ws()}/drafts/reminders/daily`, {
+      kind: "flow",
+      schemaVersion: 1,
+      body: REORDER,
+    });
+    expect(taken.status, JSON.stringify(taken.body)).toBe(200);
+    const again = await conversation("bea");
+    const action = actionOf((await ask("bea", again, "place three daily reminders")).events);
+    expect(action).toMatchObject({ tool: "draft_resource" });
+    expect(action.summary).toContain("Save a draft of `reminders/daily`");
   }, 60_000);
 });

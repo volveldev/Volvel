@@ -36,12 +36,13 @@ import {
   renderResourceFiles,
   type TableBody,
 } from "@volvel/manifest";
-import { checkedDraftBody, devWorkspace, pathTaken } from "../authoring.js";
+import { checkedDraftBody, devWorkspace, isCodeKind, pathTaken } from "../authoring.js";
 import { mayDraft, mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js";
 import { badRequest, conflict, forbiddenBecause } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { requireStanding } from "../pages/standing.js";
+import { inRepository, keptInRepository } from "./may.js";
 import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, Summary, ToolChat, ToolSource } from "./tools.js";
@@ -121,7 +122,7 @@ async function standing(kernel: Kernel, workspace: WorkspaceRef, path: string) {
       .executeTakeFirst(),
     kernel.db
       .selectFrom("resource")
-      .select(["kind", "key", "body", "title"])
+      .select(["kind", "key", "body", "title", "ownership", "meta"])
       .where("workspace_id", "=", workspace.id)
       .where("path", "=", path)
       .executeTakeFirst(),
@@ -644,7 +645,6 @@ export function makeDraftTools(
     // Whoever has the draft open sees that the assistant prepares a change to it (#276).
     await sayAssistantIn(kernel, caller, chat, workspace, path, "preparing");
     await devWorkspace(kernel.db, workspace);
-    if (kind === "script") await mayWriteCode(kernel, caller, workspace);
     const { draft, resource } = await standing(kernel, workspace, path);
     if (options.create && (draft || resource)) {
       throw pathTaken(path, draft?.kind ?? resource?.kind ?? kind);
@@ -653,6 +653,21 @@ export function makeDraftTools(
     if (there && there !== kind) {
       throw conflict(`${path} is a ${there}. A resource cannot change kind.`);
     }
+    // Kept in the repository: changed there, never drafted by the assistant (#462). A draft over
+    // it is a take-over a person began in its editor, and is drafted like any other.
+    const kept = inRepository(resource);
+    if (kept && resource && !draft) {
+      // A script the repository built without its source cannot be taken over, as its editor says.
+      const takeable = !(isCodeKind(kind) && !(resource.body as { source?: unknown }).source);
+      throw conflict(
+        `${keptInRepository("draft", kept, `\`${path}\``)}: the assistant does not draft it.${
+          takeable
+            ? ` To change it in the console instead, a person takes it over in its editor.`
+            : ""
+        }`,
+      );
+    }
+    if (kind === "script") await mayWriteCode(kernel, caller, workspace);
     const now = draft
       ? draft.deleted
         ? null

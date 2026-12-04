@@ -889,6 +889,33 @@
         },
         { "type": "usage", "input": 3100, "output": 30 }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "retry the reminders three times",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "script",
+            "path": "reminders/send",
+            "changes": [{ "set": "retries.limit", "to": 3 }]
+          }
+        },
+        { "type": "usage", "input": 2600, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "retry the reminders three times",
+      "events": [
+        {
+          "type": "text",
+          "text": "`reminders/send` is kept in the repository, so I can't draft it here. Change `retries.limit` to 3 where the repository's code defines it, then deploy."
+        },
+        { "type": "usage", "input": 2900, "output": 40 }
+      ]
     }
   ]
 }

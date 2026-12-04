@@ -313,7 +313,7 @@ describe("deleting", () => {
     try {
       expect(
         (await refusal(card("delete_resource", { kind: "script", path: "hello/alone" }))).message,
-      ).toContain("is managed in the repository");
+      ).toContain("is kept in the repository, and is removed there, unless a person takes it over");
     } finally {
       await t.db
         .updateTable("resource")

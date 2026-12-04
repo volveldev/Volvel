@@ -964,3 +964,33 @@ test("#460: two cards of one reply are decided in order, the second can't be pre
   await expect(panel.getByRole("button", { name: "Send" })).toBeVisible();
   await page.context().close();
 });
+
+test("#462: a script kept in the repository is refused a draft in words that say where it is changed, at phone width @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya", 390);
+  await page.setViewportSize({ width: 390, height: 780 });
+  const panel = await newChat(page, `${where.console}/scripts`);
+  await ask(panel, "Retry the reminders three times");
+  await expect(logOf(panel).getByText(/so I can't draft it here/)).toBeVisible();
+  // No card: the refusal is the tool's answer, not the manifest's error.
+  await expect(panel.getByRole("button", { name: "Do it" })).toHaveCount(0);
+  const line = () => logOf(panel).locator("[data-tool='draft_resource']");
+  await expect(line()).toContainText("Failed: Used draft_resource");
+  expect((await get(page, `${where.api}/drafts/reminders/send`)).status).toBe(404);
+  // Reloaded, the line opens on what came back: the refusal, not the manifest's error.
+  await page.reload();
+  await expect(logOf(panel).getByText(/so I can't draft it here/)).toBeVisible();
+  const opener = line().getByRole("button", { name: "Failed: Used draft_resource" });
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
+  // Fernhill's scripts are defined in TypeScript, whose file a bundle does not name.
+  await expect(line()).toContainText(
+    "`reminders/send` is kept in the repository, and is changed there and deployed: the assistant does not draft it.",
+  );
+  await expect(line()).not.toContainText("manifest");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expectNoAxeViolations(page, "a draft refused for a script kept in the repository");
+  await page.context().close();
+});

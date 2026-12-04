@@ -11,7 +11,7 @@ import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
 import { figuresFor, TenantHealthAnswer } from "../../routes/figures.js";
 import type { Tool } from "../../routes/mcp-server.js";
-import { editAnswer, standingIn } from "../assistant/may.js";
+import { editAnswer, inRepository, standingIn } from "../assistant/may.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -199,7 +199,7 @@ export async function workspaceTools(
   const resources = (
     await db
       .selectFrom("resource")
-      .select(["id", "kind", "path", "body", "meta"])
+      .select(["id", "kind", "path", "body", "meta", "ownership"])
       .where("workspace_id", "=", workspace.id)
       .where("kind", "in", ["script", "flow"])
       .orderBy("path")
@@ -769,6 +769,9 @@ interface Runnable {
   kind: string;
   path: string;
   body: unknown;
+  /** Who keeps it: the console (`ui`) or the repository's code (`code`), for `describe` (#462). */
+  ownership: string;
+  meta: { source?: { file?: string } } | null;
 }
 
 /** The manual trigger a flow is started by, the first one, or none. */
@@ -977,8 +980,24 @@ async function byPath(
       const body = resource.body as { description?: string };
       // Whether the person may run or start it, draft it and delete it, and why not (#390): the
       // checks `can_i` and the draft tools make.
-      const standing = await standingIn(kernel, ctx, workspace);
-      const there = { kind: resource.kind, body: resource.body, path: resource.path };
+      // One kept in the repository is changed there, and that is said before a draft is tried
+      // (#462), unless a take-over waits in a draft over it.
+      const [standing, drafted] = await Promise.all([
+        standingIn(kernel, ctx, workspace),
+        kernel.db
+          .selectFrom("resource_draft")
+          .select("deleted")
+          .where("workspace_id", "=", workspace.id)
+          .where("path", "=", resource.path)
+          .executeTakeFirst(),
+      ]);
+      const there = {
+        kind: resource.kind,
+        body: resource.body,
+        path: resource.path,
+        inRepository: inRepository(resource),
+        drafted: drafted !== undefined && !drafted.deleted,
+      };
       const [draft, remove] = await Promise.all([
         editAnswer(standing, "draft", there),
         editAnswer(standing, "delete", there),
@@ -997,6 +1016,7 @@ async function byPath(
         kind: resource.kind,
         ...(resource.path !== path ? { renamedFrom: path } : {}),
         ...(body.description ? { description: body.description } : {}),
+        managedIn: resource.ownership === "code" ? "repository" : "console",
         input: modelSchema(inputOf(resource)) as JSONValue,
         may: [
           ...(own ? [verb] : []),
