@@ -70,6 +70,10 @@ const InterfaceBuilder = lazy(() =>
   import("./builder/AppBuilder.tsx").then((m) => ({ default: m.AppBuilder })),
 );
 const Interfaces = lazy(() => import("./Interfaces.tsx").then((m) => ({ default: m.Interfaces })));
+// The pipeline graph brings the flow canvas with it.
+const PipelineGraph = lazy(() =>
+  import("../pipelines/PipelineGraph.tsx").then((m) => ({ default: m.PipelineGraph })),
+);
 // Documentation brings the reader of Markdown with it, and its editor the code editor.
 const Docs = lazy(() => import("./docs/Docs.tsx").then((m) => ({ default: m.Docs })));
 const DocEditor = lazy(() =>
@@ -816,6 +820,20 @@ function WorkspaceScreens({
         <Sources root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} />
       ) : tab === "files" ? (
         <Files root={root} />
+      ) : tab === "pipelines" && rest === "graph" ? (
+        // The pipeline graph (#404). Build › Pipelines, the list of folders, is #405's.
+        <Suspense fallback={<Loading />}>
+          <PipelineGraph
+            root={root}
+            link={`/t/${tenantId}/workspaces/${workspaceId}`}
+            editable={workspace.data.type === "dev"}
+          />
+        </Suspense>
+      ) : tab === "pipelines" ? (
+        <NotFound
+          home={`/t/${tenantId}/workspaces/${workspaceId}/pipelines/graph`}
+          homeLabel="Go to the pipeline graph"
+        />
       ) : null}
       {tab === "apps" ? (
         <Apps root={root} />

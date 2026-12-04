@@ -1,7 +1,8 @@
 import { ControlButton, MiniMap, type MiniMapNodeProps } from "@xyflow/react";
 import { Map as MapIcon } from "lucide-react";
 import { useCallback, useContext, useState } from "react";
-import { type CanvasNode, NodeProblems } from "../FlowCanvasParts.tsx";
+import { stateStroke } from "../../kit/status.tsx";
+import { type CanvasNode, NodeProblems, NodeRuns } from "../FlowCanvasParts.tsx";
 import { kindColor, kindFamily } from "./kindFamily.ts";
 
 /*
@@ -16,13 +17,26 @@ import { kindColor, kindFamily } from "./kindFamily.ts";
  * no map and no button.
  */
 
-/** A step's colours on the minimap: its kind's ink, outlined in danger when it has problems. */
+/** The cards of a pipeline's graph that have a status (decision 0015, section 6). */
+const WITH_STATUS = new Set(["model", "folder"]);
+
+/**
+ * A step's colours on the minimap: its kind's ink, outlined in danger when it has problems. On a
+ * pipeline's graph, a model and a collapsed folder are painted in their status's colour, the
+ * colour of its pill, and a table it reads is plain.
+ */
 export function miniMapPaint(
   node: Pick<CanvasNode, "data" | "selected">,
   problems: ReadonlyMap<string, readonly string[]>,
+  runs: ReadonlyMap<string, { state: string }> = new Map(),
 ): { fill: string; stroke: string } {
-  const family = kindFamily(node.data?.node?.type);
-  const fill = family ? kindColor(family).ink : "var(--vx-line-strong)";
+  const type = node.data?.node?.type;
+  const family = kindFamily(type);
+  const fill = WITH_STATUS.has(type)
+    ? stateStroke(runs.get(node.data.id)?.state ?? "never_built")
+    : family
+      ? kindColor(family).ink
+      : "var(--vx-line-strong)";
   const troubled = (problems.get(node.data?.id)?.length ?? 0) > 0;
   return {
     fill,
@@ -73,8 +87,15 @@ function MapStep({
 /** The flow's minimap, its steps coloured by kind. Inside `NodeProblems`, for the outlines. */
 export function FlowMiniMap({ className }: { className?: string }) {
   const problems = useContext(NodeProblems);
-  const fill = useCallback((node: CanvasNode) => miniMapPaint(node, problems).fill, [problems]);
-  const stroke = useCallback((node: CanvasNode) => miniMapPaint(node, problems).stroke, [problems]);
+  const runs = useContext(NodeRuns);
+  const fill = useCallback(
+    (node: CanvasNode) => miniMapPaint(node, problems, runs).fill,
+    [problems, runs],
+  );
+  const stroke = useCallback(
+    (node: CanvasNode) => miniMapPaint(node, problems, runs).stroke,
+    [problems, runs],
+  );
   return (
     <MiniMap<CanvasNode>
       pannable
@@ -118,16 +139,19 @@ export const miniMapClass = (shown: boolean): string => (shown ? "max-sm:hidden"
 export function MiniMapToggle({
   shown,
   onChange,
+  label = "Map of the flow",
 }: {
   shown: boolean;
   onChange: (shown: boolean) => void;
+  /** What the map is of, for a screen reader. */
+  label?: string;
 }) {
   return (
     <ControlButton
       // Important: xyflow's own layer sets its buttons' display, after the console's utilities.
       className="max-sm:hidden! lg:hidden!"
       onClick={() => onChange(!shown)}
-      aria-label="Map of the flow"
+      aria-label={label}
       aria-pressed={shown}
       title={shown ? "Hide the map" : "Show the map"}
       // Pressed, it reads as on: sunk, its icon in the action colour.

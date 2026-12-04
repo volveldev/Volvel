@@ -64,7 +64,7 @@ export const TAGS = {
     // `assistant-request-size.json`).
     "^packages/cli/(src/|bundle\\.mjs$|package\\.json$)",
     `${SCREEN}(builder|flow)/`,
-    `${SCREEN}(Apps|Interfaces|Dashboards|Authoring|ResourceEditor|ResourceIdentity|CodeSettings|Cel\\w*|CaseSentence\\w*|Flow\\w*|ScheduleForm|KitDrawer|KitSheet|VariableSheet|FieldBuilder|ObjectPages|starters|startSends|inputSchema|scheduleWords)\\.tsx?$`,
+    `${SCREEN}(Apps|Interfaces|Dashboards|Authoring|ResourceEditor|ResourceIdentity|CodeSettings|Cel\\w*|CaseSentence\\w*|Flow\\w*|CanvasFrame|ScheduleForm|KitDrawer|KitSheet|VariableSheet|FieldBuilder|ObjectPages|starters|startSends|inputSchema|scheduleWords)\\.tsx?$`,
     `${CONSOLE}(editor|diagrams)/`,
     `${CONSOLE}flow\\w*\\.ts$`,
     `${ROUTE}(apps|interfaces|widgets|widget-choices|widget-data|dashboards|flows|flow-samples|authoring|page-actions|page-approvals|icons)\\.ts$`,
@@ -110,6 +110,9 @@ export const TAGS = {
   "@pipelines": any(
     `${CONSOLE}pipelines/`,
     `${SCREEN}(Pipeline\\w*|Model\\w*|DerivedTable\\w*)\\.tsx?$`,
+    // The canvas the pipeline graph is drawn on, with the flows' (decision 0015).
+    `${SCREEN}(CanvasFrame|FlowCanvas|FlowCanvasParts|flow/FlowMiniMap)\\.tsx$`,
+    `${CONSOLE}flowCanvas\\.ts$`,
     `${ROUTE}(models|pipelines|pipeline-runs|model-runs)\\.ts$`,
     "^apps/control-plane/src/kernel/(models|pipelines)(\\.ts$|/)",
   ),

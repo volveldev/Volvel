@@ -9,7 +9,16 @@ import {
   Position,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import { Clock, Plus, TriangleAlert } from "lucide-react";
+import {
+  Clock,
+  Folder,
+  FolderOpen,
+  Minimize2,
+  Plus,
+  Table2,
+  TableProperties,
+  TriangleAlert,
+} from "lucide-react";
 import { createContext, useContext, useEffect } from "react";
 import {
   cardSize,
@@ -23,7 +32,18 @@ import {
   onwardPorts,
   portsOf,
 } from "../flowCanvas.ts";
-import { type RunState, STATE_STROKE, StatePill } from "../kit/status.tsx";
+import { count, counted } from "../kit/format.ts";
+import type { OwnedIn } from "../kit/ownership.ts";
+import { type ModelStatus, ModelStatusPill, type WriteMode } from "../kit/pipelines.tsx";
+import {
+  type DraftChange,
+  DraftMark,
+  OwnershipTag,
+  type State,
+  StatePill,
+  stateLabel,
+  stateStroke,
+} from "../kit/status.tsx";
 import { outlineIcon } from "./builder/widgetIcons.ts";
 import { branchSubtitle } from "./CaseSentence.ts";
 import { KIND_ICONS, KIND_MOTION, kindFamily, kindScope } from "./flow/kindFamily.ts";
@@ -44,8 +64,11 @@ export const CanvasDirection = createContext<FlowDirection>(DEFAULT_DIRECTION);
 export const NodeLooks = createContext<ReadonlyMap<string, { label: string; icon?: string }>>(
   new Map(),
 );
-/** What each node did in the test being shown, by node. */
-export const NodeRuns = createContext<ReadonlyMap<string, { state: RunState; took?: string }>>(
+/**
+ * What each node did in the test or run being shown, by node: a step's run state, or a model's
+ * status on a pipeline's graph (decision 0015, section 5).
+ */
+export const NodeRuns = createContext<ReadonlyMap<string, { state: State; took?: string }>>(
   new Map(),
 );
 /** How a connection is drawn in a run: strong when the run went down it, dashed and muted when it did not. One style for every canvas. */
@@ -54,6 +77,16 @@ export const EDGE_NOT_TAKEN = {
   stroke: "var(--vx-ink-subtle)",
   strokeWidth: 1.5,
   strokeDasharray: "5 4",
+} as const;
+/**
+ * A pipeline's connection that only a draft makes (decision 0015, section 4). A pipeline has no
+ * run that takes one way and not another, so there dashed means "only in a draft", and the
+ * graph's legend says so.
+ */
+export const EDGE_DRAFT = {
+  stroke: "var(--vx-action)",
+  strokeWidth: 1.5,
+  strokeDasharray: "6 4",
 } as const;
 /**
  * The console's tokens for every color the canvas library paints with, so every canvas follows
@@ -196,7 +229,7 @@ export function FlowNodeCard({ data, selected, isConnectable }: NodeProps<Canvas
       style={{
         width: size.width,
         minHeight: size.height,
-        ...(ran && !selected ? { borderColor: STATE_STROKE[ran.state] } : {}),
+        ...(ran && !selected ? { borderColor: stateStroke(ran.state) } : {}),
       }}
     >
       {node.type === "trigger" ? null : (
@@ -381,5 +414,278 @@ export function FlowEdge({
   );
 }
 
-export const nodeTypes = { flow: FlowNodeCard };
+// ----- A pipeline's cards (decision 0015) -----
+
+/**
+ * What a pipeline's card shows, as the graph hands it over: a model and its derived table, a
+ * table a model reads, or a folder collapsed into one card. Its status comes from `NodeRuns`,
+ * what is dimmed from `NodeUnreached`, as a step's do.
+ */
+export interface PipelineCardData {
+  type: "model" | "input" | "folder" | "folderBox";
+  /** The path, or the folder's name. */
+  name: string;
+  /** What starts it, in words ("By hand", "When its inputs change"). */
+  starts?: string[];
+  writeMode?: WriteMode;
+  mergeKey?: string[];
+  rows?: number | null;
+  tests?: number;
+  place?: OwnedIn | null;
+  draft?: DraftChange | null;
+  built?: boolean;
+  missing?: boolean;
+  /** A folder's models. */
+  models?: number;
+}
+
+/** What a pipeline's folders offer: to be collapsed into one card, and opened again. */
+export const FolderActions = createContext<{
+  toggle: (folder: string) => void;
+}>({ toggle: () => {} });
+
+const pipelineData = (data: CanvasNode["data"]) => data.node as unknown as PipelineCardData;
+
+/** How a model writes, in a few words, for its card; the drawer says the whole sentence. */
+const WRITES: Record<WriteMode, string> = {
+  replace: "Replaces all rows",
+  append: "Adds rows",
+  merge: "Merges on its key",
+};
+
+/** The card's outline: its status's colour, the action's when chosen, dashed when only a draft has it. */
+function pipelineCardClass(selected: boolean, dimmed: boolean, draftOnly: boolean): string {
+  return `relative flex flex-col rounded-control border bg-raised text-ink ${
+    selected ? "border-action ring-2 ring-action/30" : "border-line"
+  } ${draftOnly ? "border-dashed" : ""} ${dimmed && !selected ? "opacity-40" : ""}`;
+}
+
+/**
+ * A model above the table it builds (decision 0015, section 1): what starts it and how it writes
+ * on top, its derived table's status, rows, tests and where it is kept below.
+ */
+export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
+  const card = pipelineData(data);
+  const status = useContext(NodeRuns).get(id)?.state as ModelStatus | undefined;
+  const dimmed = useContext(NodeUnreached).has(id);
+  const size = cardSize({ type: "model" }, "horizontal");
+  const mode = card.writeMode ?? "replace";
+  return (
+    <div
+      className={pipelineCardClass(selected, dimmed, card.draft === "new")}
+      style={{
+        width: size.width,
+        minHeight: size.height,
+        ...(status && !selected ? { borderColor: stateStroke(status) } : {}),
+      }}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-1.5 pb-1.5">
+        <span className="flex min-w-0 items-center gap-1 text-meta text-ink-subtle">
+          <Clock size={12} aria-hidden className="shrink-0" />
+          <span className="truncate" title={(card.starts ?? []).join(", ")}>
+            {(card.starts ?? ["By hand"]).join(" · ")}
+          </span>
+        </span>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
+            {card.name}
+          </span>
+          {card.draft ? (
+            <span className="ml-auto shrink-0 text-meta">
+              {/* On a card, a draft that makes the model says only "Draft": its dashed outline
+                  says it is not deployed, and the drawer says it in full. */}
+              <DraftMark draft={card.draft}>{card.draft === "new" ? "Draft" : undefined}</DraftMark>
+            </span>
+          ) : null}
+        </span>
+        <span
+          className="truncate text-meta text-ink-muted"
+          title={
+            mode === "merge" && card.mergeKey?.length
+              ? `Merges on ${card.mergeKey.join(", ")}`
+              : WRITES[mode]
+          }
+        >
+          {mode === "merge" && card.mergeKey?.length
+            ? `Merges on ${card.mergeKey.join(", ")}`
+            : WRITES[mode]}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-1 border-line border-t bg-sunken/60 px-3 py-1.5 text-meta">
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          {status ? <ModelStatusPill status={status} built={card.built ?? false} /> : <span />}
+          <span className="shrink-0 font-mono text-ink-muted">
+            {typeof card.rows === "number" ? counted(card.rows, "row") : "No table yet"}
+          </span>
+        </span>
+        <span className="flex min-w-0 items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 text-ink-muted">
+            <TableProperties size={12} aria-hidden />
+            {card.tests ? counted(card.tests, "test") : "No tests"}
+          </span>
+          {card.place ? (
+            <span className="min-w-0 shrink">
+              <OwnershipTag place={card.place} />
+            </span>
+          ) : null}
+        </span>
+      </div>
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </div>
+  );
+}
+
+/** A custom table a model reads: the plain half of a model's card. */
+export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
+  const card = pipelineData(data);
+  const dimmed = useContext(NodeUnreached).has(id);
+  const size = cardSize({ type: "input" }, "horizontal");
+  return (
+    <div
+      className={pipelineCardClass(selected, dimmed, card.draft === "new")}
+      style={{ width: size.width, minHeight: size.height }}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2">
+        <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-sunken text-ink-muted">
+          <Table2 size={14} aria-hidden />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
+            {card.name}
+          </span>
+          <span className="truncate text-meta text-ink-muted">
+            {card.missing
+              ? "Not a table in this workspace"
+              : typeof card.rows === "number"
+                ? `Table · ${counted(card.rows, "row")}`
+                : "Table"}
+          </span>
+        </span>
+        {card.missing ? (
+          <TriangleAlert size={14} aria-hidden className="mt-1 shrink-0 text-danger" />
+        ) : null}
+      </div>
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </div>
+  );
+}
+
+/** A folder collapsed into one card: how many models it holds, and the worst status among them. */
+export function FolderNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
+  const card = pipelineData(data);
+  const status = useContext(NodeRuns).get(id)?.state as ModelStatus | undefined;
+  const dimmed = useContext(NodeUnreached).has(id);
+  const { toggle } = useContext(FolderActions);
+  const size = cardSize({ type: "folder" }, "horizontal");
+  return (
+    <div
+      className={pipelineCardClass(selected, dimmed, false)}
+      style={{
+        width: size.width,
+        minHeight: size.height,
+        ...(status && !selected ? { borderColor: stateStroke(status) } : {}),
+      }}
+    >
+      <Handle type="target" position={Position.Left} isConnectable={false} />
+      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2">
+        <span className="flex min-w-0 items-center gap-2">
+          <Folder size={14} aria-hidden className="shrink-0 text-ink-muted" />
+          <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
+            {card.name}
+          </span>
+          {card.draft ? (
+            <span className="ml-auto shrink-0 text-meta">
+              <DraftMark draft />
+            </span>
+          ) : null}
+        </span>
+        <span className="text-meta text-ink-muted">
+          {counted(card.models ?? 0, "model")}, collapsed
+        </span>
+        <span className="flex min-w-0 items-center justify-between gap-2 text-meta">
+          {status ? <ModelStatusPill status={status} /> : <span />}
+          <button
+            type="button"
+            className="nodrag nopan inline-flex shrink-0 items-center gap-1 rounded-control px-1 text-action hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggle(card.name);
+            }}
+            aria-label={`Open the folder ${card.name}`}
+          >
+            <FolderOpen size={12} aria-hidden />
+            Open
+          </button>
+        </span>
+      </div>
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </div>
+  );
+}
+
+/**
+ * An open folder: a box drawn behind its models, sized from where they were placed (decision
+ * 0015, section 3), with its name and the way to collapse it.
+ */
+export function FolderBoxNode({ data }: NodeProps<CanvasNode>) {
+  const card = pipelineData(data);
+  const { toggle } = useContext(FolderActions);
+  return (
+    <div className="h-full w-full rounded-panel border border-line bg-surface/50">
+      <div className="flex items-center gap-2 px-3 pt-2 text-meta text-ink-muted">
+        <FolderOpen size={14} aria-hidden className="shrink-0" />
+        <span className="min-w-0 truncate font-mono" title={card.name}>
+          {card.name}
+        </span>
+        <button
+          type="button"
+          className="nodrag nopan ml-auto inline-flex shrink-0 items-center gap-1 rounded-control px-1 text-action hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          // The box takes no pointer (it is not chosen): its button does.
+          style={{ pointerEvents: "all" }}
+          onClick={() => toggle(card.name)}
+          aria-label={`Collapse the folder ${card.name}`}
+        >
+          <Minimize2 size={12} aria-hidden />
+          Collapse
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The words a screen reader gets for a pipeline's card: its name, what it is, and its status. */
+export function pipelineCardName(card: PipelineCardData, status: State | undefined): string {
+  const what =
+    card.type === "model"
+      ? "model"
+      : card.type === "folder"
+        ? `folder of ${counted(card.models ?? 0, "model")}`
+        : card.missing
+          ? "table, not in this workspace"
+          : "table";
+  return [
+    card.name,
+    what,
+    status ? stateLabel(status) : "",
+    card.type === "model" && typeof card.rows === "number" ? `${count(card.rows)} rows` : "",
+    card.draft === "new"
+      ? "only in a draft"
+      : card.draft === "removed"
+        ? "removed in a draft"
+        : card.draft
+          ? "changed in a draft"
+          : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export const nodeTypes = {
+  flow: FlowNodeCard,
+  model: ModelNodeCard,
+  input: InputNodeCard,
+  folder: FolderNodeCard,
+  folderBox: FolderBoxNode,
+};
 export const edgeTypes = { flow: FlowEdge };
