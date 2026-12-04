@@ -208,7 +208,7 @@ end
 $claim$;
 revoke all on function vx.claim() from public;
 -- A UUIDv7 made of built-in functions only, so Postgres 16 has it (\`uuidv7()\` came in 18): the
--- ID a model's run gives each row it adds (decision 0012 §3), as the platform's own IDs are v7.
+-- ID a model's run gives each row it adds (decision 0012 §3), as Volvel's own IDs are v7.
 create or replace function vx.uuid7() returns uuid
 language sql volatile parallel safe set search_path = pg_catalog as $uuid7$
   select encode(

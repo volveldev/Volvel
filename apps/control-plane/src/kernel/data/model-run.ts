@@ -5,6 +5,7 @@ import type { Trx } from "../audit.js";
 import { HttpError } from "../errors.js";
 import { publishPlatformEvent } from "../flows/events.js";
 import type { Kernel } from "../kernel.js";
+import { resolveResource } from "../resolve.js";
 import { loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect } from "./derived.js";
 import type { CatalogTable } from "./plan.js";
@@ -78,17 +79,12 @@ export interface NewModelRun {
 
 /** Records a run of a deployed model, to be run by `runModel`. Refused for a model not deployed. */
 export async function createModelRun(kernel: Kernel, run: NewModelRun): Promise<string> {
-  const model = await kernel.db
-    .selectFrom("resource")
-    .innerJoin("workspace", "workspace.id", "resource.workspace_id")
-    .select(["resource.id", "resource.key", "resource.body", "workspace.tenant_id"])
-    .where("resource.workspace_id", "=", run.workspaceId)
-    .where("resource.kind", "=", MODEL_KIND)
-    .where("resource.path", "=", run.path)
-    .executeTakeFirst();
-  if (!model) {
+  // Followed through a rename, as a script's or a flow's path is: the run is of the model as it is now.
+  const found = await resolveResource(kernel.db, run.workspaceId, run.path, { kind: MODEL_KIND });
+  if (!found) {
     throw new HttpError(404, "not_found", `The workspace has no model "${run.path}" deployed.`);
   }
+  const model = found.resource;
   const id = newId();
   await kernel.db
     .insertInto("model_run")
@@ -98,9 +94,9 @@ export async function createModelRun(kernel: Kernel, run: NewModelRun): Promise<
       workspace_id: run.workspaceId,
       pipeline_run_id: run.pipelineRunId ?? null,
       resource_id: model.id,
-      model_path: run.path,
+      model_path: model.path,
       model_key: model.key,
-      table_path: run.path,
+      table_path: model.path,
       position: run.position ?? 0,
       status: run.status ?? "queued",
       job_id: null,
@@ -257,13 +253,17 @@ async function prepare(
   store: DataStore,
   run: { workspace_id: string; model_path: string; resource_id: string | null },
 ): Promise<Prepared> {
-  const resource = await kernel.db
-    .selectFrom("resource")
-    .select(["id", "body"])
-    .where("workspace_id", "=", run.workspace_id)
-    .where("kind", "=", MODEL_KIND)
-    .where("path", "=", run.model_path)
-    .executeTakeFirst();
+  // By its ID, as a flow run finds its flow: a model renamed since the run was made is the same
+  // model, and builds the same table at its new path.
+  const resource = run.resource_id
+    ? await kernel.db
+        .selectFrom("resource")
+        .select(["id", "path", "body"])
+        .where("id", "=", run.resource_id)
+        .where("workspace_id", "=", run.workspace_id)
+        .where("kind", "=", MODEL_KIND)
+        .executeTakeFirst()
+    : undefined;
   if (!resource) {
     throw new RunStopped(
       "failed",
@@ -275,18 +275,18 @@ async function prepare(
   const catalog = (await loadCatalog(store.owner, run.workspace_id)).filter(
     (one) => one.status === "active",
   );
-  const table = catalog.find((one) => one.name === run.model_path && one.builtBy);
+  const table = catalog.find((one) => one.name === resource.path && one.builtBy);
   if (!table) {
     throw new RunStopped(
       "failed",
       "no_table",
-      `The model "${run.model_path}" has no table: deploy it again to build one.`,
+      `The model "${resource.path}" has no table: deploy it again to build one.`,
     );
   }
   let checked: CheckedQuery;
   try {
     checked = await rebuiltSelect(
-      run.model_path,
+      resource.path,
       body,
       catalog.filter((one) => one.id !== table.id),
       run.workspace_id,
