@@ -19,7 +19,13 @@ const PREVIEW_ROWS = { default: 100, most: 1000 } as const;
 const KEY_EXAMPLES = 5;
 
 /** The SQL as a subquery can hold it: without the semicolons and space a statement ends in. */
-const asSubquery = (text: string) => text.replace(/[\s;]+$/, "");
+function asSubquery(text: string): string {
+  // Walked back from the end, not matched with a pattern: a pattern anchored at the end is
+  // slow on a long run of spaces that does not end the text.
+  let end = text.length;
+  while (end > 0 && /[\s;]/.test(text[end - 1] as string)) end--;
+  return text.slice(0, end);
+}
 const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 const Read = Type.Object({
