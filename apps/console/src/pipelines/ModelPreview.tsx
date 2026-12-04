@@ -189,8 +189,8 @@ export function ModelPreview({
               ))}
             </ul>
             <p className="m-0 text-meta text-ink-muted">
-              And {PLATFORM_COLUMNS.join(", ")}, which Volvel adds. The deploy sets each
-              column's type from the SQL.
+              And {PLATFORM_COLUMNS.join(", ")}, which Volvel adds. The deploy sets each column's
+              type from the SQL.
             </p>
           </section>
           {writeMode === "merge" && (mergeKey?.length ?? 0) > 0 && answer.keyRepeats ? (
