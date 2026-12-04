@@ -257,12 +257,15 @@ describe("one at a time, and the workspace's limit", () => {
       start({ model: "sales/report" }),
     ]);
     // Started at once, a start may find the other holding the model: it is moved on again.
+    // Either may be the one that got there first.
+    await advancePipelineRun(t.kernel, a.id);
     await advancePipelineRun(t.kernel, b.id);
-    const second = await pipelineRun(b.id);
+    const both = [(await pipelineRun(a.id)).modelRuns[0], (await pipelineRun(b.id)).modelRuns[0]];
+    const going = both.find((one) => one.status === "queued");
+    const behind = both.find((one) => one.status === "waiting");
     // The second run of the same model waits behind the first, and says which.
-    const first = await pipelineRun(a.id);
-    expect(second.modelRuns[0].status).toBe("waiting");
-    expect(second.modelRuns[0].waitingFor).toBe(first.modelRuns[0].id);
+    expect(going).toBeDefined();
+    expect(behind?.waitingFor).toBe(going?.id);
 
     // Claims as the loop makes them, while every replica's limit allows: the group's limit holds.
     const claimed: Any[] = [];
