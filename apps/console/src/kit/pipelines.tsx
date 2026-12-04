@@ -267,11 +267,12 @@ function writeModeParts(
   mode: WriteMode,
   key: readonly string[],
   last: WriteCounts | null | undefined,
-  ran = false,
+  ran: boolean | undefined,
 ): { lead: string; keys: readonly string[]; after: string } {
   const lastRun = (said: string) => ` Last run: ${said}.`;
-  // A model that ran without a row count (a run that failed) is not "not run yet".
-  const never = ran ? "" : " Not run yet.";
+  // Only a model known not to have run says so. One that ran without a row count (a run that
+  // failed), and one whose runs the caller does not know, say nothing of its runs (#494).
+  const never = ran === false ? " Not run yet." : "";
   if (mode === "merge") {
     return {
       lead: key.length > 0 ? "Merges on" : "Merges on its key",
@@ -299,9 +300,9 @@ function writeModeParts(
  */
 export function writeModeSentence(
   mode: WriteMode,
-  options: { key?: readonly string[]; last?: WriteCounts | null } = {},
+  options: { key?: readonly string[]; last?: WriteCounts | null; ran?: boolean } = {},
 ): string {
-  const parts = writeModeParts(mode, options.key ?? [], options.last);
+  const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran);
   return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.after}`;
 }
 
@@ -310,13 +311,16 @@ export function WriteModeSentence({
   mode,
   keys = [],
   last,
-  ran = false,
+  ran,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
   last?: WriteCounts | null | undefined;
-  /** It has run, whatever the last run wrote: do not say it has not. */
-  ran?: boolean;
+  /**
+   * Whether it has run, whatever the last run wrote. Only `false` says "Not run yet": left out,
+   * nothing is said of its runs unless `last` is given.
+   */
+  ran?: boolean | undefined;
 }) {
   const parts = writeModeParts(mode, keys, last, ran);
   return (

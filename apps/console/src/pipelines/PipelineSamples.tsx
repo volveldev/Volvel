@@ -113,7 +113,7 @@ export function PipelineSamples() {
                 <WriteModeSentence mode="append" last={{ inserted: 40 }} />
               </li>
               <li>
-                <WriteModeSentence mode="append" last={null} />
+                <WriteModeSentence mode="append" last={null} ran={false} />
               </li>
             </ul>
           </Panel>
