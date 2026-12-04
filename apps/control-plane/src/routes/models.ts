@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { MODEL_KIND, type ModelBody, modelKind, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
-import { access, type WorkspaceRef } from "../kernel/http.js";
+import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
 import { ProblemIssue } from "../problem.js";
@@ -103,8 +103,9 @@ export const modelRoutes =
           },
         },
       },
-      async ({ ctx, body }) => {
-        const workspace = ctx.workspace as WorkspaceRef;
+      async ({ ctx, params, body }) => {
+        // A check changes nothing: nothing is written, and nothing is audited.
+        ctx.mutated = true;
         const shape = kernel.kinds.validateManifest({
           kind: MODEL_KIND,
           schemaVersion: modelKind.schemaVersion,
@@ -125,7 +126,7 @@ export const modelRoutes =
           };
         }
         return {
-          problems: await checkWorkspaceModel(db, workspace.id, {
+          problems: await checkWorkspaceModel(db, params.w, {
             path: body.path,
             body: body.body as unknown as ModelBody,
             ...(body.renamedFrom !== undefined ? { renamedFrom: body.renamedFrom } : {}),

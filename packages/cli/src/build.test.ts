@@ -617,6 +617,72 @@ describe("resources managed in the console, as files in the repository", () => {
   });
 });
 
+describe("models", () => {
+  const source = `
+    import { column, defineModel, defineTable } from "@volvel/sdk";
+    export const orders = defineTable({
+      path: "orders",
+      columns: { amount: column.number(), region: column.text() },
+    });
+    export const byRegion = defineModel({
+      path: "sales/by-region",
+      sql: "select region, sum(amount) as total from orders group by region",
+    });
+  `;
+  const build = async (files: Record<string, string>, code = source) => {
+    const dir = await repository(code);
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, name)), { recursive: true });
+      await writeFile(join(dir, name), content);
+    }
+    try {
+      return { bundle: await buildBundle({ directory: dir }), problems: [] };
+    } catch (error) {
+      if (error instanceof BuildError) return { bundle: undefined, problems: error.problems };
+      throw error;
+    }
+  };
+
+  test("a model in a file and one in code build together, after the tables they read", async () => {
+    const { bundle, problems } = await build({
+      "platform/sales/weekly.model.yaml":
+        'schemaVersion: 1\nbody:\n  sql: |\n    select region, total from "sales/by-region"\n',
+    });
+    expect(problems).toEqual([]);
+    expect(bundle?.manifests.map((m) => `${m.kind} ${m.path} ${m.ownership}`)).toEqual([
+      "table orders code",
+      "model sales/by-region code",
+      "model sales/weekly ui",
+    ]);
+  });
+
+  test("a problem in a model's file is said on its line, and one in code on its SQL's line", async () => {
+    const { problems } = await build(
+      {
+        "platform/sales/weekly.model.yaml":
+          "# What each region sold.\nschemaVersion: 1\nbody:\n  writeMode: merge\n  sql: |\n    select region,\n      total\n    from sales_by_region\n",
+        "platform/sales/flat.model.yaml": "schemaVersion: 1\nbody:\n  sql: select 1 as one\n",
+      },
+      source.replace("from orders", "from ordrs"),
+    );
+    expect(problems).toEqual([
+      "platform/sales/flat.model.yaml:3: Write the SQL as a block, `sql: |`, with the SQL on the lines below it, so that a problem in it is reported on its line.",
+    ]);
+    const second = await build(
+      {
+        "platform/sales/weekly.model.yaml":
+          "# What each region sold.\nschemaVersion: 1\nbody:\n  writeMode: merge\n  sql: |\n    select region,\n      total\n    from sales_by_region\n",
+      },
+      source.replace("from orders", "from ordrs"),
+    );
+    expect(second.problems).toEqual([
+      'sales/by-region (model): /body/sql line 1, column 42 of the SQL: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+      "platform/sales/weekly.model.yaml:4: A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
+      'platform/sales/weekly.model.yaml:8:10: There is no table "sales_by_region" in this workspace, and no model builds one. Did you mean "sales/by-region"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+    ]);
+  });
+});
+
 describe("a repository with documentation", () => {
   const PNG = Buffer.from(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",

@@ -20,9 +20,9 @@ import {
 } from "@volvel/manifest";
 import { beforeAll, expect, test } from "vitest";
 import { SHORTCUTS } from "../../../apps/console/src/kit/shortcuts.ts";
-import { FUNCTION_GROUPS } from "../../../apps/control-plane/dist/kernel/data/query/allowed.js";
 import { METRIC_LIST } from "../../../apps/control-plane/dist/kernel/metric-list.js";
 import { CORE_NODES } from "../../nodes/dist/index.js";
+import { FUNCTION_GROUPS } from "../../sql/dist/allowed.js";
 import { CORE_WIDGETS } from "../../widgets-core/dist/index.js";
 import { expected, GENERATED, stale, write } from "../generate.mjs";
 import { apiPages } from "../generators/api.mjs";
@@ -123,7 +123,7 @@ test("a kind's table says defaults, values, limits and patterns (API-05)", () =>
 
 test("there is one page of the API for each tag, and each route is on its tag's page (API-06)", () => {
   const tags = description.tags.map((tag) => tag.name);
-  expect(tags.length).toBe(35);
+  expect(tags.length).toBe(36);
   for (const tag of tags) {
     const name = `api/${tag.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
     expect(api.has(name), name).toBe(true);
