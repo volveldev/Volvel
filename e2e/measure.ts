@@ -131,3 +131,40 @@ export function nested(page: Page): Promise<string[]> {
     return found;
   });
 }
+
+/**
+ * Where the first element matching `selector` would have its focus ring cut off: each ancestor that clips (any overflow but
+ * `visible`) whose box does not hold the element with its outline and offset, as
+ * "right by 4px" (#468). Empty when the whole ring is seen.
+ */
+export function ringClipped(page: Page, selector: string): Promise<string[]> {
+  return page.evaluate((selector) => {
+    const element = document.querySelector<HTMLElement>(selector);
+    if (!element) return [`nothing matches ${selector}`];
+    // The kit's ring, `--vx-focus-width` and `--vx-focus-offset`, measured even when not focused.
+    const root = getComputedStyle(document.documentElement);
+    const reach =
+      Number.parseFloat(root.getPropertyValue("--vx-focus-width") || "2") +
+      Number.parseFloat(root.getPropertyValue("--vx-focus-offset") || "2");
+    const box = element.getBoundingClientRect();
+    const found: string[] = [];
+    for (let up = element.parentElement; up; up = up.parentElement) {
+      const clip = getComputedStyle(up);
+      if (clip.overflowX === "visible" && clip.overflowY === "visible") continue;
+      const edge = up.getBoundingClientRect();
+      const sides = {
+        left: edge.left - (box.left - reach),
+        right: box.right + reach - edge.right,
+        top: edge.top - (box.top - reach),
+        bottom: box.bottom + reach - edge.bottom,
+      };
+      for (const [side, by] of Object.entries(sides)) {
+        // Above or below, a scroller scrolls the ring into view; across, it cannot.
+        if ((side === "left" || side === "right") && by > 0.5) {
+          found.push(`${side} by ${Math.round(by)}px`);
+        }
+      }
+    }
+    return found;
+  }, selector);
+}

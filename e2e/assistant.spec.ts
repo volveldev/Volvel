@@ -1,5 +1,6 @@
 import { asPerson } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
+import { ringClipped } from "./measure.ts";
 import { type Browser, expect, type Locator, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
 
@@ -567,6 +568,10 @@ test("past chats are found under Chats, renamed in place and deleted @fernhill @
   const list = panel.getByRole("list", { name: "Your chats" });
   await expect(list.getByText(first)).toBeVisible();
   await expectNoAxeViolations(page, "the assistant's past chats");
+  // #468: a chat's buttons at the panel's edge show their whole focus ring, not cut off by a scroller.
+  expect(
+    await ringClipped(page, '[data-assistant-panel] [aria-label^="Delete How do approvals"]'),
+  ).toEqual([]);
 
   // Renamed in place: Enter keeps it, and a reload still shows it.
   const renamed = `Approvals, explained ${stamp}`;

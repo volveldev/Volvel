@@ -288,11 +288,11 @@ export function AssistantChats({
   };
 
   return (
+    // The panel's body scrolls the view, inside its padding, as it does the conversation and the
+    // help: a scroller of its own here, with no padding, cut off the focus ring of the buttons
+    // at its edge (#468).
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape is handled for everything inside the view.
-    <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto"
-      onKeyDown={onKeyDown}
-    >
+    <div className="flex min-w-0 flex-col gap-3" onKeyDown={onKeyDown}>
       {!readOnly ? (
         <Button size="small" onClick={() => choose(null)} className="self-start">
           <Plus aria-hidden="true" size={14} /> New chat
