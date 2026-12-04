@@ -94,7 +94,7 @@ test("a model made from a table passes the checks, a table that is not there is 
   await page.goto(`${link}/tables/shop/orders`);
   await page.getByRole("button", { name: "New model reading this" }).click();
   await expect(page.getByRole("heading", { name: "New model" })).toBeVisible();
-  await page.getByLabel("Pipeline").selectOption("+new");
+  await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
   await page.getByLabel("Folder", { exact: true }).fill("sales");
   await page.getByLabel("Name").fill("daily");
   await expect(page.getByLabel("Reads")).toHaveValue("shop/orders");
