@@ -10,6 +10,7 @@ interface Call {
 
 let calls: Call[];
 let pipelineReads: unknown[];
+let peeked: boolean;
 let startReply: { status: number; body: unknown };
 const realFetch = globalThis.fetch;
 
@@ -31,6 +32,7 @@ const modelRun = (
 beforeEach(() => {
   calls = [];
   pipelineReads = [];
+  peeked = false;
   startReply = { status: 201, body: { pipelineRun: pipelineRun() } };
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const path = String(input).replace("http://x.test/api/v1", "");
@@ -46,7 +48,11 @@ beforeEach(() => {
     else if (path === "/tenants/t1/workspaces")
       body = { items: [{ id: "w1", slug: "dev", type: "dev" }] };
     else if (path.endsWith("/models/run")) ({ status, body } = startReply);
-    else if (path.includes("/pipeline-runs/")) body = pipelineReads.shift();
+    // The first read says what the run runs; following it reads again from the same answer.
+    else if (path.includes("/pipeline-runs/") && !peeked) {
+      peeked = true;
+      body = pipelineReads[0] ?? { modelRuns: [] };
+    } else if (path.includes("/pipeline-runs/")) body = pipelineReads.shift();
     else {
       status = 404;
       body = { code: "not_found" };
@@ -59,6 +65,7 @@ afterEach(() => {
 });
 
 async function cli(args: string[]) {
+  peeked = false;
   const out: string[] = [];
   const err: string[] = [];
   const code = await run([...args, "--tenant", "acme", "--workspace", "dev"], {
@@ -119,7 +126,8 @@ test("--to takes repeated and comma-separated models; --no-wait returns at once"
   const result = await cli(["run", "orders", "--to", "a,b", "--to", "c", "--no-wait"]);
   expect(result.code).toBe(0);
   expect(start()?.body).toEqual({ model: "orders", to: ["a", "b", "c"] });
-  expect(calls.some((call) => call.path.includes("/pipeline-runs/"))).toBe(false);
+  // One read to say what it runs, and no following.
+  expect(calls.filter((call) => call.path.includes("/pipeline-runs/"))).toHaveLength(1);
   expect(result.out).toContain("Pipeline run pr1");
 });
 

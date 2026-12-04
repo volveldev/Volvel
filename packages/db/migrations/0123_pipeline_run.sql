@@ -35,7 +35,7 @@ create table pipeline_run (
   unique (workspace_id, idempotency_key)
 );
 create index pipeline_run_workspace_idx on pipeline_run (workspace_id, id desc);
-create index pipeline_run_going_idx on pipeline_run (workspace_id) where status = 'running';
+create index pipeline_run_going_idx on pipeline_run (id) where finished_at is null;
 create index pipeline_run_model_idx on pipeline_run (workspace_id, model_path, id desc);
 create trigger pipeline_run_error_summary before insert or update of error on pipeline_run
   for each row execute function set_error_summary();

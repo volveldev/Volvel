@@ -108,8 +108,14 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   if (started.status >= 300) throw refusal(started, `run ${model}`);
   const first = started.body.pipelineRun as PipelineRun;
   if (!values.json) {
+    // What it runs: the models asked for, and with `--downstream` or `--to`, the others too.
+    const detail = await request(settings.url, `${base}/pipeline-runs/${first.id}`, settings.token);
+    const paths =
+      detail.status < 300
+        ? (detail.body.modelRuns as { path: string }[]).map((one) => one.path)
+        : first.models;
     io.out(
-      `Pipeline run ${first.id}: ${first.models.length === 1 ? "1 model" : `${first.models.length} models`}: ${first.models.join(", ")}.`,
+      `Pipeline run ${first.id}: ${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}.`,
     );
   }
   if (values["no-wait"]) {
