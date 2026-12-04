@@ -31,6 +31,9 @@ const ALLOWED: Record<string, number> = {
   // from routes/authoring.ts by #330; Phase 24 M2 had already made it the shared `fits` check).
   "kernel/drafts.ts": 1,
   "kernel/execution/runs.ts": 1,
+  // The model that builds a derived table, at the table's own path: the table's name, already
+  // followed through renames by `tableDetail`, is its model's path (#409).
+  "kernel/models.ts": 1,
   "kernel/execution/triggers.ts": 2,
   // The path of the change being compared: what is there now.
   "kernel/pages/standing.ts": 1,
