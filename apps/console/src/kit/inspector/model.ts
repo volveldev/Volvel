@@ -54,6 +54,11 @@ export interface CatalogTable {
   columns: CatalogColumn[];
   /** How many rows it has, when the schema says. */
   rows?: number;
+  /**
+   * The model that builds it, when it is a derived table (decision 0013). Read anywhere, written
+   * by its model only: pickers that write leave it out (`writableTables` in `kit/pipelines.tsx`).
+   */
+  builtBy?: string | null;
 }
 /** What a widget can ask questions of: the tables, the saved queries, and whether SQL may be written. */
 export interface Catalog {

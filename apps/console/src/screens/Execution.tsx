@@ -22,11 +22,19 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
 import { consoleLink, ObjectLink } from "../kit/objects.tsx";
-import { ownershipWord } from "../kit/ownership.ts";
+import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
 import { STARTED_BY } from "../kit/starts.ts";
-import { Code, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
+import {
+  Code,
+  DraftMark,
+  Mono,
+  OwnershipTag,
+  type RunState,
+  StatePill,
+  Tag,
+} from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { CopyButton, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
@@ -243,11 +251,9 @@ export function Scripts({
                 >
                   <Truncate mode="middle">{row.path}</Truncate>
                 </Link>
-                {row.draft ? (
-                  <StatePill state="draft">
-                    {row.deployed === false ? "Draft, never deployed" : "Draft"}
-                  </StatePill>
-                ) : null}
+                <DraftMark
+                  draft={row.draft ? (row.deployed === false ? "new" : "changed") : null}
+                />
               </span>
               <span className="truncate text-meta text-ink-subtle">
                 {row.description || "No description"}
@@ -282,10 +288,8 @@ export function Scripts({
           cell: (row) =>
             row.path.startsWith("core/") ? (
               <Tag>Platform</Tag>
-            ) : row.ownership === "ui" ? (
-              <Tag tone="draft">Console</Tag>
             ) : (
-              <Tag tone="repository">Repository</Tag>
+              <OwnershipTag place={ownedIn(row.ownership)} />
             ),
         },
       ]}
@@ -916,11 +920,7 @@ export function Connections({ root, production = false }: { root: string; produc
                   <ObjectLink link={consoleLink(root)} kind="connection" path={row.path} />
                 )}
                 {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
-                {row.draft === "new" ? (
-                  <StatePill state="draft">Draft, never deployed</StatePill>
-                ) : row.draft ? (
-                  <Tag tone="draft">{row.draft === "removed" ? "Removing" : "Draft"}</Tag>
-                ) : null}
+                <DraftMark draft={row.draft} />
               </span>
             ),
           },
@@ -1059,10 +1059,8 @@ export function Variables({ root }: { root: string }) {
                 ) : (
                   <ObjectLink link={consoleLink(root)} kind="variable" path={row.path} />
                 )}
-                {row.draft === "new" ? (
-                  <StatePill state="draft">Draft, never deployed</StatePill>
-                ) : row.draft ? (
-                  <Tag tone="draft">{row.draft === "removed" ? "Removing" : "Draft"}</Tag>
+                {row.draft ? (
+                  <DraftMark draft={row.draft} />
                 ) : row.arrives ? (
                   <Tag tone="neutral">Arrives with the next promotion</Tag>
                 ) : null}
@@ -1689,13 +1687,9 @@ export function ConnectionGroups({ root }: { root: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3 border-line border-b px-4 py-3">
             <div className="min-w-0">
               <code className="font-mono text-code font-semibold">{group.path}</code>
-              {group.draft === "new" ? (
+              {group.draft ? (
                 <span className="ml-3">
-                  <StatePill state="draft">Draft, never deployed</StatePill>
-                </span>
-              ) : group.draft ? (
-                <span className="ml-3">
-                  <Tag tone="draft">{group.draft === "removed" ? "Removing" : "Draft"}</Tag>
+                  <DraftMark draft={group.draft} />
                 </span>
               ) : null}
               {group.declared === false ? (

@@ -22,7 +22,7 @@ import { ago, stamp } from "../kit/format.ts";
 import { FilterChips, HeadNote, Inspector, KeyValues, NextStep } from "../kit/layout.tsx";
 import { triggerKey } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
-import { Mono, type RunState, StatePill, stateOf, Tag } from "../kit/status.tsx";
+import { DraftMark, Mono, type RunState, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { ViewsMenu } from "../kit/views.tsx";
@@ -139,12 +139,12 @@ export function TriggerState({
   /** An operator has paused every trigger in the instance. */
   instancePaused?: boolean;
 }) {
-  if (row.draft === "new") return <StatePill state="draft">Draft, never deployed</StatePill>;
+  if (row.draft === "new") return <DraftMark draft="new" />;
   if (row.draft)
     return (
       <span className="flex flex-wrap items-center gap-2">
         {row.paused ? <StatePill state="paused" /> : null}
-        <Tag tone="draft">{row.draft === "removed" ? "Removing" : "Draft"}</Tag>
+        <DraftMark draft={row.draft} />
       </span>
     );
   const next = nextFireOf(row, workspacePaused);

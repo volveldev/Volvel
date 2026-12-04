@@ -8,7 +8,7 @@ import { FilterChips, Inspector, KeyValues, SectionLabel } from "../kit/layout.t
 import { MemberResetLink } from "../kit/MemberResetLink.tsx";
 import { consoleLink, kindName, objectHref } from "../kit/objects.tsx";
 import { LoadMore, usePagedList } from "../kit/paged.tsx";
-import { Mono, StatePill, Tag } from "../kit/status.tsx";
+import { Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
 import { CreateDialog, RemoveButton } from "../ListScreen.tsx";
@@ -677,7 +677,7 @@ export function AccessList({ base, framed }: { base: string; framed?: Framed }) 
             align: "end",
             cell: (row) =>
               row.managedByResource ? (
-                <Tag tone="repository">From repository</Tag>
+                <OwnershipTag place="repository" />
               ) : (
                 <RemoveButton
                   confirm={`Remove the ${row.roleName} role from ${row.principalLabel}?`}

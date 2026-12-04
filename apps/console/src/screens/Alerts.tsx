@@ -5,7 +5,7 @@ import { failureText, notify } from "../ask.tsx";
 import { Can, useCan, useMay } from "../kit/Can.tsx";
 import { ago } from "../kit/format.ts";
 import { ErrorState } from "../kit/LoadState.tsx";
-import { StatePill, Tag } from "../kit/status.tsx";
+import { OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { Link } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
@@ -224,7 +224,7 @@ export function Alerts({
                     .filter(Boolean)
                     .join(", ")}
                 </span>
-                {one.ownership === "code" ? <Tag tone="repository">From the repository</Tag> : null}
+                {one.ownership === "code" ? <OwnershipTag place="repository" /> : null}
               </li>
             ))}
           </ul>

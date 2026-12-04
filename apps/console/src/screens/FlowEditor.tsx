@@ -79,7 +79,7 @@ import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/propos
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { retryAfter } from "../kit/retry.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { StatePill, stateLabel } from "../kit/status.tsx";
+import { DraftMark, StatePill, stateLabel } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
@@ -689,6 +689,8 @@ export function FlowEditor({
     return [...known].map(([value, hint]) => ({ value, label: value, ...(hint ? { hint } : {}) }));
   };
   const eventOptions = ofKind("event");
+  // The tables are the workspace's `table` resources. A derived table is kept by its model's
+  // resource (kind `model`, decision 0013), so the fields of a step that writes never offer one.
   const pickChoices: Record<Picked, Option[]> = {
     connection: ofKind("connection"),
     table: ofKind("table"),
@@ -3046,7 +3048,7 @@ export function FlowEditor({
           state={
             <>
               {state === "removed" ? (
-                <StatePill state="draft">Removing</StatePill>
+                <DraftMark draft="removed" />
               ) : (
                 <StatePill
                   state={

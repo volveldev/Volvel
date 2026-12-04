@@ -51,10 +51,19 @@ import { InsetRule, JunctionList, PortBrackets, SignalPath } from "../kit/motifs
 import { SaveBar } from "../kit/SaveBar.tsx";
 import { SecretField } from "../kit/SecretField.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { EnvTag, Mono, STATE_NAMES, StatePill, Tag } from "../kit/status.tsx";
+import {
+  DraftMark,
+  EnvTag,
+  Mono,
+  OwnershipTag,
+  STATE_NAMES,
+  StatePill,
+  Tag,
+} from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { ColumnsMenu } from "../kit/views.tsx";
+import { PipelineSamples } from "../pipelines/PipelineSamples.tsx";
 import { KitDrawer } from "./KitDrawer.tsx";
 
 /**
@@ -289,8 +298,11 @@ export function KitSheet() {
           <div className="flex flex-wrap gap-2">
             <EnvTag type="dev" />
             <EnvTag type="production" />
-            <Tag tone="draft">Draft</Tag>
-            <Tag tone="repository">From repository</Tag>
+            <DraftMark draft="changed" />
+            <DraftMark draft="new" />
+            <DraftMark draft="removed" />
+            <OwnershipTag place="repository" />
+            <OwnershipTag place="console" />
             <Tag tone="live">Live</Tag>
             <Tag>Neutral</Tag>
             <Tag tone="attention">Attention</Tag>
@@ -845,6 +857,8 @@ export function KitSheet() {
       >
         <Switch label="Full width" checked={full} onChange={setFull} />
       </SideSheet>
+
+      <PipelineSamples />
 
       <section className="flex flex-col gap-3">
         <SectionLabel>Empty canvas</SectionLabel>

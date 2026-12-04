@@ -76,7 +76,7 @@ test("a workspace's connectors and trigger sources are listed, deployed or still
   expect(screen.getByRole("link", { name: "sources/inbox" }).getAttribute("href")).toBe(
     `${link}/extensions/trigger_source/edit/sources/inbox`,
   );
-  expect(screen.getByText("From the repository")).toBeTruthy();
+  expect(screen.getByText("In the repository")).toBeTruthy();
   // A draft that was never deployed is listed too. One that removes, and a script, are not.
   expect(screen.getByRole("link", { name: "sources/payments" })).toBeTruthy();
   expect(screen.getAllByText("Draft")).toHaveLength(2);

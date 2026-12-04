@@ -10,6 +10,7 @@ import {
   CircleSlash,
   CircleX,
   Clock,
+  ClockAlert,
   GitBranch,
   Hourglass,
   Info,
@@ -17,9 +18,11 @@ import {
   Lock,
   type LucideIcon,
   Mail,
+  OctagonMinus,
   PencilLine,
   ShieldAlert,
   ShieldCheck,
+  ShieldX,
   ToggleRight,
   TriangleAlert,
   Unlink,
@@ -27,6 +30,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { clock } from "./format.ts";
+import { type OwnedIn, ownedInWord } from "./ownership.ts";
 
 /**
  * What a run, a flow run or a step is doing, as the server says it (`state`):
@@ -88,7 +92,7 @@ const STATES = {
   draft: ["Draft", PencilLine, "action"],
   unsaved: ["Unsaved changes", PencilLine, "attention"],
   deployed: ["Deployed", CircleCheck, "success"],
-  repository: ["From the repository", GitBranch, "neutral"],
+  repository: ["In the repository", GitBranch, "neutral"],
   retired: ["Retired", CircleMinus, "subtle"],
   outdated: ["Older version", TriangleAlert, "attention"],
   // A branch against what the workspace runs.
@@ -106,10 +110,17 @@ const STATES = {
   revoked: ["Revoked", Ban, "danger"],
   expired: ["Expired", Clock, "subtle"],
   ended: ["Ended", CircleMinus, "subtle"],
-  // A switch.
+  // A switch. Paused is also a model whose schedule and "inputs changed" are paused.
   on: ["On", ToggleRight, "success"],
   off: ["Off", CircleOff, "subtle"],
   paused: ["Paused", CirclePause, "attention"],
+  // A model and its derived table (#402), beside queued, running, failed and paused above. What
+  // each means for the rows people read is `modelStatusSentence` in `pipelines.tsx`.
+  fresh: ["Fresh", CircleCheck, "success"],
+  stale: ["Stale", ClockAlert, "attention"],
+  tests_failing: ["Tests failing", ShieldX, "danger"],
+  blocked: ["Blocked", OctagonMinus, "attention"],
+  never_built: ["Never built", CircleDashed, "subtle"],
   // Health: whether something answers, or was proved.
   ok: ["OK", CircleCheck, "success"],
   unchecked: ["Not tested", CircleDashed, "subtle"],
@@ -210,6 +221,24 @@ export const STATE_STROKE: Record<RunState, string> = {
   skipped: "var(--vx-ink-subtle)",
 };
 
+const TONE_STROKE: Record<Tone, string> = {
+  neutral: "var(--vx-ink-muted)",
+  subtle: "var(--vx-ink-subtle)",
+  action: "var(--vx-action)",
+  attention: "var(--vx-attention)",
+  success: "var(--vx-success)",
+  danger: "var(--vx-danger)",
+};
+
+/**
+ * The color of any state, as a token, for drawings that show no word (a graph's minimap, a
+ * card's edge): the tone its pill is drawn in. A state this console does not know is muted.
+ */
+export const stateStroke = (state: string): string => {
+  const known = Object.hasOwn(STATES, state) ? STATES[state as State] : undefined;
+  return TONE_STROKE[(known?.[2] ?? "neutral") as Tone];
+};
+
 export type TagTone =
   | "dev"
   | "production"
@@ -234,13 +263,58 @@ const TAGS: Record<TagTone, string> = {
 };
 
 /** A tag in capitals, outlined (production filled): an environment, where something comes from, or a lifecycle. */
-export function Tag({ tone = "neutral", children }: { tone?: TagTone; children: ReactNode }) {
+export function Tag({
+  tone = "neutral",
+  wrap = false,
+  children,
+}: {
+  tone?: TagTone;
+  /** Words that may break at their spaces in a narrow cell, rather than be cut at its edge. */
+  wrap?: boolean;
+  children: ReactNode;
+}) {
   return (
     <span
-      className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${TAGS[tone]}`}
+      className={`inline-flex items-center rounded-inner border px-1.5 py-1 font-mono text-tag uppercase ${wrap ? "max-w-full" : "shrink-0 whitespace-nowrap"} ${TAGS[tone]}`}
     >
       {children}
     </span>
+  );
+}
+
+/** What a draft does to a thing that is listed: makes it, changes it, or removes it. */
+export type DraftChange = "new" | "changed" | "removed";
+
+/**
+ * The one mark of a draft, wherever a thing with a draft is listed or open: "Draft, never
+ * deployed" for one a draft makes, "Draft" for one it changes, "Removing" for one it removes.
+ * Nothing when there is no draft. `children` says it in other words where the place needs them
+ * ("Not published"). The pipeline graph marks a model in a draft with it too (#404).
+ */
+export function DraftMark({
+  draft,
+  children,
+}: {
+  draft: DraftChange | boolean | null | undefined;
+  children?: ReactNode;
+}) {
+  if (!draft) return null;
+  const word =
+    draft === "new" ? "Draft, never deployed" : draft === "removed" ? "Removing" : "Draft";
+  return <StatePill state="draft">{children ?? word}</StatePill>;
+}
+
+/**
+ * Where a thing is kept, in the same words everywhere: "In the repository" or "In the console".
+ * Fixed when the thing is made, so a tag and not a state. `ownedIn` in `ownership.ts` turns a
+ * resource's `ownership` into the place.
+ */
+export function OwnershipTag({ place }: { place: OwnedIn }) {
+  // Three words, longer than the one-word tags it replaced: in a narrow cell they wrap.
+  return (
+    <Tag wrap tone={place === "repository" ? "repository" : "neutral"}>
+      {ownedInWord(place)}
+    </Tag>
   );
 }
 

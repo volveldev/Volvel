@@ -1,0 +1,261 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { roughlyCounted } from "./format.ts";
+import {
+  DerivedNote,
+  derivedLeftOut,
+  derivedNote,
+  ImpactPreview,
+  type ImpactTable,
+  impactSummary,
+  MODEL_STATUSES,
+  ModelStatusPill,
+  modelRunState,
+  modelStatusOf,
+  modelStatusSentence,
+  readersCounted,
+  WriteModeSentence,
+  writableTables,
+  writeModeSentence,
+} from "./pipelines.tsx";
+import { DraftMark, lookUp, OwnershipTag, stateStroke } from "./status.tsx";
+
+afterEach(cleanup);
+
+describe("a model's status", () => {
+  test.each([
+    ["fresh", "Fresh", "CircleCheck", "text-success"],
+    ["stale", "Stale", "ClockExclamationPoint", "text-attention"],
+    ["queued", "Queued", "Clock", "text-ink-muted"],
+    ["running", "Running", "LoaderCircle", "text-action"],
+    ["failed", "Failed", "CircleX", "text-danger"],
+    ["tests_failing", "Tests failing", "ShieldX", "text-danger"],
+    ["blocked", "Blocked", "OctagonMinus", "text-attention"],
+    ["never_built", "Never built", "CircleDashed", "text-ink-subtle"],
+    ["paused", "Paused", "CirclePause", "text-attention"],
+  ])("%s reads %s, with %s, in %s", (status, word, icon, tone) => {
+    const [label, Icon, toneClass] = lookUp(status);
+    expect(label).toBe(word);
+    expect((Icon as { displayName?: string }).displayName).toBe(icon);
+    expect(toneClass).toBe(tone);
+  });
+
+  test("every status has a word, a colour and a sentence about what readers see", () => {
+    for (const status of MODEL_STATUSES) {
+      expect(lookUp(status)[0]).not.toBe(status);
+      expect(stateStroke(status)).toMatch(/^var\(--vx-/);
+      expect(modelStatusSentence(status)).toMatch(/Readers see/);
+    }
+  });
+
+  test("the sentence says the table is empty when no run ever kept its rows", () => {
+    expect(modelStatusSentence("failed", false)).toBe(
+      "Its last run failed and changed nothing. Readers see an empty table.",
+    );
+    expect(modelStatusSentence("failed")).toBe(
+      "Its last run failed and changed nothing. Readers see the rows of its last good run.",
+    );
+    expect(modelStatusSentence("never_built")).toMatch(/empty table/);
+  });
+
+  test("what happens now comes first, then what went wrong, then a pause, then the inputs", () => {
+    expect(modelStatusOf({})).toBe("never_built");
+    expect(modelStatusOf({ paused: true })).toBe("paused");
+    expect(modelStatusOf({ last: { status: "succeeded" } })).toBe("fresh");
+    expect(modelStatusOf({ last: { status: "succeeded" }, inputsChanged: true })).toBe("stale");
+    expect(
+      modelStatusOf({ last: { status: "succeeded" }, paused: true, inputsChanged: true }),
+    ).toBe("paused");
+    expect(modelStatusOf({ last: { status: "failed" }, paused: true })).toBe("failed");
+    expect(modelStatusOf({ last: { status: "tests_failed" } })).toBe("tests_failing");
+    expect(modelStatusOf({ last: { status: "blocked" } })).toBe("blocked");
+    expect(modelStatusOf({ last: { status: "failed" }, current: { status: "waiting" } })).toBe(
+      "queued",
+    );
+    expect(modelStatusOf({ last: { status: "failed" }, current: { status: "running" } })).toBe(
+      "running",
+    );
+  });
+
+  test("a run's own statuses are shown in the console's words", () => {
+    expect(modelRunState("waiting")).toBe("queued");
+    expect(modelRunState("tests_failed")).toBe("tests_failing");
+    expect(modelRunState("cancelled")).toBe("canceled");
+    expect(modelRunState("succeeded")).toBe("succeeded");
+    expect(lookUp(String(modelRunState("blocked")))[0]).toBe("Blocked");
+  });
+
+  test("the pill says what readers see only where it is asked to", () => {
+    const { container } = render(<ModelStatusPill status="stale" />);
+    expect(container.textContent).toBe("Stale");
+    cleanup();
+    render(<ModelStatusPill status="stale" explain />);
+    expect(screen.getByText(/An input changed after its last run/)).toBeTruthy();
+  });
+});
+
+describe("derived tables", () => {
+  test("the read-only sentence is the server's", () => {
+    expect(derivedNote("sales/daily")).toBe(
+      "Built by sales/daily. Change the model, not the rows.",
+    );
+    render(<DerivedNote builtBy="sales/daily" />);
+    expect(screen.getByText("sales/daily").tagName).toBe("CODE");
+  });
+
+  test("pickers that write leave them out, and say so", () => {
+    const tables = [
+      { name: "orders" },
+      { name: "daily", builtBy: "daily" },
+      { name: "x", builtBy: null },
+    ];
+    expect(writableTables(tables).map((one) => one.name)).toEqual(["orders", "x"]);
+    expect(derivedLeftOut(tables)).toBe(
+      "1 derived table is left out: a model builds its rows, and only the model changes them.",
+    );
+    expect(derivedLeftOut([...tables, { name: "weekly", builtBy: "weekly" }])).toMatch(
+      /^2 derived tables are left out: a model builds their rows/,
+    );
+    expect(derivedLeftOut([{ builtBy: null }])).toBeUndefined();
+  });
+});
+
+describe("the write-mode sentence", () => {
+  test("as the issue words it", () => {
+    expect(writeModeSentence("replace", { last: { inserted: 1204, deleted: 1100 } })).toBe(
+      "Replaces all rows. Last run: 1,204 rows.",
+    );
+    expect(writeModeSentence("merge", { key: ["day"], last: { inserted: 32, updated: 118 } })).toBe(
+      "Merges on day. Last run: 32 new, 118 changed.",
+    );
+    expect(writeModeSentence("append", { last: { inserted: 40 } })).toBe(
+      "Adds rows. Last run: 40 added.",
+    );
+  });
+
+  test("before a first run, with a key of several columns, and with none", () => {
+    expect(writeModeSentence("append")).toBe("Adds rows. Not run yet.");
+    expect(writeModeSentence("merge", { key: ["day", "region"], last: null })).toBe(
+      "Merges on day and region. Not run yet.",
+    );
+    expect(writeModeSentence("replace", { last: { inserted: 1 } })).toBe(
+      "Replaces all rows. Last run: 1 row.",
+    );
+  });
+
+  test("drawn, the key's columns are code", () => {
+    const { container } = render(
+      <WriteModeSentence
+        mode="merge"
+        keys={["day", "region"]}
+        last={{ inserted: 0, updated: 3 }}
+      />,
+    );
+    expect(container.textContent).toBe("Merges on day and region. Last run: 0 new, 3 changed.");
+    expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
+      "day",
+      "region",
+    ]);
+  });
+});
+
+describe("the impact preview", () => {
+  const tables: ImpactTable[] = [
+    {
+      path: "sales/daily",
+      builtBy: "sales/daily",
+      rows: 1204,
+      fromScratch: true,
+      readers: [
+        { kind: "model", path: "sales/weekly" },
+        { kind: "dashboard", path: "sales/overview" },
+        { kind: "dashboard", path: "sales/overview" },
+        { kind: "app", path: "back-office", draft: true },
+      ],
+    },
+    {
+      path: "sales/weekly",
+      builtBy: "sales/weekly",
+      rows: 1_240_512,
+      readers: [{ kind: "query", path: "sales/last_30_days" }],
+    },
+  ];
+
+  test("its first sentence counts the tables, their rows, what is rebuilt and what reads them", () => {
+    expect(impactSummary("run_downstream", tables)).toBe(
+      "This run and the models after it change 2 tables, about 1.2 million rows. 1 of them is rebuilt from scratch. Read by 1 model, 1 app, 1 dashboard, and 1 query.",
+    );
+    expect(impactSummary("deploy", [])).toBe("No table changes.");
+    expect(impactSummary("run", [{ path: "a", fromScratch: true, readers: [] }])).toBe(
+      "This run changes 1 table. It is rebuilt from scratch. Nothing reads them.",
+    );
+    expect(
+      impactSummary("save", [
+        { path: "a", rows: 5, readers: [] },
+        { path: "b", readers: [] },
+      ]),
+    ).toMatch(/^Once deployed, this draft changes 2 tables, at least 5 rows\./);
+  });
+
+  test("readers are counted by kind, each once", () => {
+    expect(readersCounted(tables[0]?.readers ?? [])).toBe("1 model, 1 app, and 1 dashboard");
+  });
+
+  test("each table lists what reads it, with links, and says what is rebuilt", () => {
+    render(<ImpactPreview action="run_downstream" tables={tables} link="/t/acme/w/dev" />);
+    const region = screen.getByRole("region", { name: "What this changes" });
+    expect(within(region).getAllByText("Derived")).toHaveLength(2);
+    expect(within(region).getByText(/Rebuilt from scratch/)).toBeTruthy();
+    const readers = screen.getByRole("list", { name: "What reads sales/daily" });
+    expect(within(readers).getByText("in a draft")).toBeTruthy();
+    expect(within(readers).getByRole("link", { name: "sales/overview" }).getAttribute("href")).toBe(
+      "/t/acme/w/dev/dashboards/at/sales/overview",
+    );
+    expect(screen.getByText(roughlyCounted(1_240_512, "row"))).toBeTruthy();
+  });
+
+  test("it says when it is being worked out, and when it could not be, with a way to try again", () => {
+    const retry = vi.fn();
+    render(<ImpactPreview action="deploy" tables={undefined} error="No answer." onRetry={retry} />);
+    expect(screen.getByText(/What this changes could not be worked out: No answer\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(retry).toHaveBeenCalled();
+    cleanup();
+    const { container } = render(<ImpactPreview action="deploy" tables={undefined} />);
+    expect(container.querySelector("[aria-busy='true']")).toBeTruthy();
+  });
+});
+
+describe("rough counts", () => {
+  test("exact below a thousand, then rounded", () => {
+    expect(roughlyCounted(1, "row")).toBe("1 row");
+    expect(roughlyCounted(999, "row")).toBe("999 rows");
+    expect(roughlyCounted(1204, "row")).toBe("about 1,200 rows");
+    expect(roughlyCounted(48_612, "row")).toBe("about 49,000 rows");
+    expect(roughlyCounted(1_240_512, "row")).toBe("about 1.2 million rows");
+  });
+});
+
+describe("the draft mark and where a thing is kept", () => {
+  test("one mark for each thing a draft does, and none without one", () => {
+    const { container, rerender } = render(<DraftMark draft="new" />);
+    expect(container.textContent).toBe("Draft, never deployed");
+    rerender(<DraftMark draft="changed" />);
+    expect(container.textContent).toBe("Draft");
+    rerender(<DraftMark draft="removed" />);
+    expect(container.textContent).toBe("Removing");
+    rerender(<DraftMark draft={true}>Not published</DraftMark>);
+    expect(container.textContent).toBe("Not published");
+    rerender(<DraftMark draft={null} />);
+    expect(container.textContent).toBe("");
+  });
+
+  test("the repository and the console in the owner's words", () => {
+    const { container, rerender } = render(<OwnershipTag place="repository" />);
+    expect(container.textContent).toBe("In the repository");
+    rerender(<OwnershipTag place="console" />);
+    expect(container.textContent).toBe("In the console");
+    expect(lookUp("repository")[0]).toBe("In the repository");
+  });
+});

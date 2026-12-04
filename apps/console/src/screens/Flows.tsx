@@ -38,7 +38,7 @@ import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
 import { mayPass, retryAfter } from "../kit/retry.ts";
 import { STARTED_BY, STARTED_ON } from "../kit/starts.ts";
-import { Code, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
+import { Code, DraftMark, Mono, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { Page, when } from "../ListScreen.tsx";
@@ -218,8 +218,7 @@ export function Flows({
           cell: (row) => (
             <span className="flex flex-wrap items-center gap-1.5">
               {row.version === null ? null : <Tag tone="live">v{row.version}</Tag>}
-              {row.draft === "changed" ? <Tag tone="draft">Draft</Tag> : null}
-              {row.draft === "removed" ? <Tag tone="danger">Removing</Tag> : null}
+              <DraftMark draft={row.draft} />
             </span>
           ),
         },

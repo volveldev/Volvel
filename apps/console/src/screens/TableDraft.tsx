@@ -8,7 +8,7 @@ import { type DraftRead, readDraft } from "../kit/draftApi.ts";
 import { RefusalList } from "../kit/RefusalList.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { RetiredData } from "../kit/RetiredData.tsx";
-import { Code, StatePill } from "../kit/status.tsx";
+import { Code, DraftMark } from "../kit/status.tsx";
 
 /**
  * A table is changed as a script or a flow is (#272): every change to its definition is saved as
@@ -113,14 +113,9 @@ export function TableDraftNotice({
   onReview?: (() => void) | undefined;
 }) {
   const [history, setHistory] = useState(false);
+  const change = draft.change === "create" ? "new" : draft.deleted ? "removed" : "changed";
   const pill = (
-    <StatePill state="draft">
-      {draft.change === "create"
-        ? "Draft, never deployed"
-        : draft.deleted
-          ? "Removing"
-          : "Draft waiting"}
-    </StatePill>
+    <DraftMark draft={change}>{change === "changed" ? "Draft waiting" : undefined}</DraftMark>
   );
   const preview = useLoad<{
     possible: boolean;

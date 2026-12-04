@@ -25,6 +25,7 @@ import {
 import { useId, useState } from "react";
 import { DocTopicPicker } from "../../kit/DocTopicPicker.tsx";
 import { type Catalog, heading } from "../../kit/inspector/model.ts";
+import { derivedLeftOut, writableTables } from "../../kit/pipelines.tsx";
 import type { PageKind } from "./contract.ts";
 import { NAME_MAX } from "./names.ts";
 import {
@@ -74,7 +75,12 @@ export function PageSettings({
   const kind = kindOf(page);
   const prefix = useId();
   const [tab, setTab] = useState<"data" | "display">("display");
-  const tables = catalog.tables.map((one) => ({ value: one.name, label: heading(one.name) }));
+  // A page that opens on a record changes it: a derived table's rows are its model's to write.
+  const tables = writableTables(catalog.tables).map((one) => ({
+    value: one.name,
+    label: heading(one.name),
+  }));
+  const leftOut = derivedLeftOut(catalog.tables);
   const opensOnRecord = kind !== "page";
   // A page's data is on its widgets: only one that opens on a record has some of its own. It has no rules.
   const tabs = [
@@ -240,11 +246,11 @@ export function PageSettings({
                 label="Table of its record"
                 name="page-record-table"
                 value={page.record?.table ?? ""}
-                hint={
+                hint={`${
                   kind === "modal"
                     ? "A modal that makes a new record opens on none."
                     : "The record it opens on is a row of this table."
-                }
+                }${leftOut ? ` ${leftOut}` : ""}`}
                 options={[
                   ...(kind === "modal"
                     ? [{ value: "", label: "None: it opens on no record" }]

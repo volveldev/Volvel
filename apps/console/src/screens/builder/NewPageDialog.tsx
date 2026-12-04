@@ -3,6 +3,7 @@ import { Button, Dialog, Notice, SelectField, TextField } from "@volvel/ui";
 import { useEffect, useMemo, useState } from "react";
 import { useCatalog } from "../../kit/inspector/catalog.ts";
 import { heading, mainTable } from "../../kit/inspector/model.ts";
+import { leftOutHint, writableTables } from "../../kit/pipelines.tsx";
 import { NAME_MAX } from "./names.ts";
 import { useTableInfo } from "./SampleRecord.tsx";
 import {
@@ -41,7 +42,9 @@ export function NewPageDialog({
   onMake: (started: Started) => void;
 }) {
   const { catalog, error: catalogError } = useCatalog(root);
-  const tables = catalog.tables;
+  // A list or record page makes a form for its table: a derived table's rows are its model's to
+  // write, so a page does not start from one (a table widget on a blank page still reads it).
+  const tables = useMemo(() => writableTables(catalog.tables), [catalog.tables]);
   const [start, setStart] = useState<Start>("blank");
   const [table, setTable] = useState<string>();
   const [typed, setTyped] = useState<string>();
@@ -128,6 +131,7 @@ export function NewPageDialog({
             name="page-start-table"
             value={chosen ?? ""}
             options={tables.map((one) => ({ value: one.name, label: heading(one.name) }))}
+            {...leftOutHint(catalog.tables)}
             onChange={(value) => {
               setTable(value);
               setTyped(undefined);

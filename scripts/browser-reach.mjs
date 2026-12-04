@@ -102,6 +102,17 @@ export const TAGS = {
     "^apps/control-plane/src/kernel/assistant(\\.ts$|/)",
     "^examples/fernhill/setup/assistant-scripts/",
   ),
+  // Pipelines (0.10): the console's pipelines folder and screens (models, the graph, run pages, a
+  // derived table's page), and the routes and kernel that serve them. The shared pieces are in
+  // `kit/pipelines.tsx`, which reaches every spec as the rest of the kit does. Work with no
+  // screen of its own (the runner, the change log, the CLI's SQL parser) reaches only the
+  // pipelines specs that exercise it, through these paths, never every spec (#452).
+  "@pipelines": any(
+    `${CONSOLE}pipelines/`,
+    `${SCREEN}(Pipeline\\w*|Model\\w*|DerivedTable\\w*)\\.tsx?$`,
+    `${ROUTE}(models|pipelines|pipeline-runs|model-runs)\\.ts$`,
+    "^apps/control-plane/src/kernel/(models|pipelines)(\\.ts$|/)",
+  ),
   // The polish specs measure every screen of the console, the assistant's dock among them with a
   // reply from the scripts.
   "@polish": any("^apps/console/", "^examples/fernhill/setup/assistant-scripts/"),

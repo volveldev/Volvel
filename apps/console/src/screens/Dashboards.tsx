@@ -34,7 +34,7 @@ import { takeOverNotice } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { StatePill, Tag } from "../kit/status.tsx";
+import { DraftMark, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { useBleedWhile } from "../kit/workbench.ts";
@@ -225,13 +225,7 @@ export function Dashboards({ root, link }: { root: string; link: string }) {
                       {row.title}
                     </Link>
                     {row.kind === "resource" ? <Tag>Resource</Tag> : null}
-                    {row.draft === "new" ? (
-                      <StatePill state="draft">Draft, never deployed</StatePill>
-                    ) : row.draft === "removed" ? (
-                      <StatePill state="draft">Removing</StatePill>
-                    ) : row.draft ? (
-                      <StatePill state="draft" />
-                    ) : null}
+                    <DraftMark draft={row.draft} />
                   </span>
                   {row.renamedFrom ? (
                     <span className="text-meta text-ink-muted">
@@ -803,13 +797,17 @@ export function DashboardView({
       description={body.description || whose}
       action={
         <span className="flex flex-wrap items-center gap-2">
-          {stand === "new" ? (
-            <StatePill state="draft">Draft, never deployed</StatePill>
-          ) : stand === "draft" ? (
-            <StatePill state="draft" />
-          ) : stand === "removed" ? (
-            <StatePill state="draft">Removing</StatePill>
-          ) : null}
+          <DraftMark
+            draft={
+              stand === "new"
+                ? "new"
+                : stand === "draft"
+                  ? "changed"
+                  : stand === "removed"
+                    ? "removed"
+                    : null
+            }
+          />
           {mine ? (
             <>
               <Button onClick={() => setSharing(true)}>Share</Button>

@@ -150,6 +150,39 @@ test("no Badge says a state", () => {
   expect(found).toEqual([]);
 });
 
+/**
+ * A draft of a thing is marked by `DraftMark`, and where a thing is kept by `OwnershipTag`
+ * (#402): before, a draft was a pill in one row and a tag in the next, and the repository was
+ * said four ways. A place that shows a count of drafts, or a draft's own notice, says why on
+ * the line before with `draft-allowed:`.
+ */
+test("a draft and where a thing is kept are each drawn by one piece", () => {
+  const found: string[] = [];
+  for (const path of [
+    ...files(join(here, "screens")),
+    ...files(join(here, "kit")),
+    ...files(join(here, "pipelines")),
+    ...files(here),
+  ]) {
+    if (path.endsWith("kit/status.tsx")) continue;
+    const lines = readFileSync(path, "utf8").split("\n");
+    lines.forEach((line, index) => {
+      const at = `${where(path)}:${index + 1}`;
+      if (/<StatePill\b[^>]*state="draft"/.test(line)) {
+        if (!(lines[index - 1] ?? "").includes("draft-allowed:")) found.push(`${at} a draft pill`);
+      }
+      if (/<Tag\b[^>]*tone="draft"[^>]*>\s*(Draft|Removing|Not published)\s*</.test(line)) {
+        found.push(`${at} a draft tag`);
+      }
+      if (/<Tag\b[^>]*tone="repository"/.test(line)) found.push(`${at} a repository tag`);
+      if (/>\s*(From (the )?repository|Repository|Console)\s*<\/Tag>/.test(line)) {
+        found.push(`${at} where it is kept, in words of its own`);
+      }
+    });
+  }
+  expect(found).toEqual([]);
+});
+
 /** Source files of any kind, tests left out. */
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
