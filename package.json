@@ -44,7 +44,7 @@
   "pnpm": {
     "overrides": {
       "cross-spawn@<7.1.0": "^7.1.2",
-      "monaco-editor>dompurify": "3.4.18"
+      "monaco-editor>dompurify": "3.5.0"
     }
   }
 }
