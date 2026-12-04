@@ -10,13 +10,21 @@ const BASE = "/api/v1/tenants/t1/assistant/conversations";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
-const chat = (id: string, title: string | null) => ({
+const chat = (
+  id: string,
+  title: string | null,
+  tokens: { input: number; output: number; cached: number | null } = {
+    input: 10,
+    output: 2,
+    cached: null,
+  },
+) => ({
   id,
   title,
   workspace: null,
   createdAt: "2026-12-01T10:00:00Z",
   lastMessageAt: "2026-12-01T10:05:00Z",
-  tokens: 10,
+  tokens,
 });
 
 let items: ReturnType<typeof chat>[];
@@ -71,6 +79,23 @@ describe("AssistantChats", () => {
     expect(within(rows[1] as HTMLElement).getByText("New chat")).toBeTruthy();
     expect(within(list).getAllByRole("button", { current: true })).toHaveLength(1);
     expect(screen.getByText("Chats are kept for 90 days after their last message.")).toBeTruthy();
+  });
+
+  test("each chat says what it used in the words of Usage this month: cached only when reported, nothing before a reply (#463)", async () => {
+    items = [
+      chat("c1", "Reorder A-102", { input: 12_400, output: 300, cached: 9_800 }),
+      chat("c2", "No cache here", { input: 1_800, output: 40, cached: null }),
+      chat("c3", "Not answered yet", { input: 0, output: 0, cached: null }),
+    ];
+    draw();
+    const list = await screen.findByRole("list", { name: "Your chats" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(
+      within(rows[0] as HTMLElement).getByText("12,400 sent · 9,800 cached · 300 written"),
+    ).toBeTruthy();
+    expect(within(rows[1] as HTMLElement).getByText("1,800 sent · 40 written")).toBeTruthy();
+    expect((rows[1] as HTMLElement).textContent).not.toContain("cached");
+    expect((rows[2] as HTMLElement).textContent).not.toContain("sent");
   });
 
   test("shows a loading state first", () => {

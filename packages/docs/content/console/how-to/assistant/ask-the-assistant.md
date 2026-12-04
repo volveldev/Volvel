@@ -163,7 +163,7 @@ Press **New chat**, the pencil button at the top of the panel. If a reply is bei
 
 ## Find, rename and delete your chats
 
-Press **Chats**, the clock button at the top of the panel. The panel shows your chats, newest first, each with its title and when its last message was. Press one to open it.
+Press **Chats**, the clock button at the top of the panel. The panel shows your chats, newest first, each with its title, when its last message was, and the tokens it used, such as "12,400 sent · 9,800 cached · 300 written". Cached tokens are those the provider read from its cache, billed at a fraction of the price; they show only when the provider reported them. Press one to open it.
 
 :::steps
 1. To find a chat, type in **Search your chats by title**. The list narrows as you type. Press the X to clear the box. If it says "No chat's title has '…'.", press **Clear search**. When more chats are still to load, only the ones already shown are searched: press **Load more** first.

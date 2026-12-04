@@ -90,6 +90,28 @@ export function counted(n: number, one: string, many = `${one}s`): string {
   return `${count(n)} ${n === 1 ? one : many}`;
 }
 
+/**
+ * Tokens a provider reported: sent and written, and of those sent, the ones it read from its
+ * cache. `cached` is null when the provider reported none, which is not 0 (#463).
+ */
+export interface TokensUsed {
+  input: number;
+  output: number;
+  cached: number | null;
+}
+
+/**
+ * "24,000 sent · 21,500 cached · 300 written": the tokens of a person or a conversation, in the
+ * same words wherever they are shown. Cached only when the provider reported it.
+ */
+export function tokensUsed(used: TokensUsed): string {
+  return [
+    `${count(used.input)} sent`,
+    ...(used.cached !== null ? [`${count(used.cached)} cached`] : []),
+    `${count(used.output)} written`,
+  ].join(" · ");
+}
+
 /** "runs, events, and audit": things named in one sentence, joined as the copy joins them. */
 export function listOf(items: readonly string[]): string {
   return new Intl.ListFormat("en-US", { style: "long", type: "conjunction" }).format(items);

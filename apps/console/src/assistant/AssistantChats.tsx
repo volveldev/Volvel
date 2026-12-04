@@ -4,6 +4,7 @@ import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from "re
 import { type ApiError, api, invalidatePrefix } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { openAssistant, useHelp } from "../help/store.ts";
+import { type TokensUsed, tokensUsed } from "../kit/format.ts";
 import { Time } from "../kit/Time.tsx";
 import { RenameField } from "../screens/builder/BuilderHeader.tsx";
 
@@ -13,10 +14,11 @@ const PAGE = 20;
 interface Item {
   id: string;
   title: string | null;
-  workspace: string | null;
+  workspace: { id: string; slug: string; name: string } | null;
   createdAt: string;
   lastMessageAt: string;
-  tokens: number;
+  /** What the conversation used, in the words of Usage this month (#463). */
+  tokens: TokensUsed;
 }
 
 interface Page {
@@ -239,6 +241,11 @@ export function AssistantChats({
                       <span className="text-meta text-ink-muted">
                         <Time value={item.lastMessageAt} mode="ago" />
                       </span>
+                      {item.tokens.input + item.tokens.output > 0 ? (
+                        <span className="max-w-full break-words text-meta tabular-nums text-ink-muted">
+                          {tokensUsed(item.tokens)}
+                        </span>
+                      ) : null}
                     </button>
                     <Button
                       size="small"
@@ -281,11 +288,11 @@ export function AssistantChats({
   };
 
   return (
+    // The panel's body scrolls the view, inside its padding, as it does the conversation and the
+    // help: a scroller of its own here, with no padding, cut off the focus ring of the buttons
+    // at its edge (#468).
     // biome-ignore lint/a11y/noStaticElementInteractions: Escape is handled for everything inside the view.
-    <div
-      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-y-auto"
-      onKeyDown={onKeyDown}
-    >
+    <div className="flex min-w-0 flex-col gap-3" onKeyDown={onKeyDown}>
       {!readOnly ? (
         <Button size="small" onClick={() => choose(null)} className="self-start">
           <Plus aria-hidden="true" size={14} /> New chat

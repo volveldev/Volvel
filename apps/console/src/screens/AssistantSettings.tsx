@@ -4,7 +4,7 @@ import { ApiError, api, type Loaded, useLoad } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { openHelp } from "../help/store.ts";
 import { NotAllowed, useCan, useKnownAtTenant } from "../kit/Can.tsx";
-import { ago, count, counted } from "../kit/format.ts";
+import { ago, count, counted, type TokensUsed, tokensUsed } from "../kit/format.ts";
 import { ErrorState, Loading, Pending } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
@@ -84,16 +84,9 @@ interface Unasked {
   workspace: { id: string; slug: string; name: string };
 }
 
-/** Tokens, with those of the sent read from the provider's cache: null when none were reported. */
-interface Used {
-  input: number;
-  output: number;
-  cached: number | null;
-}
-
 interface Usage {
   month: string;
-  total: Used;
+  total: TokensUsed;
   /** The total by the thinking setting it was used with; only the settings used. */
   thinking?: Partial<Record<Thinking, { input: number; output: number }>>;
   conversations: number;
@@ -101,7 +94,7 @@ interface Usage {
     memberId: string;
     name: string | null;
     email: string | null;
-  } & Used)[];
+  } & TokensUsed)[];
 }
 
 type CheckResult = "ok" | "refused" | "unreachable";
@@ -1008,11 +1001,7 @@ function UsageThisMonth({
                 ) : (
                   <span className="text-ink-muted">Someone no longer on the instance</span>
                 )}
-                <span className="text-body-sm tabular-nums text-ink-muted">
-                  {count(one.input)} sent
-                  {one.cached !== null ? ` · ${count(one.cached)} cached` : ""} ·{" "}
-                  {count(one.output)} written
-                </span>
+                <span className="text-body-sm tabular-nums text-ink-muted">{tokensUsed(one)}</span>
               </li>
             ))}
           </ul>
