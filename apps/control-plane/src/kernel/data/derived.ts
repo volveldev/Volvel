@@ -1,4 +1,4 @@
-import { sql } from "@volvel/db";
+import { CompiledQuery, sql } from "@volvel/db";
 import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
 import {
   checkModels,
@@ -155,8 +155,11 @@ export async function rebuiltSelect(
 async function describe(trx: Trx, path: string, select: string): Promise<DescribedColumn[]> {
   await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
   try {
-    await sql`create temporary view ${sql.id(DESCRIBED)} as select * from (${sql.raw(select)}) as vx_m`.execute(
-      trx,
+    // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
+    await trx.executeQuery(
+      CompiledQuery.raw(
+        `create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`,
+      ),
     );
   } catch (error) {
     const { code, message } = error as { code?: string; message?: string };
