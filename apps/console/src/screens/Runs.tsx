@@ -152,6 +152,8 @@ interface Page {
   items: Activity[];
   nextCursor: string | null;
   stateCounts: Record<string, number>;
+  /** Per kind (`script`, `flow`, `model`), then per state. */
+  kindStateCounts?: Record<string, Record<string, number>>;
   keptDays?: number;
 }
 
@@ -406,8 +408,14 @@ export function RunsWorkbench({
     Boolean(url.target) ||
     Boolean(url.folder) ||
     Boolean(url.table);
-  const queued = counts.queued ?? 0;
-  const inProgress = LIVE.reduce((sum, state) => sum + (counts[state] ?? 0), 0);
+  // What the bulk cancels reach: queued script runs, and script and flow runs by age. A model's
+  // runs are canceled from their own page, so they are not counted for these (#494).
+  const byKind = backwards ? {} : (list.data?.kindStateCounts ?? {});
+  const queued = byKind.script?.queued ?? 0;
+  const inProgress = ["script", "flow"].reduce(
+    (sum, kind) => sum + LIVE.reduce((one, state) => one + (byKind[kind]?.[state] ?? 0), 0),
+    0,
+  );
   const [cancelOlder, setCancelOlder] = useState(false);
   // What this person may do is asked before the controls are drawn (OPS-35).
   const may = useMay(root, "run:write", "flow_run:write", "model_run:write");
@@ -763,7 +771,10 @@ export function RunsWorkbench({
       header: "Target",
       // From a tablet up a path or a model name keeps 14rem. On a phone the state keeps its room
       // (a wide target there squeezed "Waiting for approval" to a few letters a line).
-      width: "md:min-w-[14rem] 3xl:w-[20rem]",
+      // Kept 14rem from a tablet up, and counted so: the table's layout is fixed, where a min-width
+      // was not kept, and a model run's target was cut to "/da…" at 1440 (#494).
+      wide: "tablet",
+      width: "3xl:w-[20rem]",
       cell: (one) => (
         <span className="flex min-w-0 items-center gap-1.5">
           <KindIcon kind={one.kind} />
@@ -791,9 +802,11 @@ export function RunsWorkbench({
     {
       header: "Result",
       priority: 2,
-      // What a run ended in reads whole where there is room: the column keeps 14rem, and the
-      // path above gives up what it does not need.
-      wide: true,
+      // What a run ended in reads whole on a wide screen (14rem). Below that it takes the room left,
+      // and ends in an ellipsis with the whole of it on hover and in the run beside the list: the
+      // target keeps its 14rem instead, as which run it is reads first (#494). The tiers count the
+      // two as before, so the same columns are shown.
+      width: "3xl:w-[14rem]",
       truncate: true,
       cell: (one) =>
         one.errorSummary ? (
@@ -1019,7 +1032,7 @@ export function RunsWorkbench({
                 Cancel {queued} queued
               </Button>
             ) : null}
-            {inProgress > 0 && mayAnyRun ? (
+            {inProgress > 0 && (may("run:write") || may("flow_run:write")) ? (
               <Button size="small" onClick={() => setCancelOlder(true)}>
                 Cancel by age…
               </Button>
@@ -1045,6 +1058,10 @@ export function RunsWorkbench({
       </div>
 
       <CancelOlder
+        kinds={[
+          ...(may("flow_run:write") ? (["flow"] as const) : []),
+          ...(may("run:write") ? (["script"] as const) : []),
+        ]}
         open={cancelOlder}
         onClose={() => setCancelOlder(false)}
         root={root}

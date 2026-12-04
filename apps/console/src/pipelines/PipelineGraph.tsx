@@ -25,6 +25,7 @@ import {
   ImpactPreview,
   type ImpactTable,
   ModelStatusPill,
+  RunsUnknown,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -293,8 +294,20 @@ export function PipelineGraph({
       draftBodies,
       tables: tables.data?.items ?? [],
       facts,
+      // The runner did not answer: no status is known (#494).
+      factsKnown: !(runner.error && !runner.data),
     });
-  }, [deployed.data, drafted.data, drafts, resources.data, tables.data, draftBodies, facts]);
+  }, [
+    deployed.data,
+    drafted.data,
+    drafts,
+    resources.data,
+    tables.data,
+    draftBodies,
+    facts,
+    runner.error,
+    runner.data,
+  ]);
 
   const folders = useMemo(
     () =>
@@ -389,12 +402,14 @@ export function PipelineGraph({
   const statuses = useMemo(() => {
     const runs = new Map<string, { state: State }>();
     for (const node of graph.nodes) {
-      if (node.type === "folder") runs.set(node.id, { state: node.status });
-      else if (node.type === "model")
+      // Without the runner's answer no status is known: a card shows none, not Never built (#494).
+      if (node.type === "folder") {
+        if (!(runner.error && !runner.data)) runs.set(node.id, { state: node.status });
+      } else if (node.type === "model" && node.node.statusKnown !== false)
         runs.set(node.id, { state: node.node.status ?? "never_built" });
     }
     return runs;
-  }, [graph]);
+  }, [graph, runner.data, runner.error]);
 
   const canvasNodes = useMemo<CanvasNode[]>(() => {
     if (!positions) return [];
@@ -620,17 +635,7 @@ export function PipelineGraph({
         ) : null}
       </div>
       {runner.error && !runner.data ? (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="small" onClick={() => void runner.reload()}>
-              Try again
-            </Button>
-          }
-        >
-          The runs of these models could not be read, so the statuses shown are not known. Try
-          again.
-        </Notice>
+        <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
       ) : null}
       {models.length === 0 ? (
         <EmptyCanvas
@@ -1079,9 +1084,12 @@ function PipelineList({
         {
           header: "Status",
           width: "w-[9rem]",
-          cell: (row) => (
-            <ModelStatusPill status={row.status ?? "never_built"} built={row.built ?? false} />
-          ),
+          cell: (row) =>
+            row.statusKnown !== false ? (
+              <ModelStatusPill status={row.status ?? "never_built"} built={row.built ?? false} />
+            ) : (
+              <span className="text-ink-subtle">Not known</span>
+            ),
         },
         { header: "Reads", priority: 2, cell: (row) => names(row.reads) },
         { header: "Read by", priority: 2, cell: (row) => names(row.readBy) },
@@ -1166,11 +1174,13 @@ function NodeDrawer({
             {node.place ? <OwnershipTag place={node.place} /> : null}
             <DraftMark draft={node.draft} />
           </span>
-          <ModelStatusPill
-            status={node.status ?? "never_built"}
-            built={node.built ?? false}
-            explain
-          />
+          {node.statusKnown !== false ? (
+            <ModelStatusPill
+              status={node.status ?? "never_built"}
+              built={node.built ?? false}
+              explain
+            />
+          ) : null}
           {node.description ? <p className="m-0 text-ink-muted">{node.description}</p> : null}
           {node.facts?.lastError &&
           (node.status === "failed" ||
@@ -1194,7 +1204,15 @@ function NodeDrawer({
                     mode={node.writeMode ?? "replace"}
                     keys={node.mergeKey ?? []}
                     last={node.facts?.lastRows ?? null}
-                    ran={Boolean(node.facts?.lastFinishedAt)}
+                    // No facts: a model only a draft makes has not run; otherwise its runs could
+                    // not be read, and nothing is said of them (#494).
+                    ran={
+                      node.facts
+                        ? Boolean(node.facts.lastFinishedAt)
+                        : node.draft === "new"
+                          ? false
+                          : undefined
+                    }
                   />
                 ),
               },
@@ -1239,8 +1257,8 @@ function NodeDrawer({
         <h3 className="m-0 text-label text-ink-subtle uppercase">Read by</h3>
         {linked(node.readBy, "No model reads it")}
       </section>
-      <section aria-label="Its neighbourhood" className="flex flex-col gap-2">
-        <h3 className="m-0 text-label text-ink-subtle uppercase">Show only its neighbourhood</h3>
+      <section aria-label="Its neighborhood" className="flex flex-col gap-2">
+        <h3 className="m-0 text-label text-ink-subtle uppercase">Show only its neighborhood</h3>
         <span className="grid grid-cols-2 gap-2">
           <SelectField
             name="levels-up"
@@ -1377,7 +1395,9 @@ function FolderDrawer({
             >
               {model.id}
             </button>
-            <ModelStatusPill status={model.status ?? "never_built"} />
+            {model.statusKnown !== false ? (
+              <ModelStatusPill status={model.status ?? "never_built"} />
+            ) : null}
           </li>
         ))}
       </ul>

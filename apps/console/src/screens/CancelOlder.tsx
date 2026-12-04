@@ -29,7 +29,10 @@ export function CancelOlder({
   scope,
   filters,
   done,
+  kinds = ["flow", "script"],
 }: {
+  /** The kinds this person may cancel (`flow_run:write`, `run:write`): only those are offered. */
+  kinds?: readonly ("flow" | "script")[];
   open: boolean;
   onClose: () => void;
   root: string;
@@ -40,7 +43,10 @@ export function CancelOlder({
   done: () => void;
 }) {
   const [seconds, setSeconds] = useState<number>();
-  const [which, setWhich] = useState<"flow" | "script">("flow");
+  const first = kinds[0] ?? "flow";
+  const [which, setWhich] = useState<"flow" | "script">(first);
+  // The kinds are known once the permissions are: what was chosen before then may not be offered.
+  const chosen = kinds.includes(which) ? which : first;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const [sure, setSure] = useState(false);
@@ -48,7 +54,7 @@ export function CancelOlder({
   const [opening, setOpening] = useState(0);
   const close = () => {
     setSeconds(undefined);
-    setWhich("flow");
+    setWhich(first);
     setSure(false);
     setProblem(undefined);
     setOpening((n) => n + 1);
@@ -60,7 +66,7 @@ export function CancelOlder({
     setProblem(undefined);
     try {
       const result =
-        which === "flow"
+        chosen === "flow"
           ? await api.post<{ cancelled: number; more: boolean }>(`${root}/flow-runs/cancel`, {
               olderThanSeconds: seconds,
             })
@@ -69,7 +75,7 @@ export function CancelOlder({
               olderThanSeconds: seconds,
               ...(Object.keys(filters).length > 0 ? { filters } : {}),
             });
-      const noun = which === "flow" ? "flow run" : "script run";
+      const noun = chosen === "flow" ? "flow run" : "script run";
       notify.success(
         result.cancelled === 0
           ? `No ${noun} has been going for more than ${lengthOf(seconds)}.`
@@ -111,11 +117,11 @@ export function CancelOlder({
         <SelectField
           name="cancel-which"
           label="Which runs"
-          value={which}
+          value={chosen}
           options={[
-            { value: "flow", label: "Flow runs that are going" },
-            { value: "script", label: "Script runs, queued and going" },
-          ]}
+            { value: "flow" as const, label: "Flow runs that are going" },
+            { value: "script" as const, label: "Script runs, queued and going" },
+          ].filter((option) => kinds.includes(option.value))}
           onChange={(next) => {
             setWhich(next === "script" ? "script" : "flow");
             setSure(false);
@@ -134,14 +140,14 @@ export function CancelOlder({
           }}
         />
         <p className="m-0 text-body-sm text-ink-muted">
-          {which === "flow"
+          {chosen === "flow"
             ? "Every flow run in this workspace that is still going is checked, with its steps and the flows it started. A flow that has finished is left as it is."
             : `Script runs in this workspace${scope ? `, ${scope},` : ""} that are queued or going are checked. A flow's own steps are left to their flow.`}{" "}
           Up to 10,000 are canceled at a time.
         </p>
         {sure && seconds ? (
           <Notice tone="attention">
-            This cancels every {which === "flow" ? "flow" : "script"} run started more than{" "}
+            This cancels every {chosen === "flow" ? "flow" : "script"} run started more than{" "}
             {lengthOf(seconds)} ago that has not finished. It cannot be undone.
           </Notice>
         ) : null}

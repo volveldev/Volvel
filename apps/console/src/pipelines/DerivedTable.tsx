@@ -115,8 +115,17 @@ export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
 }
 
 /** "1,204 new, 18 changed, 3 removed": what a run wrote, by kind, the kinds it wrote. */
-export function rowsWritten(rows: DerivedRun["rows"]): string {
+export function rowsWritten(
+  rows:
+    | { inserted: number | null; updated: number | null; deleted: number | null }
+    | null
+    | undefined,
+): string {
   if (!rows) return "Nothing written";
+  // Counted by the plan, then rolled back: its tests failed (#494).
+  if (rows.inserted === null || rows.updated === null || rows.deleted === null) {
+    return "Nothing was kept";
+  }
   const parts = [
     rows.inserted > 0 ? `${count(rows.inserted)} new` : "",
     rows.updated > 0 ? `${count(rows.updated)} changed` : "",
@@ -229,9 +238,18 @@ export function DerivedHistory({
           History
         </h2>
         <p className="m-0 max-w-measure text-ink-muted">
-          {model ? <WriteModeSentence mode={model.writeMode} keys={model.mergeKey} /> : null} Each
-          run of the model writes its rows in one step: readers see the rows of the last good run
-          until the next one ends.
+          {model ? (
+            // What the last run that ended wrote, as the graph's drawer says it: a table whose
+            // runs ended is never "Not run yet" (#494).
+            <WriteModeSentence
+              mode={model.writeMode}
+              keys={model.mergeKey}
+              last={runs.find((run) => run.finishedAt)?.rows ?? null}
+              ran={runs.some((run) => run.finishedAt)}
+            />
+          ) : null}{" "}
+          Each run of the model writes its rows in one step: readers see the rows of the last good
+          run until the next one ends.
         </p>
         <p className="m-0 text-body-sm">
           <span className="text-ink-subtle">Rows last changed:</span> <ChangedAt at={changedAt} />

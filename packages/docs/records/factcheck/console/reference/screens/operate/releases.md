@@ -31,7 +31,7 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-24. Wri
 | Palette group "This release", command Deploy N changes | `Rel:303-318` | writer | holds (not run) |
 | Production: PUT/DELETE refused with production_workspace unless promotion:write and console-made; code-managed by deploy only | `apps/control-plane/src/kernel/authoring.ts:91-131` | writer | holds |
 | Permissions table: see/versions/preview `deployment:read`; deploy drafts `deployment:write` or `interface:write`/`doc:write` alone; code:write; console_code_off; deploy version `deployment:write`; promote `promotion:write` in target; request needs read in both | `CProu/authoring.ts:582-592,1020-1030`, `CProu/execution.ts:614,756,853,978-1010`, `CProu/promotion-requests.ts:209,286-335,367,492` | writer | holds |
-| Deployer holds promotion:write, Developer does not | `apps/control-plane/src/release.test.ts:161-195` | writer | holds (not re-read; note: Devi in Fernhill promotes because she also holds Deployer) |
+| Workspace admin and Deployer hold deployment:write and promotion:write; Developer holds neither (corrected for #494) | `packages/db/migrations/0005_permissions.sql:21-28`, `0009_execution_roles.sql:1-14`, `0035_promotion.sql:1-7` | writer | holds |
 
 ## Second check (2026-11-23)
 

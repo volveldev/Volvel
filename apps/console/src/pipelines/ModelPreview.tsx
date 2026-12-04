@@ -42,8 +42,22 @@ export interface PreviewState {
   sql?: string | undefined;
 }
 
+/**
+ * The rows a preview asks for, from the **Rows to preview** field: a whole number from 1 to the
+ * most a preview may give, or nothing while the field holds another value.
+ */
+export function previewLimit(wanted: string, most: number): number | undefined {
+  const asked = Number(wanted);
+  return Number.isInteger(asked) && asked >= 1 && asked <= most && wanted.trim() !== ""
+    ? asked
+    : undefined;
+}
+
 export function usePreview(root: string) {
   const [state, setState] = useState<PreviewState>({});
+  // Kept here, not in the field, so the Preview button and Ctrl+Enter in the SQL ask for the same
+  // number of rows (#494).
+  const [wanted, setWanted] = useState("100");
   const run = async (
     sql: string,
     options: { limit: number; mergeKey?: string[] | undefined },
@@ -68,7 +82,7 @@ export function usePreview(root: string) {
       if (place) onPlace?.(place);
     }
   };
-  return { state, run, clear: () => setState({}) };
+  return { state, run, clear: () => setState({}), wanted, setWanted };
 }
 
 export function ModelPreview({
@@ -91,16 +105,14 @@ export function ModelPreview({
   onPlace: (at: { line: number; column: number }) => void;
 }) {
   const most = limits?.mostRows ?? 1000;
-  const [wanted, setWanted] = useState("100");
-  const asked = Number(wanted);
+  const { wanted, setWanted } = preview;
+  const asked = previewLimit(wanted, most);
   const rowsProblem =
-    Number.isInteger(asked) && asked >= 1 && asked <= most && wanted.trim() !== ""
-      ? undefined
-      : `Must be a whole number from 1 to ${count(most)}.`;
+    asked === undefined ? `Must be a whole number from 1 to ${count(most)}.` : undefined;
   const { answer, refusal, started } = preview.state;
   const changedSince = preview.state.sql !== undefined && preview.state.sql !== sql;
   const go = () => {
-    if (rowsProblem || sql.trim() === "" || !maySql) return;
+    if (asked === undefined || sql.trim() === "" || !maySql) return;
     void preview.run(
       sql,
       { limit: asked, mergeKey: writeMode === "merge" ? mergeKey : undefined },

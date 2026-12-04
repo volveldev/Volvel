@@ -305,6 +305,14 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               stateCounts: Type.Record(Type.String(), Type.Integer(), {
                 description: "Per state, over the same window and target.",
               }),
+              kindStateCounts: Type.Record(
+                Type.String(),
+                Type.Record(Type.String(), Type.Integer()),
+                {
+                  description:
+                    "Per kind (`script`, `flow`, `model`), then per state: what a cancel of one kind would reach.",
+                },
+              ),
               keptDays: Type.Integer({
                 description: "How many days runs are kept after they end, in this tenant.",
               }),
@@ -335,7 +343,14 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           (!may.scripts && !may.flows && !may.models) ||
           ((query.folder || query.table) && !may.models)
         ) {
-          return { items: [], nextCursor: null, counts: {}, stateCounts: {}, keptDays };
+          return {
+            items: [],
+            nextCursor: null,
+            counts: {},
+            stateCounts: {},
+            kindStateCounts: {},
+            keptDays,
+          };
         }
         const all = union(params.w, may, filters);
         const descending = (query.dir ?? "desc") === "desc";
@@ -387,9 +402,18 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const counted = await sql<{ status: string; n: string }>`
           select status, count(*) as n from (${all}) as activity group by status
         `.execute(db);
-        const stateCounted = await sql<{ state: string; n: string }>`
-          select state, count(*) as n from (${all}) as activity group by state
+        const stateCounted = await sql<{ kind: string; state: string; n: string }>`
+          select kind, state, count(*) as n from (${all}) as activity group by kind, state
         `.execute(db);
+        const stateCounts: Record<string, number> = {};
+        const kindStateCounts: Record<string, Record<string, number>> = {};
+        for (const row of stateCounted.rows) {
+          stateCounts[row.state] = (stateCounts[row.state] ?? 0) + Number(row.n);
+          kindStateCounts[row.kind] = {
+            ...kindStateCounts[row.kind],
+            [row.state]: Number(row.n),
+          };
+        }
         return {
           ...toPage(
             rows.rows,
@@ -418,9 +442,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             }),
           ),
           counts: Object.fromEntries(counted.rows.map((row) => [row.status, Number(row.n)])),
-          stateCounts: Object.fromEntries(
-            stateCounted.rows.map((row) => [row.state, Number(row.n)]),
-          ),
+          stateCounts,
+          kindStateCounts,
           keptDays,
         };
       },

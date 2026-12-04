@@ -115,7 +115,7 @@ export const CONFIG_VARS = {
     group: "Database",
     default: "2",
     description:
-      "How many model runs a workspace runs at once, across every replica, unless its settings say otherwise.",
+      "How many model runs a workspace runs at once, across every replica, unless the workspace's settings set Model runs at once (1 to 10).",
   },
   MODEL_RUNS_PER_REPLICA: {
     group: "Database",

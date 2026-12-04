@@ -213,6 +213,8 @@ describe("searching a tenant", () => {
           id: runId,
           workspaceId: dev,
           title: "reminders/send",
+          // Its status alone: the kind is said once, by `kind` (#494).
+          hint: "failed",
         }),
       ]);
     }

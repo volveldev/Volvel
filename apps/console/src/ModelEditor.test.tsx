@@ -227,6 +227,41 @@ test("Preview posts the SQL and shows the rows and the columns its table will ha
   expect(screen.getByText(/3 rows/)).toBeTruthy();
 });
 
+test("Ctrl+Enter in the SQL previews as many rows as Rows to preview says (#494)", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.change(screen.getByRole("spinbutton", { name: /Rows to preview/ }), {
+    target: { value: "25" },
+  });
+  fireEvent.keyDown(await screen.findByRole("textbox", { name: "SQL of sales/daily" }), {
+    key: "Enter",
+    ctrlKey: true,
+  });
+  await screen.findByRole("region", { name: "Its table's columns" });
+  const post = calls.find((call) => call.url === `${api}/models/preview`);
+  expect(post?.body).toMatchObject({ limit: 25 });
+});
+
+test("a deployed model with no draft says what each run writes, not what a draft would (#494)", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  expect(await screen.findByText(/Each run of this model writes 1 table\./)).toBeTruthy();
+  expect(screen.queryByText(/Once deployed, this draft/)).toBeNull();
+});
+
+test("columns of SQL typed over are not offered until the check catches up (#494)", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  check = { ...baseCheck(), columns: ["region", "n"] };
+  fireEvent.change(await screen.findByRole("textbox", { name: "SQL of sales/daily" }), {
+    target: { value: "select region, count(*) as n from orders group by region" },
+  });
+  // Before the check answers, the merge key offers none of the old SQL's columns.
+  const mode = screen.getByRole("combobox", { name: /Write mode/ });
+  fireEvent.change(mode, { target: { value: "merge" } });
+  expect(screen.queryByRole("option", { name: "day" })).toBeNull();
+});
+
 test("a merge whose key repeats says so after a preview", async () => {
   resource = {
     ...resource,

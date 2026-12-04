@@ -4,7 +4,7 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import { ago, counted } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
-import { ModelStatusPill } from "../kit/pipelines.tsx";
+import { ModelStatusPill, RunsUnknown } from "../kit/pipelines.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import { Code, DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
@@ -55,6 +55,8 @@ export function Pipelines({
   const runner = useLoad<ModelStatusList>(`${root}/models/status`, {
     every: streaming ? undefined : 10_000,
   });
+  // Without the runner's answer no status is known: none is shown, rather than Never built (#494).
+  const unknown = Boolean(runner.error) && !runner.data;
   const [filter, setFilter] = useUrlParam<PipelineFilter>("filter", "all");
   const [search, setSearch] = useUrlParam("q", "");
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
@@ -110,16 +112,20 @@ export function Pipelines({
             onChange={setFilter}
             options={[
               { value: "all", label: "All", count: items ? all.length : null },
-              {
-                value: "failing",
-                label: "Failing",
-                count: items ? all.filter(isFailing).length : null,
-              },
-              {
-                value: "behind",
-                label: "Stale or never built",
-                count: items ? all.filter(isBehind).length : null,
-              },
+              ...(unknown
+                ? []
+                : [
+                    {
+                      value: "failing" as const,
+                      label: "Failing",
+                      count: items ? all.filter(isFailing).length : null,
+                    },
+                    {
+                      value: "behind" as const,
+                      label: "Stale or never built",
+                      count: items ? all.filter(isBehind).length : null,
+                    },
+                  ]),
               {
                 value: "draft",
                 label: "Drafted",
@@ -127,6 +133,11 @@ export function Pipelines({
               },
             ]}
           />
+          {unknown && runner.error ? (
+            <div className="w-full">
+              <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
+            </div>
+          ) : null}
         </div>
       }
       columns={[
@@ -153,24 +164,29 @@ export function Pipelines({
         },
         {
           header: "Health",
-          cell: (row) => (
-            <span className="flex flex-col items-start">
-              <ModelStatusPill status={row.health.status} />
-              {row.models.length > 1 ? (
-                <span className="text-meta text-ink-subtle">
-                  {row.health.count === row.models.length
-                    ? `All ${row.models.length}`
-                    : `${row.health.count} of ${row.models.length}`}
-                </span>
-              ) : null}
-            </span>
-          ),
+          cell: (row) =>
+            unknown ? (
+              <span className="text-ink-subtle">Not known</span>
+            ) : (
+              <span className="flex flex-col items-start">
+                <ModelStatusPill status={row.health.status} />
+                {row.models.length > 1 ? (
+                  <span className="text-meta text-ink-subtle">
+                    {row.health.count === row.models.length
+                      ? `All ${row.models.length}`
+                      : `${row.health.count} of ${row.models.length}`}
+                  </span>
+                ) : null}
+              </span>
+            ),
         },
         {
           header: "Last cascade",
           priority: 2,
           cell: (row) =>
-            row.lastCascade ? (
+            unknown ? (
+              <span className="text-ink-subtle">Not known</span>
+            ) : row.lastCascade ? (
               <span className="text-ink-muted">{ago(row.lastCascade)}</span>
             ) : (
               <span className="text-ink-subtle">Never</span>
@@ -247,27 +263,37 @@ export function Pipelines({
             }
           >
             <div className="flex flex-col gap-4">
-              <div className="flex flex-col items-start gap-1">
-                <ModelStatusPill
-                  status={open.health.status}
-                  built={open.models.some((one) => one.status === open.health.status && one.built)}
-                  explain
-                />
-                {open.models.length > 1 ? (
-                  <span className="text-meta text-ink-subtle">
-                    {open.health.count === open.models.length
-                      ? `All ${open.models.length} models`
-                      : `${open.health.count} of ${open.models.length} models`}
-                  </span>
-                ) : null}
-              </div>
+              {unknown && runner.error ? (
+                <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
+              ) : (
+                <div className="flex flex-col items-start gap-1">
+                  <ModelStatusPill
+                    status={open.health.status}
+                    built={open.models.some(
+                      (one) => one.status === open.health.status && one.built,
+                    )}
+                    explain
+                  />
+                  {open.models.length > 1 ? (
+                    <span className="text-meta text-ink-subtle">
+                      {open.health.count === open.models.length
+                        ? `All ${open.models.length} models`
+                        : `${open.health.count} of ${open.models.length} models`}
+                    </span>
+                  ) : null}
+                </div>
+              )}
               <KeyValues
                 rows={[
                   { label: "Models", value: String(open.models.length), mono: true },
                   { label: "Kept", value: <Places row={open} /> },
                   {
                     label: "Last cascade",
-                    value: open.lastCascade ? ago(open.lastCascade) : "Never",
+                    value: unknown
+                      ? "Not known"
+                      : open.lastCascade
+                        ? ago(open.lastCascade)
+                        : "Never",
                   },
                   { label: "Started by", value: <Starts row={open} /> },
                 ]}
@@ -288,7 +314,7 @@ export function Pipelines({
                         >
                           {one.name}
                         </Link>
-                        <ModelStatusPill status={one.status} />
+                        {unknown ? null : <ModelStatusPill status={one.status} />}
                         <DraftMark draft={one.draft} />
                       </span>
                       {one.description ? (
