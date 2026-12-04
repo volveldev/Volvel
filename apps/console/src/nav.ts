@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   LifeBuoy,
   type LucideIcon,
+  Network,
   Palette,
   Paperclip,
   Play,
@@ -129,6 +130,7 @@ export const WORKSPACE_SECTIONS: Record<
   build: [
     { slug: "flows", label: "Flows", icon: Workflow, help: "build-flows" },
     { slug: "scripts", label: "Scripts", icon: FileCode2, help: "build-scripts" },
+    { slug: "pipelines", label: "Pipelines", icon: Network, help: "build-pipelines" },
     { slug: "screens", label: "App Builder", icon: LayoutDashboard, help: "build-screens" },
     { slug: "apps", label: "Apps", icon: AppWindow, help: "build-apps" },
     { slug: "extensions", label: "Extensions", icon: Shapes, help: "build-extensions" },
@@ -349,7 +351,7 @@ export const EDITORS: readonly { pattern: RegExp; help: string }[] = [
  */
 const WORKBENCHES: RegExp[] = [
   /^(runs|triggers|events|approvals)(\/|$)/,
-  /^(flows|scripts|apps)$/,
+  /^(flows|scripts|pipelines|apps)$/,
   /^flows\/(new|edit\/)/,
   // An app's builder: its panes run edge to edge under the toolbar, each scrolling on its own.
   /^screens\/.+/,

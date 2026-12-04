@@ -483,42 +483,95 @@ jobs:
         run: pnpm exec tsc -b
       - name: Wait for the image, and download it
         # Once its job has passed: the artifact is listed a moment before it can be downloaded.
+        # Each poll is one call, for the run's jobs, on a backoff: six groups reading the run
+        # every 5 s (three calls each) spent the token's 1,000 requests an hour when two or three
+        # runs overlapped (#486). The polls come every 10 s from the build's second minute to its
+        # fourth (it took 2.5 to 3 minutes on main), and every 5 s once it has built.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # A call that fails on the API's 5xx or on the network is tried again; any other
-          # failure (a 404, a bad token) stops the step.
+          deadline=$((SECONDS + 900))
           transient='HTTP 5[0-9][0-9]|timeout|timed out|connection|EOF|temporary|network|TLS|no such host'
-          for i in $(seq 1 180); do
-            if ! ended=$(gh run view "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" --json jobs \
-              --jq '.jobs[] | select(.name == "The image the browser tests run") | .conclusion' \
-              2>/tmp/gh-error); then
+          # Runs a gh command, its output in /tmp/gh-out. A call the rate limit stopped waits for
+          # the reset the API states (a minute for a secondary limit, which states none), a 5xx
+          # or the network 10 s, and is tried again; any other failure (a 404, a bad token)
+          # stops the step, and so does a wait that would end past the 15 minutes.
+          call() {
+            while :; do
+              "$@" > /tmp/gh-out 2> /tmp/gh-error && return 0
               cat /tmp/gh-error
-              if grep -Eiq "${transient}" /tmp/gh-error; then
-                echo "The run could not be read (a 5xx or the network): trying again."
-                sleep 5
-                continue
+              if grep -qi 'rate limit' /tmp/gh-error; then
+                pause=60
+                # The rate limit's own endpoint is not counted against it.
+                if ! grep -qi 'secondary' /tmp/gh-error \
+                  && reset=$(gh api rate_limit --jq .resources.core.reset 2> /dev/null); then
+                  pause=$((reset - $(date +%s) + 5))
+                  if [ "${pause}" -lt 10 ]; then pause=10; fi
+                fi
+                echo "The API's rate limit is spent: trying again in ${pause} s."
+              elif grep -Eiq "${transient}" /tmp/gh-error; then
+                pause=10
+                echo "The run could not be read (a 5xx or the network): trying again in ${pause} s."
+              else
+                return 1
               fi
+              if [ $((SECONDS + pause)) -gt "${deadline}" ]; then
+                echo "No image after 15 minutes."
+                return 1
+              fi
+              sleep "${pause}"
+            done
+          }
+          backoff=15
+          while :; do
+            # The image's job: how it ended (- while it runs), its build step's state and start.
+            call gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/jobs?per_page=100" \
+              --paginate --jq '.jobs[] | select(.name == "The image the browser tests run")
+                | ((.steps // []) | map(select(.name == "Build the image")) | .[0] // {}) as $build
+                | "\(.conclusion // "-") \($build.status // "-")"
+                  + " \($build.started_at // null | if . then fromdateiso8601 else 0 end)"' || exit 1
+            read -r ended building since < /tmp/gh-out || true
+            case "${ended:--}" in
+              success)
+                for try in 1 2 3 4 5 6; do
+                  call gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
+                    --name volvel-e2e-image --dir . && exit 0
+                  if [ $((SECONDS + 10)) -gt "${deadline}" ]; then break; fi
+                  sleep 10
+                done
+                echo "The image's job passed, and its image could not be downloaded."
+                exit 1
+                ;;
+              -) ;;
+              *)
+                echo "The image's job ended without an image: ${ended}."
+                exit 1
+                ;;
+            esac
+            ran=0
+            if [ "${since:-0}" -gt 0 ]; then ran=$(($(date +%s) - since)); fi
+            if [ "${building:-}" = "completed" ]; then
+              # Saved and uploaded within seconds.
+              pause=5
+            elif [ "${ran}" -ge 240 ]; then
+              # Far slower than it has been: no need to watch it closely.
+              pause=30
+            elif [ "${ran}" -ge 120 ]; then
+              pause=10
+            else
+              pause=${backoff}
+              backoff=$((backoff * 2 > 60 ? 60 : backoff * 2))
+              # Not past the build's second minute, from when it may end.
+              if [ "${since:-0}" -gt 0 ] && [ $((120 - ran)) -lt "${pause}" ]; then
+                pause=$((120 - ran > 10 ? 120 - ran : 10))
+              fi
+            fi
+            if [ $((SECONDS + pause)) -gt "${deadline}" ]; then
+              echo "No image after 15 minutes."
               exit 1
             fi
-            if [ "${ended}" = "success" ]; then
-              for try in 1 2 3 4 5 6; do
-                gh run download "${GITHUB_RUN_ID}" --repo "${GITHUB_REPOSITORY}" \
-                  --name volvel-e2e-image --dir . 2>/tmp/gh-error && exit 0
-                cat /tmp/gh-error
-                sleep 10
-              done
-              echo "The image's job passed, and its image could not be downloaded."
-              exit 1
-            fi
-            if [ -n "${ended}" ]; then
-              echo "The image's job ended without an image: ${ended}."
-              exit 1
-            fi
-            sleep 5
+            sleep "${pause}"
           done
-          echo "No image after 15 minutes."
-          exit 1
       - name: Load the image
         run: gunzip -c volvel-e2e.tar.gz | docker load
       - name: Run the image beside them

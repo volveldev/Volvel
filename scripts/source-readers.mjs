@@ -198,6 +198,8 @@ export const NOT_READERS = {
     "imports cli.ts, which reads its own package.json for its version",
   "packages/cli/src/tenant-move.test.ts":
     "imports cli.ts, which reads its own package.json for its version",
+  "packages/cli/src/model-review.test.ts":
+    "imports cli.ts, which reads its own package.json for its version",
   "apps/control-plane/src/challenge.test.ts":
     "imports kernel.ts, which names the screens' built runtime; it serves no screen",
   "apps/control-plane/src/rekey.test.ts":

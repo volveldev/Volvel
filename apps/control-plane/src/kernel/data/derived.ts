@@ -261,3 +261,22 @@ export async function applyDerivedTable(
   const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
   return applyTable(trx, role, resource, { body: table, key });
 }
+
+/**
+ * The columns of a model's SELECT that Postgres gives as `numeric` and its table keeps as a
+ * `number` (owner, 0.10): said in the deploy review, since a number keeps about 15 significant
+ * digits. Described again as the deploy described them, in the caller's transaction, once every
+ * table is in place.
+ */
+export async function numericColumns(
+  trx: Trx,
+  path: string,
+  body: ModelBody,
+  workspaceId: string,
+): Promise<string[]> {
+  const catalog = await loadCatalog(trx, workspaceId);
+  const inputs = catalog.filter((table) => table.name !== path);
+  const select = await rebuiltSelect(path, body, inputs, workspaceId);
+  const described = await describe(trx, path, select);
+  return described.filter((column) => column.type === "numeric").map((column) => column.name);
+}

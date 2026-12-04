@@ -14,7 +14,7 @@ import {
   type TablePolicy,
 } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
-import { badRequest, conflict, notFound } from "../errors.js";
+import { badRequest, conflict, HttpError, notFound } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { type CatalogTable, type KeptValue, type NewColumn, planTable, type Step } from "./plan.js";
 import { querySchema, queryViewsLock } from "./query/view-name.js";
@@ -1187,14 +1187,36 @@ async function reconcileKey(
   if (!wanted || existing.rows.some((row) => row.indexname === wanted)) return;
   const target = sql.id(schema, table.physical_name);
   const ids = sql.join(physical.map((column) => sql.id(column)));
-  // Grouped, nulls are one value, as the index will take them.
-  const repeated = await sql<{ n: string }>`
-    select count(*) as n from (select 1 from ${target} group by ${ids} having count(*) > 1) as r
+  // Grouped, nulls are one value, as the index will take them. The first few are named, so
+  // whoever deploys knows which rows (owner, 2026-12-04): the key's index makes this cheap.
+  const repeated = await sql<{ value: string; keys: string }>`
+    select row_to_json(r)::text as value, count(*) over () as keys from (
+      select ${sql.join(physical.map((column, at) => sql`${sql.id(column)} as ${sql.id((key ?? [])[at] ?? column)}`))}, count(*) as vx_n
+      from ${target} group by ${ids} having count(*) > 1
+    ) as r
+    order by r.vx_n desc, 1 limit 3
   `.execute(trx);
-  const count = Number(repeated.rows[0]?.n ?? 0);
+  const count = Number(repeated.rows[0]?.keys ?? 0);
   if (count > 0) {
-    throw conflict(
-      `The model "${tableName}" merges on (${(key ?? []).join(", ")}), and the rows its table holds already repeat ${count === 1 ? "one key" : `${count} keys`}, so a run could not tell them apart. Keep the key it had, or give the model another path, to build a new table.`,
+    const shown = repeated.rows.map((row) => {
+      const { vx_n: n, ...values } = JSON.parse(row.value) as Record<string, unknown>;
+      const text = Object.entries(values)
+        .map(([name, value]) => `${name} ${value === null ? "empty" : JSON.stringify(value)}`)
+        .join(", ");
+      return `${text.length > 80 ? `${text.slice(0, 80)}...` : text} is in ${String(n)} rows`;
+    });
+    throw new HttpError(
+      409,
+      "conflict",
+      `The model "${tableName}" merges on (${(key ?? []).join(", ")}), and the rows its table holds already repeat ${count === 1 ? "one key" : `${count} keys`}, so a run could not tell them apart: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}. Keep the key it had, or give the model another path, to build a new table.`,
+      [
+        {
+          path: tableName,
+          message: `repeats ${count === 1 ? "one value" : `${count} values`} of its new merge key: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}.`,
+          model: tableName,
+          field: "/body/mergeKey",
+        },
+      ],
     );
   }
   await sql`

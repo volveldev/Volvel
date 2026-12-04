@@ -1,5 +1,6 @@
 import { ChevronRight, CircleAlert, CircleCheck, LoaderCircle } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
+import { CodeWords } from "../kit/CodeWords.tsx";
 import { foldedWords } from "./toolWords.ts";
 
 /**
@@ -50,24 +51,6 @@ export function resultSummary(result: unknown): string {
   return String(result);
 }
 
-/** Renders `code` in the plain words as code. */
-function Words({ children }: { children: string }) {
-  return (
-    <>
-      {children.split(/(`[^`]*`)/).map((part, index) =>
-        part.startsWith("`") && part.endsWith("`") && part.length > 1 ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: parts of one fixed line
-          <code key={index} className="font-mono text-code-sm">
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          part
-        ),
-      )}
-    </>
-  );
-}
-
 /** One tool's line, folded. Opened: its name, arguments and what came back. */
 export function Tool({ call }: { call: ToolCall }) {
   const [open, setOpen] = useState(false);
@@ -84,7 +67,7 @@ export function Tool({ call }: { call: ToolCall }) {
         <Icon aria-hidden="true" size={14} className={`shrink-0 ${tone}`} />
         <span className="sr-only">{label}: </span>
         <span className="min-w-0 truncate">
-          <Words>{call.words}</Words>
+          <CodeWords>{call.words}</CodeWords>
         </span>
       </ToolHeader>
       {open ? (

@@ -335,3 +335,14 @@ export async function deleteResource(
     details: { kind: existing.kind, path: existing.path },
   });
 }
+
+/**
+ * Where a resource is kept, the one rule every answer uses (#485): in the repository when it is
+ * defined in code, or when it is a model last deployed from the repository's files; in the
+ * console otherwise. Other YAML-file kinds are edited in both places, and say "console".
+ */
+export const keptInOf = (row: {
+  ownership: string;
+  meta?: { keptIn?: string } | null;
+}): "repository" | "console" =>
+  row.ownership === "code" || row.meta?.keptIn === "repository" ? "repository" : "console";

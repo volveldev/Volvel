@@ -73,3 +73,49 @@ export const waiting = (release: { id: string; number: number; status: string })
   detail:
     "This tenant asks for a second person before its access changes. Nothing changed yet: someone else who may change access has to approve it.",
 });
+
+/** What a deploy does to each model's derived table, in its summary and its preview (#407). */
+export const ModelReviews = Type.Array(
+  Type.Object({
+    path: Type.String(),
+    from: Type.Optional(Type.String({ description: "The path it had, for one that is renamed." })),
+    change: Type.Union(
+      [
+        Type.Literal("created"),
+        Type.Literal("updated"),
+        Type.Literal("renamed"),
+        Type.Literal("deleted"),
+        Type.Literal("inputs"),
+      ],
+      { description: "`inputs`: the model did not change, but a table it reads did." },
+    ),
+    writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+    mergeKey: Type.Optional(Type.Array(Type.String())),
+    changed: Type.Array(Type.String(), {
+      description: 'What changed in the model, in words: "SQL", "write mode", "merge key".',
+    }),
+    rows: Type.Union([Type.Integer(), Type.Null()], {
+      description: "How many rows its derived table holds now. Null when it has no table yet.",
+    }),
+    fromScratch: Type.Boolean({
+      description: "Its next run writes the table again from nothing: a replace model.",
+    }),
+    why: Type.String({ description: "Why it is rebuilt, or that it carries on, in a sentence." }),
+    table: Type.Array(Type.String(), {
+      description:
+        "What the deploy does to the table's columns and key, one sentence each: added, widened, changed or retired, and a numeric kept as a number.",
+    }),
+    warnings: Type.Array(Type.String(), {
+      description:
+        "What to check before deploying: row rules looser than an input's (a model reads every row of what it reads), or rows a new write mode drops.",
+    }),
+    readers: Type.Array(
+      Type.Object({ kind: Type.String(), path: Type.String(), how: Type.String() }),
+      { description: "What reads its derived table once deployed: models first." },
+    ),
+  }),
+  {
+    description:
+      "For each model the deploy changes, or whose table changes because a table it reads does: what changed, whether its table is rebuilt or carries on, its columns, and what reads it.",
+  },
+);

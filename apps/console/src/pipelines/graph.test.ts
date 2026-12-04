@@ -250,3 +250,16 @@ test("what starts a model, in words", () => {
     ]),
   ).toEqual(["On schedule 0 6 * * * (Europe/Madrid)", "When its inputs change", "By hand"]);
 });
+
+test("a model file last deployed from the repository is a card kept in the repository (#485)", () => {
+  const pipeline = buildPipeline({
+    deployed: DEPLOYED,
+    tables: TABLES,
+    resources: [
+      { path: "sales/daily", ownership: "ui", keptIn: "repository", body: {} },
+      { path: "sales/weekly", ownership: "ui", keptIn: "console", body: {} },
+    ],
+  });
+  expect(pipeline.nodes.get("sales/daily")?.place).toBe("repository");
+  expect(pipeline.nodes.get("sales/weekly")?.place).toBe("console");
+});
