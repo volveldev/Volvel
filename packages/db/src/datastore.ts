@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { Kysely, PostgresDialect, sql } from "kysely";
+import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { surviveLostConnections } from "./lost-connection.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
@@ -72,6 +72,12 @@ end
 $changed$;
 revoke all on function data_table_changed() from public;
 revoke all on data_change, data_mark from public;
+create table if not exists data_model_write (
+  model_run_id uuid primary key,
+  table_id uuid not null,
+  written_at timestamptz not null default now()
+);
+revoke all on data_model_write from public;
 `;
 
 /**
@@ -246,8 +252,16 @@ export interface DataStoreOptions {
   maxConnections?: number;
   /** Connections for model runs (decision 0012 §6). Default 2. */
   modelConnections?: number;
+  /**
+   * The most a model's statement may spill to temporary files, in megabytes; 0 or left out for
+   * Postgres's own. Set on each model connection when Postgres lets the data role have it.
+   */
+  modelTempFileLimitMb?: number;
   onConnectionError?: (error: Error) => void;
 }
+
+/** Whether a store has said once that Postgres would not let its model connections have a limit. */
+let tempLimitRefused = false;
 
 function pool(
   connectionString: string,
@@ -304,6 +318,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     const rowsPool = pool(address.toString(), max, options.onConnectionError);
     const rows = new Kysely<PlatformSchema>({ dialect: new PostgresDialect({ pool: rowsPool }) });
     // Made lazily by `pg`: a store whose workspaces have no models opens none of these.
+    const tempLimit = options.modelTempFileLimitMb ?? 0;
     const models = new Kysely<PlatformSchema>({
       dialect: new PostgresDialect({
         pool: pool(
@@ -312,6 +327,30 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
           options.onConnectionError,
           "volvel-models",
         ),
+        // A model that spills to disk stops at the limit, not when the disk is full (#401). The
+        // setting is Postgres's to allow: `temp_file_limit` is a superuser's unless it was granted
+        // (`grant set on parameter`, Postgres 15), which `setUp` tries. Without it, a run goes on
+        // under the server's own limit, and this is said once.
+        ...(tempLimit > 0
+          ? {
+              onCreateConnection: async (connection) => {
+                try {
+                  await connection.executeQuery(
+                    CompiledQuery.raw(`set temp_file_limit = '${Math.floor(tempLimit)}MB'`),
+                  );
+                } catch (error) {
+                  if (!tempLimitRefused) {
+                    tempLimitRefused = true;
+                    options.onConnectionError?.(
+                      new Error(
+                        `Model runs have no limit on temporary files: Postgres refused MODEL_TEMP_FILE_LIMIT_MB (${(error as Error).message}). Grant it to the data role with "grant set on parameter temp_file_limit to ${role}", or set it on the server.`,
+                      ),
+                    );
+                  }
+                }
+              },
+            }
+          : {}),
       }),
     });
     return {
@@ -374,6 +413,17 @@ async function setUp(
     await sql`grant usage on schema vx to ${sql.id(role)}`.execute(trx);
     await sql`grant execute on function vx.claim() to ${sql.id(role)}`.execute(trx);
     await sql`grant execute on function vx.uuid7() to ${sql.id(role)}`.execute(trx);
+    // A model's write says, in its own transaction, which run wrote it (decision 0014 §3).
+    await sql`grant insert on data_model_write to ${sql.id(role)}`.execute(trx);
+    // So that the model connections may hold a limit on temporary files (#401). Only Postgres 15
+    // and later know the grant, and only an owner allowed to give it can: either may say no.
+    await sql`savepoint vx_temp_limit`.execute(trx);
+    try {
+      await sql`grant set on parameter temp_file_limit to ${sql.id(role)}`.execute(trx);
+      await sql`release savepoint vx_temp_limit`.execute(trx);
+    } catch {
+      await sql`rollback to savepoint vx_temp_limit`.execute(trx);
+    }
     // Tables made before this role existed, by an earlier version.
     const schemas = await sql<{ name: string }>`
         select nspname as name from pg_namespace where nspname ~ '^ws_[0-9a-f]{32}$'

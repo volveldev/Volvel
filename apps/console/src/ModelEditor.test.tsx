@@ -352,3 +352,43 @@ test("a model that changed since the assistant read it is refused, and nothing m
   expect(box.value).toBe("select day, total from orders");
   expect(puts()).toEqual([]);
 });
+
+test("its status is what the runner says of it, with its last failure and the way to run it", async () => {
+  const before = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if (address.split("?")[0] === `${api}/models/status`)
+      return Response.json({
+        runsAtOnce: 4,
+        pausedFolders: [],
+        models: [
+          {
+            path: "sales/daily",
+            folder: "sales",
+            current: null,
+            last: {
+              id: "mr1",
+              pipelineRunId: "pr1",
+              status: "failed",
+              startedAt: null,
+              finishedAt: "2026-12-04T10:00:00Z",
+              error: { code: "x", message: "The table orders has no column day." },
+              rows: null,
+            },
+            lastSucceededAt: null,
+            inputsChanged: false,
+            stale: false,
+            freshnessSeconds: null,
+            paused: false,
+            pausedBy: null,
+            nextRunAt: null,
+            triggers: ["manual"],
+          },
+        ],
+      });
+    return before(address, init);
+  });
+  open();
+  expect(await screen.findByText("The table orders has no column day.")).toBeTruthy();
+  expect(screen.getByText("Failed")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Run from the graph/ })).toBeTruthy();
+});

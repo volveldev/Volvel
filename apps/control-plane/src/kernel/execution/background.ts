@@ -6,6 +6,7 @@ import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
+import { checkFreshness, runModelJobs, startChangedModels } from "../pipelines.js";
 import { pruneRateLimits } from "../ratelimit.js";
 import { rekeyIfRotating } from "../rekey.js";
 import { removeExpiredAliases } from "../resolve.js";
@@ -67,6 +68,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     rekeyed = Date.now();
     await rekeyIfRotating(kernel);
   };
+  let fresh = 0;
+  /** Each minute: the tables past their freshness are told of (#401). */
+  const freshness = async () => {
+    if (Date.now() - fresh < 60_000) return;
+    fresh = Date.now();
+    await checkFreshness(kernel);
+  };
   let counted = 0;
   /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
   const figures = async () => {
@@ -83,6 +91,11 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["flows", () => advanceDueFlows(kernel)],
     // Each table's change log into its mark (#423): on one replica per database at a time.
     ["change marks", () => foldAllChanges(kernel)],
+    // Model runs from the `models` queue, started without waiting for them (decision 0014 §3).
+    ["models", () => runModelJobs(kernel)],
+    // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
+    ["inputs changed", () => startChangedModels(kernel)],
+    ["freshness", freshness],
     ["expired sign-ins", sweep],
     ["health", health],
     ["retention", retention],

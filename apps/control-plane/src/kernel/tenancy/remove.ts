@@ -26,10 +26,17 @@ async function refuseWhileBusy(trx: Trx, scope: { tenantId: string } | { workspa
     .where(column, "=", id)
     .where("status", "=", "running")
     .executeTakeFirstOrThrow();
-  const busy = Number(runs.n) + Number(flows.n);
+  // A model's write runs in the control plane, not on a worker, and is as much under way.
+  const models = await trx
+    .selectFrom("pipeline_run")
+    .select((eb) => eb.fn.countAll<string>().as("n"))
+    .where(column, "=", id)
+    .where("finished_at", "is", null)
+    .executeTakeFirstOrThrow();
+  const busy = Number(runs.n) + Number(flows.n) + Number(models.n);
   if (busy > 0) {
     throw conflict(
-      `${Number(runs.n)} runs and ${Number(flows.n)} flow runs are still in progress. Pause the triggers, let them finish or cancel them, then try again.`,
+      `${Number(runs.n)} runs, ${Number(flows.n)} flow runs and ${Number(models.n)} model runs are still in progress. Pause the triggers, let them finish or cancel them, then try again.`,
     );
   }
 }

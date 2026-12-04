@@ -27,6 +27,8 @@ export interface DatabaseOptions {
   dataConnections?: number;
   /** Connections for model runs on this database (decision 0012 §6). Default 2. */
   modelConnections?: number;
+  /** The most a model's statement may spill to temporary files, in megabytes (#401). */
+  modelTempFileLimitMb?: number;
   /** Overrides the built-in migrations. For tests. */
   migrationsDir?: string;
   /** Called when an idle connection fails. Without it such errors are dropped. */
@@ -112,6 +114,9 @@ export class Database {
         : {}),
       ...(this.#options.modelConnections
         ? { modelConnections: this.#options.modelConnections }
+        : {}),
+      ...(this.#options.modelTempFileLimitMb
+        ? { modelTempFileLimitMb: this.#options.modelTempFileLimitMb }
         : {}),
       ...(this.#options.onConnectionError
         ? { onConnectionError: this.#options.onConnectionError }

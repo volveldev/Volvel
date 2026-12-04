@@ -267,26 +267,29 @@ function writeModeParts(
   mode: WriteMode,
   key: readonly string[],
   last: WriteCounts | null | undefined,
+  ran = false,
 ): { lead: string; keys: readonly string[]; after: string } {
   const lastRun = (said: string) => ` Last run: ${said}.`;
+  // A model that ran without a row count (a run that failed) is not "not run yet".
+  const never = ran ? "" : " Not run yet.";
   if (mode === "merge") {
     return {
       lead: key.length > 0 ? "Merges on" : "Merges on its key",
       keys: key,
-      after: `.${last ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`) : " Not run yet."}`,
+      after: `.${last ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`) : never}`,
     };
   }
   if (mode === "append") {
     return {
       lead: "Adds rows.",
       keys: [],
-      after: last ? lastRun(`${count(last.inserted)} added`) : " Not run yet.",
+      after: last ? lastRun(`${count(last.inserted)} added`) : never,
     };
   }
   return {
     lead: "Replaces all rows.",
     keys: [],
-    after: last ? lastRun(counted(last.inserted, "row")) : " Not run yet.",
+    after: last ? lastRun(counted(last.inserted, "row")) : never,
   };
 }
 
@@ -307,12 +310,15 @@ export function WriteModeSentence({
   mode,
   keys = [],
   last,
+  ran = false,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
   last?: WriteCounts | null | undefined;
+  /** It has run, whatever the last run wrote: do not say it has not. */
+  ran?: boolean;
 }) {
-  const parts = writeModeParts(mode, keys, last);
+  const parts = writeModeParts(mode, keys, last, ran);
   return (
     <span data-write-mode={mode}>
       {parts.lead}

@@ -5,11 +5,13 @@ import { retryAfter } from "./kit/retry.ts";
 /** What the server says changed. Never the data: what is shown is read again. */
 export interface StreamEvent {
   /** `presence`: who is in the draft at `p` changed (#276). Never who: its editor asks. */
-  k: "run" | "flow_run" | "step" | "log" | "task" | "presence";
+  k: "run" | "flow_run" | "step" | "log" | "task" | "presence" | "pipeline_run" | "model_run";
   /** The workspace. */
   w: string;
-  /** The run's or the flow run's ID. */
+  /** The run's, the flow run's, the pipeline run's or the model run's ID. */
   id: string;
+  /** The pipeline run a model run belongs to, or null when it was started alone (`model_run`). */
+  pipeline?: string | null;
   /** The flow run a script run or log line belongs to. */
   flow?: string | null;
   node?: string;
@@ -168,7 +170,16 @@ function start(tenantId: string) {
       cameBack();
       invalidatePrefix(tenant);
     });
-    for (const kind of ["run", "flow_run", "step", "log", "task", "presence"]) {
+    for (const kind of [
+      "run",
+      "flow_run",
+      "step",
+      "log",
+      "task",
+      "presence",
+      "pipeline_run",
+      "model_run",
+    ]) {
       source.addEventListener(kind, ((message: MessageEvent<string>) => {
         if (connected) setState({ lastLiveAt: Date.now() });
         changed(message);

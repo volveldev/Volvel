@@ -590,6 +590,7 @@ const WORKSPACE_TABS = new Set([
   "flows",
   "git",
   "overview",
+  "pipeline-runs",
   "pipelines",
   "queries",
   "release",
@@ -710,6 +711,12 @@ function WorkspaceScreens({
       ) : tab === "flow-runs" && rest ? (
         // A flow run's page is the run page now; old links still arrive.
         <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/runs/${rest}`} />
+      ) : tab === "pipeline-runs" ? (
+        // A pipeline run's own page is #406's. Until it is built, its address opens the run in the
+        // list of runs, in the inspector, with the model runs it holds.
+        <ToRunPage
+          to={`/t/${tenantId}/workspaces/${workspaceId}/runs${rest ? `?run=${encodeURIComponent(rest.split("/")[0] ?? rest)}` : "?kind=model"}`}
+        />
       ) : tab === "docs" && (rest === "new" || rest.startsWith("edit/")) ? (
         workspace.data.type === "dev" ? (
           <Suspense fallback={<p className="text-ink-muted">Loading the editor…</p>}>

@@ -99,6 +99,7 @@ export class DataStores {
    */
   readonly gate: TenantGate;
   readonly #modelConnections: number;
+  readonly #modelTempFileLimitMb: number;
 
   constructor(
     database: Database,
@@ -109,8 +110,11 @@ export class DataStores {
     tenantConnections = 3,
     /** Connections for model runs in each dedicated database (decision 0012 §6). */
     modelConnections = 2,
+    /** The most a model's statement may spill to temporary files, in megabytes (#401). */
+    modelTempFileLimitMb = 0,
   ) {
     this.#modelConnections = modelConnections;
+    this.#modelTempFileLimitMb = modelTempFileLimitMb;
     this.gate = new TenantGate(tenantConnections);
     this.#database = database;
     this.#db = database.router.platform();
@@ -203,6 +207,7 @@ export class DataStores {
       secret: await this.#secret(),
       maxConnections: 5,
       modelConnections: this.#modelConnections,
+      modelTempFileLimitMb: this.#modelTempFileLimitMb,
       onConnectionError: (error) =>
         this.#log.warn({ err: error }, "a connection to a dedicated database failed"),
     });

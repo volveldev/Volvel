@@ -267,6 +267,21 @@ export const OWNED_TABLES: OwnedTable[] = [
     stored: ["input_ref", "output_ref"],
   },
   {
+    table: "pipeline_run",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    // A retry refers to the run it retries, and IDs grow with time. Before its model runs.
+    key: ["id"],
+    export: "history",
+  },
+  {
+    table: "model_freshness",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
+    export: "history",
+  },
+  {
     table: "model_run",
     ofTenant: own,
     ofWorkspace: inWorkspace,
@@ -499,6 +514,8 @@ export const INSTANCE_TABLES = [
   // when a table changed. They go with the table, and are counted again where it goes.
   "data_change",
   "data_mark",
+  // Which model run wrote a table, until the run's record says how it ended (#401).
+  "data_model_write",
 ];
 
 /** Deletes a tenant's or a workspace's rows from every table that holds any, children first. */

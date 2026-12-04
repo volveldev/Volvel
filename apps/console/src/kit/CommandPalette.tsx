@@ -12,6 +12,7 @@ import {
   Keyboard,
   KeyRound,
   type LucideIcon,
+  Network,
   Pin,
   PinOff,
   Play,
@@ -112,6 +113,8 @@ const KIND_ICON: Record<string, LucideIcon> = {
   data_source: Database,
   run: Play,
   flow_run: Play,
+  // A request to run models: the icon the run log gives a model's run.
+  pipeline_run: Network,
   member: User,
   end_user: User,
 };
@@ -133,6 +136,7 @@ const KIND_LABEL: Record<string, string> = {
   data_source: "Data source",
   run: "Run",
   flow_run: "Flow run",
+  pipeline_run: "Pipeline run",
   member: "Member",
   end_user: "End user",
 };
@@ -208,6 +212,8 @@ export function pageOf(tenantId: string, found: Found): string {
     case "event":
     case "model":
       return objectHref(ws, found.kind, found.ref);
+    case "pipeline_run":
+      return `${ws}/pipeline-runs/${found.id}`;
     default:
       return `${ws}/runs/${found.id}`;
   }
@@ -623,18 +629,31 @@ export function CommandPalette({
           ? { label: "Run", run: () => void start("script", one.ref, inWorkspace) }
           : one.kind === "flow"
             ? { label: "Start", run: () => void start("flow", one.ref, inWorkspace) }
-            : one.kind === "run" || one.kind === "flow_run"
+            : one.kind === "run" || one.kind === "flow_run" || one.kind === "pipeline_run"
               ? {
                   label: "Run again",
                   run: async () => {
                     const root = `/tenants/${tenantId}/workspaces/${inWorkspace}`;
                     const sure = await ask.confirm({
                       title: `Run ${one.title} again?`,
-                      text: "With the same input, on the version it ran.",
+                      text:
+                        one.kind === "pipeline_run"
+                          ? "The same request, on what is deployed now."
+                          : "With the same input, on the version it ran.",
                       action: "Run again",
                     });
                     if (!sure) return;
                     try {
+                      if (one.kind === "pipeline_run") {
+                        const made = await api.post<{ pipelineRun: { id: string } }>(
+                          `${root}/pipeline-runs/${one.id}/retry`,
+                        );
+                        close();
+                        navigate(
+                          `/t/${tenantId}/workspaces/${inWorkspace}/pipeline-runs/${made.pipelineRun.id}`,
+                        );
+                        return;
+                      }
                       const made =
                         one.kind === "run"
                           ? await api.post<{ id: string }>(`${root}/runs/${one.id}/rerun`, {})
@@ -744,7 +763,7 @@ export function CommandPalette({
       ];
     }
     const sectionOf = (one: Found) =>
-      one.kind === "run" || one.kind === "flow_run"
+      one.kind === "run" || one.kind === "flow_run" || one.kind === "pipeline_run"
         ? "Runs"
         : one.kind === "member" || one.kind === "end_user"
           ? "People"

@@ -9,9 +9,20 @@ import type { Kernel } from "../kernel/kernel.js";
 import { Id, NullableId, NullableString, Time, WorkspaceParams } from "./shared.js";
 
 const Alert = Type.Object({
-  kind: Type.Union([Type.Literal("run"), Type.Literal("flow_run")]),
+  kind: Type.Union(
+    [
+      Type.Literal("run"),
+      Type.Literal("flow_run"),
+      Type.Literal("pipeline_run"),
+      Type.Literal("model_stale"),
+    ],
+    {
+      description:
+        "A run, a flow run or a pipeline run that failed, or `model_stale`: a model's table past its freshness.",
+    },
+  ),
   id: Id,
-  name: Type.String({ description: "The script's or the flow's path." }),
+  name: Type.String({ description: "The script's, the flow's or the model's path." }),
   at: Time,
   error: NullableString,
   notified: Type.Union([Type.Boolean(), Type.Null()], {
@@ -53,7 +64,7 @@ export function alertRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const limit = query.limit ?? 50;
         const before = query.before ? new Date(query.before) : new Date(Date.now() + 60_000);
         const rows = await sql<{
-          kind: "run" | "flow_run";
+          kind: "run" | "flow_run" | "pipeline_run" | "model_stale";
           id: string;
           name: string;
           error: { message?: string } | null;
@@ -68,6 +79,15 @@ export function alertRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             select 'flow_run' as kind, id, flow_path as name, error, alert,
               (alert->>'alertedAt')::timestamptz as at
             from flow_run where workspace_id = ${params.w} and alert ? 'alertedAt'
+            union all
+            select 'pipeline_run' as kind, id, model_path as name, error, alert,
+              (alert->>'alertedAt')::timestamptz as at
+            from pipeline_run where workspace_id = ${params.w} and alert ? 'alertedAt'
+            union all
+            select 'model_stale' as kind, id, model_path as name,
+              jsonb_build_object('message', 'The table went past its freshness.') as error, alert,
+              (alert->>'alertedAt')::timestamptz as at
+            from model_freshness where workspace_id = ${params.w} and alert ? 'alertedAt'
           ) as alerted
           where at < ${before}
           order by at desc, id desc

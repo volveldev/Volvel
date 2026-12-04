@@ -97,6 +97,8 @@ export interface WorkspaceTable {
   time_zone: Generated<string>;
   concurrency_limit: Generated<number>;
   failure_alert: ColumnType<FailureAlert, string | undefined, string>;
+  /** How many model runs it runs at once. Null: the instance's default (decision 0014 §4). */
+  model_runs_at_once: Generated<number | null>;
   created_at: Generated<Date>;
 }
 
@@ -708,8 +710,8 @@ export interface TriggerStateTable {
   node_id: Generated<string>;
   tenant_id: string;
   workspace_id: string;
-  type: "schedule" | "webhook" | "event" | "form";
-  target_kind: Generated<"script" | "flow">;
+  type: "schedule" | "webhook" | "event" | "form" | "inputs";
+  target_kind: Generated<"script" | "flow" | "model">;
   /** The path of the script or flow the trigger starts. */
   target_path: string;
   enabled: boolean;
@@ -794,6 +796,55 @@ export type ModelRunStatus =
   | "skipped"
   | "cancelled";
 
+export type PipelineRunStatus = "running" | "succeeded" | "failed" | "cancelled";
+
+/** One start of one or more models, and what runs after them (decision 0014 §1, #401). */
+export interface PipelineRunTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  bundle_id: string | null;
+  status: PipelineRunStatus;
+  /** The model asked for first: the run log's target. */
+  model_path: string;
+  models: ColumnType<string[], string[], string[]>;
+  downstream: Generated<boolean>;
+  to_models: ColumnType<string[], string[] | undefined, string[]>;
+  trigger_type: "manual" | "schedule" | "inputs" | "retry";
+  trigger_detail: Json<Record<string, unknown>>;
+  started_by_type: string;
+  started_by_id: string | null;
+  started_from: "console" | "cli" | "api" | "assistant" | "trigger";
+  idempotency_key: string | null;
+  retry_of: string | null;
+  tags: ColumnType<string[], string[] | undefined, string[]>;
+  error: ErrorColumn;
+  error_summary: Generated<string | null>;
+  alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  trace_id: string | null;
+  created_at: Generated<Date>;
+  finished_at: Date | null;
+}
+
+/** Each time a model's table went past its freshness target (#401). */
+export interface ModelFreshnessTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  model_path: string;
+  stale_since: Date;
+  fresh_at: Date | null;
+  alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  created_at: Generated<Date>;
+}
+
+/** Which model run wrote a table, beside the catalog in the database that holds it (decision 0014 §3). */
+export interface DataModelWriteTable {
+  model_run_id: string;
+  table_id: string;
+  written_at: Generated<Date>;
+}
+
 /** One model in one pipeline run (decision 0014 §1, #400). */
 export interface ModelRunTable {
   id: string;
@@ -812,6 +863,8 @@ export interface ModelRunTable {
   job_id: string | null;
   /** The run of the same model it waits for. */
   waiting_for: string | null;
+  /** The model runs of its pipeline run whose tables it reads: it waits for them (#401). */
+  after: ColumnType<string[], string[] | undefined, string[]>;
   write_mode: "replace" | "append" | "merge";
   /** The statement the platform built and ran. */
   statement: string | null;
@@ -1700,6 +1753,9 @@ export interface PlatformSchema {
   event: EventTable;
   flow_run: FlowRunTable;
   model_run: ModelRunTable;
+  pipeline_run: PipelineRunTable;
+  model_freshness: ModelFreshnessTable;
+  data_model_write: DataModelWriteTable;
   step_run: StepRunTable;
   flow_layout: FlowLayoutTable;
   flow_sample: FlowSampleTable;

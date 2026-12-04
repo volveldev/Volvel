@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 import { layOutOnce, PIPELINE_CARD } from "../flowCanvas.ts";
+import { modelStatusOf } from "../kit/pipelines.tsx";
 import {
   buildPipeline,
   drawnGraph,
+  factsOf,
   folderBoxes,
   folderNode,
   layOut,
@@ -248,7 +250,11 @@ test("what starts a model, in words", () => {
       { type: "inputs" },
       { type: "manual" },
     ]),
-  ).toEqual(["On schedule 0 6 * * * (Europe/Madrid)", "When its inputs change", "By hand"]);
+  ).toEqual([
+    "On schedule every day at 06:00 (Europe/Madrid)",
+    "When its inputs change",
+    "By hand",
+  ]);
 });
 
 test("a model file last deployed from the repository is a card kept in the repository (#485)", () => {
@@ -262,4 +268,41 @@ test("a model file last deployed from the repository is a card kept in the repos
   });
   expect(pipeline.nodes.get("sales/daily")?.place).toBe("repository");
   expect(pipeline.nodes.get("sales/weekly")?.place).toBe("console");
+});
+
+test("the runner's answer becomes each model's facts: a stale model is out of date, a paused one is paused", () => {
+  const entry = (path: string, over: object = {}) => ({
+    path,
+    folder: "sales",
+    current: null,
+    last: null,
+    lastSucceededAt: null,
+    inputsChanged: false,
+    stale: false,
+    paused: false,
+    pausedBy: null,
+    nextRunAt: null,
+    ...over,
+  });
+  const facts = factsOf({
+    runsAtOnce: 4,
+    pausedFolders: [],
+    models: [
+      entry("sales/daily", {
+        last: {
+          id: "m1",
+          pipelineRunId: "pr1",
+          status: "succeeded",
+          finishedAt: "2026-12-04T10:00:00Z",
+          error: null,
+        },
+        stale: true,
+      }),
+      entry("sales/weekly", { paused: true, pausedBy: "folder" }),
+    ],
+  });
+  expect(modelStatusOf(facts.get("sales/daily") ?? {})).toBe("stale");
+  expect(modelStatusOf(facts.get("sales/weekly") ?? {})).toBe("paused");
+  expect(facts.get("sales/daily")?.pipelineRunId).toBe("pr1");
+  expect(factsOf(undefined).size).toBe(0);
 });

@@ -5,8 +5,11 @@ import { type DraftPlace, PRESENCE_CHANNEL, Presence } from "./presence.js";
 
 /** What a browser is told: something changed, and what. Never the data itself. */
 export interface RunEvent {
-  /** `run`, `flow_run`, `step`, `log`, or `task`: something a worker does for the platform. */
-  k: "run" | "flow_run" | "step" | "log" | "task";
+  /**
+   * `run`, `flow_run`, `step`, `log`, or `task`: something a worker does for the platform;
+   * `pipeline_run` and `model_run`: models the platform runs (#401).
+   */
+  k: "run" | "flow_run" | "step" | "log" | "task" | "pipeline_run" | "model_run";
   /** The workspace. */
   w: string;
   /** The run's or the flow run's ID. */
@@ -17,8 +20,10 @@ export interface RunEvent {
   node?: string;
   /** The status it moved to. Absent for log lines. */
   s?: string;
-  /** The script's or the flow's path. */
+  /** The script's, the flow's or the model's path. */
   p?: string;
+  /** The pipeline run a model run belongs to. */
+  pipeline?: string | null;
 }
 
 /** As Postgres announces it: with the tenant, and who started the run, which are never passed on. */
@@ -35,7 +40,7 @@ export interface Subscriber {
    * Per workspace: whether script runs, and flow runs, may be read there, and whether drafts
    * may (`resource:read`), for who is in a draft (#276).
    */
-  may: Map<string, { scripts: boolean; flows: boolean; drafts?: boolean }>;
+  may: Map<string, { scripts: boolean; flows: boolean; models?: boolean; drafts?: boolean }>;
   /** Who it is, for the limit on open streams. */
   principal: string;
   /**
@@ -274,7 +279,8 @@ export class StreamHub {
     const flows = event.k === "flow_run" || event.k === "step" || Boolean(event.flow);
     for (const subscriber of set) {
       const may = subscriber.may.get(event.w);
-      if (may && (flows ? may.flows : may.scripts)) {
+      const models = event.k === "pipeline_run" || event.k === "model_run";
+      if (may && (models ? may.models : flows ? may.flows : may.scripts)) {
         subscriber.send(event.k, event);
         continue;
       }

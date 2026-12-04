@@ -115,6 +115,12 @@ export interface Limits {
   modelStatementTimeoutMs: number;
   /** The most rows one model run may write. Past it the run fails and keeps the rows there were. */
   modelRowsMost: number;
+  /** The most a model's statement may spill to temporary files, in megabytes. 0 for no limit. */
+  modelTempFileLimitMb: number;
+  /** Model runs a workspace runs at once, unless its settings say otherwise (decision 0014 §4). */
+  modelRunsAtOnce: number;
+  /** Model runs one replica runs at once (decision 0014 §4). */
+  modelRunsPerReplica: number;
   /**
    * Starts with every trigger in every tenant paused, whatever the console says: the
    * operator's emergency stop, for an instance that cannot stay up long enough to pause them.
@@ -379,6 +385,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelPoolSize: whole("MODEL_POOL_SIZE", 1, 100) ?? 2,
     modelStatementTimeoutMs: whole("MODEL_STATEMENT_TIMEOUT_MS", 1000, 3_600_000) ?? 300_000,
     modelRowsMost: whole("MODEL_ROWS_MOST", 1, 100_000_000) ?? 1_000_000,
+    modelTempFileLimitMb: whole("MODEL_TEMP_FILE_LIMIT_MB", 0, 10_000_000) ?? 1024,
+    modelRunsAtOnce: whole("MODEL_RUNS_AT_ONCE", 1, 64) ?? 2,
+    modelRunsPerReplica: whole("MODEL_RUNS_PER_REPLICA", 1, 64) ?? 2,
     triggersPaused: (value("TRIGGERS_PAUSED") ?? "false") === "true",
     scheduleBacklogLimit: whole("SCHEDULE_BACKLOG_LIMIT", 0, 1_000_000) ?? 200,
     exportsAtOnce: whole("EXPORTS_AT_ONCE", 1, 100) ?? 3,

@@ -230,6 +230,8 @@ interface WrittenColumn {
 }
 
 interface Prepared {
+  /** The model run, named in the write's own transaction (decision 0014 §3). */
+  runId: string;
   workspaceId: string;
   mode: "replace" | "append" | "merge";
   table: CatalogTable;
@@ -251,7 +253,7 @@ interface Prepared {
 async function prepare(
   kernel: Kernel,
   store: DataStore,
-  run: { workspace_id: string; model_path: string; resource_id: string | null },
+  run: { id: string; workspace_id: string; model_path: string; resource_id: string | null },
 ): Promise<Prepared> {
   // By its ID, as a flow run finds its flow: a model renamed since the run was made is the same
   // model, and builds the same table at its new path.
@@ -361,6 +363,7 @@ async function prepare(
     ]),
   );
   return {
+    runId: run.id,
     workspaceId: run.workspace_id,
     mode,
     table,
@@ -518,6 +521,11 @@ async function write(
           tests,
         );
       }
+      // Beside the catalog, in this transaction: kept exactly when the write is. Read when the
+      // replica running it stopped before it could record how it ended (decision 0014 §3).
+      await sql`insert into public.data_model_write (model_run_id, table_id) values (${plan.runId}, ${plan.table.id})`.execute(
+        trx,
+      );
       return { given, inserted, updated, deleted, read, tests };
     });
   } catch (error) {

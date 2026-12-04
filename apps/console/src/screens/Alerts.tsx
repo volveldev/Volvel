@@ -11,7 +11,8 @@ import { Link } from "../router.tsx";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
 
 interface AlertRow {
-  kind: "run" | "flow_run";
+  /** A failed run, flow run or pipeline run, or a model's table past its freshness. */
+  kind: "run" | "flow_run" | "pipeline_run" | "model_stale";
   id: string;
   name: string;
   at: string;
@@ -127,7 +128,7 @@ export function Alerts({
   return (
     <Page
       title="Alerts"
-      description="Who is told when a script or a flow fails for the last time. A script's own onFailure replaces this workspace's default, as a whole. More failures of one script within ten minutes of an alert are counted on it, not sent again."
+      description="Who is told when a script, a flow or a model run fails for the last time. A script's own onFailure replaces this workspace's default, as a whole. More failures of one script within ten minutes of an alert are counted on it, not sent again."
     >
       <section aria-label="Default" className="flex max-w-2xl flex-col gap-3">
         <h2 className="m-0 text-title font-semibold">This workspace's default</h2>
@@ -244,9 +245,19 @@ export function Alerts({
             {shown.map((one) => (
               <li key={one.id} className="flex flex-col gap-0.5 py-2">
                 <span className="flex flex-wrap items-center gap-2">
-                  <Link to={`${link}/runs/${one.id}`} className="font-mono text-code">
+                  <Link
+                    to={
+                      one.kind === "pipeline_run"
+                        ? `${link}/pipeline-runs/${one.id}`
+                        : one.kind === "model_stale"
+                          ? `${link}/pipelines/graph?view=list&model=${encodeURIComponent(one.name)}`
+                          : `${link}/runs/${one.id}`
+                    }
+                    className="font-mono text-code"
+                  >
                     {one.name}
                   </Link>
+                  {one.kind === "model_stale" ? <Badge>Stale</Badge> : null}
                   <span className="text-meta text-ink-muted">{ago(one.at)}</span>
                   {one.notified === true ? (
                     <StatePill state="posted" />

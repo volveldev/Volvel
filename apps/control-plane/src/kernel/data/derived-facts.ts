@@ -26,9 +26,9 @@ export interface DerivedRun {
   pipelineRunId: string | null;
   /** `waiting`, `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped`, `cancelled`. */
   status: string;
-  /** `manual`, `schedule`, `inputs` or `retry`: its pipeline run's (#401). Null until that is read. */
+  /** `manual`, `schedule`, `inputs` or `retry`: its pipeline run's (#401). Null for a run with none. */
   trigger: string | null;
-  /** `console`, `cli`, `api` or `assistant`, when known. */
+  /** `console`, `cli`, `api`, `assistant`, or `trigger` for a schedule or inputs changed. */
   from: string | null;
   writeMode: ModelWriteMode;
   /** What it wrote, by kind. Null for a run that wrote nothing. */
@@ -56,7 +56,8 @@ export const RUNS_SHOWN = 20;
 /**
  * The runs of a model, newest first, from the runner's records (`model_run`, decision 0014):
  * the one place a derived table's page reads them from. The trigger and where a run came from
- * are its pipeline run's (#401): until that record is read here, they are null.
+ * are its pipeline run's (#401): `trigger` is what started it (`manual`, `schedule`, `inputs`,
+ * `retry`), and `from` where it was asked from (`console`, `cli`, `api`, `assistant`, `trigger`).
  */
 export async function modelRunsOf(
   kernel: Kernel,
@@ -66,24 +67,27 @@ export async function modelRunsOf(
 ): Promise<DerivedRun[]> {
   const rows = await kernel.db
     .selectFrom("model_run")
+    .leftJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
     .select([
-      "id",
-      "pipeline_run_id",
-      "status",
-      "write_mode",
-      "rows_inserted",
-      "rows_updated",
-      "rows_deleted",
-      "tests",
-      "error",
-      "created_at",
-      "started_at",
-      "finished_at",
+      "model_run.id",
+      "model_run.pipeline_run_id",
+      "model_run.status",
+      "model_run.write_mode",
+      "model_run.rows_inserted",
+      "model_run.rows_updated",
+      "model_run.rows_deleted",
+      "model_run.tests",
+      "model_run.error",
+      "model_run.created_at",
+      "model_run.started_at",
+      "model_run.finished_at",
+      "pipeline_run.trigger_type",
+      "pipeline_run.started_from",
     ])
-    .where("workspace_id", "=", workspaceId)
-    .where("model_path", "=", model)
+    .where("model_run.workspace_id", "=", workspaceId)
+    .where("model_run.model_path", "=", model)
     // IDs are time-ordered (UUIDv7): newest first, as the index has them.
-    .orderBy("id", "desc")
+    .orderBy("model_run.id", "desc")
     .limit(limit)
     .execute();
   const at = (value: Date | null) => (value ? new Date(value).toISOString() : null);
@@ -94,8 +98,8 @@ export async function modelRunsOf(
       id: row.id,
       pipelineRunId: row.pipeline_run_id,
       status: row.status,
-      trigger: null,
-      from: null,
+      trigger: row.trigger_type ?? null,
+      from: row.started_from ?? null,
       writeMode: row.write_mode,
       rows: wrote
         ? {

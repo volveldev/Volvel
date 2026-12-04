@@ -44,6 +44,7 @@ const database = new Database({
   maxConnections: config.limits.databasePoolSize,
   dataConnections: config.limits.dataPoolSize,
   modelConnections: config.limits.modelPoolSize,
+  modelTempFileLimitMb: config.limits.modelTempFileLimitMb,
   onConnectionError: (error) =>
     console.warn(`An idle database connection failed: ${error.message}`),
 });

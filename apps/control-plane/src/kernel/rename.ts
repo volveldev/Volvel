@@ -79,6 +79,9 @@ export const PATH_EXEMPT: Record<string, string> = {
   "run.script_path": "history: the path it ran under. Runs are found by resource_id",
   "flow_run.flow_path": "history: the path it ran under. Flow runs are found by resource_id",
   "model_run.model_path": "history: the path it ran under. Model runs are found by resource_id",
+  "pipeline_run.model_path":
+    "history: the model asked for, by the path it had. Its model runs are found by resource_id",
+  "model_freshness.model_path": "history: the path the model had when its table went stale",
   "model_run.table_path":
     "history: the path its derived table had when it ran. The table is found from the model's resource",
   "trigger_state.target_path":

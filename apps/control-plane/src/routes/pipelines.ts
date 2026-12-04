@@ -1,0 +1,806 @@
+import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
+import { sql } from "@volvel/db";
+import { MODEL_KIND, type ModelBody, PATH_PATTERN } from "@volvel/manifest";
+import { Type } from "typebox";
+import { badRequest, notFound } from "../kernel/errors.js";
+import { instanceTriggersPaused } from "../kernel/execution/control.js";
+import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
+import type { Kernel } from "../kernel/kernel.js";
+import { workspaceModelGraph } from "../kernel/models.js";
+import {
+  cancelPipelineRun,
+  coveredBy,
+  modelInputsChanged,
+  retryPipelineRun,
+  runModels,
+  type StartedFrom,
+} from "../kernel/pipelines.js";
+import {
+  Id,
+  iso,
+  isoOrNull,
+  NoContent,
+  NullableString,
+  NullableTime,
+  pageArgs,
+  Time,
+  toPage,
+  WorkspaceParams,
+} from "./shared.js";
+
+const ModelRunStatus = Type.Union(
+  [
+    Type.Literal("waiting"),
+    Type.Literal("queued"),
+    Type.Literal("running"),
+    Type.Literal("succeeded"),
+    Type.Literal("failed"),
+    Type.Literal("tests_failed"),
+    Type.Literal("blocked"),
+    Type.Literal("skipped"),
+    Type.Literal("cancelled"),
+  ],
+  {
+    description:
+      "`waiting` for the models it reads or for another run of itself, `queued`, `running`, " +
+      "`succeeded`, `failed`, `tests_failed` (its rows were not kept), `blocked` (a model it " +
+      "reads did not succeed), `skipped` (paused) or `cancelled`.",
+  },
+);
+const PipelineStatus = Type.Union([
+  Type.Literal("running"),
+  Type.Literal("succeeded"),
+  Type.Literal("failed"),
+  Type.Literal("cancelled"),
+]);
+const RunError = Type.Union([
+  Type.Object({ code: Type.String(), message: Type.String() }),
+  Type.Null(),
+]);
+
+export const PipelineRunSchema = Type.Object({
+  id: Id,
+  status: PipelineStatus,
+  model: Type.String({ description: "The model asked for: the run log's target." }),
+  models: Type.Array(Type.String(), { description: "The models asked for." }),
+  downstream: Type.Boolean(),
+  to: Type.Array(Type.String(), { description: "The models a run from here went to." }),
+  trigger: Type.Union([
+    Type.Literal("manual"),
+    Type.Literal("schedule"),
+    Type.Literal("inputs"),
+    Type.Literal("retry"),
+  ]),
+  triggerDetail: Type.Record(Type.String(), Type.Unknown()),
+  startedBy: Type.Object({ type: Type.String(), id: Type.Union([Type.String(), Type.Null()]) }),
+  from: Type.Union(
+    [
+      Type.Literal("console"),
+      Type.Literal("cli"),
+      Type.Literal("api"),
+      Type.Literal("assistant"),
+      Type.Literal("trigger"),
+    ],
+    { description: "Where it was asked from." },
+  ),
+  retryOf: Type.Union([Id, Type.Null()]),
+  error: NullableString,
+  bundleVersion: Type.Union([Type.Integer(), Type.Null()]),
+  counts: Type.Record(Type.String(), Type.Integer(), {
+    description: "Its model runs, per status.",
+  }),
+  createdAt: Time,
+  finishedAt: NullableTime,
+});
+
+const Rows = Type.Object({
+  given: Type.Integer(),
+  inserted: Type.Integer(),
+  updated: Type.Integer(),
+  deleted: Type.Integer(),
+  read: Type.Record(Type.String(), Type.Integer(), {
+    description: "Rows read from each input, by its path.",
+  }),
+});
+
+export const ModelRunSchema = Type.Object({
+  id: Id,
+  pipelineRunId: Type.Union([Id, Type.Null()]),
+  path: Type.String({ description: "The model's path when it ran." }),
+  table: Type.String({ description: "Its derived table's path." }),
+  position: Type.Integer(),
+  status: ModelRunStatus,
+  after: Type.Array(Id, {
+    description: "The model runs of its pipeline run whose tables it reads.",
+  }),
+  waitingFor: Type.Union([Id, Type.Null()], {
+    description: "Another run of the same model it waits behind.",
+  }),
+  writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+  statement: NullableString,
+  rows: Type.Union([Rows, Type.Null()]),
+  tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
+  inputMarks: Type.Union([Type.Record(Type.String(), Type.Integer()), Type.Null()]),
+  error: RunError,
+  createdAt: Time,
+  startedAt: NullableTime,
+  finishedAt: NullableTime,
+});
+
+/** Where a request came from: the CLI says so, the console comes with its session. */
+function fromOf(ctx: RequestContext, headers: Record<string, unknown>): StartedFrom {
+  if (headers["x-volvel-client"] === "cli") return "cli";
+  if (ctx.principal.memberSessionId) return "console";
+  return "api";
+}
+
+interface PipelineRow {
+  id: string;
+  status: string;
+  model_path: string;
+  models: string[];
+  downstream: boolean;
+  to_models: string[];
+  trigger_type: string;
+  trigger_detail: Record<string, unknown>;
+  started_by_type: string;
+  started_by_id: string | null;
+  started_from: string;
+  retry_of: string | null;
+  error: { message: string } | null;
+  version: number | null;
+  counts: Record<string, number> | null;
+  created_at: Date;
+  finished_at: Date | null;
+}
+
+const toPipelineRun = (row: PipelineRow) => ({
+  id: row.id,
+  status: row.status as "running",
+  model: row.model_path,
+  models: row.models,
+  downstream: row.downstream,
+  to: row.to_models,
+  trigger: row.trigger_type as "manual",
+  triggerDetail: row.trigger_detail,
+  startedBy: { type: row.started_by_type, id: row.started_by_id },
+  from: row.started_from as StartedFrom,
+  retryOf: row.retry_of,
+  error: row.error?.message ?? null,
+  bundleVersion: row.version === null ? null : Number(row.version),
+  counts: Object.fromEntries(
+    Object.entries(row.counts ?? {}).map(([key, value]) => [key, Number(value)]),
+  ),
+  createdAt: iso(row.created_at),
+  finishedAt: isoOrNull(row.finished_at),
+});
+
+const toModelRun = (row: {
+  id: string;
+  pipeline_run_id: string | null;
+  model_path: string;
+  table_path: string;
+  position: number;
+  status: string;
+  after: string[];
+  waiting_for: string | null;
+  write_mode: string;
+  statement: string | null;
+  rows_given: string | null;
+  rows_inserted: string | null;
+  rows_updated: string | null;
+  rows_deleted: string | null;
+  rows_read: Record<string, number> | null;
+  tests: unknown;
+  input_marks: Record<string, number> | null;
+  error: { code: string; message: string } | null;
+  created_at: Date;
+  started_at: Date | null;
+  finished_at: Date | null;
+}) => ({
+  id: row.id,
+  pipelineRunId: row.pipeline_run_id,
+  path: row.model_path,
+  table: row.table_path,
+  position: Number(row.position),
+  status: row.status as "waiting",
+  after: row.after,
+  waitingFor: row.waiting_for,
+  writeMode: row.write_mode as "replace",
+  statement: row.statement,
+  rows:
+    row.rows_given === null
+      ? null
+      : {
+          given: Number(row.rows_given),
+          inserted: Number(row.rows_inserted ?? 0),
+          updated: Number(row.rows_updated ?? 0),
+          deleted: Number(row.rows_deleted ?? 0),
+          read: row.rows_read ?? {},
+        },
+  tests: Array.isArray(row.tests) ? row.tests : null,
+  inputMarks: row.input_marks,
+  error: row.error,
+  createdAt: iso(row.created_at),
+  startedAt: isoOrNull(row.started_at),
+  finishedAt: isoOrNull(row.finished_at),
+});
+
+/**
+ * Running models (decision 0014, #401): a run by hand, with what reads it or to chosen models;
+ * the pipeline runs and their model runs; cancel and retry; pausing a model or a folder; and each
+ * model's status for the graph, Build › Pipelines and the editor.
+ */
+export const pipelineRoutes =
+  (kernel: Kernel): FastifyPluginAsyncTypebox =>
+  async (app) => {
+    const db = kernel.db;
+    const base = "/tenants/:t/workspaces/:w";
+
+    /** Pipeline runs of a workspace, with their version and their model runs counted. */
+    const pipelineRows = (w: string) =>
+      sql<PipelineRow>`
+        select p.*, b.version,
+          (select jsonb_object_agg(status, n) from (
+            select m.status, count(*) as n from model_run m where m.pipeline_run_id = p.id group by m.status
+          ) c) as counts
+        from pipeline_run p left join bundle b on b.id = p.bundle_id
+        where p.workspace_id = ${w}`;
+
+    const onePipelineRun = async (w: string, id: string) => {
+      const found = await sql<PipelineRow>`${pipelineRows(w)} and p.id = ${id}`.execute(db);
+      const row = found.rows[0];
+      if (!row) throw notFound("The pipeline run");
+      return toPipelineRun(row);
+    };
+
+    app.post(
+      `${base}/models/run`,
+      {
+        config: { access: access.workspace("model_run:write") },
+        schema: {
+          summary: "Run a model, with what reads it, or to chosen models",
+          description:
+            "Starts a pipeline run of a deployed model. With `downstream`, every model that reads " +
+            "it, directly or not, runs after it. With `to`, only the models on a path from it to " +
+            "those named. Each model runs once the models it reads in the same run have " +
+            "succeeded; one that reads a model that did not is Blocked. A run started by a " +
+            "person always runs, even when one is waiting or the model is paused. The CLI says " +
+            "it is the CLI in the `x-volvel-client` header, and the run records it.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          body: Type.Object({
+            model: Type.String({ pattern: PATH_PATTERN, maxLength: 255 }),
+            downstream: Type.Optional(Type.Boolean()),
+            to: Type.Optional(
+              Type.Array(Type.String({ pattern: PATH_PATTERN, maxLength: 255 }), {
+                minItems: 1,
+                maxItems: 50,
+              }),
+            ),
+            idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+          }),
+          response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },
+        },
+      },
+      async ({ ctx, params, body, headers }, reply) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const from = fromOf(ctx, headers);
+        let id = "";
+        await ctx.mutate(async (_trx, audit) => {
+          id = await runModels(kernel, {
+            workspaceId: params.w,
+            models: [body.model],
+            ...(body.downstream ? { downstream: true } : {}),
+            ...(body.to ? { to: body.to } : {}),
+            trigger: { type: "manual" },
+            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+            from,
+            idempotencyKey: body.idempotencyKey,
+          });
+          await audit({
+            action: "pipeline_run.started",
+            targetType: "pipeline_run",
+            targetId: id,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: {
+              model: body.model,
+              ...(body.downstream ? { downstream: true } : {}),
+              ...(body.to ? { to: body.to } : {}),
+              from,
+            },
+          });
+        });
+        return reply.code(201).send({ pipelineRun: await onePipelineRun(params.w, id) });
+      },
+    );
+
+    app.get(
+      `${base}/pipeline-runs`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "Pipeline runs, newest first",
+          description:
+            "One for each start of one or more models. `model`, `table` and `folder` match a " +
+            "pipeline run any of whose model runs is of that model, wrote that derived table, or " +
+            "is of a model in that folder.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          querystring: Type.Object({
+            model: Type.Optional(Type.String({ maxLength: 255 })),
+            table: Type.Optional(Type.String({ maxLength: 255 })),
+            folder: Type.Optional(Type.String({ maxLength: 255 })),
+            status: Type.Optional(PipelineStatus),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+            cursor: Type.Optional(Type.String()),
+          }),
+          response: {
+            200: Type.Object({
+              items: Type.Array(PipelineRunSchema),
+              nextCursor: NullableString,
+            }),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const args = pageArgs(query);
+        const of = (condition: ReturnType<typeof sql>) =>
+          sql`and exists (select 1 from model_run m where m.pipeline_run_id = p.id and ${condition})`;
+        const rows = await sql<PipelineRow>`${pipelineRows(params.w)}
+          ${query.model ? of(sql`m.model_path = ${query.model}`) : sql``}
+          ${query.table ? of(sql`m.table_path = ${query.table}`) : sql``}
+          ${query.folder ? of(sql`starts_with(m.model_path, ${`${query.folder}/`})`) : sql``}
+          ${query.status ? sql`and p.status = ${query.status}` : sql``}
+          ${args.after ? sql`and p.id < ${args.after}` : sql``}
+          order by p.id desc limit ${args.limit + 1}`.execute(db);
+        return toPage(rows.rows, args, (row) => row.id, toPipelineRun);
+      },
+    );
+
+    app.get(
+      `${base}/pipeline-runs/:id`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "A pipeline run and each model's run in it",
+          description: "Its model runs in the order they run.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, id: Id }),
+          response: {
+            200: Type.Object({
+              pipelineRun: PipelineRunSchema,
+              modelRuns: Type.Array(ModelRunSchema),
+            }),
+          },
+        },
+      },
+      async ({ params }) => {
+        const pipelineRun = await onePipelineRun(params.w, params.id);
+        const models = await db
+          .selectFrom("model_run")
+          .selectAll()
+          .where("pipeline_run_id", "=", params.id)
+          .orderBy("position")
+          .execute();
+        return { pipelineRun, modelRuns: models.map(toModelRun) };
+      },
+    );
+
+    app.post(
+      `${base}/pipeline-runs/:id/cancel`,
+      {
+        config: { access: access.workspace("model_run:write") },
+        schema: {
+          summary: "Cancel a pipeline run",
+          description:
+            "Its model runs that wait or are queued are canceled now. A running one has its " +
+            "statement canceled: its transaction rolls back, and its table keeps the rows it had. " +
+            "One that has ended is left as it is.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, id: Id }),
+          response: { 200: Type.Object({ pipelineRun: PipelineRunSchema }) },
+        },
+      },
+      async ({ ctx, params }) => {
+        await onePipelineRun(params.w, params.id);
+        await ctx.mutate(async (_trx, audit) => {
+          const cancelled = await cancelPipelineRun(kernel, params.id);
+          // One that had ended is left as it was: nothing changed.
+          if (!cancelled) {
+            ctx.mutated = true;
+            return;
+          }
+          await audit({
+            action: "pipeline_run.cancelled",
+            targetType: "pipeline_run",
+            targetId: params.id,
+            tenantId: params.t,
+            workspaceId: params.w,
+          });
+        });
+        return { pipelineRun: await onePipelineRun(params.w, params.id) };
+      },
+    );
+
+    app.post(
+      `${base}/pipeline-runs/:id/retry`,
+      {
+        config: { access: access.workspace("model_run:write") },
+        schema: {
+          summary: "Run a pipeline run's models again",
+          description:
+            "Starts a new pipeline run of the same models, asked for the same way, that says " +
+            "which run it retries. Refused for one that has not ended.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, id: Id }),
+          response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },
+        },
+      },
+      async ({ ctx, params, headers }, reply) => {
+        await onePipelineRun(params.w, params.id);
+        let id = "";
+        await ctx.mutate(async (_trx, audit) => {
+          id = await retryPipelineRun(kernel, params.id, {
+            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+            from: fromOf(ctx, headers),
+          });
+          await audit({
+            action: "pipeline_run.retried",
+            targetType: "pipeline_run",
+            targetId: id,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: { retryOf: params.id },
+          });
+        });
+        return reply.code(201).send({ pipelineRun: await onePipelineRun(params.w, id) });
+      },
+    );
+
+    const Facts = Type.Object({
+      path: Type.String(),
+      folder: Type.String(),
+      current: Type.Union([
+        Type.Object({
+          id: Id,
+          pipelineRunId: Type.Union([Id, Type.Null()]),
+          status: ModelRunStatus,
+          startedAt: NullableTime,
+        }),
+        Type.Null(),
+      ]),
+      last: Type.Union([
+        Type.Object({
+          id: Id,
+          pipelineRunId: Type.Union([Id, Type.Null()]),
+          status: ModelRunStatus,
+          startedAt: NullableTime,
+          finishedAt: NullableTime,
+          error: RunError,
+          rows: Type.Union([
+            Type.Object({
+              inserted: Type.Integer(),
+              updated: Type.Integer(),
+              deleted: Type.Integer(),
+            }),
+            Type.Null(),
+          ]),
+        }),
+        Type.Null(),
+      ]),
+      lastSucceededAt: NullableTime,
+      inputsChanged: Type.Boolean({
+        description: "An input changed after its last successful run read it.",
+      }),
+      stale: Type.Boolean({ description: "Its last successful run is older than its freshness." }),
+      freshnessSeconds: Type.Union([Type.Integer(), Type.Null()]),
+      paused: Type.Boolean({
+        description:
+          "Its schedule or inputs changed is held by a pause. False for a model that has neither.",
+      }),
+      pausedBy: Type.Union(
+        [
+          Type.Literal("model"),
+          Type.Literal("folder"),
+          Type.Literal("workspace"),
+          Type.Literal("instance"),
+          Type.Null(),
+        ],
+        { description: "What holds it, widest first." },
+      ),
+      nextRunAt: NullableTime,
+      triggers: Type.Array(
+        Type.Union([Type.Literal("schedule"), Type.Literal("inputs"), Type.Literal("manual")]),
+      ),
+    });
+
+    app.get(
+      `${base}/models/status`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "Each deployed model's status: its run going, its last run, and what holds it",
+          description:
+            "For the graph, Build › Pipelines and the model editor. A skipped run is no model's " +
+            "last run: it wrote nothing.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          querystring: Type.Object({
+            model: Type.Optional(Type.String({ maxLength: 255, description: "Only this model." })),
+          }),
+          response: {
+            200: Type.Object({
+              runsAtOnce: Type.Integer({
+                description: "How many model runs the workspace runs at once.",
+              }),
+              pausedFolders: Type.Array(Type.String(), {
+                description: "Folders paused as a whole.",
+              }),
+              models: Type.Array(Facts),
+            }),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        const workspace = await findWorkspace(kernel, params.t, params.w);
+        const graph = await workspaceModelGraph(db, params.w);
+        const nodes = graph.models.filter((one) => !query.model || one.path === query.model);
+        const paths = nodes.map((one) => one.path);
+        const settings = await db
+          .selectFrom("workspace")
+          .select(["model_runs_at_once", "triggers_paused"])
+          .where("id", "=", params.w)
+          .executeTakeFirstOrThrow();
+        const pauses = await db
+          .selectFrom("trigger_pause")
+          .select(["path", "node_id"])
+          .where("workspace_id", "=", params.w)
+          .execute();
+        const folderPauses = pauses
+          .filter((one) => one.node_id === "" && !graph.models.some((m) => m.path === one.path))
+          .map((one) => one.path);
+        const empty = {
+          runsAtOnce: settings.model_runs_at_once ?? kernel.config.limits.modelRunsAtOnce,
+          pausedFolders: folderPauses,
+          models: [],
+        };
+        if (paths.length === 0) return empty;
+        const resources = await db
+          .selectFrom("resource")
+          .select(["path", "body"])
+          .where("workspace_id", "=", params.w)
+          .where("kind", "=", MODEL_KIND)
+          .where("path", "in", paths)
+          .execute();
+        const current = await sql<{
+          id: string;
+          pipeline_run_id: string | null;
+          model_path: string;
+          status: string;
+          started_at: Date | null;
+        }>`
+          select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at
+          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+            and status in ('waiting', 'queued', 'running')
+          order by model_path, (status = 'running') desc, id
+        `.execute(db);
+        const last = await sql<{
+          id: string;
+          pipeline_run_id: string | null;
+          model_path: string;
+          status: string;
+          started_at: Date | null;
+          finished_at: Date | null;
+          error: { code: string; message: string } | null;
+          rows_inserted: string | null;
+          rows_updated: string | null;
+          rows_deleted: string | null;
+        }>`
+          select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at,
+            finished_at, error, rows_inserted, rows_updated, rows_deleted
+          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+            and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
+          order by model_path, id desc
+        `.execute(db);
+        const succeeded = await sql<{ model_path: string; at: Date }>`
+          select model_path, max(finished_at) as at from model_run
+          where workspace_id = ${params.w} and model_path in (${sql.join(paths)}) and status = 'succeeded'
+          group by model_path
+        `.execute(db);
+        const schedules = await db
+          .selectFrom("trigger_state")
+          .innerJoin("resource", "resource.id", "trigger_state.resource_id")
+          .select(["resource.path", "trigger_state.next_fire_at"])
+          .where("trigger_state.workspace_id", "=", params.w)
+          .where("trigger_state.target_kind", "=", "model")
+          .where("trigger_state.type", "=", "schedule")
+          .execute();
+        const changed = await modelInputsChanged(
+          kernel,
+          params.w,
+          workspace.tenantId,
+          nodes.map((one) => ({ path: one.path, inputs: one.inputs.map((read) => read.name) })),
+        ).catch(() => new Map<string, { changed: string[] }>());
+        const instance = await instanceTriggersPaused(kernel);
+        const now = Date.now();
+        return {
+          ...empty,
+          models: nodes.map((node) => {
+            const body = resources.find((one) => one.path === node.path)?.body as
+              | ModelBody
+              | undefined;
+            const going = current.rows.find((one) => one.model_path === node.path);
+            const ended = last.rows.find((one) => one.model_path === node.path);
+            const good = succeeded.rows.find((one) => one.model_path === node.path)?.at ?? null;
+            const within = body?.freshness?.withinSeconds ?? null;
+            const own = pauses.some((one) => one.node_id === "" && one.path === node.path);
+            const folder = folderPauses.some((one) => coveredBy(node.path, one));
+            const pausedBy = instance
+              ? ("instance" as const)
+              : settings.triggers_paused
+                ? ("workspace" as const)
+                : folder
+                  ? ("folder" as const)
+                  : own
+                    ? ("model" as const)
+                    : null;
+            const next = schedules
+              .filter((one) => one.path === node.path && one.next_fire_at)
+              .map((one) => (one.next_fire_at as Date).getTime())
+              .sort((a, b) => a - b)[0];
+            const triggers = [...new Set((body?.triggers ?? []).map((one) => one.type))] as (
+              | "schedule"
+              | "inputs"
+              | "manual"
+            )[];
+            return {
+              path: node.path,
+              folder: node.folder,
+              current: going
+                ? {
+                    id: going.id,
+                    pipelineRunId: going.pipeline_run_id,
+                    status: going.status as "running",
+                    startedAt: isoOrNull(going.started_at),
+                  }
+                : null,
+              last: ended
+                ? {
+                    id: ended.id,
+                    pipelineRunId: ended.pipeline_run_id,
+                    status: ended.status as "succeeded",
+                    startedAt: isoOrNull(ended.started_at),
+                    finishedAt: isoOrNull(ended.finished_at),
+                    error: ended.error,
+                    rows:
+                      ended.rows_inserted === null
+                        ? null
+                        : {
+                            inserted: Number(ended.rows_inserted),
+                            updated: Number(ended.rows_updated ?? 0),
+                            deleted: Number(ended.rows_deleted ?? 0),
+                          },
+                  }
+                : null,
+              lastSucceededAt: good ? iso(new Date(good)) : null,
+              inputsChanged: (changed.get(node.path)?.changed.length ?? 0) > 0,
+              stale: !!good && within !== null && now - new Date(good).getTime() > within * 1000,
+              freshnessSeconds: within,
+              // A pause holds what starts a model by itself: one with no schedule and no inputs
+              // trigger has nothing held, though `pausedBy` says what would hold it.
+              paused: pausedBy !== null && triggers.some((one) => one !== "manual"),
+              pausedBy,
+              nextRunAt: next === undefined || pausedBy ? null : iso(new Date(next)),
+              triggers,
+            };
+          }),
+        };
+      },
+    );
+
+    /** A model's path, or a folder's that holds at least one model. */
+    const pausable = async (w: string, path: string) => {
+      const graph = await workspaceModelGraph(db, w);
+      if (!graph.models.some((one) => coveredBy(one.path, path))) {
+        throw notFound(`A model or a folder of models at "${path}"`);
+      }
+      return graph.models.some((one) => one.path === path) ? "model" : "folder";
+    };
+
+    app.put(
+      `${base}/models/pauses/*`,
+      {
+        config: { access: access.workspace("trigger:write") },
+        schema: {
+          summary: "Pause a model, or every model in a folder",
+          description:
+            "Holds what starts the model by itself: its schedule, its inputs changed, and a run " +
+            "of a model it reads that would run it after. A run asked for by a person, the CLI or " +
+            "the API still runs it.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, "*": Type.String({ minLength: 1 }) }),
+          body: Type.Optional(
+            Type.Object({ reason: Type.Optional(Type.String({ maxLength: 500 })) }),
+          ),
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params, body }, reply) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const path = params["*"];
+        if (!new RegExp(PATH_PATTERN).test(path)) throw badRequest("The path is not valid.");
+        const what = await pausable(params.w, path);
+        const by = ctx.principal.type === "member" ? ctx.principal.id : null;
+        await ctx.mutate(async (trx, audit) => {
+          await trx
+            .insertInto("trigger_pause")
+            .values({
+              workspace_id: params.w,
+              tenant_id: params.t,
+              path,
+              node_id: "",
+              reason: body?.reason ?? "",
+              paused_by: by,
+            })
+            .onConflict((oc) =>
+              oc
+                .columns(["workspace_id", "path", "node_id"])
+                .doUpdateSet({ reason: body?.reason ?? "" }),
+            )
+            .execute();
+          await audit({
+            action: "model.paused",
+            targetType: what,
+            targetId: path,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: { ...(body?.reason ? { reason: body.reason } : {}) },
+          });
+        });
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.delete(
+      `${base}/models/pauses/*`,
+      {
+        config: { access: access.workspace("trigger:write") },
+        schema: {
+          summary: "Resume a model, or a folder",
+          description:
+            "Lets its schedule and inputs changed start it again. A folder's pause and a " +
+            "model's own are separate: resuming one leaves the other.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, "*": Type.String({ minLength: 1 }) }),
+          response: { 204: NoContent },
+        },
+      },
+      async ({ ctx, params }, reply) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const path = params["*"];
+        await ctx.mutate(async (trx, audit) => {
+          const gone = await trx
+            .deleteFrom("trigger_pause")
+            .where("workspace_id", "=", params.w)
+            .where("path", "=", path)
+            .where("node_id", "=", "")
+            .executeTakeFirst();
+          if (Number(gone.numDeletedRows) === 0) {
+            ctx.mutated = true;
+            return;
+          }
+          await audit({
+            action: "model.resumed",
+            targetType: "model",
+            targetId: path,
+            tenantId: params.t,
+            workspaceId: params.w,
+          });
+        });
+        return reply.code(204).send(null);
+      },
+    );
+  };

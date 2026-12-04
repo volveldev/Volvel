@@ -1,0 +1,865 @@
+import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
+import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import type { Trx } from "./audit.js";
+import { loadCatalog } from "./data/apply.js";
+import { changeMarks } from "./data/marks.js";
+import { runModel } from "./data/model-run.js";
+import { badRequest, conflict, HttpError, notFound } from "./errors.js";
+import { instanceTriggersPaused } from "./execution/control.js";
+import type { Kernel } from "./kernel.js";
+import { workspaceModelGraph } from "./models.js";
+
+/**
+ * The runner of models (decision 0014, #401). A start makes one `pipeline_run` and a `model_run`
+ * for each model it runs, in the order of the graph. A model run is put on the `models` queue
+ * when the models of the same pipeline run whose tables it reads have succeeded, and is Blocked
+ * when one of them did not. A background step (`runModelJobs`) claims the queue's jobs while this
+ * replica has room and runs them with `runModel` (#400), without waiting for them. Another
+ * (`startChangedModels`) starts the models whose inputs changed, once they have been quiet.
+ *
+ * Nothing here runs inside a transaction that holds a lock for long: a pipeline run is moved on
+ * in a short transaction under an advisory lock of its own, as a flow run is.
+ */
+
+export const MODELS_QUEUE = "models";
+
+/** Where a start was asked from. */
+export type StartedFrom = "console" | "cli" | "api" | "assistant" | "trigger";
+
+/** A model run's statuses that end it. */
+const ENDED: readonly ModelRunStatus[] = [
+  "succeeded",
+  "failed",
+  "tests_failed",
+  "blocked",
+  "skipped",
+  "cancelled",
+];
+/** An input that ended in one of these blocks what reads it. */
+const BLOCKING: readonly ModelRunStatus[] = ["failed", "tests_failed", "blocked", "cancelled"];
+/** What a queued job may take, at most: a replica that stops is found by its heartbeats sooner. */
+const JOB_SECONDS = 12 * 60 * 60;
+
+export interface PipelineStart {
+  workspaceId: string;
+  /** The models asked for. */
+  models: string[];
+  /** Also every model that reads them, directly or not. */
+  downstream?: boolean;
+  /** Only the models on a path from those asked for to these. */
+  to?: string[];
+  trigger: { type: "manual" | "schedule" | "inputs" | "retry"; detail?: Record<string, unknown> };
+  startedBy: { type: string; id: string | null };
+  from: StartedFrom;
+  idempotencyKey?: string | undefined;
+  retryOf?: string | undefined;
+  tags?: string[];
+}
+
+/** A model, and whether a pause holds what starts it by itself. */
+async function heldModels(trx: Trx, workspaceId: string, paths: string[]): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const pauses = await trx
+    .selectFrom("trigger_pause")
+    .select("path")
+    .where("workspace_id", "=", workspaceId)
+    .where("node_id", "=", "")
+    .execute();
+  return new Set(paths.filter((path) => pauses.some((p) => coveredBy(path, p.path))));
+}
+
+/** Whether a pause at `paused` (a model's path, or a folder's) holds the model at `path`. */
+export const coveredBy = (path: string, paused: string) =>
+  path === paused || path.startsWith(`${paused}/`);
+
+/**
+ * Which models a start runs, in the order they run: those asked for, with what reads them for
+ * `downstream`, or only those on a path to `to`. Refused for a model that is not deployed.
+ */
+export function selection(
+  graph: { models: { path: string }[]; edges: { from: string; to: string }[]; order: string[] },
+  asked: string[],
+  options: { downstream?: boolean | undefined; to?: string[] | undefined },
+): string[] {
+  const known = new Set(graph.models.map((one) => one.path));
+  for (const path of [...asked, ...(options.to ?? [])]) {
+    if (!known.has(path)) throw notFound(`The model "${path}"`);
+  }
+  if (options.downstream && options.to?.length) {
+    throw badRequest("A run goes downstream, or to chosen models, not both.");
+  }
+  const after = (from: Set<string>, way: "down" | "up") => {
+    const found = new Set(from);
+    const next = [...from];
+    while (next.length > 0) {
+      const at = next.pop() as string;
+      for (const edge of graph.edges) {
+        const [here, there] = way === "down" ? [edge.from, edge.to] : [edge.to, edge.from];
+        if (here === at && !found.has(there)) {
+          found.add(there);
+          next.push(there);
+        }
+      }
+    }
+    return found;
+  };
+  let chosen = new Set(asked);
+  if (options.downstream) chosen = after(chosen, "down");
+  if (options.to?.length) {
+    const below = after(chosen, "down");
+    const unreachable = options.to.filter((one) => !below.has(one));
+    if (unreachable.length > 0) {
+      throw badRequest(
+        `${unreachable.map((one) => `"${one}"`).join(", ")} ${unreachable.length === 1 ? "does" : "do"} not read ${asked.length === 1 ? `"${asked[0]}"` : "the models asked for"}, directly or not, so no run from it reaches ${unreachable.length === 1 ? "it" : "them"}.`,
+      );
+    }
+    const above = after(new Set(options.to), "up");
+    chosen = new Set([...below].filter((one) => above.has(one)));
+  }
+  // The graph's order; a model in a circle, which a deploy refuses, after the rest.
+  const order = [...graph.order, ...graph.models.map((one) => one.path)];
+  return [...new Set(order)].filter((one) => chosen.has(one));
+}
+
+/**
+ * Starts a pipeline run in the caller's transaction. Its model runs wait until `advancePipelineRun`
+ * is called once the transaction commits. A start that is automatic (a schedule, inputs changed)
+ * is skipped, and nothing is made, when a model it asks for already has a run that has not
+ * started: that run reads the newest rows anyway (decision 0014 §4).
+ */
+export async function startPipelineRun(
+  kernel: Kernel,
+  trx: Trx,
+  start: PipelineStart,
+): Promise<{ id: string; existing?: boolean } | { skipped: "overlap" }> {
+  if (start.idempotencyKey) {
+    const found = await trx
+      .selectFrom("pipeline_run")
+      .select("id")
+      .where("workspace_id", "=", start.workspaceId)
+      .where("idempotency_key", "=", start.idempotencyKey)
+      .executeTakeFirst();
+    if (found) return { id: found.id, existing: true };
+  }
+  const automatic = start.trigger.type === "schedule" || start.trigger.type === "inputs";
+  if (automatic) {
+    const waiting = await trx
+      .selectFrom("model_run")
+      .select("id")
+      .where("workspace_id", "=", start.workspaceId)
+      .where("model_path", "in", start.models)
+      .where("status", "in", ["waiting", "queued"])
+      .executeTakeFirst();
+    if (waiting) return { skipped: "overlap" };
+  }
+  const workspace = await trx
+    .selectFrom("workspace")
+    .select(["tenant_id", "active_bundle_id"])
+    .where("id", "=", start.workspaceId)
+    .executeTakeFirstOrThrow();
+  const graph = await workspaceModelGraph(trx, start.workspaceId);
+  const paths = selection(graph, start.models, start);
+  const resources = await trx
+    .selectFrom("resource")
+    .select(["id", "path", "key", "body"])
+    .where("workspace_id", "=", start.workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .where("path", "in", paths)
+    .execute();
+  // Only what a person asked for runs whatever its pause: the rest of a start is held by one.
+  const held = await heldModels(
+    trx,
+    start.workspaceId,
+    paths.filter((path) => automatic || !start.models.includes(path)),
+  );
+  const id = newId();
+  await trx
+    .insertInto("pipeline_run")
+    .values({
+      id,
+      tenant_id: workspace.tenant_id,
+      workspace_id: start.workspaceId,
+      bundle_id: workspace.active_bundle_id,
+      status: "running",
+      model_path: start.models[0] as string,
+      models: start.models,
+      downstream: start.downstream ?? false,
+      to_models: start.to ?? [],
+      trigger_type: start.trigger.type,
+      trigger_detail: JSON.stringify(start.trigger.detail ?? {}),
+      started_by_type: start.startedBy.type,
+      started_by_id: start.startedBy.id,
+      started_from: start.from,
+      idempotency_key: start.idempotencyKey ?? null,
+      retry_of: start.retryOf ?? null,
+      tags: start.tags ?? [],
+      trace_id: null,
+    })
+    .execute();
+  const ids = new Map(paths.map((path) => [path, newId()]));
+  for (const [position, path] of paths.entries()) {
+    const resource = resources.find((one) => one.path === path);
+    if (!resource) throw notFound(`The model "${path}"`);
+    const reads = graph.edges
+      .filter((edge) => edge.to === path && ids.has(edge.from))
+      .map((edge) => ids.get(edge.from) as string);
+    const paused = held.has(path);
+    await trx
+      .insertInto("model_run")
+      .values({
+        id: ids.get(path) as string,
+        tenant_id: workspace.tenant_id,
+        workspace_id: start.workspaceId,
+        pipeline_run_id: id,
+        resource_id: resource.id,
+        model_path: path,
+        model_key: resource.key,
+        table_path: path,
+        position,
+        status: paused ? "skipped" : "waiting",
+        after: reads,
+        job_id: null,
+        waiting_for: null,
+        write_mode: (resource.body as unknown as ModelBody).writeMode ?? "replace",
+        statement: null,
+        started_at: null,
+        finished_at: paused ? new Date() : null,
+        ...(paused
+          ? {
+              error: JSON.stringify({
+                code: "paused",
+                message:
+                  "It is paused, so it was not run. The models after it ran on the rows it had.",
+              }),
+            }
+          : {}),
+      })
+      .execute();
+  }
+  return { id };
+}
+
+/** Starts a pipeline run and moves it on: the start for a route or the CLI. */
+export async function runModels(kernel: Kernel, start: PipelineStart) {
+  const made = await kernel.db.transaction().execute((trx) => startPipelineRun(kernel, trx, start));
+  if ("skipped" in made) throw conflict("A run of the model is already waiting to start.");
+  await advancePipelineRun(kernel, made.id);
+  return made.id;
+}
+
+/** How many model runs a workspace runs at once (decision 0014 §4). */
+async function runsAtOnce(kernel: Kernel, trx: Trx, workspaceId: string): Promise<number> {
+  const found = await trx
+    .selectFrom("workspace")
+    .select("model_runs_at_once")
+    .where("id", "=", workspaceId)
+    .executeTakeFirst();
+  return found?.model_runs_at_once ?? kernel.config.limits.modelRunsAtOnce;
+}
+
+/**
+ * Moves a pipeline run on: blocks what reads a model that did not succeed, puts on the queue
+ * what is ready (unless another run of the same model is queued or running: it waits behind it),
+ * and ends the pipeline run once nothing is waiting, queued or running. Safe to call at any time,
+ * from any replica.
+ */
+export async function advancePipelineRun(kernel: Kernel, id: string): Promise<void> {
+  const ended = await kernel.db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_pipeline:${id}`}, 0))`.execute(
+      trx,
+    );
+    const run = await trx
+      .selectFrom("pipeline_run")
+      .selectAll()
+      .where("id", "=", id)
+      .executeTakeFirst();
+    if (!run || run.finished_at) return undefined;
+    const models = await trx
+      .selectFrom("model_run")
+      .select(["id", "model_path", "status", "after", "error"])
+      .where("pipeline_run_id", "=", id)
+      .orderBy("position")
+      .execute();
+    const status = new Map(models.map((one) => [one.id, one.status]));
+    const pathOf = new Map(models.map((one) => [one.id, one.model_path]));
+    if (run.status === "running") {
+      const limit = await runsAtOnce(kernel, trx, run.workspace_id);
+      // In the graph's order, so that a block passes on in one pass.
+      for (const model of models) {
+        if (model.status !== "waiting") continue;
+        const blocker = model.after.find((one) =>
+          BLOCKING.includes(status.get(one) as ModelRunStatus),
+        );
+        if (blocker) {
+          const message = `"${pathOf.get(blocker)}", which it reads, did not succeed, so it was not run. Its table keeps the rows it had.`;
+          await trx
+            .updateTable("model_run")
+            .set({
+              status: "blocked",
+              finished_at: new Date(),
+              error: JSON.stringify({ code: "blocked", message }),
+            })
+            .where("id", "=", model.id)
+            .where("status", "=", "waiting")
+            .execute();
+          status.set(model.id, "blocked");
+          continue;
+        }
+        const ready = model.after.every((one) =>
+          ["succeeded", "skipped"].includes(status.get(one) as string),
+        );
+        if (!ready) continue;
+        // One run of a model at a time (decision 0014 §4), whatever pipeline runs they are of. The
+        // lock is tried, not waited for: two pipeline runs may take the same models in other orders.
+        const locked = await sql<{ ok: boolean }>`
+          select pg_try_advisory_xact_lock(hashtextextended(${`vx_model_queue:${run.workspace_id}:${model.model_path}`}, 0)) as ok
+        `.execute(trx);
+        if (!locked.rows[0]?.ok) continue;
+        const other = await trx
+          .selectFrom("model_run")
+          .select("id")
+          .where("workspace_id", "=", run.workspace_id)
+          .where("model_path", "=", model.model_path)
+          .where("status", "in", ["queued", "running"])
+          .where("id", "<>", model.id)
+          .orderBy("id")
+          .executeTakeFirst();
+        if (other) {
+          await trx
+            .updateTable("model_run")
+            .set({ waiting_for: other.id })
+            .where("id", "=", model.id)
+            .execute();
+          continue;
+        }
+        const job = await kernel.queue.enqueue(
+          MODELS_QUEUE,
+          { modelRunId: model.id },
+          { group: { id: run.workspace_id, limit }, timeoutSeconds: JOB_SECONDS },
+          trx,
+        );
+        await trx
+          .updateTable("model_run")
+          .set({ status: "queued", job_id: job, waiting_for: null })
+          .where("id", "=", model.id)
+          .where("status", "=", "waiting")
+          .execute();
+        status.set(model.id, "queued");
+      }
+    }
+    const going = [...status.values()].some((one) => !ENDED.includes(one));
+    if (going) return undefined;
+    const bad = models.filter((one) =>
+      ["failed", "tests_failed", "blocked"].includes(status.get(one.id) as string),
+    );
+    const final: PipelineRunStatus =
+      run.status === "cancelled" ? "cancelled" : bad.length > 0 ? "failed" : "succeeded";
+    const first = bad.find((one) => status.get(one.id) !== "blocked") ?? bad[0];
+    const error =
+      final === "failed" && first
+        ? `${bad.length === 1 ? "" : `${bad.length} models did not succeed. `}"${first.model_path}": ${
+            first.error?.message ?? "it did not succeed."
+          }`
+        : null;
+    const finished = await trx
+      .updateTable("pipeline_run")
+      .set({
+        status: final,
+        finished_at: new Date(),
+        ...(error ? { error: JSON.stringify({ message: error }) } : {}),
+      })
+      .where("id", "=", id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    return finished;
+  });
+  if (ended?.status === "failed") {
+    const { alertPipelineFailure } = await import("./execution/alerts.js");
+    await alertPipelineFailure(kernel, ended).catch((error) =>
+      kernel.log.error({ err: error, pipelineRun: id }, "failure alert could not be sent"),
+    );
+  }
+}
+
+/**
+ * Moves on the pipeline runs a model run's end lets go on: its own, and those with a run of the
+ * same model waiting behind it.
+ */
+async function afterModelRun(kernel: Kernel, run: { id: string; pipeline_run_id: string | null }) {
+  const behind = await kernel.db
+    .selectFrom("model_run")
+    .select("pipeline_run_id")
+    .where("waiting_for", "=", run.id)
+    .where("status", "=", "waiting")
+    .execute();
+  const ids = new Set(
+    [run.pipeline_run_id, ...behind.map((one) => one.pipeline_run_id)].filter(
+      (one): one is string => !!one,
+    ),
+  );
+  for (const one of ids) await advancePipelineRun(kernel, one);
+}
+
+/**
+ * Cancels a pipeline run: its model runs that wait or are queued now, and the statement of one
+ * that is running, whose transaction then rolls back. Returns false for one that had ended.
+ */
+export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boolean> {
+  const running = await kernel.db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`vx_pipeline:${id}`}, 0))`.execute(
+      trx,
+    );
+    const run = await trx
+      .updateTable("pipeline_run")
+      .set({ status: "cancelled" })
+      .where("id", "=", id)
+      .where("status", "=", "running")
+      .returning(["tenant_id"])
+      .executeTakeFirst();
+    if (!run) return undefined;
+    const stopped = await trx
+      .updateTable("model_run")
+      .set({
+        status: "cancelled",
+        finished_at: new Date(),
+        error: JSON.stringify({
+          code: "cancelled",
+          message: "The run was canceled before it started.",
+        }),
+      })
+      .where("pipeline_run_id", "=", id)
+      .where("status", "in", ["waiting", "queued"])
+      .returning(["job_id"])
+      .execute();
+    for (const one of stopped) {
+      if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
+    }
+    const going = await trx
+      .selectFrom("model_run")
+      .select("backend_pid")
+      .where("pipeline_run_id", "=", id)
+      .where("status", "=", "running")
+      .execute();
+    return { tenantId: run.tenant_id, pids: going.map((one) => one.backend_pid) };
+  });
+  if (!running) return false;
+  if (running.pids.some((pid) => pid !== null)) {
+    const store = await kernel.data.forTenant(running.tenantId);
+    for (const pid of running.pids) {
+      if (pid === null) continue;
+      // The model connections sign in as the data role: only one of them is cancelled.
+      await sql`select pg_cancel_backend(pid) from pg_stat_activity
+        where pid = ${pid} and application_name = 'volvel-models'`
+        .execute(store.owner)
+        .catch((error) => kernel.log.warn({ err: error }, "a model run could not be canceled"));
+    }
+  }
+  await advancePipelineRun(kernel, id);
+  return true;
+}
+
+/** Starts the same again: the models asked for, as they were asked. */
+export async function retryPipelineRun(
+  kernel: Kernel,
+  id: string,
+  by: { startedBy: { type: string; id: string | null }; from: StartedFrom },
+): Promise<string> {
+  const run = await kernel.db
+    .selectFrom("pipeline_run")
+    .selectAll()
+    .where("id", "=", id)
+    .executeTakeFirst();
+  if (!run) throw notFound("The pipeline run");
+  if (run.status === "running") throw conflict("The pipeline run has not ended yet.");
+  return runModels(kernel, {
+    workspaceId: run.workspace_id,
+    models: run.models,
+    downstream: run.downstream,
+    to: run.to_models,
+    trigger: { type: "retry", detail: { retryOf: run.id } },
+    retryOf: run.id,
+    tags: run.tags,
+    ...by,
+  });
+}
+
+/** The model runs this process is running, for its limit (decision 0014 §4). */
+const running = new WeakMap<Kernel, Set<Promise<void>>>();
+
+/**
+ * The background step `models`: claims the queue's jobs while this replica has room, starts each
+ * without waiting for it, and returns (decision 0014 §3). Then moves on the pipeline runs that
+ * have nothing queued or running, which a run ended elsewhere, or a crash, may have left.
+ */
+export async function runModelJobs(kernel: Kernel): Promise<number> {
+  let set = running.get(kernel);
+  if (!set) {
+    set = new Set();
+    running.set(kernel, set);
+  }
+  const mine = set;
+  let started = 0;
+  while (mine.size < kernel.config.limits.modelRunsPerReplica) {
+    const job = await kernel.queue.claim<{ modelRunId: string }>(MODELS_QUEUE);
+    if (!job) break;
+    started += 1;
+    const work: Promise<void> = runJob(kernel, job.id, job.data.modelRunId)
+      .catch((error) => kernel.log.error({ err: error, job: job.id }, "a model job failed"))
+      .finally(() => mine.delete(work));
+    mine.add(work);
+  }
+  const idle = await sql<{ id: string }>`
+    select p.id from pipeline_run p
+    where p.finished_at is null and not exists (
+      select 1 from model_run m where m.pipeline_run_id = p.id and m.status in ('queued', 'running')
+    )
+    order by p.id limit 50
+  `.execute(kernel.db);
+  for (const one of idle.rows) await advancePipelineRun(kernel, one.id);
+  return started;
+}
+
+/** Waits for the model runs this process is running. For tests and a clean stop. */
+export async function settleModelJobs(kernel: Kernel): Promise<void> {
+  await Promise.allSettled([...(running.get(kernel) ?? [])]);
+}
+
+async function runJob(kernel: Kernel, jobId: string, modelRunId: string) {
+  // The queue takes back a job it stops hearing of: a replica that dies loses its runs.
+  const beat = setInterval(
+    () => {
+      kernel.queue
+        .heartbeat(MODELS_QUEUE, jobId)
+        .catch((error) => kernel.log.warn({ err: error }, "a model job's heartbeat failed"));
+    },
+    Math.max(1000, (kernel.queue.heartbeatSeconds * 1000) / 3),
+  );
+  beat.unref?.();
+  let finished: { id: string; tenant_id: string; pipeline_run_id: string | null } | undefined;
+  try {
+    finished = await runModel(kernel, modelRunId);
+  } finally {
+    clearInterval(beat);
+  }
+  // The run's record says how it ended now: what the write left beside the table is not needed.
+  await forgetWrite(kernel, finished).catch(() => undefined);
+  await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
+  await refreshFreshness(kernel, modelRunId).catch(() => undefined);
+  await afterModelRun(kernel, finished);
+}
+
+/**
+ * A model run whose job was given up on: its replica stopped, or the queue lost it. Whether its
+ * write was kept is read beside the table, where the write named it (decision 0014 §3).
+ */
+export async function finishLostModelRun(kernel: Kernel, modelRunId: string): Promise<void> {
+  const run = await kernel.db
+    .selectFrom("model_run")
+    .selectAll()
+    .where("id", "=", modelRunId)
+    .executeTakeFirst();
+  if (!run || ENDED.includes(run.status)) return;
+  let kept = false;
+  try {
+    const store = await kernel.data.forTenant(run.tenant_id);
+    kept = !!(await store.owner
+      .selectFrom("data_model_write")
+      .select("model_run_id")
+      .where("model_run_id", "=", modelRunId)
+      .executeTakeFirst());
+  } catch (error) {
+    kernel.log.warn({ err: error }, "whether a lost model run wrote could not be read");
+  }
+  await kernel.db
+    .updateTable("model_run")
+    .set({
+      status: kept ? "succeeded" : "failed",
+      finished_at: new Date(),
+      backend_pid: null,
+      error: JSON.stringify(
+        kept
+          ? {
+              code: "record_lost",
+              message:
+                "Its rows were written and kept, but the replica running it stopped before it recorded how many.",
+            }
+          : {
+              code: "lost",
+              message:
+                "The replica running it stopped, or stopped answering, before it ended. Nothing was written. Run it again.",
+            },
+      ),
+    })
+    .where("id", "=", modelRunId)
+    .where("status", "not in", [...ENDED])
+    .execute();
+  await forgetWrite(kernel, run).catch(() => undefined);
+  await afterModelRun(kernel, run);
+}
+
+async function forgetWrite(kernel: Kernel, run: { id: string; tenant_id: string }) {
+  const store = await kernel.data.forTenant(run.tenant_id);
+  await store.owner.deleteFrom("data_model_write").where("model_run_id", "=", run.id).execute();
+}
+
+/** Marks a model fresh again when its run succeeded. */
+async function refreshFreshness(kernel: Kernel, modelRunId: string) {
+  await sql`
+    update model_freshness f set fresh_at = now()
+    from model_run m
+    where m.id = ${modelRunId} and m.status = 'succeeded'
+      and f.workspace_id = m.workspace_id and f.model_path = m.model_path and f.fresh_at is null
+  `.execute(kernel.db);
+}
+
+/** A model's inputs-changed trigger, as registered. */
+interface InputsTrigger {
+  resource_id: string;
+  node_id: string;
+  tenant_id: string;
+  workspace_id: string;
+  path: string;
+  config: Record<string, unknown>;
+  cursor: unknown;
+}
+
+/** The input tables a model's SQL reads, and when its last successful run started and what it read. */
+async function inputsChanged(
+  kernel: Kernel,
+  workspaceId: string,
+  tenantId: string,
+  models: { path: string; inputs: string[] }[],
+): Promise<Map<string, { changed: string[]; lastChange: Date | null }>> {
+  const result = new Map<string, { changed: string[]; lastChange: Date | null }>();
+  if (models.length === 0) return result;
+  const store = await kernel.data.forTenant(tenantId);
+  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
+    (one) => one.status === "active",
+  );
+  const idOf = new Map(catalog.map((one) => [one.name, one.id]));
+  const ids = [...new Set(models.flatMap((one) => one.inputs))]
+    .map((name) => idOf.get(name))
+    .filter((one): one is string => !!one);
+  const marks = await changeMarks(store.owner, ids);
+  const last = await sql<{
+    model_path: string;
+    input_marks: Record<string, number> | null;
+    started_at: Date | null;
+  }>`
+    select distinct on (model_path) model_path, input_marks, started_at from model_run
+    where workspace_id = ${workspaceId} and status = 'succeeded'
+      and model_path in (${sql.join(models.map((one) => one.path))})
+    order by model_path, id desc
+  `.execute(kernel.db);
+  for (const model of models) {
+    const previous = last.rows.find((one) => one.model_path === model.path);
+    const changed: string[] = [];
+    let lastChange: Date | null = null;
+    for (const input of model.inputs) {
+      const id = idOf.get(input);
+      if (!id) continue;
+      const mark = marks.get(id);
+      if (!mark || !mark.changedAt) continue;
+      const read = previous?.input_marks?.[input];
+      // A different sequence, not a greater one: marks start again on another instance (#423).
+      // A change from before the run started was read by it.
+      const differs = read === undefined ? mark.sequence > 0 : mark.sequence !== Number(read);
+      const since = !previous?.started_at || mark.changedAt > previous.started_at;
+      if (differs && since) {
+        changed.push(input);
+        if (!lastChange || mark.changedAt > lastChange) lastChange = mark.changedAt;
+      }
+    }
+    result.set(model.path, { changed, lastChange });
+  }
+  return result;
+}
+
+/** Each model's facts about its inputs, for the routes that show its status. */
+export async function modelInputsChanged(
+  kernel: Kernel,
+  workspaceId: string,
+  tenantId: string,
+  models: { path: string; inputs: string[] }[],
+) {
+  return inputsChanged(kernel, workspaceId, tenantId, models);
+}
+
+/**
+ * The background step `inputs changed` (decision 0014 §5): starts, with what reads it, each model
+ * whose trigger is `inputs` and one of whose inputs changed after its last successful run read
+ * it, once the input has been quiet for the model's wait, or has kept changing for longer than
+ * the most it waits. Pauses hold it, as they hold every trigger.
+ */
+export async function startChangedModels(kernel: Kernel, now = new Date()): Promise<number> {
+  if (await instanceTriggersPaused(kernel)) return 0;
+  const due = await sql<InputsTrigger>`
+    select t.resource_id, t.node_id, t.tenant_id, t.workspace_id, r.path, t.config, t.cursor
+    from trigger_state t
+    join resource r on r.id = t.resource_id
+    join workspace w on w.id = t.workspace_id
+    where t.type = 'inputs' and t.enabled and not w.triggers_paused
+      and not exists (
+        select 1 from trigger_pause p where p.workspace_id = t.workspace_id and (
+          (p.path = r.path and p.node_id = t.node_id)
+          or (p.node_id = '' and (p.path = r.path or starts_with(r.path, p.path || '/')))
+        )
+      )
+  `.execute(kernel.db);
+  const byWorkspace = new Map<string, InputsTrigger[]>();
+  for (const one of due.rows) {
+    byWorkspace.set(one.workspace_id, [...(byWorkspace.get(one.workspace_id) ?? []), one]);
+  }
+  let started = 0;
+  for (const [workspaceId, triggers] of byWorkspace) {
+    try {
+      const graph = await workspaceModelGraph(kernel.db, workspaceId);
+      const models = triggers.map((one) => ({
+        path: one.path,
+        inputs:
+          graph.models.find((node) => node.path === one.path)?.inputs.map((read) => read.name) ??
+          [],
+      }));
+      const facts = await inputsChanged(
+        kernel,
+        workspaceId,
+        triggers[0]?.tenant_id as string,
+        models,
+      );
+      for (const trigger of triggers) {
+        const fact = facts.get(trigger.path);
+        const cursor = (trigger.cursor ?? {}) as { pendingSince?: string };
+        if (!fact || fact.changed.length === 0 || !fact.lastChange) {
+          if (cursor.pendingSince) await setPending(kernel, trigger, null);
+          continue;
+        }
+        const quietMs = Number(trigger.config.quietSeconds ?? 60) * 1000;
+        const longestMs = Number(trigger.config.longestWaitSeconds ?? 600) * 1000;
+        const pendingSince = cursor.pendingSince ? new Date(cursor.pendingSince) : now;
+        if (!cursor.pendingSince) await setPending(kernel, trigger, now);
+        const quiet = now.getTime() - fact.lastChange.getTime() >= quietMs;
+        const waitedLongest = now.getTime() - pendingSince.getTime() >= longestMs;
+        if (!quiet && !waitedLongest) continue;
+        // A run of it that is going will be looked at again once it ends.
+        const going = await kernel.db
+          .selectFrom("model_run")
+          .select("id")
+          .where("workspace_id", "=", workspaceId)
+          .where("model_path", "=", trigger.path)
+          .where("status", "in", ["waiting", "queued", "running"])
+          .executeTakeFirst();
+        if (going) continue;
+        const made = await kernel.db.transaction().execute((trx) =>
+          startPipelineRun(kernel, trx, {
+            workspaceId,
+            models: [trigger.path],
+            downstream: true,
+            trigger: {
+              type: "inputs",
+              detail: {
+                trigger: `${trigger.path}#${trigger.node_id}`,
+                changed: fact.changed,
+                ...(quiet ? {} : { waitedLongest: true }),
+              },
+            },
+            startedBy: { type: "trigger", id: null },
+            from: "trigger",
+          }),
+        );
+        await setPending(kernel, trigger, null, true);
+        if ("id" in made) {
+          await advancePipelineRun(kernel, made.id);
+          started += 1;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      kernel.log.warn({ err: error, workspaceId }, "models whose inputs changed could not start");
+    }
+  }
+  return started;
+}
+
+async function setPending(
+  kernel: Kernel,
+  trigger: InputsTrigger,
+  since: Date | null,
+  fired = false,
+) {
+  await kernel.db
+    .updateTable("trigger_state")
+    .set({
+      cursor: JSON.stringify(since ? { pendingSince: since.toISOString() } : {}),
+      ...(fired ? { last_fired_at: new Date() } : {}),
+    })
+    .where("resource_id", "=", trigger.resource_id)
+    .where("node_id", "=", trigger.node_id)
+    .execute();
+}
+
+/**
+ * Freshness (#401): a model whose last successful run is older than its `freshness` is stale,
+ * and an alert is sent once each time it becomes so. Rebuilding on staleness is 0.13's.
+ */
+export async function checkFreshness(kernel: Kernel, now = new Date()): Promise<number> {
+  const models = await sql<{
+    tenant_id: string;
+    workspace_id: string;
+    path: string;
+    within: number;
+    last: Date | null;
+    open: string | null;
+  }>`
+    select r.tenant_id, r.workspace_id, r.path, (r.body->'freshness'->>'withinSeconds')::int as within,
+      (select max(m.finished_at) from model_run m
+        where m.workspace_id = r.workspace_id and m.model_path = r.path and m.status = 'succeeded') as last,
+      (select f.id from model_freshness f
+        where f.workspace_id = r.workspace_id and f.model_path = r.path and f.fresh_at is null limit 1) as open
+    from resource r
+    where r.kind = ${MODEL_KIND} and r.body ? 'freshness'
+  `.execute(kernel.db);
+  let alerted = 0;
+  for (const model of models.rows) {
+    // A model that has never built its table says so itself: it is not stale yet.
+    if (!model.last) continue;
+    const staleSince = new Date(model.last.getTime() + model.within * 1000);
+    const stale = staleSince <= now;
+    if (!stale && model.open) {
+      await kernel.db
+        .updateTable("model_freshness")
+        .set({ fresh_at: now })
+        .where("id", "=", model.open)
+        .execute();
+    }
+    if (!stale || model.open) continue;
+    const id = newId();
+    await kernel.db
+      .insertInto("model_freshness")
+      .values({
+        id,
+        tenant_id: model.tenant_id,
+        workspace_id: model.workspace_id,
+        model_path: model.path,
+        stale_since: staleSince,
+      })
+      .execute();
+    const { alertModelStale } = await import("./execution/alerts.js");
+    await alertModelStale(kernel, {
+      id,
+      tenant_id: model.tenant_id,
+      workspace_id: model.workspace_id,
+      model_path: model.path,
+      message: `The table "${model.path}" is stale: its last successful run ended ${ago(now.getTime() - model.last.getTime())} ago, longer than its freshness of ${ago(model.within * 1000)}.`,
+    }).catch((error) => kernel.log.error({ err: error }, "a staleness alert could not be sent"));
+    alerted += 1;
+  }
+  return alerted;
+}
+
+const ago = (ms: number) => {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 120) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} hours`;
+  return `${Math.round(hours / 24)} days`;
+};

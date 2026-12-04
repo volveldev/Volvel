@@ -26,7 +26,7 @@ const shape = async (db: Parameters<ReturnType<typeof sql>["execute"]>[0]) =>
     await sql<{ line: string }>`
       select table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') as line
       from information_schema.columns
-      where table_schema = 'public' and table_name in ('data_table', 'data_column', 'data_change', 'data_mark')
+      where table_schema = 'public' and table_name in ('data_table', 'data_column', 'data_change', 'data_mark', 'data_model_write')
       order by 1
     `.execute(db)
   ).rows.map((row) => row.line);
@@ -34,7 +34,7 @@ const indexes = async (db: Parameters<ReturnType<typeof sql>["execute"]>[0]) =>
   (
     await sql<{ line: string }>`
       select indexdef as line from pg_indexes
-      where schemaname = 'public' and tablename in ('data_table', 'data_column', 'data_change', 'data_mark') order by 1
+      where schemaname = 'public' and tablename in ('data_table', 'data_column', 'data_change', 'data_mark', 'data_model_write') order by 1
     `.execute(db)
   ).rows.map((row) => row.line);
 
@@ -66,6 +66,7 @@ describe("data stores", () => {
         "data_change",
         "data_column",
         "data_mark",
+        "data_model_write",
         "data_table",
       ]);
     } finally {

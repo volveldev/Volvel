@@ -1,0 +1,189 @@
+import { parseArgs } from "node:util";
+import {
+  type ApiReply,
+  type Io,
+  loadSettings,
+  locate,
+  refusal,
+  request,
+  type Settings,
+} from "./cli.js";
+import { CliError } from "./errors.js";
+import { EXIT } from "./follow.js";
+
+interface ModelRun {
+  id: string;
+  path: string;
+  status: string;
+  rows: { inserted: number; updated: number; deleted: number } | null;
+  error: { code: string; message: string } | null;
+}
+
+interface PipelineRun {
+  id: string;
+  status: string;
+  model: string;
+  models: string[];
+  error: string | null;
+}
+
+const ENDED_MODEL = new Set([
+  "succeeded",
+  "failed",
+  "tests_failed",
+  "blocked",
+  "skipped",
+  "cancelled",
+]);
+
+/** Say "canceled" in what is printed: the instance's status word is "cancelled". */
+const said = (status: string) => (status === "cancelled" ? "canceled" : status.replace("_", " "));
+
+function modelRunLine(run: ModelRun): string {
+  const status = said(run.status);
+  if (!ENDED_MODEL.has(run.status)) return `${run.path}: ${status}`;
+  if (run.error) return `${run.path}: ${status}. ${run.error.message}`;
+  if (run.rows) {
+    const { inserted, updated, deleted } = run.rows;
+    return `${run.path}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.`;
+  }
+  return `${run.path}: ${status}.`;
+}
+
+/** The names `--to` carries: repeated, or separated by commas. */
+export function toModels(given: string[] | undefined): string[] {
+  return (given ?? [])
+    .flatMap((one) => one.split(","))
+    .map((one) => one.trim())
+    .filter((one) => one !== "");
+}
+
+/**
+ * `run <model> --tenant <slug> --workspace <slug>`: starts a run of a deployed model, and of what
+ * it asks for, then follows the pipeline run until it ends. Exits 0 when it succeeded, 1 when it
+ * failed, 3 when it was canceled.
+ */
+export async function runModel(args: string[], io: Io): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      tenant: { type: "string" },
+      workspace: { type: "string" },
+      downstream: { type: "boolean" },
+      to: { type: "string", multiple: true },
+      "no-wait": { type: "boolean" },
+      json: { type: "boolean" },
+    },
+  });
+  const [model, ...extra] = positionals;
+  if (!model) {
+    throw new CliError(
+      "Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>]",
+    );
+  }
+  if (extra.length > 0) throw new CliError("Run one model at a time: volvel run <model>.");
+  const to = toModels(values.to);
+  if (values.to !== undefined && to.length === 0) throw new CliError("--to needs a model.");
+  if (values.downstream && to.length > 0) {
+    throw new CliError(
+      "--downstream and --to cannot be used together. --downstream runs every model that reads this one; --to runs from this model to the models named.",
+    );
+  }
+  const settings = await loadSettings(io.env);
+  const { base } = await locate(settings, values.tenant, values.workspace);
+  const started = await request(settings.url, `${base}/models/run`, settings.token, {
+    method: "POST",
+    body: {
+      model,
+      ...(values.downstream ? { downstream: true } : {}),
+      ...(to.length > 0 ? { to } : {}),
+    },
+  });
+  if (started.status === 404 && started.body?.code === "not_found") {
+    throw new CliError(
+      `There is no deployed model "${model}" in ${values.workspace}. Deploy it first, or check its path.`,
+    );
+  }
+  if (started.status >= 300) throw refusal(started, `run ${model}`);
+  const first = started.body.pipelineRun as PipelineRun;
+  if (!values.json) {
+    // What it runs: the models asked for, and with `--downstream` or `--to`, the others too.
+    const detail = await request(settings.url, `${base}/pipeline-runs/${first.id}`, settings.token);
+    const paths =
+      detail.status < 300
+        ? (detail.body.modelRuns as { path: string }[]).map((one) => one.path)
+        : first.models;
+    io.out(
+      `Pipeline run ${first.id}: ${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}.`,
+    );
+  }
+  if (values["no-wait"]) {
+    if (values.json) io.out(JSON.stringify({ pipelineRun: first }));
+    return 0;
+  }
+  return await follow(settings, base, first.id, values.json === true, io);
+}
+
+async function follow(
+  settings: Settings,
+  base: string,
+  id: string,
+  json: boolean,
+  io: Io,
+): Promise<number> {
+  const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const said_ = new Map<string, string>();
+  let stopped = false;
+  const onSignal = () => {
+    stopped = true;
+  };
+  process.once("SIGINT", onSignal);
+  try {
+    for (;;) {
+      const read: ApiReply = await request(
+        settings.url,
+        `${base}/pipeline-runs/${id}`,
+        settings.token,
+      );
+      if (read.status !== 200) throw refusal(read, "read the pipeline run");
+      const pipelineRun = read.body.pipelineRun as PipelineRun;
+      const modelRuns = read.body.modelRuns as ModelRun[];
+      if (!json) {
+        for (const one of modelRuns) {
+          if (said_.get(one.id) === one.status) continue;
+          said_.set(one.id, one.status);
+          // Waiting and queued are not news: the run is listed when it starts or ends.
+          if (one.status === "waiting" || one.status === "queued") continue;
+          io.out(modelRunLine(one));
+        }
+      }
+      if (pipelineRun.status !== "running") {
+        const status = pipelineRun.status;
+        if (json) io.out(JSON.stringify({ pipelineRun, modelRuns }));
+        else {
+          io.out(
+            status === "succeeded"
+              ? "Succeeded."
+              : `${said(status).replace(/^./, (c) => c.toUpperCase())}.${pipelineRun.error ? ` ${pipelineRun.error}` : ""}`,
+          );
+        }
+        return EXIT[status as keyof typeof EXIT] ?? 1;
+      }
+      if (stopped) {
+        io.err(
+          `Stopped following. The run goes on: volvel runs ${id} --tenant <slug> --workspace <slug>, or the console, shows it.`,
+        );
+        return 130;
+      }
+      await sleep(1000);
+    }
+  } finally {
+    process.off("SIGINT", onSignal);
+  }
+}
+
+/** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */
+export function isModelRun(args: string[]): boolean {
+  return args.some((arg) => /^--(tenant|workspace|downstream|to|no-wait)(=|$)/.test(arg));
+}

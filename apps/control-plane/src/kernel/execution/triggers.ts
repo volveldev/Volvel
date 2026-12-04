@@ -1,6 +1,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { newId, sql } from "@volvel/db";
-import type { FlowBody, FlowTrigger, FormTrigger, WebhookVerify } from "@volvel/manifest";
+import {
+  type FlowBody,
+  type FlowTrigger,
+  type FormTrigger,
+  MODEL_INPUTS_LONGEST_WAIT_SECONDS,
+  MODEL_INPUTS_QUIET_SECONDS,
+  MODEL_KIND,
+  type ModelBody,
+  type WebhookVerify,
+} from "@volvel/manifest";
 import type { TriggerSource } from "@volvel/sdk";
 import { CronExpressionParser } from "cron-parser";
 import type { Trx } from "../audit.js";
@@ -57,22 +66,40 @@ type TriggerBody =
  */
 export const notPausedAlone = sql<boolean>`not exists (
   select 1 from trigger_pause p
-  where p.workspace_id = trigger_state.workspace_id
-    and p.path = resource.path
-    and p.node_id = trigger_state.node_id
+  where p.workspace_id = trigger_state.workspace_id and (
+    (p.path = resource.path and p.node_id = trigger_state.node_id)
+    -- A model's pause, or its folder's, holds each of its triggers (decision 0014 §6).
+    or (trigger_state.target_kind = 'model' and p.node_id = ''
+      and (p.path = resource.path or starts_with(resource.path, p.path || '/')))
+  )
 )`;
 
 /** Whether one trigger is paused on its own, apart from its workspace. */
 export async function pausedAlone(
   kernel: Kernel,
-  state: { workspace_id: string; path: string; node_id: string },
+  state: { workspace_id: string; path: string; node_id: string; target_kind?: string },
 ): Promise<boolean> {
+  const model = state.target_kind === "model";
   const found = await kernel.db
     .selectFrom("trigger_pause")
     .select("path")
     .where("workspace_id", "=", state.workspace_id)
-    .where("path", "=", state.path)
-    .where("node_id", "=", state.node_id)
+    .where((eb) =>
+      eb.or([
+        eb.and([eb("path", "=", state.path), eb("node_id", "=", state.node_id)]),
+        ...(model
+          ? [
+              eb.and([
+                eb("node_id", "=", ""),
+                eb.or([
+                  eb("path", "=", state.path),
+                  sql<boolean>`starts_with(${state.path}, path || '/')`,
+                ]),
+              ]),
+            ]
+          : []),
+      ]),
+    )
     .executeTakeFirst();
   return found !== undefined;
 }
@@ -161,10 +188,12 @@ export const hashToken = (token: string) => createHash("sha256").update(token).d
 /** One trigger as it should be registered: a trigger resource, or a trigger node of a flow. */
 interface Registration {
   node: string;
-  type: "schedule" | "webhook" | "event" | "form";
-  target: { kind: "script" | "flow"; path: string };
+  type: "schedule" | "webhook" | "event" | "form" | "inputs";
+  target: { kind: "script" | "flow" | "model"; path: string };
   enabled: boolean;
   schedule?: ScheduleConfig;
+  /** A model's wait for its inputs to be quiet (decision 0014 §5). */
+  inputs?: { quietSeconds?: number | undefined; longestWaitSeconds?: number | undefined };
   event?: { name: string; filter?: string | undefined };
   webhook?: WebhookConfig;
   form?: FormTrigger;
@@ -400,9 +429,12 @@ async function register(
   }
 
   for (const registration of wanted) {
-    const field = registration.node
-      ? `/body/nodes/${registration.node}/trigger/cron`
-      : "/body/cron";
+    const field =
+      registration.target.kind === "model"
+        ? "/body/triggers"
+        : registration.node
+          ? `/body/nodes/${registration.node}/trigger/cron`
+          : "/body/cron";
     const current = existing.find(
       (row) => row.node_id === registration.node && row.type === registration.type,
     );
@@ -431,7 +463,11 @@ async function register(
       event_name: registration.event?.name ?? null,
       filter: registration.event?.filter ?? null,
       config: JSON.stringify({
-        ...(registration.schedule ?? registration.webhook ?? registration.form ?? {}),
+        ...(registration.schedule ??
+          registration.inputs ??
+          registration.webhook ??
+          registration.form ??
+          {}),
         ...(registration.tags?.length ? { tags: registration.tags } : {}),
         ...(sameTime && before?.lastSkippedAt
           ? { lastSkippedAt: before.lastSkippedAt, lastSkipReason: before.lastSkipReason }
@@ -633,6 +669,47 @@ export function registerExecutionHooks(kernel: Kernel) {
     },
   };
   for (const [kind, hook] of Object.entries(hooks)) kernel.hooks.set(kind, hook);
+  // A model's schedule and its "inputs changed" are triggers like any other (decision 0014 §6),
+  // registered once its derived table is in place.
+  const model = kernel.hooks.get(MODEL_KIND);
+  kernel.hooks.set(MODEL_KIND, {
+    ...model,
+    async apply(trx, resource) {
+      await model?.apply(trx, resource);
+      const body = resource.body as unknown as ModelBody;
+      const wanted: Registration[] = [];
+      let schedules = 0;
+      for (const trigger of body.triggers ?? []) {
+        if (trigger.type === "schedule") {
+          schedules += 1;
+          wanted.push({
+            node: schedules === 1 ? "schedule" : `schedule-${schedules}`,
+            type: "schedule",
+            target: { kind: "model", path: resource.path },
+            enabled: true,
+            schedule: {
+              cron: trigger.cron,
+              ...(trigger.timezone ? { timezone: trigger.timezone } : {}),
+              overlap: "skip",
+            },
+          });
+        }
+        if (trigger.type === "inputs") {
+          wanted.push({
+            node: "inputs",
+            type: "inputs",
+            target: { kind: "model", path: resource.path },
+            enabled: true,
+            inputs: {
+              quietSeconds: trigger.quietSeconds ?? MODEL_INPUTS_QUIET_SECONDS,
+              longestWaitSeconds: trigger.longestWaitSeconds ?? MODEL_INPUTS_LONGEST_WAIT_SECONDS,
+            },
+          });
+        }
+      }
+      await register(kernel, trx, resource, wanted);
+    },
+  });
 }
 
 export interface TriggerRow {
@@ -640,7 +717,7 @@ export interface TriggerRow {
   node_id: string;
   tenant_id: string;
   workspace_id: string;
-  target_kind: "script" | "flow";
+  target_kind: "script" | "flow" | "model";
   target_path: string;
 }
 
@@ -661,6 +738,25 @@ export async function startTarget(kernel: Kernel, trx: Trx, state: TriggerRow, f
     idempotencyKey: firing.idempotencyKey,
     tags: await triggerTags(kernel, trx, state, firing.input),
   };
+  if (state.target_kind === "model") {
+    // A model's schedule runs what reads it too (owner's decision, 2026-12-03).
+    const { startPipelineRun } = await import("../pipelines.js");
+    const made = await startPipelineRun(kernel, trx, {
+      workspaceId: state.workspace_id,
+      models: [state.target_path],
+      downstream: true,
+      trigger: {
+        type: firing.trigger.type === "schedule" ? "schedule" : "manual",
+        ...(firing.trigger.detail ? { detail: firing.trigger.detail } : {}),
+      },
+      startedBy: { type: "trigger", id: null },
+      from: "trigger",
+      idempotencyKey: firing.idempotencyKey,
+      tags: common.tags,
+    });
+    if ("skipped" in made) return { kind: "none" as const, id: "" };
+    return { kind: "model" as const, id: made.id };
+  }
   if (state.target_kind === "flow") {
     const { startFlowRun } = await import("../flows/engine.js");
     const started = await startFlowRun(kernel, trx, {
@@ -905,6 +1001,11 @@ const ordinal = (n: number) => {
 
 /** Lets the flow runs a trigger just started take their first step. Call after the transaction commits. */
 export async function kickStarted(kernel: Kernel, started: { kind: string; id: string }[]) {
+  const models = started.filter((item) => item.kind === "model");
+  if (models.length > 0) {
+    const { advancePipelineRun } = await import("../pipelines.js");
+    for (const one of models) await advancePipelineRun(kernel, one.id);
+  }
   const flows = started.filter((item) => item.kind === "flow");
   if (flows.length === 0) return;
   const { kickFlow } = await import("../flows/engine.js");
@@ -1172,6 +1273,17 @@ async function queuedAtLeast(trx: Trx, workspaceId: string, limit: number): Prom
 
 /** Whether the last run a schedule started is still queued or going. */
 async function stillGoing(trx: Trx, state: TriggerRow, label: string): Promise<boolean> {
+  if (state.target_kind === "model") {
+    // A model's run that has not started will read the newest rows anyway (decision 0014 §4).
+    const waiting = await trx
+      .selectFrom("model_run")
+      .select("id")
+      .where("workspace_id", "=", state.workspace_id)
+      .where("model_path", "=", state.target_path)
+      .where("status", "in", ["waiting", "queued"])
+      .executeTakeFirst();
+    return waiting !== undefined;
+  }
   const table = state.target_kind === "flow" ? "flow_run" : "run";
   const going =
     state.target_kind === "flow" ? sql`status = 'running'` : sql`status in ('queued', 'running')`;

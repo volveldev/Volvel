@@ -69,6 +69,6 @@ The Workspaces list shows the new workspace, with its type and what it promotes 
 - **"Use only lowercase letters, digits and hyphens."** Under **Slug**. A slug is lowercase letters, digits and single hyphens, at most 63 characters.
 - **"That link would lead back to this workspace."** A chain of links cannot return to where it started.
 - **"A clone of this workspace is still being made."** Wait until it has finished.
-- **"N runs and N flow runs are still in progress."** Pause the triggers, let them finish or cancel them, then try again.
+- **"N runs, N flow runs and N model runs are still in progress."** Pause the triggers, let them finish or cancel them, then try again.
 - **Deleting a production workspace is refused** with "This needs the workspace_production:write permission. …". It needs `workspace_production:write`, which no role holds until it is added to one by name. An administrator does not have it either.
 - **"Waiting for another clone to finish copying."** One clone copies rows at a time. It gives up after an hour.

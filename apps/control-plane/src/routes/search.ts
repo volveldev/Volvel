@@ -29,11 +29,17 @@ const READ: Record<string, string> = {
   model: "resource:read",
 };
 const KINDS = Object.keys(READ);
-const RUN_KINDS = ["run", "flow_run"];
+const RUN_KINDS = ["run", "flow_run", "pipeline_run"];
+/** What each kind of run is read with, by its table, with the column its path is in. */
+const RUN_READ: Record<string, { permission: string; path: string; label: string }> = {
+  run: { permission: "run:read", path: "script_path", label: "Run" },
+  flow_run: { permission: "flow_run:read", path: "flow_path", label: "Flow run" },
+  pipeline_run: { permission: "model_run:read", path: "model_path", label: "Model run" },
+};
 
 const Result = Type.Object({
   kind: Type.String({
-    description: "A resource's kind, `run`, `flow_run`, `member` or `end_user`.",
+    description: "A resource's kind, `run`, `flow_run`, `pipeline_run`, `member` or `end_user`.",
   }),
   id: Type.String(),
   ref: Type.String({ description: "A resource's path, or a run's or a person's ID." }),
@@ -192,7 +198,7 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           const tag = TAG_PATTERN.test(q.replace(/^tag:/, "")) ? q.replace(/^tag:/, "") : undefined;
           if (range || (tag && q.startsWith("tag:"))) {
             const found = await sql<{
-              kind: "run" | "flow_run";
+              kind: "run" | "flow_run" | "pipeline_run";
               id: string;
               workspace_id: string;
               name: string;
@@ -206,11 +212,15 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 select 'flow_run' as kind, id, workspace_id, flow_path as name, status::text as status
                 from flow_run where tenant_id = ${params.t}
                   and ${range ? sql`id between ${range[0]}::uuid and ${range[1]}::uuid` : sql`tags @> array[${tag}]::text[]`}
+                union all
+                select 'pipeline_run' as kind, id, workspace_id, model_path as name, status as status
+                from pipeline_run where tenant_id = ${params.t}
+                  and ${range ? sql`id between ${range[0]}::uuid and ${range[1]}::uuid` : sql`tags @> array[${tag}]::text[]`}
               ) as found order by id desc limit ${limit}
             `.execute(db);
             for (const row of found.rows) {
-              const permission = row.kind === "run" ? "run:read" : "flow_run:read";
-              if (!(await may(permission, row.workspace_id))) continue;
+              const read = RUN_READ[row.kind] as (typeof RUN_READ)[string];
+              if (!(await may(read.permission, row.workspace_id))) continue;
               items.push({
                 kind: row.kind,
                 id: row.id,
@@ -218,7 +228,7 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 workspaceId: row.workspace_id,
                 workspaceSlug: slugOf.get(row.workspace_id) ?? null,
                 title: row.name,
-                hint: `${row.kind === "run" ? "Run" : "Flow run"} · ${row.status}`,
+                hint: `${read.label} · ${row.status}`,
               });
             }
           }
@@ -334,15 +344,14 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const items = [];
         for (const row of rows) {
           if (RUN_KINDS.includes(row.kind)) {
-            const table = row.kind === "run" ? "run" : "flow_run";
+            const read = RUN_READ[row.kind] as (typeof RUN_READ)[string];
             const run = await sql<{ name: string }>`
-              select ${sql.raw(table === "run" ? "script_path" : "flow_path")} as name
-              from ${sql.table(table)} where id = ${row.ref}::uuid and workspace_id = ${row.workspace_id}
+              select ${sql.ref(read.path)} as name
+              from ${sql.table(row.kind)} where id = ${row.ref}::uuid and workspace_id = ${row.workspace_id}
             `.execute(db);
             const name = run.rows[0]?.name;
             if (!name) continue;
-            if (!(await may(row.kind === "run" ? "run:read" : "flow_run:read", row.workspace_id)))
-              continue;
+            if (!(await may(read.permission, row.workspace_id))) continue;
             items.push({
               kind: row.kind,
               ref: row.ref,
