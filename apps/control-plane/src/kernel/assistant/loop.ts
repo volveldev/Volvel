@@ -4,8 +4,8 @@
  *
  * - What each call does is the gate's (`GATE`, decision 0010, 3), by the chat's mode and the
  *   tool's effect. A read is called at once, as the person, and its result is kept and sent back.
- * - In Auto (#288), what can be undone (a draft) and a flow or script the tenant admin listed run
- *   by themselves too, each kept as an action marked `auto`, so the chat lists it and the audit
+ * - In Auto (#288), what can be undone (a draft) and a flow, script or model the tenant admin
+ *   listed run by themselves too (a run of several models, when each is listed: #497), each kept as an action marked `auto`, so the chat lists it and the audit
  *   says so. A draft open in an editor is still the person's: it waits for Apply.
  * - Anything else is never called here: it is kept as a pending action (a question too), and the
  *   reply ends `waiting` until the person decides it.
@@ -43,6 +43,7 @@ import {
   summaryOf,
   type ToolChat,
   toolSpec,
+  unlistedWords,
 } from "./tools.js";
 import { autoSummary, type ReplyStop, type StopDetail, stopWords } from "./words.js";
 
@@ -622,7 +623,15 @@ export async function runReply(setup: ReplySetup): Promise<void> {
         const auto =
           gateOf(one.tool, mode, listed) === "runs" &&
           !(one.tool.effect === "draft" && setup.draftOpen?.(summary.diff));
-        return [{ ...one, summary, auto }];
+        // A run of models that waits in Auto says which of them are not listed (#497).
+        const unlisted = auto ? undefined : unlistedWords(one.tool, mode, listed);
+        return [
+          {
+            ...one,
+            summary: unlisted ? { ...summary, summary: `${summary.summary} ${unlisted}` } : summary,
+            auto,
+          },
+        ];
       });
       const waiting = ready.filter((one) => !one.auto);
       const byItself = ready.filter((one) => one.auto);

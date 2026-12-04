@@ -509,19 +509,18 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   await page.context().close();
 });
 
-test("#409: a model and the model that reads it are run from a card, which links to their pipeline run, started from the assistant @fernhill @builder @assistant @pipelines", async ({
-  browser,
-}) => {
-  const { page, where } = await as(browser, "maya");
-  // Two models, deployed once and kept: one adds up the stock of each item, one reads it.
-  const models: Record<string, string> = {
-    "assistant/stock_on_hand":
-      "select item, sum(on_hand) as on_hand\nfrom inventory\ngroup by item\n",
-    "assistant/low_on_hand":
-      'select item, on_hand\nfrom "assistant/stock_on_hand"\nwhere on_hand < 10\n',
-  };
+/** Two models in the Sandbox's `assistant` folder, deployed once and kept: one adds up the stock of each item, one reads it. */
+const MODELS: Record<string, string> = {
+  "assistant/stock_on_hand":
+    "select item, sum(on_hand) as on_hand\nfrom inventory\ngroup by item\n",
+  "assistant/low_on_hand":
+    'select item, on_hand\nfrom "assistant/stock_on_hand"\nwhere on_hand < 10\n',
+};
+
+/** Deploys the two models when they are not deployed yet. */
+async function deployModels(page: Page, where: Where) {
   const missing: string[] = [];
-  for (const [path, sql] of Object.entries(models)) {
+  for (const [path, sql] of Object.entries(MODELS)) {
     if ((await get(page, `${where.api}/resources/${path}`)).status === 200) continue;
     missing.push(path);
     await page.evaluate(
@@ -548,6 +547,28 @@ test("#409: a model and the model that reads it are run from a card, which links
     );
     expect(deployed).toBe(201);
   }
+}
+
+/** Sets the tenant's list of runs without asking, as its route takes it; answers the status. */
+const setUnasked = (page: Page, tenant: string, runWithoutAsking: unknown[]) =>
+  page.evaluate(
+    async ([url, list]) =>
+      (
+        await fetch(url as string, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ runWithoutAsking: list }),
+        })
+      ).status,
+    [`/api/v1/tenants/${tenant}/assistant/settings`, runWithoutAsking] as const,
+  );
+
+test("#409: a model and the model that reads it are run from a card, which links to their pipeline run, started from the assistant @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const models = MODELS;
+  await deployModels(page, where);
 
   const panel = await newChat(page, `${where.console}/pipelines`);
   await ask(panel, "Run the stock on hand model and what reads it");
@@ -574,6 +595,85 @@ test("#409: a model and the model that reads it are run from a card, which links
   // The link opens the run: the run log, or the pipeline run's own page once there is one (#406).
   await link.click();
   await expect(page).toHaveURL(new RegExp(`${id}(&|$)`));
+  await page.context().close();
+});
+
+test("#497: a tenant admin lists a model folder on the AI assistant screen, and Auto then runs a model and what reads it with no card @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  await deployModels(page, where);
+  // What was listed before, put back at the end, as the route takes it.
+  const before = (await get(page, `/tenants/${where.tenant}/assistant/settings`)).body
+    .runWithoutAsking as {
+    resourceId?: string;
+    kind: string;
+    path: string;
+    workspace: { id: string };
+  }[];
+  const restore = before.map((one) =>
+    one.resourceId ? one.resourceId : { workspaceId: one.workspace.id, folder: one.path },
+  );
+  const first = (await get(page, `${where.api}/resources/assistant/stock_on_hand`)).body;
+  try {
+    // Only the first model listed: a run of it with what reads it still asks, and says why.
+    expect(
+      await setUnasked(page, where.tenant, [
+        ...restore.filter((one) => one !== first.id),
+        first.id,
+      ]),
+    ).toBe(200);
+    let panel = await newChat(page, `${where.console}/pipelines`);
+    const label = panel.locator("[data-assistant-auto] label").getByText("Auto", { exact: true });
+    await label.click();
+    await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+    await ask(panel, "Run the stock on hand model and what reads it");
+    await expect(cardOf(panel)).toContainText(
+      "Auto asks first: assistant/low_on_hand is not listed to run without asking.",
+    );
+    await label.click();
+    await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
+
+    // The folder is added on the AI assistant screen, from what is deployed, and saved.
+    await page.goto(`/t/${where.tenant}/assistant`);
+    await page.getByRole("button", { name: "Add a flow, script or model" }).click();
+    await page.getByLabel("Workspace").selectOption({ label: "Sandbox" });
+    const pick = page.getByLabel("Flow, script or model");
+    await expect(pick).toBeEnabled();
+    await pick.selectOption({ label: "Model folder assistant/ (2 models)" });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const row = page.getByRole("listitem").filter({ hasText: "assistant/" }).filter({
+      hasText: "Model folder",
+    });
+    await expect(row).toContainText("2 models in it now");
+    await expectNoAxeViolations(page, "the AI assistant screen with a model folder listed");
+    await page.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+    await page.reload();
+    await expect(row).toContainText("in Sandbox");
+
+    // In Auto, the run goes by itself: no card, a line saying Auto did it, linked to its run.
+    panel = await newChat(page, `${where.console}/pipelines`);
+    await label.click();
+    await expect(panel.getByRole("switch", { name: /^Auto/ })).toBeChecked();
+    await ask(panel, "Run the stock on hand model and what reads it");
+    const done = logOf(panel).locator("[data-auto-action=done]");
+    await expect(done).toHaveCount(1, { timeout: 60_000 });
+    await expect(done).toContainText("Run the model assistant/stock_on_hand");
+    await expect(
+      panel.getByRole("region", { name: "A change the assistant asks to make" }),
+    ).toHaveCount(0);
+    await expect(logOf(panel).getByText(/Auto did this by itself/)).toBeVisible();
+    await expectNoAxeViolations(page, "the assistant after Auto ran two models");
+    const audit = (
+      await get(page, `/tenants/${where.tenant}/audit?action=pipeline_run.started&limit=1`)
+    ).body;
+    expect(audit?.items?.[0]?.details).toMatchObject({ via: "assistant", mode: "auto" });
+    await label.click();
+    await expect(panel.getByRole("switch", { name: /^Auto/ })).not.toBeChecked();
+  } finally {
+    expect(await setUnasked(page, where.tenant, restore)).toBe(200);
+  }
   await page.context().close();
 });
 
