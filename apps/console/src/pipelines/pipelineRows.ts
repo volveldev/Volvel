@@ -100,11 +100,12 @@ export const pipelineHref = (link: string, folder: string, model?: string): stri
     model ? `?item=${encodeURIComponent(model)}` : ""
   }`;
 
-/** The model editor's addresses (#403): a new model, in a folder when one is given, or one model. */
+/**
+ * The model editor's new model (#403), in a folder when one is given: `~` for the top level, which
+ * the editor reads as "None: at the top". One model opens with `objectHref(link, "model", path)`.
+ */
 export const newModelHref = (link: string, folder?: string): string =>
-  `${link}/pipelines/new${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`;
-export const modelEditorHref = (link: string, path: string): string =>
-  `${link}/pipelines/edit/${encodeURI(path)}`;
+  `${link}/pipelines/new${folder === undefined ? "" : `?folder=${encodeURIComponent(folder || "~")}`}`;
 
 /**
  * The list's rows: the workspace's models put in their folders, with what the drafts change,

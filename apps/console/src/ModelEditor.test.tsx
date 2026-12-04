@@ -256,6 +256,16 @@ test("the New model page makes a draft that selects the table's own columns", as
   }
 });
 
+test("New model here, from Build › Pipelines, starts in the folder it names, or at the top for ~", async () => {
+  history.replaceState(null, "", "/?folder=~");
+  open(null);
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "totals" } });
+  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect((puts()[0] as Call).url).toBe(`${api}/drafts/totals`);
+});
+
 test("the Source view shows the file as it is committed", async () => {
   open();
   await screen.findByText("Passes the checks a deploy runs.");

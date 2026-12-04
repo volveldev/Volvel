@@ -3,6 +3,7 @@ import { useLoad } from "../api.ts";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { ago, counted } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
+import { objectHref } from "../kit/objects.tsx";
 import { ModelStatusPill } from "../kit/pipelines.tsx";
 import { STARTED_BY } from "../kit/starts.ts";
 import { Code, DraftMark, OwnershipTag } from "../kit/status.tsx";
@@ -13,7 +14,6 @@ import {
   isBehind,
   isFailing,
   type ModelResource,
-  modelEditorHref,
   newModelHref,
   type PipelineRow,
   pipelineHref,
@@ -270,7 +270,7 @@ export function Pipelines({
                         <Link
                           to={
                             editable && one.draft !== "removed"
-                              ? modelEditorHref(link, one.path)
+                              ? objectHref(link, "model", one.path)
                               : pipelineHref(link, open.folder, one.path)
                           }
                           className="min-w-0 break-all font-mono text-code"

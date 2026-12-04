@@ -755,9 +755,6 @@ function WorkspaceScreens({
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
-      ) : tab === "pipelines" ? (
-        // Build › Pipelines lists them (#405). Until it does, the models are among all resources.
-        <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/resources`} />
       ) : tab === "queries" ? (
         <Queries
           root={root}
