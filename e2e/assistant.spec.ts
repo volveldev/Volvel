@@ -659,7 +659,14 @@ test("#497: a tenant admin lists a model folder on the AI assistant screen, and 
     await ask(panel, "Run the stock on hand model and what reads it");
     const done = logOf(panel).locator("[data-auto-action=done]");
     await expect(done).toHaveCount(1, { timeout: 60_000 });
-    await expect(done).toContainText("Run the model assistant/stock_on_hand");
+    await expect(done).toContainText(
+      "Done by itself: Ran the model assistant/stock_on_hand, then the model that reads it: assistant/low_on_hand.",
+    );
+    await expect(done.getByText("Succeeded", { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expect(done.getByRole("link", { name: /Open the run/ })).toHaveAttribute(
+      "href",
+      /\/pipeline-runs\/[0-9a-f-]{36}$/,
+    );
     await expect(
       panel.getByRole("region", { name: "A change the assistant asks to make" }),
     ).toHaveCount(0);
