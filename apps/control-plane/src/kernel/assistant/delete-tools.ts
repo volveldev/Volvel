@@ -40,6 +40,7 @@ export const DELETABLE_KINDS = [
   "script",
   "flow",
   "table",
+  "model",
   "query",
   "interface",
   "app",
@@ -228,7 +229,9 @@ export function makeDeleteTools(
     const rows =
       kind === "table"
         ? " Its rows are kept, retired, and come back if the table is deployed again."
-        : "";
+        : kind === "model"
+          ? " Its derived table and its rows stay, as every table's do: nothing writes them again."
+          : "";
     const namedBy = await namedByWords(path, kind, resource.key, true);
     const removal: Removal = { removes: "resource", kind, path, revision: draft?.revision ?? null };
     return {

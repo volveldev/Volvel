@@ -22,6 +22,7 @@ export const DRAFT_KINDS = [
   "flow",
   "script",
   "table",
+  "model",
   "dashboard",
   "app",
   "interface",
@@ -50,6 +51,14 @@ export interface DraftProposal {
   link: string;
   /** What the draft does outside once deployed: a schedule that starts runs, a public address (#376). */
   reaches?: string[];
+  /** For a model (#409): how it writes, what its SQL reads, what reads its table, what is wrong. */
+  model?: {
+    writeMode: "replace" | "append" | "merge";
+    mergeKey?: string[];
+    inputs: string[];
+    readers: { kind: string; path: string; how?: string; draft?: boolean }[];
+    problems: string[];
+  };
 }
 
 /** What applying a proposal in an open editor came to. */
@@ -62,6 +71,7 @@ const NOUNS: Record<DraftKind, string> = {
   flow: "flow",
   script: "script",
   table: "table",
+  model: "model",
   dashboard: "dashboard",
   app: "app",
   interface: "app",

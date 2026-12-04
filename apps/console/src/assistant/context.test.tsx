@@ -37,6 +37,13 @@ describe("assistantContext", () => {
     });
   });
 
+  test("the model editor's address gives the model object (#409)", () => {
+    expect(contextOf({ path: `${at}/pipelines/edit/sales/daily`, search: "" }).object).toEqual({
+      kind: "model",
+      ref: "sales/daily",
+    });
+  });
+
   test("on a run page it gives the run the page registered", () => {
     window.history.replaceState(null, "", `${at}/runs/${RUN}?tab=logs`);
     setSectionTopic("operate-runs");

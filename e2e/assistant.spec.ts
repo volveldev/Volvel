@@ -454,6 +454,61 @@ test("#376: a dashboard is drafted by its path on a card, and nothing is deploye
   await page.context().close();
 });
 
+test("#409: a model is drafted on a card that says how it writes and what reads it, and a change to it is applied in its open editor @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const path = "assistant/stock_by_item";
+  await remove(page, `${where.api}/drafts/${path}`);
+  const panel = await newChat(page, `${where.console}/pipelines`);
+  await ask(panel, "Draft a model of stock by item");
+  const card = cardOf(panel);
+  await expect(card).toContainText(`Save a draft of the model ${path} (new).`);
+  // How it writes, and what reads its table, as the model editor says them.
+  const model = card.getByTestId("draft-model");
+  await expect(model).toContainText("Merges on sku. Not run yet.");
+  await expect(model).toContainText("Nothing reads it.");
+  // The diff is the file the repository keeps, its SQL a block.
+  await expect(card).toContainText("sql: |");
+  await expect(card).toContainText("from inventory");
+  await expectNoAxeViolations(page, "the assistant asking to draft a model");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/The model is saved as a draft/)).toBeVisible({
+    timeout: 60_000,
+  });
+  expect((await get(page, `${where.api}/drafts/${path}`)).status).toBe(200);
+  // Never deployed: there is no model, and no table, at that path until someone deploys it.
+  expect((await get(page, `${where.api}/resources/${path}`)).status).toBe(404);
+
+  // With the model open in its editor, the change lands there by Apply, and Save keeps it.
+  await page.goto(`${where.console}/pipelines/edit/${path}?assistant=`);
+  const open = panelOf(page);
+  const status = page.getByRole("complementary", { name: "The model's settings" });
+  await expect(status).toContainText("Merges on sku.");
+  await ask(open, "Make this model replace its rows");
+  const change = cardOf(open);
+  await expect(change.getByTestId("draft-model")).toContainText("Replaces all rows.");
+  await change.getByRole("button", { name: "Apply" }).click();
+  await expect(status).toContainText("Replaces all rows.");
+  await expect(change.locator("[data-outcome='done']")).toBeVisible();
+  // Applied, not saved behind the person: the draft still merges until Save.
+  expect((await get(page, `${where.api}/drafts/${path}`)).body.body.writeMode).toBe("merge");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  // Replace is the default, which the editor keeps by leaving it out, with no merge key.
+  await expect
+    .poll(async () => {
+      const { writeMode = "replace", mergeKey } = (await get(page, `${where.api}/drafts/${path}`))
+        .body.body;
+      return { writeMode, mergeKey };
+    })
+    .toEqual({ writeMode: "replace", mergeKey: undefined });
+  // Leaving the editor says so at once, so the next change to this draft is not held for Apply.
+  await page.goto(`${where.console}/pipelines`);
+  await expect(page.locator("main").first()).toBeVisible();
+  await remove(page, `${where.api}/drafts/${path}`);
+  await page.context().close();
+});
+
 test("#379 and #378: a data source is set up with its password typed on the card, never in the chat, and then read @fernhill @builder @assistant", async ({
   browser,
 }) => {

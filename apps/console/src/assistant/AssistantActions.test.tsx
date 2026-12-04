@@ -536,6 +536,57 @@ describe("other kinds", () => {
     expect(within(card()).getByText("Set aside. What is deployed stays as it was.")).toBeTruthy();
   });
 
+  describe("a model draft's card (#409)", () => {
+    const modelDiff = (model: Record<string, unknown>) =>
+      ({
+        kind: "model",
+        path: "sales/daily",
+        file: "sales/daily.model.yaml",
+        before: "",
+        after: "sql: select 1\n",
+        beforeLabel: "Nothing yet",
+        afterLabel: "The assistant's draft",
+        base: { revision: null, create: true },
+        parts: ["sql"],
+        body: { before: null, after: { sql: "select 1" } },
+        link: "/t/t1/workspaces/w1/pipelines/edit/sales/daily",
+        model,
+      }) as unknown as Action["diff"];
+    const MODEL = {
+      tool: "draft_model",
+      summary: "Save a draft of the model `sales/daily` (new). Nothing is deployed.",
+    };
+
+    test("says how it writes, and that one model reads its table, naming it", async () => {
+      waiting({
+        ...MODEL,
+        diff: modelDiff({
+          writeMode: "merge",
+          mergeKey: ["clinic"],
+          inputs: ["orders"],
+          readers: [{ kind: "model", path: "reports/top", how: "reads it in its SELECT" }],
+          problems: [],
+        }),
+      });
+      await opened();
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toMatch(/Merges on clinic\. Not run yet\./);
+      expect(model.textContent).toMatch(/Read by 1 model/);
+      expect(model.textContent).toContain("reports/top");
+    });
+
+    test("with nothing reading its table, says so", async () => {
+      waiting({
+        ...MODEL,
+        diff: modelDiff({ writeMode: "replace", inputs: ["orders"], readers: [], problems: [] }),
+      });
+      await opened();
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toMatch(/Replaces all rows\. Not run yet\./);
+      expect(model.textContent).toContain("Nothing reads it.");
+    });
+  });
+
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {
     const link = "/t/t1/workspaces/w1/flows/edit/inventory/reorder";
     waiting({

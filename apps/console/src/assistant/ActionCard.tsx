@@ -7,6 +7,7 @@ import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
 import { ObjectLink, objectHref, triggerKey } from "../kit/objects.tsx";
+import { ImpactPreview, WriteModeSentence } from "../kit/pipelines.tsx";
 import {
   applyInEditor,
   type DraftKind,
@@ -562,6 +563,29 @@ export function ActionCard({
           </ul>
         </div>
       ) : null}
+      {proposal?.model ? (
+        // A model's card says how it writes and what reads its table, as its editor does (#409).
+        <div className="flex min-w-0 flex-col gap-2 text-meta" data-testid="draft-model">
+          <p className="m-0">
+            <WriteModeSentence
+              mode={proposal.model.writeMode}
+              keys={proposal.model.mergeKey ?? []}
+            />
+          </p>
+          <ImpactPreview
+            action="save"
+            link={workspaceLink || undefined}
+            tables={[
+              {
+                path: proposal.path,
+                builtBy: proposal.path,
+                fromScratch: proposal.model.writeMode === "replace",
+                readers: proposal.model.readers,
+              },
+            ]}
+          />
+        </div>
+      ) : null}
       {diff ? (
         <div className="flex min-w-0 flex-col gap-1">
           <DiffView
@@ -710,6 +734,7 @@ const KIND_LABELS: Record<DraftKind, string> = {
   flow: "Flow",
   script: "Script",
   table: "Table",
+  model: "Model",
   dashboard: "Dashboard",
   app: "App",
   interface: "Interface",

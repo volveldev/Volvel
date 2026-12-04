@@ -44,10 +44,13 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * it to 18,638. #381's delete_resource and discard_draft, which always ask, took it to 19,492.
  * #390's can_i, which answers whether the person may do something to a path without trying it,
  * added 355, to 19,847 in 33. #379's set_up_binding, one tool for data sources and connections
- * with no place for a password, added 896, to 20,743 in 34. A change that grows it past this
- * raises it here, and says why.
+ * with no place for a password, added 896, to 20,743 in 34. #409 added 158, to 20,901, with no
+ * new tool: `model` among draft_resource's and delete_resource's kinds, one sentence of what a
+ * model's body is (so a model is drafted without a refused card first), and describe_table saying
+ * it gives what builds and reads a table. A change that grows it past this raises it here, and
+ * says why.
  */
-const BUDGET = 20_850;
+const BUDGET = 20_950;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

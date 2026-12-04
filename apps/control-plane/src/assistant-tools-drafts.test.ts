@@ -923,7 +923,7 @@ describe("a production workspace", () => {
     // Known before trying (#390): a production workspace takes no drafts.
     expect(offered()).not.toContain("draft_resource");
     expect(instructions()).toMatch(
-      /No, as this is a production workspace[^:]*: draft flows, tables, schedules and triggers; draft scripts;/,
+      /No, as this is a production workspace[^:]*: draft flows, tables, models, schedules and triggers; draft scripts;/,
     );
     expect(
       await t.db

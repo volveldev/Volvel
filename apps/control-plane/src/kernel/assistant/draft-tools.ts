@@ -28,6 +28,7 @@ import {
   type BundleManifest,
   flowProblems,
   inWords,
+  type ModelBody,
   PATH_PATTERN,
   type ProblemEdge,
   type ProblemNode,
@@ -41,6 +42,7 @@ import { mayDraft, mayWriteCode, previewDrafts, saveDraftAs } from "../drafts.js
 import { badRequest, conflict, forbiddenBecause } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { checkWorkspaceModel, type ReaderOfTable, tableReaders } from "../models.js";
 import { requireStanding } from "../pages/standing.js";
 import { inRepository, keptInRepository } from "./may.js";
 import { bodyFrom, CHANGES_SCHEMA } from "./patch.js";
@@ -52,6 +54,7 @@ export const DRAFT_KINDS = [
   "flow",
   "script",
   "table",
+  "model",
   "dashboard",
   "app",
   "interface",
@@ -109,6 +112,20 @@ export interface DraftProposal {
   link: string;
   /** What the draft does outside once deployed, said on the card (#376). */
   reaches?: string[];
+  /** For a model (#409): how it writes its derived table, what reads that table, what is wrong. */
+  model?: ModelCard;
+}
+
+/** What a model's card says besides its diff (#409). */
+export interface ModelCard {
+  writeMode: "replace" | "append" | "merge";
+  mergeKey?: string[];
+  /** The tables its SQL reads. */
+  inputs: string[];
+  /** What reads its derived table, with the workspace's drafts in place: models first. */
+  readers: ReaderOfTable[];
+  /** What the check every deploy runs finds wrong with it, in the CLI's words. Empty when nothing. */
+  problems: string[];
 }
 
 /** What is at a path now: its draft, and what is deployed. */
@@ -325,6 +342,8 @@ export function editorLink(
       return `${root}/flows/edit/${at}${step ? `?step=${encodeURIComponent(step)}` : ""}`;
     case "script":
       return `${root}/scripts/edit/${at}`;
+    case "model":
+      return `${root}/pipelines/edit/${at}`;
     case "table":
       // The table's screen shows its draft's definition (#272); the Deploy screen lists it too.
       return `${root}/tables/${at}?view=definition`;
@@ -437,6 +456,7 @@ const NOUNS: Record<DraftKind, string> = {
   flow: "flow",
   script: "script",
   table: "table",
+  model: "model",
   dashboard: "dashboard",
   app: "app",
   interface: "interface",
@@ -632,6 +652,31 @@ export function makeDraftTools(
   }
 
   /**
+   * A model's card (#409): how it writes, what its SQL reads, what reads its derived table, and
+   * what the check every deploy runs (`checkWorkspaceModel`, the model editor's) finds wrong with
+   * it, among the workspace's tables and models with their drafts in place. A draft is held as it
+   * is, unfinished, as the editor holds it: what is wrong is said, and a deploy refuses it.
+   */
+  async function modelCardOf(path: string, body: Record<string, unknown>): Promise<ModelCard> {
+    const [checked, readers] = await Promise.all([
+      checkWorkspaceModel(kernel.db, workspace.id, { path, body: body as unknown as ModelBody }),
+      tableReaders(kernel.db, workspace.id, path, { drafts: true, leaveOut: path }),
+    ]);
+    const mode = body.writeMode;
+    return {
+      writeMode: mode === "append" || mode === "merge" ? mode : "replace",
+      ...(Array.isArray(body.mergeKey) ? { mergeKey: body.mergeKey.map(String) } : {}),
+      inputs: checked.inputs.map((one) => one.name),
+      readers,
+      problems: checked.problems.map((one) =>
+        one.line !== undefined
+          ? `on line ${one.line}, column ${one.column ?? 1} of its SQL: ${one.sentence ?? one.message}`
+          : `in \`${one.field ?? "its body"}\`: ${one.sentence ?? one.message}`,
+      ),
+    };
+  }
+
+  /**
    * Checks a change before it is proposed, reads what is there, and writes the card. Throws the
    * editor's refusal: a production workspace, the permission for the kind, `code:write`,
    * standing, a body that is not valid, a path that is taken, a resource of another kind.
@@ -696,6 +741,7 @@ export function makeDraftTools(
     const after =
       kind === "script" ? { file: "", content: source(body) } : fileOf(kind, path, body);
     const reaches = await reachesOf(kind, path, body, now);
+    const model = kind === "model" ? await modelCardOf(path, body) : undefined;
     const proposal: DraftProposal = {
       kind,
       path,
@@ -715,6 +761,7 @@ export function makeDraftTools(
       body: { before: now, after: body },
       link: editorLink(workspace, kind, path),
       ...(reaches.length > 0 ? { reaches } : {}),
+      ...(model ? { model } : {}),
     };
     const changed = changedLines(before.content, after.content);
     let summary: string;
@@ -747,6 +794,10 @@ export function makeDraftTools(
     } else {
       summary = `Save a draft of \`${path}\`: ${lines(changed)} changed. ${NOT_DEPLOYED}`;
     }
+    if (model && model.problems.length > 0) {
+      const n = model.problems.length;
+      summary += ` A deploy would refuse it as it is: ${n === 1 ? "1 problem" : `${n} problems`}, the first ${model.problems[0]}`;
+    }
     return { kind, path, title: options.title, body, proposal, summary };
   }
 
@@ -770,10 +821,14 @@ export function makeDraftTools(
     const problems =
       prepared.kind === "flow"
         ? await flowProblemsOf(kernel, workspace, saved.draft.body as Record<string, unknown>)
-        : (saved.problems ?? []).map((one) => ({
-            message: inWords(`${one.path} ${one.message}`.trim()),
-            node: undefined,
-          }));
+        : prepared.kind === "model"
+          ? (
+              await modelCardOf(saved.draft.path, saved.draft.body as Record<string, unknown>)
+            ).problems.map((message) => ({ message, node: undefined }))
+          : (saved.problems ?? []).map((one) => ({
+              message: inWords(`${one.path} ${one.message}`.trim()),
+              node: undefined,
+            }));
     const at = { tenantId: workspace.tenantId, workspaceId: workspace.id };
     const preview = (await caller.allowed("deployment:read", at))
       ? await previewDrafts(kernel, caller, workspace, [prepared.path])
@@ -791,7 +846,9 @@ export function makeDraftTools(
       said:
         prepared.kind === "table"
           ? `Saved as a draft. Nothing changed in the database: it changes when someone deploys the draft from the Deploy screen.`
-          : `Saved as a draft. Nothing is deployed: the person reviews, tests and deploys it in its editor.`,
+          : prepared.kind === "model"
+            ? `Saved as a draft. Nothing is deployed: its derived table is made, or changed, when someone deploys the draft. The person checks it and previews its rows in its editor.`
+            : `Saved as a draft. Nothing is deployed: the person reviews, tests and deploys it in its editor.`,
       ...(reaches.length > 0 ? { onceDeployed: reaches } : {}),
       problems: problems.map((one) => ({
         message: one.message,
@@ -884,7 +941,7 @@ export function makeDraftTools(
 
   const tool: AssistantTool = {
     name: "draft_resource",
-    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A script is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
+    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, and \`writeMode\` (replace, append, or merge on \`mergeKey\`). A script is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
     inputSchema: {
       type: "object",
       properties: {

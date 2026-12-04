@@ -289,7 +289,7 @@ Each tool the assistant used is one quiet line under the reply, in plain words, 
 | "Read what `inventory/reorder` takes" | What a script or flow does, the inputs it takes, and whether you may run or start, draft or delete it. |
 | "Checked whether you may draft `inventory/reorder`" | Whether you may read, run, start, draft or delete one path, and why not. Nothing is tried. |
 | "Run `inventory/quote`" or "Start `inventory/reorder`", marked **Failed** | A run or a start the instance refused before any card: a path that is not there or not yours to run, or an input that does not fit what the script or flow takes. The model is told every problem, and can try again. |
-| "Listed the tables", "Read the columns of `orders`" | The tables. |
+| "Listed the tables", "Read the columns of `orders`" | The tables. For a table a model builds, the model, its SQL and the tables it reads; for any table, what reads it. A model's SQL only with `resource:read`. |
 | "Read 10 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
 | "Listed the tables of the data source `erp`", "Read 10 rows of `invoices` in the data source `erp`" | A data source's tables and rows, read only. |
 | "Listed your dashboards", or "Read your dashboard" and its title | Your own dashboards. |
@@ -440,7 +440,7 @@ The assistant knows what you may do before it tries, so it does not propose a ch
 
 | What | What it says |
 | --- | --- |
-| A summary in its instructions | Per area, whether you may: read; draft flows, tables, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; set up data sources and connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
+| A summary in its instructions | Per area, whether you may: read; draft flows, tables, models, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; set up data sources and connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
 | The tools it is offered | A tool you can never use in the workspace is left out: **decide an approval** without `approval:write`, a draft in a production workspace, a script's draft without `code:write`. |
 | One path | It can ask whether you may read, run, start, draft or delete one path, and why not, without trying. Reading what a script or flow takes says the same for it. |
 

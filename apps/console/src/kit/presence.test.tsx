@@ -69,6 +69,16 @@ describe("the words", () => {
       ),
     ).toBe("Maya Brooks is editing. Devi Shah's assistant is reading this table.");
   });
+
+  test("the person's assistant in two chats is said once (#409)", () => {
+    const twice = [
+      person("Devi Shah", "preparing", { assistant: true, you: true }),
+      person("Devi Shah", "preparing", { assistant: true, you: true }),
+    ];
+    expect(presenceWords(twice, "model")).toBe(
+      "The assistant is preparing a change to this model.",
+    );
+  });
 });
 
 /** A stand-in for the browser's EventSource that the test drives. */

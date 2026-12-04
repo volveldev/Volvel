@@ -19,6 +19,7 @@ import {
   takingOverKeptNotice,
 } from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
+import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
@@ -227,6 +228,26 @@ function OpenModel({
     setBody(merged);
     keep.edit(merged);
   };
+  // The assistant's proposals for this model's draft land here while it is open (decision 0010,
+  // 3; #409). The SQL goes through the editor's own history, a step its Undo takes back; the
+  // drawer's settings through the drawer's. Save keeps it, as it keeps typing: until then, Leave asks.
+  const { applying } = useProposalApplier({
+    kind: "model",
+    path: ready ? path : undefined,
+    read: () => latest.current as unknown as Record<string, unknown>,
+    write: (proposed) => {
+      const next = proposed as unknown as ModelBody;
+      const { sql: _was, ...before } = latest.current;
+      const { sql: _now, ...after } = next;
+      if (JSON.stringify(before) !== JSON.stringify(after)) history.record(APPLIED_LABEL);
+      if (sqlEditor.current && next.sql !== latest.current.sql) sqlEditor.current.apply(next.sql);
+      latest.current = next;
+      setBody(next);
+      keep.edit(next);
+      setVersion((n) => n + 1);
+    },
+    readOnly,
+  });
   useShortcut("undo", history.undo, { enabled: !readOnly });
   useShortcut("redo", history.redo, { enabled: !readOnly });
   useNavigationGuard(keep.dirty, `Your changes to ${path} are not saved.`);
@@ -468,7 +489,8 @@ function OpenModel({
         <DraftClash what="model" mine={() => body.sql} onTake={() => load()} />
       ) : null}
 
-      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+      <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start">
+        <ApplyingNotice applying={applying} />
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <SegmentedControl
