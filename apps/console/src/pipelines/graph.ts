@@ -5,6 +5,7 @@ import {
   type ModelFacts,
   type ModelStatus,
   modelStatusOf,
+  pipelineStatusOf,
   type WriteMode,
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
@@ -321,20 +322,9 @@ export function matches(node: PipelineNode, search: string): boolean {
   return [node.id, node.folder].some((one) => one.toLowerCase().includes(words));
 }
 
-/** The worst of some statuses, as a collapsed folder says it. */
-const WORST: readonly ModelStatus[] = [
-  "failed",
-  "tests_failing",
-  "blocked",
-  "stale",
-  "running",
-  "queued",
-  "paused",
-  "never_built",
-  "fresh",
-];
+/** The worst of some statuses, as a collapsed folder says it: the rule the Pipelines list uses. */
 export function worstOf(statuses: readonly ModelStatus[]): ModelStatus {
-  return WORST.find((one) => statuses.includes(one)) ?? "never_built";
+  return pipelineStatusOf(statuses)?.status ?? "never_built";
 }
 
 // ----- What is drawn -----

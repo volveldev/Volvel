@@ -108,7 +108,7 @@ test("each folder is one row with its health, what starts it and where it is kep
   const page = await signedIn(browser, 1440, 900);
   await page.goto(made.list);
   const reporting = page.getByRole("link", { name: "reporting", exact: true });
-  await expect(reporting).toHaveAttribute("href", `${made.list}/reporting`);
+  await expect(reporting).toHaveAttribute("href", `${made.list}/graph?folder=reporting`);
   await expect(page.getByText("3 models · 1 in a draft")).toBeVisible();
   await expect(page.getByText("Never built").first()).toBeVisible();
   await expect(page.getByText("Schedule · every day at 06:00")).toBeVisible();
@@ -127,6 +127,10 @@ test("each folder is one row with its health, what starts it and where it is kep
   // The chosen pipeline is in the address, so a reload keeps it open.
   await page.reload();
   await expect(page.getByRole("list", { name: "Its models" })).toBeVisible();
+  // Open the graph opens the workspace's graph on this folder (#404).
+  await page.getByRole("button", { name: "Open the graph" }).click();
+  await expect(page).toHaveURL(/\/pipelines\/graph\?folder=reporting$/);
+  await expect(page.getByRole("heading", { name: "Pipeline reporting" })).toBeVisible();
   await page.context().close();
 });
 

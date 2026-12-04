@@ -100,20 +100,20 @@ test("a pipeline's health is its worst model's, once runs say how each went", ()
   expect(pipelineStatusOf([])).toBeUndefined();
 });
 
-test("a pipeline's graph is at its folder, and the top level's at ~, which no path can start with", () => {
-  expect(pipelineHref(link, "sales/eu")).toBe(`${link}/pipelines/sales/eu`);
-  expect(pipelineHref(link, "")).toBe(`${link}/pipelines/~`);
+test("a pipeline's graph is the workspace's graph opened on its folder, and the top level's the whole graph", () => {
+  expect(pipelineHref(link, "sales/eu")).toBe(`${link}/pipelines/graph?folder=sales%2Feu`);
+  expect(pipelineHref(link, "")).toBe(`${link}/pipelines/graph`);
   expect(pipelineHref(link, "sales", "sales/daily")).toBe(
-    `${link}/pipelines/sales?item=sales%2Fdaily`,
+    `${link}/pipelines/graph?folder=sales&model=sales%2Fdaily`,
   );
 });
 
 test("the list has one row per folder, each linking to its graph, with its health in words", async () => {
   show(<Pipelines root={root} link={link} editable />);
   const sales = await screen.findByRole("link", { name: "sales" });
-  expect(sales.getAttribute("href")).toBe(`${link}/pipelines/sales`);
+  expect(sales.getAttribute("href")).toBe(`${link}/pipelines/graph?folder=sales`);
   expect(screen.getByRole("link", { name: "Top level" }).getAttribute("href")).toBe(
-    `${link}/pipelines/~`,
+    `${link}/pipelines/graph`,
   );
   expect(screen.getAllByText("Never built").length).toBeGreaterThan(0);
   expect(screen.getAllByText("Never").length).toBe(2);
@@ -135,7 +135,7 @@ test("choosing a pipeline opens its models, with the graph and a new model in it
   );
   // A model a draft removes has no editor to open: it opens on the graph.
   expect(within(models).getByRole("link", { name: "gone" }).getAttribute("href")).toBe(
-    `${link}/pipelines/sales?item=sales%2Fgone`,
+    `${link}/pipelines/graph?folder=sales&model=sales%2Fgone`,
   );
   expect(within(models).getByText("Removing")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "New model here" }));

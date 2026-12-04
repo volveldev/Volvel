@@ -92,13 +92,17 @@ export const folderOf = (path: string): string =>
 export const folderName = (folder: string): string => folder || "Top level";
 
 /**
- * The address of a pipeline's graph (#404), under the workspace's link. The models at the top
- * of the workspace are at `pipelines/~`: `~` cannot start a path, so it names no folder.
+ * The address of a pipeline's graph (#404): the workspace's graph, opened on the folder with the
+ * other folders collapsed, and the model chosen when one is given. The models at the top of the
+ * workspace are in no folder: their graph is the whole one, every folder open.
  */
-export const pipelineHref = (link: string, folder: string, model?: string): string =>
-  `${link}/pipelines/${folder ? encodeURI(folder) : "~"}${
-    model ? `?item=${encodeURIComponent(model)}` : ""
-  }`;
+export const pipelineHref = (link: string, folder: string, model?: string): string => {
+  const query = new URLSearchParams();
+  if (folder) query.set("folder", folder);
+  if (model) query.set("model", model);
+  const text = query.toString();
+  return `${link}/pipelines/graph${text ? `?${text}` : ""}`;
+};
 
 /**
  * The model editor's new model (#403), in a folder when one is given: `~` for the top level, which

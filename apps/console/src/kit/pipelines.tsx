@@ -112,17 +112,18 @@ export function modelStatusOf(facts: ModelFacts): ModelStatus {
 
 /**
  * Which status a pipeline (a folder of models) shows when its models differ: what needs a person
- * first, then what is happening now, then what is behind. First is worst.
+ * first, then what is behind, then what is happening now. First is worst. The list (#405) and
+ * a folder collapsed on the graph (#404) both take it.
  */
 const PIPELINE_ORDER: readonly ModelStatus[] = [
   "failed",
   "tests_failing",
   "blocked",
+  "stale",
   "running",
   "queued",
-  "stale",
-  "never_built",
   "paused",
+  "never_built",
   "fresh",
 ];
 

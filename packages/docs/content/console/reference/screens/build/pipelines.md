@@ -23,7 +23,7 @@ The list has a description line ("A pipeline is a folder of models. A model is a
 | **Show** | Chips that filter the list: **All**, **Failing** (a model's last run failed, its tests failed, or it was blocked), **Stale or never built** and **Drafted** (a draft touches a model of the folder). Each carries a count. The choice is in the address (`?filter=`). |
 | A row | Chooses the pipeline and opens its inspector (`?item=`). The folder's name is a link that opens the folder's graph. |
 
-The models at the top of the workspace, in no folder, are one pipeline named **Top level**. Its graph is at `pipelines/~`; another folder's is at `pipelines/{folder}`.
+The models at the top of the workspace, in no folder, are one pipeline named **Top level**. A folder's link opens the workspace's pipeline graph at `pipelines/graph?folder={folder}`, with the other folders collapsed; **Top level** opens the whole graph at `pipelines/graph`.
 
 ### Columns
 

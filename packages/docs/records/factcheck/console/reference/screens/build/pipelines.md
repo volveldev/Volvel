@@ -15,7 +15,7 @@ Lines are current at commit `1b11a7d7` (branch feat/405-build-pipelines, with th
 | Status words and meanings; a folder shows the first of failed, tests failing, blocked, running, queued, stale, never built, paused, fresh | KP:117-127, 146-167; `kit/status.tsx:115-123` | writer, from the code | holds |
 | Kept: In the console, In the repository, both with counts; a model a draft removes still counts | PL:296-312; `kit/ownership.ts:14-15` | writer, from the code | holds |
 | Started by: Schedule with its time, Inputs changed, By hand when nothing starts it | PR:189-204; PL:314-334; `kit/starts.ts:7-10` | writer, from the code | holds |
-| A folder's name links to its graph at `pipelines/{folder}`, `pipelines/~` for the top level | PR:94-101; PL:125-133 | writer, from the code | holds |
+| A folder's name links to the graph at `pipelines/graph?folder={folder}`, the whole graph for the top level | PR:94-101; PL:125-133 | writer, from the code | holds |
 | New model at `pipelines/new`, with `?folder=`; editor at `pipelines/edit/{path}` | PR:103-107 | writer, from the code | holds |
 | Inspector: title the folder, eyebrow Pipeline, status with sentence, Models, Kept, Last cascade, Started by, Its models; a model's name opens the editor in a dev workspace and the graph otherwise or when a draft removes it | PL:207-295 | writer, from the code | holds |
 | Inspector footer: **Open the graph**; **New model here** in a dev workspace only | PL:222-236 | writer, from the code | holds |
