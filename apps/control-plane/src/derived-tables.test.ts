@@ -268,12 +268,15 @@ from orders group by region`,
       }),
     ]);
     expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
-    expect(deployed.body.summary.data).toEqual(
+    // Said in the models' part of the review (#407), for a merge model's rows.
+    expect(
+      deployed.body.summary.models.find((one: Any) => one.path === "sales/daily").table,
+    ).toEqual(
       expect.arrayContaining([
-        "Table sales/daily: column n changed from integer to text.",
-        "Table sales/daily: column big changed from boolean to integer. The values it had are kept in a retired column, and the model fills it at its next run.",
-        "Table sales/daily: column extra retired. Its values are kept.",
-        "Table sales/daily: column share added.",
+        "Column `n` changes from integer to text, and keeps its values.",
+        "Column `big` changes from boolean to integer. Its values on the 1 row it holds move to a retired column, kept and hidden, and the new `big` starts empty. The 1 row already there has no value in it until a run merges into it.",
+        "Column `extra` is no longer in the SELECT. It is retired, its values kept.",
+        "Column `share` is added. The 1 row already there has no value in it until a run merges into it.",
       ]),
     );
     const { columns } = await catalogOf("sales/daily");

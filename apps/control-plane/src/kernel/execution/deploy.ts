@@ -6,6 +6,8 @@ import {
   type FlowBody,
   flowGrants,
   keyOf,
+  MODEL_KIND,
+  type ModelBody,
   platformKinds,
   renderResourceFiles,
   toolNameOf,
@@ -19,6 +21,7 @@ import {
   reconcileReferences,
   workspaceSchema,
 } from "../data/apply.js";
+import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
 import { describeChanges } from "../data/plan.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
@@ -360,6 +363,11 @@ export async function deployBundle(
      * column's values. Said before a deploy, in its preview, so no one hides data by surprise.
      */
     cautions: [] as { path: string; message: string }[],
+    /**
+     * What the deploy does to each model's derived table, and what reads it (#407): each model
+     * that changed, or whose table changes because a table it reads does.
+     */
+    models: [] as ModelReview[],
   };
   const note = (change: ResourceChange["change"], kind: string, path: string, from?: string) => {
     if (summary.changes.length < MAX_LISTED_CHANGES) {
@@ -880,6 +888,15 @@ export async function deployBundle(
   const dataAfter = await loadCatalog(data, workspace.id);
   summary.data = describeChanges(dataBefore, dataAfter);
   summary.cautions = await retiredData(data, workspace.id, dataBefore, dataAfter);
+  summary.models = await reviewModels(
+    trx,
+    data,
+    workspace.id,
+    modelChanges(matched, removed, content.manifests),
+    unchangedModels(matched),
+    dataBefore,
+    dataAfter,
+  );
 
   // What a repository deployed is in step with the repository, the console's changes it forced included.
   if (options.repository) {
@@ -940,6 +957,49 @@ export async function deployBundle(
     },
   });
   return { deployment, bundle, summary, draftsSettled };
+}
+
+/** The models a deploy creates, changes, renames or removes, with what each was and becomes. */
+function modelChanges(
+  matched: Map<BundleManifest, { path: string; kind: string; body: unknown }>,
+  removed: readonly { path: string; kind: string; body: unknown }[],
+  manifests: readonly BundleManifest[],
+): ModelChange[] {
+  const changes: ModelChange[] = [];
+  for (const manifest of manifests) {
+    if (manifest.kind !== MODEL_KIND) continue;
+    const after = manifest.body as unknown as ModelBody;
+    const stored = matched.get(manifest);
+    if (!stored) {
+      changes.push({ path: manifest.path, change: "created", after });
+      continue;
+    }
+    const before = stored.body as ModelBody;
+    if (stored.path !== manifest.path) {
+      changes.push({ path: manifest.path, from: stored.path, change: "renamed", before, after });
+    } else if (!same(before, after)) {
+      changes.push({ path: manifest.path, change: "updated", before, after });
+    }
+  }
+  for (const row of removed) {
+    if (row.kind !== MODEL_KIND) continue;
+    changes.push({ path: row.path, change: "deleted", before: row.body as ModelBody });
+  }
+  return changes;
+}
+
+/** The models a deploy leaves as they were: a table one reads may still have changed. */
+function unchangedModels(
+  matched: Map<BundleManifest, { path: string; kind: string; body: unknown }>,
+): { path: string; body: ModelBody }[] {
+  return [...matched]
+    .filter(
+      ([manifest, stored]) =>
+        manifest.kind === MODEL_KIND &&
+        stored.path === manifest.path &&
+        same(stored.body, manifest.body),
+    )
+    .map(([manifest]) => ({ path: manifest.path, body: manifest.body as unknown as ModelBody }));
 }
 
 /**

@@ -5,6 +5,9 @@
  * the same wherever it is asked.
  */
 
+import type { ModelBody } from "@volvel/manifest";
+import { modelFieldsChanged } from "./data/model-review.js";
+
 type Body = Record<string, unknown> | null | undefined;
 
 const MAX_SENTENCES = 8;
@@ -221,6 +224,12 @@ function describeDashboard(before: Body, after: Body): string[] {
   return out;
 }
 
+/** A model's change, in the deploy review's words (#407): "Changes its SQL and write mode." */
+function describeModel(before: Body, after: Body): string[] {
+  const changed = modelFieldsChanged(before as unknown as ModelBody, after as unknown as ModelBody);
+  return changed.length > 0 ? [`Changes its ${list(changed)}.`] : [];
+}
+
 function describeGeneric(before: Body, after: Body): string[] {
   const fields = Object.keys({ ...(before ?? {}), ...(after ?? {}) }).filter(
     (key) => !same(before?.[key], after?.[key]),
@@ -262,7 +271,9 @@ export function describeChange(kind: string, before: Body, after: Body): string[
             ? describeInterface(before, after)
             : kind === "dashboard"
               ? describeDashboard(before, after)
-              : describeGeneric(before, after);
+              : kind === "model"
+                ? describeModel(before, after)
+                : describeGeneric(before, after);
   if (said.length === 0) return ["No change that matters to how it runs."];
   return said.length > MAX_SENTENCES
     ? [...said.slice(0, MAX_SENTENCES - 1), `And ${said.length - MAX_SENTENCES + 1} more changes.`]

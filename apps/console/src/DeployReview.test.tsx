@@ -1,0 +1,179 @@
+// @vitest-environment happy-dom
+import { cleanup, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { RefusalList } from "./kit/RefusalList.tsx";
+import { type ModelReview, ModelReviewList } from "./pipelines/ModelReview.tsx";
+import { Release } from "./screens/Release.tsx";
+import { show } from "./testing.tsx";
+
+/**
+ * The deploy review for models (#407): what a deploy does to each model's derived table, with
+ * what reads it, and the warning when its row rules are looser than an input's.
+ */
+
+const link = "/t/acme/w/dev";
+
+const daily: ModelReview = {
+  path: "sales/daily",
+  change: "updated",
+  writeMode: "merge",
+  mergeKey: ["region"],
+  changed: ["SQL", "merge key"],
+  rows: 1204,
+  fromScratch: false,
+  why: "It carries on: the 1,204 rows it holds are kept, and its next run merges into them on `region`.",
+  table: [
+    "Column `top` is added. The 1,204 rows already there have no value in it until a run merges into them.",
+  ],
+  warnings: [
+    "Everyone with `data:read` sees every row of `sales/daily`, and it reads `orders`, whose rows each person sees only their own of (by `owner_id`). A model reads every row of what it reads.",
+  ],
+  readers: [
+    { kind: "model", path: "sales/weekly", how: "reads it in its SELECT" },
+    { kind: "dashboard", path: "sales/overview", how: "shows it" },
+  ],
+};
+const weekly: ModelReview = {
+  path: "sales/weekly",
+  change: "created",
+  writeMode: "replace",
+  changed: [],
+  rows: null,
+  fromScratch: false,
+  why: "A new derived table: it replaces all its rows at each run, and is empty until its first run.",
+  table: [],
+  warnings: [],
+  readers: [],
+};
+const top: ModelReview = {
+  path: "sales/top",
+  change: "inputs",
+  writeMode: "replace",
+  changed: [],
+  rows: 3,
+  fromScratch: true,
+  why: "A replace model writes every row again at its next run.",
+  table: ["Column `n` changes from integer to text, and keeps its values."],
+  warnings: [],
+  readers: [],
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+test("each model's table: what changed, whether it carries on or is rebuilt, its columns and readers", () => {
+  show(<ModelReviewList models={[daily, weekly, top]} link={link} />);
+  const section = screen.getByRole("region", { name: "Models and their tables" });
+  expect(section.textContent).toContain("This deploy changes 3 tables");
+  // The warning comes first, with names as code, never as backticks.
+  const check = within(section).getByText("Check before deploying").closest("div") as HTMLElement;
+  expect(check.textContent).toContain("Everyone with data:read sees every row of sales/daily");
+  expect(section.textContent).not.toContain("`");
+
+  const one = section.querySelector('[data-model-review="sales/daily"]') as HTMLElement;
+  expect(one.textContent).toContain("Changed");
+  expect(one.textContent).toContain("Its SQL and merge key change.");
+  expect(one.textContent).toContain("It carries on: the 1,204 rows it holds are kept");
+  expect(
+    within(one).getByRole("list", { name: "What happens to the columns of sales/daily" })
+      .textContent,
+  ).toContain("top is added");
+  // Readers, models first as the server sends them, each a link to its page.
+  const readers = within(section).getByRole("list", { name: "What reads sales/daily" });
+  const names = within(readers)
+    .getAllByRole("link")
+    .map((a) => a.textContent);
+  expect(names).toEqual(["sales/weekly", "sales/overview"]);
+
+  const created = section.querySelector('[data-model-review="sales/weekly"]') as HTMLElement;
+  expect(created.textContent).toContain("New");
+  expect(created.textContent).toContain("empty until its first run");
+
+  const touched = section.querySelector('[data-model-review="sales/top"]') as HTMLElement;
+  expect(touched.textContent).toContain("The model is the same; a table it reads changed.");
+  // A rebuild is said once, by the preview's own line.
+  expect(section.textContent).toContain(
+    "Rebuilt from scratch. A replace model writes every row again at its next run.",
+  );
+  expect(touched.textContent).not.toContain("A replace model writes");
+});
+
+test("nothing is drawn when no model changes", () => {
+  const { container } = show(<ModelReviewList models={[]} link={link} />);
+  expect(container.textContent).toBe("");
+});
+
+test("a model refused at deploy is named, with its words as code and a way to its editor", () => {
+  show(
+    <RefusalList
+      link={link}
+      errors={[
+        {
+          path: "sales/daily",
+          message: "repeats one value of its new merge key: n 2 is in 2 rows.",
+          model: "sales/daily",
+        },
+        {
+          path: "sales/daily, line 1",
+          message: "A model's SQL reads `ordrs`. Did you mean `orders`?",
+          model: "sales/daily",
+        },
+      ]}
+    />,
+  );
+  expect(screen.getAllByRole("link", { name: "Open the model" })).toHaveLength(2);
+  expect(document.body.textContent).not.toContain("`");
+});
+
+let preview: object;
+beforeEach(() => {
+  preview = {
+    possible: true,
+    refusal: null,
+    summary: {
+      created: 1,
+      updated: 1,
+      deleted: 0,
+      data: ["Table sales/weekly created."],
+      changes: [],
+      models: [daily, weekly],
+    },
+  };
+});
+
+test("the release screen's review shows it beside what the deploy does", async () => {
+  vi.stubGlobal("fetch", async (address: string) => {
+    const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
+    if (address.endsWith("/changes/preview")) return json(preview);
+    if (address.endsWith("/drafts")) {
+      return json({
+        items: [
+          {
+            path: "sales/daily",
+            kind: "model",
+            change: "update",
+            deleted: false,
+            updatedAt: new Date().toISOString(),
+            about: ["Changes its SQL and merge key."],
+          },
+        ],
+      });
+    }
+    return json({ items: [] });
+  });
+  show(
+    <Release
+      base="/tenants/t1"
+      root="/tenants/t1/workspaces/w1"
+      link={link}
+      workspace={{ id: "w1", name: "Dev", type: "dev", linkedWorkspaceId: null }}
+      step="review"
+      reload={() => {}}
+    />,
+  );
+  const section = await screen.findByRole("region", { name: "Models and their tables" });
+  expect(section.textContent).toContain("Check before deploying");
+  expect(section.textContent).toContain("This deploy changes 2 tables");
+});

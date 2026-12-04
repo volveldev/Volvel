@@ -640,6 +640,51 @@ interface DeploySummary {
   warnings?: { path: string; message: string }[];
   aliasesRemoved?: string[];
   breaking?: { path: string; message: string }[];
+  models?: ModelReview[];
+}
+
+/** What a deploy does to a model's derived table, and what reads it (#407). */
+interface ModelReview {
+  path: string;
+  from?: string;
+  change: "created" | "updated" | "renamed" | "deleted" | "inputs";
+  changed: string[];
+  fromScratch: boolean;
+  why: string;
+  table: string[];
+  warnings: string[];
+  readers: { kind: string; path: string; how: string }[];
+}
+
+/** A reader's kind as a word: "app" for an interface, "trigger source" for a trigger_source. */
+const readerWord = (kind: string) => (kind === "interface" ? "app" : kind.replaceAll("_", " "));
+
+/**
+ * The deploy review's lines for models, as the console's release screen says them: what changed,
+ * whether the table is rebuilt or carries on, its columns, warnings, and what reads it.
+ */
+export function modelReviewLines(models: readonly ModelReview[]): string[] {
+  const lines: string[] = [];
+  for (const model of models) {
+    const what =
+      model.change === "inputs"
+        ? "a table it reads changed"
+        : model.change === "created"
+          ? "new"
+          : model.change === "deleted"
+            ? "removed"
+            : `${model.from ? `renamed from ${model.from}` : "changed"}${model.changed.length > 0 ? `: ${model.changed.join(", ")}` : ""}`;
+    lines.push(`  Model ${model.path} (${what})`);
+    lines.push(`    ${model.fromScratch ? `Rebuilt from scratch. ${model.why}` : model.why}`);
+    for (const line of model.table) lines.push(`    ${line}`);
+    for (const line of model.warnings) lines.push(`    Warning: ${line}`);
+    lines.push(
+      model.readers.length === 0
+        ? "    Nothing reads it."
+        : `    Read by ${model.readers.map((one) => `${readerWord(one.kind)} ${one.path}`).join(", ")}.`,
+    );
+  }
+  return lines;
 }
 
 /** A deploy's counts in a sentence. Renames are said only when there are any. */
@@ -668,6 +713,7 @@ function describeChanges(summary: DeploySummary, limit = Number.POSITIVE_INFINIT
       ? [`  and ${all.length - shown.length} created or updated, listed above`]
       : []),
     ...(summary.data ?? []).map((line) => `  ${line}`),
+    ...modelReviewLines(summary.models ?? []),
     ...(summary.aliasesRemoved ?? []).map(
       (path) =>
         `  ${path} no longer answers for the resource renamed away from it: it is a resource's own path again`,
