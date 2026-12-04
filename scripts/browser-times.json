@@ -10,6 +10,7 @@
   "dashboards.spec.ts": 31,
   "data-grid.spec.ts": 26,
   "data-insight.spec.ts": 39,
+  "derived-table.spec.ts": 12,
   "documentation.spec.ts": 45,
   "drawer.spec.ts": 23,
   "editor-save.spec.ts": 23,
