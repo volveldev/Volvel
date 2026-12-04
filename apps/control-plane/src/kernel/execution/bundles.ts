@@ -9,9 +9,11 @@ import {
   checkBundleManifests,
   checkFlowTypes,
   flowTypeProblemText,
+  MODEL_KIND,
   upgradeFlowBody,
   validateJson,
 } from "@volvel/manifest";
+import { checkModels, modelProblemText, modelsOf } from "@volvel/sql";
 import type { ProblemIssue } from "../../problem.js";
 import { lockAppFiles, missingAssets, touchAssets } from "../apps/assets.js";
 import type { Audit, Principal, Trx } from "../audit.js";
@@ -20,6 +22,7 @@ import { badRequest, HttpError } from "../errors.js";
 import { ExpressionError } from "../flows/expressions.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { modelIssue, workspaceTablePaths } from "../models.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
@@ -149,6 +152,21 @@ export async function storeBundle(
       problems.push(`${where} is not a valid expression: ${error.message}`);
     });
   }
+  // A model's SQL, what it reads and the graph the models make, by the one check `volvel build`
+  // runs too (#398). Each problem keeps where it is in the SQL, for an editor to mark. A table
+  // made in the console is in no bundle, so the workspace's tables and models are read beside it.
+  const modelIssues = new Map<string, Partial<ProblemIssue>>();
+  const { models, scope } = upgraded.manifests.some((one) => one.kind === MODEL_KIND)
+    ? modelsOf(upgraded.manifests, await workspaceTablePaths(trx, workspace.id))
+    : { models: [], scope: { tables: new Set<string>() } };
+  if (models.length > 0) {
+    for (const problem of (await checkModels(models, scope)).problems) {
+      const { path: _path, message: _message, ...where } = modelIssue(problem);
+      const text = modelProblemText(problem);
+      problems.push(text);
+      modelIssues.set(text, where);
+    }
+  }
   // Then the definite type errors, from the function `volvel build` calls too. The whole bundle
   // is read for contracts: changing a script's output can break a flow that was not touched.
   const enforced = enforceFlows ?? (origin === "preview" ? new Set<string>() : undefined);
@@ -175,7 +193,12 @@ export async function storeBundle(
       "The bundle's manifests are not valid.",
       problems.map((problem) => {
         const [where, ...rest] = problem.split(": ");
-        return { path: where ?? "", message: rest.join(": "), ...typed.get(problem) };
+        return {
+          path: where ?? "",
+          message: rest.join(": "),
+          ...typed.get(problem),
+          ...modelIssues.get(problem),
+        };
       }),
     );
   }

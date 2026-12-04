@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { newId, sql } from "@volvel/db";
-import { PATH_PATTERN } from "@volvel/manifest";
+import { MODEL_KIND, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { refuseDirectProductionWrite } from "../kernel/authoring.js";
 import { boundInside, check } from "../kernel/authorize.js";
@@ -14,6 +14,7 @@ import { contentHash } from "../kernel/execution/basis.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { access, reachedFromInside, type WorkspaceRef } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { refuseWorkspaceModelProblems } from "../kernel/models.js";
 import { requireAccessKindStanding, requireStanding } from "../kernel/pages/standing.js";
 import { resolveResource, resourcesOf } from "../kernel/resolve.js";
 import { deleteResource, putResource } from "../kernel/resources.js";
@@ -854,6 +855,8 @@ export function workspaceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             // Its rules, and the rules of other tables that read its columns through a reference.
             await checkRulePaths(data, store.role, workspace.id);
           }
+          // So is a model: what it reads, and the circle it may close, among the workspace's models.
+          if (body.kind === MODEL_KIND) await refuseWorkspaceModelProblems(trx, workspace.id, path);
           return saved;
         });
         return reply

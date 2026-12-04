@@ -388,7 +388,10 @@ export function checkBundleManifests(
       for (const path of body.uses?.variables ?? [])
         expect(manifest, "variables", path, "variable");
       for (const path of body.uses?.events ?? []) expect(manifest, "events", path, "event");
-      for (const path of body.uses?.tables ?? []) expect(manifest, "tables", path, "table");
+      for (const path of body.uses?.tables ?? []) {
+        // A model's derived table is read as any table is. Writing it is refused when it is tried.
+        if (byPath.get(path)?.kind !== "model") expect(manifest, "tables", path, "table");
+      }
       for (const path of body.uses?.sources ?? []) expect(manifest, "sources", path, "data_source");
       expect(manifest, "onFailure.script", body.onFailure?.script, "script");
       expect(manifest, "onFailure.notify", body.onFailure?.notify, "connection");
@@ -456,6 +459,13 @@ export function checkBundleManifests(
         problems.push(`${manifest.path} (table): ${issue.path} ${issue.message}`);
       }
       for (const [name, column] of Object.entries(table.columns)) {
+        // A derived table's rows are made again by a replace run, with new IDs (decision 0013).
+        if (column.references !== undefined && byPath.get(column.references)?.kind === "model") {
+          problems.push(
+            `${manifest.path} (table): /body/columns/${name}/references names "${column.references}", which is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.`,
+          );
+          continue;
+        }
         expect(manifest, `/body/columns/${name}/references`, column.references, "table");
       }
       // A rule that reads a column of a row its references lead to, as far as the bundle holds
@@ -511,7 +521,8 @@ export function checkBundleManifests(
       }
       for (const table of tables) {
         const found = byPath.get(table);
-        if (found && found.kind !== "table") {
+        // A model's derived table is shown as any table is.
+        if (found && found.kind !== "table" && found.kind !== "model") {
           problems.push(
             `${manifest.path} (${manifest.kind}): shows "${table}", which is ${/^[aeiou]/.test(found.kind) ? "an" : "a"} ${found.kind}, not a table.`,
           );

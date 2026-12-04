@@ -16,6 +16,9 @@
       "path": "../../packages/manifest"
     },
     {
+      "path": "../../packages/sql"
+    },
+    {
       "path": "../../packages/sdk"
     },
     {

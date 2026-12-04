@@ -20,6 +20,7 @@ COPY packages/markup/package.json packages/markup/
 COPY packages/nodes/package.json packages/nodes/
 COPY packages/screens/package.json packages/screens/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/sql/package.json packages/sql/
 COPY packages/ui/package.json packages/ui/
 COPY packages/widget-frame/package.json packages/widget-frame/
 COPY packages/widget-sdk/package.json packages/widget-sdk/

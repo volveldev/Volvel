@@ -32,8 +32,34 @@ export interface CheckedQuery {
   sql: string;
   /** The paths of the tables it reads, each of which the caller must be allowed to read. */
   tables: string[];
+  /** Each place the query names a table, in the order they come: a name a WITH defines is not one. */
+  reads: TableRead[];
   /** How many parameters it takes: the highest `$n` it uses. */
   parameters: number;
+  /**
+   * The columns it gives, in order, named as Postgres will name them, each with where it is
+   * written. None when a `*` gives some: what it gives is the tables', known only to the database.
+   */
+  columns?: OutputColumn[];
+}
+
+/** A table a query names, and where: the line and column (from 1) of the name in its text. */
+export interface TableRead {
+  name: string;
+  line: number;
+  column: number;
+}
+
+/**
+ * A column a query gives. `name` is what Postgres calls it: the `AS` name, else what the
+ * expression is (a column's name, a function's), else `?column?`, which is no name at all.
+ */
+export interface OutputColumn {
+  name: string;
+  /** Whether the query says the name with `AS`. */
+  named: boolean;
+  line?: number;
+  column?: number;
 }
 
 export interface QueryScope {
@@ -139,8 +165,23 @@ const text = (value: unknown): string | undefined =>
     ? value.String.sval
     : undefined;
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/**
+ * The line and column (from 1, in characters) of a place the parser gives in bytes. Written
+ * without Node's `Buffer`, so that the check runs in a browser as it does in the CLI.
+ */
+function lineAndColumn(source: string, offset: number): { line: number; column: number } {
+  const before = decoder.decode(encoder.encode(source).subarray(0, offset));
+  const lines = before.split("\n");
+  return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
+}
+
 class Walk {
   readonly tables = new Set<string>();
+  /** Each place a table is named, in the order they come. */
+  readonly reads: TableRead[] = [];
   parameters = 0;
   readonly #source: string;
   readonly #scope: QueryScope;
@@ -150,16 +191,14 @@ class Walk {
     this.#scope = scope;
   }
 
-  refuse(message: string, node?: Node): never {
+  /** Where a node is in the text, when the parser said. */
+  at(node: Node | undefined): { line: number; column: number } | undefined {
     const offset = typeof node?.location === "number" ? node.location : undefined;
-    if (offset === undefined || offset < 0) throw new QueryRefused(message);
-    // The parser counts bytes; the text is counted the same way before it is cut.
-    const before = Buffer.from(this.#source, "utf8").subarray(0, offset).toString("utf8");
-    const lines = before.split("\n");
-    throw new QueryRefused(message, {
-      line: lines.length,
-      column: (lines.at(-1)?.length ?? 0) + 1,
-    });
+    return offset === undefined || offset < 0 ? undefined : lineAndColumn(this.#source, offset);
+  }
+
+  refuse(message: string, node?: Node): never {
+    throw new QueryRefused(message, this.at(node));
   }
 
   /** A value somewhere in the tree: a node, a list of them, a bare node under a known field, or plain data. */
@@ -293,6 +332,8 @@ class Walk {
       );
     }
     this.tables.add(name);
+    const at = this.at(body) ?? { line: 1, column: 1 };
+    this.reads.push({ name, ...at });
     // The view has the table's name, so the rest of the query calls it what it wrote.
     body.schemaname = this.#scope.schema;
   }
@@ -336,7 +377,7 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
     return new Walk(source, scope).refuse(
       (error as Error).message,
       typeof position === "number" && position > 0
-        ? { location: Buffer.byteLength(source.slice(0, position - 1), "utf8") }
+        ? { location: encoder.encode(source.slice(0, position - 1)).length }
         : undefined,
     );
   }
@@ -349,12 +390,119 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
   const statement = statements[0]?.stmt;
   const walk = new Walk(source, scope);
   if (!isObject(statement) || kindOf(statement) !== "SelectStmt") {
-    walk.refuse("Only SELECT is allowed. A query reads, and changes nothing.");
+    return walk.refuse("Only SELECT is allowed. A query reads, and changes nothing.");
   }
+  // The columns are read before the walk, which rewrites the names of the tables in the tree.
+  const columns = outputColumns(statement.SelectStmt as Node, walk);
   walk.value(statement, new Set());
   return {
     sql: await deparse(tree as Parameters<typeof deparse>[0]),
     tables: [...walk.tables].sort(),
+    reads: walk.reads,
     parameters: walk.parameters,
+    ...(columns ? { columns } : {}),
   };
+}
+
+const node = (value: unknown): [string, Node] | undefined => {
+  if (!isObject(value)) return undefined;
+  const kind = kindOf(value);
+  return kind && isObject(value[kind]) ? [kind, value[kind] as Node] : undefined;
+};
+
+/**
+ * The columns a SELECT gives, named as Postgres names them (its `FigureColname`): the `AS`
+ * name; else the column's own name, a function's name, a cast's type, or a keyword's (`case`,
+ * `coalesce`, `array`…); else `?column?`. A set operation takes the names of its first SELECT.
+ * None when a `*` is among them.
+ */
+function outputColumns(select: Node, walk: Walk): OutputColumn[] | undefined {
+  let first = select;
+  while (first.op !== undefined && first.op !== "SETOP_NONE" && isObject(first.larg)) {
+    first = first.larg;
+  }
+  if (Array.isArray(first.valuesLists)) {
+    const row = node(first.valuesLists[0]);
+    const items = row && Array.isArray(row[1].items) ? row[1].items : [];
+    return items.map((_, index) => ({ name: `column${index + 1}`, named: false }));
+  }
+  const targets = Array.isArray(first.targetList) ? first.targetList : [];
+  const columns: OutputColumn[] = [];
+  for (const target of targets) {
+    const found = node(target);
+    if (found?.[0] !== "ResTarget") return undefined;
+    const body = found[1];
+    const at = walk.at(body);
+    if (typeof body.name === "string") {
+      columns.push({ name: body.name, named: true, ...at });
+      continue;
+    }
+    const name = figureName(body.val);
+    if (name === "*") return undefined;
+    columns.push({ name: name ?? "?column?", named: false, ...at });
+  }
+  return columns;
+}
+
+/** The name Postgres gives an expression with no `AS`, `*` for a star, or none. */
+function figureName(value: unknown): string | undefined {
+  const found = node(value);
+  if (!found) return undefined;
+  const [kind, body] = found;
+  const lastText = (list: unknown) => (Array.isArray(list) ? text(list.at(-1)) : undefined);
+  switch (kind) {
+    case "ColumnRef": {
+      const fields = Array.isArray(body.fields) ? body.fields : [];
+      const last = fields.at(-1);
+      if (isObject(last) && "A_Star" in last) return "*";
+      return text(last);
+    }
+    case "A_Indirection": {
+      const name = lastText(body.indirection);
+      if (name !== undefined) return name;
+      const star = Array.isArray(body.indirection) ? body.indirection.at(-1) : undefined;
+      if (isObject(star) && "A_Star" in star) return "*";
+      return figureName(body.arg);
+    }
+    case "FuncCall":
+      return lastText(body.funcname);
+    case "A_Expr":
+      return body.kind === "AEXPR_NULLIF" ? "nullif" : undefined;
+    case "TypeCast": {
+      const inner = figureName(body.arg);
+      if (inner !== undefined) return inner;
+      return lastText((body.typeName as Node | undefined)?.names);
+    }
+    case "CollateClause":
+      return figureName(body.arg);
+    case "SubLink":
+      if (body.subLinkType === "EXISTS_SUBLINK") return "exists";
+      if (body.subLinkType === "ARRAY_SUBLINK") return "array";
+      if (body.subLinkType === "EXPR_SUBLINK") {
+        const inner = node(body.subselect);
+        const target = inner
+          ? node((inner[1].targetList as unknown[] | undefined)?.[0])
+          : undefined;
+        if (!target) return undefined;
+        return typeof target[1].name === "string" ? target[1].name : figureName(target[1].val);
+      }
+      return undefined;
+    case "CaseExpr":
+      return figureName(body.defresult) ?? "case";
+    case "A_ArrayExpr":
+      return "array";
+    case "RowExpr":
+      return "row";
+    case "CoalesceExpr":
+      return "coalesce";
+    case "MinMaxExpr":
+      return body.op === "IS_LEAST" ? "least" : "greatest";
+    case "SQLValueFunction":
+      return String(body.op ?? "")
+        .replace(/^SVFOP_/, "")
+        .replace(/_N$/, "")
+        .toLowerCase();
+    default:
+      return undefined;
+  }
 }

@@ -397,7 +397,8 @@ async function copyWorkspace(
     });
     report.resources += 1;
   }
-  if (made.some((resource) => resource.kind === "table")) {
+  // A derived table may refer to a table too (decision 0013), so a model brings the references back.
+  if (made.some((resource) => resource.kind === "table" || resource.kind === "model")) {
     const { db, store } = await kernel.data.within(trx, target.tenantId);
     await reconcileReferences(db, target.id, true);
     await checkRulePaths(db, store.role, target.id);

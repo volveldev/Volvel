@@ -22,6 +22,8 @@ import {
   isResourceFile,
   keyOf,
   MAX_BUNDLE_SOURCE,
+  type ModelPlace,
+  modelPlace,
   parseRepositoryConfig,
   parseRepositoryFiles,
   platformKinds,
@@ -31,6 +33,7 @@ import {
   type ResourceFile,
   resolveKeyReferences,
 } from "@volvel/manifest";
+import { checkModels, modelProblemText, modelsOf } from "@volvel/sql";
 import { build as esbuild } from "esbuild";
 import { type AppSource, type BuiltApps, buildApps, contentTypeOf } from "./apps.js";
 import { BuildError } from "./errors.js";
@@ -163,6 +166,7 @@ const KIND_ORDER = [
   "variable",
   "table",
   "query",
+  "model",
   "data_source",
   "event",
   "script",
@@ -274,7 +278,8 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
   // them. `folder` is where the console writes, and is always read.
   const folder = resources;
   const docs = docsRoots(config, folder);
-  const parsed = parseRepositoryFiles(await resourceFiles(directory, config, docs), {
+  const read = await resourceFiles(directory, config, docs);
+  const parsed = parseRepositoryFiles(read, {
     folder,
     roots: config.roots,
     kinds: WORKSPACE_KINDS,
@@ -315,6 +320,9 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
     ...coreNodesFor(manifests).filter((node) => !present.has(node.path)),
   ]);
   if (problems.length > 0) throw new BuildError(problems);
+  // The models, by the one check the deploy route runs too, each problem on its file's line.
+  const modelProblems = await checkRepositoryModels(manifests, read, parsed.files);
+  if (modelProblems.length > 0) throw new BuildError(modelProblems);
 
   // A widget's view is a file of the repository; the bundle of it is built at deploy.
   const missingViews: string[] = [];
@@ -550,6 +558,33 @@ async function repositorySources(
     files.push({ path: source.split(sep).join("/"), content });
   }
   return files.length > 0 ? { files, map } : undefined;
+}
+
+/**
+ * What is wrong with a repository's models, by the one check the control plane runs on a
+ * deploy (`checkModels`). A model read from a file is placed in it, so each problem names the
+ * file and the line, and for its SQL the column. One defined in code names its path and the
+ * line of its SQL.
+ */
+export async function checkRepositoryModels(
+  manifests: readonly BundleManifest[],
+  files: readonly ResourceFile[],
+  /** The file each resource read from one came from, by its key. */
+  found: ReadonlyMap<string, string>,
+): Promise<string[]> {
+  if (!manifests.some((manifest) => manifest.kind === "model")) return [];
+  const content = new Map(files.map((file) => [file.path, file.content]));
+  const places = new Map<string, ModelPlace>();
+  for (const manifest of manifests) {
+    if (manifest.kind !== "model") continue;
+    const file = found.get(keyOf(manifest));
+    const text = file === undefined ? undefined : content.get(file);
+    if (file === undefined || text === undefined) continue;
+    const placed = modelPlace(file, text);
+    if (placed && "place" in placed) places.set(manifest.path, placed.place);
+  }
+  const { models, scope } = modelsOf(manifests, { places, repository: true });
+  return (await checkModels(models, scope)).problems.map(modelProblemText);
 }
 
 /** Everything wrong with a set of manifests, each problem naming the resource and field. */

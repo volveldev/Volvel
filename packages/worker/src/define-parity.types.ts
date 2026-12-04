@@ -19,6 +19,7 @@ import type {
   FormOptions,
   InterfaceOptions,
   KindBodies as K,
+  ModelOptions,
   QueryOptions,
   RoleOptions,
   ScheduleOptions,
@@ -82,6 +83,14 @@ export type Parity = [
   >,
   Expect<Missing<K.DashboardBody, DashboardOptions>>,
   Expect<Missing<K.InterfaceBody, InterfaceOptions>>,
+  Expect<
+    Missing<
+      // A derived table's rules are `{ owner }` or `{ rules }`, and the type is said by which, as a table's.
+      K.ModelBody,
+      ModelOptions,
+      "rules.type" | "rules.column"
+    >
+  >,
   Expect<Missing<K.QueryBody, QueryOptions>>,
   Expect<Missing<K.RoleBody, RoleOptions>>,
   Expect<Missing<K.ScheduleBody, ScheduleOptions>>,

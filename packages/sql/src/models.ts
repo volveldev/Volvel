@@ -1,0 +1,655 @@
+import {
+  type BundleManifest,
+  fileAt,
+  MODEL_KIND,
+  type ModelBody,
+  type ModelPlace,
+  SYSTEM_COLUMNS,
+} from "@volvel/manifest";
+import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./parse.js";
+
+/**
+ * The one check of models (#398). `volvel build` and `volvel deploy`, the
+ * control plane's deploy route, a model saved alone and a draft all call
+ * `checkModels`, and the console's editor will call it too, so a model is
+ * refused with the same words wherever it is written.
+ *
+ * What it checks, beyond the kind's JSON Schema (which `KindRegistry` checks
+ * first, everywhere):
+ *
+ * - the SQL is one SELECT that a query could run (decision 0003), and takes no
+ *   parameters;
+ * - each table it names is a table of the workspace, or another model's
+ *   derived table, with the nearest names suggested when it is neither;
+ * - it does not read its own table, and no models read each other in a circle;
+ * - its path is not a custom table's: the derived table is at the model's path;
+ * - a merge has a key, and only a merge has one;
+ * - the columns it gives are named, once each, with names a column may have,
+ *   and none of them is `id`, `created_at` or `updated_at`;
+ * - every column the body names (mergeKey, notes, display, indexes, rules, tests)
+ *   is one the SELECT gives;
+ * - a column refers to a table, never to a derived table; the rules of a
+ *   derived table only let people read; its triggers can all hold at once.
+ *
+ * What it cannot know without the database is left to the deploy, which asks
+ * Postgres to describe the SELECT (decision 0013, #399): the columns a `*`
+ * gives, each column's type, and a type no column can hold.
+ *
+ * Every problem names the model and the field. When the model was read from a
+ * file, it names the file and the line, and for the SQL the column too.
+ */
+
+/** A model to check. */
+export interface ModelInput {
+  path: string;
+  body: ModelBody;
+  /** Where the model's file puts each field, when it was read from one (`modelPlace`). */
+  place?: ModelPlace;
+  /** The file the model is kept in, when its lines are not known: named in each problem. */
+  file?: string;
+}
+
+/** What the models are checked against. */
+export interface ModelScope {
+  /** The paths of the workspace's custom tables: what a model may read beside the models. */
+  tables: ReadonlySet<string>;
+  /**
+   * The paths of models that are not being checked but whose derived tables are there to be
+   * read: the workspace's other models, when one is checked alone.
+   */
+  models?: ReadonlySet<string>;
+  /**
+   * Take any name for a table, as for a draft, which is checked again with every other draft in
+   * place when it is deployed. The SQL is still checked; what it names is not.
+   */
+  anyTable?: boolean;
+  /**
+   * The tables and models are a repository's, as `volvel build` reads them, not a workspace's:
+   * a table missing from it is said to be missing there.
+   */
+  repository?: boolean;
+}
+
+/** One thing wrong with a model. */
+export interface ModelProblem {
+  /** The model's path. */
+  model: string;
+  /** Where in the manifest, as a JSON pointer: `/body/sql`, `/body/mergeKey`, `/body/tests/2/column`. */
+  field: string;
+  message: string;
+  /** Where in the SQL, from 1, when the problem is at a place in it. */
+  sql?: { line: number; column: number };
+  /** Where in the model's file, when it was read from one. `line` is missing when it is not known. */
+  file?: { name: string; line?: number; column?: number };
+}
+
+/** A table a model reads, where its SQL names it, and what the table is. */
+export interface ModelRead extends TableRead {
+  /** A model's derived table, a custom table, or neither (a problem says so). */
+  kind: "model" | "table" | "unknown";
+}
+
+/** One model on the graph: the model and the derived table it builds are one node. */
+export interface ModelNode {
+  /** The model's path, which is its derived table's path too. */
+  path: string;
+  /** The folder it is in, which is its pipeline: `sales` for `sales/daily`, and `""` at the top. */
+  folder: string;
+  writeMode: "replace" | "append" | "merge";
+  /** The tables its SQL reads, each where it names it first. None when the SQL could not be read. */
+  inputs: ModelRead[];
+}
+
+/**
+ * What the models read, as a graph. An edge goes from a model to the model that reads its
+ * derived table. Custom tables are inputs, not nodes.
+ */
+export interface ModelGraph {
+  models: ModelNode[];
+  edges: { from: string; to: string }[];
+  /**
+   * The models in an order that runs and deploys each one after the models it reads, and by
+   * path among those that could go either way. A model in a circle is left out.
+   */
+  order: string[];
+}
+
+export interface ModelCheck {
+  problems: ModelProblem[];
+  graph: ModelGraph;
+}
+
+/** The pattern of a column's name, as a table's. */
+const COLUMN_NAME = /^[a-z][a-z0-9_]*$/;
+const COLUMN_NAME_MAX = 55;
+const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const quoted = (names: readonly string[]) => names.map((name) => `\`${name}\``).join(", ");
+const listed = (names: readonly string[]) =>
+  names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** How many single-character edits make one name the other. */
+function distance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      current[j] = Math.min(
+        (previous[j] ?? 0) + 1,
+        (current[j - 1] ?? 0) + 1,
+        (previous[j - 1] ?? 0) + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length] ?? 0;
+}
+
+/** The names among `known` nearest to `name`: a few edits away, or the same name in another folder. */
+export function nearestNames(name: string, known: Iterable<string>, most = 3): string[] {
+  const last = name.split("/").at(-1) ?? name;
+  return [...known]
+    .map((one) => ({
+      one,
+      score: Math.min(
+        distance(name, one),
+        (one.split("/").at(-1) ?? one) === last ? 1 : Number.POSITIVE_INFINITY,
+      ),
+    }))
+    .filter(({ one, score }) => score <= Math.max(2, Math.floor(name.length / 3)) && one !== name)
+    .sort((a, b) => a.score - b.score || (a.one < b.one ? -1 : 1))
+    .slice(0, most)
+    .map(({ one }) => one);
+}
+
+/**
+ * Checks models together: each one's body and SQL, what they read, and the graph they make.
+ * Every model of the workspace that can be is given at once, since a circle is only seen whole.
+ */
+export async function checkModels(
+  models: readonly ModelInput[],
+  scope: ModelScope,
+): Promise<ModelCheck> {
+  const problems: ModelProblem[] = [];
+  const modelPaths = new Set([...(scope.models ?? []), ...models.map((model) => model.path)]);
+  const known = new Set([...scope.tables, ...modelPaths]);
+  const nodes: ModelNode[] = [];
+  const reads = new Map<string, ModelRead[]>();
+
+  for (const model of models) {
+    const say = (field: string, message: string, sql?: { line: number; column: number }): void => {
+      problems.push(located(model, field, message, sql));
+    };
+    const body = model.body;
+    const writeMode = body.writeMode ?? "replace";
+    checkBody(model, scope, modelPaths, say);
+
+    let checked: CheckedQuery | undefined;
+    try {
+      // Every name is taken here, so that each unknown one is said on its own line, with names to
+      // suggest, and not only the first.
+      checked = await checkQuery(body.sql, { schema: "q", tables: known, anyTable: true });
+    } catch (error) {
+      if (!(error instanceof QueryRefused)) throw error;
+      say(
+        "/body/sql",
+        error.message.replace("A query reads", "A model's SQL reads"),
+        error.line !== undefined && error.column !== undefined
+          ? { line: error.line, column: error.column }
+          : undefined,
+      );
+    }
+    const inputs: ModelRead[] = [];
+    if (checked) {
+      if (checked.parameters > 0) {
+        say(
+          "/body/sql",
+          `A model is given nothing when it runs, so its SQL takes no parameters: it uses $${checked.parameters}.`,
+        );
+      }
+      const seen = new Set<string>();
+      for (const read of checked.reads) {
+        const kind = modelPaths.has(read.name)
+          ? "model"
+          : scope.tables.has(read.name)
+            ? "table"
+            : "unknown";
+        if (!seen.has(read.name)) inputs.push({ ...read, kind });
+        seen.add(read.name);
+        const at = { line: read.line, column: read.column };
+        if (read.name === model.path) {
+          say(
+            "/body/sql",
+            `A model may not read the table it builds, "${read.name}". Read the tables its rows come from.`,
+            at,
+          );
+        } else if (kind === "unknown" && !scope.anyTable) {
+          const near = nearestNames(read.name, known);
+          say(
+            "/body/sql",
+            `${noTable(read.name, scope, near)} A table is named by its path, in double quotes when it has a "/" or a "-".`,
+            at,
+          );
+        }
+      }
+      if (checked.columns) checkColumns(model, checked, say);
+    }
+    reads.set(model.path, inputs);
+    nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs });
+  }
+
+  const edges = nodes.flatMap((node) =>
+    node.inputs
+      .filter((input) => input.kind === "model" && input.name !== node.path)
+      .map((input) => ({ from: input.name, to: node.path })),
+  );
+  const circles = circlesOf(
+    nodes.map((node) => node.path),
+    edges,
+  );
+  for (const circle of circles) {
+    // Each model in it is told which model it reads that leads round, on the line that names it.
+    for (const [index, path] of circle.entries()) {
+      const model = models.find((one) => one.path === path);
+      if (!model) continue;
+      // From this model, each reads the one before it in the circle, back round to this one.
+      const round = circle.map(
+        (_, step) => circle[(index - step + circle.length) % circle.length] as string,
+      );
+      const read = reads.get(path)?.find((one) => one.name === round[1]);
+      problems.push(
+        located(
+          model,
+          "/body/sql",
+          `Models may not read each other in a circle: ${[...round, path]
+            .map((one) => `"${one}"`)
+            .join(", which reads ")
+            .replace(
+              ", which reads ",
+              " reads ",
+            )}. One of them has to read what the others read, not their tables.`,
+          read ? { line: read.line, column: read.column } : undefined,
+        ),
+      );
+    }
+  }
+  const inCircle = new Set(circles.flat());
+  return {
+    problems,
+    graph: {
+      models: nodes.sort((a, b) => (a.path < b.path ? -1 : 1)),
+      edges: edges.sort((a, b) =>
+        a.from === b.from ? (a.to < b.to ? -1 : 1) : a.from < b.from ? -1 : 1,
+      ),
+      order: orderOf(
+        nodes.map((node) => node.path).filter((path) => !inCircle.has(path)),
+        edges,
+      ),
+    },
+  };
+}
+
+/**
+ * Why a name is no table, in the words of where it was looked for: the workspace, or the
+ * repository, which has a table made in the console once `volvel pull` has written it there.
+ */
+function noTable(name: string, scope: ModelScope, near: readonly string[] = [], built = true) {
+  const where = scope.repository ? "this repository" : "this workspace";
+  const suggested =
+    near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : "";
+  const pulled = scope.repository
+    ? " A table made in the console is in the repository once `volvel pull` has written it."
+    : "";
+  return `There is no table "${name}" in ${where}${built ? ", and no model builds one" : ""}.${suggested}${pulled}`;
+}
+
+/** A problem placed where it is: in the file, when the model was read from one. */
+function located(
+  model: ModelInput,
+  field: string,
+  message: string,
+  sql?: { line: number; column: number },
+): ModelProblem {
+  const problem: ModelProblem = { model: model.path, field, message, ...(sql ? { sql } : {}) };
+  if (model.place) {
+    // The field's own line; for one the file leaves out, the line that asks for it (a merge's
+    // key is asked for by `writeMode`), else `body:`'s; and the first line for the path.
+    const top = field.split("/")[2] ?? "";
+    const fields = model.place.fields;
+    const line =
+      field === "/path"
+        ? 1
+        : (fields[top] ?? (top === "mergeKey" ? fields.writeMode : undefined) ?? fields[""]);
+    problem.file = sql
+      ? { name: model.place.file, ...fileAt(model.place, sql) }
+      : { name: model.place.file, ...(line !== undefined ? { line } : {}) };
+  } else if (model.file !== undefined) {
+    problem.file = { name: model.file };
+  }
+  return problem;
+}
+
+/**
+ * A problem as one line, as the CLI prints it and the deploy route returns it: the file and the
+ * line when they are known, else the model's path and the field, then what is wrong.
+ */
+export function modelProblemText(problem: ModelProblem): string {
+  const where = problem.sql
+    ? ` line ${problem.sql.line}, column ${problem.sql.column} of the SQL:`
+    : ":";
+  if (problem.file?.line !== undefined) {
+    const column = problem.file.column !== undefined ? `:${problem.file.column}` : "";
+    return `${problem.file.name}:${problem.file.line}${column}: ${problem.message}`;
+  }
+  if (problem.file) {
+    return `${problem.file.name} (model ${problem.model}): ${problem.field}${where} ${problem.message}`;
+  }
+  return `${problem.model} (model): ${problem.field}${where} ${problem.message}`;
+}
+
+/** What the body says that the SQL has no part in. */
+function checkBody(
+  model: ModelInput,
+  scope: ModelScope,
+  modelPaths: ReadonlySet<string>,
+  say: (field: string, message: string) => void,
+): void {
+  const body = model.body;
+  const writeMode = body.writeMode ?? "replace";
+  if (scope.tables.has(model.path)) {
+    say(
+      "/path",
+      `"${model.path}" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.`,
+    );
+  }
+  if (writeMode === "merge" && (body.mergeKey?.length ?? 0) === 0) {
+    say(
+      "/body/mergeKey",
+      "A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
+    );
+  }
+  if (writeMode !== "merge" && body.mergeKey !== undefined) {
+    say(
+      "/body/mergeKey",
+      `Only a merge takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
+    );
+  }
+  for (const [name, column] of Object.entries(body.columns ?? {})) {
+    const target = column.references;
+    if (target === undefined) continue;
+    if (modelPaths.has(target)) {
+      say(
+        `/body/columns/${name}/references`,
+        `"${target}" is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.`,
+      );
+    } else if (!scope.tables.has(target) && !scope.anyTable) {
+      say(`/body/columns/${name}/references`, noTable(target, scope, [], false));
+    }
+  }
+  if (body.rules?.type === "rules") {
+    body.rules.rules.forEach((rule, index) => {
+      if (rule.allow !== "read") {
+        say(
+          `/body/rules/rules/${index}/allow`,
+          "A derived table is written only by its model, so a rule of it allows `read`.",
+        );
+      }
+    });
+  }
+  const triggers = body.triggers ?? [];
+  for (const type of ["manual", "inputs"] as const) {
+    const at = triggers.flatMap((one, index) => (one.type === type ? [index] : []));
+    for (const index of at.slice(1)) {
+      say(`/body/triggers/${index}`, `A model has one \`${type}\` trigger at most.`);
+    }
+  }
+  const manual = triggers.findIndex((one) => one.type === "manual");
+  if (manual !== -1 && triggers.length > 1) {
+    say(
+      `/body/triggers/${manual}`,
+      "`manual` says that only a person, the CLI or the API starts the model, so it is the only trigger. Take it out to keep the others.",
+    );
+  }
+  triggers.forEach((trigger, index) => {
+    if (
+      trigger.type === "inputs" &&
+      trigger.quietSeconds !== undefined &&
+      trigger.longestWaitSeconds !== undefined &&
+      trigger.longestWaitSeconds < trigger.quietSeconds
+    ) {
+      say(
+        `/body/triggers/${index}/longestWaitSeconds`,
+        "The longest wait is shorter than the quiet time, so the model would never wait for its inputs to be quiet. Make it as long as `quietSeconds` at least.",
+      );
+    }
+  });
+  (body.tests ?? []).forEach((test, index) => {
+    if (test.type !== "references") return;
+    if (!scope.tables.has(test.table) && !modelPaths.has(test.table) && !scope.anyTable) {
+      say(`/body/tests/${index}/table`, noTable(test.table, scope));
+    }
+  });
+  if (body.renamedFrom !== undefined && modelPaths.has(body.renamedFrom)) {
+    say(
+      "/body/renamedFrom",
+      `"${body.renamedFrom}" is still a model, so it cannot also be this model's old path.`,
+    );
+  }
+}
+
+/** The columns the SELECT gives, and the body's names of them. */
+function checkColumns(
+  model: ModelInput,
+  checked: CheckedQuery,
+  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
+): void {
+  const columns = checked.columns ?? [];
+  const where = (column: { line?: number; column?: number }) =>
+    column.line !== undefined && column.column !== undefined
+      ? { line: column.line, column: column.column }
+      : undefined;
+  const reserved = new Set<string>(SYSTEM_COLUMNS);
+  const counted = new Map<string, number>();
+  for (const column of columns) {
+    const count = (counted.get(column.name) ?? 0) + 1;
+    counted.set(column.name, count);
+    if (column.name === "?column?") {
+      say(
+        "/body/sql",
+        "This column has no name. Name it with AS, as the derived table's column is to be called: `… as total`.",
+        where(column),
+      );
+    } else if (reserved.has(column.name)) {
+      say(
+        "/body/sql",
+        `\`${column.name}\` is a column every derived table has of its own. Give this one another name with AS.`,
+        where(column),
+      );
+    } else if (!COLUMN_NAME.test(column.name) || column.name.length > COLUMN_NAME_MAX) {
+      say(
+        "/body/sql",
+        `"${column.name}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. Name it with AS.`,
+        where(column),
+      );
+    } else if (count === 2) {
+      say(
+        "/body/sql",
+        `The SELECT gives \`${column.name}\` twice. Name one of them otherwise with AS.`,
+        where(column),
+      );
+    }
+  }
+  const given = new Set(columns.map((column) => column.name));
+  const names = [...given].filter((name) => name !== "?column?");
+  const missing = (field: string, name: string) => {
+    if (given.has(name)) return;
+    const near = nearestNames(name, names, 1);
+    say(
+      field,
+      `names \`${name}\`, which the SELECT does not give.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} It gives ${quoted(names)}.`,
+    );
+  };
+  const body = model.body;
+  for (const [index, name] of (body.mergeKey ?? []).entries()) {
+    missing(`/body/mergeKey/${index}`, name);
+  }
+  for (const name of Object.keys(body.columns ?? {})) missing(`/body/columns/${name}`, name);
+  if (body.display !== undefined) missing("/body/display", body.display);
+  for (const [at, index] of (body.indexes ?? []).entries()) {
+    for (const [place, name] of index.entries()) missing(`/body/indexes/${at}/${place}`, name);
+  }
+  if (body.rules?.type === "owner") missing("/body/rules/column", body.rules.column);
+  if (body.rules?.type === "rules") {
+    body.rules.rules.forEach((rule, index) => {
+      if (!("column" in rule.when)) return;
+      // A path through a reference starts at a column of this table: `client.code`.
+      missing(
+        `/body/rules/rules/${index}/when/column`,
+        rule.when.column.split(".")[0] ?? rule.when.column,
+      );
+    });
+  }
+  (body.tests ?? []).forEach((test, index) => {
+    if (test.type === "unique") {
+      for (const [place, name] of test.columns.entries()) {
+        missing(`/body/tests/${index}/columns/${place}`, name);
+      }
+    } else {
+      missing(`/body/tests/${index}/column`, test.column);
+    }
+  });
+}
+
+/**
+ * The circles among the models, each as the paths in it in the order they read each other: in
+ * `[a, b, c]`, b reads a, c reads b and a reads c. Found as Tarjan's strongly connected parts.
+ */
+function circlesOf(paths: readonly string[], edges: readonly { from: string; to: string }[]) {
+  const next = new Map<string, string[]>();
+  for (const edge of edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const parts: string[][] = [];
+  let counter = 0;
+  const visit = (path: string) => {
+    index.set(path, counter);
+    low.set(path, counter);
+    counter++;
+    stack.push(path);
+    onStack.add(path);
+    for (const to of next.get(path) ?? []) {
+      if (!index.has(to)) {
+        visit(to);
+        low.set(path, Math.min(low.get(path) ?? 0, low.get(to) ?? 0));
+      } else if (onStack.has(to)) {
+        low.set(path, Math.min(low.get(path) ?? 0, index.get(to) ?? 0));
+      }
+    }
+    if (low.get(path) === index.get(path)) {
+      const part: string[] = [];
+      let top: string | undefined;
+      do {
+        top = stack.pop();
+        if (top === undefined) break;
+        onStack.delete(top);
+        part.push(top);
+      } while (top !== path);
+      if (part.length > 1) parts.push(part);
+    }
+  };
+  for (const path of [...paths].sort()) if (!index.has(path)) visit(path);
+  // Each part in the order its models read each other, from its first path.
+  return parts.map((part) => {
+    const members = new Set(part);
+    const start = [...part].sort()[0] as string;
+    const circle = [start];
+    const visited = new Set(circle);
+    let at = start;
+    for (;;) {
+      const to = (next.get(at) ?? []).filter((one) => members.has(one)).sort();
+      const onward = to.find((one) => !visited.has(one));
+      if (onward === undefined) break;
+      circle.push(onward);
+      visited.add(onward);
+      at = onward;
+    }
+    return circle;
+  });
+}
+
+/** The paths in an order where each comes after the models it reads, and by path otherwise. */
+function orderOf(paths: readonly string[], edges: readonly { from: string; to: string }[]) {
+  const included = new Set(paths);
+  const waiting = new Map(paths.map((path) => [path, 0]));
+  for (const edge of edges) {
+    if (included.has(edge.from) && included.has(edge.to)) {
+      waiting.set(edge.to, (waiting.get(edge.to) ?? 0) + 1);
+    }
+  }
+  const ready = paths.filter((path) => waiting.get(path) === 0).sort();
+  const order: string[] = [];
+  while (ready.length > 0) {
+    const path = ready.shift() as string;
+    order.push(path);
+    for (const edge of edges) {
+      if (edge.from !== path || !included.has(edge.to)) continue;
+      const left = (waiting.get(edge.to) ?? 0) - 1;
+      waiting.set(edge.to, left);
+      if (left === 0) {
+        ready.push(edge.to);
+        ready.sort();
+      }
+    }
+  }
+  return order;
+}
+
+/**
+ * The models of a set of manifests, as `checkModels` takes them, and the tables they may read:
+ * the custom tables among the manifests, and any the caller knows of beside them.
+ */
+export function modelsOf(
+  manifests: readonly Pick<BundleManifest, "kind" | "path" | "body">[],
+  options: {
+    /** The place of each model read from a file, by its path. */
+    places?: ReadonlyMap<string, ModelPlace>;
+    /** The file each model is kept in, by its path, when its lines are not known. */
+    files?: ReadonlyMap<string, string>;
+    /** Custom tables there are beside the manifests: a workspace's, which a bundle need not carry. */
+    tables?: Iterable<string>;
+    /** Models there are beside the manifests, whose derived tables may be read. */
+    models?: Iterable<string>;
+    /** The manifests are a repository's: see `ModelScope.repository`. */
+    repository?: boolean;
+  } = {},
+): { models: ModelInput[]; scope: ModelScope } {
+  const models = manifests
+    .filter((manifest) => manifest.kind === MODEL_KIND)
+    .map((manifest) => {
+      const place = options.places?.get(manifest.path);
+      const file = options.files?.get(manifest.path);
+      return {
+        path: manifest.path,
+        body: manifest.body as unknown as ModelBody,
+        ...(place ? { place } : file !== undefined ? { file } : {}),
+      };
+    });
+  // What the manifests say of a path is what it is: what is beside them only fills the rest.
+  const paths = new Set(manifests.map((manifest) => manifest.path));
+  const tables = new Set([
+    ...manifests.filter((manifest) => manifest.kind === "table").map((manifest) => manifest.path),
+    ...[...(options.tables ?? [])].filter((path) => !paths.has(path)),
+  ]);
+  const beside = [...(options.models ?? [])].filter((path) => !paths.has(path));
+  return {
+    models,
+    scope: {
+      tables,
+      ...(beside.length > 0 ? { models: new Set(beside) } : {}),
+      ...(options.repository ? { repository: true } : {}),
+    },
+  };
+}

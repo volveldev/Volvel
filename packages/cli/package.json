@@ -20,6 +20,7 @@
   },
   "files": [
     "dist/volvel.mjs",
+    "dist/libpg-query.wasm",
     "dist/widget-host.js",
     "dist/screens",
     "THIRD_PARTY_NOTICES.md"
@@ -49,6 +50,7 @@
     "@volvel/example-acme": "workspace:*",
     "@volvel/manifest": "workspace:*",
     "@volvel/markup": "workspace:*",
+    "@volvel/sql": "workspace:*",
     "@volvel/worker": "workspace:*"
   }
 }

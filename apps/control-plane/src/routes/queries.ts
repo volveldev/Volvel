@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { dashboardKind, enumColor, type QueryBody, type VisualQuery } from "@volvel/manifest";
+import { ALLOWED_FUNCTIONS } from "@volvel/sql";
 import { Type } from "typebox";
 import { check } from "../kernel/authorize.js";
 import { loadCatalog } from "../kernel/data/apply.js";
-import { ALLOWED_FUNCTIONS } from "../kernel/data/query/allowed.js";
 import { readParameters } from "../kernel/data/query/parameters.js";
 import { checkFor, QUERY_ROWS, runQuery } from "../kernel/data/query/run.js";
 import { namedInSql } from "../kernel/data/query/view-name.js";

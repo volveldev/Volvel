@@ -13,6 +13,9 @@
       "path": "../manifest"
     },
     {
+      "path": "../sql"
+    },
+    {
       "path": "../worker"
     },
     {

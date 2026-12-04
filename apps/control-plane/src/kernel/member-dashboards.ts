@@ -6,8 +6,8 @@
  */
 import { newId, sql } from "@volvel/db";
 import { checkDashboard, type DashboardBody, dashboardKind } from "@volvel/manifest";
+import { checkQuery, QueryRefused } from "@volvel/sql";
 import type { Audit, Trx } from "./audit.js";
-import { checkQuery, QueryRefused } from "./data/query/parse.js";
 import { badRequest, conflict, forbiddenBecause, HttpError, notFound } from "./errors.js";
 import type { RequestContext, WorkspaceRef } from "./http.js";
 import type { Kernel } from "./kernel.js";

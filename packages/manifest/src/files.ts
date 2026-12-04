@@ -1,12 +1,14 @@
 import { withoutFieldOrder } from "@volvel/widgets/schema-order";
 import {
-  type Document,
+  Document,
   isMap,
   isScalar,
   isSeq,
+  LineCounter,
   type Node,
   parse,
   parseDocument,
+  Scalar,
   stringify,
 } from "yaml";
 import type { BundleManifest } from "./bundle.js";
@@ -110,6 +112,100 @@ export function entryFor(kind: string, path: string): string {
 
 const YAML_OPTIONS = { lineWidth: 0, version: "1.2" } as const;
 
+/** The kind of a model. Its SQL is always a block in its file, so a line of SQL is a line of the file. */
+export const MODEL_KIND = "model";
+
+/**
+ * A model's file, with its SQL written as a literal block (`sql: |`) however
+ * short it is, so the file is one `modelPlace` can read lines from. Line
+ * ends are written as `\n`: a `\r` would make the writer quote the SQL.
+ */
+function modelFile(value: { body: unknown }): string {
+  const body = value.body as { sql?: unknown };
+  const document = new Document(
+    typeof body.sql === "string"
+      ? { ...value, body: { ...body, sql: body.sql.replace(/\r\n?/g, "\n") } }
+      : value,
+    { version: "1.2" },
+  );
+  const sql = document.getIn(["body", "sql"], true);
+  if (isScalar(sql) && typeof sql.value === "string") sql.type = Scalar.BLOCK_LITERAL;
+  return document.toString(YAML_OPTIONS);
+}
+
+/**
+ * Where a model's SQL is in its file, so that a problem the SQL check finds on
+ * a line of the SQL is reported on the line of the file.
+ *
+ * The SQL must be a literal block, `sql: |` (or `|-`, `|+`, `|2`): only then is
+ * line `k` of the SQL line `header + k` of the file, with the block's indent
+ * before it. A folded (`>`), plain or quoted scalar joins or escapes lines, so
+ * no line of the SQL maps to one of the file; it is refused, on the key's line.
+ */
+export interface ModelPlace {
+  /** The file, as it is to be named in a problem. */
+  file: string;
+  /** The line of the file (from 1) that holds the SQL's first line. */
+  line: number;
+  /** How many characters come before a line of the SQL on its line of the file: the block's indent. */
+  indent: number;
+  /** The line of each field of the body, by its name, as `mergeKey` or `tests`; `""` is `body:`'s. */
+  fields: Record<string, number>;
+}
+
+/** Where on its file's line a place in a model's SQL is. Lines and columns count from 1. */
+export function fileAt(
+  place: ModelPlace,
+  at: { line: number; column: number },
+): { line: number; column: number } {
+  return { line: place.line + at.line - 1, column: place.indent + at.column };
+}
+
+/**
+ * Reads where a model file's SQL is. Gives the place; or the problem, when the
+ * SQL is not a literal block; or nothing, when the file has no SQL as text to
+ * place (what is wrong with it then is the schema's to say).
+ */
+export function modelPlace(
+  file: string,
+  content: string,
+): { place: ModelPlace } | { problem: string } | undefined {
+  const lineCounter = new LineCounter();
+  const document = parseDocument(content, { version: "1.2", lineCounter });
+  if (document.errors.length > 0) return undefined;
+  const body = document.get("body", true);
+  if (!isMap(body)) return undefined;
+  const pair = body.items.find((one) => isScalar(one.key) && one.key.value === "sql");
+  const sql = pair?.value;
+  if (!pair || !isScalar(sql) || typeof sql.value !== "string") return undefined;
+  if (sql.type !== Scalar.BLOCK_LITERAL) {
+    const at = isScalar(pair.key) && pair.key.range ? pair.key.range[0] : (sql.range?.[0] ?? 0);
+    return {
+      problem: `${file}:${lineCounter.linePos(at).line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
+    };
+  }
+  // The header (`|`, `|-`, `|2`…) is on the line of the block's start; the SQL is on the lines after it.
+  const header = lineCounter.linePos(sql.range?.[0] ?? 0).line;
+  const lines = content.split(/\r?\n/);
+  const sqlLines = sql.value.split("\n");
+  const first = sqlLines.findIndex((line) => line !== "");
+  const indent =
+    first === -1 ? 0 : (lines[header + first]?.length ?? 0) - (sqlLines[first]?.length ?? 0);
+  const fields: Record<string, number> = {};
+  const top = isMap(document.contents)
+    ? document.contents.items.find((one) => isScalar(one.key) && one.key.value === "body")
+    : undefined;
+  if (top && isScalar(top.key) && top.key.range) {
+    fields[""] = lineCounter.linePos(top.key.range[0]).line;
+  }
+  for (const one of body.items) {
+    if (isScalar(one.key) && one.key.range) {
+      fields[String(one.key.value)] = lineCounter.linePos(one.key.range[0]).line;
+    }
+  }
+  return { place: { file, line: header + 1, indent: Math.max(0, indent), fields } };
+}
+
 type Schema = {
   properties?: Record<string, Schema>;
   additionalProperties?: Schema | boolean;
@@ -168,23 +264,19 @@ function renderOne(
     entry?: unknown;
   };
   const body = CODE_KINDS.has(manifest.kind) ? rest : { ...rest, ...(source ? { source } : {}) };
+  const value = {
+    // Said only when they say something: a file without them is written as it always was.
+    ...(manifest.key !== undefined && manifest.key !== manifest.path ? { key: manifest.key } : {}),
+    ...(saysPath ? { path: manifest.path } : {}),
+    ...(manifest.title !== undefined ? { title: manifest.title } : {}),
+    schemaVersion: manifest.schemaVersion,
+    // A schema's fields are written in their order, which the file keeps: no `x-order`.
+    body: ordered(withoutFieldOrder(body), schema),
+  };
   const files: ResourceFile[] = [
     {
       path: file,
-      content: stringify(
-        {
-          // Said only when they say something: a file without them is written as it always was.
-          ...(manifest.key !== undefined && manifest.key !== manifest.path
-            ? { key: manifest.key }
-            : {}),
-          ...(saysPath ? { path: manifest.path } : {}),
-          ...(manifest.title !== undefined ? { title: manifest.title } : {}),
-          schemaVersion: manifest.schemaVersion,
-          // A schema's fields are written in their order, which the file keeps: no `x-order`.
-          body: ordered(withoutFieldOrder(body), schema),
-        },
-        YAML_OPTIONS,
-      ),
+      content: manifest.kind === MODEL_KIND ? modelFile(value) : stringify(value, YAML_OPTIONS),
     },
   ];
   if (CODE_KINDS.has(manifest.kind) && source) {
@@ -612,6 +704,13 @@ function read(
     if (code && ("entry" in body || "source" in body)) {
       problems.push(`${file.path}: must not set entry or source. The source is ${file.stem}.ts.`);
       continue;
+    }
+    if (file.kind === MODEL_KIND) {
+      const placed = modelPlace(file.path, file.content);
+      if (placed && "problem" in placed) {
+        problems.push(placed.problem);
+        continue;
+      }
     }
     const manifest: BundleManifest = {
       kind: file.kind,

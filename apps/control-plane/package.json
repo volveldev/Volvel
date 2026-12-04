@@ -24,6 +24,7 @@
     "@volvel/markup": "workspace:*",
     "@volvel/nodes": "workspace:*",
     "@volvel/sdk": "workspace:^",
+    "@volvel/sql": "workspace:*",
     "@volvel/widgets": "workspace:*",
     "@volvel/worker": "workspace:*",
     "@xmldom/xmldom": "^0.9.12",
@@ -33,7 +34,6 @@
     "isomorphic-git": "^1.44.19",
     "nodemailer": "^10.6.1",
     "openid-client": "^6",
-    "pgsql-parser": "18.4.5",
     "selfsigned": "^5.5.0",
     "typebox": "^1.4.7",
     "undici": "^8"

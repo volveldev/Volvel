@@ -26,10 +26,10 @@ import {
   widgetRulesSchema,
 } from "@volvel/manifest";
 import { SCOPES, SHORTCUTS } from "../../../apps/console/src/kit/shortcuts.ts";
-import { FUNCTION_GROUPS } from "../../../apps/control-plane/dist/kernel/data/query/allowed.js";
 import { METRIC_LIST } from "../../../apps/control-plane/dist/kernel/metric-list.js";
 import { CORE_NODES } from "../../nodes/dist/index.js";
 import { httpConnector, oauth2Connector, smtpConfigSchema } from "../../sdk/dist/index.js";
+import { FUNCTION_GROUPS } from "../../sql/dist/allowed.js";
 import { CATEGORY_TITLES, DATA_SHAPES, TAB_TITLES } from "../../widget-sdk/dist/index.js";
 import { CORE_WIDGETS } from "../../widgets-core/dist/index.js";
 import { cell, page, tablesOf, typeOf } from "./schema.mjs";
