@@ -137,6 +137,17 @@ beforeEach(() => {
     if (url.startsWith(`${API}/workspaces/w1/flow-runs/`)) {
       return json({ status: "running", startedAt: new Date().toISOString(), finishedAt: null });
     }
+    // A pipeline run is answered inside `pipelineRun`, with its model runs (#409).
+    if (url.startsWith(`${API}/workspaces/w1/pipeline-runs/`)) {
+      return json({
+        pipelineRun: {
+          status: "succeeded",
+          createdAt: "2026-12-04T10:00:00Z",
+          finishedAt: "2026-12-04T10:00:04Z",
+        },
+        modelRuns: [],
+      });
+    }
     return json({ detail: "Not found" }, 404);
   });
 });
@@ -212,6 +223,31 @@ describe("a card to start a flow (#269)", () => {
     await waitFor(() =>
       expect(panel().querySelector("[data-assistant-cards]")?.textContent).toMatch(/^Done: Start/),
     );
+  });
+
+  test("Do it on a model's run: done by you, with its pipeline run, how it ended and a link to its page (#409)", async () => {
+    waiting({
+      tool: "run",
+      summary:
+        "Run the model `reports/by_clinic`, then the model that reads it: `reports/top`. Each writes its table again.",
+      inputs: [],
+    });
+    onDecide = (one) => {
+      one.status = "done";
+      one.decidedAt = new Date().toISOString();
+      answered({
+        pipelineRunId: "01JPIPE00000000",
+        status: "running",
+        models: [{ model: "reports/by_clinic", status: "queued" }],
+        link: "/t/t1/workspaces/w1/pipeline-runs/01JPIPE00000000",
+      });
+    };
+    await opened();
+    fireEvent.click(within(card()).getByRole("button", { name: "Do it" }));
+    await within(panel()).findByText(/Done by you/);
+    const link = within(card()).getByRole("link", { name: /Open the run/ });
+    expect(link.getAttribute("href")).toBe("/t/t1/workspaces/w1/pipeline-runs/01JPIPE00000000");
+    expect(await within(card()).findByText("Succeeded")).toBeTruthy();
   });
 
   test("Do it pressed twice quickly writes once", async () => {
