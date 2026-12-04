@@ -745,6 +745,15 @@ function WorkspaceScreens({
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
+      ) : tab === "pipelines" && rest === "graph" ? (
+        // The pipeline graph (#404). Build › Pipelines, the list of folders, is #405's.
+        <Suspense fallback={<Loading />}>
+          <PipelineGraph
+            root={root}
+            link={`/t/${tenantId}/workspaces/${workspaceId}`}
+            editable={workspace.data.type === "dev"}
+          />
+        </Suspense>
       ) : tab === "pipelines" ? (
         // Build › Pipelines lists them (#405). Until it does, the models are among all resources.
         <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/resources`} />
@@ -820,20 +829,6 @@ function WorkspaceScreens({
         <Sources root={root} link={`/t/${tenantId}/workspaces/${workspaceId}`} />
       ) : tab === "files" ? (
         <Files root={root} />
-      ) : tab === "pipelines" && rest === "graph" ? (
-        // The pipeline graph (#404). Build › Pipelines, the list of folders, is #405's.
-        <Suspense fallback={<Loading />}>
-          <PipelineGraph
-            root={root}
-            link={`/t/${tenantId}/workspaces/${workspaceId}`}
-            editable={workspace.data.type === "dev"}
-          />
-        </Suspense>
-      ) : tab === "pipelines" ? (
-        <NotFound
-          home={`/t/${tenantId}/workspaces/${workspaceId}/pipelines/graph`}
-          homeLabel="Go to the pipeline graph"
-        />
       ) : null}
       {tab === "apps" ? (
         <Apps root={root} />
