@@ -119,8 +119,9 @@ export const ALLOWED = {
     // A cursor's name: a fixed word and a counter.
     "apps/control-plane/src/kernel/tenancy/export.ts": 1,
     // Role set-up, which takes no bound parameter: hex the instance derives, and a role name
-    // made from the database's name.
-    "packages/db/src/datastore.ts": 2,
+    // made from the database's name. And a change trigger's argument (#423), which takes no
+    // bound parameter either: a table's catalog ID, checked to be a UUID first.
+    "packages/db/src/datastore.ts": 3,
   },
 };
 

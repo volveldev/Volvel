@@ -36,6 +36,8 @@ export function dataRoleName(database: string): string {
   return `vxd_${createHash("sha256").update(database).digest("hex").slice(0, 20)}`;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** The name of the statement trigger that marks a workspace table changed (decision 0014 §5). */
 export const CHANGE_TRIGGER = "vx_changed";
 
@@ -104,6 +106,8 @@ $marks$;
  * makes a workspace table runs it, in the transaction that makes the table.
  */
 export function changeTrigger(schema: string, table: string, tableId: string) {
+  // A trigger's argument takes no bound parameter: it is written into the statement.
+  if (!UUID.test(tableId)) throw new Error(`A table's catalog ID is not a UUID: ${tableId}`);
   return sql`create trigger ${sql.id(CHANGE_TRIGGER)} after insert or update or delete or truncate on ${sql.id(schema, table)} for each statement execute function public.data_table_changed(${sql.lit(tableId)})`;
 }
 
