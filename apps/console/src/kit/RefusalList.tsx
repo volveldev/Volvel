@@ -1,4 +1,6 @@
 import { Link } from "../router.tsx";
+import { CodeWords } from "./CodeWords.tsx";
+import { objectHref } from "./objects.tsx";
 import { inWords } from "./refusalWords.ts";
 import { Mono } from "./status.tsx";
 
@@ -6,6 +8,8 @@ import { Mono } from "./status.tsx";
 export interface RefusalEntry {
   path: string;
   message: string;
+  /** For a problem with a model: the model's path, whose editor it is fixed in. */
+  model?: string | undefined;
 }
 
 /**
@@ -43,7 +47,15 @@ export function RefusalList({ errors, link }: { errors: RefusalEntry[]; link?: s
         const address = link ? setUpAddress(link, one) : undefined;
         return (
           <li key={`${one.path} ${one.message}`}>
-            <Mono>{one.path}</Mono> {inWords(one.message)}
+            <Mono>{one.path}</Mono> <CodeWords>{inWords(one.message)}</CodeWords>
+            {link && one.model ? (
+              <>
+                {" "}
+                <Link to={objectHref(link, "model", one.model)} className="text-action">
+                  Open the model
+                </Link>
+              </>
+            ) : null}
             {address ? (
               <>
                 {" "}

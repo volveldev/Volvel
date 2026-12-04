@@ -19,7 +19,9 @@ export function RetiredData({
       </span>
       <ul className="mt-1 mb-0 pl-5">
         {cautions.map((one) => (
-          <li key={one.message}>{one.message}</li>
+          <li key={one.message} className="[overflow-wrap:anywhere]">
+            {one.message}
+          </li>
         ))}
       </ul>
     </Notice>

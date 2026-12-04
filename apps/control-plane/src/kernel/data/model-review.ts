@@ -1,0 +1,446 @@
+import { sql } from "@volvel/db";
+import type { ModelBody, TablePolicy } from "@volvel/manifest";
+import { checkModels } from "@volvel/sql";
+import type { Trx } from "../audit.js";
+import { workspaceReferences } from "../references.js";
+import { workspaceSchema } from "./apply.js";
+import { numericColumns } from "./derived.js";
+import type { CatalogTable } from "./plan.js";
+
+/**
+ * The deploy review's part for models (#407): for each model a deploy changes, what changed in
+ * it, what that does to its derived table (rebuilt, or carried on with the rows it holds), the
+ * columns added, widened, changed or retired, and what reads the table. It warns when the table's
+ * row rules are looser than an input's (the owner's access decision, 0.10): a model reads every
+ * row of its inputs, and its table has row rules of its own.
+ *
+ * Worked out in the deploy's transaction once every table is in place, so a preview, which takes
+ * the deploy back, says what the deploy would do. The console's release screen, its promotion and
+ * the CLI's `deploy --preview` all show these words.
+ */
+
+type WriteMode = "replace" | "append" | "merge";
+
+/** A model the deploy touches: from its manifest and what was deployed before. */
+export interface ModelChange {
+  path: string;
+  /** The path it had, when the deploy renames it. */
+  from?: string;
+  change: "created" | "updated" | "renamed" | "deleted";
+  /** What was deployed. None for a new model. */
+  before?: ModelBody;
+  /** What the deploy leaves. None for a removed model. */
+  after?: ModelBody;
+}
+
+export interface ModelReader {
+  kind: string;
+  path: string;
+  how: string;
+}
+
+export interface ModelReview {
+  path: string;
+  from?: string;
+  /** `inputs`: the model did not change, but a table it reads did. */
+  change: "created" | "updated" | "renamed" | "deleted" | "inputs";
+  writeMode: WriteMode;
+  mergeKey?: string[];
+  /** What changed in the model, in words: "SQL", "write mode", "merge key". */
+  changed: string[];
+  /** How many rows its derived table holds now. Null when it has none yet. */
+  rows: number | null;
+  /** Whether its next run writes the table again from nothing: a replace model. */
+  fromScratch: boolean;
+  /** Why it is rebuilt, or that it carries on. */
+  why: string;
+  /** What the deploy does to the table's columns, one sentence each. */
+  table: string[];
+  /** What to check before deploying: rules looser than an input's, rows a new write mode drops. */
+  warnings: string[];
+  /** What reads its derived table once deployed: models, apps, dashboards, queries. */
+  readers: ModelReader[];
+}
+
+const modeOf = (body: ModelBody | undefined): WriteMode => body?.writeMode ?? "replace";
+const keyOf = (body: ModelBody | undefined): string[] =>
+  modeOf(body) === "merge" ? (body?.mergeKey ?? []) : [];
+// The database keeps a body's keys in an order of its own: two are the same when their keys and
+// values are, in whatever order they are written.
+const ordered = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(ordered)
+    : value && typeof value === "object"
+      ? Object.fromEntries(
+          Object.entries(value as Record<string, unknown>)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([key, one]) => [key, ordered(one)]),
+        )
+      : value;
+const same = (a: unknown, b: unknown) =>
+  JSON.stringify(ordered(a ?? null)) === JSON.stringify(ordered(b ?? null));
+const code = (name: string) => `\`${name}\``;
+const codes = (names: readonly string[]) => listed(names.map(code));
+const listed = (names: readonly string[]) =>
+  names.length <= 1
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+const counted = (n: number, one: string, many = `${one}s`) =>
+  `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/** A model's fields, each with how it is said when it changes. In the order a person reads them. */
+const FIELDS: [field: keyof ModelBody, words: string][] = [
+  ["sql", "SQL"],
+  ["writeMode", "write mode"],
+  ["mergeKey", "merge key"],
+  ["columns", "column notes"],
+  ["rules", "row rules"],
+  ["indexes", "indexes"],
+  ["display", "display column"],
+  ["triggers", "when it runs"],
+  ["tests", "tests"],
+  ["freshness", "freshness"],
+  ["description", "description"],
+];
+
+/** What changed between two versions of a model, in words: "SQL", "write mode", "merge key". */
+export function modelFieldsChanged(before: ModelBody, after: ModelBody): string[] {
+  return FIELDS.filter(([field]) => {
+    if (field === "writeMode") return modeOf(before) !== modeOf(after);
+    if (field === "mergeKey") return !same(keyOf(before), keyOf(after));
+    if (field === "sql") return before.sql.trim() !== after.sql.trim();
+    return !same(before[field], after[field]);
+  }).map(([, words]) => words);
+}
+
+/** What a write mode does at each run, as the review says it. */
+const MODE_WORDS: Record<WriteMode, string> = {
+  replace: "replaces all its rows at each run",
+  append: "adds rows at each run",
+  merge: "merges rows at each run",
+};
+const MODE_WORDS_BEFORE: Record<WriteMode, string> = {
+  replace: "replaced all its rows at each run",
+  append: "added rows at each run",
+  merge: "merged rows at each run",
+};
+
+/** "the 1,204 rows it holds", or nothing to keep. */
+const held = (rows: number) =>
+  rows === 1 ? "the 1 row it holds" : `the ${counted(rows, "row")} it holds`;
+
+/** The rows already there, for a sentence about a column they have no value in. */
+const already = (rows: number) =>
+  rows === 1 ? "The 1 row already there has" : `The ${counted(rows, "row")} already there have`;
+
+/** How a policy is said in a warning: whose rows each person sees. */
+function policyWords(policy: TablePolicy): string {
+  if (policy.type === "owner")
+    return `whose rows each person sees only their own of (by ${code(policy.column)})`;
+  if (policy.type === "rules") return "whose row rules decide who sees which rows";
+  return "whose rows everyone with `data:read` sees";
+}
+
+/**
+ * The warning when a derived table's row rules are looser than an input's, as #395 found it: open
+ * over anything that is not open, rules over an owner's rows, and rules that differ, which cannot
+ * be compared in general. Nothing when they are as strict.
+ */
+export function looserRules(
+  model: string,
+  modelPolicy: TablePolicy,
+  input: string,
+  inputPolicy: TablePolicy,
+): string | undefined {
+  const reads = `A model reads every row of what it reads, so its table is built from rows some people cannot see in ${code(input)}.`;
+  if (inputPolicy.type === "open") return undefined;
+  if (modelPolicy.type === "open") {
+    return `${code(model)}: everyone with \`data:read\` sees every row of its table, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give it row rules as strict as those of ${code(input)}.`;
+  }
+  if (modelPolicy.type === "rules" && inputPolicy.type === "owner") {
+    return `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`;
+  }
+  if (
+    modelPolicy.type === "rules" &&
+    inputPolicy.type === "rules" &&
+    !same(modelPolicy, inputPolicy)
+  ) {
+    return `${code(model)}: its table and ${code(input)} have different row rules. ${reads} Check that its rules show no one what those of ${code(input)} would hide.`;
+  }
+  return undefined;
+}
+
+/** The sentences for a derived table's columns: the catalog before the deploy against after. */
+function columnSentences(
+  mode: WriteMode,
+  rows: number,
+  before: CatalogTable | undefined,
+  after: CatalogTable,
+): string[] {
+  if (!before) return [];
+  const out: string[] = [];
+  const was = new Map(before.columns.map((column) => [column.id, column]));
+  const added = after.columns.filter((column) => !was.has(column.id) && column.status === "active");
+  // A column whose type changed is retired and added again under its name (decision 0013).
+  const retyped = new Map(
+    after.columns.flatMap((column) => {
+      const previous = was.get(column.id);
+      const again = added.find((one) => one.name === column.name);
+      return previous?.status === "active" && column.status === "retired" && again
+        ? [[column.name, { from: previous.type, to: again.type }] as const]
+        : [];
+    }),
+  );
+  // Rows that a run does not write again keep no value in a new column.
+  const empty =
+    rows === 0 || mode === "replace"
+      ? undefined
+      : mode === "append"
+        ? `${already(rows)} no value in it; rows added from now on do.`
+        : `${already(rows)} no value in it until a run merges into ${rows === 1 ? "it" : "them"}.`;
+  for (const column of added) {
+    const change = retyped.get(column.name);
+    if (change) {
+      out.push(
+        mode === "replace" || rows === 0
+          ? `Column ${code(column.name)} changes from ${change.from} to ${change.to}: its next run fills it.`
+          : `Column ${code(column.name)} changes from ${change.from} to ${change.to}. Its values on ${held(rows)} move to a retired column, kept and hidden, and the new ${code(column.name)} starts empty. ${empty}`,
+      );
+      continue;
+    }
+    out.push(
+      empty
+        ? `Column ${code(column.name)} is added. ${empty}`
+        : `Column ${code(column.name)} is added: its next run fills it.`,
+    );
+  }
+  for (const column of after.columns) {
+    const previous = was.get(column.id);
+    if (!previous || retyped.has(column.name)) continue;
+    if (previous.status === "active" && column.status === "retired") {
+      out.push(
+        `Column ${code(column.name)} is no longer in the SELECT. It is retired, its values kept.`,
+      );
+    } else if (previous.status === "retired" && column.status === "active") {
+      out.push(`Column ${code(column.name)} is back in the SELECT, with the values it had.`);
+    } else if (previous.type !== column.type && column.status === "active") {
+      out.push(
+        `Column ${code(column.name)} changes from ${previous.type} to ${column.type}, and keeps its values.`,
+      );
+    }
+  }
+  return out;
+}
+
+/** What happens to the rows a model's table holds: rebuilt at its next run, or carried on. */
+function carry(
+  change: ModelChange["change"] | "inputs",
+  before: ModelBody | undefined,
+  after: ModelBody,
+  rows: number | null,
+): { fromScratch: boolean; why: string; table: string[]; warnings: string[] } {
+  const mode = modeOf(after);
+  const table: string[] = [];
+  const warnings: string[] = [];
+  if (change === "created" || rows === null) {
+    const key = keyOf(after);
+    return {
+      fromScratch: false,
+      why: `A new derived table: it ${MODE_WORDS[mode]}${key.length > 0 ? ` on ${codes(key)}` : ""}, and is empty until its first run.`,
+      table,
+      warnings,
+    };
+  }
+  const was = modeOf(before);
+  if (before && was !== mode) {
+    table.push(`It ${MODE_WORDS_BEFORE[was]}, and now ${MODE_WORDS[mode]}.`);
+    if (mode === "replace" && rows > 0) {
+      warnings.push(
+        `It now replaces all its rows: its next run writes the table again from its inputs, and ${held(rows)} ${rows === 1 ? "goes" : "go"}. Rows its inputs no longer give, such as an earlier day's, are not written again.`,
+      );
+    }
+  }
+  const keyBefore = keyOf(before);
+  const keyAfter = keyOf(after);
+  if (before && was === "merge" && mode === "merge" && !same(keyBefore, keyAfter)) {
+    table.push(
+      `Its merge key changes from ${codes(keyBefore)} to ${codes(keyAfter)}.${rows > 0 ? ` The ${counted(rows, "row")} it holds ${rows === 1 ? "is" : "are"} kept, and its next run merges on the new key.` : ""}`,
+    );
+  }
+  if (mode === "replace") {
+    return {
+      fromScratch: true,
+      why: "A replace model writes every row again at its next run.",
+      table,
+      warnings,
+    };
+  }
+  return {
+    fromScratch: false,
+    why:
+      rows === 0
+        ? `It carries on: it holds no rows yet, and its next run ${mode === "append" ? "adds them" : `merges them on ${codes(keyAfter)}`}.`
+        : `It carries on: ${held(rows)} ${rows === 1 ? "is" : "are"} kept, and its next run ${mode === "append" ? "adds to them" : `merges into them on ${codes(keyAfter)}`}.`,
+    table,
+    warnings,
+  };
+}
+
+/**
+ * The review of each model a deploy changes, and of each model whose table changed because a
+ * table it reads did. `data` is the tenant's data store, in the deploy's transaction; `trx` the
+ * platform's. `before` and `after` are the catalogs either side of the deploy.
+ */
+export async function reviewModels(
+  trx: Trx,
+  data: Trx,
+  workspaceId: string,
+  changes: readonly ModelChange[],
+  unchanged: readonly { path: string; body: ModelBody }[],
+  before: readonly CatalogTable[],
+  after: readonly CatalogTable[],
+): Promise<ModelReview[]> {
+  const was = new Map(before.map((table) => [table.id, table]));
+  const active = after.filter((table) => table.status === "active");
+  const byName = new Map(active.map((table) => [table.name, table]));
+  const policyChanged = new Set(
+    active
+      .filter((table) => {
+        const old = was.get(table.id);
+        return old !== undefined && !same(old.policy, table.policy);
+      })
+      .map((table) => table.name),
+  );
+  const derivedOf = (path: string) =>
+    active.find((table) => table.builtBy === path || table.name === path);
+  // The models whose table changed though they did not: a table they read lost or changed a column.
+  const touched = unchanged.filter((one) => {
+    const table = derivedOf(one.path);
+    const old = table ? was.get(table.id) : undefined;
+    return table && old && !same(old.columns, table.columns);
+  });
+  const present = [
+    ...changes.filter((one) => one.after),
+    ...unchanged.map((one) => ({ path: one.path, after: one.body })),
+  ];
+  if (present.length === 0 && changes.length === 0) return [];
+  // What each model reads, once deployed: one parse each.
+  const { graph } = await checkModels(
+    present.map((one) => ({ path: one.path, body: one.after as ModelBody })),
+    { tables: new Set(), anyTable: true },
+  );
+  const inputsOf = new Map(
+    graph.models.map((node) => [node.path, node.inputs.map((input) => input.name)]),
+  );
+  // Models that read a table whose rules this deploy changed are checked again too.
+  const rulesTouched = unchanged.filter((one) =>
+    (inputsOf.get(one.path) ?? []).some((input) => policyChanged.has(input)),
+  );
+  const references = await workspaceReferences(trx, workspaceId);
+  const readersOf = (path: string): ModelReader[] => {
+    const found = references
+      .filter((one) => one.target.kind === "table" && one.target.name === path)
+      .map((one) => ({ kind: one.by.kind, path: one.by.path, how: one.how }));
+    // Models first, as the impact preview lists them.
+    return found.sort(
+      (a, b) =>
+        (a.kind === "model" ? 0 : 1) - (b.kind === "model" ? 0 : 1) || (a.path < b.path ? -1 : 1),
+    );
+  };
+  const schema = workspaceSchema(workspaceId);
+  const rowsIn = async (table: CatalogTable | undefined) => {
+    if (!table) return null;
+    const count = await sql<{
+      n: string;
+    }>`select count(*) as n from ${sql.id(schema, table.physicalName)}`.execute(data);
+    return Number(count.rows[0]?.n ?? 0);
+  };
+
+  const reviews: ModelReview[] = [];
+  const seen = new Set<string>();
+  const review = async (
+    one: ModelChange | { path: string; change: "inputs"; before: ModelBody; after: ModelBody },
+  ) => {
+    if (seen.has(one.path)) return;
+    seen.add(one.path);
+    if (!one.after) {
+      // A removed model: its table is retired with its rows (the deploy's cautions say how many).
+      const old = before.find(
+        (table) =>
+          table.status === "active" && (table.builtBy === one.path || table.name === one.path),
+      );
+      reviews.push({
+        path: one.path,
+        change: "deleted",
+        writeMode: modeOf(one.before),
+        ...(keyOf(one.before).length > 0 ? { mergeKey: keyOf(one.before) } : {}),
+        changed: [],
+        rows: await rowsIn(old),
+        fromScratch: false,
+        why: "Nothing builds its derived table any more: the table is retired, its rows kept.",
+        table: [],
+        warnings: [],
+        readers: readersOf(one.path),
+      });
+      return;
+    }
+    const table = derivedOf(one.path);
+    const old = table ? was.get(table.id) : undefined;
+    const rows = old ? await rowsIn(table) : null;
+    const said = carry(one.change, one.before, one.after, rows);
+    const columns = table ? columnSentences(modeOf(one.after), rows ?? 0, old, table) : [];
+    // A numeric is kept as a number: said where the column is new, or its SQL is.
+    const sqlChanged = !one.before || one.before.sql.trim() !== one.after.sql.trim();
+    const numbers =
+      sqlChanged || columns.length > 0
+        ? await numericColumns(data, one.path, one.after, workspaceId)
+        : [];
+    const fresh = new Set(
+      table && old
+        ? table.columns
+            .filter((column) => !old.columns.some((prior) => prior.id === column.id))
+            .map((column) => column.name)
+        : (table?.columns.map((column) => column.name) ?? []),
+    );
+    const numeric = numbers.filter((name) => fresh.has(name) || sqlChanged);
+    const warnings = [...said.warnings.filter(Boolean)];
+    if (table) {
+      for (const input of inputsOf.get(one.path) ?? []) {
+        const read = byName.get(input);
+        if (!read) continue;
+        const warning = looserRules(one.path, table.policy, input, read.policy);
+        if (warning) warnings.push(warning);
+      }
+    }
+    reviews.push({
+      path: one.path,
+      ...("from" in one && one.from !== undefined ? { from: one.from } : {}),
+      change: one.change,
+      writeMode: modeOf(one.after),
+      ...(keyOf(one.after).length > 0 ? { mergeKey: keyOf(one.after) } : {}),
+      changed: one.before ? modelFieldsChanged(one.before, one.after) : [],
+      rows,
+      fromScratch: said.fromScratch,
+      why: said.why,
+      table: [
+        ...said.table,
+        ...columns,
+        ...(numeric.length > 0
+          ? [
+              `${numeric.length === 1 ? "Column" : "Columns"} ${codes(numeric)} ${numeric.length === 1 ? "is" : "are"} numeric in the SQL and kept as a number, which holds about 15 significant digits. Where every digit matters, round ${numeric.length === 1 ? "it" : "them"} in the SQL, or cast to text.`,
+            ]
+          : []),
+      ],
+      warnings,
+      readers: readersOf(one.path),
+    });
+  };
+  for (const one of changes) await review(one);
+  for (const one of [...touched, ...rulesTouched]) {
+    await review({ path: one.path, change: "inputs", before: one.body, after: one.body });
+  }
+  // An unchanged model is listed only when something about its table is worth saying.
+  return reviews.filter(
+    (one) => one.change !== "inputs" || one.table.length > 0 || one.warnings.length > 0,
+  );
+}

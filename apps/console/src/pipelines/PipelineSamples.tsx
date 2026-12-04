@@ -46,7 +46,6 @@ const SAMPLE: ImpactTable[] = [
     builtBy: "inventory/reorder_suggestions_by_warehouse_and_supplier_weekly",
     rows: 86,
     fromScratch: true,
-    why: "Its merge key changed in this deploy.",
     readers: [],
   },
 ];

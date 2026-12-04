@@ -472,7 +472,7 @@ export function summaryRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           description:
             "Worked out from what is deployed: the connections, secrets, variables and tables " +
             "scripts declare, the scripts and flows that flows and triggers start, the events " +
-            "flows listen for, the interfaces apps serve, and the tables models read in their SQL. Narrow it with `kind` and `name`.",
+            "flows listen for, the interfaces apps serve, and the tables models and saved queries read in their SQL. Narrow it with `kind` and `name`.",
           tags: ["tenancy"],
           params: WorkspaceParams,
           querystring: Type.Object({

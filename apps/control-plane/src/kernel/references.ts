@@ -9,7 +9,7 @@ import {
   widgetQueries,
   widgetTables,
 } from "@volvel/manifest";
-import { checkModels } from "@volvel/sql";
+import { checkModels, checkQuery } from "@volvel/sql";
 import type { Db } from "./audit.js";
 
 /** Something a resource can depend on, by kind and name. */
@@ -52,8 +52,8 @@ interface ScriptLike {
 /**
  * Who uses what in a workspace, worked out from what is deployed there: the
  * connections, secrets, variables and tables scripts declare, the scripts and
- * flows that flows and triggers start, the events flows listen for, and the
- * interfaces apps serve. Nothing is stored: it is read from the bodies each time.
+ * flows that flows and triggers start, the events flows listen for, the
+ * interfaces apps serve, and the tables models and saved queries read. Nothing is stored: it is read from the bodies each time.
  */
 export async function workspaceReferences(
   db: Db,
@@ -194,6 +194,24 @@ export async function workspaceReferences(
           ...(drafted.has(node.path) ? { draft: true } : {}),
         });
       }
+    }
+  }
+  // A saved query reads the tables its SQL names. One that cannot be read names none.
+  for (const query of resources.filter((resource) => resource.kind === "query")) {
+    const text = (query.body as { sql?: unknown }).sql;
+    if (typeof text !== "string") continue;
+    const checked = await checkQuery(text, {
+      schema: "q",
+      tables: new Set(),
+      anyTable: true,
+    }).catch(() => undefined);
+    for (const name of new Set(checked?.tables ?? [])) {
+      found.push({
+        target: { kind: "table", name },
+        by: { kind: "query", path: query.path },
+        how: "reads it in its SQL",
+        ...(query.draft ? { draft: true } : {}),
+      });
     }
   }
   // The workspace's own default alert uses what it names, and is no resource.
