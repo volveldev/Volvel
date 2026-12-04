@@ -4,7 +4,7 @@ import type { Kernel } from "../../kernel.js";
 import { type DataScope, withData } from "../rows.js";
 import { type CheckedQuery, checkQuery, QueryRefused } from "./parse.js";
 import { viewName } from "./view-name.js";
-import { ensureQueryViews } from "./views.js";
+import { ensureQueryViews, type QueryTables, queryTables } from "./views.js";
 
 /**
  * Runs a query that was checked and written again by `checkQuery` (Decision
@@ -145,15 +145,20 @@ export function refusal(error: QueryRefused) {
   ]);
 }
 
-/** Checks a query against a workspace's tables without running it. Throws `QueryRefused`. */
+/**
+ * Checks a query against a workspace's tables without running it, and without making their
+ * views, which only a run needs. Throws `QueryRefused`.
+ */
 export async function checkFor(
   kernel: Kernel,
   tenantId: string,
   workspaceId: string,
   text: string,
-): Promise<CheckedQuery & { resources: Map<string, { resourceId: string | null }> }> {
+): Promise<
+  CheckedQuery & { resources: Map<string, { resourceId: string | null }>; views: QueryTables }
+> {
   const store = await kernel.data.forTenant(tenantId);
-  const views = await ensureQueryViews(store.owner, store.role, workspaceId);
+  const views = await queryTables(store.owner, workspaceId);
   // A table is read by its view's name, which is its path unless that is too long for Postgres
   // to keep whole. What is said of the tables read, and each one's permission, goes by path.
   const byView = new Map([...views.tables.keys()].map((path) => [viewName(path), path]));
@@ -162,6 +167,7 @@ export async function checkFor(
     ...checked,
     tables: checked.tables.map((name) => byView.get(name) ?? name).sort(),
     resources: views.tables,
+    views,
   };
 }
 
@@ -185,6 +191,16 @@ export async function runQuery(kernel: Kernel, request: QueryRequest): Promise<Q
         : `The query takes ${checked.parameters} parameter${checked.parameters === 1 ? "" : "s"}, $1 to $${checked.parameters}, and ${given.length} ${given.length === 1 ? "was" : "were"} given.`,
     );
   }
+  // The views of the tables it reads are made as those tables are now: they may have changed
+  // since the last query. A reader holding one of them for long is answered 503, try again.
+  const store = await kernel.data.forTenant(request.tenantId);
+  await ensureQueryViews(
+    store.owner,
+    store.role,
+    request.workspaceId,
+    checked.views,
+    checked.tables.map(viewName),
+  );
   const limit = Math.min(Math.max(request.limit ?? QUERY_ROWS.default, 1), QUERY_ROWS.most);
   const timeoutMs = kernel.config.limits.sqlStatementTimeoutMs;
 

@@ -18,3 +18,13 @@ export function viewName(path: string): string {
 /** Whether SQL can name the table: its path is kept whole. */
 export const namedInSql = (path: string): boolean =>
   Buffer.byteLength(path, "utf8") <= MAX_NAME_BYTES;
+
+/** The schema that holds a workspace's query views (views.ts). */
+export const querySchema = (workspaceId: string) => `q_${workspaceId.replaceAll("-", "")}`;
+
+/** An advisory lock's key, made from some text. */
+export const lockKey = (text: string) =>
+  String(BigInt(`0x${createHash("sha256").update(text).digest("hex").slice(0, 15)}`));
+
+/** Serializes the making of a workspace's query schema, and the noting of its views as all made. */
+export const queryViewsLock = (workspaceId: string) => lockKey(`q:${workspaceId}`);

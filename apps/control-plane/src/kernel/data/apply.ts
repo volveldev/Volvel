@@ -17,6 +17,7 @@ import type { Db, Trx } from "../audit.js";
 import { badRequest, conflict, notFound } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { type CatalogTable, type KeptValue, type NewColumn, planTable, type Step } from "./plan.js";
+import { querySchema, queryViewsLock } from "./query/view-name.js";
 
 /** The database role that requests for tenant data switch to. Row policies apply to it. */
 
@@ -232,6 +233,32 @@ async function hasRows(trx: Trx, schema: string, table: string): Promise<boolean
   return found.rows.length > 0;
 }
 
+/**
+ * Drops the query views that read a table, before a change Postgres refuses while a view reads
+ * what it changes: a column's type, a column or a table dropped. The views are noted as out of
+ * date, and the next query makes them again (query/views.ts, Decision 0012, section 7).
+ */
+async function dropQueryViews(trx: Trx, workspaceId: string, schema: string, physical: string) {
+  const views = querySchema(workspaceId);
+  const reading = await sql<{ name: string }>`
+    select distinct v.relname as name
+    from pg_depend d
+    join pg_rewrite r on r.oid = d.objid
+    join pg_class v on v.oid = r.ev_class
+    join pg_namespace vn on vn.oid = v.relnamespace
+    join pg_class t on t.oid = d.refobjid
+    join pg_namespace tn on tn.oid = t.relnamespace
+    where d.classid = 'pg_rewrite'::regclass and d.refclassid = 'pg_class'::regclass
+      and tn.nspname = ${schema} and t.relname = ${physical} and vn.nspname = ${views}
+  `.execute(trx);
+  if (reading.rows.length === 0) return;
+  await sql`select pg_advisory_xact_lock(${queryViewsLock(workspaceId)}::bigint)`.execute(trx);
+  for (const { name } of reading.rows) {
+    await sql`drop view if exists ${sql.id(views, name)}`.execute(trx);
+  }
+  await sql`comment on schema ${sql.id(views)} is null`.execute(trx);
+}
+
 async function applyStep(
   trx: Trx,
   role: string,
@@ -415,6 +442,7 @@ async function applyStep(
         .set({ options: null })
         .where("id", "=", column.id)
         .execute();
+      await dropQueryViews(trx, workspaceId, schema, table.physical_name);
       await sql`
         alter table ${target} alter column ${physical} type ${sql.raw(SQL_TYPE[step.to])}
         using ${physical}::${sql.raw(SQL_TYPE[step.to])}
@@ -1416,6 +1444,7 @@ export async function purgeRetired(
     const column = matches[0];
     if (!column) throw notFound(`A retired column "${request.column}" in "${request.table}"`);
     if (matches.length > 1) throw ambiguous("column", request.column ?? "", request.table);
+    await dropQueryViews(trx, workspaceId, schema, column.table_physical);
     await sql`alter table ${sql.id(schema, column.table_physical)} drop column ${sql.id(column.physical_name)}`.execute(
       trx,
     );
@@ -1433,6 +1462,7 @@ export async function purgeRetired(
   const table = tables[0];
   if (!table) throw notFound(`A retired table "${request.table}"`);
   if (tables.length > 1) throw ambiguous("table", request.table, request.table);
+  await dropQueryViews(trx, workspaceId, schema, table.physical_name);
   await sql`drop table ${sql.id(schema, table.physical_name)}`.execute(trx).catch((error) => {
     if ((error as { code?: string }).code === "2BP01") {
       throw conflict(

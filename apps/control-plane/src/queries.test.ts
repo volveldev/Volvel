@@ -585,6 +585,148 @@ describe("the views a query reads", () => {
   });
 });
 
+describe("a table a query has read can still be changed in every way", () => {
+  // A view stands on its table's columns. Postgres refuses to change a column's type, or to
+  // drop a column or a table, while a view reads it: the view is dropped, and made at the next query.
+  test("a column's type is changed, and the view follows it", async () => {
+    expect((await put("tags", { n: { type: "integer" }, m: { type: "integer" } })).status).toBe(
+      201,
+    );
+    expect((await run(alice, `select n from tags`)).status).toBe(200);
+    const changed = await put("tags", { n: { type: "text" }, m: { type: "integer" } });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    await alice.post(`${ws()}/rows/tags`, { n: "seven" });
+    const after = await run(alice, `select n from tags`);
+    expect(after.status, JSON.stringify(after.body)).toBe(200);
+    expect(rowsOf(after.body)).toEqual([{ n: "seven" }]);
+  });
+
+  test("a retired column, and a retired table, are purged", async () => {
+    // Retired, and purged before any query made the view again without them.
+    expect((await put("tags", { n: { type: "text" } })).status).toBe(200);
+    const column = await alice.post(`${ws()}/table-purges`, { table: "tags", column: "m" });
+    expect(column.status, JSON.stringify(column.body)).toBe(200);
+    expect((await run(alice, `select n from tags`)).status).toBe(200);
+    expect((await alice.delete(`${ws()}/resources/tags`)).status).toBe(204);
+    const table = await alice.post(`${ws()}/table-purges`, { table: "tags" });
+    expect(table.status, JSON.stringify(table.body)).toBe(200);
+    expect(await refusedFor(alice, `select count(*) from tags`)).toContain("There is no table");
+  });
+});
+
+describe("a reader holding a view, while a table changes (#411)", () => {
+  /**
+   * Holds a view of the workspace in an open transaction, as a long query does, until `let go`
+   * is called: the lock a reader takes on what it reads lasts as long as its transaction.
+   */
+  const holdView = async (table: string) => {
+    let letGo = () => {};
+    const released = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    let reading = () => {};
+    const read = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    const held = data.transaction().execute(async (trx) => {
+      await sql`select count(*) from ${sql.id(querySchema(dev), table)}`.execute(trx);
+      reading();
+      await released;
+    });
+    await read;
+    return async () => {
+      letGo();
+      await held;
+    };
+  };
+  const timed = async <T>(work: () => Promise<T>) => {
+    const start = performance.now();
+    const result = await work();
+    return { result, ms: Math.round(performance.now() - start) };
+  };
+
+  beforeAll(async () => {
+    expect((await put("shelves", { label: { type: "text" } })).status).toBe(201);
+    expect((await put("bins", { label: { type: "text" } })).status).toBe(201);
+    for (const table of ["shelves", "bins"]) {
+      expect((await run(alice, `select count(*) from ${table}`)).status).toBe(200);
+    }
+  });
+
+  test("a change to one table is not held up by a reader of another", async () => {
+    // Before #411 the views were made again all at once, by dropping their schema: this query
+    // waited for the reader of bins to finish, however long it read (here 8 s).
+    const release = await holdView("bins");
+    const timer = setTimeout(() => void release(), 8000);
+    try {
+      expect(
+        (await put("shelves", { label: { type: "text" }, row: { type: "integer" } })).status,
+      ).toBe(200);
+      const after = await timed(() => run(alice, `select label, "row" from shelves`));
+      expect(after.result.status, JSON.stringify(after.result.body)).toBe(200);
+      expect(after.ms).toBeLessThan(2000);
+      // The table being read, unchanged, is read as before.
+      const bins = await timed(() => run(alice, `select count(*) from bins`));
+      expect(bins.result.status).toBe(200);
+      expect(bins.ms).toBeLessThan(2000);
+    } finally {
+      clearTimeout(timer);
+      await release();
+    }
+  }, 30_000);
+
+  test("a change to the table being read waits 5 s at most, then says to try again", async () => {
+    // The table changes first: a reader of it holds the table too, and the change would wait.
+    expect(
+      (
+        await put("shelves", {
+          label: { type: "text" },
+          row: { type: "integer" },
+          bay: { type: "text" },
+        })
+      ).status,
+    ).toBe(200);
+    // A query that began before the views were made again still reads the old one.
+    const release = await holdView("shelves");
+    try {
+      const waited = await timed(() => run(alice, `select label, bay from shelves`));
+      expect(waited.result.status, JSON.stringify(waited.result.body)).toBe(503);
+      expect(waited.result.body.code).toBe("busy");
+      expect(waited.result.body.detail).toMatch(/Try again/);
+      expect(waited.result.headers["retry-after"]).toBe("5");
+      expect(waited.ms).toBeGreaterThanOrEqual(4500);
+      expect(waited.ms).toBeLessThan(8000);
+      // Meanwhile, a query of another table is not held up by the view left to make.
+      const bins = await timed(() => run(alice, `select count(*) from bins`));
+      expect(bins.result.status).toBe(200);
+      expect(bins.ms).toBeLessThan(2000);
+    } finally {
+      await release();
+    }
+    // Once the reader is done, the view is made, and the new column is there.
+    const again = await run(alice, `select label, bay from shelves`);
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.columns.map((column: Any) => column.name)).toEqual(["label", "bay"]);
+  }, 30_000);
+
+  test("only the view whose table changed is made again", async () => {
+    const oid = async (table: string) =>
+      (
+        await sql<{ oid: number }>`
+          select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = ${querySchema(dev)} and c.relname = ${table}
+        `.execute(data)
+      ).rows[0]?.oid;
+    const before = { shelves: await oid("shelves"), bins: await oid("bins") };
+    expect((await put("bins", { label: { type: "text" }, size: { type: "integer" } })).status).toBe(
+      200,
+    );
+    expect((await run(alice, `select size from bins`)).status).toBe(200);
+    expect(await oid("shelves")).toBe(before.shelves);
+    expect(await oid("bins")).not.toBe(before.bins);
+  });
+});
+
 describe("queries kept by name", () => {
   const save = (path: string, body: object, client = alice) =>
     client.put(`${ws()}/drafts/${path}`, { kind: "query", schemaVersion: 1, body });

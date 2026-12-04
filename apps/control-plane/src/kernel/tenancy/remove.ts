@@ -2,6 +2,7 @@ import { sql } from "@volvel/db";
 import { changingAccess } from "../access-lock.js";
 import type { Audit, Trx } from "../audit.js";
 import { workspaceSchema } from "../data/apply.js";
+import { querySchema } from "../data/query/views.js";
 import { conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { stripIfNoMembership } from "../sign-ins.js";
@@ -38,6 +39,8 @@ async function dropTables(kernel: Kernel, trx: Trx, tenantId: string, workspaceI
   if (workspaceIds.length === 0) return 0;
   const { db } = await kernel.data.within(trx, tenantId);
   for (const id of workspaceIds) {
+    // The query views first: they read the tables, and the schema they are in goes with them.
+    await sql`drop schema if exists ${sql.id(querySchema(id))} cascade`.execute(db);
     await sql`drop schema if exists ${sql.id(workspaceSchema(id))} cascade`.execute(db);
   }
   const gone = await db
