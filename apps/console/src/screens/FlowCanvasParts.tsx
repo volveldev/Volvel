@@ -482,7 +482,7 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
       <Handle type="target" position={Position.Left} isConnectable={false} />
       <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-1.5 pb-1.5">
         <span className="flex min-w-0 items-center gap-1 text-meta text-ink-subtle">
-          <Clock size={12} aria-hidden className="shrink-0" />
+          <Clock size={14} aria-hidden className="shrink-0" />
           <span className="truncate" title={(card.starts ?? []).join(", ")}>
             {(card.starts ?? ["By hand"]).join(" · ")}
           </span>
@@ -521,7 +521,7 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
         </span>
         <span className="flex min-w-0 items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 text-ink-muted">
-            <TableProperties size={12} aria-hidden />
+            <TableProperties size={14} aria-hidden />
             {card.tests ? counted(card.tests, "test") : "No tests"}
           </span>
           {card.place ? (
@@ -614,7 +614,7 @@ export function FolderNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
             }}
             aria-label={`Open the folder ${card.name}`}
           >
-            <FolderOpen size={12} aria-hidden />
+            <FolderOpen size={14} aria-hidden />
             Open
           </button>
         </span>
@@ -632,6 +632,7 @@ export function FolderBoxNode({ data }: NodeProps<CanvasNode>) {
   const card = pipelineData(data);
   const { toggle } = useContext(FolderActions);
   return (
+    // panel-allowed: an open folder is a box drawn on the canvas, behind its models, not a panel.
     <div className="h-full w-full rounded-panel border border-line bg-surface/50">
       <div className="flex items-center gap-2 px-3 pt-2 text-meta text-ink-muted">
         <FolderOpen size={14} aria-hidden className="shrink-0" />
@@ -646,7 +647,7 @@ export function FolderBoxNode({ data }: NodeProps<CanvasNode>) {
           onClick={() => toggle(card.name)}
           aria-label={`Collapse the folder ${card.name}`}
         >
-          <Minimize2 size={12} aria-hidden />
+          <Minimize2 size={14} aria-hidden />
           Collapse
         </button>
       </div>

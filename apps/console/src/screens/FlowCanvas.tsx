@@ -272,7 +272,7 @@ export function FlowCanvas({
                 testId="flow-canvas"
                 readonly={onMove === undefined}
                 onNodesChange={changed}
-                draggable={onMove !== undefined}
+                movable={onMove !== undefined}
                 selectable={onSelect !== undefined || onMove !== undefined}
               >
                 <OpensAtTheStart

@@ -30,7 +30,7 @@ export function CanvasFrame({
   label,
   height,
   onNodesChange,
-  draggable = false,
+  movable = false,
   selectable = false,
   onlyVisible = false,
   edgesFocusable = true,
@@ -46,7 +46,8 @@ export function CanvasFrame({
   /** In pixels, or a CSS length that fills its box. */
   height: number | string;
   onNodesChange?: OnNodesChange<CanvasNode>;
-  draggable?: boolean;
+  /** Cards can be moved, by pointer or by the arrow keys. */
+  movable?: boolean;
   selectable?: boolean;
   /** Draw only what is in view: for a graph of hundreds of nodes (xyflow 13). */
   onlyVisible?: boolean;
@@ -98,7 +99,7 @@ export function CanvasFrame({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={changed}
-        nodesDraggable={draggable}
+        nodesDraggable={movable}
         nodesConnectable={false}
         edgesReconnectable={false}
         elementsSelectable={selectable}

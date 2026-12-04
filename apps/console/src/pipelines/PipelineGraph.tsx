@@ -873,7 +873,7 @@ function Legend({ drafts, highlighting }: { drafts: boolean; highlighting: boole
             <span
               key="card"
               aria-hidden="true"
-              className="inline-block h-3 w-5 shrink-0 rounded-[3px] border border-line-strong border-dashed"
+              className="inline-block h-3 w-5 shrink-0 rounded-inner border border-line-strong border-dashed"
             />,
             "A model only a draft makes",
           ],
@@ -885,7 +885,7 @@ function Legend({ drafts, highlighting }: { drafts: boolean; highlighting: boole
             <span
               key="dim"
               aria-hidden="true"
-              className="inline-block h-3 w-5 shrink-0 rounded-[3px] border border-line bg-raised opacity-40"
+              className="inline-block h-3 w-5 shrink-0 rounded-inner border border-line bg-raised opacity-40"
             />,
             "Outside what is highlighted",
           ],
@@ -906,7 +906,7 @@ function Legend({ drafts, highlighting }: { drafts: boolean; highlighting: boole
       <li className="inline-flex items-center gap-2">
         <span
           aria-hidden="true"
-          className="inline-block h-3 w-5 shrink-0 rounded-[3px] border-2 border-ink-subtle"
+          className="inline-block h-3 w-5 shrink-0 rounded-inner border-2 border-ink-subtle"
         />
         A card's edge is in its status's colour
       </li>
