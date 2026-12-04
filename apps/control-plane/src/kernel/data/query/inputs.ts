@@ -15,6 +15,7 @@ import {
   type VisualQuery,
   widgetRegistry,
 } from "@volvel/manifest";
+import { QueryRefused } from "@volvel/sql";
 import type { ColumnInfo, DataInputDeclaration } from "@volvel/widgets";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../../errors.js";
 import { namedFigures, type ReadableFigure, readFigures } from "../../figures-read.js";
@@ -42,7 +43,6 @@ import {
   rangeOf,
   wordsOf,
 } from "./filters.js";
-import { QueryRefused } from "./parse.js";
 import { checkFor, QUERY_ROWS, type QueryResult, refusal, runQuery } from "./run.js";
 import { type RowsGroup, rowsGroupKey } from "./visual.js";
 import {

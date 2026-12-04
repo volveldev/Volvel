@@ -1257,6 +1257,126 @@ export type InterfaceBody = {
   }[];
 };
 
+/** The body of a model resource's file, version 1. */
+export type ModelBody = {
+  /** What it is for, in plain text. */
+  description?: string;
+  /** One SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line. */
+  sql: string;
+  /** How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`. */
+  writeMode?: "replace" | "append" | "merge";
+  /** For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key. */
+  mergeKey?: string[];
+  /** Notes about the derived table's columns, by name. Each must be a column the SELECT gives. The columns themselves, and their types, are the SELECT's. */
+  columns?: {
+    [name: string]: {
+      /** What the column holds, in plain text. Shown on the column's heading and wherever a page of documentation names the column. */
+      description?: string;
+      /** For a `uuid` column: the table whose rows it holds the IDs of, so that pickers and labels show the row. When that row is deleted, the column is emptied. It may not name a derived table. */
+      references?: string;
+    };
+  };
+  /** The column that stands for a row where it is shown in place of its ID. Left out, its `name`, else its `title`, else its first text column. */
+  display?: string;
+  /** Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads. */
+  rules?: {
+    /** Always `open`. */
+    type: "open";
+  } | {
+    /** Always `owner`. */
+    type: "owner";
+    /** The column holding each row's owner. */
+    column: string;
+  } | {
+    /** Always `rules`. */
+    type: "rules";
+    /** The rules, each saying who it lets in and what it lets them do. */
+    rules: {
+      /** What the rule lets a person do with the rows it matches. */
+      allow: "read" | "write" | "all";
+      /** Which rows, and which people, the rule matches. */
+      when: {
+        /** Always `true`. */
+        everyone: true;
+      } | {
+        /** The column the person is looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
+        column: string;
+        /** Always `principal`. */
+        is: "principal";
+      } | {
+        /** The column the person's groups are looked for in. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
+        column: string;
+        /** Always `groups`. */
+        in: "groups";
+      } | {
+        /** The column that is compared. A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`. */
+        column: string;
+        /** What the column is compared with. */
+        equals: {
+          /** The name of the attribute of the person. */
+          attribute: string;
+        };
+      };
+    }[];
+  };
+  /** Indexes to keep on the derived table, each a list of the columns it covers, to make a lookup by them fast. A merge's key has one of its own. */
+  indexes?: string[][];
+  /** What starts a run, beside a person, the CLI or the API asking for one. A run of a model runs the models that read its table after it. Left out, the model runs only when asked. */
+  triggers?: ({
+    /** Always `schedule`. */
+    type: "schedule";
+    /** Five-field cron expression. */
+    cron: string;
+    /** IANA time zone. Default UTC. */
+    timezone?: string;
+  } | {
+    /** Always `manual`. */
+    type: "manual";
+  } | {
+    /** Always `inputs`. */
+    type: "inputs";
+    /** How long its inputs must have been unchanged before it runs, in seconds. Default 60. */
+    quietSeconds?: number;
+    /** The longest it waits for its inputs to be quiet, in seconds. Past it, it runs. Default 600. */
+    longestWaitSeconds?: number;
+  })[];
+  /** How old the derived table may be. Past it since its last run that succeeded, the table is stale, and an alert is sent. */
+  freshness?: {
+    /** The most time since its last run that succeeded, in seconds. */
+    withinSeconds: number;
+  };
+  /** What the rows of every run must hold to. They are tested after the rows are written and before they are kept: a test that fails keeps the rows there were. */
+  tests?: ({
+    /** Always `not_null`. */
+    type: "not_null";
+    /** The column. */
+    column: string;
+  } | {
+    /** Always `unique`. */
+    type: "unique";
+    /** The column, or the columns taken together. */
+    columns: string[];
+  } | {
+    /** Always `accepted_values`. */
+    type: "accepted_values";
+    /** The column. */
+    column: string;
+    /** The values a row may hold. */
+    values: (string | number | boolean)[];
+  } | {
+    /** Always `references`. */
+    type: "references";
+    /** The column. */
+    column: string;
+    /** The table, or the derived table, whose column holds the values. */
+    table: string;
+    /** The column of that table. Default `id`. */
+    to?: string;
+  })[];
+  /** The model's previous path. Its derived table and the rows it holds go with it. */
+  renamedFrom?: string;
+};
+
 /** The body of a query resource's file, version 1. */
 export type QueryBody = {
   /** What it is for, in plain text. */

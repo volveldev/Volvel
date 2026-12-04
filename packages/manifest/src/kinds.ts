@@ -10,6 +10,7 @@ import { DELAY_MAX_SECONDS, FLOW_DIRECTIONS } from "./flow.js";
 import { FLOW_STARTS, FLOW_STEPS } from "./flow-words.js";
 import { dashboardKind, interfaceKind } from "./page.js";
 import type { KindDefinition, KindRegistry } from "./registry.js";
+import type { TablePolicy } from "./table.js";
 
 export const PERMISSION_PATTERN = "^(\\*|[a-z][a-z0-9_]*):(\\*|read|write)$";
 export const SECRET_NAME_PATTERN = "^[A-Za-z_][A-Za-z0-9_]*$";
@@ -1431,6 +1432,144 @@ const ruleColumn = "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$";
 const ruleColumnHelp =
   " A column of the row, or a column of the row a reference points to, written as the reference and that column: `client.code`. A path may follow a second reference of that row: `pet.client.code`.";
 
+/** Who may read and change a table's rows: a table's `policy`, and a model's `rules` for its derived table. */
+const tablePolicy = {
+  description:
+    "Who may read and change the rows of the table, beyond what a role gives. Left out, the rows are open to whoever the roles allow.",
+  oneOf: [
+    {
+      type: "object",
+      description: "Every row is open to whoever the roles allow.",
+      properties: { type: { const: "open", description: "Always `open`." } },
+      required: ["type"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      description: "A person sees and changes only the rows that name them in a column.",
+      properties: {
+        type: { const: "owner", description: "Always `owner`." },
+        column: {
+          type: "string",
+          pattern: columnName,
+          description: "The column holding each row's owner.",
+        },
+      },
+      required: ["type", "column"],
+      additionalProperties: false,
+    },
+    {
+      type: "object",
+      description:
+        "Rules that match a row's columns against the person asking. A person sees a row when any rule lets them, and changes it when a `write` or `all` rule does.",
+      properties: {
+        type: { const: "rules", description: "Always `rules`." },
+        rules: {
+          type: "array",
+          description: "The rules, each saying who it lets in and what it lets them do.",
+          minItems: 1,
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              allow: {
+                enum: ["read", "write", "all"],
+                description: "What the rule lets a person do with the rows it matches.",
+              },
+              when: {
+                description: "Which rows, and which people, the rule matches.",
+                oneOf: [
+                  {
+                    type: "object",
+                    description: "Every person, for every row.",
+                    properties: {
+                      everyone: { const: true, description: "Always `true`." },
+                    },
+                    required: ["everyone"],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: "object",
+                    description: "A row whose column holds the person asking.",
+                    properties: {
+                      column: {
+                        type: "string",
+                        pattern: ruleColumn,
+                        description: `The column the person is looked for in.${ruleColumnHelp}`,
+                      },
+                      is: { const: "principal", description: "Always `principal`." },
+                    },
+                    required: ["column", "is"],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: "object",
+                    description: "A row whose column holds a group the person is in.",
+                    properties: {
+                      column: {
+                        type: "string",
+                        pattern: ruleColumn,
+                        description: `The column the person's groups are looked for in.${ruleColumnHelp}`,
+                      },
+                      in: { const: "groups", description: "Always `groups`." },
+                    },
+                    required: ["column", "in"],
+                    additionalProperties: false,
+                  },
+                  {
+                    type: "object",
+                    description: "A row whose column equals an attribute of the person.",
+                    properties: {
+                      column: {
+                        type: "string",
+                        pattern: ruleColumn,
+                        description: `The column that is compared.${ruleColumnHelp}`,
+                      },
+                      equals: {
+                        type: "object",
+                        description: "What the column is compared with.",
+                        properties: {
+                          attribute: {
+                            type: "string",
+                            pattern: "^[a-z][a-z0-9_]{0,62}$",
+                            description: "The name of the attribute of the person.",
+                          },
+                        },
+                        required: ["attribute"],
+                        additionalProperties: false,
+                      },
+                    },
+                    required: ["column", "equals"],
+                    additionalProperties: false,
+                  },
+                ],
+              },
+            },
+            required: ["allow", "when"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["type", "rules"],
+      additionalProperties: false,
+    },
+  ],
+};
+
+/** The indexes a table keeps: a table's, and a derived table's. */
+const tableIndexes = {
+  type: "array",
+  maxItems: 20,
+  description:
+    "Indexes to keep, each a list of the columns it covers, to make a lookup by them fast.",
+  items: {
+    type: "array",
+    items: { type: "string", pattern: columnName },
+    minItems: 1,
+    maxItems: 5,
+  },
+};
+
 export const tableKind: KindDefinition = {
   kind: "table",
   schemaVersion: 1,
@@ -1522,146 +1661,307 @@ export const tableKind: KindDefinition = {
         description:
           "The column that stands for a row where another table refers to it, in place of its ID.",
       },
-      policy: {
-        description:
-          "Who may read and change the rows of the table, beyond what a role gives. Left out, the rows are open to whoever the roles allow.",
-        oneOf: [
-          {
-            type: "object",
-            description: "Every row is open to whoever the roles allow.",
-            properties: { type: { const: "open", description: "Always `open`." } },
-            required: ["type"],
-            additionalProperties: false,
-          },
-          {
-            type: "object",
-            description: "A person sees and changes only the rows that name them in a column.",
-            properties: {
-              type: { const: "owner", description: "Always `owner`." },
-              column: {
-                type: "string",
-                pattern: columnName,
-                description: "The column holding each row's owner.",
-              },
-            },
-            required: ["type", "column"],
-            additionalProperties: false,
-          },
-          {
-            type: "object",
-            description:
-              "Rules that match a row's columns against the person asking. A person sees a row when any rule lets them, and changes it when a `write` or `all` rule does.",
-            properties: {
-              type: { const: "rules", description: "Always `rules`." },
-              rules: {
-                type: "array",
-                description: "The rules, each saying who it lets in and what it lets them do.",
-                minItems: 1,
-                maxItems: 20,
-                items: {
-                  type: "object",
-                  properties: {
-                    allow: {
-                      enum: ["read", "write", "all"],
-                      description: "What the rule lets a person do with the rows it matches.",
-                    },
-                    when: {
-                      description: "Which rows, and which people, the rule matches.",
-                      oneOf: [
-                        {
-                          type: "object",
-                          description: "Every person, for every row.",
-                          properties: {
-                            everyone: { const: true, description: "Always `true`." },
-                          },
-                          required: ["everyone"],
-                          additionalProperties: false,
-                        },
-                        {
-                          type: "object",
-                          description: "A row whose column holds the person asking.",
-                          properties: {
-                            column: {
-                              type: "string",
-                              pattern: ruleColumn,
-                              description: `The column the person is looked for in.${ruleColumnHelp}`,
-                            },
-                            is: { const: "principal", description: "Always `principal`." },
-                          },
-                          required: ["column", "is"],
-                          additionalProperties: false,
-                        },
-                        {
-                          type: "object",
-                          description: "A row whose column holds a group the person is in.",
-                          properties: {
-                            column: {
-                              type: "string",
-                              pattern: ruleColumn,
-                              description: `The column the person's groups are looked for in.${ruleColumnHelp}`,
-                            },
-                            in: { const: "groups", description: "Always `groups`." },
-                          },
-                          required: ["column", "in"],
-                          additionalProperties: false,
-                        },
-                        {
-                          type: "object",
-                          description: "A row whose column equals an attribute of the person.",
-                          properties: {
-                            column: {
-                              type: "string",
-                              pattern: ruleColumn,
-                              description: `The column that is compared.${ruleColumnHelp}`,
-                            },
-                            equals: {
-                              type: "object",
-                              description: "What the column is compared with.",
-                              properties: {
-                                attribute: {
-                                  type: "string",
-                                  pattern: "^[a-z][a-z0-9_]{0,62}$",
-                                  description: "The name of the attribute of the person.",
-                                },
-                              },
-                              required: ["attribute"],
-                              additionalProperties: false,
-                            },
-                          },
-                          required: ["column", "equals"],
-                          additionalProperties: false,
-                        },
-                      ],
-                    },
-                  },
-                  required: ["allow", "when"],
-                  additionalProperties: false,
-                },
-              },
-            },
-            required: ["type", "rules"],
-            additionalProperties: false,
-          },
-        ],
-      },
-      indexes: {
-        type: "array",
-        maxItems: 20,
-        description:
-          "Indexes to keep, each a list of the columns it covers, to make a lookup by them fast.",
-        items: {
-          type: "array",
-          items: { type: "string", pattern: columnName },
-          minItems: 1,
-          maxItems: 5,
-        },
-      },
+      policy: tablePolicy,
+      indexes: tableIndexes,
       renamedFrom: { ...path, description: "The table's previous path. Its data is kept." },
     },
     required: ["columns"],
     additionalProperties: false,
   },
 };
+
+/** How a model writes the rows its SELECT gives into its derived table. */
+export const MODEL_WRITE_MODES = ["replace", "append", "merge"] as const;
+export type ModelWriteMode = (typeof MODEL_WRITE_MODES)[number];
+
+/** What starts a model's run, beside a person, the CLI or the API asking for one. */
+export const MODEL_TRIGGER_TYPES = ["schedule", "manual", "inputs"] as const;
+
+/** The basic tests a model's run holds its rows to before they are kept. */
+export const MODEL_TEST_TYPES = ["not_null", "unique", "accepted_values", "references"] as const;
+
+/** The defaults of an `inputs` trigger: how long its inputs are quiet, and the longest it waits. */
+export const MODEL_INPUTS_QUIET_SECONDS = 60;
+export const MODEL_INPUTS_LONGEST_WAIT_SECONDS = 600;
+
+/** The most SQL one model may hold, in characters: as much as a saved query. */
+export const MAX_MODEL_SQL_LENGTH = 20000;
+
+const modelColumn = { type: "string", pattern: columnName, maxLength: 55 };
+
+/**
+ * A model: one SELECT over the workspace's tables, and how its result is
+ * written into the table it builds, its derived table (decisions 0012 and
+ * 0013). The model and its derived table are one resource at one path:
+ * `sales/daily.model.yaml` builds the table `sales/daily`. A folder of models
+ * is a pipeline.
+ *
+ * The derived table's columns are not written here: they are the columns the
+ * SELECT gives, described by Postgres when the model is deployed. What this
+ * says of a column is a note about it (`columns`), never its type.
+ *
+ * What the schema cannot say (a merge has a key, a name is one the SELECT
+ * gives, the SQL is one SELECT over tables that are there, no cycle) is
+ * checked by `checkModels` in `@volvel/sql`, the one validator the CLI, the
+ * control plane and the console share.
+ */
+export const modelKind: KindDefinition = {
+  kind: "model",
+  schemaVersion: 1,
+  body: {
+    type: "object",
+    description:
+      "One SELECT over the workspace's tables, and how its result is written into the table the model builds: its derived table, at the model's path. Kept in a repository as `<path>.model.yaml`, with the SQL as a block under `sql: |`.",
+    properties: {
+      description: aboutIt,
+      sql: {
+        type: "string",
+        minLength: 1,
+        maxLength: MAX_MODEL_SQL_LENGTH,
+        description:
+          "One SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line.",
+      },
+      writeMode: {
+        enum: [...MODEL_WRITE_MODES],
+        description:
+          "How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`.",
+      },
+      mergeKey: {
+        type: "array",
+        minItems: 1,
+        maxItems: 5,
+        uniqueItems: true,
+        items: modelColumn,
+        description:
+          "For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key.",
+      },
+      columns: {
+        type: "object",
+        description:
+          "Notes about the derived table's columns, by name. Each must be a column the SELECT gives. The columns themselves, and their types, are the SELECT's.",
+        propertyNames: { pattern: columnName, maxLength: 55 },
+        maxProperties: 200,
+        additionalProperties: {
+          type: "object",
+          properties: {
+            description: {
+              type: "string",
+              maxLength: 500,
+              description:
+                "What the column holds, in plain text. Shown on the column's heading and wherever a page of documentation names the column.",
+            },
+            references: {
+              ...path,
+              description:
+                "For a `uuid` column: the table whose rows it holds the IDs of, so that pickers and labels show the row. When that row is deleted, the column is emptied. It may not name a derived table.",
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+      display: {
+        type: "string",
+        pattern: columnName,
+        description:
+          "The column that stands for a row where it is shown in place of its ID. Left out, its `name`, else its `title`, else its first text column.",
+      },
+      rules: {
+        ...tablePolicy,
+        description:
+          "Who may read the rows of the derived table, beyond what a role gives, in the shapes of a table's `policy`. Its rules allow `read`: only the model writes the table. Left out, the rows are open to whoever the roles allow, whatever the rules of the tables it reads.",
+      },
+      indexes: {
+        ...tableIndexes,
+        description:
+          "Indexes to keep on the derived table, each a list of the columns it covers, to make a lookup by them fast. A merge's key has one of its own.",
+      },
+      triggers: {
+        type: "array",
+        maxItems: 10,
+        description:
+          "What starts a run, beside a person, the CLI or the API asking for one. A run of a model runs the models that read its table after it. Left out, the model runs only when asked.",
+        items: {
+          oneOf: [
+            {
+              type: "object",
+              description: "At the times a cron expression gives.",
+              properties: {
+                type: { const: "schedule", description: "Always `schedule`." },
+                cron: {
+                  type: "string",
+                  maxLength: 120,
+                  description: "Five-field cron expression.",
+                },
+                timezone: {
+                  type: "string",
+                  maxLength: 64,
+                  description: "IANA time zone. Default UTC.",
+                },
+              },
+              required: ["type", "cron"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              description:
+                "Only when a person, the CLI or the API asks. Said to make plain that nothing else starts it.",
+              properties: { type: { const: "manual", description: "Always `manual`." } },
+              required: ["type"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              description:
+                "When a table it reads has changed, once the changes have stopped for a while, or have gone on for the longest it waits.",
+              properties: {
+                type: { const: "inputs", description: "Always `inputs`." },
+                quietSeconds: {
+                  type: "integer",
+                  minimum: 0,
+                  maximum: 86400,
+                  description: `How long its inputs must have been unchanged before it runs, in seconds. Default ${MODEL_INPUTS_QUIET_SECONDS}.`,
+                },
+                longestWaitSeconds: {
+                  type: "integer",
+                  minimum: 1,
+                  maximum: 86400,
+                  description: `The longest it waits for its inputs to be quiet, in seconds. Past it, it runs. Default ${MODEL_INPUTS_LONGEST_WAIT_SECONDS}.`,
+                },
+              },
+              required: ["type"],
+              additionalProperties: false,
+            },
+          ],
+        },
+      },
+      freshness: {
+        type: "object",
+        description:
+          "How old the derived table may be. Past it since its last run that succeeded, the table is stale, and an alert is sent.",
+        properties: {
+          withinSeconds: {
+            type: "integer",
+            minimum: 60,
+            maximum: 31536000,
+            description: "The most time since its last run that succeeded, in seconds.",
+          },
+        },
+        required: ["withinSeconds"],
+        additionalProperties: false,
+      },
+      tests: {
+        type: "array",
+        maxItems: 50,
+        description:
+          "What the rows of every run must hold to. They are tested after the rows are written and before they are kept: a test that fails keeps the rows there were.",
+        items: {
+          oneOf: [
+            {
+              type: "object",
+              description: "No row leaves the column empty.",
+              properties: {
+                type: { const: "not_null", description: "Always `not_null`." },
+                column: { ...modelColumn, description: "The column." },
+              },
+              required: ["type", "column"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              description: "No two rows hold the same values in the columns.",
+              properties: {
+                type: { const: "unique", description: "Always `unique`." },
+                columns: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 5,
+                  uniqueItems: true,
+                  items: modelColumn,
+                  description: "The column, or the columns taken together.",
+                },
+              },
+              required: ["type", "columns"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              description: "Every value in the column is one of a list. An empty one passes.",
+              properties: {
+                type: { const: "accepted_values", description: "Always `accepted_values`." },
+                column: { ...modelColumn, description: "The column." },
+                values: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 200,
+                  uniqueItems: true,
+                  items: { type: ["string", "number", "boolean"] },
+                  description: "The values a row may hold.",
+                },
+              },
+              required: ["type", "column", "values"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              description:
+                "Every value in the column is in a column of another table. An empty one passes.",
+              properties: {
+                type: { const: "references", description: "Always `references`." },
+                column: { ...modelColumn, description: "The column." },
+                table: {
+                  ...path,
+                  description: "The table, or the derived table, whose column holds the values.",
+                },
+                to: { ...modelColumn, description: "The column of that table. Default `id`." },
+              },
+              required: ["type", "column", "table"],
+              additionalProperties: false,
+            },
+          ],
+        },
+      },
+      renamedFrom: {
+        ...path,
+        description:
+          "The model's previous path. Its derived table and the rows it holds go with it.",
+      },
+    },
+    required: ["sql"],
+    additionalProperties: false,
+  },
+};
+
+/** One of a model's triggers. */
+export type ModelTrigger =
+  | { type: "schedule"; cron: string; timezone?: string }
+  | { type: "manual" }
+  | { type: "inputs"; quietSeconds?: number; longestWaitSeconds?: number };
+
+/** One of a model's tests. */
+export type ModelTest =
+  | { type: "not_null"; column: string }
+  | { type: "unique"; columns: string[] }
+  | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
+  | { type: "references"; column: string; table: string; to?: string };
+
+/** The body of a `model` manifest, version 1. */
+export interface ModelBody {
+  description?: string;
+  sql: string;
+  /** Left out, `replace`. */
+  writeMode?: ModelWriteMode;
+  /** For `merge` only. */
+  mergeKey?: string[];
+  columns?: Record<string, { description?: string; references?: string }>;
+  display?: string;
+  /** The derived table's row rules, in the shapes of a table's `policy`. */
+  rules?: TablePolicy;
+  indexes?: string[][];
+  triggers?: ModelTrigger[];
+  freshness?: { withinSeconds: number };
+  tests?: ModelTest[];
+  renamedFrom?: string;
+}
 
 export const dataSourceKind: KindDefinition = {
   kind: "data_source",
@@ -2121,6 +2421,8 @@ export const platformKinds: KindDefinition[] = [
   connectionGroupKind,
   variableKind,
   tableKind,
+  // After the tables a model reads, and before the queries that may read the table it builds.
+  modelKind,
   queryKind,
   dataSourceKind,
   eventKind,

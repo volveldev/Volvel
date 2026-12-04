@@ -1,0 +1,285 @@
+import { modelKind, modelPlace, parseResourceFiles, renderResourceFiles } from "@volvel/manifest";
+import { describe, expect, test } from "vitest";
+import {
+  checkModels,
+  type ModelInput,
+  type ModelScope,
+  modelProblemText,
+  modelsOf,
+  nearestNames,
+} from "./models.js";
+
+const tables: ModelScope = { tables: new Set(["orders", "customers", "sales/regions"]) };
+const model = (path: string, sql: string, more: Partial<ModelInput["body"]> = {}): ModelInput => ({
+  path,
+  body: { sql, ...more },
+});
+const messages = async (models: ModelInput[], scope = tables) =>
+  (await checkModels(models, scope)).problems.map(modelProblemText);
+
+describe("what a model may be", () => {
+  test("one SELECT over tables and other models' tables passes, and the graph is read from the SQL", async () => {
+    const { problems, graph } = await checkModels(
+      [
+        model(
+          "sales/weekly",
+          "select date_trunc('week', day) as week, sum(total) as total from \"sales/daily\" group by 1",
+        ),
+        model(
+          "sales/daily",
+          "select o.created_at::date as day, c.region, sum(o.amount) as total\nfrom orders o join customers c on c.id = o.customer\ngroup by 1, 2",
+          { writeMode: "merge", mergeKey: ["day", "region"] },
+        ),
+        model("top", 'with w as (select * from "sales/weekly") select week, total from w'),
+      ],
+      tables,
+    );
+    expect(problems).toEqual([]);
+    expect(graph.order).toEqual(["sales/daily", "sales/weekly", "top"]);
+    expect(graph.edges).toEqual([
+      { from: "sales/daily", to: "sales/weekly" },
+      { from: "sales/weekly", to: "top" },
+    ]);
+    const daily = graph.models.find((one) => one.path === "sales/daily");
+    expect(daily).toMatchObject({ folder: "sales", writeMode: "merge" });
+    expect(daily?.inputs).toEqual([
+      { name: "orders", line: 2, column: 6, kind: "table" },
+      { name: "customers", line: 2, column: 20, kind: "table" },
+    ]);
+    // A name a WITH defines is not a table it reads.
+    expect(graph.models.find((one) => one.path === "top")?.inputs.map((one) => one.name)).toEqual([
+      "sales/weekly",
+    ]);
+    expect(graph.models.find((one) => one.path === "top")?.folder).toBe("");
+  });
+
+  test("SQL a query may not run is refused with a query's reasons, on its line", async () => {
+    expect(await messages([model("a", "select 1 as one;\ndelete from orders")])).toEqual([
+      "a (model): /body/sql: One query at a time: this holds several.",
+    ]);
+    expect(await messages([model("a", "select pg_sleep(1) as s from orders")])).toEqual([
+      "a (model): /body/sql line 1, column 8 of the SQL: The function pg_sleep() is not one a query may call. Aggregates, window functions and the functions for numbers, text, dates, arrays and JSON are.",
+    ]);
+    expect(await messages([model("a", "select id as x from orders where $1")])).toEqual([
+      "a (model): /body/sql: A model is given nothing when it runs, so its SQL takes no parameters: it uses $1.",
+    ]);
+  });
+
+  test("an unknown table is said where it is named, with the names nearest it", async () => {
+    expect(await messages([model("a", "select id as x\nfrom ordrs join regions on true")])).toEqual(
+      [
+        'a (model): /body/sql line 2, column 6 of the SQL: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+        'a (model): /body/sql line 2, column 17 of the SQL: There is no table "regions" in this workspace, and no model builds one. Did you mean "sales/regions"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+      ],
+    );
+    expect(nearestNames("zzz", ["orders"])).toEqual([]);
+  });
+
+  test("a model may not read its own table, and models may not read each other in a circle", async () => {
+    expect(await messages([model("a", "select x from a")])).toEqual([
+      'a (model): /body/sql line 1, column 15 of the SQL: A model may not read the table it builds, "a". Read the tables its rows come from.',
+    ]);
+    const circle = await messages([
+      model("p/a", 'select x from "p/c"'),
+      model("p/b", 'select x from "p/a"'),
+      model("p/c", 'select x from\n"p/b"'),
+      model("p/d", 'select x from "p/c"'),
+    ]);
+    expect(circle).toEqual([
+      'p/a (model): /body/sql line 1, column 15 of the SQL: Models may not read each other in a circle: "p/a" reads "p/c", which reads "p/b", which reads "p/a". One of them has to read what the others read, not their tables.',
+      'p/b (model): /body/sql line 1, column 15 of the SQL: Models may not read each other in a circle: "p/b" reads "p/a", which reads "p/c", which reads "p/b". One of them has to read what the others read, not their tables.',
+      'p/c (model): /body/sql line 2, column 1 of the SQL: Models may not read each other in a circle: "p/c" reads "p/b", which reads "p/a", which reads "p/c". One of them has to read what the others read, not their tables.',
+    ]);
+    const { graph } = await checkModels(
+      [
+        model("p/a", 'select x from "p/b"'),
+        model("p/b", 'select x from "p/a"'),
+        model("q", "select 1 as x"),
+      ],
+      tables,
+    );
+    expect(graph.order).toEqual(["q"]);
+  });
+
+  test("a model may not have a custom table's path, and a merge has a key", async () => {
+    expect(await messages([model("orders", "select 1 as x")])).toEqual([
+      "orders (model): /path: \"orders\" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.",
+    ]);
+    expect(await messages([model("a", "select 1 as x", { writeMode: "merge" })])).toEqual([
+      "a (model): /body/mergeKey: A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
+    ]);
+    expect(
+      await messages([model("a", "select 1 as x", { writeMode: "append", mergeKey: ["x"] })]),
+    ).toEqual([
+      "a (model): /body/mergeKey: Only a merge takes a key. This model appends its rows: take `mergeKey` out, or make it `writeMode: merge`.",
+    ]);
+  });
+
+  test("the columns it gives are named, once, with names a column may have", async () => {
+    expect(
+      await messages([
+        model(
+          "a",
+          'select 1, id, amount as "Total", amount, amount as created_at, count(*), now()\nfrom orders',
+        ),
+      ]),
+    ).toEqual([
+      "a (model): /body/sql line 1, column 8 of the SQL: This column has no name. Name it with AS, as the derived table's column is to be called: `… as total`.",
+      "a (model): /body/sql line 1, column 11 of the SQL: `id` is a column every derived table has of its own. Give this one another name with AS.",
+      'a (model): /body/sql line 1, column 15 of the SQL: "Total" cannot be a column\'s name: a name is small letters, digits and `_`, from a letter, at most 55. Name it with AS.',
+      "a (model): /body/sql line 1, column 42 of the SQL: `created_at` is a column every derived table has of its own. Give this one another name with AS.",
+    ]);
+    expect(await messages([model("a", "select amount, o.amount from orders o")])).toEqual([
+      "a (model): /body/sql line 1, column 16 of the SQL: The SELECT gives `amount` twice. Name one of them otherwise with AS.",
+    ]);
+    // What a star gives is the database's to say, when the model is deployed.
+    expect(await messages([model("a", "select *, 1 from orders")])).toEqual([]);
+    // A set operation is named by its first SELECT; a cast and a CASE by what is inside.
+    expect(
+      await messages([
+        model(
+          "a",
+          "select amount::text, case when true then 1 else 2 end, coalesce(1, 2) from orders union all select 1, 2, 3",
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  test("every column the body names is one the SELECT gives", async () => {
+    expect(
+      await messages([
+        model(
+          "a",
+          "select region, sum(amount) as total, max(customer) as customer from orders group by 1",
+          {
+            writeMode: "merge",
+            mergeKey: ["regoin"],
+            columns: { totl: { description: "x" }, customer: { references: "customers" } },
+            display: "region",
+            indexes: [["total", "nope"]],
+            rules: { type: "owner", column: "owner" },
+            tests: [
+              { type: "not_null", column: "region" },
+              { type: "unique", columns: ["region", "day"] },
+            ],
+          },
+        ),
+      ]),
+    ).toEqual([
+      "a (model): /body/mergeKey/0: names `regoin`, which the SELECT does not give. Did you mean `region`? It gives `region`, `total`, `customer`.",
+      "a (model): /body/columns/totl: names `totl`, which the SELECT does not give. Did you mean `total`? It gives `region`, `total`, `customer`.",
+      "a (model): /body/indexes/0/1: names `nope`, which the SELECT does not give. It gives `region`, `total`, `customer`.",
+      "a (model): /body/rules/column: names `owner`, which the SELECT does not give. It gives `region`, `total`, `customer`.",
+      "a (model): /body/tests/1/columns/1: names `day`, which the SELECT does not give. It gives `region`, `total`, `customer`.",
+    ]);
+  });
+
+  test("references, rules and triggers say what a derived table can be", async () => {
+    expect(
+      await messages([
+        model("a", "select 1 as x", {
+          columns: { x: { references: "b" } },
+          rules: { type: "rules", rules: [{ allow: "write", when: { everyone: true } }] },
+          triggers: [
+            { type: "manual" },
+            { type: "inputs", quietSeconds: 120, longestWaitSeconds: 60 },
+            { type: "inputs" },
+          ],
+          tests: [{ type: "references", column: "x", table: "nowhere" }],
+        }),
+        model("b", "select 1 as y"),
+      ]),
+    ).toEqual([
+      'a (model): /body/columns/x/references: "b" is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.',
+      "a (model): /body/rules/rules/0/allow: A derived table is written only by its model, so a rule of it allows `read`.",
+      "a (model): /body/triggers/2: A model has one `inputs` trigger at most.",
+      "a (model): /body/triggers/0: `manual` says that only a person, the CLI or the API starts the model, so it is the only trigger. Take it out to keep the others.",
+      "a (model): /body/triggers/1/longestWaitSeconds: The longest wait is shorter than the quiet time, so the model would never wait for its inputs to be quiet. Make it as long as `quietSeconds` at least.",
+      'a (model): /body/tests/0/table: There is no table "nowhere" in this workspace, and no model builds one.',
+    ]);
+  });
+
+  test("a draft's SQL is checked, and what it names is not", async () => {
+    expect(
+      await messages([model("a", "select x from not_yet")], { tables: new Set(), anyTable: true }),
+    ).toEqual([]);
+    expect(
+      await messages([model("a", "select x from not_yet where")], {
+        tables: new Set(),
+        anyTable: true,
+      }),
+    ).toEqual(["a (model): /body/sql line 1, column 27 of the SQL: syntax error at end of input"]);
+  });
+});
+
+describe("a model's problem is said on its file's line", () => {
+  const file = (sql: string, header = "|", mode = "replace") =>
+    `# Daily sales.\nschemaVersion: 1\nbody:\n  description: x\n  sql: ${header}\n${sql}\n  writeMode: ${mode}\n`;
+  const placed = async (content: string) => {
+    const result = modelPlace("platform/sales/daily.model.yaml", content);
+    if (!result || !("place" in result)) throw new Error(JSON.stringify(result));
+    const { manifests, problems } = parseResourceFiles([
+      { path: "sales/daily.model.yaml", content },
+    ]);
+    expect(problems).toEqual([]);
+    const { models, scope } = modelsOf(manifests, {
+      places: new Map([["sales/daily", result.place]]),
+      tables: ["orders"],
+    });
+    return (await checkModels(models, scope)).problems.map(modelProblemText);
+  };
+
+  test("a SQL line is the file's line under the block, and its column past the indent", async () => {
+    expect(
+      await placed(file("    select day,\n      ordrs.total\n    from ordrs", "|", "merge")),
+    ).toEqual([
+      "platform/sales/daily.model.yaml:9: A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
+      'platform/sales/daily.model.yaml:8:10: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+    ]);
+  });
+
+  test("blank lines first, an explicit indent, CRLF, tabs and text that is not ASCII", async () => {
+    const at = (content: string) => placed(content).then((lines) => lines[0]);
+    expect(await at(file("\n\n    select 1 as x from ordrs"))).toMatch(
+      /^platform\/sales\/daily\.model\.yaml:8:24: There is no table "ordrs"/,
+    );
+    expect(await at(file("      select 1 as x\n    from ordrs", "|2"))).toMatch(
+      /^platform\/sales\/daily\.model\.yaml:7:10: There is no table "ordrs"/,
+    );
+    expect(await at(file("    select 1 as x\n    from ordrs").replace(/\n/g, "\r\n"))).toMatch(
+      /^platform\/sales\/daily\.model\.yaml:7:10: There is no table "ordrs"/,
+    );
+    expect(await at(file("    select\t1 as x,\t'é→' as y from ordrs"))).toMatch(
+      /^platform\/sales\/daily\.model\.yaml:6:35: There is no table "ordrs"/,
+    );
+  });
+
+  test("SQL that is not a literal block is refused on the key's line", () => {
+    const folded = "schemaVersion: 1\nbody:\n  sql: >\n    select 1\n    as x\n";
+    const plain = "schemaVersion: 1\nbody:\n  description: x\n  sql: select 1 as x\n";
+    for (const [content, line] of [
+      [folded, 3],
+      [plain, 4],
+    ] as const) {
+      expect(modelPlace("m.model.yaml", content)).toEqual({
+        problem: `m.model.yaml:${line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
+      });
+      expect(parseResourceFiles([{ path: "m.model.yaml", content }]).problems).toEqual([
+        `m.model.yaml:${line}: Write the SQL as a block, \`sql: |\`, with the SQL on the lines below it, so that a problem in it is reported on its line.`,
+      ]);
+    }
+  });
+
+  test("the console writes a model's SQL as a block however short, and reads it back the same", () => {
+    for (const sql of ["select 1 as x", "select 1 as x\n", "  select 1 as x\nfrom t", "a\r\nb"]) {
+      const [written] = renderResourceFiles(
+        [{ kind: "model", schemaVersion: 1, path: "m", ownership: "ui", body: { sql } }],
+        [modelKind],
+      );
+      expect(written?.content).toMatch(/sql: \|/);
+      const back = parseResourceFiles([written as { path: string; content: string }]);
+      expect(back.problems).toEqual([]);
+      expect(back.manifests[0]?.body.sql).toBe(sql.replace(/\r\n/g, "\n"));
+    }
+  });
+});

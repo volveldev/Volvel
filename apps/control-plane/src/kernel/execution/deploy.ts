@@ -995,7 +995,8 @@ async function suspectedRenames(
     const successors = created.filter((manifest) => manifest.kind === row.kind);
     if (successors.length === 0) continue;
     if (
-      row.kind === "table" &&
+      // A model's derived table moves with the model, as a table's rows move with it.
+      (row.kind === "table" || row.kind === "model") &&
       successors.some(
         (manifest) => (manifest.body as { renamedFrom?: string }).renamedFrom === row.path,
       )
@@ -1032,7 +1033,7 @@ async function suspectedRenames(
       .limit(1)
       .executeTakeFirst();
     if (binding) holds.push("access given to it");
-    if (row.kind === "table") {
+    if (row.kind === "table" || row.kind === "model") {
       const table = catalog.find(
         (candidate) => candidate.name === row.path && candidate.status === "active",
       );
@@ -1124,6 +1125,8 @@ const KIND_ORDER = [
   "variable",
   "table",
   "query",
+  // After the tables it reads. Among models, the order is the graph's (#399).
+  "model",
   "data_source",
   "event",
   "script",

@@ -694,6 +694,26 @@ export function defineQuery(options: QueryOptions): ResourceDefinition {
   return resource("query", options, () => compact(bodyOf(options)));
 }
 
+/**
+ * What `defineModel` takes: its path, which is the path of the table it builds; one SELECT;
+ * how its rows are written; and its notes, rules, triggers and tests. The SELECT names a table,
+ * or another model's derived table, by its path, in double quotes when it has a `/` or a `-`.
+ */
+export type ModelOptions = ResourceNames & {
+  /** The model's path, and its derived table's: for example `sales/daily`. */
+  path: string;
+} & Take<Kinds.ModelBody>;
+
+/**
+ * Declares a model: one SELECT over the workspace's tables, and how its result is written
+ * into the table it builds, its derived table. Only the model writes that table; apps,
+ * dashboards, queries and scripts read it as any table. Models in one folder are a pipeline,
+ * and run in the order they read each other. The same checks as `<path>.model.yaml` hold.
+ */
+export function defineModel(options: ModelOptions): ResourceDefinition {
+  return resource("model", options, () => compact(bodyOf(options)));
+}
+
 /** What `defineEvent` takes: the event's name and the schema of its payload. */
 export type EventOptions<Payload extends z.ZodType> = ResourceNames & {
   /** The event's name, for example `orders/placed`. */

@@ -13,6 +13,7 @@ import {
   defineFlow,
   defineForm,
   defineInterface,
+  defineModel,
   defineQuery,
   defineRole,
   defineSchedule,
@@ -126,6 +127,35 @@ const examples: Record<string, ResourceDefinition[]> = {
       description: "x",
       pages: [{ id: "home", title: "Home", widgets: [] }],
     }),
+  ],
+  model: [
+    defineModel({
+      path: "sales/daily",
+      description: "x",
+      sql: "select day, region, sum(total) as total from orders group by day, region",
+      writeMode: "merge",
+      mergeKey: ["day", "region"],
+      columns: { total: { description: "x", references: "orders" } },
+      display: "region",
+      rules: {
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "region", is: "principal" } }],
+      },
+      indexes: [["region"]],
+      triggers: [
+        { type: "schedule", cron: "0 6 * * *", timezone: "UTC" },
+        { type: "inputs", quietSeconds: 60, longestWaitSeconds: 600 },
+      ],
+      freshness: { withinSeconds: 86400 },
+      tests: [
+        { type: "not_null", column: "day" },
+        { type: "unique", columns: ["day", "region"] },
+        { type: "accepted_values", column: "region", values: ["north", "south"] },
+        { type: "references", column: "region", table: "regions", to: "code" },
+      ],
+      renamedFrom: "sales/old",
+    }),
+    defineModel({ path: "sales/manual", sql: "select 1 as one", triggers: [{ type: "manual" }] }),
   ],
   query: [
     defineQuery({

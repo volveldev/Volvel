@@ -60,6 +60,11 @@ export const API_TAGS = [
   { name: "secrets", description: "Secrets of a workspace. Their values are never read back." },
   { name: "data", description: "Tables, their rows and the queries over them." },
   { name: "data sources", description: "Connections to databases that queries read from." },
+  {
+    name: "pipelines",
+    description:
+      "Models, the derived tables they build from the workspace's tables, and the order they run in.",
+  },
   { name: "files", description: "Files stored in a workspace." },
   { name: "apps", description: "Apps, the interfaces they serve and their sign-in pages." },
   { name: "dashboards", description: "Dashboards and what their widgets show." },

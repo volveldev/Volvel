@@ -1,0 +1,21 @@
+{
+  "name": "@volvel/sql",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reads the SQL a tenant writes, by Postgres's own parser, and says whether it may run: a saved query, or a model. The one check the CLI, the control plane and the console share.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@volvel/manifest": "workspace:*",
+    "pgsql-parser": "18.4.5"
+  },
+  "sideEffects": false
+}

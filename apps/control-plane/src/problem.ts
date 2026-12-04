@@ -19,6 +19,17 @@ export const ProblemIssue = Type.Object({
   field: Type.Optional(Type.String()),
   range: Type.Optional(Type.Object({ start: Type.Integer(), end: Type.Integer() })),
   sentence: Type.Optional(Type.String()),
+  model: Type.Optional(
+    Type.String({ description: "For a problem with a model: the model's path." }),
+  ),
+  line: Type.Optional(
+    Type.Integer({
+      description: "For a problem in a model's SQL: the line of the SQL it is on, from 1.",
+    }),
+  ),
+  column: Type.Optional(
+    Type.Integer({ description: "For a problem in a model's SQL: the column, from 1." }),
+  ),
 });
 export type ProblemIssue = Static<typeof ProblemIssue>;
 

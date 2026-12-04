@@ -49,6 +49,7 @@
     "@volvel/example-acme": "workspace:*",
     "@volvel/manifest": "workspace:*",
     "@volvel/markup": "workspace:*",
+    "@volvel/sql": "workspace:*",
     "@volvel/worker": "workspace:*"
   }
 }

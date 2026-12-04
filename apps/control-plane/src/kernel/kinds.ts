@@ -2,17 +2,20 @@ import { newId } from "@volvel/db";
 import {
   checkTable,
   type KindRegistry,
+  MODEL_KIND,
+  type ModelBody,
   type QueryBody,
   registerPlatformKinds,
   type TableBody,
   TENANT_FOLDER,
   TENANT_KINDS,
 } from "@volvel/manifest";
+import { checkModels, checkQuery, QueryRefused } from "@volvel/sql";
 import type { Trx } from "./audit.js";
 import { applyTable, retireTable } from "./data/apply.js";
-import { checkQuery, QueryRefused } from "./data/query/parse.js";
 import type { DataStores } from "./data/stores.js";
 import { badRequest } from "./errors.js";
+import { modelIssue } from "./models.js";
 import { resolveResource } from "./resolve.js";
 
 export interface AppliedResource {
@@ -234,9 +237,26 @@ const queryHook: KindHook = {
   },
 };
 
+/**
+ * A model is read when it is stored, as a query is: its body, and its SQL as one SELECT that may
+ * run. What it reads, and the circle it may close, are checked with the rest of the workspace by
+ * whoever stores it: `storeBundle` for a deploy, the resource route for a model saved alone.
+ * Its derived table is #399's.
+ */
+const modelHook: KindHook = {
+  async apply(_trx, resource) {
+    const { problems } = await checkModels(
+      [{ path: resource.path, body: resource.body as unknown as ModelBody }],
+      { tables: new Set(), anyTable: true },
+    );
+    if (problems.length > 0) throw badRequest("The model is not valid.", problems.map(modelIssue));
+  },
+};
+
 /** The hook that makes a table resource's definition real, wherever the tenant's tables live. */
 export function registerDataHooks(hooks: Map<string, KindHook>, data: DataStores) {
   hooks.set("query", queryHook);
+  hooks.set(MODEL_KIND, modelHook);
   hooks.set("table", {
     async apply(trx, resource) {
       // A bundle's tables were checked when it was built. A table saved in the console was not.

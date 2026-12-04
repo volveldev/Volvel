@@ -1,8 +1,8 @@
 import { CompiledQuery, sql } from "@volvel/db";
+import { type CheckedQuery, checkQuery, QueryRefused } from "@volvel/sql";
 import { badRequest, HttpError } from "../../errors.js";
 import type { Kernel } from "../../kernel.js";
 import { type DataScope, withData } from "../rows.js";
-import { type CheckedQuery, checkQuery, QueryRefused } from "./parse.js";
 import { viewName } from "./view-name.js";
 import { ensureQueryViews } from "./views.js";
 
