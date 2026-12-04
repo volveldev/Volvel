@@ -6,6 +6,8 @@ import { putDraft } from "../kit/draftApi.ts";
 import { keepPlace } from "../kit/focus.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { ownershipWord } from "../kit/ownership.ts";
+import { ImpactPreview, type ImpactTable } from "../kit/pipelines.tsx";
+import type { Reference } from "../kit/references.tsx";
 import { navigate } from "../router.tsx";
 
 export interface NamedResource {
@@ -228,6 +230,43 @@ function IdentityForm({
     };
   }, [root, row.kind, row.path]);
 
+  // For a model: what reads the table it builds, which a rename moves (#403). Shown before the
+  // path is changed, so every reader is seen first.
+  const [impact, setImpact] = useState<{ tables?: ImpactTable[]; error?: string }>({});
+  const [askedImpact, setAskedImpact] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Try again asks again
+  useEffect(() => {
+    if (row.kind !== "model") return;
+    let current = true;
+    setImpact({});
+    api
+      .get<{ items: Reference[] }>(
+        `${root}/references?kind=table&name=${encodeURIComponent(row.path)}&drafts=true`,
+      )
+      .then(
+        (found) =>
+          current &&
+          setImpact({
+            tables: [
+              {
+                path: row.path,
+                builtBy: row.path,
+                readers: found.items.map((one) => ({
+                  kind: one.by.kind,
+                  path: one.by.path,
+                  how: one.how,
+                  ...(one.draft ? { draft: true } : {}),
+                })),
+              },
+            ],
+          }),
+      )
+      .catch((error) => current && setImpact({ error: failureText(error) }));
+    return () => {
+      current = false;
+    };
+  }, [root, row.kind, row.path, askedImpact]);
+
   useEffect(() => {
     let current = true;
     const missing = (error: unknown) => {
@@ -328,6 +367,23 @@ function IdentityForm({
         />
       )}
       {moved && naming.length > 0 ? <NamingList dashboards={naming} /> : null}
+      {row.kind === "model" ? (
+        <div className="flex flex-col gap-1 text-body-sm">
+          <ImpactPreview
+            action="rename"
+            link={link}
+            tables={impact.tables}
+            error={impact.error}
+            onRetry={() => setAskedImpact((n) => n + 1)}
+          />
+          {impact.tables?.some((one) => one.readers.some((reader) => reader.kind === "model")) ? (
+            <p className="m-0 text-ink-muted">
+              A model that names it in its SQL is not changed: change its SQL to the new path, or
+              its check fails at the deploy.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {problem ? <Notice tone="danger">{problem}</Notice> : null}
       <div className="flex flex-wrap justify-end gap-2">
         <Button type="button" onClick={onClose}>

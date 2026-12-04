@@ -53,6 +53,22 @@ describe("what a model may be", () => {
     expect(graph.models.find((one) => one.path === "top")?.folder).toBe("");
   });
 
+  test("each node says the columns its SELECT gives, when that is known without the database", async () => {
+    const { graph } = await checkModels(
+      [
+        model("a", "select amount, region as area, sum(amount) as total from orders group by 1, 2"),
+        model("b", "select * from orders"),
+      ],
+      tables,
+    );
+    expect(graph.models.find((one) => one.path === "a")?.columns).toEqual([
+      "amount",
+      "area",
+      "total",
+    ]);
+    expect(graph.models.find((one) => one.path === "b")?.columns).toBeUndefined();
+  });
+
   test("SQL a query may not run is refused with a query's reasons, on its line", async () => {
     expect(await messages([model("a", "select 1 as one;\ndelete from orders")])).toEqual([
       "a (model): /body/sql: One query at a time: this holds several.",

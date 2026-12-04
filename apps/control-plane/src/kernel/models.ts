@@ -4,6 +4,7 @@ import {
   type ModelCheck,
   type ModelInput,
   type ModelProblem,
+  type ModelRead,
   modelProblemText,
 } from "@volvel/sql";
 import type { ProblemIssue } from "../problem.js";
@@ -143,13 +144,19 @@ export async function checkWorkspaceModel(
   db: Db | Trx,
   workspaceId: string,
   model: { path: string; body: ModelBody; renamedFrom?: string },
-): Promise<ProblemIssue[]> {
+): Promise<{ problems: ProblemIssue[]; inputs: ModelRead[]; columns: string[] | null }> {
   const { tables, models } = await workspaceModels(db, workspaceId, true);
   const others = models.filter((one) => one.path !== model.path && one.path !== model.renamedFrom);
-  const { problems } = await checkModels([...others, { path: model.path, body: model.body }], {
-    tables,
-  });
-  return problems.filter((problem) => problem.model === model.path).map(modelIssue);
+  const { problems, graph } = await checkModels(
+    [...others, { path: model.path, body: model.body }],
+    { tables },
+  );
+  const node = graph.models.find((one) => one.path === model.path);
+  return {
+    problems: problems.filter((problem) => problem.model === model.path).map(modelIssue),
+    inputs: node?.inputs ?? [],
+    columns: node?.columns ?? null,
+  };
 }
 
 /**

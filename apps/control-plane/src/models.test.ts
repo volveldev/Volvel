@@ -294,3 +294,144 @@ describe("a deploy", () => {
     ]);
   });
 });
+
+describe("what the editor asks of a model: what it reads, and a sample of its rows", () => {
+  const sqlOf = "select region, amount\nfrom orders\nwhere amount > 0;  ";
+
+  test("the check says the tables the SQL reads, the columns it gives, and what a preview allows", async () => {
+    const checked = await alice.post(`${ws()}/models/check`, {
+      path: "reads",
+      body: { sql: 'select o.region, o.amount as total\nfrom orders o, "sales/daily", ghost' },
+    });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    expect(checked.body.inputs).toEqual([
+      { name: "orders", line: 2, column: 6, kind: "table" },
+      { name: "sales/daily", line: 2, column: 16, kind: "model" },
+      { name: "ghost", line: 2, column: 31, kind: "unknown" },
+    ]);
+    expect(checked.body.columns).toEqual(["region", "total"]);
+    expect(checked.body.preview).toEqual({ timeoutSeconds: expect.any(Number), mostRows: 1000 });
+    const star = await alice.post(`${ws()}/models/check`, {
+      path: "reads",
+      body: { sql: "select * from orders" },
+    });
+    expect(star.body.columns).toBeNull();
+    // A body the schema refuses reads nothing, and still says what a preview allows.
+    const shape = await alice.post(`${ws()}/models/check`, {
+      path: "reads",
+      body: { sql: "select 1 as one", writeMode: "upsert" },
+    });
+    expect(shape.body.inputs).toEqual([]);
+    expect(shape.body.columns).toBeNull();
+    expect(shape.body.preview.mostRows).toBe(1000);
+  });
+
+  test("a preview returns columns and rows, honours the limit, and finds a key that repeats", async () => {
+    for (const [region, amount] of [
+      ["north", 5],
+      ["north", 7],
+      ["south", 3],
+      ["east", 9],
+    ] as const) {
+      const row = await alice.post(`${ws()}/rows/orders`, { region, amount });
+      expect(row.status, JSON.stringify(row.body)).toBeLessThan(300);
+    }
+    const plain = await alice.post(`${ws()}/models/preview`, { sql: sqlOf });
+    expect(plain.status, JSON.stringify(plain.body)).toBe(200);
+    expect(plain.body.columns.map((one: Any) => one.name)).toEqual(["region", "amount"]);
+    expect(plain.body.rows).toHaveLength(4);
+    expect(plain.body.truncated).toBe(false);
+    expect(plain.body.tables).toEqual(["orders"]);
+    expect(plain.body.tookMs).toBeGreaterThanOrEqual(0);
+    expect(plain.body.timeoutSeconds).toEqual(expect.any(Number));
+    expect(plain.body.keyRepeats).toBeNull();
+
+    const cut = await alice.post(`${ws()}/models/preview`, { sql: sqlOf, limit: 2 });
+    expect(cut.body.rows).toHaveLength(2);
+    expect(cut.body.truncated).toBe(true);
+
+    const keyed = await alice.post(`${ws()}/models/preview`, {
+      sql: sqlOf,
+      limit: 1,
+      mergeKey: ["region"],
+    });
+    expect(keyed.status, JSON.stringify(keyed.body)).toBe(200);
+    // The whole result is counted, not the one row of the sample.
+    expect(keyed.body.keyRepeats).toEqual({
+      count: 1,
+      examples: [{ values: ["north"], rows: 2 }],
+    });
+    const unique = await alice.post(`${ws()}/models/preview`, {
+      sql: sqlOf,
+      mergeKey: ["region", "amount"],
+    });
+    expect(unique.body.keyRepeats).toEqual({ count: 0, examples: [] });
+    const absent = await alice.post(`${ws()}/models/preview`, { sql: sqlOf, mergeKey: ["day"] });
+    expect(absent.body.keyRepeats).toBeNull();
+  });
+
+  test("a preview is refused as a query is, on its line, and writes nothing", async () => {
+    const refused = await alice.post(`${ws()}/models/preview`, {
+      sql: "select region\nfrom ordrs",
+    });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.body.errors?.[0]?.path ?? "").toMatch(/\/2:\d+$/);
+    const writes = await alice.post(`${ws()}/models/preview`, { sql: "delete from orders" });
+    expect(writes.status).toBeGreaterThanOrEqual(400);
+  });
+
+  test("a preview is recorded in the audit log, and needs sql:read", async () => {
+    const audited = await t.db
+      .selectFrom("audit_entry")
+      .select("action")
+      .where("workspace_id", "=", dev)
+      .where("action", "=", "sql.run")
+      .execute();
+    expect(audited.length).toBeGreaterThan(0);
+    const role = await alice.post(`/tenants/${tenant}/roles`, {
+      name: "rows_only",
+      permissions: ["data:read", "data:write"],
+    });
+    const made = await alice.post(`/tenants/${tenant}/members`, {
+      email: "ron@acme.example",
+      name: "ron",
+      password: PASSWORD,
+    });
+    await alice.post(`/tenants/${tenant}/bindings`, {
+      principalType: "member",
+      principalId: made.body.id,
+      roleId: role.body.id,
+    });
+    const ron = await t.signIn("ron@acme.example", PASSWORD);
+    const denied = await ron.post(`${ws()}/models/preview`, { sql: sqlOf });
+    expect(denied.status).toBe(403);
+  });
+});
+
+describe("what a model reads, in the references", () => {
+  test("a table shows the models that read it, and a draft's model only with drafts", async () => {
+    const saved = await putModel("reader", { sql: "select region from orders" });
+    expect(saved.status, JSON.stringify(saved.body)).toBeLessThan(300);
+    const deployed = (await alice.get(`${ws()}/references?kind=table&name=orders`)).body.items;
+    expect(deployed).toContainEqual(
+      expect.objectContaining({
+        by: { kind: "model", path: "reader" },
+        how: "reads it in its SELECT",
+      }),
+    );
+    const drafted = await alice.put(`${ws()}/drafts/only-draft`, {
+      kind: "model",
+      schemaVersion: 1,
+      ownership: "ui",
+      body: { sql: "select amount from orders" },
+    });
+    expect(drafted.status, JSON.stringify(drafted.body)).toBeLessThan(300);
+    const without = (await alice.get(`${ws()}/references?kind=table&name=orders`)).body.items;
+    expect(without.map((one: Any) => one.by.path)).not.toContain("only-draft");
+    const withDrafts = (await alice.get(`${ws()}/references?kind=table&name=orders&drafts=true`))
+      .body.items;
+    expect(withDrafts).toContainEqual(
+      expect.objectContaining({ by: { kind: "model", path: "only-draft" }, draft: true }),
+    );
+  });
+});

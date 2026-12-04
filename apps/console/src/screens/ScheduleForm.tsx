@@ -266,6 +266,7 @@ export function WhenFields({
   fresh = false,
   overlapDefault,
   onCronProblem,
+  extras = true,
 }: {
   root: string;
   value: {
@@ -285,6 +286,11 @@ export function WhenFields({
   /** What this kind of schedule does when overlap is not set. */
   overlapDefault: "allow" | "skip";
   onCronProblem?: (problem: string | undefined) => void;
+  /**
+   * Whether a time is skipped while the last run goes on, and the tags a run is given: a
+   * schedule's and a flow's. A model's schedule has neither, so it leaves them out.
+   */
+  extras?: boolean;
 }) {
   const id = useId();
   const workspaceZone = useWorkspaceZone(root);
@@ -508,23 +514,27 @@ export function WhenFields({
           </ol>
         )}
       </section>
-      <CheckboxField
-        name="overlap"
-        label="Skip a time while the run it started last is still going"
-        {...(overlapDefault === "skip" ? { hint: "On unless turned off." } : {})}
-        checked={skips}
-        disabled={readOnly}
-        onChange={(on) => {
-          const next = on ? "skip" : "allow";
-          change({ overlap: next === overlapDefault ? undefined : next });
-        }}
-      />
-      <TagsField
-        value={value.tags}
-        readOnly={readOnly}
-        given="what the schedule gives it: its input"
-        onChange={(tags) => change({ tags })}
-      />
+      {extras ? (
+        <>
+          <CheckboxField
+            name="overlap"
+            label="Skip a time while the run it started last is still going"
+            {...(overlapDefault === "skip" ? { hint: "On unless turned off." } : {})}
+            checked={skips}
+            disabled={readOnly}
+            onChange={(on) => {
+              const next = on ? "skip" : "allow";
+              change({ overlap: next === overlapDefault ? undefined : next });
+            }}
+          />
+          <TagsField
+            value={value.tags}
+            readOnly={readOnly}
+            given="what the schedule gives it: its input"
+            onChange={(tags) => change({ tags })}
+          />
+        </>
+      ) : null}
     </>
   );
 }

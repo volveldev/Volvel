@@ -1,3 +1,6 @@
+/** A table's name as a query writes it: in double quotes when it is not a plain word. */
+export const sqlName = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name}"`);
+
 /** The most parameters a saved query holds (its manifest's limit). */
 export const MOST_PARAMETERS = 20;
 

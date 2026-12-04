@@ -2100,7 +2100,23 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       fill
       helpKey="table"
       title={data.name}
-      action={data.builtBy ? <DerivedTag /> : undefined}
+      action={
+        data.builtBy || (!retired && !onlyDraft) ? (
+          <span className="flex flex-wrap items-center gap-2">
+            {data.builtBy ? <DerivedTag /> : null}
+            {!retired && !onlyDraft ? (
+              <Button
+                size="small"
+                onClick={() =>
+                  navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)
+                }
+              >
+                New model reading this
+              </Button>
+            ) : null}
+          </span>
+        ) : undefined
+      }
       description={
         onlyDraft
           ? `${saidFor(data.description)}A draft, never deployed. ${policyText(defined.policy)}.`
