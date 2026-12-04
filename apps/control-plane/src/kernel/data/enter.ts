@@ -252,7 +252,7 @@ export async function tableDetail(
   if (!table) return describeTable(data, params.w, name) as never;
   const resource = await kernel.db
     .selectFrom("resource")
-    .select(["ownership", "body"])
+    .select(["ownership", "body", "meta"])
     .where("workspace_id", "=", params.w)
     .where("kind", "in", ["table", MODEL_KIND])
     .where("path", "=", name)
@@ -323,7 +323,7 @@ export async function tableDetail(
     builtBy: table.builtBy ?? null,
     changedAt: mark?.changedAt ? new Date(mark.changedAt).toISOString() : null,
     ...(table.builtBy
-      ? { model: await derivedTableFacts(kernel, params.w, table.builtBy, resource?.body) }
+      ? { model: await derivedTableFacts(kernel, params.w, table.builtBy, resource) }
       : {}),
     display: table.display ?? null,
     ...(defined.indexes && defined.indexes.length > 0 ? { indexes: defined.indexes } : {}),

@@ -3,6 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { foldChanges } from "./kernel/data/marks.js";
+import { createModelRun, runModel } from "./kernel/data/model-run.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -299,9 +300,31 @@ from orders group by region`,
       writeMode: "merge",
       mergeKey: ["region"],
       tests: [],
-      // No model has run yet: the runner's records arrive with #400 and #401.
+      keptIn: "repository",
+      // No run of it yet.
       runs: [],
     });
+    // A run is listed, newest first, with what it wrote by kind.
+    const ran = await runModel(
+      t.kernel,
+      await createModelRun(t.kernel, { workspaceId: dev, path: "sales/daily" }),
+    );
+    const runs = (await alice.get(`${ws()}/tables/sales/daily`)).body.model.runs;
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      id: ran.id,
+      pipelineRunId: null,
+      status: ran.status,
+      trigger: null,
+      writeMode: "merge",
+    });
+    if (ran.status === "succeeded") {
+      expect(runs[0].rows).toEqual({
+        inserted: Number(ran.rows_inserted ?? 0),
+        updated: Number(ran.rows_updated ?? 0),
+        deleted: Number(ran.rows_deleted ?? 0),
+      });
+    }
     // The row written by hand above is the last write the change mark has.
     expect(typeof daily.changedAt).toBe("string");
     const extra = daily.columns.find((one: Any) => one.name === "extra");

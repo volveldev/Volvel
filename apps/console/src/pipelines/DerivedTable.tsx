@@ -11,7 +11,7 @@ import { useLoad } from "../api.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, duration, listOf } from "../kit/format.ts";
 import { ObjectLink, objectHref } from "../kit/objects.tsx";
-import { ownedIn } from "../kit/ownership.ts";
+import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
   type ModelStatus,
   ModelStatusPill,
@@ -38,9 +38,10 @@ export interface DerivedTestResult {
 /** One run of a derived table's model, as the table's detail lists it (decision 0014, section 1). */
 export interface DerivedRun {
   id: string;
-  pipelineRunId: string;
+  pipelineRunId: string | null;
   status: string;
-  trigger: string;
+  /** Null while the pipeline run's record is not read (#401). */
+  trigger: string | null;
   from: string | null;
   writeMode: string;
   rows: { inserted: number; updated: number; deleted: number } | null;
@@ -56,6 +57,8 @@ export interface DerivedModelFacts {
   writeMode: WriteMode;
   mergeKey: string[];
   tests: ModelTest[];
+  /** Where the model is kept (#489). */
+  keptIn?: OwnedIn | undefined;
   runs: DerivedRun[];
 }
 
@@ -104,6 +107,8 @@ export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
       return "Its inputs changed";
     case "retry":
       return from ? `A retry, from ${from}` : "A retry";
+    case null:
+      return from ? `From ${from}` : "";
     default:
       return from ? `By hand, from ${from}` : "By hand";
   }
@@ -175,7 +180,7 @@ export function DerivedFacts({
           >
             {table.builtBy}
           </ObjectLink>
-          <OwnershipTag place={ownedIn(table.managedIn)} />
+          <OwnershipTag place={ownedIn(table.managedIn, table.model?.keptIn)} />
         </dd>
         <div className="hidden sm:contents">
           <dt className="text-ink-subtle">Read by</dt>

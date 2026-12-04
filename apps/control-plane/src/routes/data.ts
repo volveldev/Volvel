@@ -221,15 +221,20 @@ const DerivedModel = Type.Object(
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),
+    keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
+      description: "Where the model is kept: where it was last deployed from.",
+    }),
     runs: Type.Array(
       Type.Object({
         id: Type.String(),
-        pipelineRunId: Type.String(),
+        pipelineRunId: Type.Union([Type.String(), Type.Null()]),
         status: Type.String({
           description:
             "`waiting`, `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped` or `cancelled` (decision 0014).",
         }),
-        trigger: Type.String({ description: "`manual`, `schedule`, `inputs` or `retry`." }),
+        trigger: Type.Union([Type.String(), Type.Null()], {
+          description: "`manual`, `schedule`, `inputs` or `retry`, when known.",
+        }),
         from: Type.Union([Type.String(), Type.Null()], {
           description: "`console`, `cli`, `api` or `assistant`, when known.",
         }),

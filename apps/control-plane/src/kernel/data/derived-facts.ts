@@ -1,5 +1,6 @@
 import type { ModelBody, ModelTest, ModelWriteMode } from "@volvel/manifest";
 import type { Kernel } from "../kernel.js";
+import { keptInOf } from "../resources.js";
 
 /**
  * What a derived table's page says about the model that builds it (#408): how it writes, the
@@ -21,11 +22,12 @@ export interface DerivedTestResult {
 /** One run of the model, as the table's history lists it (decision 0014, section 1). */
 export interface DerivedRun {
   id: string;
-  pipelineRunId: string;
+  /** The pipeline run it is part of; null for one started on its own. */
+  pipelineRunId: string | null;
   /** `waiting`, `queued`, `running`, `succeeded`, `failed`, `tests_failed`, `blocked`, `skipped`, `cancelled`. */
   status: string;
-  /** `manual`, `schedule`, `inputs` or `retry`. */
-  trigger: string;
+  /** `manual`, `schedule`, `inputs` or `retry`: its pipeline run's (#401). Null until that is read. */
+  trigger: string | null;
   /** `console`, `cli`, `api` or `assistant`, when known. */
   from: string | null;
   writeMode: ModelWriteMode;
@@ -42,6 +44,8 @@ export interface DerivedTableFacts {
   writeMode: ModelWriteMode;
   mergeKey: string[];
   tests: ModelTest[];
+  /** Where the model is kept, in the words every screen uses (#489). */
+  keptIn: "repository" | "console";
   /** The newest runs of the model, newest first: at most `RUNS_SHOWN`. */
   runs: DerivedRun[];
 }
@@ -50,17 +54,63 @@ export interface DerivedTableFacts {
 export const RUNS_SHOWN = 20;
 
 /**
- * The runs of a model, newest first. The runner's records (`model_run`, decision 0014) arrive
- * with #400 and #401: until then no model has run, and a derived table's history is empty. This
- * is the one place its page reads them from.
+ * The runs of a model, newest first, from the runner's records (`model_run`, decision 0014):
+ * the one place a derived table's page reads them from. The trigger and where a run came from
+ * are its pipeline run's (#401): until that record is read here, they are null.
  */
 export async function modelRunsOf(
-  _kernel: Kernel,
-  _workspaceId: string,
-  _model: string,
-  _limit = RUNS_SHOWN,
+  kernel: Kernel,
+  workspaceId: string,
+  model: string,
+  limit = RUNS_SHOWN,
 ): Promise<DerivedRun[]> {
-  return [];
+  const rows = await kernel.db
+    .selectFrom("model_run")
+    .select([
+      "id",
+      "pipeline_run_id",
+      "status",
+      "write_mode",
+      "rows_inserted",
+      "rows_updated",
+      "rows_deleted",
+      "tests",
+      "error",
+      "created_at",
+      "started_at",
+      "finished_at",
+    ])
+    .where("workspace_id", "=", workspaceId)
+    .where("model_path", "=", model)
+    // IDs are time-ordered (UUIDv7): newest first, as the index has them.
+    .orderBy("id", "desc")
+    .limit(limit)
+    .execute();
+  const at = (value: Date | null) => (value ? new Date(value).toISOString() : null);
+  return rows.map((row) => {
+    const wrote =
+      row.rows_inserted !== null || row.rows_updated !== null || row.rows_deleted !== null;
+    return {
+      id: row.id,
+      pipelineRunId: row.pipeline_run_id,
+      status: row.status,
+      trigger: null,
+      from: null,
+      writeMode: row.write_mode,
+      rows: wrote
+        ? {
+            inserted: Number(row.rows_inserted ?? 0),
+            updated: Number(row.rows_updated ?? 0),
+            deleted: Number(row.rows_deleted ?? 0),
+          }
+        : null,
+      tests: (Array.isArray(row.tests) ? row.tests : []) as DerivedTestResult[],
+      error: row.error?.message ?? null,
+      createdAt: new Date(row.created_at).toISOString(),
+      startedAt: at(row.started_at),
+      finishedAt: at(row.finished_at),
+    };
+  });
 }
 
 /** The facts of the model at `model`, from its deployed body. */
@@ -68,14 +118,21 @@ export async function derivedTableFacts(
   kernel: Kernel,
   workspaceId: string,
   model: string,
-  body: unknown,
+  resource: { ownership: string; body: unknown; meta?: unknown } | undefined,
 ): Promise<DerivedTableFacts> {
-  const defined = (body ?? {}) as Partial<ModelBody>;
+  const defined = (resource?.body ?? {}) as Partial<ModelBody>;
   const writeMode = defined.writeMode ?? "replace";
   return {
     writeMode,
     mergeKey: writeMode === "merge" ? (defined.mergeKey ?? []) : [],
     tests: defined.tests ?? [],
+    // Where the model is kept: where it was last deployed from (#489).
+    keptIn: resource
+      ? keptInOf({
+          ownership: resource.ownership,
+          meta: (resource.meta ?? null) as { keptIn?: string } | null,
+        })
+      : "console",
     runs: await modelRunsOf(kernel, workspaceId, model),
   };
 }
