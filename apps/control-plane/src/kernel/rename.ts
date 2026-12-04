@@ -78,6 +78,9 @@ export const PATH_EXEMPT: Record<string, string> = {
   "resource_draft_history.path": "carried by key, below",
   "run.script_path": "history: the path it ran under. Runs are found by resource_id",
   "flow_run.flow_path": "history: the path it ran under. Flow runs are found by resource_id",
+  "model_run.model_path": "history: the path it ran under. Model runs are found by resource_id",
+  "model_run.table_path":
+    "history: the path its derived table had when it ran. The table is found from the model's resource",
   "trigger_state.target_path":
     "a reference to the script or flow a trigger starts. The trigger's hook writes it from the trigger's body",
   "dashboard_widget_query.path":

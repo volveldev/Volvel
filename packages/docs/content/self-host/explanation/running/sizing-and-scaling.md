@@ -93,8 +93,13 @@ Every tenant's table requests share one pool of connections per replica, on the 
 | `DATA_TENANT_CONNECTIONS` | A third of `DATA_POOL_SIZE`, at least 2 | Table requests one tenant may have open at once, per replica. |
 | `DATA_STATEMENT_TIMEOUT_MS` | 15000 | How long one request for rows may take. |
 | `SQL_STATEMENT_TIMEOUT_MS` | 15000 | How long one query written in SQL may run. |
+| `MODEL_POOL_SIZE` | 2 | Connections for model runs, per database that holds tenants' tables and per replica. |
+| `MODEL_STATEMENT_TIMEOUT_MS` | 300000 | How long one statement of a model's run may take. Past it the run fails and its table keeps the rows it had. |
+| `MODEL_ROWS_MOST` | 1000000 | The most rows one model run may write. A run whose SELECT gives more fails, and its table keeps the rows it had. |
 
-Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + 3` connections: 2 more for the queue and 1 to listen for changes to runs. A dedicated database adds 5 and 5 for each replica, and a data source adds 4. Keep the total across replicas under the database's `max_connections`.
+Model runs have a pool of their own, so a run that takes minutes never holds a connection a page or a query needs. Its connections are opened only when a model runs.
+
+Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + MODEL_POOL_SIZE + 3` connections: 2 more for the queue and 1 to listen for changes to runs. A dedicated database adds 5, 5 and `MODEL_POOL_SIZE` for each replica, and a data source adds 4. Keep the total across replicas under the database's `max_connections`.
 
 `volvel_db_pool{pool,state}` shows each pool's total, idle and waiting connections. A `waiting` above 0 that does not go away means a pool too small or a database too slow.
 

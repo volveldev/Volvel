@@ -98,6 +98,7 @@ export class DataStores {
    * may name one dedicated database, so it needs the share as the platform database does.
    */
   readonly gate: TenantGate;
+  readonly #modelConnections: number;
 
   constructor(
     database: Database,
@@ -106,7 +107,10 @@ export class DataStores {
     log: FastifyBaseLogger,
     /** Row requests one tenant may have open at once on its database. */
     tenantConnections = 3,
+    /** Connections for model runs in each dedicated database (decision 0012 §6). */
+    modelConnections = 2,
   ) {
+    this.#modelConnections = modelConnections;
     this.gate = new TenantGate(tenantConnections);
     this.#database = database;
     this.#db = database.router.platform();
@@ -198,6 +202,7 @@ export class DataStores {
       connectionString,
       secret: await this.#secret(),
       maxConnections: 5,
+      modelConnections: this.#modelConnections,
       onConnectionError: (error) =>
         this.#log.warn({ err: error }, "a connection to a dedicated database failed"),
     });

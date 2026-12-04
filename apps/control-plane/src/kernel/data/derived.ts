@@ -1,6 +1,7 @@
 import { CompiledQuery, sql } from "@volvel/db";
 import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
 import {
+  type CheckedQuery,
   checkModels,
   checkQuery,
   type DirectTable,
@@ -26,7 +27,7 @@ import { querySchema } from "./query/view-name.js";
  */
 
 /** The columns every table has of its own, in front of the ones a definition gives. */
-const SYSTEM = ["id", "created_at", "updated_at"];
+export const SYSTEM = ["id", "created_at", "updated_at"];
 
 /** The temporary view a SELECT is described through: made and dropped in the deploy's transaction. */
 const DESCRIBED = "vx_model_described";
@@ -116,7 +117,7 @@ export async function rebuiltSelect(
   body: ModelBody,
   catalog: readonly CatalogTable[],
   workspaceId: string,
-): Promise<string> {
+): Promise<CheckedQuery> {
   const direct = directTables(catalog, workspaceId);
   try {
     const checked = await checkQuery(body.sql, {
@@ -124,7 +125,7 @@ export async function rebuiltSelect(
       tables: new Set(direct.keys()),
       direct,
     });
-    return checked.sql;
+    return checked;
   } catch (error) {
     if (!(error instanceof QueryRefused)) throw error;
     // Said as the one model check says it, with the names it may have meant.
@@ -255,7 +256,7 @@ export async function applyDerivedTable(
     (table) => table.name !== resource.path && table.resourceId !== resource.id,
   );
   const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
-  const described = await describe(trx, resource.path, select);
+  const described = await describe(trx, resource.path, select.sql);
   const table = derivedBody(resource.path, body, described);
   const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
   return applyTable(trx, role, resource, { body: table, key });
@@ -276,6 +277,6 @@ export async function numericColumns(
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);
-  const described = await describe(trx, path, select);
+  const described = await describe(trx, path, select.sql);
   return described.filter((column) => column.type === "numeric").map((column) => column.name);
 }

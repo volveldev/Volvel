@@ -1,0 +1,501 @@
+import { sql } from "@volvel/db";
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { workspaceSchema } from "./kernel/data/apply.js";
+import { createModelRun, runModel } from "./kernel/data/model-run.js";
+import { type Client, startTestApp, type TestApp } from "./testing.js";
+
+/**
+ * A model's run (#400, decision 0012): the platform writes the SELECT's rows into the derived
+ * table in each write mode, in one transaction; tests run inside it and roll it back when they
+ * fail; a merge's repeated key, the row cap and the timeout stop it with words; and the database
+ * lets only the run write the table.
+ */
+
+const PASSWORD = "a-good-long-password";
+let t: TestApp;
+let alice: Client;
+let tenant: string;
+let dev: string;
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+type Any = any;
+const ws = () => `/tenants/${tenant}/workspaces/${dev}`;
+
+const manifest = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
+  kind,
+  schemaVersion: 1,
+  path,
+  ownership: "code",
+  body,
+});
+const ORDERS = manifest("table", "orders", {
+  columns: {
+    amount: { type: "integer" },
+    region: { type: "text" },
+    status: { type: "text" },
+    customer: { type: "uuid" },
+  },
+});
+const CUSTOMERS = manifest("table", "customers", { columns: { name: { type: "text" } } });
+// Something listens for the table's event, so that it is kept and can be read back.
+const LISTENER = [
+  manifest("script", "sink", {
+    entry: "sink",
+    input: { type: "object" },
+    output: { type: "object" },
+    timeoutSeconds: 30,
+    retries: { limit: 0, delaySeconds: 0, backoff: false },
+    uses: { connections: [], secrets: [], variables: [] },
+  }),
+  manifest("trigger", "on-table", {
+    type: "event",
+    script: "sink",
+    event: "platform/table-changed",
+  }),
+];
+
+/** The models deployed so far: each deploy keeps them, and changes or adds the ones it is given. */
+const models = new Map<string, BundleManifest>();
+
+async function deploy(given: BundleManifest[]) {
+  for (const one of given) models.set(one.path, one);
+  const unsigned = {
+    formatVersion: 1 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests: [ORDERS, CUSTOMERS, ...LISTENER, ...models.values()],
+    code: "export const sink = { execute: async () => ({}) };\n",
+  };
+  const stored = await alice.post(`${ws()}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
+  expect(stored.status, JSON.stringify(stored.body)).toBe(201);
+  const deployed = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+  expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+}
+
+async function run(path: string) {
+  return runModel(t.kernel, await createModelRun(t.kernel, { workspaceId: dev, path }));
+}
+
+/** The derived table's catalog row. */
+async function tableOf(path: string) {
+  return t.db
+    .selectFrom("data_table")
+    .selectAll()
+    .where("workspace_id", "=", dev)
+    .where("name", "=", path)
+    .where("status", "=", "active")
+    .executeTakeFirstOrThrow();
+}
+
+/** Rows of a table as a person reads them, ordered by a column, an empty value last. */
+async function rowsOf(path: string, order = "id"): Promise<Any[]> {
+  const page = await alice.get(`${ws()}/rows/${path}?limit=1000`);
+  expect(page.status, JSON.stringify(page.body)).toBe(200);
+  const key = (row: Any) => (row[order] === null ? "\uffff" : String(row[order]));
+  return (page.body.items as Any[]).sort((a, b) => key(a).localeCompare(key(b)));
+}
+
+async function events(): Promise<Any[]> {
+  return (await alice.get(`${ws()}/events?name=platform/table-changed&limit=200`)).body.items;
+}
+
+let customerA: string;
+let customerB: string;
+
+beforeAll(async () => {
+  t = await startTestApp();
+  const roles = Object.fromEntries(
+    (
+      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+    ).map((role) => [role.name, role.id]),
+  );
+  tenant = (await t.admin.post("/tenants", { slug: "acme", name: "acme" })).body.id;
+  const grant = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+    reason: "Setup",
+    roleId: roles.tenant_admin,
+  });
+  const admin = await t.admin.post(`/tenants/${tenant}/members`, {
+    email: "alice@acme.example",
+    name: "alice",
+    password: PASSWORD,
+  });
+  await t.admin.post(`/tenants/${tenant}/bindings`, {
+    principalType: "member",
+    principalId: admin.body.id,
+    roleId: roles.tenant_admin,
+  });
+  await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
+  alice = await t.signIn("alice@acme.example", PASSWORD);
+  dev = (
+    await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug: "dev",
+      name: "Dev",
+      type: "dev",
+      // The table's event is kept only where something may hear it.
+      triggersPaused: false,
+    })
+  ).body.id;
+  await deploy([]);
+  const customers = await alice.post(`${ws()}/rows/customers`, {
+    rows: [{ name: "A" }, { name: "B" }],
+  });
+  [customerA, customerB] = customers.body.items.map((one: Any) => one.id);
+  const orders = await alice.post(`${ws()}/rows/orders`, {
+    rows: [
+      { amount: 10, region: "north", status: "paid", customer: customerA },
+      { amount: 5, region: "north", status: "paid", customer: customerA },
+      { amount: 7, region: "south", status: "open", customer: customerB },
+      { amount: 1, region: null, status: "paid", customer: customerB },
+    ],
+  });
+  expect(orders.status, JSON.stringify(orders.body)).toBe(201);
+});
+
+afterAll(async () => {
+  await t?.stop();
+});
+
+const BY_REGION = "select region, sum(amount) as total, count(*) as n from orders group by region";
+
+describe("a replace", () => {
+  test("puts the SELECT's rows in place of the ones there were, in one run, with one event", async () => {
+    await deploy([manifest("model", "sales/by-region", { sql: BY_REGION })]);
+    const first = await run("sales/by-region");
+    expect(first.status, JSON.stringify(first.error)).toBe("succeeded");
+    expect(first).toMatchObject({
+      write_mode: "replace",
+      rows_given: "3",
+      rows_inserted: "3",
+      rows_updated: "0",
+      rows_deleted: "0",
+      rows_read: { orders: 4 },
+      error: null,
+    });
+    expect(first.statement).toMatch(/^delete from "ws_[0-9a-f]+"\."[^"]+";\ninsert into/);
+    expect(first.statement).toContain("vx.uuid7()");
+    expect(first.input_marks).toHaveProperty("orders");
+    const rows = await rowsOf("sales/by-region", "region");
+    expect(rows.map((row) => [row.region, row.total, row.n])).toEqual([
+      ["north", 15, 2],
+      ["south", 7, 1],
+      [null, 1, 1],
+    ]);
+    // A UUIDv7 for each row, and one time for the whole run.
+    for (const row of rows) expect(row.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7/);
+    expect(new Set(rows.map((row) => row.created_at)).size).toBe(1);
+
+    const second = await run("sales/by-region");
+    expect(second).toMatchObject({ status: "succeeded", rows_inserted: "3", rows_deleted: "3" });
+    const again = await rowsOf("sales/by-region", "region");
+    expect(again.map((row) => row.id)).not.toEqual(rows.map((row) => row.id));
+
+    // One event for each run, never one for each row.
+    const heard = (await events()).filter((one) => one.payload.table === "sales/by-region");
+    expect(heard).toHaveLength(2);
+    expect(heard.map((one) => one.payload)).toContainEqual({
+      table: "sales/by-region",
+      model: "sales/by-region",
+      run: second.id,
+      mode: "replace",
+      inserted: 3,
+      updated: 0,
+      deleted: 3,
+    });
+    // The write marked the table changed, as every write does (#423).
+    const table = await tableOf("sales/by-region");
+    const marks = await sql<{ n: string }>`
+      select (select count(*) from data_change where table_id = ${table.id})
+        + coalesce((select sequence from data_mark where table_id = ${table.id}), 0) as n
+    `.execute(t.db);
+    expect(Number(marks.rows[0]?.n)).toBeGreaterThan(0);
+  });
+});
+
+describe("an append", () => {
+  test("adds the SELECT's rows to the ones there are", async () => {
+    await deploy([
+      manifest("model", "sales/log", {
+        sql: "select region, amount from orders where amount > 5",
+        writeMode: "append",
+      }),
+    ]);
+    expect(await run("sales/log")).toMatchObject({ status: "succeeded", rows_inserted: "2" });
+    expect(await run("sales/log")).toMatchObject({
+      status: "succeeded",
+      rows_inserted: "2",
+      rows_deleted: "0",
+    });
+    expect(await rowsOf("sales/log")).toHaveLength(4);
+  });
+});
+
+describe("a merge", () => {
+  const MERGE = manifest("model", "sales/merged", {
+    sql: BY_REGION,
+    writeMode: "merge",
+    mergeKey: ["region"],
+  });
+
+  test("adds a row whose key is new, changes only the rows whose values changed, and keeps their IDs", async () => {
+    await deploy([MERGE]);
+    const first = await run("sales/merged");
+    expect(first).toMatchObject({ status: "succeeded", rows_inserted: "3", rows_updated: "0" });
+    const before = await rowsOf("sales/merged", "region");
+
+    // Nothing changed: nothing is written, and nothing is announced.
+    const heard = (await events()).length;
+    const same = await run("sales/merged");
+    expect(same).toMatchObject({
+      status: "succeeded",
+      rows_given: "3",
+      rows_inserted: "0",
+      rows_updated: "0",
+    });
+    expect(await events()).toHaveLength(heard);
+
+    // One region changes. The key that holds a null is one key, merged into its own row.
+    await alice.post(`${ws()}/rows/orders`, { amount: 3, region: "south", status: "paid" });
+    const changed = await run("sales/merged");
+    expect(changed).toMatchObject({ status: "succeeded", rows_inserted: "0", rows_updated: "1" });
+    const after = await rowsOf("sales/merged", "region");
+    expect(after.map((row) => row.id)).toEqual(before.map((row) => row.id));
+    const south = after.find((row) => row.region === "south");
+    expect(south.total).toBe(10);
+    expect(south.updated_at).not.toBe(before.find((row) => row.region === "south").updated_at);
+    expect(after.find((row) => row.region === "north").updated_at).toBe(
+      before.find((row) => row.region === "north").updated_at,
+    );
+  });
+
+  test("whose key the SELECT repeats writes nothing and says how many rows repeat it", async () => {
+    await deploy([
+      MERGE,
+      manifest("model", "sales/twice", {
+        sql: "select region, status, amount from orders",
+        writeMode: "merge",
+        mergeKey: ["region"],
+      }),
+    ]);
+    const failed = await run("sales/twice");
+    expect(failed.status).toBe("failed");
+    expect(failed.error?.code).toBe("repeated_key");
+    // north twice, south twice, the null region once: two keys, in four rows.
+    expect(failed.error?.message).toMatch(
+      /^The key \(region\) is given more than once by the SELECT: 2 keys, in 4 rows, such as \((north|south)\), \((north|south)\)\./,
+    );
+    expect(failed.rows_inserted).toBeNull();
+    expect(await rowsOf("sales/twice")).toHaveLength(0);
+  });
+});
+
+describe("tests", () => {
+  test("that hold let the rows be kept, and say so on the run", async () => {
+    await deploy([
+      manifest("model", "checked/orders", {
+        sql: "select region, status, customer from orders where region is not null",
+        tests: [
+          { type: "not_null", column: "region" },
+          { type: "accepted_values", column: "status", values: ["paid", "open"] },
+          { type: "references", column: "customer", table: "customers" },
+        ],
+      }),
+    ]);
+    const done = await run("checked/orders");
+    expect(done.status, JSON.stringify(done.error)).toBe("succeeded");
+    expect((done.tests as Any[]).map((one) => [one.test.type, one.passed, one.failing])).toEqual([
+      ["not_null", true, 0],
+      ["accepted_values", true, 0],
+      ["references", true, 0],
+    ]);
+  });
+
+  test("that fail roll the write back, so the table keeps the rows it had, with a sample kept", async () => {
+    await deploy([
+      manifest("model", "checked/strict", {
+        sql: "select region, status, amount, customer from orders",
+        tests: [{ type: "not_null", column: "amount" }],
+      }),
+    ]);
+    // A first run whose rows pass.
+    expect((await run("checked/strict")).status).toBe("succeeded");
+    const kept = await rowsOf("checked/strict");
+    expect(kept.length).toBeGreaterThan(0);
+
+    // Then the model is held to more, which the rows do not meet.
+    await deploy([
+      manifest("model", "checked/strict", {
+        sql: "select region, status, amount, customer from orders",
+        tests: [
+          { type: "not_null", column: "customer" },
+          { type: "not_null", column: "region" },
+          { type: "unique", columns: ["region"] },
+          { type: "accepted_values", column: "status", values: ["paid"] },
+          { type: "references", column: "customer", table: "customers", to: "id" },
+        ],
+      }),
+    ]);
+    const failed = await run("checked/strict");
+    expect(failed.status).toBe("tests_failed");
+    expect(failed.error?.code).toBe("tests_failed");
+    expect(failed.error?.message).toMatch(/^4 tests of the rows failed, so they were not kept/);
+    const results = failed.tests as Any[];
+    expect(results.map((one) => [one.test.type, one.passed, one.failing])).toEqual([
+      // The order added with no customer in the merge above, and the one with no region.
+      ["not_null", false, 1],
+      ["not_null", false, 1],
+      ["unique", false, 2],
+      ["accepted_values", false, 1],
+      ["references", true, 0],
+    ]);
+    expect(results[1].sample).toEqual([
+      expect.objectContaining({ region: null, status: "paid", amount: 1 }),
+    ]);
+    expect(results[2].sample).toEqual(
+      expect.arrayContaining([
+        { region: "north", rows: 2 },
+        { region: "south", rows: 2 },
+      ]),
+    );
+    expect(results[3].sample).toEqual([expect.objectContaining({ status: "open" })]);
+    // The rows readers see are the ones there were.
+    expect((await rowsOf("checked/strict")).map((row) => row.id)).toEqual(
+      kept.map((row) => row.id),
+    );
+  });
+
+  test("of a reference find a value the other table lacks", async () => {
+    await deploy([
+      manifest("model", "checked/refs", {
+        sql: "select region, '00000000-0000-4000-8000-000000000000'::uuid as customer from orders where region = 'north'",
+        tests: [{ type: "references", column: "customer", table: "customers" }],
+      }),
+    ]);
+    const failed = await run("checked/refs");
+    expect(failed.status).toBe("tests_failed");
+    expect((failed.tests as Any[])[0]).toMatchObject({ passed: false, failing: 2 });
+  });
+});
+
+describe("limits", () => {
+  test("a run over the most rows fails, saying which limit, and writes nothing", async () => {
+    await deploy([
+      manifest("model", "big/rows", { sql: "select g from generate_series(1, 10) g" }),
+    ]);
+    const limits = t.kernel.config.limits;
+    const most = limits.modelRowsMost;
+    limits.modelRowsMost = 9;
+    try {
+      const failed = await run("big/rows");
+      expect(failed.status).toBe("failed");
+      expect(failed.error).toEqual({
+        code: "too_many_rows",
+        message: expect.stringMatching(
+          /^The SELECT gives more than 9 rows, the most one run may write \(MODEL_ROWS_MOST\)\./,
+        ),
+      });
+      limits.modelRowsMost = 10;
+      expect(await run("big/rows")).toMatchObject({ status: "succeeded", rows_inserted: "10" });
+    } finally {
+      limits.modelRowsMost = most;
+    }
+  });
+
+  test("a run past its statement timeout fails, saying which limit, and keeps the rows there were", async () => {
+    await deploy([
+      manifest("model", "big/slow", {
+        sql: "select count(*) as n from generate_series(1, 400000000) g",
+      }),
+    ]);
+    const limits = t.kernel.config.limits;
+    const timeout = limits.modelStatementTimeoutMs;
+    limits.modelStatementTimeoutMs = 1000;
+    try {
+      const failed = await run("big/slow");
+      expect(failed.status).toBe("failed");
+      expect(failed.error?.code).toBe("timeout");
+      expect(failed.error?.message).toMatch(
+        /^The run took longer than 1 second, the most one statement may take \(MODEL_STATEMENT_TIMEOUT_MS\)/,
+      );
+    } finally {
+      limits.modelStatementTimeoutMs = timeout;
+    }
+  });
+
+  test("a second run of a model while one writes fails, saying so", async () => {
+    const table = await tableOf("sales/by-region");
+    const holder = await t.db.connection().execute(async (db) => {
+      await sql`select pg_advisory_lock(hashtextextended(${`vx_model:${table.id}`}, 0))`.execute(
+        db,
+      );
+      try {
+        return await run("sales/by-region");
+      } finally {
+        await sql`select pg_advisory_unlock(hashtextextended(${`vx_model:${table.id}`}, 0))`.execute(
+          db,
+        );
+      }
+    });
+    expect(holder.status).toBe("failed");
+    expect(holder.error?.code).toBe("busy");
+  });
+
+  test("a run already started or ended is not run again", async () => {
+    const id = await createModelRun(t.kernel, { workspaceId: dev, path: "sales/by-region" });
+    const first = await runModel(t.kernel, id);
+    const second = await runModel(t.kernel, id);
+    expect(second.finished_at).toEqual(first.finished_at);
+  });
+});
+
+describe("the database", () => {
+  test("lets only the model's own run write its derived table", async () => {
+    const table = await tableOf("sales/by-region");
+    const store = await t.kernel.data.forTenant(tenant);
+    const target = sql.id(workspaceSchema(dev), table.physical_name);
+    const exp = Math.floor(Date.now() / 1000) + 600;
+    const as = async (claim: Record<string, unknown>, write: (trx: Any) => Promise<unknown>) =>
+      store.rows
+        .transaction()
+        .execute(async (trx) => {
+          await sql`select set_config('app.claim', ${store.sign(JSON.stringify({ principal: "", groups: [], attrs: {}, exp, ...claim }))}, true)`.execute(
+            trx,
+          );
+          return write(trx);
+        })
+        .then(
+          (result) => result,
+          (error) => ({ code: (error as { code?: string }).code }),
+        );
+    const insert = (trx: Any) =>
+      sql`insert into ${target} (id) values (gen_random_uuid())`.execute(trx);
+    const remove = async (trx: Any) =>
+      Number((await sql`delete from ${target}`.execute(trx)).numAffectedRows);
+
+    // A script without `.as()`, a person, and another model's run are refused by the database.
+    expect(await as({ all: true }, insert)).toEqual({ code: "42501" });
+    expect(await as({ all: true }, remove)).toBe(0);
+    expect(await as({ principal: "someone", all: false }, insert)).toEqual({ code: "42501" });
+    const other = await tableOf("sales/log");
+    expect(await as({ all: true, build: other.id }, insert)).toEqual({ code: "42501" });
+    // Reading it is as its rules say: open here.
+    const read = await as({ all: false }, async (trx) =>
+      Number(
+        (await sql<{ n: string }>`select count(*) as n from ${target}`.execute(trx)).rows[0]?.n,
+      ),
+    );
+    expect(read).toBeGreaterThan(0);
+    // An ordinary table is written as before by a claim that may see every row.
+    const orders = await tableOf("orders");
+    expect(
+      await as({ all: true }, (trx) =>
+        sql`update ${sql.id(workspaceSchema(dev), orders.physical_name)} set updated_at = updated_at where false`.execute(
+          trx,
+        ),
+      ),
+    ).not.toHaveProperty("code");
+  });
+});

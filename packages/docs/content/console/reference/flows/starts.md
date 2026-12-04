@@ -44,7 +44,7 @@ A schedule with a trigger source gives each item the source finds instead.
 
 | Field | What it takes |
 | --- | --- |
-| **Event** | The workspace's own events, then Volvel's: `platform/run-succeeded`, `platform/run-failed`, `platform/run-finished`, `platform/flow-run-finished`, `platform/deployment-created`, `platform/row-changed`, each with its payload. See [Platform events](../../../develop/reference/platform-events). |
+| **Event** | The workspace's own events, then Volvel's: `platform/run-succeeded`, `platform/run-failed`, `platform/run-finished`, `platform/flow-run-finished`, `platform/deployment-created`, `platform/row-changed`, `platform/table-changed`, each with its payload. See [Platform events](../../../develop/reference/platform-events). |
 | **Only when (optional)** | An expression over `event.name` and `event.payload`. It starts only when it gives true. Empty, every event of this name starts it. |
 
 Under the event, **What the event carries** lists its payload's fields, `event.payload.<name>`, each with its type. An event that declares no fields says "No fields declared. The filter and the steps after it are not checked against this event." **Only when** is completed and checked against the payload, and must give true or false.

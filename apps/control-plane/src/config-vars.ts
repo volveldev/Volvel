@@ -87,6 +87,24 @@ export const CONFIG_VARS = {
     default: "15000",
     description: "How long one query written in SQL may run before it is stopped, in milliseconds.",
   },
+  MODEL_POOL_SIZE: {
+    group: "Database",
+    default: "2",
+    description:
+      "Connections for model runs, for each database that holds tenants' tables and each replica. Apart from table requests, so a long run never holds one a page needs.",
+  },
+  MODEL_STATEMENT_TIMEOUT_MS: {
+    group: "Database",
+    default: "300000",
+    description:
+      "How long one statement of a model's run may take, in milliseconds, up to 3600000. Past it the run fails and the table keeps the rows it had.",
+  },
+  MODEL_ROWS_MOST: {
+    group: "Database",
+    default: "1000000",
+    description:
+      "The most rows one model run may write. A run whose SELECT gives more fails, and the table keeps the rows it had.",
+  },
 
   S3_ENDPOINT: {
     group: "Files",
