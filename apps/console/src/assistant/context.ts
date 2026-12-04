@@ -42,6 +42,15 @@ export interface ScreenAt {
   workspaceSlug?: string | undefined;
 }
 
+/**
+ * The model open in its editor (#409), which the palette's recent list does not keep: "this
+ * model" is the one on the screen.
+ */
+function modelAt(path: string): { kind: "model"; ref: string } | undefined {
+  const at = /^\/t\/[^/]+\/workspaces\/[^/]+\/pipelines\/edit\/(.+)$/.exec(path)?.[1];
+  return at ? { kind: "model", ref: decodeURIComponent(at) } : undefined;
+}
+
 /** The context for a screen, from what is given. */
 export function contextOf(at: ScreenAt): AssistantContext {
   const path = at.path.split(/[?#]/)[0] ?? "";
@@ -65,7 +74,7 @@ export function contextOf(at: ScreenAt): AssistantContext {
         ...(at.pin.id && at.pin.id !== at.pin.ref ? { id: at.pin.id } : {}),
         ...(at.pin.title && at.pin.title !== at.pin.ref ? { title: at.pin.title } : {}),
       }
-    : openedAt(path, query.get("query"));
+    : (modelAt(path) ?? openedAt(path, query.get("query")));
   const inFlowEditor = /\/workspaces\/[^/]+\/flows\/(new$|edit\/)/.test(path);
   const step = inFlowEditor ? query.get("step") : null;
   const context: AssistantContext = {

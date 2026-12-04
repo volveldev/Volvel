@@ -22,8 +22,8 @@ import { startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
 const CONVERSATION = "01a1e7f7-0000-7000-8000-0000000c0390";
-/** About 150 tokens, at four characters each; 610 since #379 added a longer area. */
-const SUMMARY_MAX = 610;
+/** About 150 tokens, at four characters each; 610 since #379 added a longer area, 620 since #409 named models. */
+const SUMMARY_MAX = 620;
 
 let t: TestApp;
 let tenant: string;
@@ -169,7 +169,7 @@ describe("the summary in the instructions", () => {
   test("a tenant admin may do everything here, said in one short line", async () => {
     const text = await summaryOf("ada");
     expect(text).toContain(
-      "Yes: read; draft flows, tables, schedules and triggers; draft scripts;",
+      "Yes: read; draft flows, tables, models, schedules and triggers; draft scripts;",
     );
     expect(text).toContain("decide approvals");
     expect(text).not.toContain("No,");
@@ -189,7 +189,7 @@ describe("the summary in the instructions", () => {
   test("a production workspace takes no drafts, and says so once for every kind", async () => {
     const text = await summaryOf("ada", prodWs());
     expect(text).toMatch(
-      /No, as this is a production workspace[^:]*: draft flows, tables, schedules and triggers; draft scripts; draft pages and docs; delete\./,
+      /No, as this is a production workspace[^:]*: draft flows, tables, models, schedules and triggers; draft scripts; draft pages and docs; delete\./,
     );
     expect(text).toContain("run scripts");
   });

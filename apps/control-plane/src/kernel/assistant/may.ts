@@ -198,7 +198,7 @@ export async function usableTools<T extends { needs?: Needs | undefined }>(
  */
 const AREAS: readonly [string, Needs][] = [
   ["read", { any: ["resource:read"], paths: true }],
-  ["draft flows, tables, schedules and triggers", { all: ["resource:write"], dev: true }],
+  ["draft flows, tables, models, schedules and triggers", { all: ["resource:write"], dev: true }],
   ["draft scripts", { all: ["resource:write", "code:write"], dev: true, code: true }],
   ["draft pages and docs", { any: ["resource:write", "interface:write", "doc:write"], dev: true }],
   ["queries in SQL", { any: ["sql:read"] }],

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { applyInEditor, type DraftProposal, openEditorFor } from "./kit/proposals.tsx";
 import { ModelEditor } from "./screens/ModelEditor.tsx";
 import { show } from "./testing.tsx";
 
@@ -294,4 +295,60 @@ test("the Source view shows the file as it is committed", async () => {
   fireEvent.click(screen.getByRole("radio", { name: "Source" }));
   const file = (await screen.findByLabelText("File of sales/daily")) as HTMLTextAreaElement;
   await waitFor(() => expect(file.value).toContain("sql: |"));
+});
+
+const proposal = (
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): DraftProposal => ({
+  kind: "model",
+  path: "sales/daily",
+  file: "sales/daily.model.yaml",
+  before: "",
+  after: "",
+  beforeLabel: "Deployed",
+  afterLabel: "The assistant's draft",
+  base: { revision: null, create: false },
+  parts: ["sql"],
+  body: { before, after },
+  link: `${link}/pipelines/edit/sales/daily`,
+});
+
+test("the assistant's change to the SQL is applied in the open editor, and Save keeps the draft (#409)", async () => {
+  open();
+  const box = (await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("select day, total from orders"));
+  await waitFor(() => expect(openEditorFor("model", "sales/daily")).toBe(true));
+  let applied: unknown;
+  await act(async () => {
+    applied = await applyInEditor(
+      proposal(
+        { sql: "select day, total from orders" },
+        { sql: "select day, total from orders where total > 1" },
+      ),
+    );
+  });
+  expect(applied).toEqual({ applied: true });
+  await waitFor(() => expect(box.value).toBe("select day, total from orders where total > 1"));
+  // Saved by Save, as typing is.
+  expect(puts()).toEqual([]);
+  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect((puts().at(-1) as Call).body?.body.sql).toBe(
+    "select day, total from orders where total > 1",
+  );
+});
+
+test("a model that changed since the assistant read it is refused, and nothing moves (#409)", async () => {
+  open();
+  const box = (await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("select day, total from orders"));
+  await waitFor(() => expect(openEditorFor("model", "sales/daily")).toBe(true));
+  let applied: unknown;
+  await act(async () => {
+    applied = await applyInEditor(proposal({ sql: "select 0" }, { sql: "select 2" }));
+  });
+  expect(applied).toMatchObject({ applied: false, reason: "changed" });
+  expect(box.value).toBe("select day, total from orders");
+  expect(puts()).toEqual([]);
 });

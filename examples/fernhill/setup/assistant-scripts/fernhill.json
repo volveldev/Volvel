@@ -916,6 +916,94 @@
         },
         { "type": "usage", "input": 2900, "output": 40 }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a model of stock by item",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here is a draft of a model that adds up the stock of each item."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/stock_by_item",
+            "body": {
+              "description": "Stock on hand of each item, across the clinics.",
+              "sql": "select sku, sum(on_hand) as on_hand\nfrom inventory\ngroup by sku",
+              "writeMode": "merge",
+              "mergeKey": ["sku"]
+            },
+            "create": true
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2700,
+          "output": 110
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "draft a model of stock by item",
+      "events": [
+        {
+          "type": "text",
+          "text": "The model is saved as a draft. Open it to preview its rows, and deploy it when it is right."
+        },
+        {
+          "type": "usage",
+          "input": 3100,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "make this model replace its rows",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/stock_by_item",
+            "changes": [
+              {
+                "set": "writeMode",
+                "to": "replace"
+              },
+              {
+                "remove": "mergeKey"
+              }
+            ]
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2800,
+          "output": 60
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "make this model replace its rows",
+      "events": [
+        {
+          "type": "text",
+          "text": "It now replaces all its rows at each run. Save it in the editor to keep the change."
+        },
+        {
+          "type": "usage",
+          "input": 3000,
+          "output": 24
+        }
+      ]
     }
   ]
 }

@@ -11,6 +11,7 @@ import type { ProblemIssue } from "../problem.js";
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
 import type { KindHook } from "./kinds.js";
+import { workspaceReferences } from "./references.js";
 
 /**
  * The control plane's side of the one model check (`checkModels` in
@@ -226,4 +227,100 @@ export async function refuseWorkspaceModelProblems(
   const { problems } = await checkModels(models, { tables });
   const own = problems.filter((problem) => problem.model === path);
   if (own.length > 0) throw badRequest("The model is not valid.", own.map(modelIssue));
+}
+
+/** Something that reads a table: a model, an app, a dashboard, a query, a script. */
+export interface ReaderOfTable {
+  kind: string;
+  path: string;
+  /** How it reads it, in a few words: "reads it in its SELECT", "shows it". */
+  how: string;
+  /** Only a draft reads it, not yet deployed. */
+  draft?: boolean;
+}
+
+/**
+ * What reads a table (#409): each resource that names it, as the references screen and the
+ * deploy review find them, a model that reads it in its SQL first. With `drafts`, as it will be
+ * when the drafts are deployed. `leaveOut` is the path of the model that builds it, which is not
+ * its reader.
+ */
+export async function tableReaders(
+  db: Db,
+  workspaceId: string,
+  table: string,
+  options: { drafts?: boolean; leaveOut?: string } = {},
+): Promise<ReaderOfTable[]> {
+  const found = (await workspaceReferences(db, workspaceId, { drafts: !!options.drafts })).filter(
+    (one) =>
+      one.target.kind === "table" && one.target.name === table && one.by.path !== options.leaveOut,
+  );
+  const readers = new Map<string, ReaderOfTable>();
+  for (const one of found) {
+    const key = `${one.by.kind}:${one.by.path}`;
+    if (!readers.has(key)) {
+      readers.set(key, {
+        kind: one.by.kind,
+        path: one.by.path,
+        how: one.how,
+        ...(one.draft ? { draft: true } : {}),
+      });
+    }
+  }
+  const rank = (kind: string) => (kind === MODEL_KIND ? 0 : 1);
+  return [...readers.values()].sort(
+    (a, b) => rank(a.kind) - rank(b.kind) || a.path.localeCompare(b.path),
+  );
+}
+
+/** Where a table's rows come from, and what reads them (#409): its lineage, as deployed. */
+export interface TableLineage {
+  /** The model that builds it, when it is a derived table: how it writes, and its SQL. */
+  builtBy?: {
+    model: string;
+    writeMode: "replace" | "append" | "merge";
+    mergeKey?: string[];
+    sql: string;
+  };
+  /** What the model's SQL reads: a custom table, another model's derived table, or neither. */
+  inputs?: { name: string; kind: "model" | "table" | "unknown" }[];
+  /** What reads the table, models first. */
+  readers: ReaderOfTable[];
+}
+
+/**
+ * A table's lineage as it is deployed (#409), from the same graph the pipeline graph draws
+ * (`workspaceModelGraph`) and the same references the deploy review reads: the model that builds
+ * it, with its SQL and what that reads, and what reads the table. A derived table's inputs are
+ * followed back by asking for each one's lineage in turn.
+ */
+export async function tableLineage(
+  db: Db,
+  workspaceId: string,
+  table: string,
+): Promise<TableLineage> {
+  const [graph, readers, model] = await Promise.all([
+    workspaceModelGraph(db, workspaceId),
+    tableReaders(db, workspaceId, table, { leaveOut: table }),
+    db
+      .selectFrom("resource")
+      .select("body")
+      .where("workspace_id", "=", workspaceId)
+      .where("kind", "=", MODEL_KIND)
+      .where("path", "=", table)
+      .executeTakeFirst(),
+  ]);
+  if (!model) return { readers };
+  const body = model.body as unknown as ModelBody;
+  const node = graph.models.find((one) => one.path === table);
+  return {
+    builtBy: {
+      model: table,
+      writeMode: body.writeMode ?? "replace",
+      ...(body.mergeKey ? { mergeKey: [...body.mergeKey] } : {}),
+      sql: body.sql,
+    },
+    inputs: (node?.inputs ?? []).map((one) => ({ name: one.name, kind: one.kind })),
+    readers,
+  };
 }

@@ -40,7 +40,11 @@ import { buildRepository } from "./build.js";
 // "set up data sources and connections" in place of "connections". #462 took it to 24,224 (+109):
 // the sentence of the instructions that says a resource kept in the repository is changed there,
 // so the model no longer learns it from a refused draft, a step and a card's worth of tokens.
-const BUDGET = 24_300;
+// #409 took it to 24,519 (+295) with no new tool: models among draft_resource's and
+// delete_resource's kinds and in the summary, what a model's body is, and a line saying that
+// describe_table gives the model, SQL and inputs behind a table's numbers, to follow back. It saves
+// a refused card on a model's first draft and the steps of finding a table's model by hand.
+const BUDGET = 24_550;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));

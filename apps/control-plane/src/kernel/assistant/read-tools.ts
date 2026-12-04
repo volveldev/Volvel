@@ -34,8 +34,10 @@ import { flowRunDetail, listFlowRuns } from "../flows/run-view.js";
 import { draftManifest } from "../git.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { tableLineage } from "../models.js";
 import { resolveResource, resourcesOf } from "../resolve.js";
 import { startable } from "../tools/workspace-tools.js";
+import { editorLink } from "./draft-tools.js";
 import { sayAssistantIn } from "./presence.js";
 import type { AssistantTool, Caller, ToolSource } from "./tools.js";
 
@@ -53,6 +55,8 @@ export const LIST_MAX = 200;
 /** The most runs or flow runs one list gives, and how many it gives when not told. */
 export const RUNS_MAX = 50;
 export const RUNS_DEFAULT = 20;
+/** The most of what reads a table that `describe_table` names (#409). */
+const READERS_MAX = 20;
 /** The most of a flow run's failed and waiting steps that are given in full. */
 export const HELD_MAX = 10;
 /** The most of a run's log that is sent: its last lines. */
@@ -918,7 +922,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
       name: "describe_table",
       effect: "read",
       description:
-        "Describes one table: its columns with their types, which are required, the values an enum offers and the table a reference points to; the kind of its row policy; and how many rows it holds. Read it before filtering rows by a column.",
+        "Describes one table: its columns with their types, which are required, the values an enum offers and the table a reference points to; the kind of its row policy; how many rows it holds; and what builds and reads it. Read it before filtering rows by a column.",
       inputSchema: tableInput(
         {
           table: { type: "string", minLength: 1, maxLength: 255, description: "The table's name." },
@@ -968,6 +972,17 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
         );
         const active = detail.columns.filter((column) => column.status === "active");
         const retired = detail.columns.filter((column) => column.status === "retired");
+        // Where its rows come from and what reads them (#409), to whoever may read the workspace's
+        // resources: a model's SQL is one of them. Others are told only which model builds it.
+        const lineage = (await caller.allowed("resource:read", at(workspace)))
+          ? await tableLineage(kernel.db, workspace.id, detail.name)
+          : undefined;
+        const builtBy =
+          lineage?.builtBy ??
+          ((detail as { builtBy?: string | null }).builtBy
+            ? { model: (detail as { builtBy: string }).builtBy }
+            : undefined);
+        const readers = lineage?.readers ?? [];
         return bounded(
           {
             workspace: workspace.slug,
@@ -993,6 +1008,26 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                 : {}),
             })),
             ...(retired.length > 0 ? { retiredColumns: retired.map((column) => column.name) } : {}),
+            ...(builtBy
+              ? {
+                  builtBy: {
+                    ...builtBy,
+                    rows: "Written only by its model, never by people or apps.",
+                    link: editorLink(workspace, "model", builtBy.model),
+                  },
+                }
+              : {}),
+            ...(lineage?.inputs ? { inputs: lineage.inputs } : {}),
+            ...(readers.length > 0
+              ? {
+                  readBy: readers.slice(0, READERS_MAX).map(({ kind, path, how }) => ({
+                    kind,
+                    path,
+                    how,
+                  })),
+                  ...(readers.length > READERS_MAX ? { moreReaders: true } : {}),
+                }
+              : {}),
           },
           ANSWER_MAX_BYTES,
         ) as JSONValue;

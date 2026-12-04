@@ -207,7 +207,8 @@ export function presenceWords(people: Present[], noun: string): string {
     parts.push(one.you ? `The assistant is ${doing}` : `${one.name}'s assistant is ${doing}`);
   }
   if (parts.length === 0) return "";
-  const line = parts.join(". ");
+  // One person's assistant in two chats is said once (#409): the words would be the same.
+  const line = [...new Set(parts)].join(". ");
   return `${line.charAt(0).toUpperCase()}${line.slice(1)}.`;
 }
 
