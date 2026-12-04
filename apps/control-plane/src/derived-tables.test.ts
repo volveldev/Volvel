@@ -2,6 +2,7 @@ import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
+import { foldChanges } from "./kernel/data/marks.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -286,6 +287,28 @@ from orders group by region`,
     // The row written before is still there, with its value.
     const rows = (await alice.get(`${ws()}/rows/sales/daily`)).body.items;
     expect(rows.map((one: Any) => one.region)).toEqual(["north"]);
+  });
+
+  test("its page is told how its model writes, its tests, its runs, when it changed and when columns left (#408)", async () => {
+    await foldChanges(t.db);
+    const daily = (await alice.get(`${ws()}/tables/sales/daily`)).body;
+    expect(daily.model).toEqual({
+      writeMode: "merge",
+      mergeKey: ["region"],
+      tests: [],
+      // No model has run yet: the runner's records arrive with #400 and #401.
+      runs: [],
+    });
+    // The row written by hand above is the last write the change mark has.
+    expect(typeof daily.changedAt).toBe("string");
+    const extra = daily.columns.find((one: Any) => one.name === "extra");
+    expect(extra.status).toBe("retired");
+    expect(Date.parse(extra.retiredAt)).toBeGreaterThan(Date.now() - 10 * 60_000);
+    expect(daily.columns.find((one: Any) => one.name === "region").retiredAt).toBeUndefined();
+    // A table no model builds says nothing of one.
+    const orders = (await alice.get(`${ws()}/tables/orders`)).body;
+    expect(orders.model).toBeUndefined();
+    expect(orders).toHaveProperty("changedAt");
   });
 
   test("a model whose input changed is described again, though the model did not change", async () => {

@@ -13,6 +13,8 @@ import type { Kernel } from "../kernel.js";
 import { type AliasUse, findAlias } from "../resolve.js";
 import { loadCatalog, workspaceSchema } from "./apply.js";
 import type { Through } from "./column-values.js";
+import { derivedTableFacts } from "./derived-facts.js";
+import { changeMarks } from "./marks.js";
 import { workspaceCatalog } from "./query/widget.js";
 import {
   type DataScope,
@@ -286,7 +288,24 @@ export async function tableDetail(
     if (found.length > 0) defined.indexes = found;
   }
   const held = new Map<string, number>();
-  for (const column of table.columns.filter((candidate) => candidate.status === "retired")) {
+  const retiredColumns = table.columns.filter((candidate) => candidate.status === "retired");
+  // When each retired column left its definition, for the table's page (#408).
+  const retiredAt = new Map<string, Date | null>();
+  if (retiredColumns.length > 0) {
+    const rows = await data
+      .selectFrom("data_column")
+      .select(["id", "retired_at"])
+      .where(
+        "id",
+        "in",
+        retiredColumns.map((column) => column.id),
+      )
+      .execute();
+    for (const row of rows) retiredAt.set(row.id, row.retired_at);
+  }
+  // When a statement last wrote it (#423): a table's page says when its rows last changed.
+  const mark = (await changeMarks(data, [table.id])).get(table.id);
+  for (const column of retiredColumns) {
     const kept = await sql<{
       n: string;
     }>`select count(${sql.ref(column.physicalName)}) as n from ${sql.id(schema, table.physicalName)}`.execute(
@@ -302,6 +321,10 @@ export async function tableDetail(
     managedIn: (table.status === "active" ? resource?.ownership : table.managedIn) ?? "code",
     policy: table.policy as Record<string, unknown>,
     builtBy: table.builtBy ?? null,
+    changedAt: mark?.changedAt ? new Date(mark.changedAt).toISOString() : null,
+    ...(table.builtBy
+      ? { model: await derivedTableFacts(kernel, params.w, table.builtBy, resource?.body) }
+      : {}),
     display: table.display ?? null,
     ...(defined.indexes && defined.indexes.length > 0 ? { indexes: defined.indexes } : {}),
     rowCount: await rowCount(kernel, params, table.physicalName),
@@ -322,6 +345,13 @@ export async function tableDetail(
         ? { values: column.options.values, retiredValues: column.options.retired ?? [] }
         : {}),
       status: column.status,
+      ...(column.status === "retired"
+        ? {
+            retiredAt: retiredAt.get(column.id)
+              ? new Date(retiredAt.get(column.id) as Date).toISOString()
+              : null,
+          }
+        : {}),
       held: held.get(column.id) ?? null,
     })),
   };

@@ -1,0 +1,173 @@
+// @vitest-environment happy-dom
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, test } from "vitest";
+import { PageHeader } from "../kit/PageHeader.tsx";
+import { DerivedNote } from "../kit/pipelines.tsx";
+import {
+  DerivedHistory,
+  type DerivedModelFacts,
+  type DerivedRun,
+  DerivedTests,
+  derivedStatus,
+  rowsWritten,
+  startedBy,
+} from "./DerivedTable.tsx";
+
+afterEach(cleanup);
+
+const run = (over: Partial<DerivedRun> = {}): DerivedRun => ({
+  id: "r1",
+  pipelineRunId: "p1",
+  status: "succeeded",
+  trigger: "manual",
+  from: "cli",
+  writeMode: "replace",
+  rows: { inserted: 1204, updated: 0, deleted: 0 },
+  tests: [],
+  error: null,
+  createdAt: "2026-12-04T10:00:00Z",
+  startedAt: "2026-12-04T10:00:01Z",
+  finishedAt: "2026-12-04T10:00:03Z",
+  ...over,
+});
+
+const facts = (over: Partial<DerivedModelFacts> = {}): DerivedModelFacts => ({
+  writeMode: "replace",
+  mergeKey: [],
+  tests: [],
+  runs: [],
+  ...over,
+});
+
+describe("a derived table's status", () => {
+  test("never built until its model has run", () => {
+    expect(derivedStatus([])).toEqual({ status: "never_built", built: false });
+  });
+
+  test("what runs now comes first, then the last run that ended", () => {
+    expect(derivedStatus([run({ id: "r2", status: "running" }), run()]).status).toBe("running");
+    expect(derivedStatus([run({ status: "tests_failed" }), run({ id: "r0" })])).toEqual({
+      status: "tests_failing",
+      built: true,
+    });
+    // A skipped start did nothing: the run before it says how the table is.
+    expect(derivedStatus([run({ id: "r2", status: "skipped" }), run()]).status).toBe("fresh");
+  });
+});
+
+describe("a run's words", () => {
+  test("who started it, and from where", () => {
+    expect(startedBy({ trigger: "manual", from: "cli" })).toBe("By hand, from the CLI");
+    expect(startedBy({ trigger: "schedule", from: null })).toBe("On its schedule");
+    expect(startedBy({ trigger: "inputs", from: null })).toBe("Its inputs changed");
+    expect(startedBy({ trigger: "retry", from: "console" })).toBe("A retry, from the console");
+  });
+
+  test("what it wrote, by kind", () => {
+    expect(rowsWritten({ inserted: 32, updated: 118, deleted: 0 })).toBe("32 new and 118 changed");
+    expect(rowsWritten({ inserted: 0, updated: 0, deleted: 0 })).toBe("No row changed");
+    expect(rowsWritten(null)).toBe("Nothing written");
+  });
+});
+
+describe("history", () => {
+  test("a model that has never run says so, and what will be listed", () => {
+    render(<DerivedHistory link="/w" builtBy="sales/daily" model={facts()} />);
+    expect(screen.getByText("Never built")).toBeTruthy();
+    expect(screen.getByText(/has not run yet/)).toBeTruthy();
+    expect(screen.queryByText("Open the run log")).toBeNull();
+  });
+
+  test("each run, with its rows by kind and its tests", () => {
+    render(
+      <DerivedHistory
+        link="/w"
+        builtBy="sales/daily"
+        model={facts({
+          writeMode: "merge",
+          mergeKey: ["day"],
+          runs: [
+            run({
+              rows: { inserted: 3, updated: 2, deleted: 1 },
+              tests: [
+                {
+                  test: { type: "not_null", column: "day" },
+                  passed: true,
+                  failing: 0,
+                  sample: [],
+                },
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    const table = screen.getByRole("table", { name: "Runs that wrote this table" });
+    expect(within(table).getByText("3 new, 2 changed, and 1 removed")).toBeTruthy();
+    expect(within(table).getByText("1 passed")).toBeTruthy();
+    expect(screen.getByText("Open the run log")).toBeTruthy();
+  });
+});
+
+describe("tests", () => {
+  test("each declared test, not run yet before any run", () => {
+    render(
+      <DerivedTests
+        link="/w"
+        builtBy="sales/daily"
+        model={facts({ tests: [{ type: "unique", columns: ["day"] }] })}
+      />,
+    );
+    expect(screen.getByText("No two rows have the same day.")).toBeTruthy();
+    expect(screen.getByText("Not run yet")).toBeTruthy();
+  });
+
+  test("a failing test shows how many rows failed, and some of them", () => {
+    const test = { type: "not_null" as const, column: "region" };
+    render(
+      <DerivedTests
+        link="/w"
+        builtBy="sales/daily"
+        model={facts({
+          tests: [test],
+          runs: [
+            run({
+              status: "tests_failed",
+              tests: [
+                { test, passed: false, failing: 2, sample: [{ day: "2026-12-01", region: null }] },
+              ],
+            }),
+          ],
+        })}
+      />,
+    );
+    expect(screen.getByText("Failed")).toBeTruthy();
+    expect(screen.getByText("2 rows")).toBeTruthy();
+    const rows = screen.getByRole("table", { name: "Rows that failed" });
+    expect(within(rows).getByText("empty")).toBeTruthy();
+  });
+
+  test("a model with no tests says how to add one", () => {
+    render(<DerivedTests link="/w" builtBy="sales/daily" model={facts()} />);
+    expect(screen.getByText("No tests")).toBeTruthy();
+    expect(screen.getByText("Add a test to the model").getAttribute("href")).toBe(
+      "/w/pipelines/edit/sales/daily",
+    );
+  });
+});
+
+describe("a long path is never cut (#408)", () => {
+  const long = "inventory/reorder_suggestions_by_warehouse_and_supplier_weekly";
+
+  test("the page's heading breaks it where it must", () => {
+    render(<PageHeader title={long} oneRow />);
+    const heading = screen.getByRole("heading", { level: 1 });
+    expect(heading.textContent).toBe(long);
+    expect(heading.className).toContain("[overflow-wrap:anywhere]");
+  });
+
+  test("so does the sentence that names the model", () => {
+    const { container } = render(<DerivedNote builtBy={long} />);
+    expect((container.firstChild as HTMLElement).className).toContain("[overflow-wrap:anywhere]");
+  });
+});

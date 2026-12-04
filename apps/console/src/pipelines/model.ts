@@ -197,3 +197,19 @@ export const inSql = (problem: ModelIssue): boolean =>
 /** The setting a problem is about, by its top-level field: `mergeKey`, `tests`, `rules`. */
 export const settingOf = (problem: ModelIssue): string =>
   (problem.field ?? "").replace(/^\/body/, "").split("/")[1] ?? "";
+
+/** What a test holds a run to, in a sentence. */
+export function testText(test: ModelTest): string {
+  switch (test.type) {
+    case "not_null":
+      return `No row leaves ${test.column || "the column"} empty.`;
+    case "unique":
+      return test.columns.length > 1
+        ? `No two rows have the same ${test.columns.join(", ")}.`
+        : `No two rows have the same ${test.columns[0] || "value"}.`;
+    case "accepted_values":
+      return `${test.column || "The column"} is one of ${test.values.length} values.`;
+    case "references":
+      return `Every ${test.column || "value"} is in ${test.table || "another table"}${test.to && test.to !== "id" ? `.${test.to}` : ""}.`;
+  }
+}
