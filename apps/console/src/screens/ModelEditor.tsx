@@ -26,7 +26,7 @@ import { DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { Page } from "../ListScreen.tsx";
-import { ModelPreview, usePreview } from "../pipelines/ModelPreview.tsx";
+import { ModelPreview, previewLimit, usePreview } from "../pipelines/ModelPreview.tsx";
 import { type KnownColumn, ModelSettings } from "../pipelines/ModelSettings.tsx";
 import {
   folderOf,
@@ -260,7 +260,7 @@ function OpenModel({
   useShortcut("save", () => void save(), { enabled: !readOnly });
 
   // ----- The check, as every deploy runs it, a moment after the last key. -----
-  const [check, setCheck] = useState<ModelCheckAnswer>();
+  const [check, setCheck] = useState<ModelCheckAnswer & { sql: string }>();
   const [checkFailed, setCheckFailed] = useState<string>();
   const asked = JSON.stringify(tidyModel(body));
   useEffect(() => {
@@ -275,7 +275,7 @@ function OpenModel({
         })
         .then((answer) => {
           if (!current) return;
-          setCheck(answer);
+          setCheck({ ...answer, sql: (JSON.parse(asked) as ModelBody).sql });
           setCheckFailed(undefined);
         })
         .catch((error) => current && setCheckFailed(failureText(error)));
@@ -317,14 +317,18 @@ function OpenModel({
   // ----- The preview. -----
   const preview = usePreview(root);
   const previewColumns = preview.state.answer?.columns;
+  // The columns of the SQL as it is now: a check or a preview of SQL typed over since gives none,
+  // so a new test or a merge key is never offered a column the SQL no longer gives (#494).
+  const checkedColumns = check?.sql === body.sql ? check.columns : undefined;
+  const previewedColumns = preview.state.sql === body.sql ? previewColumns : undefined;
   const columns: KnownColumn[] | undefined = useMemo(() => {
-    const names = check?.columns ?? previewColumns?.map((one) => one.name);
+    const names = checkedColumns ?? previewedColumns?.map((one) => one.name);
     if (!names) return undefined;
     return names.map((name) => ({
       name,
-      type: previewColumns?.find((one) => one.name === name)?.type,
+      type: previewedColumns?.find((one) => one.name === name)?.type,
     }));
-  }, [check?.columns, previewColumns]);
+  }, [checkedColumns, previewedColumns]);
 
   // ----- The Source view: the file, written by the manifest's writer, loaded when first shown. -----
   const [source, setSource] = useState<{ name: string; text: string; markers: Marker[] }>();
@@ -361,10 +365,12 @@ function OpenModel({
 
   const sql = body.sql;
   const runPreview = () => {
-    if (!schema.data?.maySql || sql.trim() === "") return;
+    // As many rows as the preview's own field asks for (#494): none while it says what is wrong.
+    const limit = previewLimit(preview.wanted, check?.preview?.mostRows ?? 1000);
+    if (!schema.data?.maySql || sql.trim() === "" || limit === undefined) return;
     void preview.run(
       sql,
-      { limit: 100, mergeKey: body.writeMode === "merge" ? body.mergeKey : undefined },
+      { limit, mergeKey: body.writeMode === "merge" ? body.mergeKey : undefined },
       show,
     );
   };
@@ -585,6 +591,7 @@ function OpenModel({
             onReveal={show}
             version={version}
             isNew={!deployed}
+            drafted={!deployed || draft !== undefined || keep.dirty}
           />
         </aside>
       </div>

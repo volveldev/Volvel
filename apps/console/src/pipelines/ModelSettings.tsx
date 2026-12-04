@@ -216,6 +216,7 @@ export function ModelSettings({
   onReveal,
   version,
   isNew,
+  drafted,
 }: {
   root: string;
   link: string;
@@ -237,6 +238,8 @@ export function ModelSettings({
   /** Changes when the body is put back (Undo, a reload): the parts that keep their own state start again. */
   version: number;
   isNew: boolean;
+  /** A draft, saved or not, changes the deployed model: what the table becomes waits for its deploy. */
+  drafted: boolean;
 }) {
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
@@ -306,7 +309,7 @@ export function ModelSettings({
 
       <Part label="Read by">
         <ImpactPreview
-          action="save"
+          action={drafted ? "save" : "write"}
           link={link}
           error={readers.error ? readers.error.message : undefined}
           onRetry={() => void readers.reload()}
@@ -348,10 +351,7 @@ export function ModelSettings({
           value={mode}
           options={WRITE_MODES}
           disabled={readOnly}
-          hint={writeModeSentence(mode, { key: body.mergeKey ?? [] }).replace(
-            / Not run yet\.$/,
-            "",
-          )}
+          hint={writeModeSentence(mode, { key: body.mergeKey ?? [] })}
           onChange={(next) =>
             change(
               {

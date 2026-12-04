@@ -60,7 +60,7 @@ beforeEach(() => {
               workspaceId: W,
               workspaceSlug: "dev",
               title: "reminders/send",
-              hint: "Run · failed",
+              hint: "failed",
             },
           ],
         });

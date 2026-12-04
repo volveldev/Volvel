@@ -16,7 +16,9 @@
 import { Button, Notice } from "@volvel/ui";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
+import type { ApiError } from "../api.ts";
 import { Link } from "../router.tsx";
+import { PermissionTo } from "./Can.tsx";
 import { count, counted, listOf, roughlyCounted } from "./format.ts";
 import { Loading } from "./LoadState.tsx";
 import { objectHref } from "./objects.tsx";
@@ -337,10 +339,42 @@ export function WriteModeSentence({
   );
 }
 
+// ----- When the runner's answer is missing -----
+
+/**
+ * Said where the models' statuses would be when `GET …/models/status` did not answer: without
+ * the permission to read model runs, or because the request failed. A status worked out from no
+ * runs would say Never built, which is untrue (#494). The pipeline graph and Build › Pipelines
+ * both say it.
+ */
+export function RunsUnknown({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  if ((error as Partial<ApiError>).status === 403) {
+    return (
+      <Notice tone="plain">
+        Each model's status and last run are not shown: they take{" "}
+        <PermissionTo permission="model_run:read" /> in this workspace. Ask whoever manages roles in
+        this tenant.
+      </Notice>
+    );
+  }
+  return (
+    <Notice
+      tone="danger"
+      action={
+        <Button size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    >
+      The runs of these models could not be read, so their statuses are not known. Try again.
+    </Notice>
+  );
+}
+
 // ----- Impact -----
 
 /** What is about to happen, and so what the preview's first sentence says. */
-export type ImpactAction = "save" | "run" | "run_downstream" | "deploy" | "rename";
+export type ImpactAction = "save" | "write" | "run" | "run_downstream" | "deploy" | "rename";
 
 /** Something that reads a table that changes: a model, an app, a dashboard, a query, a script. */
 export interface ImpactReader {
@@ -369,6 +403,8 @@ export interface ImpactTable extends MaybeDerived {
 
 const LEAD: Record<ImpactAction, string> = {
   save: "Once deployed, this draft changes",
+  // A deployed model with no draft: what each of its runs writes.
+  write: "Each run of this model writes",
   run: "This run changes",
   run_downstream: "This run and the models after it change",
   deploy: "This deploy changes",
