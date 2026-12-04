@@ -21,6 +21,7 @@ import { appFacing, explainAccess, grants } from "../authorize.js";
 import { fitsHeld } from "../drafts.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { keptInOf } from "../resources.js";
 import type { Caller } from "../tools/workspace-tools.js";
 
 /**
@@ -276,9 +277,11 @@ export interface AtPath {
 
 /** Whether what is deployed is kept in the repository (#462), and the file that defines it. */
 export const inRepository = (
-  live: { ownership: string; meta?: { source?: { file?: string } } | null } | undefined,
+  live:
+    | { ownership: string; meta?: { source?: { file?: string }; keptIn?: string } | null }
+    | undefined,
 ): AtPath["inRepository"] =>
-  live?.ownership === "code" ? { file: live.meta?.source?.file } : undefined;
+  live && keptInOf(live) === "repository" ? { file: live.meta?.source?.file } : undefined;
 
 /**
  * Why a resource kept in the repository is not drafted or deleted here, in one set of words that

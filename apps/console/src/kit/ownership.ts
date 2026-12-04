@@ -16,10 +16,25 @@ export const ownedInWord = (place: OwnedIn): string =>
 
 /**
  * Where a resource is kept, from its `ownership`: one defined in code is in the repository, and
- * one managed as files was made, or is changed, in the console.
+ * one managed as files was made, or is changed, in the console. A model says where it was last
+ * deployed from (#485): the server's `keptIn`, given here, is the answer when it is known.
  */
-export const ownedIn = (ownership: string): OwnedIn =>
-  ownership === "code" ? "repository" : "console";
+export const ownedIn = (ownership: string, keptIn?: OwnedIn | undefined): OwnedIn =>
+  keptIn ?? (ownership === "code" ? "repository" : "console");
+
+/**
+ * What a model kept in the repository says in its editor (#485), and taking it over: the words
+ * of a take-over, for a resource kept as a file.
+ */
+export const keptInRepositoryNotice = (noun: string): string =>
+  `This ${noun} was last deployed from the tenant's repository, and is changed there. Take it over to change it here: ${keptTakeOver}`;
+
+/** The same, once the person has begun to take it over: a draft is saved, or about to be. */
+export const takingOverKeptNotice = (noun: string): string =>
+  `You are taking this ${noun} over from the repository: ${keptTakeOver}`;
+
+const keptTakeOver =
+  "once its draft is deployed it is kept in the console. A deploy of the repository is then refused until volvel pull brings the change to the repository, or --force takes it back.";
 
 /** What a "Managed in" label says. */
 export const ownershipWord = (ownership: string): "Files" | "Code" =>

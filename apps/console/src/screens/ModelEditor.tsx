@@ -12,7 +12,12 @@ import { useHistory } from "../kit/history.ts";
 import { keysOf, useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
-import { ownedIn } from "../kit/ownership.ts";
+import {
+  keptInRepositoryNotice,
+  type OwnedIn,
+  ownedIn,
+  takingOverKeptNotice,
+} from "../kit/ownership.ts";
 import { DraftPresence } from "../kit/presence.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { DraftMark, OwnershipTag } from "../kit/status.tsx";
@@ -59,6 +64,8 @@ interface Deployed {
   path: string;
   title: string | null;
   ownership: "ui" | "code";
+  /** Where it is kept: in the repository when it was last deployed from there (#485). */
+  keptIn?: OwnedIn | undefined;
   body: ModelBody;
 }
 
@@ -183,8 +190,13 @@ function OpenModel({
   const draft = ready ? opened.draft : undefined;
   const removing = draft?.deleted === true;
   const fromCode = deployed?.ownership === "code";
+  const place = ownedIn(deployed?.ownership ?? "ui", deployed?.keptIn);
+  // A model last deployed from the repository is changed there, until someone takes it over here
+  // (#485): a draft over it is a take-over begun, as for other resources kept in the repository.
+  const [takingOver, setTakingOver] = useState(false);
+  const kept = !fromCode && place === "repository" && draft === undefined && !takingOver;
   const maySave = editable && schema.data?.maySave !== false;
-  const readOnly = !maySave || fromCode || removing;
+  const readOnly = !maySave || fromCode || removing || kept;
   const draftState = !draft ? null : removing ? "removed" : deployed ? "changed" : "new";
 
   // ----- Changes, with Undo for the drawer's settings. The SQL has the editor's own. -----
@@ -365,11 +377,11 @@ function OpenModel({
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-center gap-2">
           <DraftMark draft={draftState} />
-          <OwnershipTag place={ownedIn(deployed?.ownership ?? "ui")} />
+          <OwnershipTag place={place} />
           <DraftPresence root={root} path={path} editing={!readOnly} noun="model" />
         </span>
         {readOnly ? null : <UndoRedo history={history} />}
-        {maySave ? (
+        {maySave && !kept ? (
           <ResourceIdentity
             root={root}
             link={link}
@@ -391,7 +403,9 @@ function OpenModel({
             noun="model"
             size="small"
             then="Its derived table and its rows stay, as every table's do."
-            state={removing ? "removed" : draft ? "draft" : fromCode ? "repository" : "deployed"}
+            state={
+              removing ? "removed" : draft ? "draft" : fromCode || kept ? "repository" : "deployed"
+            }
             onDone={(did) => {
               if (did === "discarded" && !deployed) {
                 navigate(`${link}/pipelines`, { replace: true });
@@ -415,7 +429,20 @@ function OpenModel({
         )}
       </div>
 
-      {fromCode ? (
+      {kept && maySave ? (
+        <Notice
+          tone="attention"
+          action={
+            <Button size="small" onClick={() => setTakingOver(true)}>
+              Take it over
+            </Button>
+          }
+        >
+          {keptInRepositoryNotice("model")}
+        </Notice>
+      ) : place === "repository" && !fromCode && maySave && !removing ? (
+        <Notice tone="attention">{takingOverKeptNotice("model")}</Notice>
+      ) : fromCode ? (
         <Notice tone="plain">
           This model lives in the repository. Change it there and deploy: the console shows it as it
           is deployed.

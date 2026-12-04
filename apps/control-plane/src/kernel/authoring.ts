@@ -1075,6 +1075,8 @@ export async function deployConsoleManaged(
   return deployBundle(kernel, trx, audit, workspace, principal, stored.bundle.id, {
     message,
     allowDelete,
+    // What a pull brings is the branch's: a model it changes is kept in the repository (#485).
+    pulled: true,
   });
 }
 
@@ -1095,6 +1097,8 @@ export async function deployDrafts(
     // What a deploy of drafts removes was each deleted by name in the console.
     allowDelete: "all",
     ...(removes.length > 0 ? { remove: removes } : {}),
+    // A model whose draft this deploys was changed in the console, and is kept there (#485).
+    drafted: applied,
   });
   await trx
     .deleteFrom("resource_draft")

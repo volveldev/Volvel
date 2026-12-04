@@ -32,6 +32,8 @@ export interface GraphModel {
 export interface ModelResource {
   path: string;
   ownership: string;
+  /** Where it is kept: in the repository when it was last deployed from there (#485). */
+  keptIn?: OwnedIn | undefined;
   version: number;
   body: {
     description?: string;
@@ -139,7 +141,7 @@ export function pipelineRows(
       inputs,
       draft,
       // A model only a draft has was made in the console.
-      place: resource ? ownedIn(resource.ownership) : "console",
+      place: resource ? ownedIn(resource.ownership, resource.keptIn) : "console",
       status: modelStatusOf(facts),
       built: facts.built === true,
       triggers: resource?.body.triggers ?? [],

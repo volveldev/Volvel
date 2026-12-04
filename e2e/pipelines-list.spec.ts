@@ -113,6 +113,9 @@ test("each folder is one row with its health, what starts it and where it is kep
   await expect(page.getByText("Never built").first()).toBeVisible();
   await expect(page.getByText("Schedule · every day at 06:00")).toBeVisible();
   await expect(page.getByText("Inputs changed")).toBeVisible();
+  // Each model was made and deployed in the console, so it is kept there (#485).
+  await expect(page.getByText("In the console").first()).toBeVisible();
+  await expect(page.getByText("In the repository")).toHaveCount(0);
   await expect(page.getByRole("radio", { name: /Drafted/ })).toContainText("2");
   await expectNoAxeViolations(page, "the Pipelines list");
 

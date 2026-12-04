@@ -5,6 +5,7 @@ import { TAG_PATTERN } from "../kernel/execution/runs.js";
 import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
+import { keptInOf } from "../kernel/resources.js";
 import { listOf } from "../pagination.js";
 import { Id, NoContent, NullableString } from "./shared.js";
 
@@ -24,6 +25,8 @@ const READ: Record<string, string> = {
   // Saved queries are listed with `resource:read`, as `GET .../queries` does.
   query: "resource:read",
   data_source: "data_source:read",
+  // A model, and the derived table it builds, read as the model graph is (#485).
+  model: "resource:read",
 };
 const KINDS = Object.keys(READ);
 const RUN_KINDS = ["run", "flow_run"];
@@ -38,6 +41,12 @@ const Result = Type.Object({
   workspaceSlug: NullableString,
   title: Type.String(),
   hint: NullableString,
+  keptIn: Type.Optional(
+    Type.Union([Type.Literal("repository"), Type.Literal("console")], {
+      description:
+        "For a model: where it is kept, in the repository when it was last deployed from there (#485).",
+    }),
+  ),
 });
 
 /** `%`, `_` and `\` mean something to LIKE: matched as themselves. */
@@ -225,8 +234,10 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           kind: string;
           path: string;
           description: string | null;
+          ownership: string;
+          meta: { keptIn?: string } | null;
         }>`
-          select id, workspace_id, kind, path, body->>'description' as description from resource
+          select id, workspace_id, kind, path, body->>'description' as description, ownership, meta from resource
           where tenant_id = ${params.t} and kind in (${sql.join(KINDS)})
             and lower(path) like ${`%${term}%`}
           order by (workspace_id = ${current}::uuid) desc, (lower(path) = ${term}) desc,
@@ -250,6 +261,7 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             workspaceSlug: slugOf.get(row.workspace_id) ?? null,
             title: row.path,
             hint: row.description,
+            ...(row.kind === "model" ? { keptIn: keptInOf(row) } : {}),
           });
         }
         // Secrets are kept apart from resources, and only their names are found: the list that

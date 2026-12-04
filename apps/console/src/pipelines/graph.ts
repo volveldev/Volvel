@@ -34,6 +34,8 @@ export interface ModelGraphAnswer {
 export interface ModelResource {
   path: string;
   ownership: string;
+  /** Where it is kept: in the repository when it was last deployed from there (#485). */
+  keptIn?: OwnedIn | undefined;
   body: {
     description?: string;
     mergeKey?: string[];
@@ -174,7 +176,11 @@ export function buildPipeline({
       kind: "model",
       folder: model.folder,
       rows: table ? table.rowCount : null,
-      place: resource ? ownedIn(resource.ownership) : draft === "new" ? "console" : null,
+      place: resource
+        ? ownedIn(resource.ownership, resource.keptIn)
+        : draft === "new"
+          ? "console"
+          : null,
       draft,
       reads: [],
       readBy: [],

@@ -244,6 +244,12 @@ export interface ResourceMeta {
    * the repository: its TypeScript may still define it. `file` is where, when it was known.
    */
   inCode?: { file?: string };
+  /**
+   * Where a model was last deployed from (#485): `repository` when a deploy of the repository's
+   * files (`volvel deploy`, CI) or a git sync pull brought it. Left out when it was made or last
+   * changed in the console. Only models carry it: other YAML-file kinds are edited in both places.
+   */
+  keptIn?: "repository";
 }
 
 /** One thing a tenant's access is made of, as a release and a file in `tenant/` have it. */
