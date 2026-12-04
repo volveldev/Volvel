@@ -28,3 +28,15 @@ Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026
 | "A run of the model is already waiting to start." | CP/kernel/pipelines.ts:245 | second agent, 2026-12-04 | holds |
 | Blocked, Tests failing | CO/kit/pipelines.tsx:150-170 | second agent, 2026-12-04 | holds |
 | **NEXT RUNS** lists the next three times, in the schedule's **Time zone**, which a new schedule takes from the workspace | CO/screens/ScheduleForm.tsx:58, 298-302, 486-505 | second agent, 2026-12-04 | corrected: the page said "the workspace's time zone"; the list is in the schedule's own zone |
+
+## The run's page, the workspace setting and the assistant (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Open the run** opens the run's page | apps/console/src/pipelines/PipelineGraph.tsx:508 | writer, from the code | holds |
+| **Open full view** opens the page, which lists the models in run order and has **Graph** | apps/console/src/screens/Runs.tsx:1297; apps/console/src/pipelines/PipelineRunPage.tsx:168-196 | writer, in a browser | holds |
+| A workspace runs the number of model runs set under **Model runs at once**, 1 to 10, 2 until set | apps/console/src/screens/Environments.tsx:373-385; apps/control-plane/src/routes/workspaces.ts:55-58,451-458 | writer, from the code | holds |
+| "Queued: it starts when the workspace runs fewer models than it may at once." | apps/console/src/pipelines/PipelineRunPage.tsx:656-661 | writer, from the code | holds |
+| The assistant runs a model alone, with what reads it, or to the models named; its card; recorded as started from the assistant; needs `model_run:write` | `.changeset/pipelines-409-runs.md`; `packages/docs/content/console/reference/assistant.md:189` | writer, from the code | holds |

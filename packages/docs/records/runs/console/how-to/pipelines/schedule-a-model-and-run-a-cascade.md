@@ -33,3 +33,10 @@
 - The **When a table it reads changes** trigger firing. Its fields were read, not saved.
 - **Pause**, **Resume**, **Resume the folder**: only the sentence in the drawer was read.
 - Nothing in `revenue/*` was run from the graph by this log; the two runs of `revenue/daily_by_clinic` in the sandbox's run list were another test's. The test models of `docs_walk` are left in the sandbox.
+
+## Check of the run's page and the setting (551a5f90)
+
+- Instance `http://localhost:8410`, Fernhill, Maya Brooks, Sandbox, Playwright, Chromium, 1440 and 390 px, 2026-12-04. A run of `revenue/daily_by_clinic` with what reads it (started through the API, the same request as **Run with what reads it…**), and a retry of one model.
+- **Runs**, the row, **Open full view** opened the run's page: both models, in run order, each **Succeeded**, with rows written and tests. **Graph** drew the models as cards.
+- The workspace's **Model runs at once** was not changed. The text about the setting and "Queued: it starts when the workspace runs fewer models than it may at once." are from `Environments.tsx` and `PipelineRunPage.tsx`; the queued state did not occur in this run.
+- The assistant paragraph is from `assistant.md` and its changeset; the assistant was not run.

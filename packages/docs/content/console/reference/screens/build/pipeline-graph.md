@@ -85,7 +85,7 @@ A collapsed folder's drawer says "N models in this folder, in the order they run
 | **Run…** | A sheet titled **Run this model**. It says "This run changes N tables" and about how many rows they hold, which tables are **Rebuilt from scratch** (a replace model), what reads each table and whether it reads it in a draft. |
 | **Run with what reads it…** | **Run with what reads it**: the same, for "This run and the models after it". |
 | **Run from here to…** | The graph dims what the model does not reach. Choose one or more of the models it reaches. A notice says "Run from *model* to the models you choose." and how many are chosen, with **Cancel** and **What this run changes**, which opens **Run from here to the models chosen**. |
-| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens the run in [Runs](../operate/runs). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model needs the model_run:write permission in this workspace." |
+| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens [the pipeline run page](../operate/pipeline-run). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model needs the model_run:write permission in this workspace." |
 
 In **With drafts**, the sheet says "A run runs what is deployed. A model in a draft runs as it is once it is deployed." A refusal is shown in the sheet. A run starts a pipeline run, which is listed in [Runs](../operate/runs).
 
@@ -119,3 +119,4 @@ See the [permissions reference](../../../../administer/reference/permissions).
 - [The model editor](model-editor): write and check one model.
 - [Derived tables](../data/derived-table)
 - [Runs](../operate/runs)
+- [The pipeline run page](../operate/pipeline-run): a run started here, model by model.

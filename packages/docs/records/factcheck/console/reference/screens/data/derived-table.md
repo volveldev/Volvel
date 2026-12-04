@@ -26,3 +26,11 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | History's write-mode sentence is given neither the last run nor `ran`, so it ends "Not run yet." even when runs are listed (the page quotes only "Replaces all rows.", "Adds rows.", "Merges on *key*.") | DT:196-212; `kit/pipelines.tsx:264-295` | second agent, 2026-12-04 | confirmed in the code; reported as a bug (the page is not wrong) |
 | A run with no recorded trigger reads "From the CLI" and similar; the page lists the words for runs that have a trigger | DT:94-125 | second agent, 2026-12-04 | holds (not documented, rare) |
 | Facts and tabs only for a table not retired: `derived = builtBy && !retired`; a retired derived table gets the Definition tab label and no facts | DA:2095-2120,2147,2178-2199 | second agent, 2026-12-04 | holds |
+
+## History links to the run page (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| In **History**, the time under **Started** links to `pipeline-runs/<pipeline run id>/models/<model run id>` when the run belongs to a pipeline run | apps/console/src/pipelines/DerivedTable.tsx:270-285 | writer, from the code | holds |

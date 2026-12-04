@@ -46,3 +46,14 @@ Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026
 
 - Preview reads as the caller does: `apps/control-plane/src/routes/models.ts:183-190` (the route's description says "with the caller's row rules") and `:230-247` (`scopeFor` the principal, `runQuery` with `mayRead`). Holds.
 - "Every way of writing a table counts": the change mark is set by a statement trigger on every workspace table (ADR 0014 section 5), and `apps/control-plane/src/change-marks.test.ts:229-330` covers the row API, a write the platform makes, a promotion and a clone. Scripts, page actions, apps and import write through those same statements. Holds.
+
+## Model runs at once and who may run models (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Model runs at once: set per workspace from 1 to 10, until then the instance's `MODEL_RUNS_AT_ONCE` (2) | apps/control-plane/src/routes/workspaces.ts:55-58,99,451-458; apps/console/src/screens/Environments.tsx:373-385 | writer, from the code | holds |
+| A person can start a run from the graph, `volvel run`, the API, or the assistant; each needs `model_run:write` | apps/control-plane/src/routes/pipelines.ts:270-283; `packages/docs/content/console/reference/assistant.md:189,428` | writer, from the code | holds |
+| In Auto the assistant runs without a card only listed models or folders; a run of several only when all are listed | `.changeset/pipelines-497.md`; `packages/docs/content/console/reference/assistant.md:178,189` | writer, from the code | holds |
+| A run that ended can be run again from its page: as asked, only what did not succeed, or from one model | apps/console/src/pipelines/PipelineRunPage.tsx:356-389,714-725 | writer, in a browser | holds |

@@ -22,6 +22,7 @@ By the end you will know which model of a run failed, why, and what its derived 
 2. Read **Result**. When more than one model did not succeed, it says how many, and names the first that failed or failed its tests, with why. For example `2 models did not succeed. "revenue/daily_by_clinic": A test of the rows failed, so they were not kept: the table holds the rows it had. "clinic" holds a value not in its list in 1 row.`
 3. Press the row. The panel on the right opens on the run: its state, the same sentence, **Asked for**, **Started**, **Finished**, **Started by**, **Version** and **Run ID**. Under **N models**, each model that ran has its own state and message.
 4. Find the model that ended **Failed**, **Tests failing** or **Blocked**. Its message is below.
+5. Press **Open full view**. The run's page says "Failed at *model*:" with the message, lists the models in the order they run, and opens on the model that failed. Read its run: **Why it failed** or **Why its rows were not kept**, what it read from each input under **Rows**, and each test under **Tests** with a few of the rows that failed it. **The statement that ran** is the SQL, to copy. A model that is **Blocked** says so, and the list's **Model** column names, under it, the models it reads. Press **Graph** to see the models as cards. See [The pipeline run page](../../reference/screens/operate/pipeline-run).
 :::
 
 ## What each ending says
@@ -48,8 +49,8 @@ Fix the model that failed first. A model that is **Blocked** has nothing wrong o
 1. Decide where the fault is. A test that fails on rows that are correct is a test that is too strict: change the test or its list in the model. A test that fails on rows that are wrong is a fault in an input or in the `SELECT`.
 2. To change the model, open it from **Pipelines**, and use **Preview** to see the rows it gives. For a model kept in the repository, see [Take over a repository model](take-over-a-repository-model), or change the file and deploy.
 3. Press **Save**, then **Review and deploy**, tick the model's draft, and press **Deploy the 1 chosen**.
-4. Open **Operate**, then **Runs**, open the row's menu, and press **Run again…**. The dialog says "The same request runs again, on what is deployed now." Press **Run again**. A message says "Started again."
-5. Open the new run. Its **Started by** says **Retry**, and every model it ran is **Succeeded**.
+4. Open the run's page, press **Re-run**, and choose how to run it again. **Retry what failed (N models)…** runs the models that failed, failed their tests, were blocked or were canceled. **Again, as asked…** runs the same request again. On a model, **Retry this model** runs it alone, and **Retry from here (N models)** runs it and the models of the run that read it. Each asks first, naming the models, and says "Each model reads its inputs again, on what is deployed now." Press **Retry** or **Run again**. The new run's page opens, and says **Retry of a run**. From **Runs**, the row's menu has **Retry what failed…** and **Run again…** too.
+5. Read the new run. Its **Started by** says a retry, and every model it ran is **Succeeded**.
 :::
 
 ## The result
@@ -60,7 +61,8 @@ The run that failed stays in **Runs**, with its message. The new run is next to 
 
 - **The run is not in the list.** **When** shows the last 24 hours. Choose **Everything kept**: runs are kept 30 days unless the tenant sets another number, which the line under the title gives.
 - **The table is empty, and the status says Never built.** No run has kept its rows. A run that fails its tests on its first run leaves an empty table.
-- **Run again is not in the row's menu.** The run is still going, or you lack `model_run:write`.
+- **Run again is not in the row's menu, or the retry choices are grayed out.** The run is still going, or you lack `model_run:write`. A run that is still going can be canceled, not retried.
+- **Retry what failed is not offered.** No model of the run failed, failed its tests, was blocked or was canceled. A paused model that was skipped is not retried by it.
 - **It fails the same way.** **Run again** runs on what is deployed now. A model's change reaches it only once it is deployed.
 - **The graph says only a draft makes the model.** A draft is not run. Deploy it first.
 - **You were told a model is stale, and no run failed.** **Stale** means an input changed after the last run read it, or the last good run is older than the model's freshness. Run the model.

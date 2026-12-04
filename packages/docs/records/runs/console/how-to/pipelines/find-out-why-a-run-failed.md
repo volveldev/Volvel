@@ -25,3 +25,11 @@
 - **Blocked** and **Failed** were read; the other **Failed** messages (more than 1,000,000 rows, a statement over 5 minutes, a repeated merge key) are from `model-run.ts` and were not provoked.
 - The model's **Preview** after the failure: its settings are the same as in the first guide's log.
 - Another test's failed runs of `revenue/daily_by_clinic` were in the list during the walk; they are not part of this log.
+
+## Check of the run's page (551a5f90)
+
+- Instance `http://localhost:8410`, Fernhill, Maya Brooks, Sandbox, Playwright, Chromium, 1440 and 390 px, light, 2026-12-04. A run of `revenue/daily_by_clinic` with what reads it, started through the API; no `revenue` model was changed.
+- **Operate > Runs**, `kind=model`: the first row's panel, **Open full view**, opened `pipeline-runs/<id>`. The page listed `revenue/daily_by_clinic` and `revenue/clinic_summary` (the second "After revenue/daily_by_clinic") with **Status**, **Rows written**, **Tests**, **Took**, and the first model's run beside it: **Open the model**, **Open its table**, **Retry this model**, **Retry from here (2 models)**, **Queued**, **Started**, **Finished**, **Took**, **Writes**, **Rows** (Read: clinics 3 rows, invoices 2,796 rows; Its SELECT gave; Written), **Tests** (each **Passed**), **The statement that ran**.
+- The **Re-run** menu held **Again, as asked…** only: nothing had failed, so **Retry what failed** was not offered. **Retry this model** asked "Retry revenue/daily_by_clinic?" "Runs again: revenue/daily_by_clinic. Each model reads its inputs again, on what is deployed now." **Retry**; the new run's page opened, **Started by** "A retry, from the console", with **Retry of a run**.
+- **Graph** (`?view=graph`) drew a card for the model with "Took 39 ms", "Merges on its key", "No row changed", "3 passed". At 390 px the page had no tabs, only the list.
+- Not run: a run that fails. The texts "Failed at", "Why it failed", "Why its rows were not kept" and the menu's **Retry what failed (N models)…** are from the code (`PipelineRunPage.tsx`).

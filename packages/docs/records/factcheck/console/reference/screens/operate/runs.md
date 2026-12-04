@@ -64,3 +64,14 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | Address parameters `kind=model`, `folder`, `table` | screens/Runs.tsx:178-182,232-233 | second agent, 2026-12-04 | holds |
 | The header names, the chip "Of *path*" and the ✕ chips, the "Asked for" wordings ("*model*, to a, b", "*model*, and every model that reads it"), "N models", the Version link to `deployments`, Cancel "Models still waiting do not run…", the batch "Cancel N runs?" and "Run N runs again?" texts, and Model runs being canceled one at a time (`pipeline-runs/{id}/cancel` and `/retry`) | screens/Runs.tsx:515-543,596-600,702-715,970-995,1249-1300; screens/Tenant.tsx:714-719 | second agent, 2026-12-04 | holds |
 | A model run's Open opens the run in the inspector: the address `pipeline-runs/{id}` redirects to `runs?run={id}` | screens/Tenant.tsx:714-719 | second agent, 2026-12-04 | holds |
+
+## Pipeline run page (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The earlier claim that `pipeline-runs/{id}` redirects to `runs?run={id}` is replaced: the address is the pipeline run page | apps/console/src/screens/Tenant.tsx:718-730 | writer, in a browser | corrected: the page says a model run's page is described in the pipeline run page |
+| **Open full view** in a model run's inspector opens the pipeline run page | apps/console/src/screens/Runs.tsx:1297-1299 | writer, in a browser | holds |
+| Each model in the inspector links to its own run on that page | apps/console/src/screens/Runs.tsx:1277-1281 | writer, from the code | holds |
+| **Retry what failed…** in the row menu: a model run that is failed or canceled; asks to retry what failed; "Started again." with **Open it** | apps/console/src/screens/Runs.tsx:643-665; apps/console/src/screens/runAgain.ts:137-158 | writer, from the code | holds |

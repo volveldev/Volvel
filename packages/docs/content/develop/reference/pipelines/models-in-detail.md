@@ -125,7 +125,7 @@ A pause holds a model's schedule and its `inputs`, and the runs a model it reads
 
 When a model's last good run is older than `freshness.withinSeconds` (60 to 31,536,000), it is Stale and the workspace's failure alert is sent once, until a run succeeds. A model that has never run is not stale.
 
-Each model runs one run at a time. A workspace runs at most `MODEL_RUNS_AT_ONCE` model runs at once (2 by default), across every replica, and one replica at most `MODEL_RUNS_PER_REPLICA` (2).
+Each model runs one run at a time. A workspace runs at most so many model runs at once, across every replica: the number a tenant admin set for it, from 1 to 10 (`modelRunsAtOnce` on the workspace, in its settings under **Model runs at once**), or until one is set the instance's `MODEL_RUNS_AT_ONCE` (2 by default). The runner reads a new number as it queues the next model, with no restart. More at once is more load on the database. `PATCH …/workspaces/<id>` takes `modelRunsAtOnce` (`workspace:write`), and the workspace answers with the number in force. One replica runs at most `MODEL_RUNS_PER_REPLICA` (2).
 
 ## The `platform/table-changed` event
 
@@ -151,14 +151,14 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 | `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` or `status`. | `model_run:read` |
 | `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
-| `POST …/pipeline-runs/{id}/retry` | A new pipeline run of the same models, asked for the same way. Refused for one that has not ended. | `model_run:write` |
+| `POST …/pipeline-runs/{id}/retry` | A new pipeline run that says which run it retries. With no body, the same models, asked for the same way. With `{"only": "failed"}`, the models of the run that failed, failed their tests, were blocked or were canceled. With `{"model": "<path>"}`, that model of the run alone, and with `"downstream": true` too, it and every model of the run that reads it, directly or not. Each model reads its inputs again. Refused with 409 for a run that has not ended and for `only` when no model failed, with 404 for a model that is not in the run, and with 400 for `only` with `model`, or `downstream` without `model`. | `model_run:write` |
 | `GET …/models/status` | Each deployed model's current and last run, whether its inputs changed, whether it is stale or paused, and when its schedule next runs. | `model_run:read` |
 | `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a folder of models. | `trigger:write` |
 | `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
 | `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |
 | `GET …/models/graph` | The models, the tables they read and the order they run in; with `drafts=true`, as the drafts will make it. | `resource:read` |
 
-A run records where it was asked from: `console`, `cli`, `api`, `assistant` or `trigger`. A request with the header `x-volvel-client: cli` is recorded as from the CLI. The permissions are in [the permissions reference](../../../administer/reference/permissions).
+A run that ended has a page in the console, [the pipeline run page](../../../console/reference/screens/operate/pipeline-run), which starts the retries above. A run records where it was asked from: `console`, `cli`, `api`, `assistant` or `trigger`. A request with the header `x-volvel-client: cli` is recorded as from the CLI. The permissions are in [the permissions reference](../../../administer/reference/permissions).
 
 ## 409 `derived_table`
 

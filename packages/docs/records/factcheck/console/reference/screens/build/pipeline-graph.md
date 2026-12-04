@@ -33,3 +33,11 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | Pause, Resume buttons and "Pausing takes `trigger:write`" | PG:96,267-269,1450-1465; `apps/control-plane/src/routes/pipelines.ts:716,770` | second agent, 2026-12-04 | holds |
 | A starts-line on a card joins a model's starts with " · ": "By hand", "On schedule …", "When its inputs change" | `screens/FlowCanvasParts.tsx:487`; GR:641-651 | second agent, 2026-12-04 | holds |
 | Run sheet button reads "Run" or "Run N models" (more than one), "Starting…" while it starts; the drawer's Folder fact reads "At the top" for no folder | PG:864-870,1180 | second agent, 2026-12-04 | holds |
+
+## Open the run (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| After **Run**, "Started a run of N models." with **Open the run** opening `pipeline-runs/<id>`, the pipeline run page | apps/console/src/pipelines/PipelineGraph.tsx:505-509 | writer, from the code | holds |

@@ -25,3 +25,16 @@ Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026
 | **When** defaults to the last 24 hours; **Everything kept**; runs are kept 30 days unless the tenant sets another number | CO/screens/Runs.tsx:110-115; CP/config-vars.ts:327-331 (`RETENTION_RUNS_DAYS`, "unless a tenant says otherwise") | second agent, 2026-12-04 | corrected: the page said runs are kept 30 days without the tenant's own number |
 | **Stale**: an input changed after the last run read it, or the last good run is older than the freshness | CO/kit/pipelines.tsx:98-110; CP/kernel/pipelines.ts:801-853 | second agent, 2026-12-04 | holds |
 | "Only a draft makes this model: it can be run once it is deployed." | CO/pipelines/PipelineGraph.tsx:1276 | second agent, 2026-12-04 | holds |
+
+## The run's page and the retry choices (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Open full view** in the Runs panel opens the run's page, on the model that failed; "Failed at *model*:" | apps/console/src/screens/Runs.tsx:1297; apps/console/src/pipelines/PipelineRunPage.tsx:79-86,141-160 | writer, in a browser (the page and **Open full view**; the failure notice is from the code, the run succeeded) | holds |
+| **Why it failed**, **Why its rows were not kept**, **Rows**, **Tests**, **The statement that ran**, **Graph** | apps/console/src/pipelines/PipelineRunPage.tsx:610-625,752-849,168-196 | writer, in a browser (all but the two failure titles) | holds |
+| A **Blocked** model's notice reads "A model it reads did not succeed, so it was not run." unless the run stored a message; the list's **After** names what it reads | apps/console/src/pipelines/PipelineRunPage.tsx:453-457,626-631 | writer, from the code | corrected: the page no longer says the model names what it waits on in its notice |
+| Re-run choices: **Retry what failed (N models)…**, **Again, as asked…**, **Retry this model**, **Retry from here (N models)**; the dialog text; the new run says **Retry of a run** | apps/console/src/pipelines/PipelineRunPage.tsx:356-389,714-725; apps/console/src/screens/runAgain.ts:137-158 | writer, in a browser (**Retry this model**, the dialog, the new run with Retry of a run) | holds |
+| **Retry what failed** is not offered when no model failed, failed its tests, was blocked or was canceled; a skipped model is not retried | apps/console/src/pipelines/runs.ts:90-95; apps/control-plane/src/kernel/pipelines.ts:478-518 | writer, from the code | holds |
+| A run still going cannot be retried (409) | apps/control-plane/src/kernel/pipelines.ts:492 | writer, from the code | holds |

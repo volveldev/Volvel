@@ -7,7 +7,7 @@ moved_from:
   - operate/runs
 ---
 
-The **Runs** screen lists every :term[run]{id=run} of one workspace, scripts, flows and models together, newest first. A flow's steps are part of its flow run and are not listed. A run of a model is a request to run one model or several, and the models it ran are part of it: one row, with the models in its inspector. Choosing a row opens the run beside the list, in an inspector. The full page of a script run or a flow run is described in [The run page](run-page). A model run is opened in the inspector.
+The **Runs** screen lists every :term[run]{id=run} of one workspace, scripts, flows and models together, newest first. A flow's steps are part of its flow run and are not listed. A run of a model is a request to run one model or several, and the models it ran are part of it: one row, with the models in its inspector. Choosing a row opens the run beside the list, in an inspector. The full page of a script run or a flow run is described in [The run page](run-page). A model run's page is described in [The pipeline run page](pipeline-run).
 
 The screen is reached from **Operate**, then **Runs**. F1 (**Help for this page**) opens the help topic `operate-runs`.
 
@@ -72,6 +72,7 @@ The **Actions** menu of a row, and its checkbox, show only what you may do (`run
 | **Open** | always | The run's page. |
 | **Run again…** | a script run that has finished and was not started by a trigger source | Asks "Run *script* again?" and starts a new run with the same input on the version it ran. |
 | **Run again…** | a model run that has finished | Asks "Run *model* again?" ("The same request runs again, on what is deployed now.") and starts a new model run, then says "Started again." with **Open it**. |
+| **Retry what failed…** | a model run that failed or was canceled | Asks "Retry what failed?" and names the models that run again: the models of the run that failed, failed their tests, were blocked or were canceled. Starts a new model run and says "Started again." with **Open it**. |
 | **Retry from the failed step…** | a failed flow run | Shows what runs again and what is kept, then retries. |
 | **Again from the start…** | a flow run that has finished | Runs every step again with the same input on the version it ran. |
 | **On another version…** | a flow run that has finished and was not started by a trigger source | Opens **Run *flow* on another version**. |
@@ -97,7 +98,7 @@ Choosing a row opens the run beside the list and puts the run ID in the address 
 - **Input and output**: **Input**, and **Result**.
 - **Details**: **Received**, **Started**, **Finished**, **Script** (or **Trigger source**), **Started by**, **Version**, **Worker**, **Time limit** (for a run of a flow step, **Retries and limit**: what it was held to and whether the step or the script said so, as in "3 retries, 120 s (set on the step)"), **Run ID**, **Uses** with **Set up here** or **Not set up here** for each connection, and **The failure handler's run** when a handler was started.
 
-For a model run it shows the state and the error, then **Asked for** (the model, "*model*, to *models*" when the run was asked to stop at some, or "*model*, and every model that reads it"), **Started**, **Finished**, **Started by**, **Version** (a link to the deployed versions, when the run has one), **Run ID**, and a list headed "N models" of each model the run ran, with its state and either its error or "N added, N changed, N removed". A run no model has started yet says "No model has started yet." The inspector of a model run has no **Cancel run**: cancel from the row menu.
+For a model run it shows the state and the error, then **Asked for** (the model, "*model*, to *models*" when the run was asked to stop at some, or "*model*, and every model that reads it"), **Started**, **Finished**, **Started by**, **Version** (a link to the deployed versions, when the run has one), **Run ID**, and a list headed "N models" of each model the run ran, with its state and either its error or "N added, N changed, N removed". A run no model has started yet says "No model has started yet." **Open full view** opens [the pipeline run page](pipeline-run), where each model in the list is a link to its own run. The inspector of a model run has no **Cancel run**: cancel from the row menu, or on that page.
 
 A run ID in the address that is a step of a flow run shows the script's panel under "A step of a flow run." with **Open the flow run**. An ID that no run has says "No run has this ID." with **Back to the list**.
 
@@ -138,6 +139,7 @@ A control you may not use is left out of the row menu and the batch bar. The row
 ## Related
 
 - [The run page](run-page): one run, its attempts, log and failure.
+- [The pipeline run page](pipeline-run): one run of models.
 - [Find and stop runs](../../../how-to/operate/find-and-stop-runs)
 - [Run again](../../../how-to/operate/run-again)
 - [What a diagnosis says](../../operate/diagnosis)

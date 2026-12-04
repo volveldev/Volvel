@@ -58,7 +58,7 @@ The tab opens with how the model writes ("Replaces all rows.", "Adds rows." or "
 | Column | What it shows |
 | --- | --- |
 | **Run** | The run's state, and its error when it has one. |
-| **Started** | How long ago, and what started it: "By hand", "By hand, from the console", "By hand, from the CLI", "By hand, from the API", "By hand, from the assistant", "On its schedule", "Its inputs changed", or "A retry" (with "from" and where it was asked). |
+| **Started** | How long ago, a link to the run on [the pipeline run page](../operate/pipeline-run), opened on this model's run, when the run belongs to one; and what started it: "By hand", "By hand, from the console", "By hand, from the CLI", "By hand, from the API", "By hand, from the assistant", "On its schedule", "Its inputs changed", or "A retry" (with "from" and where it was asked). |
 | **Rows written** | "*N* new, *N* changed, *N* removed", whichever were written; "No row changed"; or "Nothing written" for a run that wrote nothing. |
 | **Tests** | "*N* passed" or "*N* of *M* failed", or nothing when the run ran none. |
 | **Took** | How long the run took. |

@@ -71,7 +71,7 @@ A run is started by one of three things.
 
 - **A schedule.** A cron expression and a time zone, as any schedule has. `daily_by_clinic` runs at the top of every hour, in `America/Los_Angeles`. A model may have more than one.
 - **Its inputs changed.** The model runs once a table it reads has changed and then been quiet for `quietSeconds` (60 by default), or has kept changing for `longestWaitSeconds` (600 by default). A burst of writes starts one run, not one for each write. Every way of writing a table counts: the row API, a script, a page action, an app, an import and a clone.
-- **A person.** From the pipeline graph, with `volvel run`, or with the API.
+- **A person.** From the pipeline graph, with `volvel run`, with the API, or by asking [the assistant](../../reference/assistant). All of them need `model_run:write` in the workspace. The assistant shows what it will run on a card first, and in Auto runs without one only the models, or folders of models, that a tenant admin listed. A run that has ended can be run again from [its page](../../reference/screens/operate/pipeline-run): as it was asked, only the models that did not succeed, or from one model.
 
 A model with no schedule and no inputs trigger runs only when someone asks.
 
@@ -99,11 +99,11 @@ The editor's **Preview** is different: it reads as you do, so rows your access h
 | --- | --- | --- |
 | One statement of a run | 5 minutes | `MODEL_STATEMENT_TIMEOUT_MS`, up to 1 hour |
 | Rows one run writes | 1,000,000 | `MODEL_ROWS_MOST` |
-| Model runs at once in a workspace | 2 | `MODEL_RUNS_AT_ONCE` |
+| Model runs at once in a workspace | 2 | A tenant admin sets it for a workspace, from 1 to 10, in its settings; until then the instance's `MODEL_RUNS_AT_ONCE` |
 | SQL in one model | 20,000 characters | The model's definition |
 | Tests in one model | 50 | The model's definition |
 
-The first three are an operator's settings: see [sizing and scaling](../../../self-host/explanation/running/sizing-and-scaling). A run that passes the time or the rows fails, says which limit it passed, and leaves the table as it was.
+The first two are an operator's settings, and so is the default of the third: see [sizing and scaling](../../../self-host/explanation/running/sizing-and-scaling). A run that passes the time or the rows fails, says which limit it passed, and leaves the table as it was.
 
 ## What is not there
 

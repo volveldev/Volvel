@@ -62,3 +62,15 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | `models/check` returns the tables its SQL reads and the columns it gives; `models/graph` takes `drafts`; `models/status` returns current and last run, inputs changed, stale, paused and next run. | `routes/models.ts:30-70,102-170`; `routes/pipelines.ts:520-700` | second agent, 2026-12-04 | holds |
 | A start by an `inputs` trigger or a schedule also runs what reads the model (`downstream: true`). | `kernel/pipelines.ts:752-760`; `kernel/execution/triggers.ts:740-752` | second agent, 2026-12-04 | holds |
 | Freshness is measured from the last `succeeded` run's end; the alert goes through the workspace's failure alert, once each time the table becomes stale. | `kernel/pipelines.ts:804-856`; `kernel/execution/alerts.ts:147-171` | second agent, 2026-12-04 | holds |
+
+## Retry body and the workspace setting (551a5f90)
+
+Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `POST …/pipeline-runs/{id}/retry` body: none, `only: "failed"`, `model`, `model` with `downstream` | apps/control-plane/src/routes/pipelines.ts:429-455 | writer, from the code | holds |
+| `only: "failed"` runs the models in `failed`, `tests_failed`, `blocked`, `cancelled`; `model` runs that model; `downstream` adds every model of the run that reads it, directly or not | apps/control-plane/src/kernel/pipelines.ts:478-545 | writer, from the code | holds |
+| 409 for a run that has not ended and for `only` when none failed; 404 for a model not in the run; 400 for `only` with `model`, and for `downstream` without `model` | apps/control-plane/src/kernel/pipelines.ts:492-523; apps/control-plane/src/routes/pipelines.ts:455-457 | writer, from the code | holds |
+| `PATCH …/workspaces/<id>` takes `modelRunsAtOnce`, 1 to 10, needs `workspace:write`; the runner reads it as each model is queued, no restart | apps/control-plane/src/routes/workspaces.ts:435,451-458 | writer, from the code | holds |
+| The workspace answers `modelRunsAtOnce`: what was set, or the instance's `MODEL_RUNS_AT_ONCE` | apps/control-plane/src/routes/workspaces.ts:55-58,99 | writer, from the code | holds |
