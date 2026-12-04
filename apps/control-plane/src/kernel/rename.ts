@@ -86,6 +86,8 @@ export const PATH_EXEMPT: Record<string, string> = {
     "history: the path its derived table had when it ran. The table is found from the model's resource",
   "trigger_state.target_path":
     "a reference to the script or flow a trigger starts. The trigger's hook writes it from the trigger's body",
+  "assistant_unasked_folder.path":
+    "a folder of models, not a resource: a rename moves one model, never a folder. A model listed by itself is kept by resource_id (#497)",
   "dashboard_widget_query.path":
     "the path as the dashboard wrote it, kept beside the key it named: a widget is followed by that key when the path no longer answers (phase 24 M1)",
 };

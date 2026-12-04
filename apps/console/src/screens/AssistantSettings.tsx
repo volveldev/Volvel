@@ -75,14 +75,39 @@ const THINKING_NAME: Record<Thinking, string> = {
   thorough: "Thorough",
 };
 
-/** A deployed flow or script the assistant may start without asking. */
-interface Unasked {
-  resourceId: string;
-  kind: "flow" | "script";
-  path: string;
-  title: string | null;
-  workspace: { id: string; slug: string; name: string };
+interface UnaskedWorkspace {
+  id: string;
+  slug: string;
+  name: string;
 }
+/**
+ * What the assistant may start without asking: a deployed flow, script or model, by its id, or a
+ * folder of models, which covers each model under it (#497).
+ */
+type Unasked =
+  | {
+      resourceId: string;
+      kind: "flow" | "script" | "model";
+      path: string;
+      title: string | null;
+      workspace: UnaskedWorkspace;
+    }
+  | { kind: "model_folder"; path: string; models: number; workspace: UnaskedWorkspace };
+
+/** One listed run's key: its resource, or its folder in its workspace. */
+const unaskedKey = (one: Unasked) =>
+  "resourceId" in one ? one.resourceId : `${one.workspace.id}:${one.path}/`;
+/** How the route takes a listed run: a resource by its id, a folder by workspace and path. */
+const unaskedSent = (one: Unasked) =>
+  "resourceId" in one ? one.resourceId : { workspaceId: one.workspace.id, folder: one.path };
+const KIND_NAME: Record<Unasked["kind"], string> = {
+  flow: "Flow",
+  script: "Script",
+  model: "Model",
+  model_folder: "Model folder",
+};
+/** A listed run's path as the list shows it: a folder ends with a slash. */
+const shownPath = (one: Unasked) => (one.kind === "model_folder" ? `${one.path}/` : one.path);
 
 interface Usage {
   month: string;
@@ -349,7 +374,7 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
     if (draft.thinking !== undefined && draft.thinking !== data.thinking) {
       body.thinking = draft.thinking;
     }
-    if (draft.runs !== undefined) body.runWithoutAsking = draft.runs.map((run) => run.resourceId);
+    if (draft.runs !== undefined) body.runWithoutAsking = draft.runs.map(unaskedSent);
     if (Object.keys(body).length === 0) {
       setDraft(NOTHING);
       return;
@@ -731,11 +756,12 @@ export function AssistantSettings({ base, tenantId }: { base: string; tenantId: 
 
 /** Tokens in and out this month against the cap, the conversations, and who used the most. */
 const sameRuns = (a: Unasked[], b: Unasked[]) =>
-  a.length === b.length && a.every((one, at) => one.resourceId === b[at]?.resourceId);
+  a.length === b.length && a.every((one, at) => b[at] && unaskedKey(one) === unaskedKey(b[at]));
 
 /**
- * The flows and scripts the assistant may start in Auto without asking: a list to remove from,
- * and a picker to add to. The change is kept in the form and saved with the rest.
+ * The flows, scripts, models and model folders the assistant may start in Auto without asking
+ * (#497): a list to remove from, and a picker to add to. The change is kept in the form and saved
+ * with the rest.
  */
 function RunsWithoutAsking({
   base,
@@ -756,7 +782,7 @@ function RunsWithoutAsking({
       <legend className="p-0 font-medium">Runs the assistant may start without asking</legend>
       <p className="m-0 text-body-sm text-ink-muted">
         {autoAllowed
-          ? "In Auto, the assistant starts these flows and scripts without waiting for a person. Every other run waits for one."
+          ? "In Auto, the assistant starts these flows, scripts and models without waiting for a person. A model folder covers every model in it. A run of several models, such as a model with what reads it, goes without asking only when each model is listed. Every other run waits for a person."
           : "This applies only while Auto is allowed. Auto is turned off, so every run waits for a person."}
       </p>
       {runs.length === 0 ? (
@@ -767,24 +793,31 @@ function RunsWithoutAsking({
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {runs.map((run) => (
             <li
-              key={run.resourceId}
+              key={unaskedKey(run)}
               className="flex flex-wrap items-center justify-between gap-2 rounded-inner border border-line px-3 py-2"
             >
               <span className="flex min-w-0 flex-col">
                 <span className="flex min-w-0 flex-wrap items-baseline gap-2">
-                  <span className="text-meta text-ink-muted">
-                    {run.kind === "flow" ? "Flow" : "Script"}
-                  </span>
-                  <code className="min-w-0 break-all font-mono text-code">{run.path}</code>
+                  <span className="text-meta text-ink-muted">{KIND_NAME[run.kind]}</span>
+                  <code className="min-w-0 break-all font-mono text-code">{shownPath(run)}</code>
                 </span>
-                {run.title ? <span className="text-meta text-ink-muted">{run.title}</span> : null}
+                {"title" in run && run.title ? (
+                  <span className="text-meta text-ink-muted">{run.title}</span>
+                ) : null}
+                {run.kind === "model_folder" ? (
+                  <span className="text-meta text-ink-muted">
+                    {run.models === 0
+                      ? "No model is deployed in it now"
+                      : `${counted(run.models, "model")} in it now`}
+                  </span>
+                ) : null}
                 <span className="text-meta text-ink-muted">in {run.workspace.name}</span>
               </span>
               <Button
                 size="small"
                 variant="quiet"
-                aria-label={`Remove ${run.path}`}
-                onClick={() => onChange(runs.filter((one) => one.resourceId !== run.resourceId))}
+                aria-label={`Remove ${shownPath(run)}`}
+                onClick={() => onChange(runs.filter((one) => unaskedKey(one) !== unaskedKey(run)))}
               >
                 Remove
               </Button>
@@ -805,7 +838,7 @@ function RunsWithoutAsking({
       ) : editable ? (
         <span>
           <Button size="small" onClick={() => setAdding(true)}>
-            Add a flow or script
+            Add a flow, script or model
           </Button>
         </span>
       ) : null}
@@ -815,12 +848,22 @@ function RunsWithoutAsking({
 
 interface Deployed {
   id: string;
-  kind: "flow" | "script";
+  kind: "flow" | "script" | "model";
   path: string;
   title?: string | null;
 }
 
-/** Choose a workspace, then one of its deployed flows or scripts that is not listed yet. */
+/** Every folder a model path is in, the outermost first: `a/b/m` is in `a` and `a/b`. */
+const foldersOf = (path: string): string[] =>
+  path
+    .split("/")
+    .slice(0, -1)
+    .map((_, at, parts) => parts.slice(0, at + 1).join("/"));
+
+/**
+ * Choose a workspace, then one of its deployed flows, scripts or models, or a folder of its
+ * models, that is not listed yet.
+ */
 function AddRun({
   base,
   runs,
@@ -843,14 +886,47 @@ function AddRun({
   const scripts = useLoad<{ items: Deployed[] }>(
     workspaceId ? `${base}/workspaces/${workspaceId}/resources?kind=script` : null,
   );
-  const workspace = workspaces.data?.items.find((one) => one.id === workspaceId);
-  const listed = new Set(runs.map((run) => run.resourceId));
-  const offered = [...(flows.data?.items ?? []), ...(scripts.data?.items ?? [])].filter(
-    (one) => !listed.has(one.id),
+  const models = useLoad<{ items: Deployed[] }>(
+    workspaceId ? `${base}/workspaces/${workspaceId}/resources?kind=model` : null,
   );
-  const failed = workspaces.error ?? flows.error ?? scripts.error;
-  const loading = workspaceId !== "" && (flows.loading || scripts.loading) && !failed;
-  const chosen = offered.find((one) => one.id === resourceId);
+  const workspace = workspaces.data?.items.find((one) => one.id === workspaceId);
+  const listed = new Set(runs.map(unaskedKey));
+  const ofKind = (loaded: typeof flows, kind: Deployed["kind"]) =>
+    (loaded.data?.items ?? []).filter((one) => one.kind === kind);
+  const deployedModels = ofKind(models, "model");
+  // Each folder a deployed model is in, with how many models are under it.
+  const folders = new Map<string, number>();
+  for (const model of deployedModels) {
+    for (const folder of foldersOf(model.path)) folders.set(folder, (folders.get(folder) ?? 0) + 1);
+  }
+  const offered: { value: string; label: string; run: Unasked }[] = workspace
+    ? [
+        ...[...ofKind(flows, "flow"), ...ofKind(scripts, "script"), ...deployedModels].map(
+          (one) => ({
+            value: one.id,
+            label: `${KIND_NAME[one.kind]} ${one.path}${one.title ? ` (${one.title})` : ""}`,
+            run: {
+              resourceId: one.id,
+              kind: one.kind,
+              path: one.path,
+              title: one.title ?? null,
+              workspace,
+            } as Unasked,
+          }),
+        ),
+        ...[...folders]
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([path, count]) => ({
+            value: `folder:${path}`,
+            label: `Model folder ${path}/ (${counted(count, "model")})`,
+            run: { kind: "model_folder", path, models: count, workspace } as Unasked,
+          })),
+      ].filter((one) => !listed.has(unaskedKey(one.run)))
+    : [];
+  const failed = workspaces.error ?? flows.error ?? scripts.error ?? models.error;
+  const loading =
+    workspaceId !== "" && (flows.loading || scripts.loading || models.loading) && !failed;
+  const chosen = offered.find((one) => one.value === resourceId);
   return (
     <div className="flex flex-col gap-3 rounded-inner border border-line p-3">
       <SelectField
@@ -873,22 +949,19 @@ function AddRun({
       {workspaceId ? (
         <SelectField
           name="unasked-resource"
-          label="Flow or script"
+          label="Flow, script or model"
           value={resourceId}
           disabled={loading || failed !== undefined}
           {...(loading || (!failed && offered.length === 0)
             ? {
                 hint: loading
                   ? "Loading what is deployed."
-                  : "Nothing deployed here is left to add: no flows or scripts, or all are listed already.",
+                  : "Nothing deployed here is left to add: no flows, scripts or models, or all are listed already.",
               }
             : {})}
           options={[
-            { value: "", label: loading ? "Loading" : "Choose a flow or script" },
-            ...offered.map((one) => ({
-              value: one.id,
-              label: `${one.kind === "flow" ? "Flow" : "Script"} ${one.path}${one.title ? ` (${one.title})` : ""}`,
-            })),
+            { value: "", label: loading ? "Loading" : "Choose a flow, script or model" },
+            ...offered.map(({ value, label }) => ({ value, label })),
           ]}
           onChange={setResourceId}
         />
@@ -902,16 +975,9 @@ function AddRun({
         <Button
           size="small"
           variant="primary"
-          disabled={!chosen || !workspace}
+          disabled={!chosen}
           onClick={() => {
-            if (!chosen || !workspace) return;
-            onAdd({
-              resourceId: chosen.id,
-              kind: chosen.kind,
-              path: chosen.path,
-              title: chosen.title ?? null,
-              workspace,
-            });
+            if (chosen) onAdd(chosen.run);
           }}
         >
           Add

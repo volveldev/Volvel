@@ -34,6 +34,12 @@ export interface Tool {
    * assistant runs without asking, in Auto (#288). MCP does not read it.
    */
   resourceId?: string;
+  /**
+   * Every resource an `operate` call runs, when it runs more than its own: a model's run with what
+   * reads it (#497). In Auto it runs without asking only when each is listed; the card names those
+   * that are not. MCP does not read it.
+   */
+  runs?: readonly { resourceId: string; path: string }[];
   /** The permission a call needs, named when a confirmed call is refused for the want of it. */
   permission?: string;
   /**

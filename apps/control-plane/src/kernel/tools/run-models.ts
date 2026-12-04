@@ -47,7 +47,7 @@ const MODEL_ANSWER_SCHEMA: Record<string, unknown> = {
  * that reads it (`downstream`) or only those on a path to the models named (`to`), started as
  * the person through `runModels`, as the console's Run does (decision 0014). Its effect is
  * `operate`, as a script's run is: it asks on a card, and in Auto it runs by itself only when a
- * tenant admin listed it, by the model's resource id. Nothing for someone who may not run models,
+ * tenant admin listed each model it runs, by its resource id or a folder it is in (#497). Nothing for someone who may not run models,
  * or in a workspace with none deployed.
  */
 export async function modelRunner(
@@ -99,6 +99,8 @@ export async function modelRunner(
         failed: endedBadly,
         effect: "operate",
         resourceId: model.id,
+        // Each model it runs, in order: in Auto it runs by itself only when every one is listed (#497).
+        runs: order.map((one) => ({ resourceId: byPath.get(one)?.id ?? "", path: one })),
         permission: "model_run:write",
         describe: () => ({
           summary:

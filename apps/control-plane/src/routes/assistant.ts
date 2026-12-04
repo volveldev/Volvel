@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { type AssistantProvider, sql } from "@volvel/db";
+import { MODEL_KIND } from "@volvel/manifest";
 import type { FastifyRequest } from "fastify";
 import { Type } from "typebox";
 import {
@@ -24,7 +25,7 @@ import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id, TenantParams } from "./shared.js";
 
-/** The most flows and scripts a tenant admin may list as run without asking. */
+/** The most flows, scripts, models and model folders a tenant admin may list as run without asking. */
 const UNASKED_MAX = 200;
 
 const Provider = Type.Union(
@@ -64,12 +65,36 @@ const LastCheck = Type.Union(
   { description: "The last check of the saved key. Null when it has not been checked." },
 );
 
-const UnaskedRun = Type.Object({
-  resourceId: Id,
-  kind: Type.Union([Type.Literal("flow"), Type.Literal("script")]),
-  path: Type.String(),
-  title: Type.Union([Type.String(), Type.Null()]),
-  workspace: Type.Object({ id: Id, slug: Type.String(), name: Type.String() }),
+const UnaskedWorkspace = Type.Object({ id: Id, slug: Type.String(), name: Type.String() });
+
+const UnaskedRun = Type.Union([
+  Type.Object({
+    resourceId: Id,
+    kind: Type.Union([Type.Literal("flow"), Type.Literal("script"), Type.Literal("model")]),
+    path: Type.String(),
+    title: Type.Union([Type.String(), Type.Null()]),
+    workspace: UnaskedWorkspace,
+  }),
+  Type.Object({
+    kind: Type.Literal("model_folder"),
+    path: Type.String({ description: "The folder's path, with no slash at either end." }),
+    models: Type.Integer({
+      description:
+        "The models deployed under it now, in it or a folder inside it. Each runs without asking.",
+    }),
+    workspace: UnaskedWorkspace,
+  }),
+]);
+
+/** A model folder in the list sent: its workspace and its path. */
+const UnaskedFolder = Type.Object({
+  workspaceId: Id,
+  folder: Type.String({
+    minLength: 1,
+    maxLength: 300,
+    pattern: "^[^/]+(/[^/]+)*$",
+    description: "A folder of models, such as `reports`: every model under it is listed.",
+  }),
 });
 
 const Thinking = Type.Union(
@@ -118,7 +143,7 @@ const Settings = Type.Object({
   thinking: Thinking,
   runWithoutAsking: Type.Array(UnaskedRun, {
     description:
-      "The flows and scripts the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person.",
+      "The flows, scripts, models and model folders the assistant may run without asking, in Auto. Empty unless a tenant admin lists some: every other run waits for the person. A run of several models goes without asking only when each is listed, itself or by a folder it is in.",
   }),
 });
 
@@ -217,8 +242,27 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       };
     };
 
-    /** The flows and scripts the assistant may run without asking, by workspace and path. */
+    /** The flows, scripts, models and model folders the assistant may run without asking. */
     const unaskedOf = async (tenantId: string) => {
+      const folders = await db
+        .selectFrom("assistant_unasked_folder as f")
+        .innerJoin("workspace as w", "w.id", "f.workspace_id")
+        .select([
+          "f.path",
+          "w.id as workspace_id",
+          "w.slug as workspace_slug",
+          "w.name as workspace_name",
+          (eb) =>
+            eb
+              .selectFrom("resource as r")
+              .select(sql<string>`count(*)`.as("n"))
+              .whereRef("r.workspace_id", "=", "f.workspace_id")
+              .where("r.kind", "=", MODEL_KIND)
+              .where(sql<boolean>`starts_with(r.path, f.path || '/')`)
+              .as("models"),
+        ])
+        .where("f.tenant_id", "=", tenantId)
+        .execute();
       const rows = await db
         .selectFrom("assistant_unasked_run as u")
         .innerJoin("resource as r", "r.id", "u.resource_id")
@@ -236,13 +280,28 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .orderBy("w.name")
         .orderBy("r.path")
         .execute();
-      return rows.map((one) => ({
-        resourceId: one.resource_id,
-        kind: one.kind as "flow" | "script",
-        path: one.path,
-        title: one.title,
-        workspace: { id: one.workspace_id, slug: one.workspace_slug, name: one.workspace_name },
-      }));
+      const each = [
+        ...rows.map((one) => ({
+          resourceId: one.resource_id,
+          kind: one.kind as "flow" | "script" | "model",
+          path: one.path,
+          title: one.title,
+          workspace: { id: one.workspace_id, slug: one.workspace_slug, name: one.workspace_name },
+        })),
+        ...folders.map((one) => ({
+          kind: "model_folder" as const,
+          path: one.path,
+          models: Number(one.models ?? 0),
+          workspace: { id: one.workspace_id, slug: one.workspace_slug, name: one.workspace_name },
+        })),
+      ];
+      // By workspace, then by path, a folder before what is in it.
+      return each.sort(
+        (a, b) =>
+          a.workspace.name.localeCompare(b.workspace.name) ||
+          a.workspace.id.localeCompare(b.workspace.id) ||
+          (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      );
     };
 
     app.get(
@@ -343,10 +402,10 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ),
             thinking: Type.Optional(Thinking),
             runWithoutAsking: Type.Optional(
-              Type.Array(Id, {
+              Type.Array(Type.Union([Id, UnaskedFolder]), {
                 maxItems: UNASKED_MAX,
                 uniqueItems: true,
-                description: `The whole list of flows and scripts, by resource id, the assistant may run without asking in Auto. Up to ${UNASKED_MAX}. Each must be a deployed flow or script of this tenant.`,
+                description: `The whole list the assistant may run without asking in Auto, up to ${UNASKED_MAX}: flows, scripts and models by resource id, each deployed in this tenant, and model folders as \`{workspaceId, folder}\`, each holding a deployed model.`,
               }),
             ),
           }),
@@ -436,23 +495,49 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const autoAllowed = body.autoAllowed ?? autoBefore;
         const thinkingBefore = existing?.thinking ?? "standard";
         const thinking = body.thinking ?? thinkingBefore;
-        // Each listed run must be a flow or script deployed in one of this tenant's workspaces.
-        const listed = body.runWithoutAsking
-          ? body.runWithoutAsking.length === 0
+        // Each listed run must be a flow, script or model deployed in one of this tenant's
+        // workspaces, and each folder one that holds a deployed model there (#497).
+        const ids = body.runWithoutAsking?.filter((one) => typeof one === "string");
+        const folderList = body.runWithoutAsking?.flatMap((one) =>
+          typeof one === "string" ? [] : [one],
+        );
+        const listed = ids
+          ? ids.length === 0
             ? []
             : await db
                 .selectFrom("resource")
                 .select(["id", "workspace_id", "kind", "path"])
                 .where("tenant_id", "=", params.t)
-                .where("id", "in", body.runWithoutAsking)
-                .where("kind", "in", ["flow", "script"])
+                .where("id", "in", ids)
+                .where("kind", "in", ["flow", "script", MODEL_KIND])
                 .execute()
           : undefined;
-        if (body.runWithoutAsking && listed && listed.length !== body.runWithoutAsking.length) {
+        if (ids && listed && listed.length !== ids.length) {
           throw badRequest(
-            "Each run listed must be a flow or script deployed in this tenant. One is not, or is gone: read the settings again.",
+            "Each run listed must be a flow, script or model deployed in this tenant. One is not, or is gone: read the settings again.",
           );
         }
+        const folders = folderList
+          ? await Promise.all(
+              folderList.map(async (one) => {
+                const held = await db
+                  .selectFrom("resource")
+                  .select("id")
+                  .where("tenant_id", "=", params.t)
+                  .where("workspace_id", "=", one.workspaceId)
+                  .where("kind", "=", MODEL_KIND)
+                  .where(sql<boolean>`starts_with(path, ${`${one.folder}/`})`)
+                  .limit(1)
+                  .executeTakeFirst();
+                if (!held) {
+                  throw badRequest(
+                    `No model is deployed in the folder \`${one.folder}\` of that workspace, so it cannot be listed. Read the settings again.`,
+                  );
+                }
+                return { workspaceId: one.workspaceId, path: one.folder };
+              }),
+            )
+          : undefined;
 
         await ctx.mutate(async (trx, audit) => {
           const sealed =
@@ -531,9 +616,46 @@ export function assistantRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 .execute();
             }
             const added = listed.filter((one) => !had.has(one.id)).map((one) => one.path);
-            const removed = [...had].filter((id) => !now.has(id));
-            if (added.length > 0 || removed.length > 0) {
-              changed.runWithoutAsking = { added, removed: removed.length };
+            const removed = [...had].filter((id) => !now.has(id)).length;
+            const keyOf = (one: { workspace_id: string; path: string }) =>
+              `${one.workspace_id}:${one.path}`;
+            const hadFolders = await trx
+              .selectFrom("assistant_unasked_folder")
+              .select(["workspace_id", "path"])
+              .where("tenant_id", "=", params.t)
+              .execute();
+            const kept = folders ?? [];
+            const nowKeys = new Set(
+              kept.map((one) => keyOf({ workspace_id: one.workspaceId, path: one.path })),
+            );
+            const hadKeys = new Set(hadFolders.map(keyOf));
+            await trx
+              .deleteFrom("assistant_unasked_folder")
+              .where("tenant_id", "=", params.t)
+              .execute();
+            if (kept.length > 0) {
+              await trx
+                .insertInto("assistant_unasked_folder")
+                .values(
+                  kept.map((one) => ({
+                    tenant_id: params.t,
+                    workspace_id: one.workspaceId,
+                    path: one.path,
+                  })),
+                )
+                .execute();
+            }
+            const addedFolders = kept
+              .filter(
+                (one) => !hadKeys.has(keyOf({ workspace_id: one.workspaceId, path: one.path })),
+              )
+              .map((one) => `${one.path}/`);
+            const removedFolders = hadFolders.filter((one) => !nowKeys.has(keyOf(one))).length;
+            if (added.length + addedFolders.length > 0 || removed + removedFolders > 0) {
+              changed.runWithoutAsking = {
+                added: [...added, ...addedFolders],
+                removed: removed + removedFolders,
+              };
             }
           }
           await audit({

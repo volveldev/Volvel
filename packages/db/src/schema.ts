@@ -1365,6 +1365,14 @@ export interface AssistantUnaskedRunTable {
   added_at: Generated<Date>;
 }
 
+/** A model folder a tenant admin lets the assistant run without asking, in Auto (#497). */
+export interface AssistantUnaskedFolderTable {
+  tenant_id: string;
+  workspace_id: string;
+  path: string;
+  added_at: Generated<Date>;
+}
+
 /** How a chat runs its tools (#288): every change on a card, or what can be undone by itself. */
 export type AssistantMode = "ask_first" | "auto";
 
@@ -1805,6 +1813,7 @@ export interface PlatformSchema {
   tenant_retention: TenantRetentionTable;
   tenant_assistant: TenantAssistantTable;
   assistant_unasked_run: AssistantUnaskedRunTable;
+  assistant_unasked_folder: AssistantUnaskedFolderTable;
   assistant_conversation: AssistantConversationTable;
   assistant_message: AssistantMessageTable;
   assistant_action: AssistantActionTable;
