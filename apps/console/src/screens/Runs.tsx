@@ -802,9 +802,9 @@ export function RunsWorkbench({
     {
       header: "Result",
       priority: 2,
-      // What a run ended in reads whole where there is room: the column keeps 14rem, and the
-      // path above gives up what it does not need.
-      wide: true,
+      // What a run ended in takes the room left, and ends in an ellipsis with the whole of it on
+      // hover and in the run beside the list. The target keeps its 14rem instead: which run it is
+      // reads first (#494). The tiers count the two as before, so the same columns are shown.
       truncate: true,
       cell: (one) =>
         one.errorSummary ? (
