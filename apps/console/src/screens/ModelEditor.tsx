@@ -381,7 +381,7 @@ function OpenModel({
           <DraftPresence root={root} path={path} editing={!readOnly} noun="model" />
         </span>
         {readOnly ? null : <UndoRedo history={history} />}
-        {maySave ? (
+        {maySave && !kept ? (
           <ResourceIdentity
             root={root}
             link={link}

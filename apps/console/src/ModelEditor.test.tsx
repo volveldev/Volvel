@@ -162,6 +162,7 @@ test("a model last deployed from the repository says so, and is read-only until 
   expect(await screen.findByText(/was last deployed from the tenant's repository/)).toBeTruthy();
   expect(screen.getByText("In the repository")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Take it over" }));
   expect(
     await screen.findByText(/You are taking this model over from the repository/),
