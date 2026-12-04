@@ -215,7 +215,7 @@ There is no workspace lock. The editors show a notice on a production resource, 
 | **Promote** or **Decline…** in a request | `promotion:write` in the workspace promoted to |
 | See drift | `deployment:read` |
 
-The built-in role Deployer holds `promotion:write`. Developer holds `deployment:write` and not `promotion:write`. See the [permissions reference](../../../../administer/reference/permissions).
+The built-in roles Workspace admin and Deployer hold `deployment:write` and `promotion:write`, as Tenant admin holds every permission. Developer holds neither: a developer saves drafts, and one of those roles deploys them. See the [permissions reference](../../../../administer/reference/permissions).
 
 ## Related
 
