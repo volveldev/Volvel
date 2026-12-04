@@ -112,6 +112,52 @@ export async function flowFromStart(
     .then((one) => run.started(one.id), notify.error);
 }
 
+/**
+ * What a pipeline run's retry runs again (#406): with nothing chosen, the same request; `only:
+ * "failed"`, its models that failed, failed their tests, were blocked or canceled; `model`, one
+ * model of the run, with `downstream` what reads it in the run. Nothing is kept from the run:
+ * each model reads its inputs again, on what is deployed now.
+ */
+export interface PipelineRetry {
+  only?: "failed";
+  model?: string;
+  downstream?: boolean;
+}
+
+/** A pipeline run, again: what runs is said first when it is known, then it is started. */
+export async function pipelineAgain(
+  run: Again & {
+    /** The model the run was asked for: the title names it. */
+    target: string;
+    /** The models the retry runs, in order, when the caller knows them. */
+    models?: string[] | undefined;
+  },
+  choice: PipelineRetry = {},
+): Promise<void> {
+  const title = choice.only
+    ? "Retry what failed?"
+    : choice.model
+      ? choice.downstream
+        ? `Retry ${choice.model} and what reads it?`
+        : `Retry ${choice.model}?`
+      : `Run ${run.target} again?`;
+  const which =
+    run.models && run.models.length > 0
+      ? `Runs again: ${run.models.join(", ")}. `
+      : choice.model || choice.only
+        ? ""
+        : "The same request runs again. ";
+  const sure = await ask.confirm({
+    title,
+    text: `${which}Each model reads its inputs again, on what is deployed now.`,
+    action: choice.only || choice.model ? "Retry" : "Run again",
+  });
+  if (!sure) return;
+  await api
+    .post<{ pipelineRun: { id: string } }>(`${run.root}/pipeline-runs/${run.id}/retry`, choice)
+    .then((one) => run.started(one.pipelineRun.id), notify.error);
+}
+
 /** A run of a trigger source: it has no script page, and it is not run again by hand. */
 export const isSourceRun = (trigger: RunTrigger) => trigger.relay != null;
 
@@ -134,3 +180,5 @@ export const scriptAgainCurl = (root: string, id: string) =>
   curlFor("POST", `${root}/runs/${id}/rerun`, { bundle: "original" });
 export const flowAgainCurl = (root: string, id: string) =>
   curlFor("POST", `${root}/flow-runs/${id}/retry`, { from: "start" });
+export const pipelineAgainCurl = (root: string, id: string) =>
+  curlFor("POST", `${root}/pipeline-runs/${id}/retry`, {});

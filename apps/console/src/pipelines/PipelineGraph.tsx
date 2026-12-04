@@ -169,8 +169,19 @@ function cardOf(node: DrawnNode): PipelineCardData {
   };
 }
 
-/** Fits the graph in view when what is drawn changes: a focus, a folder opened, a filter. */
-function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] | undefined }) {
+/**
+ * Fits the graph in view when what is drawn changes: a focus, a folder opened, a filter. The
+ * pipeline graph and a pipeline run's graph (#406) both fit by it; `testId` is the canvas's.
+ */
+export function FitsWhenChanged({
+  token,
+  on,
+  testId = "pipeline-graph",
+}: {
+  token: string;
+  on?: readonly string[] | undefined;
+  testId?: string;
+}) {
   const flow = useReactFlow<CanvasNode>();
   const last = useRef<string>(undefined);
   useEffect(() => {
@@ -182,7 +193,7 @@ function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] 
       const cards = flow.getNodes();
       // The canvas must have its size (its styles come with the screen's code, and may arrive
       // after it), and its cards theirs. It is controlled: what it measured is on its own copy.
-      const box = document.querySelector('[data-testid="pipeline-graph"]')?.getBoundingClientRect();
+      const box = document.querySelector(`[data-testid="${testId}"]`)?.getBoundingClientRect();
       if (
         box &&
         box.width > 0 &&
@@ -214,7 +225,7 @@ function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] 
     };
     frame = requestAnimationFrame(fit);
     return () => cancelAnimationFrame(frame);
-  }, [token, flow, on]);
+  }, [token, flow, on, testId]);
   return null;
 }
 

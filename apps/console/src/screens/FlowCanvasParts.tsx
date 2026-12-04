@@ -437,6 +437,12 @@ export interface PipelineCardData {
   missing?: boolean;
   /** A folder's models. */
   models?: number;
+  /**
+   * On a run's graph (#406), what this model's run did, in place of what the table holds now and
+   * how many tests it has: "3 new, 1 changed", "2 of 3 tests failed". The top line is `starts`,
+   * which a run's graph gives how long it took.
+   */
+  ran?: { rows: string; tests: string };
 }
 
 /** What a pipeline's folders offer: to be collapsed into one card, and opened again. */
@@ -515,14 +521,22 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
       <div className="flex min-w-0 flex-col gap-1 border-line border-t bg-sunken/60 px-3 py-1.5 text-meta">
         <span className="flex min-w-0 items-center justify-between gap-2">
           {status ? <ModelStatusPill status={status} built={card.built ?? false} /> : <span />}
-          <span className="shrink-0 font-mono text-ink-muted">
-            {typeof card.rows === "number" ? counted(card.rows, "row") : "No table yet"}
-          </span>
+          {card.ran ? (
+            <span className="min-w-0 truncate text-ink-muted" title={card.ran.rows}>
+              {card.ran.rows}
+            </span>
+          ) : (
+            <span className="shrink-0 font-mono text-ink-muted">
+              {typeof card.rows === "number" ? counted(card.rows, "row") : "No table yet"}
+            </span>
+          )}
         </span>
         <span className="flex min-w-0 items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 text-ink-muted">
-            <TableProperties size={14} aria-hidden />
-            {card.tests ? counted(card.tests, "test") : "No tests"}
+          <span className="inline-flex min-w-0 items-center gap-1 text-ink-muted">
+            <TableProperties size={14} aria-hidden className="shrink-0" />
+            <span className="truncate">
+              {card.ran ? card.ran.tests : card.tests ? counted(card.tests, "test") : "No tests"}
+            </span>
           </span>
           {card.place ? (
             <span className="min-w-0 shrink">
@@ -670,6 +684,7 @@ export function pipelineCardName(card: PipelineCardData, status: State | undefin
     what,
     status ? stateLabel(status) : "",
     card.type === "model" && typeof card.rows === "number" ? counted(card.rows, "row") : "",
+    card.ran ? `${card.ran.rows}, ${card.ran.tests}` : "",
     card.draft === "new"
       ? "only in a draft"
       : card.draft === "removed"

@@ -208,7 +208,12 @@ export function testText(test: ModelTest): string {
         ? `No two rows have the same ${test.columns.join(", ")}.`
         : `No two rows have the same ${test.columns[0] || "value"}.`;
     case "accepted_values":
-      return `${test.column || "The column"} is one of ${test.values.length} values.`;
+      // A short list is said; a long one is counted.
+      return test.values.length === 1
+        ? `${test.column || "The column"} is always ${test.values[0]}.`
+        : test.values.length <= 4
+          ? `${test.column || "The column"} is one of ${test.values.join(", ")}.`
+          : `${test.column || "The column"} is one of ${test.values.length} values.`;
     case "references":
       return `Every ${test.column || "value"} is in ${test.table || "another table"}${test.to && test.to !== "id" ? `.${test.to}` : ""}.`;
   }

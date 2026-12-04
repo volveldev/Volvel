@@ -75,6 +75,10 @@ const Interfaces = lazy(() => import("./Interfaces.tsx").then((m) => ({ default:
 const PipelineGraph = lazy(() =>
   import("../pipelines/PipelineGraph.tsx").then((m) => ({ default: m.PipelineGraph })),
 );
+// A pipeline run's page draws its cascade on the same canvas (#406).
+const PipelineRunPage = lazy(() =>
+  import("../pipelines/PipelineRunPage.tsx").then((m) => ({ default: m.PipelineRunPage })),
+);
 // Documentation brings the reader of Markdown with it, and its editor the code editor.
 const Docs = lazy(() => import("./docs/Docs.tsx").then((m) => ({ default: m.Docs })));
 const DocEditor = lazy(() =>
@@ -711,12 +715,21 @@ function WorkspaceScreens({
       ) : tab === "flow-runs" && rest ? (
         // A flow run's page is the run page now; old links still arrive.
         <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/runs/${rest}`} />
+      ) : tab === "pipeline-runs" && rest ? (
+        // A pipeline run's page (#406), on the model run its address names, if any:
+        // `<id>` or `<id>/models/<model run id>`. Choosing a model run does not draw it again.
+        <Suspense fallback={<Loading />}>
+          <PipelineRunPage
+            key={rest.split("/")[0]}
+            root={root}
+            link={`/t/${tenantId}/workspaces/${workspaceId}`}
+            id={rest.split("/")[0] as string}
+            modelRunId={rest.split("/")[1] === "models" ? rest.split("/")[2] : undefined}
+          />
+        </Suspense>
       ) : tab === "pipeline-runs" ? (
-        // A pipeline run's own page is #406's. Until it is built, its address opens the run in the
-        // list of runs, in the inspector, with the model runs it holds.
-        <ToRunPage
-          to={`/t/${tenantId}/workspaces/${workspaceId}/runs${rest ? `?run=${encodeURIComponent(rest.split("/")[0] ?? rest)}` : "?kind=model"}`}
-        />
+        // The runs of models are listed with every other run.
+        <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/runs?kind=model`} />
       ) : tab === "docs" && (rest === "new" || rest.startsWith("edit/")) ? (
         workspace.data.type === "dev" ? (
           <Suspense fallback={<p className="text-ink-muted">Loading the editor…</p>}>

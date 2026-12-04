@@ -592,9 +592,12 @@ test("#409: a model and the model that reads it are run from a card, which links
     models: ["assistant/stock_on_hand"],
   });
   expect(run.modelRuns.map((one: { path: string }) => one.path)).toEqual(Object.keys(models));
-  // The link opens the run: the run log, or the pipeline run's own page once there is one (#406).
+  // The link opens the pipeline run's own page (#406), the assistant's panel kept open beside it.
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`${id}(&|$)`));
+  await expect(page).toHaveURL(new RegExp(`/pipeline-runs/${id}([?&]|$)`));
+  await expect(
+    page.getByRole("grid", { name: "Model runs in run order" }).getByText("assistant/low_on_hand"),
+  ).toBeVisible();
   await page.context().close();
 });
 
