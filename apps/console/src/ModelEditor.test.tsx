@@ -156,6 +156,27 @@ test("a model owned in code is read-only: it says so and has no Save", async () 
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
+test("a model last deployed from the repository says so, and is read-only until taken over (#485)", async () => {
+  resource = { ...resource, keptIn: "repository" };
+  open();
+  expect(await screen.findByText(/was last deployed from the tenant's repository/)).toBeTruthy();
+  expect(screen.getByText("In the repository")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Save/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Take it over" }));
+  expect(
+    await screen.findByText(/You are taking this model over from the repository/),
+  ).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
+});
+
+test("a model made in the console says In the console, and is edited at once (#485)", async () => {
+  resource = { ...resource, keptIn: "console" };
+  open();
+  expect(await screen.findByText("In the console")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: /Save/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Take it over" })).toBeNull();
+});
+
 test("changing the write mode to merge marks it unsaved and Save sends the draft with a key", async () => {
   open();
   const mode = (await screen.findByLabelText("Write mode")) as HTMLSelectElement;

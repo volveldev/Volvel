@@ -254,6 +254,16 @@ export async function deployBundle(
   bundleId: string,
   options: {
     promotedFrom?: string;
+    /**
+     * A git sync pull (#485): the models it changes were deployed from the repository's files, and
+     * are kept there from then on. A deploy of the repository (`repository`) says it of them all.
+     */
+    pulled?: boolean;
+    /**
+     * Paths whose drafts this deploy carries (#485): a model among them was changed in the console,
+     * and is kept there from then on, even when its draft changed nothing.
+     */
+    drafted?: readonly string[];
     /** For a clone made with safety on, which is left unbound on purpose. */
     allowMissingBindings?: boolean;
     /** What whoever deployed said about it. */
@@ -555,6 +565,36 @@ export async function deployBundle(
         a.index - b.index,
     )
     .map(({ manifest }) => manifest);
+  // Where each model was last deployed from (#485). A promotion, or a clone, carries what the
+  // workspace it comes from says.
+  const keptBefore = options.promotedFrom
+    ? new Set(
+        (
+          await trx
+            .selectFrom("resource")
+            .select(["key", "meta"])
+            .where("workspace_id", "=", options.promotedFrom)
+            .where("kind", "=", MODEL_KIND)
+            .execute()
+        )
+          .filter((row) => row.meta.keptIn === "repository")
+          .map((row) => row.key),
+      )
+    : undefined;
+  const drafted = new Set(options.drafted ?? []);
+  const keptInRepository = (
+    manifest: BundleManifest,
+    stored: { path: string; body: unknown; meta: ResourceMeta } | undefined,
+  ): boolean => {
+    if (manifest.kind !== MODEL_KIND || manifest.ownership !== "ui") return false;
+    if (options.repository) return true;
+    if (keptBefore) return keptBefore.has(keyOf(manifest));
+    if (drafted.has(manifest.path)) return false;
+    const unchanged =
+      stored !== undefined && stored.path === manifest.path && same(stored.body, manifest.body);
+    if (options.pulled) return !unchanged || stored?.meta.keptIn === "repository";
+    return unchanged && stored?.meta.keptIn === "repository";
+  };
   for (const manifest of inOrder) {
     const stored = matched.get(manifest);
     // An app, an interface and a form have a title in their body: that is their title.
@@ -567,6 +607,7 @@ export async function deployBundle(
       (stored?.ownership === "code" || stored?.meta.inCode !== undefined);
     const meta: ResourceMeta = {
       ...metaOf(manifest),
+      ...(keptInRepository(manifest, stored) ? { keptIn: "repository" as const } : {}),
       ...(takenOver
         ? {
             inCode:

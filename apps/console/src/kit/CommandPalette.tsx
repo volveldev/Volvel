@@ -48,6 +48,7 @@ import {
 import { useDelayed } from "./LoadState.tsx";
 import { moveActive } from "./listbox.ts";
 import { objectHref } from "./objects.tsx";
+import { type OwnedIn, ownedInWord } from "./ownership.ts";
 import { SCOPES, SHORTCUTS, type ShortcutId } from "./shortcuts.ts";
 import { Truncate } from "./Truncate.tsx";
 
@@ -69,6 +70,8 @@ export interface Found {
   workspaceSlug: string | null;
   title: string;
   hint: string | null;
+  /** For a model: where it is kept (#485). */
+  keptIn?: OwnedIn | undefined;
 }
 
 /** One line of the palette. */
@@ -203,6 +206,7 @@ export function pageOf(tenantId: string, found: Found): string {
     case "query":
     case "data_source":
     case "event":
+    case "model":
       return objectHref(ws, found.kind, found.ref);
     default:
       return `${ws}/runs/${found.id}`;
@@ -648,7 +652,12 @@ export function CommandPalette({
       return {
         key: `${section}-${one.kind}-${one.id}`,
         label: one.title,
-        where: [KIND_LABEL[one.kind] ?? one.kind, one.workspaceSlug, one.hint]
+        where: [
+          KIND_LABEL[one.kind] ?? one.kind,
+          one.keptIn ? ownedInWord(one.keptIn) : undefined,
+          one.workspaceSlug,
+          one.hint,
+        ]
           .filter(Boolean)
           .join(" · "),
         icon: KIND_ICON[one.kind],

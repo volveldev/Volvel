@@ -85,6 +85,18 @@ test("models are put in their folders, with what a draft adds, changes and remov
   expect(sales?.lastCascade).toBeNull();
 });
 
+test("a model last deployed from the repository is kept there; one made in the console is the console's (#485)", () => {
+  const rows = pipelineRows({ models: [model("ops/a"), model("ops/b")] }, [
+    deployed("ops/a", { keptIn: "repository" }),
+    deployed("ops/b", { keptIn: "console" }),
+  ]);
+  expect(rows[0]?.models.map((one) => [one.name, one.place])).toEqual([
+    ["a", "repository"],
+    ["b", "console"],
+  ]);
+  expect(rows[0]?.places).toEqual({ console: 1, repository: 1 });
+});
+
 test("a pipeline's health is its worst model's, once runs say how each went", () => {
   const rows = pipelineRows({ models: graph }, resources, {
     "sales/daily_revenue": { last: { status: "succeeded" }, built: true, cascadeAt: "2026-12-01" },

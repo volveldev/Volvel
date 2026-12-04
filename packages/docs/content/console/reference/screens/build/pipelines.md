@@ -33,7 +33,7 @@ The models at the top of the workspace, in no folder, are one pipeline named **T
 | **Health** | The status of the folder's worst model, and, when it holds more than one model, how many have it ("All 3" or "2 of 3"). |
 | **Last cascade** | When the last run of the folder's models started, or "Never". |
 | **Started by** | What starts the folder's models on their own: **Schedule**, with its time, **Inputs changed**, or **By hand** when nothing does. |
-| **Kept** | Where the folder's models are kept: **In the console**, **In the repository**, or both with how many models each. A model a draft removes counts until the draft is deployed. |
+| **Kept** | Where the folder's models are kept: **In the console**, **In the repository**, or both with how many models each. A model is kept where it was last deployed from: in the repository after `volvel deploy`, CI or a git sync pull that changed it, and in the console after a deploy of its draft. A model a draft removes counts until the draft is deployed. |
 
 A narrow window drops **Started by** and **Kept** first, then **Last cascade**.
 

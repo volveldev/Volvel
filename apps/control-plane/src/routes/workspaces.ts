@@ -17,7 +17,7 @@ import type { Kernel } from "../kernel/kernel.js";
 import { refuseWorkspaceModelProblems } from "../kernel/models.js";
 import { requireAccessKindStanding, requireStanding } from "../kernel/pages/standing.js";
 import { resolveResource, resourcesOf } from "../kernel/resolve.js";
-import { deleteResource, putResource } from "../kernel/resources.js";
+import { deleteResource, keptInOf, putResource } from "../kernel/resources.js";
 import { setSecret } from "../kernel/secrets.js";
 import { isTimeZone } from "../kernel/zones.js";
 import { listOf } from "../pagination.js";
@@ -132,6 +132,10 @@ const Resource = Type.Object({
   }),
   workspace: Type.String({ description: "The workspace's slug." }),
   ownership: Type.Union([Type.Literal("code"), Type.Literal("ui")]),
+  keptIn: Type.Union([Type.Literal("repository"), Type.Literal("console")], {
+    description:
+      "Where it is kept: `repository` when it is defined in code, or for a model last deployed from the repository's files (`volvel deploy`, CI, a git sync pull); `console` otherwise. A model kept in the repository is changed there, or taken over in its editor.",
+  }),
   version: Type.Integer(),
   body: AnyObject,
   updatedAt: Time,
@@ -143,7 +147,7 @@ interface ResourceRow {
   key: string;
   path: string;
   title: string | null;
-  meta: { source?: { file: string } };
+  meta: { source?: { file: string }; keptIn?: string };
   ownership: "code" | "ui";
   version: number;
   body: Record<string, unknown>;
@@ -159,6 +163,7 @@ const toResource = (row: ResourceRow, workspace: WorkspaceRef) => ({
   definedIn: row.meta.source?.file ?? null,
   workspace: workspace.slug,
   ownership: row.ownership,
+  keptIn: keptInOf(row),
   version: row.version,
   body: row.body,
   updatedAt: iso(row.updated_at),
