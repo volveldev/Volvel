@@ -509,6 +509,74 @@ test("#409: a model is drafted on a card that says how it writes and what reads 
   await page.context().close();
 });
 
+test("#409: a model and the model that reads it are run from a card, which links to their pipeline run, started from the assistant @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  // Two models, deployed once and kept: one adds up the stock of each item, one reads it.
+  const models: Record<string, string> = {
+    "assistant/stock_on_hand":
+      "select item, sum(on_hand) as on_hand\nfrom inventory\ngroup by item\n",
+    "assistant/low_on_hand":
+      'select item, on_hand\nfrom "assistant/stock_on_hand"\nwhere on_hand < 10\n',
+  };
+  const missing: string[] = [];
+  for (const [path, sql] of Object.entries(models)) {
+    if ((await get(page, `${where.api}/resources/${path}`)).status === 200) continue;
+    missing.push(path);
+    await page.evaluate(
+      async ([url, sql]) =>
+        fetch(url as string, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ kind: "model", schemaVersion: 1, body: { sql }, create: true }),
+        }),
+      [`/api/v1${where.api}/drafts/${path}`, sql] as const,
+    );
+  }
+  if (missing.length > 0) {
+    const deployed = await page.evaluate(
+      async ([url, paths]) =>
+        (
+          await fetch(url as string, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ paths }),
+          })
+        ).status,
+      [`/api/v1${where.api}/changes/deploy`, missing] as const,
+    );
+    expect(deployed).toBe(201);
+  }
+
+  const panel = await newChat(page, `${where.console}/pipelines`);
+  await ask(panel, "Run the stock on hand model and what reads it");
+  const card = cardOf(panel);
+  await expect(card).toContainText(
+    "Run the model assistant/stock_on_hand, then the model that reads it: assistant/low_on_hand. Each writes its table again.",
+  );
+  await expectNoAxeViolations(page, "the assistant asking to run a model and what reads it");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  // The card links to the pipeline run, and says how it ended.
+  const link = card.getByRole("link", { name: /Open the run/ });
+  await expect(link).toHaveAttribute("href", /\/pipeline-runs\/[0-9a-f-]{36}$/, {
+    timeout: 60_000,
+  });
+  await expect(card.getByText("Succeeded", { exact: true })).toBeVisible({ timeout: 60_000 });
+  const id = ((await link.getAttribute("href")) ?? "").split("/").at(-1);
+  const run = (await get(page, `${where.api}/pipeline-runs/${id}`)).body;
+  expect(run.pipelineRun).toMatchObject({
+    from: "assistant",
+    downstream: true,
+    models: ["assistant/stock_on_hand"],
+  });
+  expect(run.modelRuns.map((one: { path: string }) => one.path)).toEqual(Object.keys(models));
+  // The link opens the run: the run log, or the pipeline run's own page once there is one (#406).
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`${id}(&|$)`));
+  await page.context().close();
+});
+
 test("#379 and #378: a data source is set up with its password typed on the card, never in the chat, and then read @fernhill @builder @assistant", async ({
   browser,
 }) => {

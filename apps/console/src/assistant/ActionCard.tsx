@@ -119,16 +119,31 @@ const refusalWords = (content: unknown): string => {
   return typeof error === "string" ? error : "It was not done.";
 };
 
-/** A run a result names: the script's or the flow's. */
-const runOf = (content: unknown): { id: string; status: string; flow: boolean } | undefined => {
+/** What a run a result names is of: a script, a flow, or models (a pipeline run, #409). */
+type RunKind = "script" | "flow" | "pipeline";
+
+/** A run a result names: the script's, the flow's, or the models' (#409). */
+const runOf = (content: unknown): { id: string; status: string; kind: RunKind } | undefined => {
   const one = (content ?? {}) as Record<string, unknown>;
-  const id = one.flowRunId ?? one.runId;
+  const id = one.pipelineRunId ?? one.flowRunId ?? one.runId;
   if (typeof id !== "string") return undefined;
   return {
     id,
     status: typeof one.status === "string" ? one.status : "running",
-    flow: typeof one.flowRunId === "string",
+    kind:
+      typeof one.pipelineRunId === "string"
+        ? "pipeline"
+        : typeof one.flowRunId === "string"
+          ? "flow"
+          : "script",
   };
+};
+
+/** Where each kind of run is read, and where its page is. */
+const RUN_ROUTE: Record<RunKind, { api: string; page: string }> = {
+  script: { api: "runs", page: "runs" },
+  flow: { api: "flow-runs", page: "runs" },
+  pipeline: { api: "pipeline-runs", page: "pipeline-runs" },
 };
 
 /** The card's state, from the action as kept and what this tab knows of it. */
@@ -189,30 +204,41 @@ function RunResult({
 }: {
   tenantId: string;
   workspaceId: string;
-  run: { id: string; status: string; flow: boolean };
+  run: { id: string; status: string; kind: RunKind };
 }) {
   const [live, setLive] = useState(() => going(run.status));
   const root = `/tenants/${tenantId}/workspaces/${workspaceId}`;
-  const read = useLoad<{
+  const route = RUN_ROUTE[run.kind];
+  const loaded = useLoad<{
     status: string;
     state?: string;
     startedAt?: string | null;
     finishedAt?: string | null;
-  }>(`${root}/${run.flow ? "flow-runs" : "runs"}/${run.id}`, { every: live ? 3000 : undefined });
-  const status = read.data?.status ?? run.status;
+    // A pipeline run is answered inside `pipelineRun`, with its model runs (#409).
+    pipelineRun?: { status: string; createdAt: string; finishedAt: string | null };
+  }>(`${root}/${route.api}/${run.id}`, { every: live ? 3000 : undefined });
+  const pipeline = loaded.data?.pipelineRun;
+  const data: { status: string; state?: string | undefined } | undefined = pipeline
+    ? { status: pipeline.status }
+    : loaded.data;
+  const startedAt = pipeline ? pipeline.createdAt : loaded.data?.startedAt;
+  const finishedAt = pipeline ? pipeline.finishedAt : loaded.data?.finishedAt;
+  const status = data?.status ?? run.status;
   // The state the runs list shows (a flow held at an approval, a run canceled), not the stored
   // status, whose `cancelled` no pill knows (#377).
-  const state = stateOf(read.data?.state ?? (status === "cancelled" ? "canceled" : status));
+  const state = stateOf(data?.state ?? (status === "cancelled" ? "canceled" : status));
+  const ended = data !== undefined && !going(data.status);
   useEffect(() => {
-    if (read.data && !going(read.data.status)) setLive(false);
-  }, [read.data]);
+    if (ended) setLive(false);
+  }, [ended]);
   return (
     <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
       <StatePill state={state} />
-      {read.data?.startedAt ? (
-        <Elapsed from={read.data.startedAt} to={read.data.finishedAt} />
-      ) : null}
-      <Link to={`/t/${tenantId}/workspaces/${workspaceId}/runs/${run.id}`} className={TEXT_LINK}>
+      {startedAt ? <Elapsed from={startedAt} to={finishedAt} /> : null}
+      <Link
+        to={`/t/${tenantId}/workspaces/${workspaceId}/${route.page}/${run.id}`}
+        className={TEXT_LINK}
+      >
         Open the run <span className="font-mono">{shortId(run.id)}</span>
       </Link>
       <StateAnnouncer state={state} label="The run" />

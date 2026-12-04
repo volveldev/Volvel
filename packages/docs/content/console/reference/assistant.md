@@ -175,6 +175,7 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | Saves a draft of something it builds | Card | Runs, with Undo |
 | Makes or changes a dashboard of yours | Card | Runs, with Undo |
 | Runs a script or starts a flow | Card | Card, unless a tenant admin listed it |
+| Runs a model, or a model and what reads it | Card | Card |
 | Decides an approval | Card | Card |
 | Cancels a run or a flow run | Card | Card |
 | Pauses or resumes a trigger | Card | Card |
@@ -184,6 +185,8 @@ A chat is in **Ask first**, where every change waits on a card, or in **Auto**, 
 | Asks you a question | Waits for your answer | Waits for your answer |
 
 The assistant runs a script or starts a flow by its path, in the workspace you have open, with `run:write` or `flow_run:write` on it. Each is decided by its path: its card names the script or flow and each input it is given, and a tenant admin's list says which paths Auto runs by itself. A path renamed recently still reaches what it names now. An input that does not fit what the script or flow takes is refused before any card, and the assistant is told why.
+
+The assistant runs a deployed model with `run` too, in the workspace you have open, with `model_run:write` there: the model alone, with every model that reads it, or only the models on the way to those it names. Its card names each model in the order they run, such as "Run the model `reports/by_clinic`, then the model that reads it: `reports/top`. Each writes its table again." Once done, the card links to the pipeline run. A model runs in the background; the run is recorded as started from the assistant, by you. The tenant admin's list holds only flows and scripts, so in Auto a model's run always waits on its card.
 
 Sharing a dashboard of yours shows it, and the rows its widgets read, to others, so it always waits on a card, in Auto too. Its card names who sees it now and who will: everyone in the workspace who may see dashboards, groups with how many members each has, or only you. Deleting one always waits too, and its card ends with "Deleting cannot be undone.". The assistant makes, changes, shares and deletes only your own dashboards in the workspace you have open, never one another member shared with you or one the workspace keeps as a resource, and it needs `dashboard:write` and your own sign-in. A dashboard of yours keeps no earlier versions: in Auto, **Undo** puts back what it was, or deletes one it made, while nobody saved it since.
 
@@ -289,7 +292,7 @@ Each tool the assistant used is one quiet line under the reply, in plain words, 
 | "Read what `inventory/reorder` takes" | What a script or flow does, the inputs it takes, and whether you may run or start, draft or delete it. |
 | "Checked whether you may draft `inventory/reorder`" | Whether you may read, run, start, draft or delete one path, and why not. Nothing is tried. |
 | "Run `inventory/quote`" or "Start `inventory/reorder`", marked **Failed** | A run or a start the instance refused before any card: a path that is not there or not yours to run, or an input that does not fit what the script or flow takes. The model is told every problem, and can try again. |
-| "Listed the tables", "Read the columns of `orders`" | The tables. For a table a model builds, the model, its SQL and the tables it reads; for any table, what reads it. A model's SQL only with `resource:read`. |
+| "Listed the tables", "Read the columns of `orders`" | The tables. For a table a model builds, the model, its SQL and the tables it reads, and with `model_run:read` its status and its last run; for any table, what reads it. A model's SQL only with `resource:read`. |
 | "Read 10 rows of `orders`", "Counted the rows of `orders`" | The rows of a table. |
 | "Listed the tables of the data source `erp`", "Read 10 rows of `invoices` in the data source `erp`" | A data source's tables and rows, read only. |
 | "Listed your dashboards", or "Read your dashboard" and its title | Your own dashboards. |
@@ -422,6 +425,7 @@ Reading works in the workspace you are in, or in another one of the tenant you n
 | Read what a workspace holds: definitions, tables and rows, runs, approvals, health and figures | The read permission the console checks for each, such as `resource:read`, `table:read` or `run:read` | What you may read, masked. Rows under the table's row rules, 10 at a time unless it asks for more, at most 50. |
 | Read a data source | `data_source:read` | The tables, columns and rows of the outside database, read only, as the Data sources screen reads them, through the egress guard. It never changes their rows. |
 | Run a script or start a flow | `run:write` or `flow_run:write`, on the workspace or the path | Whatever the script or flow does: mail, payments, other systems. |
+| Run a model, or a model and what reads it | `model_run:write`, on the workspace | The derived tables the models write, as their write modes say. |
 | Decide an approval | `approval:write` | The run that waits on it, which goes on or takes its refused path. |
 | Cancel a run or a flow run | `run:write` or `flow_run:write`, on the workspace or the path | The run stops. What it already did stays done. |
 | Pause or resume a trigger | `trigger:write` | The schedule, webhook, event trigger or form, which stops or starts again starting runs. |
@@ -440,7 +444,7 @@ The assistant knows what you may do before it tries, so it does not propose a ch
 
 | What | What it says |
 | --- | --- |
-| A summary in its instructions | Per area, whether you may: read; draft flows, tables, models, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; cancel runs; pause triggers; decide approvals; data sources; set up data sources and connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
+| A summary in its instructions | Per area, whether you may: read; draft flows, tables, models, schedules and triggers; draft scripts; draft pages and docs; queries in SQL; run scripts; start flows; run models; cancel runs; pause triggers; decide approvals; data sources; set up data sources and connections; your own dashboards; delete. Each is yes, no, or only some paths, with the paths named when there are four or fewer. A no says why: the permission you lack (`sql:read` for queries in SQL, `code:write` for scripts), a production workspace, which takes no drafts, or the tenant's switch for code written in the console. |
 | The tools it is offered | A tool you can never use in the workspace is left out: **decide an approval** without `approval:write`, a draft in a production workspace, a script's draft without `code:write`. |
 | One path | It can ask whether you may read, run, start, draft or delete one path, and why not, without trying. Reading what a script or flow takes says the same for it. |
 
