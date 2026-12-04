@@ -63,6 +63,11 @@ export interface ModelScope {
    * place when it is deployed. The SQL is still checked; what it names is not.
    */
   anyTable?: boolean;
+  /**
+   * The tables and models are a repository's, as `volvel build` reads them, not a workspace's:
+   * a table missing from it is said to be missing there.
+   */
+  repository?: boolean;
 }
 
 /** One thing wrong with a model. */
@@ -223,7 +228,7 @@ export async function checkModels(
           const near = nearestNames(read.name, known);
           say(
             "/body/sql",
-            `There is no table "${read.name}" in this workspace, and no model builds one.${near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : ""} A table is named by its path, in double quotes when it has a "/" or a "-".`,
+            `${noTable(read.name, scope, near)} A table is named by its path, in double quotes when it has a "/" or a "-".`,
             at,
           );
         }
@@ -283,6 +288,20 @@ export async function checkModels(
       ),
     },
   };
+}
+
+/**
+ * Why a name is no table, in the words of where it was looked for: the workspace, or the
+ * repository, which has a table made in the console once `volvel pull` has written it there.
+ */
+function noTable(name: string, scope: ModelScope, near: readonly string[] = [], built = true) {
+  const where = scope.repository ? "this repository" : "this workspace";
+  const suggested =
+    near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : "";
+  const pulled = scope.repository
+    ? " A table made in the console is in the repository once `volvel pull` has written it."
+    : "";
+  return `There is no table "${name}" in ${where}${built ? ", and no model builds one" : ""}.${suggested}${pulled}`;
 }
 
 /** A problem placed where it is: in the file, when the model was read from one. */
@@ -365,7 +384,7 @@ function checkBody(
         `"${target}" is the table a model builds. Nothing may refer to a derived table: its rows are made again, with new IDs, when the model runs.`,
       );
     } else if (!scope.tables.has(target) && !scope.anyTable) {
-      say(`/body/columns/${name}/references`, `There is no table "${target}" in this workspace.`);
+      say(`/body/columns/${name}/references`, noTable(target, scope, [], false));
     }
   }
   if (body.rules?.type === "rules") {
@@ -408,10 +427,7 @@ function checkBody(
   (body.tests ?? []).forEach((test, index) => {
     if (test.type !== "references") return;
     if (!scope.tables.has(test.table) && !modelPaths.has(test.table) && !scope.anyTable) {
-      say(
-        `/body/tests/${index}/table`,
-        `There is no table "${test.table}" in this workspace, and no model builds one.`,
-      );
+      say(`/body/tests/${index}/table`, noTable(test.table, scope));
     }
   });
   if (body.renamedFrom !== undefined && modelPaths.has(body.renamedFrom)) {
@@ -602,7 +618,12 @@ export function modelsOf(
     places?: ReadonlyMap<string, ModelPlace>;
     /** The file each model is kept in, by its path, when its lines are not known. */
     files?: ReadonlyMap<string, string>;
+    /** Custom tables there are beside the manifests: a workspace's, which a bundle need not carry. */
     tables?: Iterable<string>;
+    /** Models there are beside the manifests, whose derived tables may be read. */
+    models?: Iterable<string>;
+    /** The manifests are a repository's: see `ModelScope.repository`. */
+    repository?: boolean;
   } = {},
 ): { models: ModelInput[]; scope: ModelScope } {
   const models = manifests
@@ -616,9 +637,19 @@ export function modelsOf(
         ...(place ? { place } : file !== undefined ? { file } : {}),
       };
     });
+  // What the manifests say of a path is what it is: what is beside them only fills the rest.
+  const paths = new Set(manifests.map((manifest) => manifest.path));
   const tables = new Set([
     ...manifests.filter((manifest) => manifest.kind === "table").map((manifest) => manifest.path),
-    ...(options.tables ?? []),
+    ...[...(options.tables ?? [])].filter((path) => !paths.has(path)),
   ]);
-  return { models, scope: { tables } };
+  const beside = [...(options.models ?? [])].filter((path) => !paths.has(path));
+  return {
+    models,
+    scope: {
+      tables,
+      ...(beside.length > 0 ? { models: new Set(beside) } : {}),
+      ...(options.repository ? { repository: true } : {}),
+    },
+  };
 }

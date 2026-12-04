@@ -676,9 +676,9 @@ describe("models", () => {
       source.replace("from orders", "from ordrs"),
     );
     expect(second.problems).toEqual([
-      'sales/by-region (model): /body/sql line 1, column 42 of the SQL: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+      'sales/by-region (model): /body/sql line 1, column 42 of the SQL: There is no table "ordrs" in this repository, and no model builds one. Did you mean "orders"? A table made in the console is in the repository once `volvel pull` has written it. A table is named by its path, in double quotes when it has a "/" or a "-".',
       "platform/sales/weekly.model.yaml:4: A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
-      'platform/sales/weekly.model.yaml:8:10: There is no table "sales_by_region" in this workspace, and no model builds one. Did you mean "sales/by-region"? A table is named by its path, in double quotes when it has a "/" or a "-".',
+      'platform/sales/weekly.model.yaml:8:10: There is no table "sales_by_region" in this repository, and no model builds one. Did you mean "sales/by-region"? A table made in the console is in the repository once `volvel pull` has written it. A table is named by its path, in double quotes when it has a "/" or a "-".',
     ]);
   });
 });

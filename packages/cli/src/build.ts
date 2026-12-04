@@ -583,7 +583,7 @@ export async function checkRepositoryModels(
     const placed = modelPlace(file, text);
     if (placed && "place" in placed) places.set(manifest.path, placed.place);
   }
-  const { models, scope } = modelsOf(manifests, { places });
+  const { models, scope } = modelsOf(manifests, { places, repository: true });
   return (await checkModels(models, scope)).problems.map(modelProblemText);
 }
 

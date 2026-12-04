@@ -37,6 +37,23 @@ export function modelIssue(problem: ModelProblem): ProblemIssue {
   };
 }
 
+/** The paths of the workspace's custom tables and of its models, as they are deployed. */
+export async function workspaceTablePaths(
+  db: Db | Trx,
+  workspaceId: string,
+): Promise<{ tables: string[]; models: string[] }> {
+  const rows = await db
+    .selectFrom("resource")
+    .select(["kind", "path"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "in", ["table", MODEL_KIND])
+    .execute();
+  return {
+    tables: rows.filter((row) => row.kind === "table").map((row) => row.path),
+    models: rows.filter((row) => row.kind === MODEL_KIND).map((row) => row.path),
+  };
+}
+
 /** The workspace's custom tables and models, as deployed, or as they are with its drafts in place. */
 async function workspaceModels(
   db: Db | Trx,

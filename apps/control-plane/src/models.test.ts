@@ -260,11 +260,37 @@ describe("a deploy", () => {
     expect(refused.body.errors[0].message).toMatch(
       /^\/body\/sql line 1, column 25 of the SQL: Models may not read each other in a circle: "a" reads "b", which reads "a"\./,
     );
-    // The same models without the circle are stored, and deploy in the order of the kinds.
+    // The same models without the circle deploy, to a workspace of their own, as any kind does.
+    const other = (
+      await alice.post(`/tenants/${tenant}/workspaces`, { slug: "two", name: "Two", type: "dev" })
+    ).body.id;
+    const at = `/tenants/${tenant}/workspaces/${other}`;
     const stored = await alice.post(
-      `${ws()}/bundles`,
+      `${at}/bundles`,
       bundle([orders, model("a", "select amount as x from orders"), model("b", "select x from a")]),
     );
     expect(stored.status, JSON.stringify(stored.body)).toBe(201);
+    const deployed = await alice.post(`${at}/deployments`, { bundleId: stored.body.id });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect((await alice.get(`${at}/resources/b`)).body).toMatchObject({
+      kind: "model",
+      ownership: "code",
+      body: { sql: "select x from a" },
+    });
+    expect((await alice.get(`${at}/models/graph`)).body.order).toEqual(["a", "b"]);
+  });
+
+  test("the console's drafts of models deploy as any draft does", async () => {
+    const drafts = await alice.post(`${ws()}/changes/deploy`, { paths: ["top"] });
+    expect(drafts.status, JSON.stringify(drafts.body)).toBeLessThan(300);
+    expect((await alice.get(`${ws()}/resources/top`)).body).toMatchObject({
+      kind: "model",
+      ownership: "ui",
+    });
+    expect((await alice.get(`${ws()}/models/graph`)).body.order).toEqual([
+      "sales/daily",
+      "sales/weekly",
+      "top",
+    ]);
   });
 });

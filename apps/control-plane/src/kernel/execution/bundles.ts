@@ -9,6 +9,7 @@ import {
   checkBundleManifests,
   checkFlowTypes,
   flowTypeProblemText,
+  MODEL_KIND,
   upgradeFlowBody,
   validateJson,
 } from "@volvel/manifest";
@@ -21,7 +22,7 @@ import { badRequest, HttpError } from "../errors.js";
 import { ExpressionError } from "../flows/expressions.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
-import { modelIssue } from "../models.js";
+import { modelIssue, workspaceTablePaths } from "../models.js";
 
 /** The largest bundle the control plane accepts. */
 export const MAX_BUNDLE_BYTES = 20 * 1024 * 1024;
@@ -152,9 +153,12 @@ export async function storeBundle(
     });
   }
   // A model's SQL, what it reads and the graph the models make, by the one check `volvel build`
-  // runs too (#398). Each problem keeps where it is in the SQL, for an editor to mark.
+  // runs too (#398). Each problem keeps where it is in the SQL, for an editor to mark. A table
+  // made in the console is in no bundle, so the workspace's tables and models are read beside it.
   const modelIssues = new Map<string, Partial<ProblemIssue>>();
-  const { models, scope } = modelsOf(upgraded.manifests);
+  const { models, scope } = upgraded.manifests.some((one) => one.kind === MODEL_KIND)
+    ? modelsOf(upgraded.manifests, await workspaceTablePaths(trx, workspace.id))
+    : { models: [], scope: { tables: new Set<string>() } };
   if (models.length > 0) {
     for (const problem of (await checkModels(models, scope)).problems) {
       const { path: _path, message: _message, ...where } = modelIssue(problem);
