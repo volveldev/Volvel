@@ -254,6 +254,71 @@ describe("a run by hand", () => {
     await drain();
     expect((await pipelineRun(retried.body.pipelineRun.id)).pipelineRun.status).toBe("succeeded");
   });
+
+  test("a retry runs what failed, one model, or one model and what reads it in the run (#406)", async () => {
+    await deploy([
+      manifest("model", "sales/top", {
+        sql: 'select region, total from "sales/by-region" where total > 0',
+        tests: [{ type: "accepted_values", column: "region", values: ["east"] }],
+      }),
+    ]);
+    const asked = await start({ model: "sales/by-region", downstream: true });
+    await drain();
+    expect((await pipelineRun(asked.id)).pipelineRun.status).toBe("failed");
+    const retry = (body?: Record<string, unknown>) =>
+      alice.post(`${ws()}/pipeline-runs/${asked.id}/retry`, body);
+
+    // What failed: the model whose tests failed and the one it blocked, not the one that succeeded.
+    const failed = await retry({ only: "failed" });
+    expect(failed.status, JSON.stringify(failed.body)).toBe(201);
+    expect(failed.body.pipelineRun).toMatchObject({
+      retryOf: asked.id,
+      trigger: "retry",
+      models: ["sales/top", "sales/report"],
+      triggerDetail: { retryOf: asked.id, only: "failed" },
+    });
+    let run = await pipelineRun(failed.body.pipelineRun.id);
+    expect(run.modelRuns.map((one) => one.path)).toEqual(["sales/top", "sales/report"]);
+    // The second still waits for the first in the new run, and is blocked by it again.
+    expect(run.modelRuns[1].after).toEqual([run.modelRuns[0].id]);
+    await drain();
+    run = await pipelineRun(failed.body.pipelineRun.id);
+    expect(statuses(run.modelRuns)).toEqual({
+      "sales/top": "tests_failed",
+      "sales/report": "blocked",
+    });
+
+    // From one model, with what reads it in the run.
+    const below = await retry({ model: "sales/top", downstream: true });
+    expect(below.status, JSON.stringify(below.body)).toBe(201);
+    run = await pipelineRun(below.body.pipelineRun.id);
+    expect(run.modelRuns.map((one) => one.path)).toEqual(["sales/top", "sales/report"]);
+    await drain();
+
+    // One model alone.
+    const alone = await retry({ model: "sales/by-region" });
+    expect(alone.status, JSON.stringify(alone.body)).toBe(201);
+    run = await pipelineRun(alone.body.pipelineRun.id);
+    expect(run.modelRuns.map((one) => one.path)).toEqual(["sales/by-region"]);
+    await drain();
+
+    // Refused, with words: a model not in the run, both at once, downstream from nothing.
+    expect((await retry({ model: "ops/count" })).status).toBe(404);
+    expect((await retry({ only: "failed", model: "sales/top" })).status).toBe(400);
+    expect((await retry({ downstream: true })).status).toBe(400);
+    // A run in which nothing failed has nothing to retry of what failed.
+    const fine = await start({ model: "ops/count" });
+    await drain();
+    const none = await alice.post(`${ws()}/pipeline-runs/${fine.id}/retry`, { only: "failed" });
+    expect(none.status).toBe(409);
+
+    // Put back as the other tests found it.
+    await deploy([
+      manifest("model", "sales/top", {
+        sql: 'select region, total from "sales/by-region" where total > 0',
+      }),
+    ]);
+  });
 });
 
 describe("one at a time, and the workspace's limit", () => {

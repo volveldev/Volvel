@@ -1,0 +1,852 @@
+/**
+ * A pipeline run's page (#406): the cascade as a list and as a graph, each model's result on it,
+ * and the model run chosen, with what it read and wrote, its tests and a few of the rows that
+ * failed them, the statement that ran and why it stopped. Its address names the model run
+ * chosen (`…/pipeline-runs/<id>/models/<model run id>`), so a link can point at one model.
+ *
+ * Built as a flow run's page is (`RunPage.tsx`, `FlowRunView`), so the two do not drift apart
+ * (POLISH-002): the same header, palette commands and re-run menu; a failure said above the
+ * steps with a way to show the step; a list and a graph of the steps in tabs kept in the address;
+ * and the step chosen beside them from 1920 px, below them under it.
+ */
+import { Button, Menu, Notice, Tabs } from "@volvel/ui";
+import type { Edge } from "@xyflow/react";
+import { ChevronDown, CircleX, Copy, Network, RotateCcw } from "lucide-react";
+import { useMemo } from "react";
+import { api, useLoad } from "../api.ts";
+import { ask, copyText, notify } from "../ask.tsx";
+import { useNeeds } from "../kit/Can.tsx";
+import { CopyIcon } from "../kit/copy.tsx";
+import { Current } from "../kit/current.ts";
+import { DataTable } from "../kit/DataTable.tsx";
+import { Elapsed } from "../kit/Elapsed.tsx";
+import { between, count, counted, listOf } from "../kit/format.ts";
+import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { KeyValues, Panel, useWide, WIDE } from "../kit/layout.tsx";
+import { objectHref } from "../kit/objects.tsx";
+import { modelRunState, WriteModeSentence } from "../kit/pipelines.tsx";
+import { Code, type RunState, type State, StatePill } from "../kit/status.tsx";
+import { Time } from "../kit/Time.tsx";
+import { Breakable } from "../kit/Truncate.tsx";
+import { useRecordRecent } from "../recent.ts";
+import { Link, navigate, useUrlParam } from "../router.tsx";
+import { CanvasFrame } from "../screens/CanvasFrame.tsx";
+import {
+  type CanvasNode,
+  NodeRuns,
+  type PipelineCardData,
+  pipelineCardName,
+} from "../screens/FlowCanvasParts.tsx";
+import { NotFound } from "../screens/NotFound.tsx";
+import { RunHeader } from "../screens/RunPage.tsx";
+import { type PipelineRetry, pipelineAgain, pipelineAgainCurl } from "../screens/runAgain.ts";
+import { useStreamConnected } from "../stream.ts";
+import { rowsWritten, startedBy, TestResultItem, testsSaid } from "./DerivedTable.tsx";
+import type { DrawnGraph } from "./graph.ts";
+import { folderOf } from "./model.ts";
+import { FitsWhenChanged, usePipelineLayout } from "./PipelineGraph.tsx";
+import {
+  askedFor,
+  CANCEL_PIPELINE_RUN,
+  MODEL_RUN_ENDED,
+  MODEL_RUN_RETRIED,
+  type ModelRun,
+  type PipelineRun,
+  type PipelineRunDetail,
+} from "./runs.ts";
+
+export function PipelineRunPage({
+  root,
+  link,
+  id,
+  modelRunId,
+}: {
+  root: string;
+  link: string;
+  id: string;
+  /** The model run chosen by the address, if any. */
+  modelRunId?: string | undefined;
+}) {
+  return (
+    // A run page sits where lists sit, which do not scroll as a whole: it scrolls itself.
+    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 md:px-6">
+      <PipelineRunView root={root} link={link} id={id} modelRunId={modelRunId} />
+    </div>
+  );
+}
+
+/** Which model run is shown when the address names none: the one that matters. */
+function firstToShow(runs: readonly ModelRun[]): ModelRun | undefined {
+  return (
+    runs.find((one) => one.status === "failed" || one.status === "tests_failed") ??
+    runs.find((one) => one.status === "running") ??
+    runs.find((one) => one.status === "queued" || one.status === "waiting") ??
+    runs[0]
+  );
+}
+
+function PipelineRunView({
+  root,
+  link,
+  id,
+  modelRunId,
+}: {
+  root: string;
+  link: string;
+  id: string;
+  modelRunId: string | undefined;
+}) {
+  const streaming = useStreamConnected();
+  // The event stream says when a model run of it changes; while it is down, it is asked again.
+  const found = useLoad<PipelineRunDetail>(`${root}/pipeline-runs/${id}`, {
+    every: streaming ? undefined : 3000,
+  });
+  const [, tenantId, workspaceId] = /^\/tenants\/([^/]+)\/workspaces\/([^/]+)/.exec(root) ?? [];
+  useRecordRecent(tenantId, workspaceId, found.data ? "pipeline_run" : undefined, id);
+  const tablet = useWide(WIDE.rail);
+  // List or graph: in the address, so a reload or a link keeps it. A phone shows the list.
+  const [view, setView] = useUrlParam<"list" | "graph">("view", "list");
+
+  if (found.error?.status === 404 && !found.data) {
+    return <NotFound home={`${link}/runs?kind=model`} homeLabel="Go to the runs of models" />;
+  }
+  if (found.error && !found.data) {
+    return <ErrorState error={found.error} what="this run" onRetry={found.reload} />;
+  }
+  if (!found.data) return <Loading what="the run" />;
+  const { pipelineRun: run, modelRuns } = found.data;
+  const asked = modelRunId ? modelRuns.find((one) => one.id === modelRunId) : undefined;
+  const chosen = asked ?? firstToShow(modelRuns);
+  const failed = modelRuns.find((one) => one.status === "failed" || one.status === "tests_failed");
+  const pick = (one: ModelRun) =>
+    navigate(`${link}/pipeline-runs/${id}/models/${one.id}${location.search}`);
+  const reconnecting = Boolean(found.error);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <PipelineRunHeader
+        root={root}
+        link={link}
+        run={run}
+        modelRuns={modelRuns}
+        refresh={() => void found.reload()}
+        reconnecting={reconnecting}
+      />
+      {modelRunId && !asked ? (
+        <Notice tone="attention">
+          The model run in the address is not part of this run.{" "}
+          {chosen ? `Showing ${chosen.path} instead.` : null}
+        </Notice>
+      ) : null}
+      {run.status === "failed" && failed ? (
+        <Notice
+          tone="danger"
+          action={
+            failed.id !== chosen?.id ? (
+              <Button size="small" onClick={() => pick(failed)}>
+                Show {failed.path}
+              </Button>
+            ) : undefined
+          }
+        >
+          <strong>
+            Failed at{" "}
+            <Link to={`${link}/pipeline-runs/${id}/models/${failed.id}`} className="font-mono">
+              {failed.path}
+            </Link>
+            :
+          </strong>{" "}
+          {failed.error?.message ?? run.error}
+        </Notice>
+      ) : run.error ? (
+        <Notice tone={run.status === "cancelled" ? "info" : "danger"}>{run.error}</Notice>
+      ) : null}
+      {/* From 1920 px the cascade stands beside the model run chosen. */}
+      <div className="flex flex-col gap-4 3xl:grid 3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 3xl:items-start">
+        <div className="min-w-0">
+          {tablet ? (
+            <Tabs
+              value={view}
+              onChange={(next) => setView(next === "list" ? undefined : (next as "graph"))}
+              label="Views of this run"
+              tabs={[
+                {
+                  id: "list",
+                  label: "List",
+                  content: (
+                    <div className="pt-3">
+                      <CascadeList
+                        link={link}
+                        id={id}
+                        runs={modelRuns}
+                        chosen={chosen?.id}
+                        onPick={pick}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  id: "graph",
+                  label: "Graph",
+                  content: (
+                    <div className="pt-3">
+                      <CascadeGraph runs={modelRuns} chosen={chosen?.path} onPick={pick} />
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          ) : (
+            <CascadeList link={link} id={id} runs={modelRuns} chosen={chosen?.id} onPick={pick} />
+          )}
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          {chosen ? (
+            <ModelRunPanel
+              root={root}
+              link={link}
+              run={run}
+              modelRun={chosen}
+              modelRuns={modelRuns}
+            />
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The header, the palette's commands for this run, and cancel and run again. */
+function PipelineRunHeader({
+  root,
+  link,
+  run,
+  modelRuns,
+  refresh,
+  reconnecting,
+}: {
+  root: string;
+  link: string;
+  run: PipelineRun;
+  modelRuns: ModelRun[];
+  refresh: () => void;
+  reconnecting: boolean;
+}) {
+  const may = useNeeds({ base: root, permission: "model_run:write", what: "this run" });
+  const live = run.finishedAt === null;
+  const retried = modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status));
+  const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
+  const again = (choice: PipelineRetry, models?: string[]) =>
+    pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
+
+  const cancel = async () => {
+    const sure = await ask.confirm({
+      title: "Cancel this run?",
+      text: CANCEL_PIPELINE_RUN,
+      action: "Cancel run",
+      cancel: "Keep running",
+      danger: true,
+    });
+    if (!sure) return;
+    await api
+      .post(`${root}/pipeline-runs/${run.id}/cancel`)
+      .then(() => notify.info("Canceled. Models that were waiting will not run."))
+      .catch(notify.error);
+    refresh();
+  };
+
+  return (
+    <>
+      <Current
+        object={{
+          heading: "This run",
+          commands: [
+            ...(live
+              ? [
+                  {
+                    key: "cancel",
+                    label: "Cancel this run",
+                    icon: CircleX,
+                    danger: true,
+                    run: cancel,
+                  },
+                ]
+              : [
+                  ...(retried.length > 0
+                    ? [
+                        {
+                          key: "retry",
+                          label: "Retry what failed",
+                          icon: RotateCcw,
+                          run: () =>
+                            again(
+                              { only: "failed" },
+                              retried.map((one) => one.path),
+                            ),
+                        },
+                      ]
+                    : []),
+                  {
+                    key: "rerun",
+                    label: "Run again as asked",
+                    icon: RotateCcw,
+                    run: () =>
+                      again(
+                        {},
+                        modelRuns.map((one) => one.path),
+                      ),
+                  },
+                ]),
+            {
+              key: "edit",
+              label: `Open ${run.model} in the editor`,
+              icon: Network,
+              run: () => navigate(objectHref(link, "model", run.model)),
+            },
+            {
+              key: "copy",
+              label: "Copy the run ID",
+              icon: Copy,
+              run: () => copyText(run.id, "Run ID copied."),
+            },
+          ],
+          pin: {
+            kind: "pipeline_run",
+            ref: run.id,
+            id: run.id,
+            workspaceId: root.split("/workspaces/")[1]?.split("/")[0] ?? null,
+            title: run.model,
+          },
+        }}
+      />
+      <RunHeader
+        reconnecting={reconnecting}
+        link={link}
+        id={run.id}
+        path={run.model}
+        pathLink={objectHref(link, "model", run.model)}
+        // A pipeline run is running, succeeded, failed or canceled: each a run's state.
+        state={modelRunState(run.status) as RunState}
+        timing={
+          <Elapsed from={run.createdAt} to={run.finishedAt} className="text-code text-ink-muted" />
+        }
+        started={startedBy({ trigger: run.trigger, from: run.from })}
+        version={run.bundleVersion}
+        tags={[]}
+        related={
+          <>
+            <span className="text-ink-muted">
+              {askedFor(run) === run.model ? "This model alone" : `Asked for ${askedFor(run)}`}
+            </span>
+            {run.retryOf ? (
+              <Link to={`${link}/pipeline-runs/${run.retryOf}`}>Retry of a run</Link>
+            ) : null}
+          </>
+        }
+        actions={
+          <>
+            {may.can ? null : <span className="text-meta text-ink-muted">{may.reason}</span>}
+            {live ? (
+              <fieldset disabled={!may.can} className="contents">
+                <Button size="small" variant="danger" onClick={cancel}>
+                  Cancel run
+                </Button>
+              </fieldset>
+            ) : (
+              <fieldset disabled={!may.can} className="contents">
+                <Menu
+                  label={
+                    <span className="flex items-center gap-1.5">
+                      <RotateCcw aria-hidden="true" size={14} /> Re-run
+                      <ChevronDown aria-hidden="true" size={14} />
+                    </span>
+                  }
+                  triggerClassName="flex h-8 items-center rounded-control border border-line px-3 text-meta hover:bg-surface"
+                  align="end"
+                  items={[
+                    ...(retried.length > 0
+                      ? [
+                          {
+                            label: `Retry what failed (${counted(retried.length, "model")})…`,
+                            onSelect: () =>
+                              void again(
+                                { only: "failed" },
+                                retried.map((one) => one.path),
+                              ),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Again, as asked…",
+                      onSelect: () =>
+                        void again(
+                          {},
+                          modelRuns.map((one) => one.path),
+                        ),
+                    },
+                  ]}
+                />
+              </fieldset>
+            )}
+            <CopyIcon
+              value={pipelineAgainCurl(root, run.id)}
+              label="Copy as curl: run this again as asked"
+            />
+          </>
+        }
+      />
+    </>
+  );
+}
+
+/** How long a model run took, or where it stands, in a few words for its card. */
+function timingWord(one: ModelRun): string {
+  if (one.status === "running") return "Running";
+  if (one.status === "waiting")
+    return one.waitingFor ? "Waiting its turn" : "Waiting for its inputs";
+  if (one.status === "queued") return "Queued";
+  if (one.startedAt && one.finishedAt) return `Took ${between(one.startedAt, one.finishedAt)}`;
+  return "Did not run";
+}
+
+/** What a model run wrote, as the list and its card say it: nothing until it has ended. */
+const wroteWords = (one: ModelRun) =>
+  MODEL_RUN_ENDED.includes(one.status) ? rowsWritten(one.rows) : "";
+
+/** How its tests went, or that none ran. */
+const testWords = (one: ModelRun) =>
+  one.tests && one.tests.length > 0 ? testsSaid(one.tests) : "No tests ran";
+
+/** The cascade as a table in run order: the keyboard's and a phone's form of the graph. */
+function CascadeList({
+  link,
+  id,
+  runs,
+  chosen,
+  onPick,
+}: {
+  link: string;
+  id: string;
+  runs: ModelRun[];
+  chosen: string | undefined;
+  onPick: (one: ModelRun) => void;
+}) {
+  const pathOf = new Map(runs.map((one) => [one.id, one.path]));
+  return (
+    <DataTable<ModelRun>
+      label="Model runs in run order"
+      framed
+      rows={runs}
+      rowKey={(one) => one.id}
+      selected={chosen}
+      onOpen={onPick}
+      href={(one) => `${link}/pipeline-runs/${id}/models/${one.id}`}
+      empty={{ title: "No model to run", text: "This run asked for no model that is deployed." }}
+      columns={[
+        {
+          header: "Model",
+          cell: (one) => (
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="font-mono text-code break-words">
+                <Breakable>{one.path}</Breakable>
+              </span>
+              {one.after.length > 0 ? (
+                <span className="text-meta text-ink-muted break-words">
+                  <Breakable>{`After ${listOf(one.after.map((after) => pathOf.get(after) ?? after))}`}</Breakable>
+                </span>
+              ) : null}
+            </span>
+          ),
+        },
+        {
+          header: "Status",
+          width: "w-[9rem]",
+          cell: (one) => <StatePill state={modelRunState(one.status)} />,
+        },
+        {
+          header: "Rows written",
+          priority: 2,
+          cell: (one) => <span className="text-ink-muted">{wroteWords(one)}</span>,
+        },
+        {
+          header: "Tests",
+          priority: 3,
+          cell: (one) =>
+            one.tests && one.tests.length > 0 ? (
+              testsSaid(one.tests)
+            ) : (
+              <span className="text-ink-subtle">None ran</span>
+            ),
+        },
+        {
+          header: "Took",
+          priority: 2,
+          align: "end",
+          width: "w-[6rem]",
+          cell: (one) =>
+            one.startedAt ? (
+              <Elapsed from={one.startedAt} to={one.finishedAt} className="text-ink-muted" />
+            ) : (
+              ""
+            ),
+        },
+      ]}
+    />
+  );
+}
+
+/** The cascade on the flow canvas (decision 0015): each model's card with its run's result. */
+function CascadeGraph({
+  runs,
+  chosen,
+  onPick,
+}: {
+  runs: ModelRun[];
+  chosen: string | undefined;
+  onPick: (one: ModelRun) => void;
+}) {
+  const byPath = useMemo(() => new Map(runs.map((one) => [one.path, one])), [runs]);
+  // The shape only: what is drawn is laid out again only when the models or their order change.
+  const shape = runs.map((one) => `${one.path}<${one.after.join(",")}`).join("|");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: laid out by its shape, not its statuses
+  const graph = useMemo<DrawnGraph>(() => {
+    const pathOf = new Map(runs.map((one) => [one.id, one.path]));
+    return {
+      nodes: runs.map((one) => ({
+        id: one.path,
+        type: "model" as const,
+        node: {
+          id: one.path,
+          kind: "model" as const,
+          folder: folderOf(one.path),
+          rows: null,
+          place: null,
+          draft: null,
+          reads: [],
+          readBy: [],
+        },
+      })),
+      edges: runs.flatMap((one) =>
+        one.after.flatMap((after) => {
+          const from = pathOf.get(after);
+          return from ? [{ from, to: one.path, draft: false }] : [];
+        }),
+      ),
+    };
+  }, [shape]);
+  const positions = usePipelineLayout(graph);
+  const statuses = useMemo(
+    () => new Map(runs.map((one) => [one.path, { state: modelRunState(one.status) as State }])),
+    [runs],
+  );
+  const nodes = useMemo<CanvasNode[]>(() => {
+    if (!positions) return [];
+    return runs.flatMap((one) => {
+      const at = positions[one.path];
+      if (!at) return [];
+      const card: PipelineCardData = {
+        type: "model",
+        name: one.path,
+        starts: [timingWord(one)],
+        writeMode: one.writeMode,
+        built: true,
+        ran: { rows: wroteWords(one) || "Nothing written yet", tests: testWords(one) },
+      };
+      return [
+        {
+          id: one.path,
+          type: "model",
+          position: at,
+          data: { id: one.path, node: card as never },
+          selected: chosen === one.path,
+          draggable: false,
+          ariaLabel: pipelineCardName(card, statuses.get(one.path)?.state),
+        },
+      ];
+    });
+  }, [runs, positions, chosen, statuses]);
+  const edges = useMemo<Edge[]>(
+    () =>
+      graph.edges.map((edge) => ({
+        id: `${edge.from}->${edge.to}`,
+        source: edge.from,
+        target: edge.to,
+        type: "flow",
+        ariaLabel: `${edge.to} reads ${edge.from}`,
+      })),
+    [graph],
+  );
+  if (!positions) return <Loading what="the graph" />;
+  return (
+    <div className="flex flex-col gap-2">
+      <NodeRuns.Provider value={statuses}>
+        <CanvasFrame
+          nodes={nodes}
+          edges={edges}
+          label="The models of this run, in the order they run"
+          height={Math.min(560, Math.max(280, 140 + 110 * Math.min(runs.length, 4)))}
+          testId="pipeline-run-graph"
+          selectable
+          edgesFocusable={false}
+          onNodesChange={(changes) => {
+            for (const change of changes.toArray()) {
+              const one = change.type === "select" && change.selected && byPath.get(change.id);
+              if (one) onPick(one);
+            }
+          }}
+        >
+          <FitsWhenChanged token={shape} testId="pipeline-run-graph" />
+        </CanvasFrame>
+      </NodeRuns.Provider>
+      <p className="m-0 text-meta text-ink-muted">
+        A model runs after the models it reads. Choose one to see its run; the List says the same
+        for the keyboard.
+      </p>
+    </div>
+  );
+}
+
+/** Where a model run stands, when that needs saying beside its status. */
+function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, string> }) {
+  const message = one.error?.message;
+  switch (one.status) {
+    case "failed":
+    case "tests_failed":
+      return (
+        <div className="flex flex-col gap-2 rounded-panel border border-danger/40 bg-danger-soft/40 p-3">
+          <span className="flex items-center gap-2 font-medium text-danger">
+            <CircleX aria-hidden="true" size={14} />{" "}
+            {one.status === "tests_failed" ? "Why its rows were not kept" : "Why it failed"}
+          </span>
+          <p className="m-0 break-words whitespace-pre-wrap">
+            {message ?? "It stopped without saying why."}
+          </p>
+        </div>
+      );
+    case "blocked":
+      return (
+        <Notice tone="attention">
+          {message ?? "A model it reads did not succeed, so it was not run."}
+        </Notice>
+      );
+    case "skipped":
+      return <Notice tone="info">{message ?? "It is paused, so it was not run."}</Notice>;
+    case "cancelled":
+      return (
+        <Notice tone="info">
+          {message ?? "The run was canceled before it ended. Its table keeps the rows it had."}
+        </Notice>
+      );
+    case "waiting": {
+      if (one.waitingFor)
+        return (
+          <Notice tone="info">
+            Another run of this model is going: it starts when that one ends. A model runs once at a
+            time.
+          </Notice>
+        );
+      const inputs = one.after.map((after) => pathOf.get(after) ?? after);
+      return (
+        <Notice tone="info">
+          It starts when {listOf(inputs)}, which it reads, {inputs.length === 1 ? "has" : "have"}{" "}
+          succeeded in this run.
+        </Notice>
+      );
+    }
+    case "queued":
+      return (
+        <Notice tone="info">
+          Queued: it starts when the workspace runs fewer models than it may at once.
+        </Notice>
+      );
+    default:
+      return null;
+  }
+}
+
+/** One model's run: what it read and wrote, its tests, the statement that ran, and retry. */
+function ModelRunPanel({
+  root,
+  link,
+  run,
+  modelRun: one,
+  modelRuns,
+}: {
+  root: string;
+  link: string;
+  run: PipelineRun;
+  modelRun: ModelRun;
+  modelRuns: ModelRun[];
+}) {
+  const may = useNeeds({ base: root, permission: "model_run:write", what: "this run" });
+  const pathOf = new Map(modelRuns.map((each) => [each.id, each.path]));
+  // What reads it in this run, directly or not: what "Retry from here" runs with it.
+  const below = useMemo(() => {
+    const picked = new Set([one.id]);
+    for (const each of modelRuns) {
+      if (each.after.some((read) => picked.has(read))) picked.add(each.id);
+    }
+    return modelRuns.filter((each) => picked.has(each.id)).map((each) => each.path);
+  }, [one.id, modelRuns]);
+  const ended = run.finishedAt !== null;
+  const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
+  const again = (choice: PipelineRetry, models: string[]) =>
+    pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
+  const reads = Object.entries(one.rows?.read ?? {});
+  const heading = `model-run-${one.id}`;
+
+  return (
+    <Panel aria-labelledby={heading} className="flex min-w-0 flex-col gap-4 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <h2 id={heading} className="m-0 flex flex-wrap items-center gap-2 text-title font-semibold">
+          <Code wrap>{one.path}</Code> <StatePill state={modelRunState(one.status)} />
+        </h2>
+        <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+          <Link to={objectHref(link, "model", one.path)}>Open the model</Link>
+          <Link to={objectHref(link, "table", one.table)}>Open its table</Link>
+        </span>
+      </div>
+      <StandingNotice one={one} pathOf={pathOf} />
+      {ended ? (
+        <div className="flex flex-col gap-1.5">
+          {may.can ? null : <span className="text-meta text-ink-muted">{may.reason}</span>}
+          <fieldset disabled={!may.can} className="m-0 flex flex-wrap gap-2 border-0 p-0">
+            <Button size="small" onClick={() => void again({ model: one.path }, [one.path])}>
+              <RotateCcw aria-hidden="true" size={14} /> Retry this model
+            </Button>
+            {below.length > 1 ? (
+              <Button
+                size="small"
+                onClick={() => void again({ model: one.path, downstream: true }, below)}
+              >
+                <RotateCcw aria-hidden="true" size={14} /> Retry from here (
+                {counted(below.length, "model")})
+              </Button>
+            ) : null}
+          </fieldset>
+        </div>
+      ) : null}
+      <KeyValues
+        rows={[
+          { label: "Queued", value: <Time value={one.createdAt} />, mono: true },
+          {
+            label: "Started",
+            value: one.startedAt ? <Time value={one.startedAt} /> : "—",
+            mono: true,
+          },
+          {
+            label: "Finished",
+            value: one.finishedAt ? <Time value={one.finishedAt} /> : "—",
+            mono: true,
+          },
+          {
+            label: "Took",
+            value: one.startedAt ? <Elapsed from={one.startedAt} to={one.finishedAt} /> : "—",
+          },
+          {
+            label: "Writes",
+            value: <WriteModeSentence mode={one.writeMode} ran />,
+          },
+        ]}
+      />
+      <section aria-labelledby={`${heading}-rows`} className="flex flex-col gap-2">
+        <h3 id={`${heading}-rows`} className="m-0 text-label text-ink-subtle uppercase">
+          Rows
+        </h3>
+        {one.rows ? (
+          <KeyValues
+            rows={[
+              {
+                label: "Read",
+                value:
+                  reads.length === 0 ? (
+                    <span className="text-ink-muted">No input was read</span>
+                  ) : (
+                    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                      {reads.map(([input, rows]) => (
+                        <li key={input} className="flex flex-wrap items-baseline gap-x-2">
+                          <Link
+                            to={objectHref(link, "table", input)}
+                            className="font-mono text-code [overflow-wrap:anywhere]"
+                          >
+                            {input}
+                          </Link>
+                          <span className="text-ink-muted">{counted(rows, "row")}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ),
+              },
+              { label: "Its SELECT gave", value: counted(one.rows.given, "row") },
+              {
+                label: "Written",
+                value: (
+                  <span>
+                    {count(one.rows.inserted)} new, {count(one.rows.updated)} changed,{" "}
+                    {count(one.rows.deleted)} removed
+                  </span>
+                ),
+              },
+            ]}
+          />
+        ) : (
+          <p className="m-0 text-ink-muted">
+            {one.status === "running"
+              ? "Counted when it ends: its rows are written all at once."
+              : MODEL_RUN_ENDED.includes(one.status)
+                ? "Nothing was written: its table keeps the rows it had."
+                : "Counted once it has run."}
+          </p>
+        )}
+      </section>
+      <section aria-labelledby={`${heading}-tests`} className="flex flex-col gap-2">
+        <h3 id={`${heading}-tests`} className="m-0 text-label text-ink-subtle uppercase">
+          Tests
+        </h3>
+        {one.tests && one.tests.length > 0 ? (
+          <ul aria-label="Tests" className="m-0 flex list-none flex-col gap-2 p-0">
+            {one.tests.map((result) => (
+              <TestResultItem
+                key={JSON.stringify(result.test)}
+                test={result.test}
+                result={result}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="m-0 text-ink-muted">
+            {one.status === "succeeded"
+              ? "The model holds its rows to no test."
+              : MODEL_RUN_ENDED.includes(one.status)
+                ? "No test ran: the run stopped before its tests."
+                : "Its tests run once its rows are written, before they are kept."}
+          </p>
+        )}
+      </section>
+      <section aria-labelledby={`${heading}-sql`} className="flex min-w-0 flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 id={`${heading}-sql`} className="m-0 text-label text-ink-subtle uppercase">
+            The statement that ran
+          </h3>
+          {one.statement ? <CopyIcon value={one.statement} label="Copy the statement" /> : null}
+        </div>
+        {one.statement ? (
+          <pre
+            // A long statement scrolls, sideways on a phone: the keyboard reaches it to scroll it.
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
+            tabIndex={0}
+            className="m-0 max-h-80 overflow-auto rounded-control border border-line bg-sunken p-3 font-mono text-code whitespace-pre"
+          >
+            {one.statement}
+          </pre>
+        ) : (
+          <p className="m-0 text-ink-muted">
+            {MODEL_RUN_ENDED.includes(one.status)
+              ? "None: it did not get as far as writing."
+              : "Built from the model's SQL when it starts."}
+          </p>
+        )}
+      </section>
+    </Panel>
+  );
+}

@@ -268,7 +268,17 @@ export function DerivedHistory({
             header: "Started",
             cell: (run) => (
               <span className="flex flex-col">
-                <Time value={run.startedAt ?? run.createdAt} mode="ago" />
+                {/* The run's page (#406), on this model's run. */}
+                {run.pipelineRunId ? (
+                  <Link
+                    to={`${link}/pipeline-runs/${run.pipelineRunId}/models/${run.id}`}
+                    className="text-action underline"
+                  >
+                    <Time value={run.startedAt ?? run.createdAt} mode="ago" />
+                  </Link>
+                ) : (
+                  <Time value={run.startedAt ?? run.createdAt} mode="ago" />
+                )}
                 <span className="text-meta text-ink-muted">{startedBy(run)}</span>
               </span>
             ),
@@ -307,7 +317,7 @@ export function DerivedHistory({
 }
 
 /** "3 passed", "1 of 3 failed", or nothing for a run that ran none. */
-function testsSaid(tests: readonly DerivedTestResult[]): string {
+export function testsSaid(tests: readonly DerivedTestResult[]): string {
   if (tests.length === 0) return "";
   const failed = tests.filter((one) => !one.passed).length;
   return failed === 0
@@ -365,45 +375,66 @@ export function DerivedTests({
         </EmptyState>
       ) : (
         <ul aria-label="Tests" className="m-0 flex list-none flex-col gap-2 p-0">
-          {tests.map((test) => {
-            const result = results.get(testKey(test));
-            return (
-              <li
-                key={testKey(test)}
-                className="flex min-w-0 flex-col gap-2 rounded-panel border border-line px-4 py-3"
-              >
-                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
-                  {result ? (
-                    <StatePill
-                      state={result.passed ? "succeeded" : "tests_failing"}
-                      detail={
-                        result.passed
-                          ? undefined
-                          : `${count(result.failing)} ${result.failing === 1 ? "row" : "rows"}`
-                      }
-                    >
-                      {result.passed ? "Passed" : "Failed"}
-                    </StatePill>
-                  ) : (
-                    <StatePill state="never_built">Not run yet</StatePill>
-                  )}
-                </div>
-                {result && !result.passed && result.sample.length > 0 ? (
-                  <FailingRows sample={result.sample} />
-                ) : null}
-              </li>
-            );
-          })}
+          {tests.map((test) => (
+            <TestResultItem key={testKey(test)} test={test} result={results.get(testKey(test))} />
+          ))}
         </ul>
       )}
     </section>
   );
 }
 
-/** A few of the rows that failed a test, as a small table of their columns. */
+/**
+ * One test, with how it went and a few of the rows that failed it: a derived table's Tests, and
+ * a model run's page (#406), say a test's result the same way.
+ */
+export function TestResultItem({
+  test,
+  result,
+}: {
+  test: ModelTest;
+  /** How it went, or nothing when no run has run it. */
+  result: DerivedTestResult | undefined;
+}) {
+  return (
+    <li className="flex min-w-0 flex-col gap-2 rounded-panel border border-line px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="min-w-0 [overflow-wrap:anywhere]">{testText(test)}</span>
+        {result ? (
+          <StatePill
+            state={result.passed ? "succeeded" : "tests_failing"}
+            detail={
+              result.passed
+                ? undefined
+                : `${count(result.failing)} ${result.failing === 1 ? "row" : "rows"}`
+            }
+          >
+            {result.passed ? "Passed" : "Failed"}
+          </StatePill>
+        ) : (
+          <StatePill state="never_built">Not run yet</StatePill>
+        )}
+      </div>
+      {result && !result.passed && result.sample.length > 0 ? (
+        <FailingRows sample={result.sample} />
+      ) : null}
+    </li>
+  );
+}
+
+/** The columns every table has: shown after the model's own, which say why a row failed. */
+const SYSTEM_COLUMNS = new Set(["id", "created_at", "updated_at"]);
+
+/**
+ * A few of the rows that failed a test, as a small table of their columns: the model's own
+ * first, then the ones every table has, six at most.
+ */
 function FailingRows({ sample }: { sample: Record<string, unknown>[] }) {
-  const columns = [...new Set(sample.flatMap((row) => Object.keys(row)))].slice(0, 6);
+  const all = [...new Set(sample.flatMap((row) => Object.keys(row)))];
+  const columns = [
+    ...all.filter((name) => !SYSTEM_COLUMNS.has(name)),
+    ...all.filter((name) => SYSTEM_COLUMNS.has(name)),
+  ].slice(0, 6);
   return (
     <div className="min-w-0 overflow-x-auto">
       <DataTable<{ at: number; row: Record<string, unknown> }>

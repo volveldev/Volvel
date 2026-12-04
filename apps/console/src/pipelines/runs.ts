@@ -1,0 +1,95 @@
+/**
+ * A pipeline run and its model runs as `GET …/pipeline-runs/:id` answers (decision 0014, #401),
+ * and the words every place that shows one says the same: the run log's inspector and row menu
+ * (`Runs.tsx`) and the run's own page (`PipelineRunPage.tsx`, #406).
+ */
+import { listOf } from "../kit/format.ts";
+import type { WriteMode } from "../kit/pipelines.tsx";
+import type { DerivedTestResult } from "./DerivedTable.tsx";
+
+/** One request to run a model, or several. */
+export interface PipelineRun {
+  id: string;
+  status: string;
+  /** The model asked for: the run log's target. */
+  model: string;
+  /** Every model asked for: a retry of what failed asks for several. */
+  models: string[];
+  downstream: boolean;
+  to: string[];
+  trigger: string;
+  triggerDetail?: Record<string, unknown>;
+  from: string;
+  startedBy?: { type: string; id: string | null };
+  retryOf: string | null;
+  error: string | null;
+  bundleVersion: number | null;
+  counts?: Record<string, number>;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+/** One model's run in a pipeline run. */
+export interface ModelRun {
+  id: string;
+  pipelineRunId: string | null;
+  path: string;
+  table: string;
+  position: number;
+  status: string;
+  /** The model runs of the same pipeline run whose tables it reads. */
+  after: string[];
+  /** Another run of the same model it waits behind. */
+  waitingFor: string | null;
+  writeMode: WriteMode;
+  statement: string | null;
+  rows: {
+    given: number;
+    inserted: number;
+    updated: number;
+    deleted: number;
+    /** Rows read from each input, by its path. */
+    read: Record<string, number>;
+  } | null;
+  tests: DerivedTestResult[] | null;
+  inputMarks: Record<string, number> | null;
+  error: { code: string; message: string } | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface PipelineRunDetail {
+  pipelineRun: PipelineRun;
+  modelRuns: ModelRun[];
+}
+
+/** What the run asked for, in words. */
+export function askedFor(run: Pick<PipelineRun, "model" | "models" | "downstream" | "to">): string {
+  if (run.to.length > 0) return `${run.model}, to ${run.to.join(", ")}`;
+  if (run.downstream) return `${run.model}, and every model that reads it`;
+  if (run.models.length > 1) return listOf(run.models);
+  return run.model;
+}
+
+/** What cancelling a pipeline run does, said before it is done. */
+export const CANCEL_PIPELINE_RUN =
+  "Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.";
+
+/** A model run's statuses that end it. */
+export const MODEL_RUN_ENDED: readonly string[] = [
+  "succeeded",
+  "failed",
+  "tests_failed",
+  "blocked",
+  "skipped",
+  "cancelled",
+];
+
+/** The statuses a retry of what failed runs again: as the server chooses them. */
+export const MODEL_RUN_RETRIED: readonly string[] = [
+  "failed",
+  "tests_failed",
+  "blocked",
+  "cancelled",
+];

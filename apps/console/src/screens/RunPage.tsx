@@ -68,7 +68,7 @@ const LIVE = LIVE_STATES;
  * The trace a run is part of, to look for in a collector or in the logs. It is
  * the same on the request that started the run and on everything the run is part of.
  */
-function Trace({ id }: { id: string | null | undefined }) {
+export function Trace({ id }: { id: string | null | undefined }) {
   if (!id) return null;
   return (
     <span className="inline-flex items-center gap-1 text-ink-muted">
@@ -127,7 +127,7 @@ function RunOfEitherKind({ root, link, id }: { root: string; link: string; id: s
 }
 
 /** What every run page starts with: where it is, how it stands, where it came from, and what to do. */
-function RunHeader({
+export function RunHeader({
   link,
   id,
   path,
@@ -153,7 +153,8 @@ function RunHeader({
   /** When a run set for later starts: a run waiting for its time says when. */
   until?: string | null | undefined;
   started: ReactNode;
-  version: number;
+  /** The version it ran on; a run of what no deploy holds any more has none. */
+  version: number | null;
   tags: string[];
   related: ReactNode;
   actions: ReactNode;
@@ -182,9 +183,11 @@ function RunHeader({
             <StateAnnouncer state={state} label={`Run of ${path}`} />
             <Reconnecting show={reconnecting} />
             {started ? <span className="text-ink-muted">{started}</span> : null}
-            <Link to={versionTo ?? `${link}/deployments`} className="text-ink-muted">
-              version {version}
-            </Link>
+            {version === null ? null : (
+              <Link to={versionTo ?? `${link}/deployments`} className="text-ink-muted">
+                version {version}
+              </Link>
+            )}
             {related}
           </>
         }
