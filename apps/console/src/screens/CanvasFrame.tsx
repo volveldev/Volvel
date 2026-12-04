@@ -28,7 +28,8 @@ export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
  * The cards in the order they are read, which is the order Tab goes through them (#491): along
  * the way the graph runs first (left to right, or top to bottom when it runs down), then across
  * it. Where a card is is its own position plus its box's, and a box, which holds its cards, comes
- * before them as the canvas needs. Cards in one place keep the order they were given in.
+ * just before the first of them, as the canvas needs. Cards in one place keep the order they were
+ * given in.
  */
 export function inReadingOrder<
   T extends { id: string; position: { x: number; y: number }; parentId?: string },
@@ -47,7 +48,9 @@ export function inReadingOrder<
     (a, b) =>
       a.point[along] - b.point[along] || a.point[across] - b.point[across] || a.index - b.index,
   );
-  // A box before what is in it, wherever its corner sorted.
+  // A box just before the first of its cards, wherever its own corner sorted: its controls are
+  // reached with what is in it.
+  const boxes = new Set(nodes.flatMap((node) => (node.parentId ? [node.parentId] : [])));
   const out: T[] = [];
   const done = new Set<string>();
   const put = (node: T) => {
@@ -57,7 +60,7 @@ export function inReadingOrder<
     done.add(node.id);
     out.push(node);
   };
-  for (const one of placed) put(one.node);
+  for (const one of placed) if (!boxes.has(one.node.id)) put(one.node);
   return out;
 }
 

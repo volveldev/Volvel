@@ -136,7 +136,7 @@ const KIND_LABEL: Record<string, string> = {
   data_source: "Data source",
   run: "Run",
   flow_run: "Flow run",
-  pipeline_run: "Pipeline run",
+  pipeline_run: "Model run",
   member: "Member",
   end_user: "End user",
 };
