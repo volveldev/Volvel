@@ -125,10 +125,25 @@ export const PORT_ALONG = { vertical: 96, horizontal: 26 } as const;
 /** The strip of named ports along the out side of a card. */
 export const PORT_STRIP = { vertical: 26, horizontal: 88 } as const;
 
+/**
+ * A pipeline's cards (decision 0015): a model above its derived table, a table it reads (the
+ * plain half), and a folder collapsed into one card. As wide as a step's, so the two graphs read
+ * alike.
+ */
+export const PIPELINE_CARD = {
+  model: { width: CARD_WIDTH, height: 124 },
+  input: { width: CARD_WIDTH, height: 60 },
+  folder: { width: CARD_WIDTH, height: 88 },
+} as const;
+
 export function cardSize(
   node: GraphNode,
   direction: FlowDirection,
 ): { width: number; height: number } {
+  const pipeline = Object.hasOwn(PIPELINE_CARD, node.type)
+    ? PIPELINE_CARD[node.type as keyof typeof PIPELINE_CARD]
+    : undefined;
+  if (pipeline) return pipeline;
   const count = hasNamedPorts(node) ? onwardPorts(node).length : 0;
   if (direction === "vertical") {
     return {
@@ -252,6 +267,44 @@ export function autoLayout(
     }
   }
   return best as Positions;
+}
+
+/**
+ * Lays a graph out in one dagre pass, left to right (decision 0015, section 2). A pipeline's
+ * model has one way out, so it needs none of `autoLayout`'s port ordering, which lays a flow out
+ * up to six times. Positions are each card's top left corner.
+ */
+export function layOutOnce(
+  sizes: Record<string, { width: number; height: number }>,
+  edges: readonly { from: string; to: string }[],
+  direction: FlowDirection = "horizontal",
+): Positions {
+  const graph = new dagre.graphlib.Graph();
+  graph.setGraph({
+    rankdir: direction === "vertical" ? "TB" : "LR",
+    nodesep: direction === "vertical" ? 40 : 28,
+    ranksep: direction === "vertical" ? MIN_RANK.vertical : MIN_RANK.horizontal,
+    marginx: 16,
+    marginy: 16,
+  });
+  graph.setDefaultEdgeLabel(() => ({}));
+  const ids = Object.keys(sizes).sort();
+  for (const id of ids) graph.setNode(id, { ...(sizes[id] as object) });
+  for (const edge of edges) {
+    if (edge.from !== edge.to && sizes[edge.from] && sizes[edge.to])
+      graph.setEdge(edge.from, edge.to);
+  }
+  dagre.layout(graph);
+  return Object.fromEntries(
+    ids.map((id) => {
+      const placed = graph.node(id);
+      const box = sizes[id] as { width: number; height: number };
+      return [
+        id,
+        { x: Math.round(placed.x - box.width / 2), y: Math.round(placed.y - box.height / 2) },
+      ];
+    }),
+  );
 }
 
 /** The step a flow reads from: nothing leads to it, and it is first along the direction, then across. */

@@ -180,6 +180,8 @@ export const DOCS_ONLY_BUILT = new Set([
 
 /** Tests that look like readers and are not. */
 export const NOT_READERS = {
+  "apps/console/src/PipelineGraph.test.tsx":
+    "the screen names its layout worker by import.meta.url, for the bundler; the test reads no file",
   "scripts/opengrep.test.mjs":
     "checks the comparison with hits it makes; the rules run over the repository in the static job",
   "scripts/third-party-notices.test.mjs":

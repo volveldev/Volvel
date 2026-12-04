@@ -1,0 +1,194 @@
+import { signInAs } from "./as.ts";
+import { type Browser, expect, type Page, test } from "./test.ts";
+import { expectNoAxeViolations } from "./visual.ts";
+
+/**
+ * The pipeline graph (#404, decision 0015): each model and the table it builds as one card on
+ * the flow canvas, the tables it reads, the drafts drawn dashed with a legend, the drawer of what
+ * is chosen, what a run would change, and the list view a phone shows.
+ */
+
+const stamp = Date.now().toString(36);
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+const call = (page: Page, method: string, path: string, body?: unknown): Promise<any> =>
+  page.evaluate(
+    async ([method, path, body]) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: method as string,
+        headers: body ? { "content-type": "application/json" } : {},
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const text = await response.text();
+      if (response.status >= 300) throw new Error(`${method} ${path}: ${response.status} ${text}`);
+      return text ? JSON.parse(text) : null;
+    },
+    [method, path, body] as const,
+  );
+
+const model = (sql: string, extra: Record<string, unknown> = {}) => ({
+  kind: "model",
+  schemaVersion: 1,
+  create: true,
+  body: { sql, ...extra },
+});
+
+let link: string;
+
+/** A workspace with a table, two folders of models, and a model only a draft makes. */
+test.beforeAll(async ({ browser }) => {
+  test.setTimeout(180_000);
+  const page = await (await browser.newContext()).newPage();
+  await signInAs(page, "operator");
+  const tenant = await call(page, "POST", "/tenants", {
+    slug: `pipeline-graph-${stamp}`,
+    name: "Pipeline graph",
+    addCreator: true,
+  });
+  const dev = await call(page, "POST", `/tenants/${tenant.id}/workspaces`, {
+    slug: "dev",
+    name: "Dev",
+    type: "dev",
+  });
+  const W = `/tenants/${tenant.id}/workspaces/${dev.id}`;
+  link = `/t/${tenant.id}/workspaces/${dev.id}`;
+  await call(page, "PUT", `${W}/drafts/orders`, {
+    kind: "table",
+    schemaVersion: 1,
+    create: true,
+    body: {
+      description: "",
+      columns: { region: { type: "text" }, total: { type: "integer" } },
+      policy: { type: "open" },
+    },
+  });
+  await call(page, "POST", `${W}/changes/deploy`, {});
+  await call(
+    page,
+    "PUT",
+    `${W}/drafts/sales/daily_revenue`,
+    model("select region, sum(total) as total\nfrom orders\ngroup by region\n", {
+      triggers: [{ type: "inputs" }],
+      tests: [{ type: "not_null", column: "region" }],
+    }),
+  );
+  await call(
+    page,
+    "PUT",
+    `${W}/drafts/reports/revenue_by_region`,
+    model('select region, total\nfrom "sales/daily_revenue"\n'),
+  );
+  await call(page, "POST", `${W}/changes/deploy`, {});
+  await call(
+    page,
+    "PUT",
+    `${W}/drafts/reports/weekly_digest`,
+    model('select region from "reports/revenue_by_region"\n'),
+  );
+  await page.context().close();
+});
+
+async function open(browser: Browser, width: number, theme: "light" | "dark", query = "") {
+  const page = await (
+    await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } })
+  ).newPage();
+  await signInAs(page, "operator");
+  await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
+  await page.goto(`${link}/pipelines/graph${query}`);
+  await expect(page.locator("h1", { hasText: "Pipeline graph" })).toBeVisible();
+  return page;
+}
+
+/** How far the page scrolls sideways. */
+const sideways = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+
+test("each model is one card with its table below, tables it reads are plain cards, and a draft's connection is dashed with a legend @pipelines", async ({
+  browser,
+}) => {
+  const page = await open(browser, 1440, "light");
+  const graph = page.getByTestId("pipeline-graph");
+  const daily = graph.locator('.react-flow__node[data-id="sales/daily_revenue"]');
+  await expect(daily).toBeVisible();
+  await expect(daily).toHaveAttribute("aria-label", /sales\/daily_revenue, model, Never built/);
+  await expect(daily).toContainText("When its inputs change");
+  await expect(daily).toContainText("Replaces all rows");
+  await expect(daily).toContainText("1 test");
+  await expect(graph.locator('.react-flow__node[data-id="orders"]')).toContainText("Table");
+  // Deployed, there is nothing in a draft to draw.
+  await expect(graph.locator('.react-flow__node[data-id="reports/weekly_digest"]')).toHaveCount(0);
+  await page.getByRole("radio", { name: "With drafts" }).click();
+  await expect(page).toHaveURL(/show=drafts/);
+  const digest = graph.locator('.react-flow__node[data-id="reports/weekly_digest"]');
+  await expect(digest).toBeVisible();
+  await expect(digest).toHaveAttribute("aria-label", /only in a draft/);
+  await expect(graph.locator('.react-flow__edge-path[style*="dasharray"]')).toHaveCount(1);
+  const legend = page.getByRole("list", { name: "Legend" });
+  await expect(legend).toContainText("Only in a draft");
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await expectNoAxeViolations(page, "the pipeline graph with its drafts");
+  await page.context().close();
+});
+
+test("choosing a card opens its drawer, a reload keeps it, and a run says first what it changes and why it cannot start yet @pipelines", async ({
+  browser,
+}) => {
+  const page = await open(browser, 1440, "dark");
+  await page
+    .getByTestId("pipeline-graph")
+    .locator('.react-flow__node[data-id="sales/daily_revenue"]')
+    .click();
+  const drawer = page.getByRole("complementary", { name: "The model chosen" });
+  await expect(drawer.getByText("Never built")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /Open editor/ })).toBeVisible();
+  await expect(page).toHaveURL(/model=sales%2Fdaily_revenue/);
+  await page.reload();
+  await expect(drawer.getByRole("button", { name: /Open editor/ })).toBeVisible();
+  await drawer.getByRole("button", { name: "Run with what reads it…" }).click();
+  const sheet = page.getByRole("dialog", { name: "Run with what reads it" });
+  await expect(sheet.getByRole("region", { name: "What this changes" })).toContainText(
+    "This run and the models after it change 2 tables",
+  );
+  await expect(sheet.getByRole("button", { name: /Run 2 models/ })).toBeDisabled();
+  await expect(sheet.getByText(/there is no runner for them yet/).first()).toBeVisible();
+  await expectNoAxeViolations(page, "what a run of a model and what reads it changes");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await page.context().close();
+});
+
+test("by keyboard, a card takes the focus and Enter opens it; the list view says the same in run order @pipelines", async ({
+  browser,
+}) => {
+  const page = await open(browser, 768, "light");
+  const card = page
+    .getByTestId("pipeline-graph")
+    .locator('.react-flow__node[data-id="sales/daily_revenue"]');
+  await expect(card).toBeVisible();
+  await card.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/model=sales%2Fdaily_revenue/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("radio", { name: "List" }).click();
+  const list = page.getByLabel("Models in run order");
+  const rows = list.locator("tbody tr");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("sales/daily_revenue");
+  await expect(rows.nth(1)).toContainText("reports/revenue_by_region");
+  await page.context().close();
+});
+
+test("on a phone, in dark, the graph is its list with each model's status, and nothing to run @pipelines", async ({
+  browser,
+}) => {
+  const page = await open(browser, 390, "dark");
+  await expect(page.getByRole("radio", { name: "Graph" })).toHaveCount(0);
+  const list = page.getByLabel("Models in run order");
+  await expect(list.getByText("Never built")).toHaveCount(2);
+  await list.getByText("sales/daily_revenue").first().click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.getByText("It has not run yet. Readers see an empty table.")).toBeVisible();
+  await expect(drawer.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await page.context().close();
+});

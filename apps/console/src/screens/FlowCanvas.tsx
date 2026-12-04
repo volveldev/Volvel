@@ -1,13 +1,4 @@
-import {
-  Background,
-  Controls,
-  type Edge,
-  type NodeChange,
-  ReactFlow,
-  type ReactFlowInstance,
-  useNodesInitialized,
-  useReactFlow,
-} from "@xyflow/react";
+import { type Edge, type NodeChange, useNodesInitialized, useReactFlow } from "@xyflow/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   autoLayout,
@@ -20,26 +11,21 @@ import {
   type Positions,
   TOUCH_ZOOM,
 } from "../flowCanvas.ts";
-import { glide } from "../kit/motion.ts";
 import { type RunState, stateLabel } from "../kit/status.tsx";
-import { useLook } from "../theme.ts";
+import { CanvasFrame, FIT } from "./CanvasFrame.tsx";
 import {
-  CANVAS_COLORS,
   CanvasDirection,
   type CanvasNode,
   cardName,
-  edgeTypes,
   NodeLooks,
   NodeProblems,
   NodeRuns,
   NodeUnreached,
-  nodeTypes,
   subtitleOf,
 } from "./FlowCanvasParts.tsx";
 import type { FlowRunDetail } from "./Flows.tsx";
 import { drawnEdge, toCanvasEdge } from "./flow/canvasEdges.ts";
 import { type Route, readRun } from "./flow/runState.ts";
-import "@xyflow/react/dist/style.css";
 
 /**
  * The flow canvas as the flow's own page and a run's Graph tab show it: the editor's cards,
@@ -49,8 +35,6 @@ import "@xyflow/react/dist/style.css";
  * Enter. One drawing of a flow in every place a person meets it (POLISH-013).
  */
 
-/** Whole flow in view, never smaller than text can be read at: a long flow is panned, not shrunk. */
-const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
 /** How long after the last move the new arrangement is handed on, so a held arrow key is one save. */
 const SETTLE = 500;
 
@@ -159,7 +143,6 @@ export function FlowCanvas({
   onMove,
   problems = NO_PROBLEMS,
 }: FlowCanvasProps) {
-  const look = useLook();
   const automatic = useMemo(() => autoLayout(nodes, edges, direction), [nodes, edges, direction]);
   const [moved, setMoved] = useState<Positions>({});
   const positions: Positions = useMemo(
@@ -170,7 +153,6 @@ export function FlowCanvas({
   latest.current = positions;
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(settle.current), []);
-  const [canvas, setCanvas] = useState<ReactFlowInstance>();
   // A step must be chosen before the arrow keys move it, so a canvas that moves steps lets them
   // be chosen even where the page does not ask which.
   const [picked, setPicked] = useState<string>();
@@ -277,59 +259,35 @@ export function FlowCanvas({
   }
 
   return (
-    <div
-      style={{ height }}
-      className="overflow-hidden rounded-control bg-sunken vx-no-handles"
-      data-testid="flow-canvas"
-      data-readonly={onMove ? undefined : ""}
-    >
-      <CanvasDirection.Provider value={direction}>
-        <NodeLooks.Provider value={NO_LOOKS}>
-          <NodeProblems.Provider value={problems}>
-            <NodeRuns.Provider value={runs}>
-              <NodeUnreached.Provider value={unreached}>
-                <ReactFlow
-                  nodes={shown}
-                  edges={drawn}
-                  nodeTypes={nodeTypes}
-                  edgeTypes={edgeTypes}
-                  onNodesChange={changed}
-                  nodesDraggable={onMove !== undefined}
-                  nodesConnectable={false}
-                  edgesReconnectable={false}
-                  elementsSelectable={onSelect !== undefined || onMove !== undefined}
-                  deleteKeyCode={null}
-                  // The page keeps scrolling past a graph, on a phone most of all.
-                  zoomOnScroll={false}
-                  preventScrolling={false}
-                  onInit={setCanvas}
-                  fitViewOptions={FIT}
-                  maxZoom={1.5}
-                  minZoom={0.2}
-                  proOptions={{ hideAttribution: false }}
-                  style={CANVAS_COLORS}
-                  forceColorMode={look}
-                  aria-label="The flow"
-                >
-                  <OpensAtTheStart
-                    first={firstOf(
-                      shown.map((one) => ({ id: one.id, position: one.position })),
-                      edges.map((edge) => ({ target: edge.to })),
-                      direction,
-                    )}
-                    direction={direction}
-                  />
-                  <Background />
-                  <Controls
-                    showInteractive={false}
-                    onFitView={() => canvas?.fitView({ ...FIT, duration: glide(200) })}
-                  />
-                </ReactFlow>
-              </NodeUnreached.Provider>
-            </NodeRuns.Provider>
-          </NodeProblems.Provider>
-        </NodeLooks.Provider>
-      </CanvasDirection.Provider>
-    </div>
+    <CanvasDirection.Provider value={direction}>
+      <NodeLooks.Provider value={NO_LOOKS}>
+        <NodeProblems.Provider value={problems}>
+          <NodeRuns.Provider value={runs}>
+            <NodeUnreached.Provider value={unreached}>
+              <CanvasFrame
+                nodes={shown}
+                edges={drawn}
+                label="The flow"
+                height={height}
+                testId="flow-canvas"
+                readonly={onMove === undefined}
+                onNodesChange={changed}
+                movable={onMove !== undefined}
+                selectable={onSelect !== undefined || onMove !== undefined}
+              >
+                <OpensAtTheStart
+                  first={firstOf(
+                    shown.map((one) => ({ id: one.id, position: one.position })),
+                    edges.map((edge) => ({ target: edge.to })),
+                    direction,
+                  )}
+                  direction={direction}
+                />
+              </CanvasFrame>
+            </NodeUnreached.Provider>
+          </NodeRuns.Provider>
+        </NodeProblems.Provider>
+      </NodeLooks.Provider>
+    </CanvasDirection.Provider>
   );
 }
