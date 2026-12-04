@@ -78,6 +78,30 @@ describe("history", () => {
     expect(screen.queryByText("Open the run log")).toBeNull();
   });
 
+  test("the write sentence says what the last run that ended wrote, never Not run yet (#494)", () => {
+    render(
+      <DerivedHistory
+        link="/w"
+        builtBy="sales/daily"
+        model={facts({
+          runs: [
+            run({ id: "r3", status: "running", finishedAt: null, rows: null }),
+            run({ id: "r2", status: "tests_failed", rows: null }),
+            run(),
+          ],
+        })}
+      />,
+    );
+    const said = document.querySelector("[data-write-mode]")?.textContent ?? "";
+    expect(said).toBe("Replaces all rows.");
+    expect(said).not.toContain("Not run yet");
+    cleanup();
+    render(<DerivedHistory link="/w" builtBy="sales/daily" model={facts({ runs: [run()] })} />);
+    expect(document.querySelector("[data-write-mode]")?.textContent).toBe(
+      "Replaces all rows. Last run: 1,204 rows.",
+    );
+  });
+
   test("each run, with its rows by kind and its tests", () => {
     render(
       <DerivedHistory

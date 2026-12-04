@@ -229,9 +229,18 @@ export function DerivedHistory({
           History
         </h2>
         <p className="m-0 max-w-measure text-ink-muted">
-          {model ? <WriteModeSentence mode={model.writeMode} keys={model.mergeKey} /> : null} Each
-          run of the model writes its rows in one step: readers see the rows of the last good run
-          until the next one ends.
+          {model ? (
+            // What the last run that ended wrote, as the graph's drawer says it: a table whose
+            // runs ended is never "Not run yet" (#494).
+            <WriteModeSentence
+              mode={model.writeMode}
+              keys={model.mergeKey}
+              last={runs.find((run) => run.finishedAt)?.rows ?? null}
+              ran={runs.some((run) => run.finishedAt)}
+            />
+          ) : null}{" "}
+          Each run of the model writes its rows in one step: readers see the rows of the last good
+          run until the next one ends.
         </p>
         <p className="m-0 text-body-sm">
           <span className="text-ink-subtle">Rows last changed:</span> <ChangedAt at={changedAt} />

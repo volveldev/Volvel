@@ -204,7 +204,7 @@ test("a failed run shows as failed, and one whose input moved on as stale", asyn
 test("when the runs cannot be read, it says the statuses are not known", async () => {
   statusFails = true;
   show(<PipelineGraph root={root} link={link} editable />);
-  expect(await screen.findByText(/statuses shown are not known/)).toBeTruthy();
+  expect(await screen.findByText(/their statuses are not known/)).toBeTruthy();
 });
 
 test("from a tablet up, a run shows what it changes first, then starts and says where to follow it", async () => {

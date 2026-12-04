@@ -25,6 +25,7 @@ import {
   ImpactPreview,
   type ImpactTable,
   ModelStatusPill,
+  RunsUnknown,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -620,17 +621,7 @@ export function PipelineGraph({
         ) : null}
       </div>
       {runner.error && !runner.data ? (
-        <Notice
-          tone="danger"
-          action={
-            <Button size="small" onClick={() => void runner.reload()}>
-              Try again
-            </Button>
-          }
-        >
-          The runs of these models could not be read, so the statuses shown are not known. Try
-          again.
-        </Notice>
+        <RunsUnknown error={runner.error} onRetry={() => void runner.reload()} />
       ) : null}
       {models.length === 0 ? (
         <EmptyCanvas
@@ -1194,7 +1185,15 @@ function NodeDrawer({
                     mode={node.writeMode ?? "replace"}
                     keys={node.mergeKey ?? []}
                     last={node.facts?.lastRows ?? null}
-                    ran={Boolean(node.facts?.lastFinishedAt)}
+                    // No facts: a model only a draft makes has not run; otherwise its runs could
+                    // not be read, and nothing is said of them (#494).
+                    ran={
+                      node.facts
+                        ? Boolean(node.facts.lastFinishedAt)
+                        : node.draft === "new"
+                          ? false
+                          : undefined
+                    }
                   />
                 ),
               },
@@ -1239,8 +1238,8 @@ function NodeDrawer({
         <h3 className="m-0 text-label text-ink-subtle uppercase">Read by</h3>
         {linked(node.readBy, "No model reads it")}
       </section>
-      <section aria-label="Its neighbourhood" className="flex flex-col gap-2">
-        <h3 className="m-0 text-label text-ink-subtle uppercase">Show only its neighbourhood</h3>
+      <section aria-label="Its neighborhood" className="flex flex-col gap-2">
+        <h3 className="m-0 text-label text-ink-subtle uppercase">Show only its neighborhood</h3>
         <span className="grid grid-cols-2 gap-2">
           <SelectField
             name="levels-up"

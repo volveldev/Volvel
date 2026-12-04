@@ -104,8 +104,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   });
   if (started.status === 404 && started.body?.code === "not_found") {
     // The model the instance did not find: the one run, or one named by --to.
-    const missing =
-      /The model "([^"]+)"/.exec(String(started.body?.detail ?? ""))?.[1] ?? model;
+    const missing = /The model "([^"]+)"/.exec(String(started.body?.detail ?? ""))?.[1] ?? model;
     throw new CliError(
       `There is no deployed model "${missing}" in ${values.workspace}. Deploy it first, or check its path.`,
     );

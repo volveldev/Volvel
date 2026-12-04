@@ -140,8 +140,7 @@ test("the list has one row per folder, each linking to its graph, with its healt
 test("without the permission to read model runs, no status is shown, rather than Never built (#494)", async () => {
   vi.stubGlobal("fetch", async (address: string) => {
     const path = address.split("?")[0] as string;
-    const json = (value: unknown, status = 200) =>
-      new Response(JSON.stringify(value), { status });
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
     if (path === `${api}/models/graph`) return json({ models: graph, edges: [], order: [] });
     if (path === `${api}/resources`) return json({ items: resources });
     if (path === `${api}/models/status`) {
