@@ -94,6 +94,7 @@ export function createKernel(
       log,
       config.limits.dataTenantConnections ??
         Math.max(2, Math.floor(config.limits.dataPoolSize / 3)),
+      config.limits.modelPoolSize,
     ),
     kinds,
     hooks,

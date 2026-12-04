@@ -109,6 +109,12 @@ export interface Limits {
   dataStatementTimeoutMs: number;
   /** How long one query written in SQL may run before it is stopped. */
   sqlStatementTimeoutMs: number;
+  /** Connections for model runs, for each data store and replica (decision 0012 §6). */
+  modelPoolSize: number;
+  /** How long one statement of a model's run may take, in milliseconds. */
+  modelStatementTimeoutMs: number;
+  /** The most rows one model run may write. Past it the run fails and keeps the rows there were. */
+  modelRowsMost: number;
   /**
    * Starts with every trigger in every tenant paused, whatever the console says: the
    * operator's emergency stop, for an instance that cannot stay up long enough to pause them.
@@ -370,6 +376,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dataTenantConnections: whole("DATA_TENANT_CONNECTIONS", 1, 500),
     dataStatementTimeoutMs: whole("DATA_STATEMENT_TIMEOUT_MS", 1000, 600_000) ?? 15_000,
     sqlStatementTimeoutMs: whole("SQL_STATEMENT_TIMEOUT_MS", 1000, 600_000) ?? 15_000,
+    modelPoolSize: whole("MODEL_POOL_SIZE", 1, 100) ?? 2,
+    modelStatementTimeoutMs: whole("MODEL_STATEMENT_TIMEOUT_MS", 1000, 3_600_000) ?? 300_000,
+    modelRowsMost: whole("MODEL_ROWS_MOST", 1, 100_000_000) ?? 1_000_000,
     triggersPaused: (value("TRIGGERS_PAUSED") ?? "false") === "true",
     scheduleBacklogLimit: whole("SCHEDULE_BACKLOG_LIMIT", 0, 1_000_000) ?? 200,
     exportsAtOnce: whole("EXPORTS_AT_ONCE", 1, 100) ?? 3,

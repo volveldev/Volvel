@@ -776,6 +776,61 @@ export interface FlowRunTable {
   trace_parent: string | null;
 }
 
+/** A model run's status (decision 0014 §1). The words people see are the console's (#402). */
+export type ModelRunStatus =
+  | "waiting"
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "tests_failed"
+  | "blocked"
+  | "skipped"
+  | "cancelled";
+
+/** One model in one pipeline run (decision 0014 §1, #400). */
+export interface ModelRunTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  /** The pipeline run it is part of (#401). Null for one started on its own. */
+  pipeline_run_id: string | null;
+  resource_id: string | null;
+  model_path: string;
+  model_key: string;
+  /** The derived table's path when it ran. */
+  table_path: string;
+  /** Its place in the pipeline run's order. */
+  position: Generated<number>;
+  status: ModelRunStatus;
+  job_id: string | null;
+  /** The run of the same model it waits for. */
+  waiting_for: string | null;
+  write_mode: "replace" | "append" | "merge";
+  /** The statement the platform built and ran. */
+  statement: string | null;
+  rows_given: ColumnType<string | null, number | null | undefined, number | null>;
+  rows_inserted: ColumnType<string | null, number | null | undefined, number | null>;
+  rows_updated: ColumnType<string | null, number | null | undefined, number | null>;
+  rows_deleted: ColumnType<string | null, number | null | undefined, number | null>;
+  /** Rows read from each input, by its path. */
+  rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
+  /** Each input's change mark when the run started, by its path. */
+  input_marks: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
+  /** Each test, whether it held, and a sample of the rows that broke it. */
+  tests: NullableJson;
+  /** The backend that ran the write, for a cancel. */
+  backend_pid: number | null;
+  error: ColumnType<
+    { code: string; message: string } | null,
+    string | null | undefined,
+    string | null
+  >;
+  created_at: Generated<Date>;
+  started_at: Date | null;
+  finished_at: Date | null;
+}
+
 export interface StepRunTable {
   flow_run_id: string;
   node_id: string;
@@ -1638,6 +1693,7 @@ export interface PlatformSchema {
   worker: WorkerTable;
   event: EventTable;
   flow_run: FlowRunTable;
+  model_run: ModelRunTable;
   step_run: StepRunTable;
   flow_layout: FlowLayoutTable;
   flow_sample: FlowSampleTable;

@@ -132,6 +132,20 @@ const EVENT_LIST = [
       { name: "id", type: "string", description: "The row's ID." },
     ],
   },
+  {
+    name: "platform/table-changed",
+    description:
+      "A model's run changed the rows of its derived table: one event for the run, never one for each row. A run that changed nothing sends none.",
+    payload: [
+      { name: "table", type: "string", description: "The derived table's path." },
+      { name: "model", type: "string", description: "The model's path." },
+      { name: "run", type: "string", description: "The model run." },
+      { name: "mode", type: "string", description: "replace, append or merge." },
+      { name: "inserted", type: "number", description: "Rows added." },
+      { name: "updated", type: "number", description: "Rows changed." },
+      { name: "deleted", type: "number", description: "Rows taken away." },
+    ],
+  },
 ] as const satisfies readonly Omit<PlatformEventDefinition, "schema">[];
 
 export const PLATFORM_EVENTS: readonly PlatformEventDefinition[] = EVENT_LIST.map((one) => ({

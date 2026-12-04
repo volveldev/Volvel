@@ -49,6 +49,8 @@ export type {
   FlowRunStatus,
   GitState,
   ManagedBy,
+  ModelRunStatus,
+  ModelRunTable,
   Ownership,
   PlatformSchema,
   PrincipalType,

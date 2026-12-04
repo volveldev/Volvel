@@ -226,6 +226,11 @@ export async function applyTable(
     .where("name", "=", resource.path)
     .where("status", "=", "active")
     .execute();
+  if (derived) {
+    // Its write rules let in only its own model's run (decision 0012 §4), now that it is marked.
+    const table = await activeTable(trx, resource.workspaceId, resource.path);
+    await setPolicy(trx, role, schema, table, table.policy as TablePolicy);
+  }
   await reconcileIndexes(trx, resource.workspaceId, resource.path, body.indexes ?? []);
   await reconcileKey(trx, resource.workspaceId, resource.path, derived?.key ?? null);
   await reconcileReferences(trx, resource.workspaceId, false);
@@ -908,7 +913,13 @@ export async function checkRulePaths(trx: Trx, role: string, workspaceId: string
   }
 }
 
-/** Replaces a table's row policy with the one its definition asks for. */
+type Clause = ReturnType<typeof sql>;
+
+/**
+ * Replaces a table's row policy with the one its definition asks for. A derived table's policy
+ * says who may read it; only its model's run may write it, under a claim whose `build` is the
+ * table's catalog ID (decision 0012 §4), which a rename of the model keeps.
+ */
 async function setPolicy(
   trx: Trx,
   role: string,
@@ -934,40 +945,27 @@ async function setPolicy(
     );
   // Whoever may see every row is past every policy.
   const everything = sql`coalesce((${CLAIM} ->> 'all')::boolean, false)`;
-  if (policy.type === "owner") {
-    // A caller sees and writes a row when it is theirs, or when they may see every row.
-    const allowed = sql`
-      ${everything}
-      or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})
-    `;
-    await sql`
-      create policy rows on ${target} for all to ${sql.id(role)}
-      using (${allowed}) with check (${allowed})
-    `.execute(trx);
-  } else if (policy.type === "rules") {
-    const clause = async (rule: RowRule) => {
-      const when = rule.when;
-      if ("everyone" in when) return sql`true`;
-      const path = rulePath(when.column);
-      if (path.through !== undefined) {
-        return throughReference(trx, role, schema, table.id, when.column, when);
-      }
-      const column = await physical(when.column);
-      if ("is" in when) {
-        // No one is nobody's: a request from no person matches no row.
-        return sql`(${SOMEONE} and ${column}::text = ${PRINCIPAL})`;
-      }
-      if ("in" in when) return sql`${column}::text in ${GROUPS}`;
-      // An attribute no one has is empty, and equals no row's empty text.
-      const wanted = attribute(when.equals.attribute);
-      return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
-    };
-    const any = async (rules: RowRule[]) =>
-      rules.length === 0 ? sql`false` : sql.join(await Promise.all(rules.map(clause)), sql` or `);
-    // To change a row a person must be able to see it, so every rule lets them read.
-    const read = sql`${everything} or ${await any(policy.rules)}`;
-    const write = sql`${everything} or ${await any(policy.rules.filter((rule) => rule.allow !== "read"))}`;
-    const to = sql.id(role);
+  const clause = async (rule: RowRule) => {
+    const when = rule.when;
+    if ("everyone" in when) return sql`true`;
+    const path = rulePath(when.column);
+    if (path.through !== undefined) {
+      return throughReference(trx, role, schema, table.id, when.column, when);
+    }
+    const column = await physical(when.column);
+    if ("is" in when) {
+      // No one is nobody's: a request from no person matches no row.
+      return sql`(${SOMEONE} and ${column}::text = ${PRINCIPAL})`;
+    }
+    if ("in" in when) return sql`${column}::text in ${GROUPS}`;
+    // An attribute no one has is empty, and equals no row's empty text.
+    const wanted = attribute(when.equals.attribute);
+    return sql`(coalesce(${wanted}, '') <> '' and ${column}::text = ${wanted})`;
+  };
+  const any = async (rules: RowRule[]) =>
+    rules.length === 0 ? sql`false` : sql.join(await Promise.all(rules.map(clause)), sql` or `);
+  const to = sql.id(role);
+  const readAndWrite = async (read: Clause, write: Clause) => {
     await sql`create policy rows_read on ${target} for select to ${to} using (${read})`.execute(
       trx,
     );
@@ -980,8 +978,41 @@ async function setPolicy(
     await sql`create policy rows_delete on ${target} for delete to ${to} using (${write})`.execute(
       trx,
     );
+  };
+  const built = await trx
+    .selectFrom("data_table")
+    .select("built_by")
+    .where("id", "=", table.id)
+    .executeTakeFirst();
+  if (built?.built_by) {
+    // A derived table is read as its rules say, and written only under the claim the runner signs
+    // for this very table: not `all`, which every script without `.as()` holds, and not a person.
+    await readAndWrite(
+      policy.type === "owner"
+        ? sql`${everything} or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})`
+        : policy.type === "rules"
+          ? sql`${everything} or ${await any(policy.rules)}`
+          : sql`true`,
+      sql`(${CLAIM} ->> 'build') = ${sql.lit(table.id)}`,
+    );
+  } else if (policy.type === "owner") {
+    // A caller sees and writes a row when it is theirs, or when they may see every row.
+    const allowed = sql`
+      ${everything}
+      or (${SOMEONE} and ${await physical(policy.column)}::text = ${PRINCIPAL})
+    `;
+    await sql`
+      create policy rows on ${target} for all to ${to}
+      using (${allowed}) with check (${allowed})
+    `.execute(trx);
+  } else if (policy.type === "rules") {
+    // To change a row a person must be able to see it, so every rule lets them read.
+    await readAndWrite(
+      sql`${everything} or ${await any(policy.rules)}`,
+      sql`${everything} or ${await any(policy.rules.filter((rule) => rule.allow !== "read"))}`,
+    );
   } else {
-    await sql`create policy rows on ${target} for all to ${sql.id(role)} using (true) with check (true)`.execute(
+    await sql`create policy rows on ${target} for all to ${to} using (true) with check (true)`.execute(
       trx,
     );
   }

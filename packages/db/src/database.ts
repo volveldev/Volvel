@@ -25,6 +25,8 @@ export interface DatabaseOptions {
   maxConnections?: number;
   /** Connections for every tenant's row requests on this database. Default: `maxConnections`, or 10. */
   dataConnections?: number;
+  /** Connections for model runs on this database (decision 0012 §6). Default 2. */
+  modelConnections?: number;
   /** Overrides the built-in migrations. For tests. */
   migrationsDir?: string;
   /** Called when an idle connection fails. Without it such errors are dropped. */
@@ -107,6 +109,9 @@ export class Database {
       platform: this.#kysely,
       ...((this.#options.dataConnections ?? this.#options.maxConnections)
         ? { maxConnections: this.#options.dataConnections ?? this.#options.maxConnections }
+        : {}),
+      ...(this.#options.modelConnections
+        ? { modelConnections: this.#options.modelConnections }
         : {}),
       ...(this.#options.onConnectionError
         ? { onConnectionError: this.#options.onConnectionError }

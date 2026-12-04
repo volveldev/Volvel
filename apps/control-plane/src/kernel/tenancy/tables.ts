@@ -267,6 +267,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     stored: ["input_ref", "output_ref"],
   },
   {
+    table: "model_run",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    // One that waits for another refers to it, and IDs grow with time.
+    key: ["id"],
+    export: "history",
+  },
+  {
     table: "step_run",
     ofTenant: (id) => sql`t.flow_run_id in (select id from flow_run where tenant_id = ${id})`,
     ofWorkspace: (id) => sql`t.flow_run_id in (select id from flow_run where workspace_id = ${id})`,
