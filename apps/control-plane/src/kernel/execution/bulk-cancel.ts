@@ -1,7 +1,8 @@
-import { isId, sql } from "@volvel/db";
+import { sql } from "@volvel/db";
 import { HttpError } from "../errors.js";
 import { announceCanceledFlows, cancelFlowRun, takeCanceledFlows } from "../flows/engine.js";
 import type { Kernel } from "../kernel.js";
+import { runIdMatch } from "./run-id.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./runs.js";
 
 /** Cancelled in one transaction at a time, so a long list never holds one open for long. */
@@ -71,12 +72,14 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
       if (filters.q) {
         const q = filters.q;
         const like = q.replace(/[\\%_]/g, "\\$&");
+        // As Runs' search finds a run by its ID, so that what is cancelled is what was shown.
+        const id = runIdMatch("id", q);
         query = query.where((eb) =>
           eb.or([
             eb("script_path", "like", `${like}%`),
             eb(sql<boolean>`${q} = any(tags)`, "=", true),
             eb("error_summary", "ilike", `%${like}%`),
-            ...(isId(q) ? [eb("id", "=", q)] : []),
+            ...(id ? [id] : []),
           ]),
         );
       }

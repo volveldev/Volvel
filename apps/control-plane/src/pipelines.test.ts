@@ -364,6 +364,38 @@ describe("one at a time, and the workspace's limit", () => {
     expect(["succeeded", "failed"]).toContain(after.modelRuns[0].status);
   });
 
+  test("a tenant admin changes the limit in the workspace's settings, and the runner takes it without a restart (#491)", async () => {
+    expect((await alice.get(ws())).body.modelRunsAtOnce).toBe(2);
+    expect((await alice.patch(ws(), { modelRunsAtOnce: 11 })).status).toBe(400);
+    expect((await alice.patch(ws(), { modelRunsAtOnce: 0 })).status).toBe(400);
+    const changed = await alice.patch(ws(), { modelRunsAtOnce: 3 });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body.modelRunsAtOnce).toBe(3);
+    // Audited as the other settings are.
+    const audit = await alice.get(`/tenants/${tenant}/audit?action=workspace.updated`);
+    expect(audit.body.items[0]).toMatchObject({ details: { modelRunsAtOnce: 3 } });
+    // What the graph shows is what the runner uses.
+    expect((await alice.get(`${ws()}/models/status`)).body.runsAtOnce).toBe(3);
+
+    // Three models that read nothing of each other, started at once: all three may run.
+    const runs = await Promise.all([
+      start({ model: "sales/by-region" }),
+      start({ model: "ops/count" }),
+      start({ model: "sales/report" }),
+    ]);
+    for (const one of runs) await advancePipelineRun(t.kernel, one.id);
+    const claimed: Any[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const job = await t.kernel.queue.claim(MODELS_QUEUE);
+      if (job) claimed.push(job);
+    }
+    expect(claimed).toHaveLength(3);
+    for (const job of claimed) await t.kernel.queue.fail(MODELS_QUEUE, job.id, {});
+    for (const job of claimed) await finishLostModelRun(t.kernel, job.data.modelRunId);
+    await drain();
+    expect((await alice.patch(ws(), { modelRunsAtOnce: 2 })).status).toBe(200);
+  });
+
   test("cancel stops what waits, and says so", async () => {
     const asked = await start({ model: "sales/by-region", downstream: true });
     const cancelled = await alice.post(`${ws()}/pipeline-runs/${asked.id}/cancel`);

@@ -7,6 +7,7 @@ import { Button, type GridColumn, Notice, TextField } from "@volvel/ui";
 import { Play } from "lucide-react";
 import { useState } from "react";
 import { type ApiError, api } from "../api.ts";
+import { PermissionTo } from "../kit/Can.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { count } from "../kit/format.ts";
 import { formatCombo, keysOf } from "../kit/keys.ts";
@@ -160,9 +161,9 @@ export function ModelPreview({
         </p>
       ) : (
         <Notice tone="plain">
-          A preview runs the SQL, which takes the permission to read with SQL (<code>sql:read</code>
-          ), which a role has only when it names it. Ask whoever manages roles in this tenant. The
-          checks still run as you type.
+          A preview runs the SQL, which takes <PermissionTo permission="sql:read" />, which a role
+          has only when it names it. Ask whoever manages roles in this tenant. The checks still run
+          as you type.
         </Notice>
       )}
       {changedSince && (answer || refusal) ? (

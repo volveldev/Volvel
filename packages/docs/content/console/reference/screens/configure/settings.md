@@ -1,7 +1,7 @@
 ---
 title: Workspace settings
 topic: configure-settings
-description: "Every field, action and permission of a workspace's settings: its name, where it promotes to, its time zone, its run limit, pausing triggers, cloning and deleting."
+description: "Every field, action and permission of a workspace's settings: its name, where it promotes to, its time zone, its run limits, pausing triggers, cloning and deleting."
 subjects: [workspaces, promotion]
 moved_from:
   - configure/settings
@@ -11,9 +11,9 @@ moved_from:
 
 The screen is under **Configure**, **Workspace settings**. F1 (**Help for this page**) opens the help topic `configure-settings`.
 
-::screenshot{name=console/workspace-settings alt="Workspace settings of a dev workspace: the name, the actions to pause triggers, clone and delete, the promotion target, the time zone and the run limit."}
+::screenshot{name=console/workspace-settings alt="Workspace settings of a dev workspace: the name, the actions to pause triggers, clone and delete, the promotion target, the time zone and the run limits."}
 
-The description line says: "Pause what starts by itself, make a copy, or delete the workspace: these act at once. Its name, where it promotes to and its time zone are saved together, from the bar that appears below." The run limit is saved from the same bar.
+The description line says: "Pause what starts by itself, make a copy, or delete the workspace: these act at once. Its name, where it promotes to and its time zone are saved together, from the bar that appears below." The run limits are saved from the same bar.
 
 ## What is saved from the bar
 
@@ -25,6 +25,7 @@ When you change one of these, a bar appears at the foot of the page: "Unsaved ch
 | **Promotes to** | A dev workspace only. **Nothing: not linked**, or any other workspace of the tenant as "*name* (*type*)", a dev workspace included. Not shown for a production workspace. A link that leads back to the workspace is refused. |
 | **Zone** (the time zone) | The time zone new schedules start in, `UTC` by default. Every schedule form shows it. Schedules that exist keep the zone they were made with. |
 | **Runs at once** (the run limit) | How many runs of this workspace may be in progress at once; the rest wait their turn. A whole number from 1 to 1000. Another value shows "A whole number from 1 to 1000." and **Save** says "The run limit must be a whole number from 1 to 1000. Correct it, then save." An empty field keeps the limit as it is, and the hint says "Left empty, it stays at *N*." |
+| **Model runs at once** | How many models of this workspace may run at once; the rest wait their turn. The line above it says "More at once means more load on the database." A whole number from 1 to 10; until it is set, the instance's default (2, unless the operator set `MODEL_RUNS_AT_ONCE`). Another value shows "A whole number from 1 to 10." and **Save** says "Model runs at once must be a whole number from 1 to 10. Correct it, then save." The runner uses a new value from the next model it queues, without a restart. The change is in the audit log, as `workspace.updated`, with the other settings. |
 
 After **Promotes to**, a sentence says what is not yet saved: "Save the new target to review a promotion to it." or, if you chose **Nothing**, "Saved, this workspace promotes nowhere. Save to stop, or choose a target again." When the saved target exists, the button **Review and promote** opens the step **Promote** of [Deploy](../operate/releases). Saving says "The settings of *workspace* are saved."
 
@@ -72,7 +73,7 @@ The section **Access** lists who holds a role in this workspace, with the role a
 
 | Action | Needs |
 | --- | --- |
-| Save the name, link, time zone and run limit; pause or resume triggers | `workspace:write` |
+| Save the name, link, time zone and run limits; pause or resume triggers | `workspace:write` |
 | **Clone workspace** | `workspace:write` in the tenant and `workspace:read` in the workspace; **Copy them** also `data_all:read` and `file:read`; Safety **Off** also `secret:write` and `connection:write` |
 | **Delete workspace** | `workspace:write`; a production workspace also `workspace_production:write`, which no wildcard grants |
 | **Give access**, remove a role here | `binding:write` |

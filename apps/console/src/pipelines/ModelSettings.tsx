@@ -16,7 +16,7 @@ import {
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useLoad } from "../api.ts";
-import { useMay } from "../kit/Can.tsx";
+import { PermissionTo, useMay } from "../kit/Can.tsx";
 import { SectionLabel, useWide, WIDE } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import {
@@ -955,7 +955,7 @@ function ModelStatusLine({
         </Button>
         {may("model_run:write") ? null : (
           <span className="text-meta text-ink-muted">
-            Starting a run needs the model_run:write permission.
+            Starting a run takes <PermissionTo permission="model_run:write" />.
           </span>
         )}
       </span>

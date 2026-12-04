@@ -165,9 +165,28 @@ test("by keyboard, a card takes the focus and Enter opens it; the list view says
     .getByTestId("pipeline-graph")
     .locator('.react-flow__node[data-id="sales/daily_revenue"]');
   await expect(card).toBeVisible();
-  await card.focus();
+  // Tab goes through the cards in run order, left to right, whatever order they were drawn in,
+  // and a folder's own control comes just before its first card (#491).
+  const order = await page
+    .getByTestId("pipeline-graph")
+    .locator(".react-flow__node")
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((node) => node.getAttribute("tabindex") === "0")
+        .map((node) => node.getAttribute("data-id")),
+    );
+  expect(order).toEqual(["orders", "sales/daily_revenue", "reports/revenue_by_region"]);
+  await page.getByTestId("pipeline-graph").locator('.react-flow__node[data-id="orders"]').focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Collapse the folder sales" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(card).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/model=sales%2Fdaily_revenue/);
+  // The drawer, a sheet at this width, opens on its title, not on the select inside it.
+  await expect(
+    page.getByRole("dialog").getByRole("heading", { name: "sales/daily_revenue" }),
+  ).toBeFocused();
   await page.keyboard.press("Escape");
   await page.getByRole("radio", { name: "List" }).click();
   const list = page.getByLabel("Models in run order");

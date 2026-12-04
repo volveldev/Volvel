@@ -32,7 +32,7 @@ import {
   onwardPorts,
   portsOf,
 } from "../flowCanvas.ts";
-import { count, counted } from "../kit/format.ts";
+import { counted } from "../kit/format.ts";
 import type { OwnedIn } from "../kit/ownership.ts";
 import { type ModelStatus, ModelStatusPill, type WriteMode } from "../kit/pipelines.tsx";
 import {
@@ -683,7 +683,7 @@ export function pipelineCardName(card: PipelineCardData, status: State | undefin
     card.name,
     what,
     status ? stateLabel(status) : "",
-    card.type === "model" && typeof card.rows === "number" ? `${count(card.rows)} rows` : "",
+    card.type === "model" && typeof card.rows === "number" ? counted(card.rows, "row") : "",
     card.ran ? `${card.ran.rows}, ${card.ran.tests}` : "",
     card.draft === "new"
       ? "only in a draft"

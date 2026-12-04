@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { badRequest, forbidden, notFound } from "../kernel/errors.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { diagnose } from "../kernel/execution/diagnose.js";
+import { runIdMatch } from "../kernel/execution/run-id.js";
 import { runnable } from "../kernel/execution/runs.js";
 import { bundleFrames, originalPosition } from "../kernel/execution/sourcemap.js";
 import {
@@ -144,7 +145,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
     ) => {
       const parts = [];
-      /** What a search matches: the start of the path, the exact ID or tag, or the error. */
+      /** What a search matches: the start of the path, the ID (whole, its start or its tail), a tag, or the error. */
       const matching = (alias: "r" | "f" | "p", path: string) => {
         const conditions = [];
         if (filters.q) {
@@ -154,7 +155,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             sql`${q} = any(${sql.ref(`${alias}.tags`)})`,
             sql`${sql.ref(`${alias}.error_summary`)} ilike ${`%${q.replace(/[\\%_]/g, "\\$&")}%`}`,
           ];
-          if (isId(q)) options.push(sql`${sql.ref(`${alias}.id`)} = ${q}::uuid`);
+          const id = runIdMatch(`${alias}.id`, q);
+          if (id) options.push(id);
           conditions.push(sql`(${sql.join(options, sql` or `)})`);
         }
         for (const tag of filters.tags ?? []) {

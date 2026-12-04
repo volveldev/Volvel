@@ -16,6 +16,7 @@
 import { type JSONValue, leanSchema } from "@volvel/assistant";
 import { type BundleManifest, platformKinds, renderResourceFiles } from "@volvel/manifest";
 import { resourceManifest } from "../authoring.js";
+import { modelRunsOf } from "../data/derived-facts.js";
 import { enterTable, pointedFor, type TableReader, tableDetail, tableList } from "../data/enter.js";
 import {
   aggregateQueryFrom,
@@ -55,6 +56,8 @@ export const LIST_MAX = 200;
 /** The most runs or flow runs one list gives, and how many it gives when not told. */
 export const RUNS_MAX = 50;
 export const RUNS_DEFAULT = 20;
+/** A model run's statuses that end it with something to say: a skipped one wrote nothing. */
+const ENDED = ["succeeded", "failed", "tests_failed", "blocked", "cancelled"];
 /** The most of what reads a table that `describe_table` names (#409). */
 const READERS_MAX = 20;
 /** The most of a flow run's failed and waiting steps that are given in full. */
@@ -917,6 +920,33 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
     };
   }
 
+  /**
+   * A model's status and its last run, from the runs its table's page lists (#408, #409): a run
+   * going, else how the last one ended. A skipped run wrote nothing, so it is no model's last run,
+   * as on its status (#401).
+   */
+  async function modelStanding(workspace: WorkspaceRef, model: string) {
+    const runs = await modelRunsOf(kernel, workspace.id, model, 10);
+    const going = runs.find((one) => ["waiting", "queued", "running"].includes(one.status));
+    const last = runs.find((one) => ENDED.includes(one.status));
+    const runLink = (id: string | null) =>
+      id ? { link: `/t/${workspace.tenantId}/workspaces/${workspace.id}/pipeline-runs/${id}` } : {};
+    return {
+      status: going?.status ?? last?.status ?? "never run",
+      ...(last
+        ? {
+            lastRun: {
+              status: last.status,
+              finishedAt: last.finishedAt,
+              ...(last.rows ? { rows: last.rows } : {}),
+              ...(last.error ? { error: last.error } : {}),
+              ...runLink(last.pipelineRunId),
+            },
+          }
+        : {}),
+    };
+  }
+
   function describeTableTool(): AssistantTool {
     return {
       name: "describe_table",
@@ -983,6 +1013,11 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
             ? { model: (detail as { builtBy: string }).builtBy }
             : undefined);
         const readers = lineage?.readers ?? [];
+        // How its model stands, and its last run (#409), to whoever may read the model's runs.
+        const runs =
+          builtBy && (await caller.allowed("model_run:read", at(workspace)))
+            ? await modelStanding(workspace, builtBy.model)
+            : undefined;
         return bounded(
           {
             workspace: workspace.slug,
@@ -1014,6 +1049,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
                     ...builtBy,
                     rows: "Written only by its model, never by people or apps.",
                     link: editorLink(workspace, "model", builtBy.model),
+                    ...runs,
                   },
                 }
               : {}),

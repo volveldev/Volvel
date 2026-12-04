@@ -5,6 +5,7 @@ import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
+import { PermissionTo } from "../kit/Can.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
@@ -475,8 +476,8 @@ function OpenModel({
         </Notice>
       ) : !maySave ? (
         <Notice tone="plain">
-          You can read this model but not change it: that takes the permission to write resources (
-          <code>resource:write</code>). Ask whoever manages roles in this tenant.
+          You can read this model but not change it: that takes{" "}
+          <PermissionTo permission="resource:write" />. Ask whoever manages roles in this tenant.
         </Notice>
       ) : null}
       {removing ? (
@@ -757,8 +758,8 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
         <Notice tone="plain">
           {editable ? (
             <>
-              Making a model takes the permission to write resources (<code>resource:write</code>).
-              Ask whoever manages roles in this tenant.
+              Making a model takes <PermissionTo permission="resource:write" />. Ask whoever manages
+              roles in this tenant.
             </>
           ) : (
             <>Models are written in a dev workspace and promoted to this one.</>

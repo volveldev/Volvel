@@ -1,4 +1,4 @@
-import { grants } from "@volvel/manifest";
+import { grants, PERMISSION_KINDS } from "@volvel/manifest";
 import { Notice } from "@volvel/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { api, askForAccess, type Me, useLoad } from "../api.ts";
@@ -198,6 +198,40 @@ export function useMayEach(
  * What is inside is drawn, and where the member does not hold `permission` it is switched off
  * as a whole, under a line that says so and whom to ask. Reading is not hidden.
  */
+/** What a permission lets a person do, where its kind's name alone does not say it well. */
+const PERMISSION_TO: Record<string, string> = {
+  "resource:write": "write resources",
+  "sql:read": "read with SQL",
+  "model_run:write": "run models",
+  "model_run:read": "see the runs of models",
+  "trigger:write": "pause and resume triggers",
+};
+
+/**
+ * "the permission to run models (model_run:write)": a permission said in words first, with its
+ * name after for whoever gives it, as every sentence about a missing permission says it (#491).
+ */
+export function permissionTo(permission: string): string {
+  const [kind, verb] = permission.split(":");
+  const label = PERMISSION_KINDS.find((one) => one.kind === kind)?.label.toLowerCase();
+  const words =
+    PERMISSION_TO[permission] ??
+    (label ? `${verb === "read" ? "read" : "change"} ${label}` : undefined);
+  return words ? `the permission to ${words} (${permission})` : `the ${permission} permission`;
+}
+
+/** As `permissionTo`, with the permission's name set as code. */
+export function PermissionTo({ permission }: { permission: string }) {
+  const words = permissionTo(permission);
+  const at = words.lastIndexOf(`(${permission})`);
+  if (at < 0) return <>{words}</>;
+  return (
+    <>
+      {words.slice(0, at)}(<code>{permission}</code>)
+    </>
+  );
+}
+
 /** The line that says a screen is for reading by this member, and whom to ask. */
 export function NotAllowed({
   permission,

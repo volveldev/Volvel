@@ -270,6 +270,7 @@ export function FlowCanvas({
                 label="The flow"
                 height={height}
                 testId="flow-canvas"
+                direction={direction}
                 readonly={onMove === undefined}
                 onNodesChange={changed}
                 movable={onMove !== undefined}

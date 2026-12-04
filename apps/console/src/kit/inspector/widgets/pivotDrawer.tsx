@@ -5,6 +5,7 @@
 import { DashedAdd, DrawerBlock, DrawerGroup } from "@volvel/ui";
 import { formatNumber, type SummaryData } from "@volvel/widgets";
 import { headingWords, shadeOf } from "@volvel/widgets-core/views";
+import { counted } from "../../format.ts";
 import { columnsByGrouping } from "../grouping.ts";
 import { BreakdownRow, MeasureRow } from "../measureControls.tsx";
 import { columnsOf, writeVisual } from "../queryParts.tsx";
@@ -80,7 +81,7 @@ export function PivotPreview({
   return (
     <div
       role="img"
-      aria-label={`A grid of ${rows.length} rows and ${columns.length} columns${shade ? ", shaded by size" : ""}`}
+      aria-label={`A grid of ${counted(rows.length, "row")} and ${counted(columns.length, "column")}${shade ? ", shaded by size" : ""}`}
       className="grid items-center gap-1 text-meta text-ink-muted"
       style={{ gridTemplateColumns: `minmax(3rem,auto) repeat(${columns.length}, minmax(0,1fr))` }}
     >

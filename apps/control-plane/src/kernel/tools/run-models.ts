@@ -1,0 +1,189 @@
+/**
+ * The assistant's `run` runs a deployed model too (#409), kept apart from the tools of
+ * `workspace-tools.ts` it extends: a model run is a pipeline run (decision 0014), started as the
+ * person through `runModels`, as the console's Run and `POST …/models/run` start one.
+ */
+import { MODEL_KIND } from "@volvel/manifest";
+import type { Tool } from "../../routes/mcp-server.js";
+import type { Needs } from "../assistant/may.js";
+import { HttpError } from "../errors.js";
+import type { WorkspaceRef } from "../http.js";
+import type { Kernel } from "../kernel.js";
+import { workspaceModelGraph } from "../models.js";
+import { runModels, selection } from "../pipelines.js";
+import type { Caller } from "./workspace-tools.js";
+
+/** A pipeline run that ended so: the card says it failed. */
+const endedBadly = (answer: unknown) =>
+  ["failed", "cancelled"].includes(String((answer as { status?: unknown }).status));
+
+/** The words of a list: `a`, `a` and `b`, `a`, `b` and `c`. */
+const listed = (names: readonly string[]) => {
+  const coded = names.map((one) => `\`${one}\``);
+  return coded.length > 1 ? `${coded.slice(0, -1).join(", ")} and ${coded.at(-1)}` : coded[0];
+};
+
+/** What a model run answers: its pipeline run, and each model's run in it, in their order. */
+const MODEL_ANSWER_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  properties: {
+    pipelineRunId: { type: "string" },
+    status: { type: "string", enum: ["running", "succeeded", "failed", "cancelled"] },
+    models: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { model: { type: "string" }, status: { type: "string" } },
+      },
+    },
+    link: { type: "string" },
+    note: { type: "string" },
+  },
+  required: ["pipelineRunId", "status", "models"],
+};
+
+/**
+ * How the assistant's `run` runs a model (#409): a pipeline run of the model, with every model
+ * that reads it (`downstream`) or only those on a path to the models named (`to`), started as
+ * the person through `runModels`, as the console's Run does (decision 0014). Its effect is
+ * `operate`, as a script's run is: it asks on a card, and in Auto it runs by itself only when a
+ * tenant admin listed it, by the model's resource id. Nothing for someone who may not run models,
+ * or in a workspace with none deployed.
+ */
+export async function modelRunner(
+  kernel: Kernel,
+  ctx: Caller,
+  workspace: WorkspaceRef,
+  contextNow: () => Record<string, unknown>,
+) {
+  const target = { tenantId: workspace.tenantId, workspaceId: workspace.id };
+  const [may, deployed] = await Promise.all([
+    ctx.allowed("model_run:write", target),
+    kernel.db
+      .selectFrom("resource")
+      .select(["id", "path"])
+      .where("workspace_id", "=", workspace.id)
+      .where("kind", "=", MODEL_KIND)
+      .execute(),
+  ]);
+  if (!may || deployed.length === 0) return undefined;
+  const byPath = new Map(deployed.map((one) => [one.path, one]));
+  const link = (id: string) =>
+    `/t/${workspace.tenantId}/workspaces/${workspace.id}/pipeline-runs/${id}`;
+  return {
+    has: (path: string) => byPath.has(path),
+    /** The model's own tool for a call of `run`, once what it runs is known: a refusal otherwise. */
+    async resolve(path: string, call: Record<string, unknown>) {
+      const model = byPath.get(path) as { id: string; path: string };
+      if (call.input !== undefined && Object.keys(call.input as object).length > 0) {
+        throw new HttpError(400, "validation_failed", `\`${path}\` is a model: it takes no input.`);
+      }
+      const downstream = call.downstream === true;
+      const to = Array.isArray(call.to) ? (call.to as string[]) : undefined;
+      // What it runs, in order: refused here, before a card, for a model not deployed or one no
+      // run from it reaches, in the route's words.
+      const order = selection(await workspaceModelGraph(kernel.db, workspace.id), [path], {
+        downstream,
+        to,
+      });
+      const input: Record<string, unknown> = {
+        ...(downstream ? { downstream: true } : {}),
+        ...(to ? { to } : {}),
+      };
+      const after = order.filter((one) => one !== path);
+      const tool: Tool = {
+        name: "run",
+        description: `Runs the model ${path}.`,
+        inputSchema: { type: "object", additionalProperties: true },
+        outputSchema: MODEL_ANSWER_SCHEMA,
+        failed: endedBadly,
+        effect: "operate",
+        resourceId: model.id,
+        permission: "model_run:write",
+        describe: () => ({
+          summary:
+            after.length === 0
+              ? `Run the model \`${path}\`: it writes its table again.`
+              : `Run the model \`${path}\`, then ${after.length === 1 ? "the model" : `the ${after.length} models`} ${downstream ? (after.length === 1 ? "that reads it" : "that read it") : "on the way to the models named"}: ${listed(after)}. Each writes its table again.`,
+        }),
+        call: async (_args, options) => {
+          await ctx.authorize("model_run:write", target);
+          const key = options?.idempotencyKey;
+          let id = "";
+          await ctx.mutate(async (_trx, audit) => {
+            id = await runModels(kernel, {
+              workspaceId: workspace.id,
+              models: [path],
+              ...(downstream ? { downstream: true } : {}),
+              ...(to ? { to } : {}),
+              trigger: { type: "manual", detail: { via: "assistant", ...contextNow() } },
+              startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+              from: "assistant",
+              ...(key ? { idempotencyKey: `assistant:${ctx.principal.id}:${key}` } : {}),
+            });
+            await audit({
+              action: "pipeline_run.started",
+              targetType: "pipeline_run",
+              targetId: id,
+              tenantId: workspace.tenantId,
+              workspaceId: workspace.id,
+              details: {
+                model: path,
+                ...(downstream ? { downstream: true } : {}),
+                ...(to ? { to } : {}),
+                from: "assistant",
+              },
+            });
+          });
+          const [run, runs] = await Promise.all([
+            kernel.db
+              .selectFrom("pipeline_run")
+              .select("status")
+              .where("id", "=", id)
+              .executeTakeFirstOrThrow(),
+            kernel.db
+              .selectFrom("model_run")
+              .select(["model_path", "status"])
+              .where("pipeline_run_id", "=", id)
+              .orderBy("position")
+              .execute(),
+          ]);
+          return {
+            pipelineRunId: id,
+            status: run.status,
+            models: runs.map((one) => ({ model: one.model_path, status: one.status })),
+            link: link(id),
+            ...(run.status === "running"
+              ? {
+                  note: "It runs in the background. describe_table gives a table's last run once it ends.",
+                }
+              : {}),
+          };
+        },
+      };
+      return { tool, input };
+    },
+    /** `run` as it takes a model too: its words and its schema. */
+    extend(run: Tool & { needs: Needs }, scripts: boolean): Tool & { needs: Needs } {
+      const schema = run.inputSchema as { properties: Record<string, unknown> };
+      return {
+        ...run,
+        description: `${
+          scripts
+            ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
+            : "Runs a model of this workspace by its path."
+        } A model runs in the background and writes its table; with downstream, the models that read it run after it, or with to, only those on the way to the models named.`,
+        inputSchema: {
+          ...run.inputSchema,
+          properties: {
+            ...schema.properties,
+            path: { type: "string", minLength: 1, maxLength: 300, description: "Its path." },
+            input: { type: "object", description: "What a script takes. A model takes none." },
+            downstream: { type: "boolean" },
+            to: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50 },
+          },
+        },
+      };
+    },
+  };
+}

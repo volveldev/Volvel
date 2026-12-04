@@ -964,6 +964,56 @@
     },
     {
       "when": "contains",
+      "text": "run the stock on hand model and what reads it",
+      "events": [
+        {
+          "type": "text",
+          "text": "This runs the model, then the model that reads its table."
+        },
+        {
+          "type": "tool_call",
+          "name": "run",
+          "input": { "path": "assistant/stock_on_hand", "downstream": true }
+        },
+        { "type": "usage", "input": 2600, "output": 50 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "run the stock on hand model and what reads it",
+      "events": [
+        {
+          "type": "text",
+          "text": "The run has started. The card links to the pipeline run, and says how it ends."
+        },
+        { "type": "usage", "input": 2900, "output": 30 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the low stock numbers come from",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "describe_table",
+          "input": { "table": "assistant/low_on_hand" }
+        },
+        { "type": "usage", "input": 2600, "output": 40 }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the low stock numbers come from",
+      "events": [
+        {
+          "type": "text",
+          "text": "The model `assistant/low_on_hand` builds that table from `assistant/stock_on_hand`, which adds up `inventory` by item. Its last run is named with the model."
+        },
+        { "type": "usage", "input": 3000, "output": 60 }
+      ]
+    },
+    {
+      "when": "contains",
       "text": "make this model replace its rows",
       "events": [
         {
