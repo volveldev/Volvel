@@ -14,6 +14,7 @@ import indexTypes from "../../../../packages/sdk/dist/index.d.ts?raw";
 import oauth2Types from "../../../../packages/sdk/dist/oauth2.d.ts?raw";
 import smtpTypes from "../../../../packages/sdk/dist/smtp.d.ts?raw";
 import tableTypes from "../../../../packages/sdk/dist/tables.d.ts?raw";
+import { sqlName } from "../kit/sqlParameters.ts";
 import { NODE_TYPES } from "./nodeTypes.ts";
 
 (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment = {
@@ -145,8 +146,7 @@ export interface SqlSchema {
 let sqlSchema: SqlSchema = { tables: [], functions: [] };
 let sqlRegistered = false;
 
-/** A table's name as a query writes it: in double quotes when it is not a plain word. */
-export const sqlName = (name: string) => (/^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name}"`);
+export { sqlName };
 
 const SQL_WORDS = [
   "select",

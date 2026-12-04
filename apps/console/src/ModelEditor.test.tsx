@@ -1,0 +1,265 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ModelEditor } from "./screens/ModelEditor.tsx";
+import { show } from "./testing.tsx";
+
+const root = "/tenants/t1/workspaces/w1";
+const api = `/api/v1${root}`;
+const link = "/t/t1/workspaces/w1";
+
+// biome-ignore lint/suspicious/noExplicitAny: a request body, read by key
+type Call = { method: string; url: string; body: { [key: string]: any } | undefined };
+let calls: Call[];
+let maySql: boolean;
+let resource: Record<string, unknown> | undefined;
+let draft: Record<string, unknown> | undefined;
+let check: Record<string, unknown>;
+let previewAnswer: Record<string, unknown>;
+
+const baseCheck = () => ({
+  problems: [],
+  inputs: [],
+  columns: ["day", "total"],
+  preview: { timeoutSeconds: 10, mostRows: 1000 },
+});
+
+beforeEach(() => {
+  calls = [];
+  maySql = true;
+  resource = {
+    kind: "model",
+    key: "k1",
+    path: "sales/daily",
+    title: null,
+    ownership: "ui",
+    body: { sql: "select day, total from orders" },
+  };
+  draft = undefined;
+  check = baseCheck();
+  previewAnswer = {
+    columns: [
+      { name: "day", type: "text" },
+      { name: "total", type: "number" },
+    ],
+    rows: [
+      ["mon", 1],
+      ["tue", 2],
+      ["wed", 3],
+    ],
+    truncated: false,
+    tables: ["orders"],
+    tookMs: 12,
+    timeoutSeconds: 10,
+    keyRepeats: null,
+  };
+  history.replaceState(null, "", "/");
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (address.includes("/presence/"))
+      return Response.json({ people: [], heartbeatMs: 10_000, expiryMs: 30_000 });
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    const path = address.split("?")[0] as string;
+    calls.push({ method, url: path, body });
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
+    const none = () => json({ title: "Not Found", status: 404, detail: "none" }, 404);
+    if (path === `${api}/queries/schema`) {
+      return json({
+        tables: [
+          {
+            name: "orders",
+            inSql: true,
+            display: null,
+            columns: [
+              { name: "id", type: "uuid", references: null },
+              { name: "created_at", type: "timestamp", references: null },
+              { name: "updated_at", type: "timestamp", references: null },
+              { name: "day", type: "text", references: null },
+              { name: "total", type: "number", references: null },
+            ],
+          },
+        ],
+        functions: [],
+        maySql,
+        maySave: true,
+      });
+    }
+    if (path === `${api}/models/graph`) {
+      return json({ models: [{ path: "sales/daily", folder: "sales" }], edges: [], order: [] });
+    }
+    if (path === `${api}/models/check`) return json(check);
+    if (path === `${api}/models/preview`) return json(previewAnswer);
+    if (path === `${api}/references`) return json({ items: [] });
+    if (path.startsWith(`${api}/drafts/`)) {
+      if (method === "PUT") return json({ revision: 5, body: body?.body });
+      return draft ? json(draft) : none();
+    }
+    if (path.startsWith(`${api}/resources/`)) return resource ? json(resource) : none();
+    return json({ items: [] });
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const puts = () => calls.filter((call) => call.method === "PUT");
+const open = (path: string | null = "sales/daily", editable = true) =>
+  show(<ModelEditor root={root} link={link} path={path ?? undefined} editable={editable} />);
+
+test("a deployed model shows its path, the check's answer and a chip for each table it reads", async () => {
+  check = {
+    ...baseCheck(),
+    inputs: [
+      { name: "orders", line: 1, column: 25, kind: "table" },
+      { name: "ordrs", line: 2, column: 1, kind: "unknown" },
+    ],
+  };
+  open();
+  expect(await screen.findByRole("heading", { name: "sales/daily" })).toBeTruthy();
+  expect(await screen.findByText("Passes the checks a deploy runs.")).toBeTruthy();
+  const reads = await screen.findByRole("list", { name: "Tables it reads" });
+  const chip = within(reads).getByText("orders").closest("a");
+  expect(chip?.getAttribute("href")).toBe(`${link}/tables/orders`);
+  const unknown = within(reads).getByRole("button", { name: /ordrs: not a table/ });
+  expect(unknown.textContent).toContain("not found");
+});
+
+test("a problem that suggests a name offers it, and Use puts it in the SQL", async () => {
+  resource = { ...resource, body: { sql: "select day from ordrs" } };
+  check = {
+    ...baseCheck(),
+    problems: [
+      {
+        path: "sales/daily",
+        message: "no table",
+        field: "/body/sql",
+        sentence: 'The table "ordrs" is not there. Did you mean "orders"?',
+        line: 1,
+        column: 17,
+      },
+    ],
+  };
+  open();
+  const list = await screen.findByRole("region", { name: "Problems" });
+  expect(within(list).getByText(/Did you mean "orders"\?/)).toBeTruthy();
+  expect(await screen.findByText("1 problem a deploy would refuse.")).toBeTruthy();
+  fireEvent.click(within(list).getByRole("button", { name: "Use orders" }));
+  const box = (await screen.findByLabelText("SQL of sales/daily")) as HTMLTextAreaElement;
+  await waitFor(() => expect(box.value).toBe("select day from orders"));
+});
+
+test("a model owned in code is read-only: it says so and has no Save", async () => {
+  resource = { ...resource, ownership: "code" };
+  open();
+  expect(await screen.findByText(/This model lives in the repository/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("changing the write mode to merge marks it unsaved and Save sends the draft with a key", async () => {
+  open();
+  const mode = (await screen.findByLabelText("Write mode")) as HTMLSelectElement;
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.change(mode, { target: { value: "merge" } });
+  await waitFor(() => expect(mode.value).toBe("merge"));
+  // The first column the check names is offered as the key until one is chosen.
+  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  const put = puts()[0] as Call;
+  expect(put.url).toBe(`${api}/drafts/sales/daily`);
+  expect(put.body?.kind).toBe("model");
+  expect(put.body?.body.writeMode).toBe("merge");
+  expect(put.body?.body.mergeKey).toEqual(["day"]);
+  // No draft yet: a first one over what is deployed, with no revision.
+  expect(put.body?.revision).toBeUndefined();
+  expect(put.body?.create).toBeUndefined();
+});
+
+test("a save over an existing draft names the draft's revision", async () => {
+  draft = {
+    path: "sales/daily",
+    kind: "model",
+    schemaVersion: 1,
+    revision: 3,
+    deleted: false,
+    body: { sql: "select day from orders" },
+  };
+  open();
+  const mode = (await screen.findByLabelText("Write mode")) as HTMLSelectElement;
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.change(mode, { target: { value: "append" } });
+  fireEvent.click(await screen.findByRole("button", { name: /Save/ }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  expect((puts()[0] as Call).body?.revision).toBe(3);
+  expect((puts()[0] as Call).body?.body.writeMode).toBe("append");
+});
+
+test("Preview posts the SQL and shows the rows and the columns its table will have", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.click(screen.getByRole("button", { name: /Preview/ }));
+  await screen.findByRole("region", { name: "Its table's columns" });
+  const post = calls.find((call) => call.url === `${api}/models/preview`);
+  expect(post?.body).toMatchObject({ sql: "select day, total from orders", limit: 100 });
+  expect(screen.getByText(/3 rows/)).toBeTruthy();
+});
+
+test("a merge whose key repeats says so after a preview", async () => {
+  resource = {
+    ...resource,
+    body: { sql: "select day, total from orders", writeMode: "merge", mergeKey: ["day"] },
+  };
+  previewAnswer = {
+    ...previewAnswer,
+    keyRepeats: { count: 2, examples: [{ values: ["mon"], rows: 3 }] },
+  };
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.click(screen.getByRole("button", { name: /Preview/ }));
+  expect(await screen.findByText(/on more than one row/)).toBeTruthy();
+  const post = calls.find((call) => call.url === `${api}/models/preview`);
+  expect(post?.body?.mergeKey).toEqual(["day"]);
+});
+
+test("without sql:read the preview says why and cannot be pressed", async () => {
+  maySql = false;
+  open();
+  expect(await screen.findByText(/sql:read/)).toBeTruthy();
+  const button = screen.getByRole("button", { name: /Preview/ }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(button);
+  expect(calls.some((call) => call.url === `${api}/models/preview`)).toBe(false);
+});
+
+test("a path with no resource and no draft says there is no model", async () => {
+  resource = undefined;
+  open("sales/gone");
+  expect(await screen.findByText(/There is no model at sales\/gone/)).toBeTruthy();
+});
+
+test("the New model page makes a draft that selects the table's own columns", async () => {
+  open(null);
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "totals" } });
+  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  const put = puts()[0] as Call;
+  // The graph names one folder, `sales`, and the page starts in it.
+  expect(put.url).toBe(`${api}/drafts/sales/totals`);
+  expect(put.body?.create).toBe(true);
+  const sql = put.body?.body.sql as string;
+  expect(sql).toContain("day");
+  expect(sql).toContain("total");
+  expect(sql).toContain("orders");
+  for (const platform of ["id", "created_at", "updated_at"]) {
+    expect(sql).not.toMatch(new RegExp(`^\\s+${platform}\\b`, "m"));
+  }
+});
+
+test("the Source view shows the file as it is committed", async () => {
+  open();
+  await screen.findByText("Passes the checks a deploy runs.");
+  fireEvent.click(screen.getByRole("radio", { name: "Source" }));
+  const file = (await screen.findByLabelText("File of sales/daily")) as HTMLTextAreaElement;
+  await waitFor(() => expect(file.value).toContain("sql: |"));
+});

@@ -6,11 +6,12 @@ import { Type } from "typebox";
 import { check } from "../kernel/authorize.js";
 import { loadCatalog } from "../kernel/data/apply.js";
 import { readParameters } from "../kernel/data/query/parameters.js";
+import { reader } from "../kernel/data/query/reader.js";
 import { checkFor, QUERY_ROWS, runQuery } from "../kernel/data/query/run.js";
 import { namedInSql } from "../kernel/data/query/view-name.js";
 import { workspaceCatalog, writeVisual } from "../kernel/data/query/widget.js";
 import { scopeFor } from "../kernel/data/rows.js";
-import { badRequest, HttpError, notFound } from "../kernel/errors.js";
+import { badRequest, notFound } from "../kernel/errors.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { resolveResource } from "../kernel/resolve.js";
@@ -93,23 +94,6 @@ export const queryRoutes =
       const decision = await check(db, ctx.principal, "data:read", at);
       if (!decision.allowed && !decision.related) throw notFound("The tenant");
     };
-    /** Refuses a table the caller may not read, naming it. */
-    const reader =
-      (ctx: RequestContext, params: { t: string; w: string }) =>
-      async (table: { name: string; resourceId: string | null }) => {
-        const allowed = await ctx.allowed("data:read", {
-          tenantId: params.t,
-          workspaceId: params.w,
-          resourceId: table.resourceId ?? undefined,
-        });
-        if (!allowed) {
-          throw new HttpError(
-            403,
-            "forbidden",
-            `The query reads the table "${table.name}", which needs the data:read permission there.`,
-          );
-        }
-      };
 
     app.post(
       `${base}/queries/run`,

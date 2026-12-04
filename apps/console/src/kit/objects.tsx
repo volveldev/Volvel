@@ -60,6 +60,9 @@ export function objectHref(link: string, kind: string, path: string): string {
       return `${link}/queries?query=${encodeURIComponent(path)}`;
     case "data_source":
       return `${link}/sources/${at}`;
+    // A model opens in its editor: the model and the table it builds are one thing.
+    case "model":
+      return `${link}/pipelines/edit/${at}`;
     case "doc":
       return `${link}/docs/${at}`;
     // A dashboard the workspace keeps opens by its path, as its draft has no ID.

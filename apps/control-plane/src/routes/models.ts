@@ -1,13 +1,32 @@
+import { createHash } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { MODEL_KIND, type ModelBody, modelKind, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
-import { access } from "../kernel/http.js";
+import { reader } from "../kernel/data/query/reader.js";
+import { runQuery } from "../kernel/data/query/run.js";
+import { scopeFor } from "../kernel/data/rows.js";
+import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
 import { ProblemIssue } from "../problem.js";
 import { AnyObject, WorkspaceParams } from "./shared.js";
 
 const base = "/tenants/:t/workspaces/:w/models";
+
+/** The most rows a preview returns. */
+const PREVIEW_ROWS = { default: 100, most: 1000 } as const;
+/** How many repeated key values a preview names. */
+const KEY_EXAMPLES = 5;
+
+/** The SQL as a subquery can hold it: without the semicolons and space a statement ends in. */
+function asSubquery(text: string): string {
+  // Walked back from the end, not matched with a pattern: a pattern anchored at the end is
+  // slow on a long run of spaces that does not end the text.
+  let end = text.length;
+  while (end > 0 && /[\s;]/.test(text[end - 1] as string)) end--;
+  return text.slice(0, end);
+}
+const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 const Read = Type.Object({
   name: Type.String({ description: "The table's path, as the SQL names it." }),
@@ -99,6 +118,24 @@ export const modelRoutes =
               problems: Type.Array(ProblemIssue, {
                 description: "What is wrong with it. Empty when nothing is.",
               }),
+              inputs: Type.Array(Read, {
+                description:
+                  "The tables its SQL reads, each where the SQL first names it. Empty when the body fails its schema.",
+              }),
+              columns: Type.Union([Type.Array(Type.String()), Type.Null()], {
+                description:
+                  "The columns its SELECT gives, in order. Null when they cannot be known without " +
+                  "the database (a `*`), or the SQL could not be read.",
+              }),
+              preview: Type.Object(
+                {
+                  timeoutSeconds: Type.Integer({
+                    description: "How long a preview runs before it is stopped.",
+                  }),
+                  mostRows: Type.Integer({ description: "The most rows a preview returns." }),
+                },
+                { description: "What a preview of the model allows." },
+              ),
             }),
           },
         },
@@ -113,9 +150,16 @@ export const modelRoutes =
           ownership: "ui",
           body: body.body,
         });
+        const preview = {
+          timeoutSeconds: Math.round(kernel.config.limits.sqlStatementTimeoutMs / 1000),
+          mostRows: PREVIEW_ROWS.most,
+        };
         // A body the schema refuses is said as its problems: an editor shows them as the rest.
         if (!shape.ok) {
           return {
+            inputs: [],
+            columns: null,
+            preview,
             problems: shape.issues.map((issue) => ({
               path: `${body.path} (model)`,
               message: `${issue.path} ${issue.message}`,
@@ -125,12 +169,149 @@ export const modelRoutes =
             })),
           };
         }
-        return {
-          problems: await checkWorkspaceModel(db, params.w, {
-            path: body.path,
-            body: body.body as unknown as ModelBody,
-            ...(body.renamedFrom !== undefined ? { renamedFrom: body.renamedFrom } : {}),
+        const checked = await checkWorkspaceModel(db, params.w, {
+          path: body.path,
+          body: body.body as unknown as ModelBody,
+          ...(body.renamedFrom !== undefined ? { renamedFrom: body.renamedFrom } : {}),
+        });
+        return { ...checked, preview };
+      },
+    );
+
+    app.post(
+      `${base}/preview`,
+      {
+        config: { access: access.workspace("sql:read") },
+        schema: {
+          summary: "Run a model's SELECT, and read a sample of its rows",
+          description:
+            "Runs the model's SQL as `queries/run` runs a query: read-only, over the workspace's " +
+            "tables, with the caller's row rules, and recorded in the audit log with its text and " +
+            "not its result. Nothing is written. At most 1000 rows come back, and a run that takes " +
+            "longer than the instance's SQL time limit is stopped, saying so. With `mergeKey`, " +
+            "the whole result, not only the sample, is counted for key values that repeat.",
+          tags: ["pipelines"],
+          params: WorkspaceParams,
+          body: Type.Object({
+            sql: Type.String({ minLength: 1, maxLength: 20_000 }),
+            limit: Type.Optional(
+              Type.Integer({
+                minimum: 1,
+                maximum: PREVIEW_ROWS.most,
+                default: PREVIEW_ROWS.default,
+              }),
+            ),
+            mergeKey: Type.Optional(
+              Type.Array(Type.String({ pattern: "^[a-z][a-z0-9_]*$" }), {
+                minItems: 1,
+                maxItems: 5,
+                description: "The merge key's columns, to find key values that repeat.",
+              }),
+            ),
           }),
+          response: {
+            200: Type.Object({
+              columns: Type.Array(Type.Object({ name: Type.String(), type: Type.String() })),
+              rows: Type.Array(Type.Array(Type.Unknown()), {
+                description: "Each row's values, in the order of `columns`.",
+              }),
+              truncated: Type.Boolean({ description: "There were more rows than were returned." }),
+              tables: Type.Array(Type.String(), { description: "The tables it read." }),
+              tookMs: Type.Number({ description: "How long the sample took to run, in ms." }),
+              timeoutSeconds: Type.Integer({
+                description: "How long a preview runs before it is stopped.",
+              }),
+              keyRepeats: Type.Union(
+                [
+                  Type.Object({
+                    count: Type.Integer({
+                      description: "How many key values appear in more than one row.",
+                    }),
+                    examples: Type.Array(
+                      Type.Object({
+                        values: Type.Array(Type.Unknown(), {
+                          description: "The key's values, in the order of `mergeKey`.",
+                        }),
+                        rows: Type.Integer({ description: "How many rows have them." }),
+                      }),
+                      { description: "Up to five of them, the most repeated first." },
+                    ),
+                  }),
+                  Type.Null(),
+                ],
+                {
+                  description:
+                    "Key values that repeat in the whole result. Null with no `mergeKey`, or when " +
+                    "a key column is not among the result's columns.",
+                },
+              ),
+            }),
+          },
+        },
+      },
+      async ({ ctx, params, body }) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const at = { tenantId: params.t, workspaceId: params.w };
+        const scope = await scopeFor(
+          kernel,
+          params.t,
+          ctx.principal,
+          await ctx.allowed("data_all:read", at),
+        );
+        const run = (text: string, limit: number) =>
+          runQuery(kernel, {
+            tenantId: params.t,
+            workspaceId: params.w,
+            scope,
+            text,
+            limit,
+            mayRead: reader(ctx, params),
+          });
+        const started = performance.now();
+        const result = await run(asSubquery(body.sql), body.limit ?? PREVIEW_ROWS.default);
+        const tookMs = Math.round(performance.now() - started);
+        await ctx.mutate(async (_trx, audit) => {
+          await audit({
+            action: "sql.run",
+            targetType: "workspace",
+            targetId: params.w,
+            tenantId: params.t,
+            workspaceId: params.w,
+            details: {
+              sql: result.sql,
+              hash: createHash("sha256").update(result.sql).digest("hex"),
+              tables: result.tables,
+              rows: result.rows.length,
+              truncated: result.truncated,
+            },
+          });
+        });
+        let keyRepeats: { count: number; examples: { values: unknown[]; rows: number }[] } | null =
+          null;
+        const key = body.mergeKey;
+        if (key?.every((column) => result.columns.some((one) => one.name === column))) {
+          const columns = key.map(quoted).join(", ");
+          const repeats = await run(
+            `select ${columns}, count(*) as vx_rows, count(*) over () as vx_keys from (${asSubquery(body.sql)}) as vx_model group by ${columns} having count(*) > 1 order by vx_rows desc`,
+            KEY_EXAMPLES,
+          );
+          const rows = repeats.rows as unknown[][];
+          keyRepeats = {
+            count: rows.length === 0 ? 0 : Number(rows[0]?.[key.length + 1]),
+            examples: rows.map((row) => ({
+              values: row.slice(0, key.length),
+              rows: Number(row[key.length]),
+            })),
+          };
+        }
+        return {
+          columns: result.columns,
+          rows: result.rows,
+          truncated: result.truncated,
+          tables: result.tables,
+          tookMs,
+          timeoutSeconds: Math.round(kernel.config.limits.sqlStatementTimeoutMs / 1000),
+          keyRepeats,
         };
       },
     );

@@ -1,0 +1,89 @@
+import { describe, expect, test } from "vitest";
+import { replaceTableAt, settingOf, starterModel, suggestedNames, tidyModel } from "./model.ts";
+import { fileMarkers, modelFile } from "./modelSource.ts";
+
+describe("a model's body as it is saved", () => {
+  test("leaves out what says nothing, and a key without a merge", () => {
+    expect(
+      tidyModel({
+        sql: "select 1 as one",
+        description: "  ",
+        writeMode: "replace",
+        mergeKey: ["one"],
+        columns: { one: { description: "" } },
+        rules: { type: "open" },
+        triggers: [],
+        tests: [],
+        indexes: [],
+      }),
+    ).toEqual({ sql: "select 1 as one" });
+    expect(tidyModel({ sql: "s", writeMode: "merge", mergeKey: ["day"] })).toEqual({
+      sql: "s",
+      writeMode: "merge",
+      mergeKey: ["day"],
+    });
+  });
+
+  test("a new model names its columns, and a merge has its key", () => {
+    const reads = {
+      name: "sales/orders",
+      columns: [{ name: "id" }, { name: "created_at" }, { name: "total" }, { name: "day" }],
+    };
+    expect(starterModel({ writeMode: "replace", reads })).toEqual({
+      sql: 'select\n  total,\n  day\nfrom "sales/orders"\n',
+    });
+    expect(starterModel({ writeMode: "merge", reads, key: "day" }).mergeKey).toEqual(["day"]);
+    expect(starterModel({ writeMode: "merge", reads }).mergeKey).toEqual(["total"]);
+    const alone = starterModel({ writeMode: "merge" });
+    expect(alone.sql).toContain("as day");
+    expect(alone.mergeKey).toEqual(["day"]);
+  });
+});
+
+describe("a table that is not there", () => {
+  test("the names the check suggests are read from its words", () => {
+    expect(
+      suggestedNames({
+        message:
+          'There is no table "sales/order" in this workspace, and no model builds one. Did you mean "sales/orders" and "sales/orderz"? A table is named by its path.',
+      }),
+    ).toEqual(["sales/orders", "sales/orderz"]);
+    expect(suggestedNames({ message: "Something else." })).toEqual([]);
+  });
+
+  test("a suggestion takes the place of the name, quoted or not", () => {
+    const sql = 'select a\nfrom "sales/order" o\njoin custmers c on true';
+    expect(replaceTableAt(sql, { line: 2, column: 6 }, "sales/orders")).toBe(
+      'select a\nfrom "sales/orders" o\njoin custmers c on true',
+    );
+    expect(replaceTableAt(sql, { line: 3, column: 6 }, "customers")).toBe(
+      'select a\nfrom "sales/order" o\njoin customers c on true',
+    );
+  });
+
+  test("a problem's setting is the top of its field", () => {
+    expect(settingOf({ path: "", message: "", field: "/body/tests/2/column" })).toBe("tests");
+    expect(settingOf({ path: "", message: "", field: "/body/mergeKey" })).toBe("mergeKey");
+  });
+});
+
+describe("the Source view", () => {
+  test("the file has the SQL as a block, and a problem in it is on the file's line", () => {
+    const body = {
+      sql: "select\n  total\nfrom nothere\n",
+      writeMode: "merge" as const,
+      mergeKey: ["total"],
+    };
+    const file = modelFile("sales/daily", body);
+    expect(file.name).toBe("sales/daily.model.yaml");
+    expect(file.text).toContain("sql: |");
+    const lines = file.text.split("\n");
+    const markers = fileMarkers(file.name, file.text, [
+      { path: "", message: "no table", field: "/body/sql", line: 3, column: 6 },
+      { path: "", message: "bad key", field: "/body/mergeKey" },
+    ]);
+    const sql = markers[0];
+    expect(lines[(sql?.line ?? 0) - 1]?.slice((sql?.column ?? 1) - 1)).toBe("nothere");
+    expect(lines[(markers[1]?.line ?? 0) - 1]).toContain("mergeKey");
+  });
+});

@@ -98,6 +98,8 @@ export interface ModelNode {
   writeMode: "replace" | "append" | "merge";
   /** The tables its SQL reads, each where it names it first. None when the SQL could not be read. */
   inputs: ModelRead[];
+  /** The columns its SELECT gives, in order. Only set when known without the database. */
+  columns?: string[];
 }
 
 /**
@@ -236,7 +238,13 @@ export async function checkModels(
       if (checked.columns) checkColumns(model, checked, say);
     }
     reads.set(model.path, inputs);
-    nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs });
+    nodes.push({
+      path: model.path,
+      folder: folderOf(model.path),
+      writeMode,
+      inputs,
+      ...(checked?.columns ? { columns: checked.columns.map((column) => column.name) } : {}),
+    });
   }
 
   const edges = nodes.flatMap((node) =>

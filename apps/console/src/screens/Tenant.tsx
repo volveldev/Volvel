@@ -53,6 +53,9 @@ const ScriptEditor = lazy(() =>
   import("./Authoring.tsx").then((m) => ({ default: m.ScriptEditor })),
 );
 const Queries = lazy(() => import("./Queries.tsx").then((m) => ({ default: m.Queries })));
+const ModelEditor = lazy(() =>
+  import("./ModelEditor.tsx").then((m) => ({ default: m.ModelEditor })),
+);
 const Dashboards = lazy(() => import("./Dashboards.tsx").then((m) => ({ default: m.Dashboards })));
 const DashboardView = lazy(() =>
   import("./Dashboards.tsx").then((m) => ({ default: m.DashboardView })),
@@ -582,6 +585,7 @@ const WORKSPACE_TABS = new Set([
   "flows",
   "git",
   "overview",
+  "pipelines",
   "queries",
   "release",
   "resources",
@@ -727,6 +731,19 @@ function WorkspaceScreens({
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
+      ) : tab === "pipelines" && (rest === "new" || rest.startsWith("edit/")) ? (
+        <Suspense fallback={<p className="text-ink-muted">Loading the editor…</p>}>
+          <ModelEditor
+            key={rest}
+            root={root}
+            link={`/t/${tenantId}/workspaces/${workspaceId}`}
+            path={rest === "new" ? undefined : rest.slice("edit/".length)}
+            editable={workspace.data.type === "dev"}
+          />
+        </Suspense>
+      ) : tab === "pipelines" ? (
+        // Build › Pipelines lists them (#405). Until it does, the models are among all resources.
+        <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/resources`} />
       ) : tab === "queries" ? (
         <Queries
           root={root}

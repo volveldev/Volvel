@@ -188,7 +188,7 @@ describe("the impact preview", () => {
     );
     expect(impactSummary("deploy", [])).toBe("No table changes.");
     expect(impactSummary("run", [{ path: "a", fromScratch: true, readers: [] }])).toBe(
-      "This run changes 1 table. It is rebuilt from scratch. Nothing reads them.",
+      "This run changes 1 table. It is rebuilt from scratch. Nothing reads it.",
     );
     expect(
       impactSummary("save", [

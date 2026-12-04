@@ -1,5 +1,5 @@
 import { Button, ComboboxField, SelectField, showValue, TextField } from "@volvel/ui";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, useLoad } from "../api.ts";
 import { AttributeNameField, attributeReach, useAttributeNames } from "../kit/attributeNames.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
@@ -145,13 +145,25 @@ export function RowRulesEditor({
   columns,
   root,
   onSave,
+  onChange,
+  readsOnly = false,
+  readOnly = false,
 }: {
   policy: Policy;
   /** The table's active columns. */
   columns: RuleColumn[];
   /** The workspace's address, to read the columns of the tables its references point to. */
   root?: string;
-  onSave: (policy: Policy) => Promise<unknown>;
+  /** Saves the rules by themselves, with a button of their own. */
+  onSave?: (policy: Policy) => Promise<unknown>;
+  /**
+   * Told each change instead, for an editor that saves the rules with the rest of what it edits
+   * (a model's draft): there is no button of its own. Told nothing while a rule is half-written.
+   */
+  onChange?: (policy: Policy) => void;
+  /** Rules only let people read: a derived table's rows are written by its model alone. */
+  readsOnly?: boolean;
+  readOnly?: boolean;
 }) {
   const [mode, setMode] = useState(policy.type);
   const [owner, setOwner] = useState(policy.type === "owner" ? policy.column : "");
@@ -256,8 +268,21 @@ export function RowRulesEditor({
           ? { type: "rules", rules }
           : undefined;
 
+  // An editor that saves the rules with the rest is told of each whole change.
+  const told = useRef(JSON.stringify(policy));
+  useEffect(() => {
+    if (!onChange || !wanted) return;
+    const now = JSON.stringify(wanted);
+    if (now === told.current) return;
+    told.current = now;
+    onChange(wanted);
+  });
+
   return (
-    <div className="flex max-w-4xl flex-col gap-3">
+    <fieldset
+      disabled={readOnly}
+      className="m-0 flex min-w-0 max-w-4xl flex-col gap-3 border-0 p-0"
+    >
       <div className="max-w-sm">
         <SelectField
           name="mode"
@@ -295,8 +320,10 @@ export function RowRulesEditor({
       {mode === "rules" ? (
         <>
           <p className="m-0 text-ink-muted">
-            A person sees a row when any rule lets them, and changes it when a rule that says "read
-            and change" does. People who hold the "all rows" permission see every row.
+            {readsOnly
+              ? "A person sees a row when any rule lets them. Nobody changes the rows but the model."
+              : 'A person sees a row when any rule lets them, and changes it when a rule that says "read and change" does.'}{" "}
+            People who hold the "all rows" permission see every row.
             {columnHint ? ` ${columnHint}` : ""}
           </p>
           {rules.map((rule, index) => {
@@ -379,18 +406,22 @@ export function RowRulesEditor({
                       )}
                     </div>
                   ) : null}
-                  <div className={MAY}>
-                    <SelectField
-                      name={`allow-${index}`}
-                      label="May"
-                      value={rule.allow === "read" ? "read" : "all"}
-                      options={[
-                        { value: "read", label: "Read" },
-                        { value: "all", label: "Read and change" },
-                      ]}
-                      onChange={(value) => edit(index, { ...rule, allow: value as Rule["allow"] })}
-                    />
-                  </div>
+                  {readsOnly ? null : (
+                    <div className={MAY}>
+                      <SelectField
+                        name={`allow-${index}`}
+                        label="May"
+                        value={rule.allow === "read" ? "read" : "all"}
+                        options={[
+                          { value: "read", label: "Read" },
+                          { value: "all", label: "Read and change" },
+                        ]}
+                        onChange={(value) =>
+                          edit(index, { ...rule, allow: value as Rule["allow"] })
+                        }
+                      />
+                    </div>
+                  )}
                   <Button
                     variant="quiet"
                     aria-label={`Remove rule ${index + 1}`}
@@ -430,31 +461,33 @@ export function RowRulesEditor({
           </div>
         </>
       ) : null}
-      <div className="flex items-center gap-3">
-        <Button
-          variant="primary"
-          loading={busy}
-          disabled={wanted === undefined}
-          onClick={async () => {
-            if (!wanted) return;
-            setBusy(true);
-            try {
-              await onSave(wanted);
-              setSaved(true);
-            } catch {
-              // The screen around this shows why.
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          Save who sees rows
-        </Button>
-        {saved ? (
-          <span className="text-success">Saved. It applies from the next request.</span>
-        ) : null}
-      </div>
-    </div>
+      {onSave ? (
+        <div className="flex items-center gap-3">
+          <Button
+            variant="primary"
+            loading={busy}
+            disabled={wanted === undefined}
+            onClick={async () => {
+              if (!wanted) return;
+              setBusy(true);
+              try {
+                await onSave(wanted);
+                setSaved(true);
+              } catch {
+                // The screen around this shows why.
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Save who sees rows
+          </Button>
+          {saved ? (
+            <span className="text-success">Saved. It applies from the next request.</span>
+          ) : null}
+        </div>
+      ) : null}
+    </fieldset>
   );
 }
 

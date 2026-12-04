@@ -389,7 +389,11 @@ export function impactSummary(action: ImpactAction, tables: readonly ImpactTable
           ? "It is rebuilt from scratch."
           : "Each is rebuilt from scratch."
         : `${count(scratch)} of them ${scratch === 1 ? "is" : "are"} rebuilt from scratch.`,
-    readers.length === 0 ? "Nothing reads them." : `Read by ${readersCounted(readers)}.`,
+    readers.length === 0
+      ? tables.length === 1
+        ? "Nothing reads it."
+        : "Nothing reads them."
+      : `Read by ${readersCounted(readers)}.`,
   ]
     .filter(Boolean)
     .join(" ");

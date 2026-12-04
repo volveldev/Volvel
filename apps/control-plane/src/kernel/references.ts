@@ -4,10 +4,12 @@ import {
   flowGrants,
   flowReferences,
   type InterfaceBody,
+  type ModelBody,
   widgetFlows,
   widgetQueries,
   widgetTables,
 } from "@volvel/manifest";
+import { checkModels } from "@volvel/sql";
 import type { Db } from "./audit.js";
 
 /** Something a resource can depend on, by kind and name. */
@@ -173,6 +175,25 @@ export async function workspaceReferences(
       const app = body as { interface?: string; reads?: string[] };
       add("interface", app.interface, by, "serves it");
       for (const table of app.reads ?? []) add("table", table, by, "reads it");
+    }
+  }
+  // A model reads the tables its SELECT names: all the models are read together, one parse each.
+  const models = resources.filter((resource) => resource.kind === "model");
+  if (models.length > 0) {
+    const { graph } = await checkModels(
+      models.map((model) => ({ path: model.path, body: model.body as unknown as ModelBody })),
+      { tables: new Set(), anyTable: true },
+    );
+    const drafted = new Set(models.filter((model) => model.draft).map((model) => model.path));
+    for (const node of graph.models) {
+      for (const input of node.inputs) {
+        found.push({
+          target: { kind: "table", name: input.name },
+          by: { kind: "model", path: node.path },
+          how: "reads it in its SELECT",
+          ...(drafted.has(node.path) ? { draft: true } : {}),
+        });
+      }
     }
   }
   // The workspace's own default alert uses what it names, and is no resource.
