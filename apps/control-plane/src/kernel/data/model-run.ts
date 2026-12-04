@@ -633,8 +633,7 @@ async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<Model
     }
     return found.physical;
   };
-  const target = `${q(workspaceSchema(plan.workspaceId))}.${q(plan.table.physicalName)}`;
-  const written = plan.mode === "replace" ? "true" : "vx_t.updated_at = now()";
+  const written = plan.mode === "replace" ? sql`true` : sql`vx_t.updated_at = now()`;
   const byName = new Map(plan.columns.map((column) => [column.physical, column.name]));
   // A row by the names its columns have now: a retired column's values are left out.
   const named = (row: Record<string, unknown>) =>
@@ -647,18 +646,15 @@ async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<Model
 
   if (test.type === "unique") {
     const columns = test.columns.map(physical);
-    const pairs = test.columns.map(
-      (name, at) => `'${name.replaceAll("'", "''")}', ${q(columns[at] as string)}`,
+    const ids = sql.join(columns.map((name) => sql.id(name)));
+    const pairs = sql.join(
+      test.columns.map((name, at) => sql`${name}::text, ${sql.id(columns[at] as string)}`),
     );
-    const found = await trx.executeQuery<{
-      n: string;
-      value: Record<string, unknown>;
-      times: string;
-    }>(
-      CompiledQuery.raw(
-        `select count(*) over () as n, jsonb_build_object(${pairs.join(", ")}) as value, count(*) as times from ${target} as vx_t group by ${columns.map(q).join(", ")} having count(*) > 1 order by count(*) desc limit ${SAMPLE}`,
-      ),
-    );
+    const found = await sql<{ n: string; value: Record<string, unknown>; times: string }>`
+      select count(*) over () as n, jsonb_build_object(${pairs}) as value, count(*) as times
+      from ${sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName)} as vx_t
+      group by ${ids} having count(*) > 1 order by count(*) desc limit ${SAMPLE}
+    `.execute(trx);
     const failing = Number(found.rows[0]?.n ?? 0);
     return {
       test,
@@ -668,15 +664,15 @@ async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<Model
     };
   }
 
-  const column = q(physical(test.column));
+  const column = sql.ref(`vx_t.${physical(test.column)}`);
   let broken: ReturnType<typeof sql>;
   if (test.type === "not_null") {
-    broken = sql`vx_t.${sql.raw(column)} is null`;
+    broken = sql`${column} is null`;
   } else if (test.type === "accepted_values") {
     // A number is matched as a number (1 is 1.0), and any value by how it is written.
-    broken = sql`vx_t.${sql.raw(column)} is not null and not (
-      vx_t.${sql.raw(column)}::text = any(${test.values.map(String)}::text[])
-      or ${JSON.stringify(test.values)}::jsonb @> jsonb_build_array(to_jsonb(vx_t.${sql.raw(column)})))`;
+    broken = sql`${column} is not null and not (
+      ${column}::text = any(${test.values.map(String)}::text[])
+      or ${JSON.stringify(test.values)}::jsonb @> jsonb_build_array(to_jsonb(${column})))`;
   } else {
     const other = plan.catalog.find((one) => one.name === test.table);
     const to = test.to ?? "id";
@@ -699,13 +695,13 @@ async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<Model
     // Compared as they are when they are of one type, so an index on theirs is used; as text otherwise.
     const same = theirs === ours || (test.column === "id" && theirs === "uuid");
     const left = same ? sql`vx_o.${sql.id(toColumn)}` : sql`vx_o.${sql.id(toColumn)}::text`;
-    const right = same ? sql`vx_t.${sql.raw(column)}` : sql`vx_t.${sql.raw(column)}::text`;
-    broken = sql`vx_t.${sql.raw(column)} is not null and not exists (
+    const right = same ? sql`${column}` : sql`${column}::text`;
+    broken = sql`${column} is not null and not exists (
       select 1 from ${sql.id(schema, other.physicalName)} as vx_o where ${left} = ${right})`;
   }
   const found = await sql<{ n: string; row: Record<string, unknown> }>`
-    select count(*) over () as n, to_jsonb(vx_t) as row from ${sql.raw(target)} as vx_t
-    where ${sql.raw(written)} and ${broken} limit ${SAMPLE}
+    select count(*) over () as n, to_jsonb(vx_t) as row from ${sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName)} as vx_t
+    where ${written} and ${broken} limit ${SAMPLE}
   `.execute(trx);
   const failing = Number(found.rows[0]?.n ?? 0);
   return {
