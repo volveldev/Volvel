@@ -709,8 +709,13 @@ export async function deployBundle(
     for (const message of result.warnings) {
       summary.warnings.push({ path: manifest.path, message });
     }
-    // Handed back by a deploy that still defines it: said, not done unseen.
-    if (result.ownershipFrom === "ui" && manifest.ownership === "code") {
+    // Handed back by a deploy that still defines it: said, not done unseen. Only what the console
+    // took over from code: a YAML file's resource moved to code was never taken over.
+    if (
+      result.ownershipFrom === "ui" &&
+      manifest.ownership === "code" &&
+      stored?.meta.inCode !== undefined
+    ) {
       summary.warnings.push({
         path: manifest.path,
         message: `${manifest.kind} ${manifest.path} is defined in code again: the console's take-over is undone.`,

@@ -242,6 +242,25 @@ function carry(
   const mode = modeOf(after);
   const table: string[] = [];
   const warnings: string[] = [];
+  // A removed model's file restored: its table comes back, with the rows it kept when retired.
+  if (change === "created" && rows !== null) {
+    const key = keyOf(after);
+    const next =
+      mode === "replace"
+        ? `its next run replaces ${rows === 1 ? "it" : "them"}`
+        : mode === "append"
+          ? "its next run adds to them"
+          : `its next run merges into them${key.length > 0 ? ` on ${codes(key)}` : ""}`;
+    return {
+      fromScratch: mode === "replace",
+      why:
+        rows === 0
+          ? `Its derived table is brought back, holding no rows; it ${MODE_WORDS[mode]}${key.length > 0 ? ` on ${codes(key)}` : ""}.`
+          : `Its derived table is brought back with ${held(rows)}, and ${next}.`,
+      table,
+      warnings,
+    };
+  }
   if (change === "created" || rows === null) {
     const key = keyOf(after);
     return {

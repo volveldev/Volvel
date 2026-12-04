@@ -162,6 +162,14 @@ describe("a model deployed from the repository", () => {
     expect(await keptIn(id, "sales/daily")).toBe("repository");
   });
 
+  test("moved from its file to code, nothing says a take-over was undone (#494)", async () => {
+    const id = await workspace();
+    expect((await deploy(id, [orders, daily()])).status).toBe(201);
+    const moved = await deploy(id, [orders, { ...daily(), ownership: "code" }]);
+    expect(moved.status, JSON.stringify(moved.body)).toBe(201);
+    expect(JSON.stringify(moved.body.summary.warnings)).not.toMatch(/take-over/);
+  });
+
   test("made in the console, it is kept in the console", async () => {
     const id = await workspace();
     expect((await deploy(id, [orders])).status).toBe(201);

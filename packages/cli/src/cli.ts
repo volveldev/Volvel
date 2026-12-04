@@ -18,7 +18,7 @@ import { CliError } from "./errors.js";
 import { type Followed, followRun, Stopped } from "./follow.js";
 import { inputOf } from "./input.js";
 import { init, runLocally } from "./local.js";
-import { isModelRun, runModel } from "./model-run.js";
+import { isModelRun, runModel, showPipelineRun } from "./model-run.js";
 import { pull, pulledFile, readPulled } from "./pull.js";
 import { SCHEMA_FOLDER, writeEditorSchemas } from "./schemas.js";
 import { tenantExport, tenantImport } from "./tenant-move.js";
@@ -1101,6 +1101,10 @@ async function runs(args: string[], io: Io) {
   }
 
   const found = await request(settings.url, `${base}/runs/${id}`, settings.token);
+  // Not a script run's ID: a pipeline run's, as `volvel run <model>` gives, is shown with its models.
+  if (found.status === 404 && (await showPipelineRun(settings, base, id, !!values.json, io))) {
+    return;
+  }
   if (found.status !== 200) throw refusal(found, "read the run");
   const run = found.body;
   if (values.json) {

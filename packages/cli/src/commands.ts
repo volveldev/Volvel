@@ -209,7 +209,7 @@ export const COMMANDS = [
     "runs",
     "See what ran",
     "runs --tenant <slug> --workspace <slug> [run id] [--json]",
-    "List recent runs, or show one with its logs.",
+    "List recent runs, or show one with its logs. A pipeline run's ID, as volvel run <model> gives, shows how each of its models ended.",
   ),
   entry(
     "runs",

@@ -15,7 +15,8 @@ interface ModelRun {
   id: string;
   path: string;
   status: string;
-  rows: { inserted: number; updated: number; deleted: number } | null;
+  /** Null counts when nothing was kept: its tests failed and the write was rolled back. */
+  rows: { inserted: number | null; updated: number | null; deleted: number | null } | null;
   error: { code: string; message: string } | null;
 }
 
@@ -45,6 +46,7 @@ function modelRunLine(run: ModelRun): string {
   if (run.error) return `${run.path}: ${status}. ${run.error.message}`;
   if (run.rows) {
     const { inserted, updated, deleted } = run.rows;
+    if (inserted === null) return `${run.path}: ${status}. Nothing was kept.`;
     return `${run.path}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.`;
   }
   return `${run.path}: ${status}.`;
@@ -101,8 +103,11 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     },
   });
   if (started.status === 404 && started.body?.code === "not_found") {
+    // The model the instance did not find: the one run, or one named by --to.
+    const missing =
+      /The model "([^"]+)"/.exec(String(started.body?.detail ?? ""))?.[1] ?? model;
     throw new CliError(
-      `There is no deployed model "${model}" in ${values.workspace}. Deploy it first, or check its path.`,
+      `There is no deployed model "${missing}" in ${values.workspace}. Deploy it first, or check its path.`,
     );
   }
   if (started.status >= 300) throw refusal(started, `run ${model}`);
@@ -122,7 +127,14 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     if (values.json) io.out(JSON.stringify({ pipelineRun: first }));
     return 0;
   }
-  return await follow(settings, base, first.id, values.json === true, io);
+  return await follow(
+    settings,
+    base,
+    first.id,
+    values.json === true,
+    io,
+    `--tenant ${values.tenant} --workspace ${values.workspace}`,
+  );
 }
 
 async function follow(
@@ -131,6 +143,7 @@ async function follow(
   id: string,
   json: boolean,
   io: Io,
+  target: string,
 ): Promise<number> {
   const sleep = io.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   const said_ = new Map<string, string>();
@@ -172,7 +185,7 @@ async function follow(
       }
       if (stopped) {
         io.err(
-          `Stopped following. The run goes on: volvel runs ${id} --tenant <slug> --workspace <slug>, or the console, shows it.`,
+          `Stopped following. The run goes on: volvel runs ${id} ${target}, or the console's Runs, shows it.`,
         );
         return 130;
       }
@@ -181,6 +194,33 @@ async function follow(
   } finally {
     process.off("SIGINT", onSignal);
   }
+}
+
+/**
+ * `runs <id>` for a pipeline run: what it ran and how each model ended. Undefined when the ID is
+ * not a pipeline run's.
+ */
+export async function showPipelineRun(
+  settings: Settings,
+  base: string,
+  id: string,
+  json: boolean,
+  io: Io,
+): Promise<true | undefined> {
+  const read = await request(settings.url, `${base}/pipeline-runs/${id}`, settings.token);
+  if (read.status === 404) return undefined;
+  if (read.status !== 200) throw refusal(read, "read the pipeline run");
+  const pipelineRun = read.body.pipelineRun as PipelineRun;
+  const modelRuns = read.body.modelRuns as ModelRun[];
+  if (json) {
+    io.out(JSON.stringify({ pipelineRun, modelRuns }));
+    return true;
+  }
+  io.out(
+    `Pipeline run of ${pipelineRun.model}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+  );
+  for (const one of modelRuns) io.out(`  ${modelRunLine(one)}`);
+  return true;
 }
 
 /** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */

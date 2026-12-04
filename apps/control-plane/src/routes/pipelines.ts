@@ -93,11 +93,17 @@ export const PipelineRunSchema = Type.Object({
   finishedAt: NullableTime,
 });
 
+/** Null when nothing was kept: the run's tests failed and its write was rolled back. */
+const Written = (description: string) =>
+  Type.Union([Type.Integer(), Type.Null()], {
+    description: `${description} Null when nothing was kept: its tests failed and the write was rolled back.`,
+  });
+
 const Rows = Type.Object({
-  given: Type.Integer(),
-  inserted: Type.Integer(),
-  updated: Type.Integer(),
-  deleted: Type.Integer(),
+  given: Type.Integer({ description: "Rows the SELECT gave." }),
+  inserted: Written("Rows added."),
+  updated: Written("Rows changed."),
+  deleted: Written("Rows removed."),
   read: Type.Record(Type.String(), Type.Integer(), {
     description: "Rows read from each input, by its path.",
   }),
@@ -213,9 +219,13 @@ const toModelRun = (row: {
       ? null
       : {
           given: Number(row.rows_given),
-          inserted: Number(row.rows_inserted ?? 0),
-          updated: Number(row.rows_updated ?? 0),
-          deleted: Number(row.rows_deleted ?? 0),
+          ...(row.rows_inserted === null && row.rows_updated === null && row.rows_deleted === null
+            ? { inserted: null, updated: null, deleted: null }
+            : {
+                inserted: Number(row.rows_inserted ?? 0),
+                updated: Number(row.rows_updated ?? 0),
+                deleted: Number(row.rows_deleted ?? 0),
+              }),
           read: row.rows_read ?? {},
         },
   tests: Array.isArray(row.tests) ? row.tests : null,
