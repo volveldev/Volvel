@@ -517,6 +517,14 @@ describe("running", () => {
     // The runs list shows a short line of what it produced.
     const row = (await alice.get(`${ws()}/activity?q=${id}`)).body.items[0];
     expect(row).toMatchObject({ outputSummary: '{"greeting":"Hello Ada","version":1}' });
+    // Found too by the last 8 characters the list shows, and by the first 8 (#491).
+    for (const part of [id.slice(-8), id.slice(0, 8)]) {
+      const found = (await alice.get(`${ws()}/activity?q=${part}`)).body.items;
+      expect(
+        found.map((one: { id: string }) => one.id),
+        part,
+      ).toContain(id);
+    }
     expect(
       (await alice.get(`${ws()}/scripts`)).body.items.find(
         (s: { path: string }) => s.path === "greet",

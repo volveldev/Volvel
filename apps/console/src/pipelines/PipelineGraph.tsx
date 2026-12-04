@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import type { Positions } from "../flowCanvas.ts";
-import { useMay } from "../kit/Can.tsx";
+import { permissionTo, useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -90,10 +90,8 @@ interface RunRequest {
 }
 
 /** What a person without the permission is told, where a control is held back. */
-const MAY_NOT_RUN =
-  "Starting a run of a model needs the model_run:write permission in this workspace.";
-const MAY_NOT_PAUSE =
-  "Pausing a model or a folder needs the trigger:write permission in this workspace.";
+const MAY_NOT_RUN = `Starting a run of a model takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
+const MAY_NOT_PAUSE = `Pausing a model or a folder takes ${permissionTo("trigger:write")} in this workspace. Ask whoever manages roles in this tenant.`;
 
 /** The levels a neighbourhood can show, each way. */
 const LEVELS = ["1", "2", "3", "all"] as const;

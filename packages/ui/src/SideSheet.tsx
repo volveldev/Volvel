@@ -28,6 +28,18 @@ export interface SideSheetProps {
    * opened it. A sheet that steps through records gives the row of the one it was last on.
    */
   returnFocus?: () => HTMLElement | null;
+  /**
+   * Where the focus goes as it opens. `field` (the default), for work: what marks itself
+   * `data-autofocus`, else the first field, else the first control. `title`, for details to read:
+   * its title, as a docked inspector's heading takes it, so a select inside is not where a
+   * person lands.
+   */
+  focusOn?: "field" | "title";
+  /**
+   * With `focusOn: "title"`: what it shows. Another one while it stays open (a neighbour picked
+   * inside it) takes the focus back to the title.
+   */
+  subject?: string | undefined;
   children: ReactNode;
 }
 
@@ -150,6 +162,8 @@ export function SideSheet({
   width: chosen,
   side = "right",
   returnFocus,
+  focusOn = "field",
+  subject,
   children,
 }: SideSheetProps) {
   const width =
@@ -160,8 +174,16 @@ export function SideSheet({
         : "sm:w-[min(30rem,92vw)]";
   const shown = useOpening(open);
   const popup = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const opener = useReturnFocus(open);
   useKeepFocusInside(shown, popup);
+  // Something else shown while it stays open: the focus goes back to its title.
+  const was = useRef(subject);
+  useEffect(() => {
+    if (was.current === subject) return;
+    was.current = subject;
+    if (shown && focusOn === "title") heading.current?.focus({ preventScroll: true });
+  }, [subject, shown, focusOn]);
   return (
     <InOverlay.Provider value={true}>
       <Base.Root open={shown} onOpenChange={(next: boolean) => !next && onClose()}>
@@ -173,6 +195,7 @@ export function SideSheet({
             // As a dialog does: what marks itself `data-autofocus`, else the first field to type in
             // or choose from, else the first control. A form does not open with Enter on Close.
             initialFocus={() =>
+              (focusOn === "title" ? heading.current : null) ??
               popup.current?.querySelector<HTMLElement>("[data-autofocus]") ??
               firstField(popup.current) ??
               true
@@ -203,7 +226,13 @@ export function SideSheet({
                   </span>
                 ) : null}
                 <div className="flex min-w-0 flex-col">
-                  <Base.Title className="m-0 text-title font-semibold">{title}</Base.Title>
+                  <Base.Title
+                    ref={heading}
+                    {...(focusOn === "title" ? { tabIndex: -1 } : {})}
+                    className="m-0 text-title font-semibold outline-none"
+                  >
+                    {title}
+                  </Base.Title>
                   {description ? (
                     <Base.Description className="m-0 text-meta text-ink-muted">
                       {typeof description === "string" ? (

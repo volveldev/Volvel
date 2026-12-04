@@ -197,8 +197,15 @@ describe("searching a tenant", () => {
     expect((await alice.get(`/tenants/${other}/search?q=reminders`)).body.items ?? []).toEqual([]);
   });
 
-  test("a run is found by its ID, the start of it, or a tag", async () => {
-    for (const q of [runId, runId.slice(0, 8), runId.slice(0, 13), "tag:clinic:fernhill"]) {
+  test("a run is found by its ID, the start of it, the 8-character tail Runs shows, or a tag", async () => {
+    for (const q of [
+      runId,
+      runId.slice(0, 8),
+      runId.slice(0, 13),
+      runId.slice(-8),
+      runId.slice(-8).toUpperCase(),
+      "tag:clinic:fernhill",
+    ]) {
       const answer = (await search(alice, q, "&only=runs")).body;
       expect(answer.items, q).toEqual([
         expect.objectContaining({
@@ -210,6 +217,12 @@ describe("searching a tenant", () => {
       ]);
     }
     expect((await search(alice, runId.slice(0, 6), "&only=runs")).body.items).toEqual([]);
+    // A tail is the last 8 alone: 7 or 9 characters of it are not taken for one.
+    expect((await search(alice, runId.slice(-7), "&only=runs")).body.items).toEqual([]);
+    // Without "only", as the palette asks, the run is found by its tail too (#491).
+    expect(
+      (await search(alice, runId.slice(-8))).body.items.map((one: { id: string }) => one.id),
+    ).toContain(runId);
     // Someone who may not read runs does not find it.
     expect((await search(fred, runId, "&only=runs")).body.items).toEqual([]);
   });

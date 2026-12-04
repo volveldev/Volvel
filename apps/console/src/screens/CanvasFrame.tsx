@@ -24,6 +24,43 @@ import "@xyflow/react/dist/style.css";
 /** Whole graph in view, never smaller than text can be read at: a long one is panned, not shrunk. */
 export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
 
+/**
+ * The cards in the order they are read, which is the order Tab goes through them (#491): along
+ * the way the graph runs first (left to right, or top to bottom when it runs down), then across
+ * it. Where a card is is its own position plus its box's, and a box, which holds its cards, comes
+ * before them as the canvas needs. Cards in one place keep the order they were given in.
+ */
+export function inReadingOrder<
+  T extends { id: string; position: { x: number; y: number }; parentId?: string },
+>(nodes: readonly T[], direction: "horizontal" | "vertical" = "horizontal"): T[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const at = (node: T): { x: number; y: number } => {
+    const parent = node.parentId ? byId.get(node.parentId) : undefined;
+    if (!parent || parent === node) return node.position;
+    const base = at(parent);
+    return { x: base.x + node.position.x, y: base.y + node.position.y };
+  };
+  const placed = nodes.map((node, index) => ({ node, index, point: at(node) }));
+  const [along, across] =
+    direction === "horizontal" ? (["x", "y"] as const) : (["y", "x"] as const);
+  placed.sort(
+    (a, b) =>
+      a.point[along] - b.point[along] || a.point[across] - b.point[across] || a.index - b.index,
+  );
+  // A box before what is in it, wherever its corner sorted.
+  const out: T[] = [];
+  const done = new Set<string>();
+  const put = (node: T) => {
+    if (done.has(node.id)) return;
+    const parent = node.parentId ? byId.get(node.parentId) : undefined;
+    if (parent && parent !== node) put(parent);
+    done.add(node.id);
+    out.push(node);
+  };
+  for (const one of placed) put(one.node);
+  return out;
+}
+
 export function CanvasFrame({
   nodes,
   edges,
@@ -34,6 +71,7 @@ export function CanvasFrame({
   selectable = false,
   onlyVisible = false,
   edgesFocusable = true,
+  direction = "horizontal",
   testId,
   readonly = true,
   controls,
@@ -56,6 +94,12 @@ export function CanvasFrame({
    * what reads what, and Tab goes from card to card.
    */
   edgesFocusable?: boolean;
+  /**
+   * The way the graph runs, for the order Tab goes through the cards: across it in reading order.
+   * Cards that can be moved keep the order they were given in, so moving one does not move it
+   * in the page under the focus.
+   */
+  direction?: "horizontal" | "vertical";
   testId: string;
   /** Marked for tests and styles when nothing can be moved. */
   readonly?: boolean;
@@ -73,11 +117,11 @@ export function CanvasFrame({
   const sizes = useRef(new Map<string, { width: number; height: number }>());
   const sized = useMemo(
     () =>
-      nodes.map((node) => {
+      (movable ? nodes : inReadingOrder(nodes, direction)).map((node) => {
         const size = sizes.current.get(node.id);
         return size && !node.measured ? { ...node, measured: size } : node;
       }),
-    [nodes],
+    [nodes, movable, direction],
   );
   const changed: OnNodesChange<CanvasNode> = (changes) => {
     for (const change of changes.toArray()) {
