@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { openAssistantKey } from "./kernel/assistant.js";
 import { appendMessage } from "./kernel/conversations.js";
 import { workspaceSchema } from "./kernel/data/apply.js";
+import { foldChanges } from "./kernel/data/marks.js";
 import { type ExportManifest, manifestText } from "./kernel/tenancy/export.js";
 import { removeExpiredImports, STAGE_DIR } from "./kernel/tenancy/staging.js";
 import { OWNED_TABLES } from "./kernel/tenancy/tables.js";
@@ -198,6 +199,13 @@ async function structure(db: Kysely<PlatformSchema>, workspace: string) {
       db,
       sql`select c.relname || ' ' || c.relrowsecurity as line from pg_class c
           join pg_namespace n on n.oid = c.relnamespace where n.nspname = ${schema} and c.relkind = 'r' order by 1`,
+    ),
+    // The change trigger of each table (#423), naming the table's catalog ID, which an import keeps.
+    triggers: await dump(
+      db,
+      sql`select pg_get_triggerdef(g.oid) as line from pg_trigger g
+          join pg_class c on c.oid = g.tgrelid join pg_namespace n on n.oid = c.relnamespace
+          where n.nspname = ${schema} and not g.tgisinternal order by 1`,
     ),
     grants: (
       await dump(
@@ -1301,6 +1309,24 @@ describe("the exit criterion: a tenant moves to a dedicated instance with nothin
       "t_scratch",
       "t_temp",
     ]);
+    // Each table keeps its change trigger, and loading its rows marked it changed (#423).
+    expect(await foldChanges(dataB)).toBeGreaterThan(0);
+    const marked = await dataB
+      .selectFrom("data_mark")
+      .innerJoin("data_table", "data_table.id", "data_mark.table_id")
+      .select("data_table.physical_name")
+      .where("data_table.tenant_id", "=", tenant)
+      .execute();
+    for (const table of tables) {
+      const triggers = (await structure(dataB, table.workspace_id)).triggers;
+      expect(
+        triggers.filter((line) =>
+          line.includes(`ON ${workspaceSchema(table.workspace_id)}.${table.physical_name} `),
+        ),
+        table.physical_name,
+      ).toHaveLength(1);
+    }
+    expect(marked.length).toBeGreaterThan(0);
     for (const table of tables) {
       const there = await rowsOf(dataA, table.workspace_id, table.physical_name);
       const here = await rowsOf(dataB, table.workspace_id, table.physical_name);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { newId, POLICY_NAMES, sql } from "@volvel/db";
+import { changeTrigger, newId, POLICY_NAMES, sql } from "@volvel/db";
 import {
   type ColumnType,
   conditionColumn,
@@ -283,6 +283,8 @@ async function applyStep(
     await sql`alter table ${target} enable row level security`.execute(trx);
     await sql`grant select, insert, update, delete on ${target} to ${sql.id(role)}`.execute(trx);
     const tableId = newId();
+    // Every write to it, whoever makes it, marks it changed (#423).
+    await changeTrigger(schema, step.physicalName, tableId).execute(trx);
     await trx
       .insertInto("data_table")
       .values({
@@ -1238,6 +1240,8 @@ export async function restoreStructure(trx: Trx, role: string, workspaceId: stri
     `.execute(trx);
     await sql`alter table ${target} enable row level security`.execute(trx);
     await sql`grant select, insert, update, delete on ${target} to ${sql.id(role)}`.execute(trx);
+    // Before the rows are loaded, so that loading them marks it changed (#423).
+    await changeTrigger(schema, table.physicalName, table.id).execute(trx);
   }
   return catalog;
 }

@@ -487,6 +487,10 @@ export const INSTANCE_TABLES = [
   // handled with the tables they describe, which may be in another database.
   "data_table",
   "data_column",
+  // Each custom table's change log and mark (#423): this instance's own bookkeeping of
+  // when a table changed. They go with the table, and are counted again where it goes.
+  "data_change",
+  "data_mark",
 ];
 
 /** Deletes a tenant's or a workspace's rows from every table that holds any, children first. */
