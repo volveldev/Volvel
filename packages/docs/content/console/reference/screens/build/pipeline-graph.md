@@ -66,7 +66,7 @@ For a model:
 | Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. |
 | Facts | **Last run**, **Next run**, **Folder**, **Writes** (how it writes, and what its last run wrote), **Rows**, **Tests** and **Starts**. |
 | **Reads**, **Read by** | The models and tables it reads and the models that read it, each a button that chooses it. |
-| **Show only its neighbourhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighbourhood. |
+| **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |
 | **Collapse the folder** *folder* | Folds the model's folder into one card. On the graph only. |
 | **Schedule** | **Pause** or **Resume** for this model and, for a model in a folder, **Pause the folder** or **Resume the folder**. A pause holds the model's schedule and its "inputs changed" starts. A person's Run still runs it. When the folder is paused the model says so, and when the workspace or the instance holds every model it says "Every model in this workspace is paused." or "Every model on this instance is paused." and "It is resumed where it was paused." Pausing takes `trigger:write`. |
 | **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**. Each first shows what the run would change. A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide; a phone shows status and history only. |
@@ -95,7 +95,7 @@ In **With drafts**, the sheet says "A run runs what is deployed. A model in a dr
 | --- | --- |
 | Loading | "Loading the pipeline graph". |
 | Not loaded | The error state, "the pipeline graph" or "the graph with its drafts", with a retry. |
-| Runs not read | A notice, "The runs of these models could not be read, so the statuses shown are not known. Try again." with **Try again**. |
+| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take `model_run:read` in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**. |
 | No models | "No models yet", or "No models, deployed or in a draft" in **With drafts**, with how a model is written in the repository: as `<path>.model.yaml`, with its SQL under `sql: |`. |
 | Filtered to nothing | "No model is failing or stale", with "Every model's last run kept its rows, and none has an input that changed since.", or "Nothing to show", with "Nothing matches what is chosen." and **Show every model**. |
 | Laying out | A large graph says "Loading the layout of N nodes" until the layout is done. |

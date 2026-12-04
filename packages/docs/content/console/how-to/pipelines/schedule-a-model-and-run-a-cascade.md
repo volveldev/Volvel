@@ -38,7 +38,7 @@ A run that a schedule or an inputs change starts also runs every model that read
 4. Press **Run 2 models**. A message says "Started a run of 2 models." with **Open the run**, which opens [the run's page](../../reference/screens/operate/pipeline-run).
 :::
 
-The graph is one way to start a run. The [assistant](../../reference/assistant) can start one too: ask it to run a model, with what reads it, or only to the models you name. Its card names each model in the order they run, and the run is recorded as started from the assistant, by you. It needs `model_run:write` too.
+The graph is one way to start a run. The [assistant](../../reference/assistant) can start one too: ask it to run a model, with what reads it, or only to the models you name. Its card names each model in the order they run, and the run is recorded as started from the assistant, by you. It needs `model_run:write` too. It shows a card first, unless the chat is in Auto and a tenant admin listed the model, or a folder it is in: a run of several models goes without a card only when each is listed.
 
 To stop at a model on the way, choose **Run from here to…** instead. The graph says "Run from `revenue/daily_by_clinic` to the models you choose. What it reaches is highlighted; choose one or more of them." Choose a highlighted card, press **What this run changes**, read the sheet, and press **Run**. Only the models on the way from the first to the ones you chose run. **Run…** runs the model alone.
 

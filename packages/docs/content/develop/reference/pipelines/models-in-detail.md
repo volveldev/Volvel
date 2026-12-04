@@ -72,13 +72,14 @@ A run writes at most `MODEL_ROWS_MOST` rows (1,000,000 by default). A run that r
 | --- | --- | --- | --- |
 | Rows | `MODEL_ROWS_MOST` | 1,000,000 | `The SELECT gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Narrow the SELECT, or write it as a merge of what changed.` |
 | Time of one statement | `MODEL_STATEMENT_TIMEOUT_MS` | 300,000 ms, at most 3,600,000 | `The run took longer than 5 minutes, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.` |
+| Temporary files | `MODEL_TEMP_FILE_LIMIT_MB` | 1,024 MB, 0 for no limit | `The run needed more than 1,024 MB of Postgres's temporary files, the most one statement may use (MODEL_TEMP_FILE_LIMIT_MB), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins, groups and sorts by.` |
 | Waiting for a lock | none | 15 seconds | `A table the model reads or writes was held by another change, such as a deploy, for over 15 seconds. Nothing was written. Run it again.` |
 
 The settings are in [the settings reference](../../../self-host/reference/settings). A merge whose SELECT gives one key twice writes nothing, and says which key, how many repeat and in how many rows, with a few examples. A run stops with `Postgres refused the write: …` when a value does not fit its column.
 
 ## Tests
 
-`tests` is a list of at most 50. They run in the run's transaction, after the rows are written and before they are kept. When one fails, nothing the run wrote is kept, the table keeps the rows it had, and the run ends as `tests failed`.
+`tests` is a list of at most 50. They run in the run's transaction, after the rows are written and before they are kept. When one fails, nothing the run wrote is kept, the table keeps the rows it had, and the run ends as `tests failed`. The run keeps what it counted: the rows read from each input and the rows the SELECT gave, while `rows.inserted`, `rows.updated` and `rows.deleted` are `null`.
 
 | Test | Fails when | Notes |
 | --- | --- | --- |

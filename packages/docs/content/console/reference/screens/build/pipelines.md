@@ -10,7 +10,7 @@ The screen is reached from **Build**, then **Pipelines**. F1 (**Help for this pa
 
 ::screenshot{name=console/pipelines-list alt="The Pipelines screen in the Sandbox workspace: a list of pipelines with each one's health, last cascade, what starts it and where its models are kept."}
 
-The health and the last cascade come from the runs of the models. A model that has not run shows **Never built**, and a pipeline none of whose models has run shows "Never" under **Last cascade**. Reading the runs takes `model_run:read`; the list is asked for them again every 10 seconds while the live stream is not connected.
+The health and the last cascade come from the runs of the models. A model that has not run shows **Never built**, and a pipeline none of whose models has run shows "Never" under **Last cascade**. Reading the runs takes `model_run:read`. Without it the list says so in a notice ("Each model's status and last run are not shown: they take `model_run:read` in this workspace. Ask whoever manages roles in this tenant."), and **Health** and **Last cascade** say "Not known" rather than **Never built** or "Never". If the runs could not be read for another reason, the notice says "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. The list is asked for them again every 10 seconds while the live stream is not connected.
 
 ## The Pipelines list
 

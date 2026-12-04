@@ -32,7 +32,7 @@ Both `--tenant` and `--workspace` are needed. Any of `--tenant`, `--workspace`, 
    Succeeded.
    ```
 
-   The first line names the pipeline run and the models in it. Each model prints a line when it ends: its status, and the rows its run added, changed and took away, or its error. A model that is running when the command looks prints `revenue/daily_by_clinic: running` first. A model that waits for the models it reads, or for a run of itself that is going, prints nothing until it runs. The command looks once a second, and ends with the pipeline run's status.
+   The first line names the pipeline run and the models in it. Each model prints a line when it ends: its status, and the rows its run added, changed and took away, or its error. A model that is running when the command looks prints `revenue/daily_by_clinic: running` first. A model that waits for the models it reads, or for a run of itself that is going, prints nothing until it runs. The command looks once a second, and ends with the pipeline run's status. A model whose tests failed prints `Nothing was kept.` when the run has no error to say.
 2. Run it with every model that reads it, directly or not:
 
    ```bash
@@ -85,6 +85,10 @@ revenue/clinic_summary: blocked. "revenue/daily_by_clinic", which it reads, did 
 Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows failed, so they were not kept: the table holds the rows it had. "clinic" holds a value not in its list in 1 row.
 ```
 
+## See a run again
+
+`volvel runs <pipeline run id> --tenant <slug> --workspace <slug>` shows a pipeline run, as `volvel run` started it: "Pipeline run of *model*: *status*", then a line for each model with how it ended, as the lines above say. `--json` prints `pipelineRun` and `modelRuns`. A script run's ID shows that run, as before.
+
 ## Exit codes
 
 | Code | When |
@@ -93,7 +97,7 @@ Failed. 2 models did not succeed. "revenue/daily_by_clinic": A test of the rows 
 | 1 | A model failed, failed its tests, or was blocked; or the run could not be started, as for a model that is not deployed. |
 | 2 | A flag the command does not take, or one that lacks its value. |
 | 3 | The run was canceled while the command followed it. |
-| 130 | You pressed :kbd[Ctrl+C] while it followed the run. The run goes on. |
+| 130 | You pressed :kbd[Ctrl+C] while it followed the run. The run goes on, and the command says how to see it: `volvel runs <pipeline run id> --tenant <slug> --workspace <slug>`, or the console's Runs. |
 
 A script can act on them:
 
@@ -113,7 +117,7 @@ The model you name runs even when it is paused. A paused model that the run reac
 
 - **`This needs --tenant <slug> and --workspace <slug>.`** A model run names both.
 - **`Say which model: volvel run <model> --tenant <slug> --workspace <slug> [--downstream | --to <model>]`.** The path of a model is missing.
-- **`There is no deployed model "revenue/nothing" in sandbox. Deploy it first, or check its path.`** The path is not a model of the workspace's deployed version. `volvel build` lists the paths of the models in the repository.
+- **`There is no deployed model "revenue/nothing" in sandbox. Deploy it first, or check its path.`** The path is not a model of the workspace's deployed version. `volvel build` lists the paths of the models in the repository. With `--to`, the path named is the one that is not deployed, whichever it is: the model you run or one of the models after it.
 - **`--downstream and --to cannot be used together.`** Use one.
 - **A refusal that names `model_run:write`.** Ask a workspace admin for it.
 - **`Could not run revenue/clinic_summary. "revenue/daily_by_clinic" does not read "revenue/clinic_summary", directly or not, so no run from it reaches it.`** A model named by `--to` does not read the model you ran. `--to` goes from the model you run to models that read it.

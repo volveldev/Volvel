@@ -33,3 +33,6 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | The model named runs even when paused; a paused model reached through it is skipped, the models after it run. | `kernel/pipelines.ts:170-174,308-310` | second agent, 2026-12-04 | holds |
 | A canceled pipeline run exits 3 and prints `Canceled.`; a failed one prints `Failed.` and the run's error. | `model-run.ts:40,165-171`; `follow.ts:161`; `kernel/pipelines.ts:355-365` | second agent, 2026-12-04 | holds |
 | The run records `from: cli` because the CLI sends `x-volvel-client: cli` on every request. | `cli.ts:128`; `routes/pipelines.ts:131-135` | second agent, 2026-12-04 | holds |
+| `volvel run <model> --to <unknown>` names the model the instance did not find | packages/cli/src/model-run.ts:107-109 | writer, from the code | holds |
+| Ctrl+C says `volvel runs <id> --tenant .. --workspace ..` shows the run | packages/cli/src/model-run.ts:187 | writer, from the code | holds |
+| `volvel runs <pipeline run id>` shows "Pipeline run of <model>: <status>" and a line per model; a model line with rows null and no error says "Nothing was kept." | packages/cli/src/model-run.ts:43-53,202-225 | writer, from the code | holds |

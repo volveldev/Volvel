@@ -41,3 +41,5 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | After **Run**, "Started a run of N models." with **Open the run** opening `pipeline-runs/<id>`, the pipeline run page | apps/console/src/pipelines/PipelineGraph.tsx:505-509 | writer, from the code | holds |
+| The drawer's section is labeled "Show only its neighborhood" | apps/console/src/pipelines/PipelineGraph.tsx:1260-1261 | writer, from the code | holds |
+| Without `model_run:read` the graph shows "Each model's status and last run are not shown: they take model_run:read in this workspace. Ask whoever manages roles in this tenant."; a failed read says "The runs of these models could not be read, so their statuses are not known. Try again." with Try again; each status then reads Not known | apps/console/src/kit/pipelines.tsx:350-373; apps/console/src/pipelines/PipelineGraph.tsx:638,1091 | writer, from the code | holds |

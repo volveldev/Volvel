@@ -75,3 +75,4 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | **Open full view** in a model run's inspector opens the pipeline run page | apps/console/src/screens/Runs.tsx:1297-1299 | writer, in a browser | holds |
 | Each model in the inspector links to its own run on that page | apps/console/src/screens/Runs.tsx:1277-1281 | writer, from the code | holds |
 | **Retry what failed…** in the row menu: a model run that is failed or canceled; asks to retry what failed; "Started again." with **Open it** | apps/console/src/screens/Runs.tsx:643-665; apps/console/src/screens/runAgain.ts:137-158 | writer, from the code | holds |
+| Cancel N queued is offered only with Kind not Flows or Models, a queued script run in the list, and `run:write`; Cancel by age... only with `run:write` or `flow_run:write` | apps/console/src/screens/Runs.tsx:1025-1039 | writer, from the code | holds |

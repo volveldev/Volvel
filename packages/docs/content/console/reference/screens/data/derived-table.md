@@ -19,7 +19,7 @@ A derived table is reached from **Data**, then **Tables**, where the list marks 
 | --- | --- |
 | Title and **Derived** | The table's path, and the tag **Derived**. The tag is fixed when the table is made. |
 | **New model reading this** | Opens [the model editor](../build/model-editor#a-new-model) on a new model whose **Reads** is this table. Every table that is not retired has it. |
-| The description line | The table's description, how many rows it holds, the sentence for who sees rows and how it is managed ("Managed as files."). |
+| The description line | The table's description, how many rows it holds, and the sentence for who sees rows. It does not say how the table is managed: the facts below say **In the console** or **In the repository**, as the model does. |
 
 ### The facts
 
@@ -53,7 +53,7 @@ The sentence "Built by *model*. Change the model, not the rows." links to the mo
 
 ### History
 
-The tab opens with how the model writes ("Replaces all rows.", "Adds rows." or "Merges on *key*.") and "Each run of the model writes its rows in one step: readers see the rows of the last good run until the next one ends." It then lists the runs, newest first, the newest 20.
+The tab opens with how the model writes ("Replaces all rows.", "Adds rows." or "Merges on *key*."), then what the last run that ended wrote ("Last run: 1,204 rows.", "Last run: 32 new, 118 changed." or "Last run: 40 added."), or "Not run yet." when no run has ended. A model whose runs the page does not know says nothing of them. Then "Each run of the model writes its rows in one step: readers see the rows of the last good run until the next one ends." It then lists the runs, newest first, the newest 20.
 
 | Column | What it shows |
 | --- | --- |

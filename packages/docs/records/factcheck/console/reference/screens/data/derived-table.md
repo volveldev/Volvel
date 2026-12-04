@@ -34,3 +34,5 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | In **History**, the time under **Started** links to `pipeline-runs/<pipeline run id>/models/<model run id>` when the run belongs to a pipeline run | apps/console/src/pipelines/DerivedTable.tsx:270-285 | writer, from the code | holds |
+| History's first sentence gives the write mode and the counts of the last run that ended ("Last run: ..."), "Not run yet." only when no run has ended, and nothing when the model's runs are not known | apps/console/src/pipelines/DerivedTable.tsx:242-250; apps/console/src/kit/pipelines.tsx:269-300 | writer, from the code | holds |
+| The header's description line is the description, the row count and who sees rows, with no "Managed as files" for a derived table; where the model is kept is the facts' In the console or In the repository | apps/console/src/screens/Data.tsx:2142-2146; apps/console/src/pipelines/DerivedTable.tsx:192; apps/console/src/kit/ownership.ts:13-15 | writer, from the code | holds |
