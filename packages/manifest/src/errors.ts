@@ -101,6 +101,11 @@ export const ERROR_CODES = {
     "The database is taking no changes",
     "Its disk may be full, or it is in maintenance. Reading still works. An operator needs to look.",
   ),
+  derived_table: code(
+    409,
+    "A model builds this table",
+    "Its rows are written only by the model's runs, never by people, scripts or apps. To change them, change the model. The response names it.",
+  ),
   data_location_unavailable: code(
     503,
     "The tenant's database cannot be reached",

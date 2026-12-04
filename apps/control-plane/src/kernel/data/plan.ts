@@ -45,6 +45,8 @@ export interface CatalogTable {
   managedIn?: string | null;
   /** The column that stands for a row where another table refers to it. */
   display?: string | null;
+  /** The path of the model that builds it, for a derived table (decision 0013). */
+  builtBy?: string | null;
   columns: CatalogColumn[];
 }
 
@@ -160,6 +162,14 @@ export function planTable(
   body: TableBody,
   /** The resource that declares the table. Its table is its own, whatever its name is now. */
   resourceId?: string,
+  options: {
+    /**
+     * A derived table's (decision 0013, section 4): its values come from its model's next run,
+     * so a column whose type changes in a way that is not a widening is retired, with its
+     * values, and a new one is added under the same name, where a table's would be an issue.
+     */
+    derived?: boolean;
+  } = {},
 ): Plan {
   const steps: Step[] = [];
   const issues: Plan["issues"] = [];
@@ -314,6 +324,12 @@ export function planTable(
     } else if (current.type !== want.type) {
       if (COLUMN_WIDENINGS[current.type]?.includes(want.type)) {
         steps.push({ op: "widen_column", ...target, to: want.type });
+      } else if (options.derived) {
+        steps.push({ op: "retire_column", ...target });
+        const physical = physicalColumnName(columnName, taken);
+        taken.add(physical);
+        steps.push({ op: "add_column", table: name, column: { ...want, physicalName: physical } });
+        continue;
       } else {
         issues.push({
           path: `${at}/type`,
@@ -405,9 +421,33 @@ export function describeChanges(before: CatalogTable[], after: CatalogTable[]): 
       lines.push(`Table ${table.name} brought back, with its rows.`);
     }
     const columns = new Map(old.columns.map((column) => [column.id, column]));
+    // A derived table's column whose type changed is retired and added again (decision 0013).
+    const retyped = new Map(
+      table.builtBy
+        ? table.columns.flatMap((column) => {
+            const previous = columns.get(column.id);
+            const added = table.columns.find(
+              (other) =>
+                !columns.has(other.id) && other.status === "active" && other.name === column.name,
+            );
+            return previous?.status === "active" && column.status === "retired" && added
+              ? [[column.id, added] as const]
+              : [];
+          })
+        : [],
+    );
+    const readded = new Set([...retyped.values()].map((column) => column.id));
     for (const column of table.columns) {
       const previous = columns.get(column.id);
       const at = `Table ${table.name}: column`;
+      const added = retyped.get(column.id);
+      if (added) {
+        lines.push(
+          `${at} ${column.name} changed from ${column.type} to ${added.type}. The values it had are kept in a retired column, and the model fills it at its next run.`,
+        );
+        continue;
+      }
+      if (readded.has(column.id)) continue;
       if (!previous) {
         if (column.status === "active") lines.push(`${at} ${column.name} added.`);
         continue;

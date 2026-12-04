@@ -161,6 +161,40 @@ describe("the generated types", () => {
     expect(diagnose(dir, ["src/wrong.ts", ENV_TYPES_FILE]).length).toBeGreaterThan(0);
   });
 
+  test("a derived table is read like a table, and a script that writes it does not compile (decision 0013)", async () => {
+    const model = {
+      "platform/open-clinics.model.yaml":
+        "schemaVersion: 1\nbody:\n  sql: |\n    select name from clinics where open\n",
+    };
+    const dir = await fixture({
+      ...model,
+      "src/reads.ts": `import type { ScriptContext } from "@volvel/sdk";
+export async function f(ctx: ScriptContext) {
+  const rows = await ctx.table("open-clinics").find();
+  const id: string = rows[0]!.id;
+  return [id, rows[0]!.name];
+}
+`,
+    });
+    const built = await buildRepository({ directory: dir, withoutAppSources: true });
+    await writeEnvTypes(dir, built.bundle.manifests);
+    expect(diagnose(dir, ["src/reads.ts", ENV_TYPES_FILE])).toEqual([]);
+    for (const call of [
+      'ctx.table("open-clinics").insert({ name: "a" })',
+      'ctx.table("open-clinics").update("x", { name: "a" })',
+    ]) {
+      const wrong = await fixture({
+        ...model,
+        "src/wrong.ts": `import type { ScriptContext } from "@volvel/sdk";\nexport const f = (ctx: ScriptContext) => ${call};\n`,
+      });
+      await writeEnvTypes(
+        wrong,
+        (await buildRepository({ directory: wrong, withoutAppSources: true })).bundle.manifests,
+      );
+      expect(diagnose(wrong, ["src/wrong.ts", ENV_TYPES_FILE]).length, call).toBeGreaterThan(0);
+    }
+  });
+
   test("a defineTable export keeps its own types beside the generated ones", async () => {
     const dir = await fixture({
       "src/phantom.ts": `import type { ScriptContext } from "@volvel/sdk";

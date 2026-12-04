@@ -438,6 +438,30 @@ function checkBody(
   }
 }
 
+/**
+ * The same checks of a model's columns as `checkModels` makes, on the names Postgres gives
+ * them when the model is deployed (#399): for a SELECT with a `*`, whose columns are known only
+ * then, and for any other, as the last word.
+ */
+export function describedColumnProblems(
+  model: ModelInput,
+  names: readonly string[],
+): ModelProblem[] {
+  const problems: ModelProblem[] = [];
+  checkColumns(
+    model,
+    {
+      sql: "",
+      tables: [],
+      reads: [],
+      parameters: 0,
+      columns: names.map((name) => ({ name, named: true })),
+    },
+    (field, message, sql) => problems.push(located(model, field, message, sql)),
+  );
+  return problems;
+}
+
 /** The columns the SELECT gives, and the body's names of them. */
 function checkColumns(
   model: ModelInput,

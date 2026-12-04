@@ -230,6 +230,17 @@ export function envDeclarations(manifests: readonly TypedManifest[]): string {
         tables.push(entry(manifest, `{ row: ${types.row}; insert: ${types.insert} }`));
         break;
       }
+      case "model":
+        // A derived table (decision 0013): read like any table, written only by its model, so
+        // nothing may be given to insert or update. Its columns are its SELECT's, which only
+        // Postgres can describe, so a row's values are not typed here.
+        tables.push(
+          entry(
+            manifest,
+            `{ row: { id: string; created_at: string; updated_at: string; [column: string]: unknown }; insert: never; builtBy: ${literal(manifest.path)} }`,
+          ),
+        );
+        break;
       case "event":
         events.push(entry(manifest, typeOfSchema(body.payload)));
         break;

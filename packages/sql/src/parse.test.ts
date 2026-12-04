@@ -68,6 +68,33 @@ describe("what a query may be", () => {
     const checked = await check("select /* set_config('app.principal','x',true) */ 1 -- drop");
     expect(flat(checked.sql)).toBe("SELECT 1");
   });
+
+  test("for a model, each table is read where its rows are, under the name the query gave it (decision 0012)", async () => {
+    const loans = {
+      schema: "ws_w1",
+      table: "t_loans",
+      columns: [
+        { name: "id", physical: "id" },
+        { name: "due", physical: "due__2" },
+      ],
+    };
+    const checked = await checkQuery(
+      `with late as (select id from loans where due < now())
+       select l.id, r.id as request from loans l
+       join "lending/requests" r on true
+       where l.id in (select id from late) and exists (select 1 from loans)`,
+      { ...scope, direct: new Map([["loans", loans]]) },
+    );
+    const sql = flat(checked.sql);
+    expect(checked.tables).toEqual(["lending/requests", "loans"]);
+    // Each of the three places loans is named becomes a subselect over its table.
+    expect(sql.match(/FROM \( SELECT id, due__2 AS due FROM ws_w1\.t_loans \)/g)).toHaveLength(3);
+    expect(sql).toContain("ws_w1.t_loans ) AS l");
+    expect(sql).toContain("ws_w1.t_loans ) AS loans");
+    // A table it is not given is read through its view, and a name the WITH defines is left alone.
+    expect(sql).toContain('q_w1."lending/requests" AS r');
+    expect(sql).toContain("FROM late");
+  });
 });
 
 describe("what a query may not be", () => {

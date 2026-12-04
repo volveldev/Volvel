@@ -6,6 +6,7 @@ export {
 } from "./allowed.js";
 export {
   checkModels,
+  describedColumnProblems,
   type ModelCheck,
   type ModelGraph,
   type ModelInput,
@@ -20,6 +21,7 @@ export {
 export {
   type CheckedQuery,
   checkQuery,
+  type DirectTable,
   type OutputColumn,
   QueryRefused,
   type QueryScope,

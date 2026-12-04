@@ -69,6 +69,7 @@ export async function loadCatalog(db: Db | Trx, workspaceId: string): Promise<Ca
     policy: table.policy,
     previousNames: table.previous_names,
     managedIn: table.managed_in,
+    builtBy: table.built_by,
     columns: columns
       .filter((column) => column.table_id === table.id)
       .map((column) => ({
@@ -157,19 +158,30 @@ async function dropRequired(
 const refuse = (table: string, column: string, message: string) =>
   conflict(`The table "${table}" cannot be changed: column "${column}" ${message}`);
 
+/** What makes a table a derived one (decision 0013): the definition its model's SELECT gives. */
+export interface DerivedTable {
+  /** The table its SELECT describes, with the model's rules, display, indexes and references. */
+  body: TableBody;
+  /** For a merge: the columns of its key, held unique with nulls taken as equal. */
+  key: string[] | null;
+}
+
 /**
  * Changes a workspace's tables to match one table's definition, in the
  * caller's transaction. Schema changes are transactional in Postgres, so if
- * anything later in the deploy fails, none of this happened.
+ * anything later in the deploy fails, none of this happened. A model's derived
+ * table is changed by the same steps (`derived`), marked as its model's.
  */
 export async function applyTable(
   trx: Trx,
   role: string,
   resource: AppliedResource,
+  derived?: DerivedTable,
 ): Promise<Step[]> {
-  const body = resource.body as unknown as TableBody;
+  const body = derived?.body ?? (resource.body as unknown as TableBody);
   const catalog = await loadCatalog(trx, resource.workspaceId);
-  const plan = planTable(catalog, resource.path, body, resource.id);
+  const plan = planTable(catalog, resource.path, body, resource.id, { derived: !!derived });
+  refuseCrossing(catalog, plan.steps, resource.path, !!derived);
   if (plan.issues.length > 0) {
     throw badRequest(
       `The table "${resource.path}" cannot be changed as its definition asks.`,
@@ -205,17 +217,37 @@ export async function applyTable(
     await setPolicy(trx, role, schema, before, before.policy as TablePolicy);
   }
 
-  // The catalog row always points at the resource that declares the table.
+  // The catalog row always points at the resource that declares the table, and a derived one
+  // at the model that builds it: renamed with it, and refused by every row write (decision 0013).
   await trx
     .updateTable("data_table")
-    .set({ resource_id: resource.id })
+    .set({ resource_id: resource.id, built_by: derived ? resource.path : null })
     .where("workspace_id", "=", resource.workspaceId)
     .where("name", "=", resource.path)
     .where("status", "=", "active")
     .execute();
   await reconcileIndexes(trx, resource.workspaceId, resource.path, body.indexes ?? []);
+  await reconcileKey(trx, resource.workspaceId, resource.path, derived?.key ?? null);
   await reconcileReferences(trx, resource.workspaceId, false);
   return plan.steps;
+}
+
+/**
+ * Refuses a plan that would give a model a table people and apps wrote, or give a table the rows
+ * a model built: one that was retired, or renamed from, at the path. A derived table is never
+ * made editable (decision 0013, open question 2), and a model builds a table of its own.
+ */
+function refuseCrossing(catalog: CatalogTable[], steps: Step[], path: string, derived: boolean) {
+  for (const step of steps) {
+    if (step.op !== "rename_table" && step.op !== "restore_table") continue;
+    const table = catalog.find((candidate) => candidate.id === step.tableId);
+    if (!table || !!table.builtBy === derived) continue;
+    throw conflict(
+      table.builtBy
+        ? `The table "${path}" cannot take the place of "${table.name}", which the model "${table.builtBy}" built: its rows are the model's, and are never changed by hand. Give the table another path, or delete "${table.name}" for good first.`
+        : `The model "${path}" cannot build the table "${table.name}": its rows were written by people and apps, and a model builds a table of its own. Give the model another path, or delete "${table.name}" for good first.`,
+    );
+  }
 }
 
 async function activeTable(trx: Trx, workspaceId: string, name: string) {
@@ -1091,6 +1123,54 @@ async function reconcileIndexes(
   }
 }
 
+/**
+ * Holds a merge model's key unique (decision 0013, section 5): one index `ux_<hash>` on its
+ * columns, with nulls taken as equal, so a key that holds a null merges into one row. Any other
+ * key index the platform made goes. A key the rows already there repeat is refused, by name.
+ */
+async function reconcileKey(
+  trx: Trx,
+  workspaceId: string,
+  tableName: string,
+  key: readonly string[] | null,
+) {
+  const schema = workspaceSchema(workspaceId);
+  const table = await activeTable(trx, workspaceId, tableName);
+  const columns = await trx
+    .selectFrom("data_column")
+    .select(["name", "physical_name"])
+    .where("table_id", "=", table.id)
+    .where("status", "=", "active")
+    .execute();
+  const physical = (key ?? []).map(
+    (name) => columns.find((column) => column.name === name)?.physical_name ?? name,
+  );
+  const wanted = key ? constraintName("ux", table.physical_name, physical.join(",")) : null;
+  const existing = await sql<{ indexname: string }>`
+    select indexname from pg_indexes
+    where schemaname = ${schema} and tablename = ${table.physical_name} and indexname like 'ux\\_%'
+  `.execute(trx);
+  for (const { indexname } of existing.rows) {
+    if (indexname !== wanted) await sql`drop index ${sql.id(schema, indexname)}`.execute(trx);
+  }
+  if (!wanted || existing.rows.some((row) => row.indexname === wanted)) return;
+  const target = sql.id(schema, table.physical_name);
+  const ids = sql.join(physical.map((column) => sql.id(column)));
+  // Grouped, nulls are one value, as the index will take them.
+  const repeated = await sql<{ n: string }>`
+    select count(*) as n from (select 1 from ${target} group by ${ids} having count(*) > 1) as r
+  `.execute(trx);
+  const count = Number(repeated.rows[0]?.n ?? 0);
+  if (count > 0) {
+    throw conflict(
+      `The model "${tableName}" merges on (${(key ?? []).join(", ")}), and the rows its table holds already repeat ${count === 1 ? "one key" : `${count} keys`}, so a run could not tell them apart. Keep the key it had, or give the model another path, to build a new table.`,
+    );
+  }
+  await sql`
+    create unique index ${sql.id(wanted)} on ${target} (${ids}) nulls not distinct
+  `.execute(trx);
+}
+
 /** What each rule is in a constraint, and the letter Postgres keeps for it. */
 const ON_DELETE: Record<OnDelete, { sql: string; code: string }> = {
   // Plain, as every reference was made before the rule could be said.
@@ -1255,6 +1335,8 @@ export async function restoreRules(
   role: string,
   workspaceId: string,
   indexes: Map<string, string[][]>,
+  /** The keys of the merge models, by the path of their table. */
+  keys: Map<string, string[]> = new Map(),
 ) {
   const schema = workspaceSchema(workspaceId);
   for (const table of await loadCatalog(trx, workspaceId)) {
@@ -1305,6 +1387,7 @@ export async function restoreRules(
     );
     if (table.status === "active") {
       await reconcileIndexes(trx, workspaceId, table.name, indexes.get(table.name) ?? []);
+      await reconcileKey(trx, workspaceId, table.name, keys.get(table.name) ?? null);
     }
   }
   await reconcileReferences(trx, workspaceId, true);

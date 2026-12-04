@@ -155,6 +155,7 @@ alter table data_column add column if not exists on_delete text;
 alter table data_column add column if not exists position integer;
 alter table data_table add column if not exists display_column text;
 alter table data_table add column if not exists managed_in text;
+alter table data_table add column if not exists built_by text;
 ${CHANGES}`;
 
 /**

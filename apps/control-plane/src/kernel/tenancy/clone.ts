@@ -19,6 +19,7 @@ import { adoptBundle } from "../execution/promote.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { modelRanks } from "../models.js";
 import { putResource } from "../resources.js";
 import { revealSecret, setSecret } from "../secrets.js";
 
@@ -355,15 +356,18 @@ async function copyWorkspace(
     report.resources += deployed.summary.created;
   }
 
-  // What was made in the console is not in any bundle.
-  const made = (
-    await trx
-      .selectFrom("resource")
-      .select(["path", "kind", "key", "title", "meta", "schema_version", "body"])
-      .where("workspace_id", "=", source.id)
-      .where("ownership", "=", "ui")
-      .execute()
-  ).sort((a, b) => order(a.kind) - order(b.kind));
+  // What was made in the console is not in any bundle. A model comes after the models it reads.
+  const unsorted = await trx
+    .selectFrom("resource")
+    .select(["path", "kind", "key", "title", "meta", "schema_version", "body"])
+    .where("workspace_id", "=", source.id)
+    .where("ownership", "=", "ui")
+    .execute();
+  const modelRank = await modelRanks(unsorted);
+  const made = unsorted.sort(
+    (a, b) =>
+      order(a.kind) - order(b.kind) || (modelRank.get(a.path) ?? 0) - (modelRank.get(b.path) ?? 0),
+  );
   // The copy has the roles and bindings the console made, so it changes who holds what in a
   // new workspace: whoever clones needs what making them needs, as a deploy of them would.
   await requireToChangeAccessByDeploy(
