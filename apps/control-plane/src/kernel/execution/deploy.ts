@@ -24,6 +24,7 @@ import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
+import { modelRanks, refreshDerivedTables } from "../models.js";
 import { renamePathState, swapPath } from "../rename.js";
 import { deleteResource, putResource } from "../resources.js";
 import {
@@ -534,10 +535,17 @@ export async function deployBundle(
   }
 
   // What a resource refers to is applied before it, whatever the paths sort as: a trigger
-  // before the script it starts, a schedule before the flow. Within a kind, paths keep their order.
+  // before the script it starts, a schedule before the flow. Within a kind, paths keep their
+  // order, but for models: a model's table is built after the tables of the models it reads.
+  const modelRank = await modelRanks(content.manifests);
   const inOrder = content.manifests
     .map((manifest, index) => ({ manifest, index }))
-    .sort((a, b) => applyRank(a.manifest.kind) - applyRank(b.manifest.kind) || a.index - b.index)
+    .sort(
+      (a, b) =>
+        applyRank(a.manifest.kind) - applyRank(b.manifest.kind) ||
+        (modelRank.get(a.manifest.path) ?? 0) - (modelRank.get(b.manifest.path) ?? 0) ||
+        a.index - b.index,
+    )
     .map(({ manifest }) => manifest);
   for (const manifest of inOrder) {
     const stored = matched.get(manifest);
@@ -862,6 +870,9 @@ export async function deployBundle(
     );
   }
 
+  // Every table is in place, so each model's table is made what its SELECT gives now: one whose
+  // model did not change may read a table that did (#399).
+  await refreshDerivedTables(kernel.hooks, trx, workspace);
   // Every table is in place now, so a reference to a table that is not there is a mistake.
   await reconcileReferences(data, workspace.id, true);
   // And a rule that reads a column through a reference finds it.
@@ -1125,7 +1136,7 @@ const KIND_ORDER = [
   "variable",
   "table",
   "query",
-  // After the tables it reads. Among models, the order is the graph's (#399).
+  // After the tables it reads. Among models, the order is the graph's (`modelRanks`).
   "model",
   "data_source",
   "event",

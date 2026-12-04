@@ -370,6 +370,12 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   columnCount: Type.Integer(),
                   rowCount: Type.Integer(),
                   policy: AnyObject,
+                  builtBy: Type.Optional(
+                    Type.Union([Type.String(), Type.Null()], {
+                      description:
+                        "For a derived table, the path of the model that builds it (decision 0013): its rows are read like any table's, and written only by the model's runs.",
+                    }),
+                  ),
                   draft: Type.Optional(
                     Type.Union(
                       [
@@ -437,6 +443,7 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               description: body.description ?? "",
               status: "draft",
               managedIn: "ui",
+              builtBy: null,
               columnCount: Object.keys(body.columns ?? {}).length,
               rowCount: 0,
               policy: body.policy ?? { type: "open" },
@@ -474,6 +481,12 @@ export function dataRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               status: Type.String(),
               managedIn: Type.String(),
               policy: AnyObject,
+              builtBy: Type.Optional(
+                Type.Union([Type.String(), Type.Null()], {
+                  description:
+                    "For a derived table, the path of the model that builds it (decision 0013): its rows are read like any table's, and written only by the model's runs.",
+                }),
+              ),
               display: Type.Optional(
                 Type.Union([NullableString], {
                   description: "The column that stands for a row where another table refers to it.",

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type FileHandle, open } from "node:fs/promises";
 import { isId, sql } from "@volvel/db";
-import { COLUMN_TYPES } from "@volvel/manifest";
+import { COLUMN_TYPES, MODEL_KIND } from "@volvel/manifest";
 import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, workspaceSchema } from "../data/apply.js";
@@ -856,19 +856,28 @@ export async function importTenant(
         }
       }
       const indexes = new Map<string, Map<string, string[][]>>();
+      // A merge model's key is held unique by an index of its own (decision 0013, section 5).
+      const keys = new Map<string, Map<string, string[]>>();
       const definitions = await trx
         .selectFrom("resource")
-        .select(["workspace_id", "path", "body"])
+        .select(["workspace_id", "kind", "path", "body"])
         .where("tenant_id", "=", tenantId)
-        .where("kind", "=", "table")
+        .where("kind", "in", ["table", MODEL_KIND])
         .execute();
       for (const definition of definitions) {
         const ofWorkspace = indexes.get(definition.workspace_id) ?? new Map();
-        ofWorkspace.set(
-          definition.path,
-          (definition.body as { indexes?: string[][] }).indexes ?? [],
-        );
+        const body = definition.body as {
+          indexes?: string[][];
+          writeMode?: string;
+          mergeKey?: string[];
+        };
+        ofWorkspace.set(definition.path, body.indexes ?? []);
         indexes.set(definition.workspace_id, ofWorkspace);
+        if (definition.kind === MODEL_KIND && body.writeMode === "merge" && body.mergeKey) {
+          const keyed = keys.get(definition.workspace_id) ?? new Map();
+          keyed.set(definition.path, body.mergeKey);
+          keys.set(definition.workspace_id, keyed);
+        }
       }
       for (const workspace of manifest.workspaces) {
         const catalog = await restoreStructure(data, store.role, workspace.id);
@@ -885,6 +894,7 @@ export async function importTenant(
             store.role,
             workspace.id,
             indexes.get(workspace.id) ?? new Map(),
+            keys.get(workspace.id) ?? new Map(),
           );
         }
       }

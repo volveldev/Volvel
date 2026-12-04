@@ -1,0 +1,262 @@
+import { CompiledQuery, sql } from "@volvel/db";
+import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
+import {
+  checkModels,
+  checkQuery,
+  type DirectTable,
+  describedColumnProblems,
+  QueryRefused,
+} from "@volvel/sql";
+import type { ProblemIssue } from "../../problem.js";
+import type { Trx } from "../audit.js";
+import { badRequest } from "../errors.js";
+import type { AppliedResource } from "../kinds.js";
+import { modelIssue } from "../models.js";
+import { applyTable, loadCatalog, workspaceSchema } from "./apply.js";
+import type { CatalogTable, Step } from "./plan.js";
+import { querySchema } from "./query/view-name.js";
+
+/**
+ * A model's derived table (decision 0013): a custom table whose columns are the ones its SELECT
+ * gives. At deploy, in the deploy's transaction and the tenant's data store, Postgres describes
+ * the SELECT, rebuilt to read its inputs where their rows are (decision 0012, section 2). The
+ * description becomes a table's definition, and the table is changed to it by the same steps as
+ * any table, with one difference: a type change that is not a widening retires the column, its
+ * values kept, and adds it again, for the model's next run to fill.
+ */
+
+/** The columns every table has of its own, in front of the ones a definition gives. */
+const SYSTEM = ["id", "created_at", "updated_at"];
+
+/** The temporary view a SELECT is described through: made and dropped in the deploy's transaction. */
+const DESCRIBED = "vx_model_described";
+
+/** A column of the SELECT, as Postgres describes it. */
+interface DescribedColumn {
+  name: string;
+  /** `pg_type.typname`: `int8`, `_text` for an array of text. */
+  type: string;
+  /** As Postgres writes the type for a person: `bigint`, `text[]`. */
+  shown: string;
+  /** `pg_type.typcategory`: `A` for an array. */
+  category: string;
+}
+
+/** Postgres's types, by `typname`, and the column type each becomes. Anything else is refused. */
+const COLUMN_TYPE: Record<string, ColumnType> = {
+  int2: "integer",
+  int4: "integer",
+  int8: "integer",
+  float4: "number",
+  float8: "number",
+  // What `sum`, `avg` and a literal `1.5` give. The platform has no exact decimal (owner, 0.10).
+  numeric: "number",
+  text: "text",
+  varchar: "text",
+  bpchar: "text",
+  name: "text",
+  bool: "boolean",
+  timestamptz: "timestamp",
+  date: "date",
+  json: "json",
+  jsonb: "json",
+  uuid: "uuid",
+};
+
+/** Why a column of a type the table cannot hold is refused, with what to write instead. */
+function unheld(column: DescribedColumn): string {
+  if (column.type === "timestamp") {
+    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: \`${column.name} at time zone 'UTC'\`.`;
+  }
+  const cast =
+    column.category === "A"
+      ? `\`to_jsonb(${column.name})\` for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
+      : `\`${column.name}::text\``;
+  return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
+}
+
+/** An issue of a model's deploy, in the shape of a model's other problems (`modelIssue`). */
+const issue = (path: string, field: string, message: string): ProblemIssue =>
+  modelIssue({ model: path, field, message });
+
+/**
+ * Each table of the catalog as a model reads it: straight from its rows, with its live columns
+ * under the names they have now (decision 0012, section 2).
+ */
+export function directTables(
+  catalog: readonly CatalogTable[],
+  workspaceId: string,
+): Map<string, DirectTable> {
+  const schema = workspaceSchema(workspaceId);
+  return new Map(
+    catalog
+      .filter((table) => table.status === "active")
+      .map((table) => [
+        table.name,
+        {
+          schema,
+          table: table.physicalName,
+          columns: [
+            ...SYSTEM.map((name) => ({ name, physical: name })),
+            ...table.columns
+              .filter((column) => column.status === "active")
+              .map((column) => ({ name: column.name, physical: column.physicalName })),
+          ],
+        },
+      ]),
+  );
+}
+
+/**
+ * A model's SELECT checked and written again to read its inputs where their rows are. Refused
+ * with the query's own words when it names what the workspace does not have.
+ */
+export async function rebuiltSelect(
+  path: string,
+  body: ModelBody,
+  catalog: readonly CatalogTable[],
+  workspaceId: string,
+): Promise<string> {
+  const direct = directTables(catalog, workspaceId);
+  try {
+    const checked = await checkQuery(body.sql, {
+      schema: querySchema(workspaceId),
+      tables: new Set(direct.keys()),
+      direct,
+    });
+    return checked.sql;
+  } catch (error) {
+    if (!(error instanceof QueryRefused)) throw error;
+    // Said as the one model check says it, with the names it may have meant.
+    const { problems } = await checkModels([{ path, body }], { tables: new Set(direct.keys()) });
+    throw badRequest(
+      "The model is not valid.",
+      problems.length > 0
+        ? problems.map(modelIssue)
+        : [
+            modelIssue({
+              model: path,
+              field: "/body/sql",
+              message: error.message.replace("A query reads", "A model's SQL reads"),
+              ...(error.line !== undefined && error.column !== undefined
+                ? { sql: { line: error.line, column: error.column } }
+                : {}),
+            }),
+          ],
+    );
+  }
+}
+
+/**
+ * The columns a SELECT gives, named and typed as Postgres describes them, through a temporary
+ * view made and dropped in the caller's transaction. Making a view analyses the statement and
+ * runs none of it, so nothing is read and nothing a row would raise is raised.
+ */
+async function describe(trx: Trx, path: string, select: string): Promise<DescribedColumn[]> {
+  await sql`drop view if exists pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
+  try {
+    // The SELECT is the one `checkQuery` wrote again from its tree, as a query runs it (run.ts).
+    await trx.executeQuery(
+      CompiledQuery.raw(
+        `create temporary view "${DESCRIBED}" as select * from (${select}) as vx_m`,
+      ),
+    );
+  } catch (error) {
+    const { code, message } = error as { code?: string; message?: string };
+    // A name given twice cannot be a view's column, as it cannot be a table's.
+    const said =
+      code === "42701"
+        ? `${(message ?? "").replace(/^column "([^"]+)" specified more than once$/, "The SELECT gives `$1` twice")}. Name one of them otherwise with AS.`
+        : `Postgres cannot run it: ${message ?? "it failed"}.`;
+    throw badRequest(`The model "${path}" cannot build its table.`, [
+      issue(path, "/body/sql", said),
+    ]);
+  }
+  const described = await sql<DescribedColumn>`
+    select a.attname::text as name, t.typname::text as type,
+      format_type(a.atttypid, a.atttypmod) as shown, t.typcategory::text as category
+    from pg_attribute a join pg_type t on t.oid = a.atttypid
+    where a.attrelid = ${`pg_temp.${DESCRIBED}`}::regclass and a.attnum > 0 and not a.attisdropped
+    order by a.attnum
+  `.execute(trx);
+  await sql`drop view pg_temp.${sql.id(DESCRIBED)}`.execute(trx);
+  return described.rows;
+}
+
+/**
+ * What a model's derived table is to be, from its SELECT as described: each column typed as the
+ * table types it, with the model's notes, references, rules, display and indexes. Every problem is
+ * said at once, in the words `checkModels` uses for the same ones.
+ */
+export function derivedBody(
+  path: string,
+  body: ModelBody,
+  described: readonly DescribedColumn[],
+): TableBody {
+  const issues: ProblemIssue[] = describedColumnProblems(
+    { path, body },
+    described.map((column) => column.name),
+  ).map(modelIssue);
+  const columns: Record<string, TableColumn> = {};
+  for (const column of described) {
+    if (columns[column.name] || SYSTEM.includes(column.name)) continue;
+    const type = COLUMN_TYPE[column.type];
+    if (!type) {
+      issues.push(issue(path, "/body/sql", unheld(column)));
+      continue;
+    }
+    const note = body.columns?.[column.name];
+    const references = note?.references;
+    if (references !== undefined && type !== "uuid") {
+      issues.push(
+        issue(
+          path,
+          `/body/columns/${column.name}/references`,
+          `\`${column.name}\` is ${column.shown}: only a uuid column holds the IDs of another table's rows.`,
+        ),
+      );
+    }
+    columns[column.name] = {
+      type: references !== undefined && type === "uuid" ? "reference" : type,
+      ...(note?.description ? { description: note.description } : {}),
+      // A derived table never stops a row of what it reads being deleted (decision 0013, 5).
+      ...(references !== undefined && type === "uuid"
+        ? { references, onDelete: "set_null" as const }
+        : {}),
+    };
+  }
+  if (issues.length > 0) {
+    throw badRequest(`The model "${path}" cannot build its table.`, issues);
+  }
+  return {
+    columns,
+    ...(body.description ? { description: body.description } : {}),
+    ...(body.rules ? { policy: body.rules } : {}),
+    ...(body.indexes ? { indexes: body.indexes } : {}),
+    ...(body.display ? { display: body.display } : {}),
+    ...(body.renamedFrom ? { renamedFrom: body.renamedFrom } : {}),
+  };
+}
+
+/**
+ * Creates or changes a model's derived table to what its SELECT gives now, in the caller's
+ * transaction and data store. The tables it reads, and the derived tables of the models it
+ * reads, must be in place first: a deploy applies models in the graph's order, after tables.
+ */
+export async function applyDerivedTable(
+  trx: Trx,
+  role: string,
+  resource: AppliedResource,
+): Promise<Step[]> {
+  const body = resource.body as unknown as ModelBody;
+  const catalog = await loadCatalog(trx, resource.workspaceId);
+  // Its own table is not one it reads: `checkModels` refuses a model that reads itself.
+  const inputs = catalog.filter(
+    (table) => table.name !== resource.path && table.resourceId !== resource.id,
+  );
+  const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
+  const described = await describe(trx, resource.path, select);
+  const table = derivedBody(resource.path, body, described);
+  const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
+  return applyTable(trx, role, resource, { body: table, key });
+}

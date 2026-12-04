@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { dashboardKind, enumColor, type QueryBody, type VisualQuery } from "@volvel/manifest";
+import {
+  dashboardKind,
+  enumColor,
+  MODEL_KIND,
+  type QueryBody,
+  type VisualQuery,
+} from "@volvel/manifest";
 import { ALLOWED_FUNCTIONS } from "@volvel/sql";
 import { Type } from "typebox";
 import { check } from "../kernel/authorize.js";
@@ -180,6 +186,12 @@ export const queryRoutes =
               tables: Type.Array(
                 Type.Object({
                   name: Type.String(),
+                  builtBy: Type.Optional(
+                    Type.Union([Type.String(), Type.Null()], {
+                      description:
+                        "For a derived table, the path of the model that builds it (decision 0013): its rows are read like any table's, and written only by the model's runs.",
+                    }),
+                  ),
                   inSql: Type.Boolean({
                     description:
                       "Whether a query can name the table. A path of more than 63 bytes can be put on a page, and cannot be written in SQL.",
@@ -248,7 +260,8 @@ export const queryRoutes =
               .selectFrom("resource")
               .select(["path", "body"])
               .where("workspace_id", "=", params.w)
-              .where("kind", "=", "table")
+              // A derived table's notes are its model's (decision 0013).
+              .where("kind", "in", ["table", MODEL_KIND])
               .execute()
           ).map((one) => [
             one.path,
@@ -265,6 +278,7 @@ export const queryRoutes =
           if (!allowed) continue;
           tables.push({
             name: table.name,
+            builtBy: table.builtBy ?? null,
             // A path too long for Postgres to keep whole cannot be written in SQL, only put on a page.
             inSql: namedInSql(table.name),
             display: table.display ?? null,

@@ -873,6 +873,8 @@ export interface DataTableTable {
   display_column: string | null;
   /** Where the table was managed (`code` or `ui`) when it was retired. Null while it is active. */
   managed_in: string | null;
+  /** The path of the model that builds it, for a derived table (decision 0013). Null for a custom table. */
+  built_by: string | null;
 }
 
 /**

@@ -40,6 +40,26 @@ export interface RowTarget {
   resourceId: string | null;
   /** The column that stands for a row where another table refers to it. */
   display?: string | null;
+  /** For a derived table, the path of the model that builds it: no person or app writes it. */
+  builtBy?: string | null;
+}
+
+/**
+ * The one refusal of a write to a derived table (decision 0013, section 2), made by each of the
+ * four row writes, which every way a person, a script, a page or an app writes rows reaches.
+ * The model's run writes with its own statement, and never comes here.
+ */
+export function derivedTableRefusal(builtBy: string): HttpError {
+  return new HttpError(
+    409,
+    "derived_table",
+    `Built by ${builtBy}. Change the model, not the rows.`,
+  );
+}
+
+/** Refuses a write to a table a model builds. */
+export function refuseDerived(target: Pick<RowTarget, "builtBy">): void {
+  if (target.builtBy) throw derivedTableRefusal(target.builtBy);
 }
 
 const SYSTEM: ColumnMeta[] = [
@@ -101,6 +121,7 @@ export async function describeTable(
     policy: table.policy,
     resourceId: table.resource_id,
     display: table.display_column,
+    builtBy: table.built_by,
     columns: [
       ...SYSTEM,
       ...columns.map((column) => ({
@@ -1211,6 +1232,7 @@ export async function insertRows(
   inputs: unknown[],
   scope: DataScope,
 ): Promise<Row[]> {
+  refuseDerived(target);
   if (inputs.length === 0) return [];
   const rows = inputs.map((input, index) =>
     validate(target, input, inputs.length === 1 ? null : index, true),
@@ -1264,6 +1286,7 @@ export async function updateRow(
   id: string,
   patch: unknown,
 ): Promise<Row> {
+  refuseDerived(target);
   // A value a list no longer offers may stay in a row that holds it: the row is read for that.
   const mayKeep =
     typeof patch === "object" &&
@@ -1294,6 +1317,7 @@ export async function updateRow(
 }
 
 export async function deleteRow(db: AnyDb, target: RowTarget, id: string): Promise<void> {
+  refuseDerived(target);
   const result = await sql`
     delete from ${sql.id(target.schema, target.table)}
     where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
@@ -1311,6 +1335,7 @@ export async function deleteRows(
   target: RowTarget,
   ids: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
+  refuseDerived(target);
   const key = keyColumn(target);
   // A key that cannot be one names no row: it is missing, and does not stop the others.
   const keys = ids.filter((id) => isKey(target, id));

@@ -10,6 +10,7 @@ import {
 import type { ProblemIssue } from "../problem.js";
 import type { Db, Trx } from "./audit.js";
 import { badRequest } from "./errors.js";
+import type { KindHook } from "./kinds.js";
 
 /**
  * The control plane's side of the one model check (`checkModels` in
@@ -38,7 +39,59 @@ export function modelIssue(problem: ModelProblem): ProblemIssue {
   };
 }
 
-/** The paths of the workspace's custom tables and of its models, as they are deployed. */
+/**
+ * Where each model comes in the order their derived tables are built (#399): a model after the
+ * models it reads, as the graph orders them. A model in a circle, which a deploy refuses, last.
+ */
+export async function modelRanks(
+  models: readonly { kind: string; path: string; body: unknown }[],
+): Promise<Map<string, number>> {
+  const inputs = models
+    .filter((one) => one.kind === MODEL_KIND)
+    .map((one) => ({ path: one.path, body: one.body as ModelBody }));
+  if (inputs.length === 0) return new Map();
+  const { graph } = await checkModels(inputs, { tables: new Set(), anyTable: true });
+  const ranks = new Map(graph.order.map((path, index) => [path, index]));
+  for (const one of inputs) if (!ranks.has(one.path)) ranks.set(one.path, ranks.size);
+  return ranks;
+}
+
+/**
+ * Makes every deployed model's derived table what its SELECT gives now, in the graph's order:
+ * one whose model did not change may read a table that did (#399). Run once a deploy has put
+ * everything else in place. A table that is already right is left as it is.
+ */
+export async function refreshDerivedTables(
+  hooks: Map<string, KindHook>,
+  trx: Trx,
+  workspace: { id: string; tenantId: string },
+): Promise<void> {
+  const rows = await trx
+    .selectFrom("resource")
+    .select(["id", "kind", "path", "body"])
+    .where("workspace_id", "=", workspace.id)
+    .where("kind", "=", MODEL_KIND)
+    .execute();
+  if (rows.length === 0) return;
+  const ranks = await modelRanks(rows);
+  rows.sort((a, b) => (ranks.get(a.path) ?? 0) - (ranks.get(b.path) ?? 0));
+  for (const row of rows) {
+    await hooks.get(MODEL_KIND)?.apply(trx, {
+      id: row.id,
+      tenantId: workspace.tenantId,
+      workspaceId: workspace.id,
+      path: row.path,
+      body: row.body,
+    });
+  }
+}
+
+/**
+ * The paths of the workspace's custom tables and of its models, as they are deployed, that a
+ * bundle may leave out and keep: those made in the console. One kept in the repository that a
+ * bundle leaves out is removed by its deploy, so it is not beside the bundle (#399: a model
+ * renamed in a bundle names its old path, which the deploy removes).
+ */
 export async function workspaceTablePaths(
   db: Db | Trx,
   workspaceId: string,
@@ -48,6 +101,7 @@ export async function workspaceTablePaths(
     .select(["kind", "path"])
     .where("workspace_id", "=", workspaceId)
     .where("kind", "in", ["table", MODEL_KIND])
+    .where("ownership", "!=", "code")
     .execute();
   return {
     tables: rows.filter((row) => row.kind === "table").map((row) => row.path),

@@ -5,6 +5,7 @@
  * assistant.
  */
 import { sql } from "@volvel/db";
+import { MODEL_KIND } from "@volvel/manifest";
 import { forbiddenBecause } from "../errors.js";
 import type { RequestContext } from "../http.js";
 import { findWorkspace } from "../http.js";
@@ -20,6 +21,7 @@ import {
   type PointedTable,
   type PointedTables,
   type RowTarget,
+  refuseDerived,
   scopeFor,
 } from "./rows.js";
 
@@ -104,6 +106,8 @@ export async function enterTable(
   };
   await reader.authorize(`data:${verb}`, at);
   const target = await describeTable(data, params.w, table);
+  // A derived table is its model's to write: refused before any file is kept for a row.
+  if (verb === "write") refuseDerived(target);
   const scope: DataScope = await scopeFor(
     kernel,
     params.t,
@@ -199,7 +203,8 @@ export async function tableList(kernel: Kernel, params: TablePlace) {
     .selectFrom("resource")
     .select(["path", "body", "ownership"])
     .where("workspace_id", "=", params.w)
-    .where("kind", "=", "table")
+    // A derived table is declared by its model, at the same path (decision 0013).
+    .where("kind", "in", ["table", MODEL_KIND])
     .execute();
   const items = [];
   for (const table of catalog) {
@@ -216,6 +221,7 @@ export async function tableList(kernel: Kernel, params: TablePlace) {
       columnCount: table.columns.filter((column) => column.status === "active").length,
       rowCount: await rowCount(kernel, params, table.physicalName),
       policy: table.policy as Record<string, unknown>,
+      builtBy: table.builtBy ?? null,
     });
   }
   return items;
@@ -246,7 +252,7 @@ export async function tableDetail(
     .selectFrom("resource")
     .select(["ownership", "body"])
     .where("workspace_id", "=", params.w)
-    .where("kind", "=", "table")
+    .where("kind", "in", ["table", MODEL_KIND])
     .where("path", "=", name)
     .executeTakeFirst();
   // What the table and its columns are for is in its definition, not in the catalog.
@@ -295,6 +301,7 @@ export async function tableDetail(
     status: table.status,
     managedIn: (table.status === "active" ? resource?.ownership : table.managedIn) ?? "code",
     policy: table.policy as Record<string, unknown>,
+    builtBy: table.builtBy ?? null,
     display: table.display ?? null,
     ...(defined.indexes && defined.indexes.length > 0 ? { indexes: defined.indexes } : {}),
     rowCount: await rowCount(kernel, params, table.physicalName),

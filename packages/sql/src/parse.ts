@@ -72,6 +72,23 @@ export interface QueryScope {
    * names are in place. What is written again is then for reading, not running.
    */
   anyTable?: boolean;
+  /**
+   * For a model (decision 0012, section 2): the tables to read where their rows are, not through
+   * their views. Each table named here is written again as a subselect over the table itself,
+   * giving its live columns under the names they have now, as its view would. A model then holds
+   * no view, and the views can be made again while it runs.
+   */
+  direct?: ReadonlyMap<string, DirectTable>;
+}
+
+/** Where a table's rows are, and its live columns, for a query that reads it directly. */
+export interface DirectTable {
+  /** The schema the table is in. */
+  schema: string;
+  /** Its name in that schema. */
+  table: string;
+  /** Each column under the name a query calls it, and the name it has in the table. `id` and the times included. */
+  columns: readonly { name: string; physical: string }[];
 }
 
 type Node = Record<string, unknown>;
@@ -183,6 +200,8 @@ class Walk {
   /** Each place a table is named, in the order they come. */
   readonly reads: TableRead[] = [];
   parameters = 0;
+  /** The names in FROM to read directly (`QueryScope.direct`), by the node that names them. */
+  readonly direct = new Map<Node, DirectTable>();
   readonly #source: string;
   readonly #scope: QueryScope;
 
@@ -334,8 +353,11 @@ class Walk {
     this.tables.add(name);
     const at = this.at(body) ?? { line: 1, column: 1 };
     this.reads.push({ name, ...at });
+    const direct = this.#scope.direct?.get(name);
+    // Read where its rows are: the node is written again as a subselect, once the walk is done.
+    if (direct) this.direct.set(body, direct);
     // The view has the table's name, so the rest of the query calls it what it wrote.
-    body.schemaname = this.#scope.schema;
+    else body.schemaname = this.#scope.schema;
   }
 
   call(body: Node): void {
@@ -395,6 +417,7 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
   // The columns are read before the walk, which rewrites the names of the tables in the tree.
   const columns = outputColumns(statement.SelectStmt as Node, walk);
   walk.value(statement, new Set());
+  if (walk.direct.size > 0) await readDirectly(statement, walk.direct);
   return {
     sql: await deparse(tree as Parameters<typeof deparse>[0]),
     tables: [...walk.tables].sort(),
@@ -402,6 +425,54 @@ export async function checkQuery(source: string, scope: QueryScope): Promise<Che
     parameters: walk.parameters,
     ...(columns ? { columns } : {}),
   };
+}
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/**
+ * Writes each table the walk found in `direct` again as a subselect over the table itself, under
+ * the name the query gave it (its alias, else its path), so the rest of the query reads it as it
+ * wrote it. The subselect is the platform's own text, made from the catalog: quoted names only.
+ */
+async function readDirectly(tree: unknown, direct: ReadonlyMap<Node, DirectTable>): Promise<void> {
+  const subselects = new Map<DirectTable, Node>();
+  for (const table of new Set(direct.values())) {
+    const columns = table.columns.map(
+      (column) =>
+        `${quote(column.physical)}${column.physical === column.name ? "" : ` as ${quote(column.name)}`}`,
+    );
+    const parsed = (await parse(
+      `select ${columns.join(", ")} from ${quote(table.schema)}.${quote(table.table)}`,
+    )) as { stmts: { stmt: Node }[] };
+    subselects.set(table, parsed.stmts[0]?.stmt as Node);
+  }
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach((one, index) => {
+        const replaced = replacement(one);
+        if (replaced) value[index] = replaced;
+        else visit(one);
+      });
+      return;
+    }
+    if (!isObject(value)) return;
+    for (const [field, held] of Object.entries(value)) {
+      const replaced = replacement(held);
+      if (replaced) value[field] = replaced;
+      else visit(held);
+    }
+  };
+  const replacement = (value: unknown): Node | undefined => {
+    const found = node(value);
+    if (found?.[0] !== "RangeVar") return undefined;
+    const table = direct.get(found[1]);
+    if (!table) return undefined;
+    const alias = isObject(found[1].alias) ? found[1].alias : { aliasname: found[1].relname };
+    // A copy for each place, so that no two places in the tree share a node.
+    const subquery = structuredClone(subselects.get(table)) as Node;
+    return { RangeSubselect: { subquery, alias } };
+  };
+  visit(tree);
 }
 
 const node = (value: unknown): [string, Node] | undefined => {
