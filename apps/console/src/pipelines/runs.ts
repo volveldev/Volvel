@@ -45,9 +45,10 @@ export interface ModelRun {
   statement: string | null;
   rows: {
     given: number;
-    inserted: number;
-    updated: number;
-    deleted: number;
+    /** Null when nothing was kept: its tests failed and the write was rolled back (#494). */
+    inserted: number | null;
+    updated: number | null;
+    deleted: number | null;
     /** Rows read from each input, by its path. */
     read: Record<string, number>;
   } | null;

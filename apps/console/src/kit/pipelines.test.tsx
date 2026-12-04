@@ -135,8 +135,10 @@ describe("the write-mode sentence", () => {
   });
 
   test("before a first run, with a key of several columns, and with none", () => {
-    expect(writeModeSentence("append")).toBe("Adds rows. Not run yet.");
-    expect(writeModeSentence("merge", { key: ["day", "region"], last: null })).toBe(
+    expect(writeModeSentence("append", { ran: false })).toBe("Adds rows. Not run yet.");
+    // Whose runs are not known: nothing is said of them (#494).
+    expect(writeModeSentence("append")).toBe("Adds rows.");
+    expect(writeModeSentence("merge", { key: ["day", "region"], last: null, ran: false })).toBe(
       "Merges on day and region. Not run yet.",
     );
     expect(writeModeSentence("replace", { last: { inserted: 1 } })).toBe(

@@ -50,6 +50,8 @@ class RunStopped extends Error {
     readonly code: string,
     message: string,
     readonly tests?: ModelTestResult[],
+    /** What the plan counted before the write was rolled back: kept so a run's page can say it. */
+    readonly counted?: { given: number; read: Record<string, number> },
   ) {
     super(message);
   }
@@ -134,6 +136,7 @@ export async function runModel(kernel: Kernel, runId: string) {
     written?: Written;
     error?: { code: string; message: string };
     tests?: ModelTestResult[];
+    counted?: { given: number; read: Record<string, number> };
   };
   let store: DataStore | undefined;
   let table: CatalogTable | undefined;
@@ -164,6 +167,7 @@ export async function runModel(kernel: Kernel, runId: string) {
         status: error.status,
         error: { code: error.code, message: error.message },
         ...(error.tests ? { tests: error.tests } : {}),
+        ...(error.counted ? { counted: error.counted } : {}),
       };
     } else {
       kernel.log.error({ err: error, modelRun: runId }, "a model run failed unexpectedly");
@@ -177,17 +181,20 @@ export async function runModel(kernel: Kernel, runId: string) {
     }
   }
   const written = outcome.written;
+  // Rows read and given are what the plan counted. When tests failed, nothing was kept, so
+  // nothing is counted as written.
+  const counted = written ?? outcome.counted;
   const finished = await kernel.db
     .updateTable("model_run")
     .set({
       status: outcome.status,
       finished_at: new Date(),
       backend_pid: null,
-      rows_given: written?.given ?? null,
+      rows_given: counted?.given ?? null,
       rows_inserted: written?.inserted ?? null,
       rows_updated: written?.updated ?? null,
       rows_deleted: written?.deleted ?? null,
-      rows_read: written ? JSON.stringify(written.read) : null,
+      rows_read: counted ? JSON.stringify(counted.read) : null,
       tests: outcome.tests ? JSON.stringify(outcome.tests) : null,
       error: outcome.error ? JSON.stringify(outcome.error) : null,
     })
@@ -519,6 +526,7 @@ async function write(
           "tests_failed",
           `${failed.length === 1 ? "A test" : `${failed.length} tests`} of the rows failed, so they were not kept: the table holds the rows it had. ${failed.map(testSentence).join(" ")}`,
           tests,
+          { given, read },
         );
       }
       // Beside the catalog, in this transaction: kept exactly when the write is. Read when the
@@ -530,12 +538,12 @@ async function write(
     });
   } catch (error) {
     if (error instanceof RunStopped) throw error;
-    throw stopped(error, timeoutMs);
+    throw stopped(error, timeoutMs, kernel.config.limits.modelTempFileLimitMb);
   }
 }
 
 /** A Postgres error that ended a run, in words for a person. */
-function stopped(error: unknown, timeoutMs: number): unknown {
+export function stopped(error: unknown, timeoutMs: number, tempFileLimitMb: number): unknown {
   const { code, message = "" } = error as { code?: string; message?: string };
   if (code === "57014") {
     return message.includes("statement timeout")
@@ -545,6 +553,14 @@ function stopped(error: unknown, timeoutMs: number): unknown {
           `The run took longer than ${duration(timeoutMs)}, the most one statement may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins and filters by.`,
         )
       : new RunStopped("cancelled", "cancelled", "The run was canceled. Nothing was written.");
+  }
+  // `configuration_limit_exceeded`: more temporary files than one statement may spill to.
+  if (code === "53400" && message.includes("temp_file_limit")) {
+    return new RunStopped(
+      "failed",
+      "temp_files",
+      `The run needed more than ${tempFileLimitMb.toLocaleString("en-US")} MB of Postgres's temporary files, the most one statement may use (MODEL_TEMP_FILE_LIMIT_MB), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins, groups and sorts by.`,
+    );
   }
   if (code === "55P03") {
     return new RunStopped(

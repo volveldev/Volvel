@@ -127,9 +127,10 @@ test("a failed cascade's page says where it failed, shows the failing rows and t
   await expect(top.getByRole("list", { name: "Tests" })).toContainText("Failed");
   await expect(top.getByText("north", { exact: true })).toBeVisible();
   await expect(top.locator("pre")).toContainText(/insert into/i);
-  // Its rows were not kept: nothing is said to have been written.
+  // Its rows were not kept, and what the plan counted is still said (#494).
+  await expect(top.getByText("Its SELECT gave")).toBeVisible();
   await expect(
-    top.getByText("Nothing was written: its table keeps the rows it had."),
+    top.getByText("Nothing was kept: its tests failed, and its table holds the rows it had."),
   ).toBeVisible();
   await expectNoAxeViolations(page, "a pipeline run's page");
 

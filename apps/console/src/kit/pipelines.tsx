@@ -16,7 +16,9 @@
 import { Button, Notice } from "@volvel/ui";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
+import type { ApiError } from "../api.ts";
 import { Link } from "../router.tsx";
+import { PermissionTo } from "./Can.tsx";
 import { count, counted, listOf, roughlyCounted } from "./format.ts";
 import { Loading } from "./LoadState.tsx";
 import { objectHref } from "./objects.tsx";
@@ -267,11 +269,12 @@ function writeModeParts(
   mode: WriteMode,
   key: readonly string[],
   last: WriteCounts | null | undefined,
-  ran = false,
+  ran: boolean | undefined,
 ): { lead: string; keys: readonly string[]; after: string } {
   const lastRun = (said: string) => ` Last run: ${said}.`;
-  // A model that ran without a row count (a run that failed) is not "not run yet".
-  const never = ran ? "" : " Not run yet.";
+  // Only a model known not to have run says so. One that ran without a row count (a run that
+  // failed), and one whose runs the caller does not know, say nothing of its runs (#494).
+  const never = ran === false ? " Not run yet." : "";
   if (mode === "merge") {
     return {
       lead: key.length > 0 ? "Merges on" : "Merges on its key",
@@ -299,9 +302,9 @@ function writeModeParts(
  */
 export function writeModeSentence(
   mode: WriteMode,
-  options: { key?: readonly string[]; last?: WriteCounts | null } = {},
+  options: { key?: readonly string[]; last?: WriteCounts | null; ran?: boolean } = {},
 ): string {
-  const parts = writeModeParts(mode, options.key ?? [], options.last);
+  const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran);
   return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.after}`;
 }
 
@@ -310,13 +313,16 @@ export function WriteModeSentence({
   mode,
   keys = [],
   last,
-  ran = false,
+  ran,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
   last?: WriteCounts | null | undefined;
-  /** It has run, whatever the last run wrote: do not say it has not. */
-  ran?: boolean;
+  /**
+   * Whether it has run, whatever the last run wrote. Only `false` says "Not run yet": left out,
+   * nothing is said of its runs unless `last` is given.
+   */
+  ran?: boolean | undefined;
 }) {
   const parts = writeModeParts(mode, keys, last, ran);
   return (
@@ -333,10 +339,42 @@ export function WriteModeSentence({
   );
 }
 
+// ----- When the runner's answer is missing -----
+
+/**
+ * Said where the models' statuses would be when `GET …/models/status` did not answer: without
+ * the permission to read model runs, or because the request failed. A status worked out from no
+ * runs would say Never built, which is untrue (#494). The pipeline graph and Build › Pipelines
+ * both say it.
+ */
+export function RunsUnknown({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  if ((error as Partial<ApiError>).status === 403) {
+    return (
+      <Notice tone="plain">
+        Each model's status and last run are not shown: they take{" "}
+        <PermissionTo permission="model_run:read" /> in this workspace. Ask whoever manages roles in
+        this tenant.
+      </Notice>
+    );
+  }
+  return (
+    <Notice
+      tone="danger"
+      action={
+        <Button size="small" onClick={onRetry}>
+          Try again
+        </Button>
+      }
+    >
+      The runs of these models could not be read, so their statuses are not known. Try again.
+    </Notice>
+  );
+}
+
 // ----- Impact -----
 
 /** What is about to happen, and so what the preview's first sentence says. */
-export type ImpactAction = "save" | "run" | "run_downstream" | "deploy" | "rename";
+export type ImpactAction = "save" | "write" | "run" | "run_downstream" | "deploy" | "rename";
 
 /** Something that reads a table that changes: a model, an app, a dashboard, a query, a script. */
 export interface ImpactReader {
@@ -365,6 +403,8 @@ export interface ImpactTable extends MaybeDerived {
 
 const LEAD: Record<ImpactAction, string> = {
   save: "Once deployed, this draft changes",
+  // A deployed model with no draft: what each of its runs writes.
+  write: "Each run of this model writes",
   run: "This run changes",
   run_downstream: "This run and the models after it change",
   deploy: "This deploy changes",

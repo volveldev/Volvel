@@ -339,4 +339,42 @@ describe("the deploy review of a model", () => {
     );
     await alice.delete(`${ws()}/drafts/sales/daily`);
   });
+
+  test("a removed model's file restored: its table comes back with the rows it kept (#494)", async () => {
+    const daily = manifest("model", "sales/daily", {
+      sql: "select region, count(*)::int as n from orders group by region",
+    });
+    expect((await deploy([ORDERS, daily])).status).toBe(201);
+    await insert("sales/daily", "(id, region, n) values (gen_random_uuid(), 'west', 4)");
+    const rows = Number(
+      (
+        await sql
+          .raw<{ n: string }>(
+            `select count(*) as n from "${workspaceSchema(dev)}"."${
+              (
+                await t.db
+                  .selectFrom("data_table")
+                  .select("physical_name")
+                  .where("workspace_id", "=", dev)
+                  .where("name", "=", "sales/daily")
+                  .where("status", "=", "active")
+                  .executeTakeFirstOrThrow()
+              ).physical_name
+            }"`,
+          )
+          .execute(t.db)
+      ).rows[0]?.n,
+    );
+    const removed = await deploy([ORDERS]);
+    expect(removed.status, JSON.stringify(removed.body)).toBe(201);
+
+    const said = await preview([ORDERS, daily]);
+    expect(said.possible, JSON.stringify(said)).toBe(true);
+    const back = reviewOf(said.summary, "sales/daily");
+    expect(back).toMatchObject({ change: "created", rows, fromScratch: true });
+    expect(back.why).toBe(
+      `Its derived table is brought back with the ${rows} rows it holds, and its next run replaces them.`,
+    );
+    expect(JSON.stringify(said.summary)).not.toMatch(/empty until its first run/);
+  });
 });

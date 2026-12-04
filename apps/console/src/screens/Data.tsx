@@ -2140,7 +2140,9 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       description={
         onlyDraft
           ? `${saidFor(data.description)}A draft, never deployed. ${policyText(defined.policy)}.`
-          : `${saidFor(data.description)}${counted(data.rowCount, "row")}. ${policyText(data.policy)}. ${ownershipSentence(data.managedIn, retired)}`
+          : // A derived table is kept where its model is: the facts below say In the console or In
+            // the repository, as the model does, so the older "Managed as files" is not said (#494).
+            `${saidFor(data.description)}${counted(data.rowCount, "row")}. ${policyText(data.policy)}.${derived ? "" : ` ${ownershipSentence(data.managedIn, retired)}`}`
       }
     >
       <AttachedPages {...workspaceOf(root)} kind="table" path={data.name} />

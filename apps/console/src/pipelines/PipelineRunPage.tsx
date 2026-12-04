@@ -780,12 +780,19 @@ function ModelRunPanel({
               { label: "Its SELECT gave", value: counted(one.rows.given, "row") },
               {
                 label: "Written",
-                value: (
-                  <span>
-                    {count(one.rows.inserted)} new, {count(one.rows.updated)} changed,{" "}
-                    {count(one.rows.deleted)} removed
-                  </span>
-                ),
+                value:
+                  one.rows.inserted === null ? (
+                    // Its tests failed: the plan counted what it read and gave, and the write was
+                    // rolled back (#494).
+                    <span className="text-ink-muted">
+                      Nothing was kept: its tests failed, and its table holds the rows it had.
+                    </span>
+                  ) : (
+                    <span>
+                      {count(one.rows.inserted)} new, {count(one.rows.updated ?? 0)} changed,{" "}
+                      {count(one.rows.deleted ?? 0)} removed
+                    </span>
+                  ),
               },
             ]}
           />

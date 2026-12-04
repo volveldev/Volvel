@@ -2,7 +2,7 @@ import { sql } from "@volvel/db";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
-import { createModelRun, runModel } from "./kernel/data/model-run.js";
+import { createModelRun, runModel, stopped } from "./kernel/data/model-run.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -342,6 +342,15 @@ describe("tests", () => {
     expect(failed.status).toBe("tests_failed");
     expect(failed.error?.code).toBe("tests_failed");
     expect(failed.error?.message).toMatch(/^4 tests of the rows failed, so they were not kept/);
+    // What the plan counted is kept for the run's page; nothing is counted as written (#494).
+    expect(Number(failed.rows_given)).toBeGreaterThan(0);
+    expect(failed.rows_read).toEqual({ orders: expect.any(Number) });
+    expect((failed.rows_read as Record<string, number>).orders).toBeGreaterThan(0);
+    expect([failed.rows_inserted, failed.rows_updated, failed.rows_deleted]).toEqual([
+      null,
+      null,
+      null,
+    ]);
     const results = failed.tests as Any[];
     expect(results.map((one) => [one.test.type, one.passed, one.failing])).toEqual([
       // The order added with no customer in the merge above, and the one with no region.
@@ -381,6 +390,21 @@ describe("tests", () => {
 });
 
 describe("limits", () => {
+  test("a run past the temporary files' limit says which setting stopped it (#494)", () => {
+    const said = stopped(
+      {
+        code: "53400",
+        message: "temporary file size exceeds temp_file_limit (1048576kB)",
+      },
+      300_000,
+      1024,
+    ) as { status: string; code: string; message: string };
+    expect(said).toMatchObject({ status: "failed", code: "temp_files" });
+    expect(said.message).toBe(
+      "The run needed more than 1,024 MB of Postgres's temporary files, the most one statement may use (MODEL_TEMP_FILE_LIMIT_MB), and was stopped. Nothing was written. Narrow the SELECT, or add an index on what it joins, groups and sorts by.",
+    );
+  });
+
   test("a run over the most rows fails, saying which limit, and writes nothing", async () => {
     await deploy([
       manifest("model", "big/rows", { sql: "select g from generate_series(1, 10) g" }),

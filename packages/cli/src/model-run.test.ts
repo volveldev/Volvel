@@ -176,6 +176,42 @@ test("--json prints the final run only", async () => {
   expect(JSON.parse(result.out)).toEqual(final);
 });
 
+test("a --to model that is not deployed is the one named (#494)", async () => {
+  startReply = {
+    status: 404,
+    body: { code: "not_found", detail: 'The model "sales/nope" was not found.' },
+  };
+  const result = await cli(["run", "orders", "--to", "sales/nope"]);
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('no deployed model "sales/nope"');
+  expect(result.err).not.toContain('"orders"');
+});
+
+test("runs <id> of a pipeline run shows how each model ended (#494)", async () => {
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "succeeded" }),
+      modelRuns: [
+        modelRun("m1", "orders", "succeeded", {
+          rows: { given: 3, inserted: 3, updated: 0, deleted: 0, read: {} },
+        }),
+        modelRun("m2", "daily", "tests_failed", {
+          error: { code: "tests_failed", message: "A test of the rows failed." },
+        }),
+      ],
+    },
+  ];
+  const result = await cli(["runs", "pr1"]);
+  expect(result.code).toBe(0);
+  expect(result.out).toBe(
+    [
+      "Pipeline run of orders: succeeded",
+      "  orders: succeeded. 3 inserted, 0 updated, 0 deleted.",
+      "  daily: tests failed. A test of the rows failed.",
+    ].join("\n"),
+  );
+});
+
 test("a path that is no deployed model is said plainly", async () => {
   startReply = { status: 404, body: { code: "not_found", detail: "No such model." } };
   const result = await cli(["run", "nope"]);

@@ -78,6 +78,7 @@ beforeEach(() => {
           ],
           counts: { succeeded: 1, queued: 2 },
           stateCounts: { succeeded: 1, queued: 2 },
+          kindStateCounts: { script: { succeeded: 1, queued: 2 } },
         }
       : { items: [] };
     return new Response(JSON.stringify(value), {
@@ -468,6 +469,46 @@ test("a viewer is offered no Cancel, Cancel by age or Run again, and an operator
   expect(await screen.findByRole("menuitem", { name: "Run again…" })).toBeTruthy();
 });
 
+test("the bulk cancels count and are offered for what they cancel, never model runs (#494)", async () => {
+  const served = globalThis.fetch;
+  let allowed: string[] = ["model_run:write"];
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    const path = address.split("?")[0] ?? "";
+    if (path.endsWith("/allowed")) {
+      asked.push(address);
+      return new Response(JSON.stringify({ allowed }), { status: 200 });
+    }
+    const answer = await served(address, init);
+    if (!path.endsWith("/activity")) return answer;
+    const body = await answer.json();
+    // Two queued script runs, and a queued and a running model run.
+    return new Response(
+      JSON.stringify({
+        ...body,
+        stateCounts: { succeeded: 1, queued: 3, running: 1 },
+        kindStateCounts: {
+          script: { succeeded: 1, queued: 2 },
+          model: { queued: 1, running: 1 },
+        },
+      }),
+      { status: 200 },
+    );
+  });
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "reminders/send" });
+  await waitFor(() => expect(asked.some((one) => one.includes("/allowed?"))).toBe(true));
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // Only model runs may be canceled here: neither bulk cancel reaches them.
+  expect(screen.queryByRole("button", { name: /Cancel by age/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /queued$/ })).toBeNull();
+  cleanup();
+  allowed = ["run:write"];
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  // The queued model run is not counted among those Cancel queued cancels.
+  expect(await screen.findByRole("button", { name: "Cancel 2 queued" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Cancel by age/ })).toBeTruthy();
+});
+
 /** The list holds one pipeline run, a model's, and the pipeline run's page answers. */
 function serveModelRun(state = "failed") {
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
@@ -536,6 +577,7 @@ function serveModelRun(state = "failed") {
             nextCursor: null,
             counts: {},
             stateCounts: { [state]: 1 },
+            kindStateCounts: { script: { [state]: 1 } },
           }
         : { items: [] };
     return new Response(JSON.stringify(value), { status: 200 });

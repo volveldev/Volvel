@@ -32,10 +32,10 @@ const READ: Record<string, string> = {
 const KINDS = Object.keys(READ);
 const RUN_KINDS = ["run", "flow_run", "pipeline_run"];
 /** What each kind of run is read with, by its table, with the column its path is in. */
-const RUN_READ: Record<string, { permission: string; path: string; label: string }> = {
-  run: { permission: "run:read", path: "script_path", label: "Run" },
-  flow_run: { permission: "flow_run:read", path: "flow_path", label: "Flow run" },
-  pipeline_run: { permission: "model_run:read", path: "model_path", label: "Model run" },
+const RUN_READ: Record<string, { permission: string; path: string }> = {
+  run: { permission: "run:read", path: "script_path" },
+  flow_run: { permission: "flow_run:read", path: "flow_path" },
+  pipeline_run: { permission: "model_run:read", path: "model_path" },
 };
 
 const Result = Type.Object({
@@ -47,7 +47,10 @@ const Result = Type.Object({
   workspaceId: Type.Union([Id, Type.Null()]),
   workspaceSlug: NullableString,
   title: Type.String(),
-  hint: NullableString,
+  hint: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "More about it: a run's status, a person's email address, a resource's description.",
+  }),
   keptIn: Type.Optional(
     Type.Union([Type.Literal("repository"), Type.Literal("console")], {
       description:
@@ -220,7 +223,8 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 workspaceId: row.workspace_id,
                 workspaceSlug: slugOf.get(row.workspace_id) ?? null,
                 title: row.name,
-                hint: `${read.label} · ${row.status}`,
+                // Its status only: the kind is `kind`, which a client names as it names any kind (#494).
+                hint: row.status === "cancelled" ? "canceled" : row.status.replaceAll("_", " "),
               });
             }
           }

@@ -596,6 +596,8 @@ export function ActionCard({
             <WriteModeSentence
               mode={proposal.model.writeMode}
               keys={proposal.model.mergeKey ?? []}
+              // A new model has not run; a change to a deployed one says nothing of its runs (#494).
+              ran={proposal.base.create ? false : undefined}
             />
           </p>
           <ImpactPreview

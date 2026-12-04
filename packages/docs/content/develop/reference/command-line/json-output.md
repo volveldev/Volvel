@@ -19,6 +19,7 @@ With `--json`, a command prints one JSON document on standard output and nothing
 | `volvel rollback --json` | `{"workspace", "type", "version", "restoredFrom", "summary", "message"}`. `restoredFrom` is the version you asked for. |
 | `volvel runs --json` | `{"items": [...]}`: up to 20 runs, flow runs among them, newest first. A flow run's `script` field is `<flow> (flow)`. |
 | `volvel runs <run id> --json` | `{"run": {...}, "logs": [...]}`: the run, and up to 1,000 of its log lines. |
+| `volvel runs <pipeline run id> --json` | `{"pipelineRun": {...}, "modelRuns": [...]}`: a pipeline run, as `volvel run <model>` starts one, and each of its model runs. |
 
 `login`, `logout`, `profiles`, `init`, `build`, `schemas`, `run`, `logs`, `pull`, `dev`, the `tenant` commands and `instance` take no `--json`.
 
