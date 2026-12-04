@@ -7,6 +7,7 @@ import type { FlowTrigger } from "@volvel/manifest";
 export const STARTED_BY: Record<string, string> = {
   manual: "By hand",
   schedule: "Schedule",
+  inputs: "Inputs changed",
   webhook: "Webhook",
   event: "Event",
   form: "Form",
@@ -20,6 +21,7 @@ export const STARTED_BY: Record<string, string> = {
 export const STARTED_ON: Record<string, string> = {
   manual: "by hand",
   schedule: "by its schedule",
+  inputs: "when its inputs changed",
   webhook: "by a webhook",
   event: "by an event",
   form: "by a form",

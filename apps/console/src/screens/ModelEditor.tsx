@@ -635,7 +635,11 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
     `${root}/models/graph?drafts=true`,
   );
   const [reads] = useQueryValue("reads");
-  const [folderChoice, setFolderChoice] = useState<string>();
+  // Build › Pipelines' "New model here" names the folder (#405); `~` is the top level.
+  const [inFolder] = useQueryValue("folder");
+  const [folderChoice, setFolderChoice] = useState<string | undefined>(
+    inFolder === null ? undefined : inFolder === "~" ? "" : inFolder,
+  );
   const [newFolder, setNewFolder] = useState("");
   const [name, setName] = useState("");
   const [writeMode, setWriteMode] = useState<"replace" | "append" | "merge">("replace");

@@ -39,6 +39,7 @@ import { NotFound } from "./NotFound.tsx";
 import { OldPaths } from "./OldPaths.tsx";
 import { ApprovalsQueue, EventsWorkbench, TriggersWorkbench } from "./Operate.tsx";
 import { Overview } from "./Overview.tsx";
+import { Pipelines } from "./Pipelines.tsx";
 import { Release } from "./Release.tsx";
 import { EDITED_KINDS, isEditedKind, ResourceEditor } from "./ResourceEditor.tsx";
 import { definedWhere, type NamedResource, ResourceIdentity } from "./ResourceIdentity.tsx";
@@ -754,9 +755,6 @@ function WorkspaceScreens({
             editable={workspace.data.type === "dev"}
           />
         </Suspense>
-      ) : tab === "pipelines" ? (
-        // Build › Pipelines lists them (#405). Until it does, the models are among all resources.
-        <ToRunPage to={`/t/${tenantId}/workspaces/${workspaceId}/resources`} />
       ) : tab === "queries" ? (
         <Queries
           root={root}
@@ -880,6 +878,12 @@ function WorkspaceScreens({
           link={`/t/${tenantId}/workspaces/${workspaceId}`}
           path={rest}
           production={workspace.data.type === "production"}
+        />
+      ) : tab === "pipelines" && !rest ? (
+        <Pipelines
+          root={root}
+          link={`/t/${tenantId}/workspaces/${workspaceId}`}
+          editable={workspace.data.type === "dev"}
         />
       ) : tab === "scripts" ? (
         <Scripts
