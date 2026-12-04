@@ -795,6 +795,7 @@ describe("resource registry", () => {
       "event",
       "flow",
       "interface",
+      "model",
       "query",
       "role",
       "schedule",
@@ -1195,13 +1196,14 @@ describe("the write path", () => {
     // Trying an agent's tool is exercised in mcp.test.ts.
     // Preferences and saved views are exercised in preferences.test.ts; batch routes in batch.test.ts.
     // Releasing a tenant's access is exercised in access-releases.test.ts; running SQL in queries.test.ts.
+    // Checking a model, which changes nothing, is exercised in models.test.ts.
     // A page's actions are run, and their audit checked, in page-actions.test.ts.
     // Approvals decided from a page, and their audit, are in page-approvals.test.ts.
     // The assistant's settings and the check of a key are exercised, and audited, in assistant.test.ts.
     // Who is in a draft is exercised in presence.test.ts: it is held in memory for seconds and
     // keeps nothing, so a heartbeat every ten seconds leaves no audit entry.
     const execution =
-      /\/(presence|bundles|deployments|runs|connection-bindings|variable-values|worker-credentials|worker|hooks|auth|flow-runs|flow-layouts|flow-samples|events|rows|row|row-deletions|rows-export|table-purges|data-source-bindings|source-rows|source-row|files|promotions|database-locations|clones|deletion|exports|tenant-imports|end-users|end-user-groups|end-user-auth|bundle-assets|portal|domains|drafts|changes|test-runs|git-repository|git|mcp|connection-groups|connection-group-members|identity-providers|sso|dashboards|provisioning|scim|branding|trigger-pauses|draft-history|data-source-checks|references|recent|worker-pools|recovery-codes|retention|connection-tests|worker-host|schedule-firings|recent-items|alert-tests|tool-calls|connection-oauth|oauth|promotion-requests|approval-links|triggers|preferences|views|access|queries|page-actions|page-approvals|member-password-links|resource-basis|widgets|assistant)(\/|$)/;
+      /\/(presence|bundles|deployments|runs|connection-bindings|variable-values|worker-credentials|worker|hooks|auth|flow-runs|flow-layouts|flow-samples|events|rows|row|row-deletions|rows-export|table-purges|data-source-bindings|source-rows|source-row|files|promotions|database-locations|clones|deletion|exports|tenant-imports|end-users|end-user-groups|end-user-auth|bundle-assets|portal|domains|drafts|changes|test-runs|git-repository|git|mcp|connection-groups|connection-group-members|identity-providers|sso|dashboards|provisioning|scim|branding|trigger-pauses|draft-history|data-source-checks|references|recent|worker-pools|recovery-codes|retention|connection-tests|worker-host|schedule-firings|recent-items|alert-tests|tool-calls|connection-oauth|oauth|promotion-requests|approval-links|triggers|preferences|views|access|queries|page-actions|page-approvals|member-password-links|resource-basis|widgets|assistant|models)(\/|$)/;
     // Removing a widget version is exercised in widgets.test.ts; the basis of a resource in pull-first.test.ts.
     // Deleting a workspace is exercised in environments.test.ts; keeping and deleting samples in flow-samples.test.ts.
     expect(
