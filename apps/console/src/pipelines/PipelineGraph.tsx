@@ -409,7 +409,7 @@ export function PipelineGraph({
         runs.set(node.id, { state: node.node.status ?? "never_built" });
     }
     return runs;
-  }, [graph, runner.data]);
+  }, [graph, runner.data, runner.error]);
 
   const canvasNodes = useMemo<CanvasNode[]>(() => {
     if (!positions) return [];
