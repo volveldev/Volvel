@@ -514,6 +514,8 @@ export const INSTANCE_TABLES = [
   // when a table changed. They go with the table, and are counted again where it goes.
   "data_change",
   "data_mark",
+  // Which model run wrote a table, until the run's record says how it ended (#401).
+  "data_model_write",
 ];
 
 /** Deletes a tenant's or a workspace's rows from every table that holds any, children first. */
