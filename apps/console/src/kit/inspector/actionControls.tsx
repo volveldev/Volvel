@@ -44,6 +44,7 @@ import {
   Zap,
 } from "lucide-react";
 import { type ComponentType, type ReactNode, useRef } from "react";
+import { leftOutHint, writableTables } from "../pipelines.tsx";
 import {
   type Action,
   type ActionContext,
@@ -675,11 +676,13 @@ function stepParts({
             value={step.table}
             options={[
               ...(step.table === "" ? [{ value: "", label: "Choose a table" }] : []),
-              ...env.catalog.tables.map((table) => ({
+              // Making a record writes a row: a derived table is its model's to write.
+              ...writableTables(env.catalog.tables).map((table) => ({
                 value: table.name,
                 label: heading(table.name),
               })),
             ]}
+            {...leftOutHint(env.catalog.tables)}
             onChange={(table) => onChange({ ...step, table, set: {} })}
           />
           <FieldSetter

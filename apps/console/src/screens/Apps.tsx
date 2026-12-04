@@ -9,8 +9,9 @@ import { CollectionView } from "../kit/CollectionView.tsx";
 import type { SortState } from "../kit/DataTable.tsx";
 import { bytes, count } from "../kit/format.ts";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
+import { ownedInWord } from "../kit/ownership.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { Mono, Tag } from "../kit/status.tsx";
+import { DraftMark, Mono, OwnershipTag, Tag } from "../kit/status.tsx";
 import { useRecordRecent } from "../recent.ts";
 import { useUrlParam } from "../router.tsx";
 
@@ -223,7 +224,7 @@ function ShareDialog({
                 </span>
               </span>
               {binding.managedByResource ? (
-                <Tag tone="repository">From repository</Tag>
+                <OwnershipTag place="repository" />
               ) : (
                 <Button
                   size="small"
@@ -556,7 +557,7 @@ function AppList({
               },
               {
                 value: "code",
-                label: "Repository",
+                label: ownedInWord("repository"),
                 count: items.filter((row) => (row.builtWith ?? "code") === "code").length,
               },
               {
@@ -585,7 +586,7 @@ function AppList({
           priority: 2,
           cell: (row) =>
             row.published === false ? (
-              <Tag tone="draft">Not published</Tag>
+              <DraftMark draft="new">Not published</DraftMark>
             ) : (
               <span className="flex min-w-0 flex-col">
                 {external(row.url, row.url.replace(/^https?:\/\//, ""))}
@@ -613,12 +614,14 @@ function AppList({
           header: "Built",
           sort: "built",
           cell: (row) =>
+            // Made in the console, in the tool that made it; or kept in the repository. Neither is
+            // a draft, so neither is dashed.
             row.builtWith === "builder" ? (
-              <Tag tone="draft">App Builder</Tag>
+              <Tag>App Builder</Tag>
             ) : row.builtWith === "docs" ? (
-              <Tag tone="draft">Documentation</Tag>
+              <Tag>Documentation</Tag>
             ) : (
-              <Tag tone="repository">Repository</Tag>
+              <OwnershipTag place="repository" />
             ),
         },
       ]}

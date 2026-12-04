@@ -8,7 +8,7 @@ import { useNeeds } from "../kit/Can.tsx";
 import { CollectionView } from "../kit/CollectionView.tsx";
 import { FilterChips, Inspector, SectionLabel } from "../kit/layout.tsx";
 import { consoleLink } from "../kit/objects.tsx";
-import { Mono, Tag } from "../kit/status.tsx";
+import { Mono, OwnershipTag, Tag } from "../kit/status.tsx";
 import { RemoveButton } from "../ListScreen.tsx";
 import { Link, useUrlParam } from "../router.tsx";
 import { type Framed, toolbarOf } from "./Members.tsx";
@@ -497,7 +497,7 @@ export function Roles({ base, framed }: { base: string; framed?: Framed }) {
               <span className="flex flex-wrap items-center gap-2">
                 <Mono>{row.name}</Mono>
                 {row.builtin ? <Tag>Built in</Tag> : null}
-                {row.managedByResource ? <Tag tone="repository">From repository</Tag> : null}
+                {row.managedByResource ? <OwnershipTag place="repository" /> : null}
                 {workspaceOf(row) ? <Tag>In {workspaceOf(row)}</Tag> : null}
               </span>
             ),

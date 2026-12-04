@@ -10,8 +10,9 @@ import {
 } from "@volvel/ui";
 import type { RecordData } from "@volvel/widgets";
 import { ClipboardList, GripVertical, Pencil, Plus, Table } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { type Catalog, heading } from "../../kit/inspector/model.ts";
+import { leftOutHint, writableTables } from "../../kit/pipelines.tsx";
 import {
   askable,
   controlWords,
@@ -67,15 +68,20 @@ export function AddFormDialog({
   takenTitles?: string[];
   onMake: (plan: FormPlan) => void;
 }) {
-  const [table, setTable] = useState(initialTable ?? catalog.tables[0]?.name);
+  // A form writes rows: a derived table is its model's to write, so it is not offered.
+  const writable = useMemo(() => writableTables(catalog.tables), [catalog.tables]);
+  const first = (named: string | undefined) =>
+    named && writable.some((one) => one.name === named) ? named : writable[0]?.name;
+  const [table, setTable] = useState(first(initialTable));
   const [mode, setMode] = useState<"create" | "edit">("create");
   const [edited, setEdited] = useState<FormPlan>();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `first` reads only `writable`.
   useEffect(() => {
     if (open) {
-      setTable(initialTable ?? catalog.tables[0]?.name);
+      setTable(first(initialTable));
       setEdited(undefined);
     }
-  }, [open, initialTable, catalog.tables]);
+  }, [open, initialTable, writable]);
   const info = useTableInfo(root, table);
   // What was changed holds while the table and what the form does are as they were; else the defaults of the new ones.
   const plan: FormPlan | undefined =
@@ -169,10 +175,11 @@ export function AddFormDialog({
             name="form-table"
             icon={<Table size={16} />}
             value={table ?? ""}
-            options={catalog.tables.map((one) => ({
+            options={writable.map((one) => ({
               value: one.name,
               label: heading(one.name),
             }))}
+            {...leftOutHint(catalog.tables)}
             onChange={setTable}
           />
           {plan && info ? (

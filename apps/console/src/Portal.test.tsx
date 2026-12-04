@@ -145,7 +145,7 @@ test("APP-MP3: apps are searched, filtered by how they are built, sorted, and a 
   expect(screen.getByText("Back office")).toBeTruthy();
   fireEvent.input(screen.getByLabelText("Find an app"), { target: { value: "" } });
   // Filter by how it is built.
-  fireEvent.click(screen.getByRole("radio", { name: /^Repository/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /^In the repository/ }));
   expect(screen.queryByText("Orders")).toBeNull();
   fireEvent.click(screen.getByRole("radio", { name: /^All/ }));
   // Sort by the title's header.

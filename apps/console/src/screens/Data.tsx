@@ -56,11 +56,18 @@ import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
+import {
+  DerivedNote,
+  DerivedTag,
+  derivedNote,
+  isDerived,
+  type MaybeDerived,
+} from "../kit/pipelines.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { UsedBy, useReferences } from "../kit/references.tsx";
-import { Code, StatePill, Tag } from "../kit/status.tsx";
+import { Code, DraftMark, StatePill, Tag } from "../kit/status.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { type CreateConfig, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
@@ -1719,7 +1726,7 @@ function AddRow({
 
 // ----- Tables -----
 
-interface TableSummary {
+interface TableSummary extends MaybeDerived {
   /** Tells apart two retired tables that had one name. */
   id?: string;
   name: string;
@@ -1762,13 +1769,14 @@ export function Tables({ root, link }: { root: string; link: string }) {
                 <span className="shrink-0">
                   <StatePill state="retired" />
                 </span>
-              ) : row.draft === "new" ? (
-                <span className="shrink-0">
-                  <StatePill state="draft">Draft, never deployed</StatePill>
-                </span>
               ) : row.draft ? (
                 <span className="shrink-0">
-                  <Tag tone="draft">{row.draft === "removed" ? "Removing" : "Draft"}</Tag>
+                  <DraftMark draft={row.draft} />
+                </span>
+              ) : null}
+              {isDerived(row) ? (
+                <span className="shrink-0">
+                  <DerivedTag />
                 </span>
               ) : null}
             </span>
@@ -1826,8 +1834,12 @@ export function Tables({ root, link }: { root: string; link: string }) {
             when: (values) => values.type === "reference",
             choose: {
               path: `${root}/tables`,
-              option: (item: { name: string; status?: string }) =>
-                item.status === "retired" ? undefined : { value: item.name, label: item.name },
+              // Nothing refers to a derived table: its rows' IDs are not kept across a run
+              // (decision 0013, section 5).
+              option: (item: { name: string; status?: string } & MaybeDerived) =>
+                item.status === "retired" || isDerived(item)
+                  ? undefined
+                  : { value: item.name, label: item.name },
             },
           },
           VALUES_FIELD,
@@ -1921,7 +1933,7 @@ interface TableColumn {
   held: number | null;
 }
 
-interface TableDetail {
+interface TableDetail extends MaybeDerived {
   id?: string;
   name: string;
   /** What the table is for, when its definition says. */
@@ -2088,6 +2100,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       fill
       helpKey="table"
       title={data.name}
+      action={data.builtBy ? <DerivedTag /> : undefined}
       description={
         onlyDraft
           ? `${saidFor(data.description)}A draft, never deployed. ${policyText(defined.policy)}.`
@@ -2115,7 +2128,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
           tone="attention"
           action={
             <span className="flex flex-wrap gap-2">
-              {data.managedIn === "ui" && !draft ? (
+              {data.managedIn === "ui" && !draft && !data.builtBy ? (
                 <BringBackButton root={root} table={data} onDone={reload} />
               ) : null}
               <PurgeButton
@@ -2152,14 +2165,19 @@ export function TableView({ root, name, link }: { root: string; name: string; li
           {...(data.managedIn === "ui"
             ? { indexesAt: `${link}/tables/${data.name}?view=definition&at=indexes` }
             : {})}
-          needs={{
-            base: root,
-            permission: "data:write",
-            what: "the rows of this table",
-            resource: { kind: "table", path: data.name },
-          }}
+          // A derived table's rows are its model's to write: they are read here, never changed.
+          {...(data.builtBy
+            ? { readOnlyNote: derivedNote(data.builtBy) }
+            : {
+                needs: {
+                  base: root,
+                  permission: "data:write",
+                  what: "the rows of this table",
+                  resource: { kind: "table", path: data.name },
+                },
+              })}
           rowsPath={`${root}/rows/${data.name}`}
-          rowPath={(key) => `${root}/row/${key}/${data.name}`}
+          rowPath={data.builtBy ? null : (key) => `${root}/row/${key}/${data.name}`}
           keyColumn="id"
           filesPath={`${root}/files`}
           columns={[
@@ -2894,6 +2912,7 @@ function Definition({
   // Where its draft is: the path a draft that renames it gives it, else its name.
   const path = draft?.path ?? table.name;
   const editable =
+    !table.builtBy &&
     table.managedIn === "ui" &&
     table.status === "active" &&
     mayDefine.can &&
@@ -3239,7 +3258,12 @@ function Definition({
   return (
     <div className="relative flex flex-col gap-5">
       <ApplyingNotice applying={applying} />
-      {table.status === "active" && table.managedIn !== "ui" ? (
+      {table.builtBy ? (
+        // Its columns come from its model's SELECT (decision 0013): the model is what changes.
+        <Notice tone="plain">
+          <DerivedNote builtBy={table.builtBy} link={link} />
+        </Notice>
+      ) : table.status === "active" && table.managedIn !== "ui" ? (
         <Notice
           tone="attention"
           action={
@@ -3263,7 +3287,9 @@ function Definition({
           flows do.
         </Notice>
       ) : null}
-      {table.managedIn === "ui" || table.status === "active" ? mayDefine.line : null}
+      {!table.builtBy && (table.managedIn === "ui" || table.status === "active")
+        ? mayDefine.line
+        : null}
       {failure ? <Notice tone="danger">{failure}</Notice> : null}
       {editable ? (
         <section className="flex flex-wrap items-center gap-2" aria-label="About this table">

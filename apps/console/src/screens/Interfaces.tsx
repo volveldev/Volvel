@@ -7,7 +7,7 @@ import { DataTable } from "../kit/DataTable.tsx";
 import { putDraft } from "../kit/draftApi.ts";
 import { ago } from "../kit/format.ts";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
-import { Mono, StatePill, Tag } from "../kit/status.tsx";
+import { DraftMark, Mono, Tag } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { Link, navigate } from "../router.tsx";
 import { type Listed, slug, slugTyping } from "./builder/data.ts";
@@ -118,13 +118,13 @@ export function Interfaces({
                   </span>
                 ) : (
                   <span title="Not published means not deployed here yet">
-                    <Tag tone="draft">Not published</Tag>
+                    <DraftMark draft="new">Not published</DraftMark>
                   </span>
                 )}
                 {row.removing ? (
-                  <Tag tone="danger">Being removed</Tag>
+                  <DraftMark draft="removed" />
                 ) : row.draft && row.deployed ? (
-                  <StatePill state="draft">Edits not published</StatePill>
+                  <DraftMark draft="changed">Edits not published</DraftMark>
                 ) : null}
                 {row.editedAt ? (
                   <span className="text-meta text-ink-subtle">edited {ago(row.editedAt)}</span>

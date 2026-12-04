@@ -14,6 +14,7 @@ import {
 import { useState } from "react";
 import { useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
+import { leftOutHint, type MaybeDerived, writableTables } from "../kit/pipelines.tsx";
 
 /** What a column can hold, as people read it. */
 export const COLUMN_TYPES: { value: string; label: string }[] = [
@@ -318,10 +319,12 @@ function TableChoice({
   label: string;
   error?: string | undefined;
 }) {
-  const tables = useLoad<{ items: { name: string; status: string }[] }>(`${root}/tables`);
-  const names = (tables.data?.items ?? [])
-    .filter((table) => table.status === "active")
-    .map((table) => table.name);
+  const tables = useLoad<{ items: ({ name: string; status: string } & MaybeDerived)[] }>(
+    `${root}/tables`,
+  );
+  // Nothing refers to a derived table: its rows' IDs are not kept across a run (decision 0013).
+  const active = (tables.data?.items ?? []).filter((table) => table.status === "active");
+  const names = writableTables(active).map((table) => table.name);
   return (
     <ComboboxField
       label={label}
@@ -332,6 +335,7 @@ function TableChoice({
       value={value || undefined}
       placeholder={tables.data ? "Choose a table" : "Loading…"}
       empty={tables.data ? "No table to choose." : "Loading…"}
+      {...leftOutHint(active)}
       error={error ?? (tables.error ? tables.error.message : undefined)}
       onChange={(next) => onChange(next ?? "")}
     />

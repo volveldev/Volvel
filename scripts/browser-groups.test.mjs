@@ -221,6 +221,43 @@ describe("the browser specs a change reaches", () => {
     }
   });
 
+  test("pipelines reach their own specs and the polish specs, not every spec", () => {
+    for (const path of [
+      "apps/console/src/pipelines/PipelineSamples.tsx",
+      "apps/console/src/screens/Pipelines.tsx",
+      "apps/console/src/screens/ModelEditor.tsx",
+      "apps/console/src/screens/DerivedTable.tsx",
+    ]) {
+      const { all, specs: reached } = reach([path]);
+      expect(all, path).toBe(false);
+      expect(reached, path).toContain("pipelines.spec.ts");
+      expect(reached, path).toContain("polish-layout.spec.ts");
+      expect(
+        reached.every(
+          (file) => tagsOf.get(file)?.has("@pipelines") || tagsOf.get(file)?.has("@polish"),
+        ),
+        path,
+      ).toBe(true);
+    }
+    // The routes, the runner and its kernel have no screen of their own: they reach the
+    // pipelines specs, which exercise them, and nothing else.
+    for (const path of [
+      "apps/control-plane/src/routes/models.ts",
+      "apps/control-plane/src/routes/pipeline-runs.ts",
+      "apps/control-plane/src/kernel/models/runner.ts",
+      "apps/control-plane/src/kernel/pipelines.ts",
+    ]) {
+      const reached = reach([path]).specs;
+      expect(reached, path).toContain("pipelines.spec.ts");
+      expect(
+        reached.every((file) => tagsOf.get(file)?.has("@pipelines")),
+        path,
+      ).toBe(true);
+    }
+    // The shared pieces are the kit's: they reach every spec, as the kit does.
+    expect(reach(["apps/console/src/kit/pipelines.tsx"]).all).toBe(true);
+  });
+
   test("the CLI's source reaches the builder's specs, its recordings none", () => {
     expect(reach(["packages/cli/src/cli.ts"]).specs).toContain("widget-dev.spec.ts");
     expect(reach(["packages/cli/assistant-request-size.json"]).specs).toEqual([]);

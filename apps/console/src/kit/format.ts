@@ -91,6 +91,20 @@ export function counted(n: number, one: string, many = `${one}s`): string {
 }
 
 /**
+ * "about 1,200 rows", "about 1.2 million rows": a count said roughly, for a size known only
+ * roughly (a table's rows from its statistics, what a run will touch). Under 1,000 it is exact.
+ */
+export function roughlyCounted(n: number, one: string, many = `${one}s`): string {
+  if (n < 1000) return counted(n, one, many);
+  const rounded = n < 10_000 ? Math.round(n / 100) * 100 : Math.round(n / 1000) * 1000;
+  if (rounded < 1_000_000) return `about ${count(rounded)} ${many}`;
+  const millions = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(
+    n / 1_000_000,
+  );
+  return `about ${millions} million ${many}`;
+}
+
+/**
  * Tokens a provider reported: sent and written, and of those sent, the ones it read from its
  * cache. `cached` is null when the provider reported none, which is not 0 (#463).
  */

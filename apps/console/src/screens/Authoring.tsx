@@ -35,7 +35,7 @@ import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { type RunState, StatePill, Tag } from "../kit/status.tsx";
+import { DraftMark, type RunState, StatePill, Tag } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { usePreference } from "../prefs.ts";
 import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
@@ -931,7 +931,7 @@ export function ScriptEditor({
         title={opened ? path : `New ${about.noun}`}
         state={
           <>
-            {removed ? <StatePill state="draft">Removing</StatePill> : <StatePill state={state} />}
+            {removed ? <DraftMark draft="removed" /> : <StatePill state={state} />}
             {dirty ? <StatePill state="unsaved" /> : null}
             <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
           </>

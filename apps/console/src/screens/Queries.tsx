@@ -21,7 +21,7 @@ import { ReadTable } from "../kit/ReadTable.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList } from "../kit/references.tsx";
 import { parametersIn } from "../kit/sqlParameters.ts";
-import { Code, StatePill, Tag } from "../kit/status.tsx";
+import { Code, DraftMark } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { navigate, useUrlParam } from "../router.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
@@ -576,13 +576,9 @@ export function Queries({
             <span className="min-w-0 flex-[1_1_12rem] break-all font-mono text-code">
               {current ? current.path : gone ? `There is no query at ${open}.` : "A new query"}
             </span>
-            {current?.draft === "new" ? (
+            {current?.draft ? (
               <span className="shrink-0">
-                <StatePill state="draft">Draft, never deployed</StatePill>
-              </span>
-            ) : current?.draft ? (
-              <span className="shrink-0">
-                <Tag tone="draft">{current.draft === "removed" ? "Removing" : "Draft"}</Tag>
+                <DraftMark draft={current.draft} />
               </span>
             ) : null}
             <DraftPresence

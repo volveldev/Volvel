@@ -29,7 +29,7 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
-import { StatePill, Tag } from "../kit/status.tsx";
+import { DraftMark, StatePill, Tag } from "../kit/status.tsx";
 import { Link, navigate, useNavigationGuard, useQueryValue } from "../router.tsx";
 import { EventStartFields, type StartSettings, switchStart, TagsField } from "./FlowStepFields.tsx";
 import {
@@ -504,7 +504,7 @@ export function ResourceEditor({
         state={
           <>
             <Tag>{about.noun}</Tag>
-            {removed ? <StatePill state="draft">Removing</StatePill> : <StatePill state={state} />}
+            {removed ? <DraftMark draft="removed" /> : <StatePill state={state} />}
             {dirty ? <StatePill state="unsaved" /> : null}
             <DraftPresence root={root} path={opened} editing={!readOnly} noun={about.noun} />
           </>

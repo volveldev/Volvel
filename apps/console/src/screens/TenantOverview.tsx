@@ -361,6 +361,7 @@ function WorkspaceLine({
             ) : (
               <StatePill state="ok">No failures in 24 hours</StatePill>
             )}
+            {/* draft-allowed: a count of the tenant's drafts, not the mark of one thing. */}
             {s.drafts ? <StatePill state="draft">{plural(s.drafts, "draft")}</StatePill> : null}
           </>
         ) : null}

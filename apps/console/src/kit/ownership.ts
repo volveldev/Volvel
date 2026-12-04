@@ -7,6 +7,20 @@
 
 export type Ownership = "ui" | "code";
 
+/** Where a thing is kept, as its badge says it (#402): the console, or the tenant's repository. */
+export type OwnedIn = "console" | "repository";
+
+/** "In the console", "In the repository": the one wording of where a thing is kept. */
+export const ownedInWord = (place: OwnedIn): string =>
+  place === "repository" ? "In the repository" : "In the console";
+
+/**
+ * Where a resource is kept, from its `ownership`: one defined in code is in the repository, and
+ * one managed as files was made, or is changed, in the console.
+ */
+export const ownedIn = (ownership: string): OwnedIn =>
+  ownership === "code" ? "repository" : "console";
+
 /** What a "Managed in" label says. */
 export const ownershipWord = (ownership: string): "Files" | "Code" =>
   ownership === "code" ? "Code" : "Files";

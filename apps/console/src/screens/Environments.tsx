@@ -25,7 +25,7 @@ import {
 } from "../kit/layout.tsx";
 import { consoleLink } from "../kit/objects.tsx";
 import { SaveBar } from "../kit/SaveBar.tsx";
-import { Code, lookUp, Mono, StatePill, Tag } from "../kit/status.tsx";
+import { Code, lookUp, Mono, OwnershipTag, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { CreateDialog, Page, RemoveButton, when } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK } from "../router.tsx";
@@ -431,7 +431,7 @@ export function WorkspaceAccess({
                   ) : null}
                 </span>
                 {one.managedByResource ? (
-                  <Tag tone="repository">From repository</Tag>
+                  <OwnershipTag place="repository" />
                 ) : (
                   <RemoveButton
                     confirm={`Remove the ${one.roleName} role from ${one.principalLabel} in ${workspace.name}?`}

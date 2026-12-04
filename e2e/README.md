@@ -44,7 +44,7 @@ Write a new spec so that it can run beside the others: its own stamped tenant or
 ### Which to run
 
 - **While building:** `pnpm e2e:changed`. It runs the specs that import a file changed since `main` (`E2E_BASE=<branch>` for another base). It sees the specs and the helpers they import, not the product's code: a change to a screen needs its area.
-- **An area:** `pnpm e2e --grep @builder`. Every test's title carries one or two tags: `@builder`, `@docs`, `@data`, `@access`, `@operate`, `@instance`, `@polish`, and `@fernhill` for the specs that need the seed. A new test takes the tag of its spec.
+- **An area:** `pnpm e2e --grep @builder`. Every test's title carries one or two tags: `@builder`, `@docs`, `@data`, `@access`, `@operate`, `@instance`, `@assistant`, `@pipelines`, `@polish`, and `@fernhill` for the specs that need the seed. A new test takes the tag of its spec.
 - **One spec:** `pnpm e2e phase-27`. The `setup` project runs first by itself.
 - **The whole suite:** once at the end of a phase, and in CI. `E2E_GROUP=3 E2E_GROUPS=6` runs one of CI's groups (`node scripts/browser-groups.mjs show 6` lists them), and `E2E_SPECS=views.spec.ts,paging.spec.ts` narrows a run to those specs, as a pull request's run does.
 
