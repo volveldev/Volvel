@@ -152,20 +152,20 @@ export function looserRules(
   input: string,
   inputPolicy: TablePolicy,
 ): string | undefined {
-  const reads = `A model reads every row of what it reads, so ${code(model)} is built from rows some people cannot see in ${code(input)}.`;
+  const reads = `A model reads every row of what it reads, so its table is built from rows some people cannot see in ${code(input)}.`;
   if (inputPolicy.type === "open") return undefined;
   if (modelPolicy.type === "open") {
-    return `Everyone with \`data:read\` sees every row of ${code(model)}, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give ${code(model)} row rules as strict as ${code(input)}'s.`;
+    return `${code(model)}: everyone with \`data:read\` sees every row of its table, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give it row rules as strict as those of ${code(input)}.`;
   }
   if (modelPolicy.type === "rules" && inputPolicy.type === "owner") {
-    return `${code(model)} has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`;
+    return `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`;
   }
   if (
     modelPolicy.type === "rules" &&
     inputPolicy.type === "rules" &&
     !same(modelPolicy, inputPolicy)
   ) {
-    return `${code(model)} and ${code(input)} have different row rules. ${reads} Check that its rules show no one what ${code(input)}'s would hide.`;
+    return `${code(model)}: its table and ${code(input)} have different row rules. ${reads} Check that its rules show no one what those of ${code(input)} would hide.`;
   }
   return undefined;
 }

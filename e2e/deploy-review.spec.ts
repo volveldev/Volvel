@@ -83,7 +83,7 @@ test("the release screen says what a model's draft does to its table, what reads
   const review = page.getByRole("region", { name: "Models and their tables" });
   await expect(review).toBeVisible();
   await expect(review.getByText("Check before deploying")).toBeVisible();
-  await expect(review).toContainText("Everyone with data:read sees every row of");
+  await expect(review).toContainText("everyone with data:read sees every row of its table");
   await expect(review).toContainText("This deploy changes 1 table");
   await expect(review).toContainText("empty until its first run");
   await expect(review).toContainText("mean is numeric in the SQL and kept as a number");

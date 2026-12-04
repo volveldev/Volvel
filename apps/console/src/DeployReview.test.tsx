@@ -26,7 +26,7 @@ const daily: ModelReview = {
     "Column `top` is added. The 1,204 rows already there have no value in it until a run merges into them.",
   ],
   warnings: [
-    "Everyone with `data:read` sees every row of `sales/daily`, and it reads `orders`, whose rows each person sees only their own of (by `owner_id`). A model reads every row of what it reads.",
+    "`sales/daily`: everyone with `data:read` sees every row of its table, and it reads `orders`, whose rows each person sees only their own of (by `owner_id`). A model reads every row of what it reads.",
   ],
   readers: [
     { kind: "model", path: "sales/weekly", how: "reads it in its SELECT" },
@@ -69,7 +69,9 @@ test("each model's table: what changed, whether it carries on or is rebuilt, its
   expect(section.textContent).toContain("This deploy changes 3 tables");
   // The warning comes first, with names as code, never as backticks.
   const check = within(section).getByText("Check before deploying").closest("div") as HTMLElement;
-  expect(check.textContent).toContain("Everyone with data:read sees every row of sales/daily");
+  expect(check.textContent).toContain(
+    "sales/daily: everyone with data:read sees every row of its table",
+  );
   expect(section.textContent).not.toContain("`");
 
   const one = section.querySelector('[data-model-review="sales/daily"]') as HTMLElement;

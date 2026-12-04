@@ -120,7 +120,7 @@ describe("looser rules", () => {
     }) as never;
   test("as #395 found it: open over anything closed, rules over an owner's, and rules that differ", () => {
     expect(looserRules("m", open, "i", owner)).toMatch(
-      /Everyone with `data:read` sees every row of `m`/,
+      /^`m`: everyone with `data:read` sees every row of its table/,
     );
     expect(looserRules("m", open, "i", rules("team"))).toMatch(/whose row rules decide/);
     expect(looserRules("m", rules("team"), "i", owner)).toMatch(/Check that its rules show no one/);
@@ -157,7 +157,7 @@ describe("the deploy review of a model", () => {
     ]);
     expect(daily.warnings).toEqual([
       expect.stringMatching(
-        /Everyone with `data:read` sees every row of `sales\/daily`, and it reads `orders`, whose rows each person sees only their own of/,
+        /`sales\/daily`: everyone with `data:read` sees every row of its table, and it reads `orders`, whose rows each person sees only their own of/,
       ),
     ]);
     // Nothing was kept by the preview.
