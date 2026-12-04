@@ -71,7 +71,14 @@ const modelRuns = [
     status: "tests_failed",
     after: ["m1"],
     statement: 'INSERT INTO "t_2" SELECT * FROM "t_1"',
-    rows: { given: 2, inserted: 2, updated: 0, deleted: 0, read: { "sales/by-region": 2 } },
+    // What the runner keeps for a run whose tests failed: the plan's counts, nothing written (#494).
+    rows: {
+      given: 2,
+      inserted: null,
+      updated: null,
+      deleted: null,
+      read: { "sales/by-region": 2 },
+    },
     tests: [
       {
         test: { type: "accepted_values", column: "region", values: ["east"] },
@@ -162,6 +169,14 @@ test("a failed cascade opens on the model that failed: its tests, failing rows a
   expect(within(panel).getByText("sales/by-region").closest("a")?.getAttribute("href")).toBe(
     `${link}/tables/sales/by-region`,
   );
+  // What its SELECT gave is kept; what it wrote was not (#494).
+  expect(within(panel).getAllByText("2 rows").length).toBeGreaterThan(0);
+  expect(
+    within(panel).getByText(
+      "Nothing was kept: its tests failed, and its table holds the rows it had.",
+    ),
+  ).toBeTruthy();
+  expect(within(list).getByText("Nothing was kept")).toBeTruthy();
 });
 
 test("the address chooses a model run: a blocked one says why, and wrote nothing", async () => {

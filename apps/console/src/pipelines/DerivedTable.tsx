@@ -115,8 +115,17 @@ export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
 }
 
 /** "1,204 new, 18 changed, 3 removed": what a run wrote, by kind, the kinds it wrote. */
-export function rowsWritten(rows: DerivedRun["rows"]): string {
+export function rowsWritten(
+  rows:
+    | { inserted: number | null; updated: number | null; deleted: number | null }
+    | null
+    | undefined,
+): string {
   if (!rows) return "Nothing written";
+  // Counted by the plan, then rolled back: its tests failed (#494).
+  if (rows.inserted === null || rows.updated === null || rows.deleted === null) {
+    return "Nothing was kept";
+  }
   const parts = [
     rows.inserted > 0 ? `${count(rows.inserted)} new` : "",
     rows.updated > 0 ? `${count(rows.updated)} changed` : "",

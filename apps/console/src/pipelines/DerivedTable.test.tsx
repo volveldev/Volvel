@@ -67,6 +67,8 @@ describe("a run's words", () => {
     expect(rowsWritten({ inserted: 32, updated: 118, deleted: 0 })).toBe("32 new and 118 changed");
     expect(rowsWritten({ inserted: 0, updated: 0, deleted: 0 })).toBe("No row changed");
     expect(rowsWritten(null)).toBe("Nothing written");
+    // Its tests failed: counted, then rolled back (#494).
+    expect(rowsWritten({ inserted: null, updated: null, deleted: null })).toBe("Nothing was kept");
   });
 });
 
