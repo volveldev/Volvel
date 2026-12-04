@@ -36,6 +36,77 @@ export function dataRoleName(database: string): string {
   return `vxd_${createHash("sha256").update(database).digest("hex").slice(0, 20)}`;
 }
 
+/** The name of the statement trigger that marks a workspace table changed (decision 0014 §5). */
+export const CHANGE_TRIGGER = "vx_changed";
+
+/**
+ * Where every workspace table says it changed (#423). The migration
+ * `0120_table_change_marks.sql` makes the same in the platform database. A
+ * statement trigger on each table appends a row to `data_change`; only the
+ * fold writes `data_mark`, so writers never wait for each other.
+ */
+const CHANGES = `
+create table if not exists data_change (
+  table_id uuid not null,
+  at timestamptz not null
+);
+create table if not exists data_mark (
+  table_id uuid primary key references data_table (id) on delete cascade,
+  sequence bigint not null check (sequence >= 0),
+  changed_at timestamptz not null,
+  folded_at timestamptz not null
+);
+create or replace function data_table_changed() returns trigger
+language plpgsql security definer set search_path = pg_catalog, pg_temp as $changed$
+begin
+  insert into public.data_change (table_id, at) values (tg_argv[0]::uuid, clock_timestamp());
+  return null;
+end
+$changed$;
+revoke all on function data_table_changed() from public;
+revoke all on data_change, data_mark from public;
+`;
+
+/**
+ * Puts the change trigger on every workspace table the catalog knows that lacks it, or
+ * has it for another catalog ID: tables made by an earlier version, or restored from a
+ * dump made before it. Run when a store is set up, in the platform database too.
+ */
+const MARK_EVERY_TABLE = `
+do $marks$
+declare
+  found record;
+begin
+  for found in
+    select d.id, n.nspname as schema, c.relname as name
+    from data_table d
+    join pg_namespace n on n.nspname = 'ws_' || replace(d.workspace_id::text, '-', '')
+    join pg_class c on c.relnamespace = n.oid and c.relname = d.physical_name and c.relkind = 'r'
+    where not exists (
+      select 1 from pg_trigger g
+      where g.tgrelid = c.oid and g.tgname = '${CHANGE_TRIGGER}'
+        and g.tgargs = convert_to(d.id::text, 'UTF8') || decode('00', 'hex')
+    )
+  loop
+    execute format('drop trigger if exists ${CHANGE_TRIGGER} on %I.%I', found.schema, found.name);
+    execute format(
+      'create trigger ${CHANGE_TRIGGER} after insert or update or delete or truncate on %I.%I '
+      'for each statement execute function public.data_table_changed(%L)',
+      found.schema, found.name, found.id
+    );
+  end loop;
+end
+$marks$;
+`;
+
+/**
+ * The statement that puts the change trigger on one workspace table. Every place that
+ * makes a workspace table runs it, in the transaction that makes the table.
+ */
+export function changeTrigger(schema: string, table: string, tableId: string) {
+  return sql`create trigger ${sql.id(CHANGE_TRIGGER)} after insert or update or delete or truncate on ${sql.id(schema, table)} for each statement execute function public.data_table_changed(${sql.lit(tableId)})`;
+}
+
 /**
  * The catalog of custom tables, for a dedicated database. In the platform
  * database the migrations create the same two tables. A test holds the two
@@ -80,7 +151,7 @@ alter table data_column add column if not exists on_delete text;
 alter table data_column add column if not exists position integer;
 alter table data_table add column if not exists display_column text;
 alter table data_table add column if not exists managed_in text;
-`;
+${CHANGES}`;
 
 /**
  * How row policies learn who is asking (Decision 0003, guard 5). The control
@@ -244,6 +315,8 @@ async function setUp(
     await sql`select pg_advisory_xact_lock(${SETUP_LOCK})`.execute(trx);
     if (!options.platform) await sql.raw(CATALOG).execute(trx);
     await sql.raw(CLAIMS).execute(trx);
+    // The platform database has it from its migrations, which have run by now.
+    await sql.raw(MARK_EVERY_TABLE).execute(trx);
     // Hex only, so it is safe to place in the statement.
     await sql
       .raw(

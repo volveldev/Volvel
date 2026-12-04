@@ -71,7 +71,7 @@ A standalone worker makes outbound HTTPS requests to the instance and nothing ne
 
 Besides answering requests, each replica runs a background loop. Each step has its own timer and its own "still going" flag, ticking every 2 seconds, so a step that waits (a data source that does not answer) delays only itself and is never started twice at once. A step that has run for more than 60 seconds is logged as late.
 
-The steps: schedules, lost runs, dead runs, tasks, flows, expired sign-ins, health of data sources, retention, the master key and managed workers.
+The steps: schedules, lost runs, dead runs, tasks, flows, change marks (each custom table's record of when it last changed, gathered from its database, one replica at a time), expired sign-ins, health of data sources, retention, the master key, figures and managed workers.
 
 Every replica runs the loop. Work that must happen once, such as a retention pass, is taken by one replica at a time.
 

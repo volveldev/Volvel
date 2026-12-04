@@ -1,6 +1,7 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
 import { checkDueSources } from "../data/health.js";
+import { foldAllChanges } from "../data/marks.js";
 import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
@@ -80,6 +81,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["dead runs", () => reapDeadRuns(kernel)],
     ["tasks", () => sweepTasks(kernel)],
     ["flows", () => advanceDueFlows(kernel)],
+    // Each table's change log into its mark (#423): on one replica per database at a time.
+    ["change marks", () => foldAllChanges(kernel)],
     ["expired sign-ins", sweep],
     ["health", health],
     ["retention", retention],

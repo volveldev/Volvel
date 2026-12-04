@@ -2,6 +2,8 @@ export type { Kysely, Transaction } from "kysely";
 export { CompiledQuery, sql } from "kysely";
 export { Database, type DatabaseOptions } from "./database.js";
 export {
+  CHANGE_TRIGGER,
+  changeTrigger,
   type DataStore,
   type DataStoreOptions,
   dataRoleName,

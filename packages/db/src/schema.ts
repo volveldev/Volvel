@@ -875,6 +875,25 @@ export interface DataTableTable {
   managed_in: string | null;
 }
 
+/**
+ * One writing statement on a workspace table, appended by its change trigger until the
+ * fold reads it (#423). In the database that holds the table.
+ */
+export interface DataChangeTable {
+  table_id: string;
+  at: Date;
+}
+
+/** A workspace table's change mark: only the fold writes it. */
+export interface DataMarkTable {
+  table_id: string;
+  /** How many writing statements have been folded in. Only goes up. */
+  sequence: ColumnType<string, number | string, number | string>;
+  /** When the last of them ran. */
+  changed_at: Timestamp;
+  folded_at: Timestamp;
+}
+
 /** What a column keeps beside its type. */
 export interface DataColumnOptions {
   /** An enum's values, in order, each with its label and color. */
@@ -1622,6 +1641,8 @@ export interface PlatformSchema {
   flow_sample: FlowSampleTable;
   data_table: DataTableTable;
   data_column: DataColumnTable;
+  data_change: DataChangeTable;
+  data_mark: DataMarkTable;
   data_source_binding: DataSourceBindingTable;
   file: FileTable;
   row_file_history: RowFileHistoryTable;

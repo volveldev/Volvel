@@ -26,7 +26,7 @@ const shape = async (db: Parameters<ReturnType<typeof sql>["execute"]>[0]) =>
     await sql<{ line: string }>`
       select table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '-') as line
       from information_schema.columns
-      where table_schema = 'public' and table_name in ('data_table', 'data_column')
+      where table_schema = 'public' and table_name in ('data_table', 'data_column', 'data_change', 'data_mark')
       order by 1
     `.execute(db)
   ).rows.map((row) => row.line);
@@ -34,9 +34,21 @@ const indexes = async (db: Parameters<ReturnType<typeof sql>["execute"]>[0]) =>
   (
     await sql<{ line: string }>`
       select indexdef as line from pg_indexes
-      where schemaname = 'public' and tablename in ('data_table', 'data_column') order by 1
+      where schemaname = 'public' and tablename in ('data_table', 'data_column', 'data_change', 'data_mark') order by 1
     `.execute(db)
   ).rows.map((row) => row.line);
+
+/** The change trigger's function (#423): its definition, owner's rights, and who may run it. */
+const marker = async (db: Parameters<ReturnType<typeof sql>["execute"]>[0]) =>
+  (
+    await sql<{ line: string }>`
+      select pg_get_functiondef(p.oid) || ' definer=' || p.prosecdef || ' acl=' || coalesce(array_to_string(p.proacl, ','), '-') as line
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname = 'data_table_changed'
+    `.execute(db)
+  ).rows.map((row) =>
+    row.line.replace(/\b[a-z0-9_]+=X\//g, "owner=X/").replace(/\/[a-z0-9_]+/g, "/owner"),
+  );
 
 describe("data stores", () => {
   test("a dedicated database gets the same catalog the migrations give the platform database", async () => {
@@ -44,11 +56,18 @@ describe("data stores", () => {
     try {
       expect(await shape(store.owner)).toEqual(await shape(database.router.platform()));
       expect(await indexes(store.owner)).toEqual(await indexes(database.router.platform()));
+      expect(await marker(store.owner)).toEqual(await marker(database.router.platform()));
+      expect((await marker(store.owner)).length).toBe(1);
       // It has nothing else of the platform's.
       const tables = await sql<{ name: string }>`
         select table_name as name from information_schema.tables where table_schema = 'public' order by 1
       `.execute(store.owner);
-      expect(tables.rows.map((row) => row.name)).toEqual(["data_column", "data_table"]);
+      expect(tables.rows.map((row) => row.name)).toEqual([
+        "data_change",
+        "data_column",
+        "data_mark",
+        "data_table",
+      ]);
     } finally {
       await store.close();
     }
@@ -145,6 +164,82 @@ describe("data stores", () => {
       await store.close();
       await sql.raw(`drop schema ${schema} cascade`).execute(platform);
       await sql.raw("drop role if exists p29_old_role").execute(platform);
+    }
+  });
+
+  test("the migration puts the change trigger on every workspace table made before it (#423)", async () => {
+    const older = await createTestDatabase();
+    const before = new Database({ connectionString: older.connectionString });
+    try {
+      await before.migrate(119);
+      const db = before.router.platform();
+      const workspace = "0190a000-0000-7000-8000-000000000001";
+      const tableId = "0190a000-0000-7000-8000-000000000002";
+      const schema = `ws_${workspace.replaceAll("-", "")}`;
+      await sql
+        .raw(`
+        create schema ${schema};
+        create table ${schema}.t_old (id uuid primary key, note text);
+        insert into data_table (id, tenant_id, workspace_id, name, physical_name, status)
+        values ('${tableId}', '${workspace}', '${workspace}', 'old', 't_old', 'active');
+      `)
+        .execute(db);
+      await before.migrate();
+      await sql
+        .raw(
+          `insert into ${schema}.t_old select gen_random_uuid(), 'x' from generate_series(1, 10)`,
+        )
+        .execute(db);
+      const logged = await sql<{ table_id: string }>`select table_id from data_change`.execute(db);
+      expect(logged.rows).toEqual([{ table_id: tableId }]);
+    } finally {
+      await before.close();
+      await older.drop();
+    }
+  });
+
+  test("a table that lacks the change trigger, or has it for another table, gets it when the store opens (#423)", async () => {
+    const workspace = "0190a000-0000-7000-8000-000000000003";
+    const schema = `ws_${workspace.replaceAll("-", "")}`;
+    const ids = ["0190a000-0000-7000-8000-000000000004", "0190a000-0000-7000-8000-000000000005"];
+    const first = await openDataStore({ connectionString: dedicatedDb.connectionString, secret });
+    try {
+      // What a dump made before marks leaves, and one whose catalog ID was changed under it.
+      await sql
+        .raw(`
+        create schema ${schema};
+        create table ${schema}.t_bare (id uuid primary key);
+        create table ${schema}.t_wrong (id uuid primary key);
+        create trigger vx_changed after insert on ${schema}.t_wrong
+          for each statement execute function public.data_table_changed('${workspace}');
+        insert into data_table (id, tenant_id, workspace_id, name, physical_name, status) values
+          ('${ids[0]}', '${workspace}', '${workspace}', 'bare', 't_bare', 'active'),
+          ('${ids[1]}', '${workspace}', '${workspace}', 'wrong', 't_wrong', 'retired');
+      `)
+        .execute(first.owner);
+    } finally {
+      await first.close();
+    }
+    const store = await openDataStore({ connectionString: dedicatedDb.connectionString, secret });
+    try {
+      await sql
+        .raw(`
+        insert into ${schema}.t_bare values (gen_random_uuid());
+        insert into ${schema}.t_wrong values (gen_random_uuid());
+        truncate ${schema}.t_wrong;
+      `)
+        .execute(store.owner);
+      const logged = await sql<{ table_id: string }>`
+        select table_id from data_change order by table_id
+      `.execute(store.owner);
+      expect(logged.rows.map((row) => row.table_id)).toEqual([ids[0], ids[1], ids[1]]);
+    } finally {
+      await sql
+        .raw(
+          `drop schema ${schema} cascade; delete from data_table where workspace_id = '${workspace}'; delete from data_change;`,
+        )
+        .execute(store.owner);
+      await store.close();
     }
   });
 });
