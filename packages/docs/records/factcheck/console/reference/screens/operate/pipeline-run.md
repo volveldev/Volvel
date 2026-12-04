@@ -1,0 +1,38 @@
+# Fact-check record: console/reference/screens/operate/pipeline-run
+
+Lines are current at commit `551a5f90` (branch feat/410-pipelines-docs-fernhill-e2e), 2026-12-04. Paths are under the repository root. PRP = `apps/console/src/pipelines/PipelineRunPage.tsx`, RUNS = `apps/console/src/pipelines/runs.ts`, AGAIN = `apps/console/src/screens/runAgain.ts`, KERNEL = `apps/control-plane/src/kernel/pipelines.ts`. Written by the page's writer; "Checked by" says how the writer checked it, and a second agent has not yet. The walk: a run of `revenue/daily_by_clinic` with what reads it, in Sandbox of a Fernhill seed at `http://localhost:8410`, as Maya Brooks, at 1440 and 390 px. The run succeeded, so the failure texts are read from the code.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The page is at `pipeline-runs/<id>` and `pipeline-runs/<id>/models/<model run id>` | `apps/console/src/screens/Tenant.tsx:718-730` | writer, in a browser | holds |
+| Not found says "Go to the runs of models" | PRP:110-112 | writer, from the code | holds |
+| Header: model link, state, elapsed time, started by, version, "This model alone" or "Asked for ...", **Retry of a run** link | PRP:322-345; RUNS:68-73 | writer, in a browser (all but Retry of a run) | holds |
+| **Cancel run** while the run has not finished; its question, buttons and notice | PRP:236,243-256,349-355; RUNS:76-77 | writer, from the code | holds |
+| **Re-run** menu once ended, with **Retry what failed (N models)…** only when a model failed, failed its tests, was blocked or was canceled, and **Again, as asked…** | PRP:237,356-389; RUNS:90-95 | writer, in a browser (the menu showed only **Again, as asked…** for a run that succeeded) | holds |
+| **Copy as curl: run this again as asked** | PRP:391-394; AGAIN:183-184 | writer, from the code | holds |
+| Controls disabled without `model_run:write`, with the reason | PRP:235,348-357,712-713 | writer, from the code | holds |
+| Palette commands under This run | PRP:260-321 | writer, from the code | holds |
+| Failure notice "Failed at *model*:" and **Show *model***; other errors shown, blue when canceled | PRP:141-163 | writer, from the code | holds |
+| The address names a model run not in the run: notice | PRP:135-140 | writer, from the code | holds |
+| List and Graph tabs from the tablet width, kept as `?view=`; list only on a phone; "Views of this run" | PRP:106-108,167-201 | writer, in a browser (390 px showed no tabs; 1440 px showed List and Graph) | holds |
+| Beside the model chosen from 1920 px | PRP:165 (`3xl:grid`) | writer, from the code | holds |
+| Model chosen when the address names none | PRP:79-86 | writer, from the code | holds |
+| List columns and their words; "After *models*"; "None ran"; "No model to run" | PRP:421-496 | writer, in a browser | holds |
+| Columns dropped when narrow: Tests first, then Rows written and Took | PRP:466-492 (priority 3, 2, 2); `apps/console/src/kit/DataTable.tsx:431-432` | writer, from the code | holds |
+| Graph card words: "Running", "Waiting its turn", "Waiting for its inputs", "Queued", "Took ...", "Did not run", "Nothing written yet", "No tests ran" | PRP:403-418,547-554 | writer, from the code | holds |
+| The line under the graph | PRP:601-604 | writer, from the code | holds |
+| Standing notices by state | PRP:610-665 | writer, from the code | holds |
+| Model panel: **Open the model**, **Open its table**, **Retry this model**, **Retry from here (N models)** once the run has ended and others read the model | PRP:683-690,700-728 | writer, in a browser (**Retry this model**, **Retry from here (2 models)**) | holds |
+| **Queued**, **Started**, **Finished**, **Took**, **Writes** | PRP:729-751 | writer, in a browser | holds |
+| Rows: **Read** by input, **Its SELECT gave**, **Written**; the three alternative sentences | PRP:752-801 | writer, in a browser (Read, Its SELECT gave, Written) | holds |
+| Tests: each test with its rows; the three alternative sentences | PRP:802-825 | writer, in a browser (tests listed, each **Passed**) | holds |
+| **The statement that ran**, **Copy the statement**, and the two alternative sentences | PRP:826-849 | writer, in a browser | holds |
+| Retry dialog titles, text and buttons | AGAIN:137-155 | writer, from the code | holds |
+| The retry starts a new run and opens its page | AGAIN:156-158; PRP:238 | writer, from the code | holds |
+| What each retry choice runs: same request; models in `failed`, `tests_failed`, `blocked`, `cancelled`; one model; one model and what reads it | KERNEL:478-545 | writer, from the code | holds |
+| Live: asked again every 3 s while the stream is down | PRP:99-103 | writer, from the code | holds |
+| Queued notice names the workspace's limit, set under Model runs at once | PRP:656-661; `apps/console/src/screens/Environments.tsx:373-385` | writer, from the code | holds |
+| Reached from the run log row, **Open full view**, **Open the run**, History's time, audit, the assistant's card, pins and recents | `apps/console/src/screens/Runs.tsx:212,1297`; `apps/console/src/pipelines/PipelineGraph.tsx:508`; `apps/console/src/pipelines/DerivedTable.tsx:274`; `apps/console/src/screens/Audit.tsx:139`; `apps/console/src/assistant/ActionCard.tsx:146`; PRP:105,313-319 | writer, from the code | holds |
+| Permissions: the controls need `model_run:write` | PRP:235,681; `apps/control-plane/src/routes/pipelines.ts:429-431` | writer, from the code | holds |
+| Permissions: see the page and each model run need `model_run:read` | `apps/control-plane/src/routes/pipelines.ts:364-366` | writer, from the code | holds |
+| For a run whose tests failed, Rows shows what was read and "Its SELECT gave", and Written says "Nothing was kept: its tests failed, and its table holds the rows it had." | apps/console/src/pipelines/PipelineRunPage.tsx:780-791; apps/console/src/pipelines/DerivedTable.tsx:120-128 | writer, from the code | holds |

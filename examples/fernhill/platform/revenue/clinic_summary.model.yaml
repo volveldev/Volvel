@@ -1,0 +1,25 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's invoices to date, from the daily figures: the days it billed, what it billed and what has been paid, in cents."
+  sql: |
+    select clinic,
+        count(*) as days,
+        sum(invoices) as invoices,
+        sum(billed_cents) as billed_cents,
+        sum(paid_cents) as paid_cents,
+        max(day) as last_day
+      from "revenue/daily_by_clinic"
+      group by clinic
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: clinic
+    - type: unique
+      columns:
+        - clinic

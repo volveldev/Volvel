@@ -18,3 +18,19 @@ Lines are current at commit `5ebf1c80` (branch phase-31-write-the-docs). Paths a
 ## Second check
 
 Checked by: second agent, 2026-11-23. Re-read: sign-up is off (`kernel/auth.ts:85`, `disableSignUp`); the operator's grant (no membership: "You have no access to this tenant", the form with **Reason**, **Access level** and **Duration**; run as the operator on a tenant of my own); a trigger is a schedule, webhook, form, event or poll (`routes/authoring.ts:88`; `routes/execution.ts:267`); no multi-factor or passkey code in `kernel/auth.ts` or the console (grep); the term texts against the pages that explain them. No correction.
+
+## Models, derived tables, pipelines and inputs (0.10, issue #410), 2026-12-04
+
+Commit `6c27126c` with the working tree of the docs lane. Written by the writer, from the code; checked by a second agent on 2026-12-04. Paths are under `apps/control-plane/src` unless they start with `packages/`.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A model is one SELECT over the workspace's tables and how its rows are written: replace all, add, or add and change on a key. | `packages/manifest/src/kinds.ts:1708-1750` | second agent, 2026-12-04 | holds |
+| The table a model builds is at the model's path. The tables the SELECT reads are its inputs; one may be another model's derived table. | `packages/manifest/src/kinds.ts:1708-1722`; `kernel/data/derived.ts:195-232`; `packages/sql/src/models.ts:228-236` | second agent, 2026-12-04 | holds |
+| A derived table is read like any table; a person, the API, a script or an app writing its rows is refused. | `kernel/data/rows.ts:48-58`; `.changeset/pipelines-399.md` | second agent, 2026-12-04 | holds |
+| A folder of models is a pipeline; each model runs after the models whose tables it reads. | `packages/sql/src/models.ts:96`; `kernel/pipelines.ts:79-122` | second agent, 2026-12-04 | holds |
+| A model runs on a schedule, when an input has changed and been quiet, or when someone runs it from the console, the CLI or the API. | `packages/manifest/src/kinds.ts:1776-1836`; `routes/pipelines.ts:257-312`; `.changeset/pipelines-401.md` | second agent, 2026-12-04 | holds |
+| A run that fails its tests keeps the table's rows. | `kernel/data/model-run.ts:631-721`; run (tests failed, table read) | second agent, 2026-12-04 | holds as run |
+| A model is a resource, a draft until deployed, written in the console or kept as `<path>.model.yaml`. | `.changeset/pipelines-398.md`; `.changeset/pipelines-403.md` | second agent, 2026-12-04 | holds |
+| Term ids added: `volvel-model`, `volvel-derived-table`, `volvel-pipeline`, `volvel-model-input`. None is in `names.lock`, which lists the ids a release has had; the other `volvel-` ids of this page are not in it either. | `packages/docs/names.lock`; the page's frontmatter | second agent, 2026-12-04 | holds |
+| The `volvel-model-input` short text called an input "a custom table"; the style guide says "table". It now reads "A table a model's SELECT reads, either a table or another model's derived table." | `packages/docs/records/style-guide.md` section 2 | second agent, 2026-12-04 | corrected |

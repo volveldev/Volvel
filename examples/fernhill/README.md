@@ -15,6 +15,7 @@ Fernhill runs three clinics in Portland, Oregon: Northside, Riverside and Hillto
 | **Shared code for scripts and apps**: lists, visit lengths, status words, dollars, and Pacific clock time | `src/constants.ts`, `src/time.ts` (no imports, so apps can use them) | Both |
 | **Flows**: invoice and thank-you text after a visit; reorder with a manager's approval; weekly chasing of unpaid invoices; public registration form | `platform/**/*.flow.yaml`, `*.schedule.yaml`, `*.trigger.yaml`; their scripts in `src/scripts.ts` | Event, schedule, webhook and form triggers |
 | **Phone assistant**: an AI agent connected over MCP with a service account's key | `platform/access/agent-*.binding.yaml`, `setup/agent.mjs` | The `phone-assistant` service account |
+| **Revenue pipeline**: two models that keep the money current. `revenue/daily_by_clinic` merges each clinic's invoices for each day (on `day` and `clinic`), on the hour, with tests that its clinics are the three; `revenue/clinic_summary` reads it and gives each clinic's totals to date | `platform/revenue/*.model.yaml` | Practice managers. The rows keep the invoices' rule: someone in a clinic's group sees only that clinic's |
 
 Who sees what is decided by the tables' rules, not by the apps. Front-desk staff see their own clinic's rows. Owners see their own. Managers, as tenant members, see everything. The same tables serve all three apps.
 
@@ -28,7 +29,7 @@ Who sees what is decided by the tables' rules, not by the apps. Front-desk staff
 
 ## What is YAML, and what is code
 
-Fernhill is YAML first. Of its 94 resources, 63 are files under `platform/` (tables, events, variables, connections, roles, bindings, schedules, triggers, flows, a query, the theme, the console's apps) and 24 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
+Fernhill is YAML first. Of its 96 resources, 65 are files under `platform/` (tables, events, variables, connections, roles, bindings, schedules, triggers, flows, a query, two models, the theme, the console's apps) and 24 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
 
 What stays code, and why:
 
@@ -65,6 +66,7 @@ VOLVEL_URL=http://localhost:8080 node setup/setup.mjs          # --reset to star
    - today's first visits are checked in, seen and invoiced
    - PayFern sends two good payments, one for the wrong amount, and one with a bad signature
    - unpaid invoices are chased
+   Then Maya runs the revenue pipeline in both workspaces, with what reads it, so its two derived tables hold the morning's invoices.
 7. In the sandbox, makes two tables of the console's own: `suppliers` (220 rows, shown by their `name`, so the picker has more than the first 50 to search) and `supplier_contacts`, whose `supplier` column refers to it. Adds Sam Reyes, a doc writer in the sandbox.
    Also made by Maya in the sandbox: a query `reports/visits-by-clinic`, the dashboard `boards/clinic-visits` over it, and two docs sites, `rota` and `supplies` ("Fernhill rota guide", "Fernhill supplies guide"), with feedback off.
 8. Registers `fernhill.localhost` to serve the portal and every app, uploads the logo, and ends operator access.

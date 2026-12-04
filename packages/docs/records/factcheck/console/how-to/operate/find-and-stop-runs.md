@@ -20,3 +20,4 @@ Checked by: second agent, 2026-11-23. Run in a workspace of my own (Operate chec
 | Steps 1 to 4 under "Cancel runs", the dialogs and their buttons. | Runs.tsx; CancelOlder.tsx; run | holds as run |
 | Notices after Cancel by age. | CancelOlder.tsx:76 | corrected: "N script runs canceled." added |
 | "A run that waits for a time has no Cancel run on its page." | RunPage.tsx:260 | fault fixed (fb): a waiting run's page offers Cancel run, confirmed in the code; the troubleshooting item is removed. |
+| Cancel N queued counts only script runs and is not offered for Kind Models; Cancel by age... needs `run:write` or `flow_run:write` | apps/console/src/screens/Runs.tsx:1025-1039 | writer, from the code | holds |

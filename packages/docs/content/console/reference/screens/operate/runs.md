@@ -1,13 +1,13 @@
 ---
 title: Runs
 topic: operate-runs
-description: "Every control, state and permission of the Runs screen: the list of script and flow runs, its filters, saved views, batch actions, row menu and the inspector."
+description: "Every control, state and permission of the Runs screen: the list of script, flow and model runs, its filters, saved views, batch actions, row menu and the inspector."
 subjects: [runs]
 moved_from:
   - operate/runs
 ---
 
-The **Runs** screen lists every :term[run]{id=run} of one workspace, scripts and flows together, newest first. A flow's steps are part of its flow run and are not listed. Choosing a row opens the run beside the list, in an inspector. The full page of a run is described in [The run page](run-page).
+The **Runs** screen lists every :term[run]{id=run} of one workspace, scripts, flows and models together, newest first. A flow's steps are part of its flow run and are not listed. A run of a model is a request to run one model or several, and the models it ran are part of it: one row, with the models in its inspector. Choosing a row opens the run beside the list, in an inspector. The full page of a script run or a flow run is described in [The run page](run-page). A model run's page is described in [The pipeline run page](pipeline-run).
 
 The screen is reached from **Operate**, then **Runs**. F1 (**Help for this page**) opens the help topic `operate-runs`.
 
@@ -17,12 +17,12 @@ The screen is reached from **Operate**, then **Runs**. F1 (**Help for this page*
 
 ### Header
 
-The line under the title reads "Scripts and flows that ran here; a flow's steps are part of its run." and adds "Kept N days." (the tenant's retention for runs: 30 days unless it says otherwise). While the live stream is not connected it adds "Updated HH:MM" and, while any run is in progress, ", asked again every 5 s."
+The line under the title reads "Scripts, flows and models that ran here; a flow's steps are part of its run, and a model's run is a request to run one model or several." and adds "Kept N days." (the tenant's retention for runs: 30 days unless it says otherwise). While the live stream is not connected it adds "Updated HH:MM" and, while any run is in progress, ", asked again every 5 s."
 
 | Control | What it does |
 | --- | --- |
 | **Search** | Finds runs by a path prefix, an exact tag, text in the error, or an exact run ID. The placeholder says "A path, a run ID, a tag or an error". It takes up to 200 characters. The list follows 300 ms after typing stops, and the text is kept in the address. |
-| **Kind** | **Scripts and flows**, **Scripts** or **Flows**. |
+| **Kind** | **Scripts, flows and models**, **Scripts**, **Flows** or **Models**. |
 | **When** | **Last hour**, **Last 24 hours** (the default), **Last 7 days**, **Between…** or **Everything kept**. |
 | **From**, **To** | Shown only under **Between…**. Date and time fields in your own time zone. **From** starts at 24 hours ago when you choose **Between…**. An empty **To** means until now. If **To** is before **From**, the screen says "The end is before the start." and asks for nothing. Choosing a window again clears both. |
 
@@ -32,13 +32,15 @@ Search and the window apply together. An ID older than the window is found only 
 
 The chips filter by state and each carries the count of runs in the current search and window: **All**, **Failed**, **Running**, **Waiting for approval**, **Waiting for a time**, **Queued**, **Succeeded**, **Canceled**. A run set to start later counts under **Waiting for a time**, not **Queued**.
 
-When the list is narrowed to a script or flow, or by tag, a chip appears for each: **Of** *path* with an ✕, and **Tagged** *tag* with an ✕ (several tags must all match). A tag on a row is a button that adds that filter.
+When the list is narrowed to a script, flow or model, to a pipeline, to a derived table, or by tag, a chip appears for each: **Of** *path* with an ✕, **In the pipeline** *folder* with an ✕, **Writing** *table* with an ✕, and **Tagged** *tag* with an ✕ (several tags must all match). A tag on a row is a button that adds that filter.
+
+**In the pipeline** keeps the model runs that ran a model in that folder, and **Writing** keeps the model runs that wrote that derived table. They are set from the row menu (**Only runs in the pipeline** *folder*) or by the address (`?folder=` and `?table=`). They apply to model runs, so a list narrowed by either shows no script or flow run.
 
 ### Toolbar
 
 | Control | What it does |
 | --- | --- |
-| **Cancel N queued** | Cancels every queued script run that fits the search, tags, target and window, whether or not the page has loaded it. It is offered only when the status chip is **All** or **Queued**, **Kind** is not **Flows**, there is at least one queued script run (a queued model run is not counted), and you hold `run:write`. It asks "Cancel N queued runs?" and says "Every queued script run" followed by what narrows the list ("of *path*", "matching "*text*"", "tagged *tag*", "from the last 24 hours") "is canceled, whether or not this page has loaded it.", with **Cancel queued runs** and **Keep them**. Runs already going carry on, a flow's steps are left to their flow, and a run set for later is not queued. It says "N queued runs canceled." and, if more were left, ". More are left: cancel again." |
+| **Cancel N queued** | Cancels every queued script run that fits the search, tags, target and window, whether or not the page has loaded it. It is offered only when the status chip is **All** or **Queued**, **Kind** is not **Flows** or **Models**, there is at least one queued script run (a queued model run is not counted), and you hold `run:write`. It asks "Cancel N queued runs?" and says "Every queued script run" followed by what narrows the list ("of *path*", "matching "*text*"", "tagged *tag*", "from the last 24 hours") "is canceled, whether or not this page has loaded it.", with **Cancel queued runs** and **Keep them**. Runs already going carry on, a flow's steps are left to their flow, and a run set for later is not queued. It says "N queued runs canceled." and, if more were left, ". More are left: cancel again." |
 | **Cancel by age…** | Opens **Cancel runs by age**. It is offered when a script or flow run in the list is in progress (queued, running, waiting for approval or waiting for a time) and you hold `run:write` or `flow_run:write`. See below. |
 | **Columns** | A dialog titled **Columns**: check a column to show it, move it with the arrows or by dragging, **Show every column**. **State** cannot be hidden. |
 | **Row density** | **Compact** (the default here), **Standard** or **Comfortable**. |
@@ -51,37 +53,40 @@ When the list is narrowed to a script or flow, or by tag, a chip appears for eac
 | Column | Shows |
 | --- | --- |
 | **State** | The run's state with its icon. A run set for later reads "Waiting until HH:MM". Cannot be hidden. |
-| **Target** | A script or flow icon, the path, and the run's tags. |
+| **Target** | A script, flow or model icon, the path, and the run's tags. For a model run the path is the model the run was asked to run. |
 | **Result** | The error summary in red if it failed, otherwise the output summary (200 characters), otherwise a dash. |
-| **Trigger** | What started it: **By hand**, **Schedule**, **Webhook**, **Event**, **Form**, **Another flow**, **Failure handler**, **Re-run** or **Retry**. |
+| **Trigger** | What started it: **By hand**, **Schedule**, **Inputs changed**, **Webhook**, **Event**, **Form**, **Another flow**, **Failure handler**, **Re-run** or **Retry**. A model run is started **By hand**, by its **Schedule**, when its **Inputs changed**, or as a **Retry**. |
 | **Started** | How long ago, sortable. |
 | **Duration** | How long it ran, sortable. A run that has not started shows a dash and sorts last in both directions. |
-| **Attempt** | "n/m", only for a run on its second attempt or later. |
+| **Attempt** | "n/m", only for a script run on its second attempt or later. |
 | **Run ID** | The last 8 characters. |
 
 A page holds 100 runs. **Load more** adds older runs. Runs that arrive while you are down the list, or have rows checked, wait behind a button over the list, "N new runs" (or "1 new run"); pressing it brings them in and returns to the top. Where the live stream is not connected, the list asks again every 5 seconds while any run is in progress.
 
 ### Row menu
 
-The **Actions** menu of a row, and its checkbox, show only what you may do (`run:write` for scripts, `flow_run:write` for flows, at the workspace or on that script or flow).
+The **Actions** menu of a row, and its checkbox, show only what you may do (`run:write` for scripts, `flow_run:write` for flows, at the workspace or on that script or flow, and `model_run:write` for model runs, at the workspace).
 
 | Item | When | What it does |
 | --- | --- | --- |
 | **Open** | always | The run's page. |
 | **Run again…** | a script run that has finished and was not started by a trigger source | Asks "Run *script* again?" and starts a new run with the same input on the version it ran. |
+| **Run again…** | a model run that has finished | Asks "Run *model* again?" ("The same request runs again, on what is deployed now.") and starts a new model run, then says "Started again." with **Open it**. |
+| **Retry what failed…** | a model run that failed or was canceled | Asks "Retry what failed?" and names the models that run again: the models of the run that failed, failed their tests, were blocked or were canceled. Starts a new model run and says "Started again." with **Open it**. |
 | **Retry from the failed step…** | a failed flow run | Shows what runs again and what is kept, then retries. |
 | **Again from the start…** | a flow run that has finished | Runs every step again with the same input on the version it ran. |
 | **On another version…** | a flow run that has finished and was not started by a trigger source | Opens **Run *flow* on another version**. |
-| **Cancel** | a run that is queued, running, waiting for approval or waiting for a time | Asks "Cancel this run of *path*?" ("The run stops where it is." or, for a flow, "The flow stops, with every step it has going.") with **Cancel the run** and **Keep it**. |
-| **Only runs of *path*** | always | Narrows the list to that script or flow. |
+| **Cancel** | a run that is queued, running, waiting for approval or waiting for a time | Asks "Cancel this run of *path*?" ("The run stops where it is." or, for a flow, "The flow stops, with every step it has going." or, for a model run, "Models still waiting do not run. One that is running has its statement canceled, and keeps its last rows.") with **Cancel the run** and **Keep it**. |
+| **Only runs of *path*** | always | Narrows the list to that script, flow or model. |
+| **Only runs in the pipeline** *folder* | a model run whose model is in a folder | Narrows the list to model runs of that folder. |
 | **Copy the run ID**, **Copy a link to it** | always | Copies, and says "Run ID copied." or "Link copied." |
 
 ### Checked rows
 
-Check rows with the checkbox. A bar says "N selected" with **Cancel**, **Run again** and **Clear**; it is shown only to someone who holds `run:write` or `flow_run:write`.
+Check rows with the checkbox. A bar says "N selected" with **Cancel**, **Run again** and **Clear**; it is shown only to someone who holds `run:write`, `flow_run:write` or `model_run:write`.
 
-- **Cancel** asks "Cancel N runs?" and leaves finished runs as they are.
-- **Run again** asks "Run N runs again?": scripts run again with the same input on the version they ran, and flows retry from their failed step, or from the start if none failed. A trigger source's runs are left out, and the question says so.
+- **Cancel** asks "Cancel N runs?" and leaves finished runs as they are. Model runs are canceled one at a time.
+- **Run again** asks "Run N runs again?": scripts run again with the same input on the version they ran, and flows retry from their failed step, or from the start if none failed, and models run again as asked, on what is deployed now. A trigger source's runs are left out, and the question says so.
 - The server takes at most 100 runs of one kind at a time; the console sends more in slices of 100 and adds up the answers. When some fail, a dialog says how many were done and not done, and offers a retry for the ones that failed. A cancel of a run that had already finished is not a failure: the dialog counts it as "left alone because they had finished".
 - Rows checked and then filtered away are dropped.
 
@@ -93,6 +98,8 @@ Choosing a row opens the run beside the list and puts the run ID in the address 
 - **Input and output**: **Input**, and **Result**.
 - **Details**: **Received**, **Started**, **Finished**, **Script** (or **Trigger source**), **Started by**, **Version**, **Worker**, **Time limit** (for a run of a flow step, **Retries and limit**: what it was held to and whether the step or the script said so, as in "3 retries, 120 s (set on the step)"), **Run ID**, **Uses** with **Set up here** or **Not set up here** for each connection, and **The failure handler's run** when a handler was started.
 
+For a model run it shows the state and the error, then **Asked for** (the model, "*model*, to *models*" when the run was asked to stop at some, or "*model*, and every model that reads it"), **Started**, **Finished**, **Started by**, **Version** (a link to the deployed versions, when the run has one), **Run ID**, and a list headed "N models" of each model the run ran, with its state and either its error or "N added, N changed, N removed". A run no model has started yet says "No model has started yet." **Open full view** opens [the pipeline run page](pipeline-run), where each model in the list is a link to its own run. The inspector of a model run has no **Cancel run**: cancel from the row menu, or on that page.
+
 A run ID in the address that is a step of a flow run shows the script's panel under "A step of a flow run." with **Open the flow run**. An ID that no run has says "No run has this ID." with **Back to the list**.
 
 ### Keys
@@ -101,7 +108,7 @@ In the list: :kbd[↑] :kbd[↓] (or :kbd[j] :kbd[k]) move between rows, :kbd[�
 
 ### The address
 
-The address keeps `status`, `kind`, `when`, `from`, `to`, `q`, `tag` (repeatable), `target`, `sort` (`started` or `duration`), `dir`, `cols` and `run`. A link with `?status=cancelled` from before still works.
+The address keeps `status`, `kind` (`script`, `flow` or `model`), `when`, `from`, `to`, `q`, `tag` (repeatable), `target`, `folder`, `table`, `sort` (`started` or `duration`), `dir`, `cols` and `run`. A link with `?status=cancelled` from before still works.
 
 ## States
 
@@ -119,18 +126,20 @@ The address keeps `status`, `kind`, `when`, `from`, `to`, `q`, `tag` (repeatable
 
 | Action | Needs |
 | --- | --- |
-| See the list | `workspace:read`, and `run:read` or `flow_run:read` for the kind shown |
+| See the list | `workspace:read`, and `run:read`, `flow_run:read` or `model_run:read` for the kind shown. A kind you may not read is left out of the list |
 | Cancel or run again a script run | `run:write`, at the workspace or on the script |
 | **Cancel N queued** | `run:write` at the workspace |
 | Cancel, retry or run again a flow run | `flow_run:write`, at the workspace or on the flow |
+| Cancel or run again a model run | `model_run:write`, at the workspace |
 | **Cancel by age…** | `run:write` for script runs, `flow_run:write` for flow runs |
 | Saved views | A signed-in member. A service account or API key keeps none. |
 
-A control you may not use is left out of the row menu and the batch bar. The row menu counts a grant on the script or the flow itself. The batch bar, **Cancel N queued** and **Cancel by age…** are offered only for the permission held on the whole workspace. The server decides again when you press a control.
+A control you may not use is left out of the row menu and the batch bar. The row menu counts a grant on the script or the flow itself; a model run takes the permission on the whole workspace. The batch bar, **Cancel N queued** and **Cancel by age…** are offered only for the permission held on the whole workspace. The server decides again when you press a control.
 
 ## Related
 
 - [The run page](run-page): one run, its attempts, log and failure.
+- [The pipeline run page](pipeline-run): one run of models.
 - [Find and stop runs](../../../how-to/operate/find-and-stop-runs)
 - [Run again](../../../how-to/operate/run-again)
 - [What a diagnosis says](../../operate/diagnosis)

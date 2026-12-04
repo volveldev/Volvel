@@ -31,3 +31,16 @@ Commit `d619bfbd` plus the working tree. Written by the A7 writer; second agent 
 ### Second check (a7r), 2026-11-24, second agent
 
 Lane a7r build (a7 merged), throwaway instance http://localhost:8722 (database a7r34, Fernhill seeded), lane CLI `packages/cli/dist/bin.js`. `pnpm docs:check` passes. The `volvel.yaml` keys, and the `platform/` default for `volvel convert`, as the other runs showed (`Resources go to platform/, which this repository already has.`). Not run: every row of the tables.
+
+## Models, and the starter (0.10, issue #410), 2026-12-04
+
+Commit `6c27126c` with the working tree of the docs lane. Written by the writer, from the code and a run on the walk instance (http://localhost:8410). Checked by a second agent on 2026-12-04, against the code. Paths are under `packages/` unless said.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A model's file is `<path>.model.yaml`; its path is the table's; its folder is the pipeline; its SQL is a `sql:` block so a problem names the line, and a file with the SQL written another way fails the build. | `manifest/src/kinds.ts:1708-1722`; `sql/src/models.ts:96,128`; `manifest/src/files.ts:164-190,709-713`; run (`10:12` in a build refusal) | second agent, 2026-12-04 | corrected: the page did not say that another form of `sql` fails the build; it now does |
+| A model has no `.ts` beside it (only script, connector and trigger source pair with one). | `manifest/src/files.ts:100,266,282,699` (`CODE_KINDS` is script, connector and trigger source; `model` is not in it) | second agent, 2026-12-04 | holds |
+| `volvel init` writes `scripts/hello.ts`, `volvel.yaml` with `entry: scripts/hello.ts` and `resources: resources`, `package.json` with `@volvel/sdk` `^0.9.1`, a `tsconfig.json` including `scripts` and `.platform/*.d.ts`, and a `.gitignore` of `node_modules/` and `.platform/`. | `cli/src/local.ts:213-272`; run (`volvel init dm`) | second agent, 2026-12-04 | holds |
+| The example tree lists `revenue/daily_by_clinic.model.yaml` under `platform/`. | `examples/fernhill/platform/revenue/` | second agent, 2026-12-04 | holds |
+| `volvel.yaml` keys `entry` and `resources` set the entry file and the console's folder; defaults `src/index.ts` and `platform`. | `cli/src/build.ts:257-264` | second agent, 2026-12-04 | holds |
+| The starter's `tsconfig.json` includes `scripts` and `.platform/*.d.ts`; its `package.json` asks `@volvel/sdk` at `^0.9.1`. | `cli/src/local.ts:213,224-244` | second agent, 2026-12-04 | holds |
