@@ -24,7 +24,7 @@ const EXPECTED: [state: string, word: string, icon: string, tone: string][] = [
   ["expired", "Expired", "Clock", "text-ink-subtle"],
   ["unchecked", "Not tested", "CircleDashed", "text-ink-subtle"],
   ["bound", "Set up here", "CircleCheck", "text-success"],
-  ["unbound", "Not set up here", "Unlink", "text-attention"],
+  ["unbound", "Not set up here", "LinkBroken", "text-attention"],
   ["on", "On", "ToggleRight", "text-success"],
   ["off", "Off", "CircleOff", "text-ink-subtle"],
 ];

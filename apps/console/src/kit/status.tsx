@@ -14,6 +14,7 @@ import {
   GitBranch,
   Hourglass,
   Info,
+  LinkBroken,
   LoaderCircle,
   Lock,
   type LucideIcon,
@@ -25,7 +26,6 @@ import {
   ShieldX,
   ToggleRight,
   TriangleAlert,
-  Unlink,
   UserRoundCheck,
 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -131,8 +131,8 @@ const STATES = {
   email_unproved: ["Not proved", ShieldAlert, "subtle"],
   awaiting_proof: ["Waiting for the link", Mail, "attention"],
   bound: ["Set up here", CircleCheck, "success"],
-  unbound: ["Not set up here", Unlink, "attention"],
-  disconnected: ["Not connected", Unlink, "attention"],
+  unbound: ["Not set up here", LinkBroken, "attention"],
+  disconnected: ["Not connected", LinkBroken, "attention"],
   posted: ["Posted", CircleCheck, "success"],
   not_posted: ["Not posted", CircleX, "danger"],
   allowed: ["Allowed", CircleCheck, "success"],
