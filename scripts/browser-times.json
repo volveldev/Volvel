@@ -44,6 +44,7 @@
   "phase-28-canvas.spec.ts": 13,
   "phase-28-group-rows.spec.ts": 11,
   "phase-28-look-inspector.spec.ts": 51,
+  "pipeline-run.spec.ts": 14,
   "pipelines-fernhill.spec.ts": 24,
   "pipelines-list.spec.ts": 10,
   "polish-behaviour.spec.ts": 26,

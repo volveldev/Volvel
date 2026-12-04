@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
 import { Type } from "typebox";
+import { runIdMatch } from "../kernel/execution/run-id.js";
 import { TAG_PATTERN } from "../kernel/execution/runs.js";
 import type { RequestContext } from "../kernel/http.js";
 import { access } from "../kernel/http.js";
@@ -58,15 +59,6 @@ const Result = Type.Object({
 /** `%`, `_` and `\` mean something to LIKE: matched as themselves. */
 const literal = (text: string) => text.replace(/[\\%_]/g, (char) => `\\${char}`);
 
-/** The lowest and highest UUIDs that start with these hex digits, for a range on the key. */
-function idRange(prefix: string): [string, string] | undefined {
-  const hex = prefix.toLowerCase().replace(/-/g, "");
-  if (!/^[0-9a-f]{8,32}$/.test(hex)) return undefined;
-  const form = (digits: string) =>
-    `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20, 32)}`;
-  return [form(hex.padEnd(32, "0")), form(hex.padEnd(32, "f"))];
-}
-
 /** Whether a member may read a kind in a workspace: once per workspace and kind, not per row. */
 function allowance(ctx: RequestContext, tenantId: string) {
   const known = new Map<string, Promise<boolean>>();
@@ -101,8 +93,8 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Find resources, runs and people by name",
           description:
-            "Resources by path (`#`), runs and flow runs by ID, an ID's first 8 characters or " +
-            "a tag (`>`), and with `people`, members and end users by name or email (`@`). " +
+            "Resources by path (`#`), runs, flow runs and model runs by ID, an ID's first 8 or " +
+            "more characters, its last 8 (as Runs shows it) or a tag (`>`), and with `people`, members and end users by name or email (`@`). " +
             "Only what the caller may read; the current workspace first.",
           tags: ["identity"],
           params: Type.Object({ t: Id }),
@@ -193,8 +185,8 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
 
         if (query.only !== "resources") {
-          // A run by its ID, or the first 8 or more characters of it, or by a tag.
-          const range = idRange(q);
+          // A run by its ID, its first 8 or more characters or the last 8 Runs shows, or a tag.
+          const range = runIdMatch("id", q);
           const tag = TAG_PATTERN.test(q.replace(/^tag:/, "")) ? q.replace(/^tag:/, "") : undefined;
           if (range || (tag && q.startsWith("tag:"))) {
             const found = await sql<{
@@ -207,15 +199,15 @@ export function searchRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               select * from (
                 select 'run' as kind, id, workspace_id, script_path as name, status::text as status
                 from run where tenant_id = ${params.t}
-                  and ${range ? sql`id between ${range[0]}::uuid and ${range[1]}::uuid` : sql`tags @> array[${tag}]::text[]`}
+                  and ${range ?? sql`tags @> array[${tag}]::text[]`}
                 union all
                 select 'flow_run' as kind, id, workspace_id, flow_path as name, status::text as status
                 from flow_run where tenant_id = ${params.t}
-                  and ${range ? sql`id between ${range[0]}::uuid and ${range[1]}::uuid` : sql`tags @> array[${tag}]::text[]`}
+                  and ${range ?? sql`tags @> array[${tag}]::text[]`}
                 union all
                 select 'pipeline_run' as kind, id, workspace_id, model_path as name, status as status
                 from pipeline_run where tenant_id = ${params.t}
-                  and ${range ? sql`id between ${range[0]}::uuid and ${range[1]}::uuid` : sql`tags @> array[${tag}]::text[]`}
+                  and ${range ?? sql`tags @> array[${tag}]::text[]`}
               ) as found order by id desc limit ${limit}
             `.execute(db);
             for (const row of found.rows) {

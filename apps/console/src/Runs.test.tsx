@@ -573,7 +573,12 @@ test("a pipeline run chosen shows its model runs: path, state, rows written or t
   const models = await screen.findByRole("region", { name: "Model runs" });
   expect(within(models).getByText("sales/weekly")).toBeTruthy();
   expect(within(models).getByText("No column day.")).toBeTruthy();
-  expect(within(models).getByText("120 added, 0 changed, 3 removed")).toBeTruthy();
+  expect(within(models).getByText("120 new and 3 removed")).toBeTruthy();
+  // Each model run opens on the run's own page (#406), and so does the whole run.
+  expect(within(models).getByRole("link", { name: "sales/weekly" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/pipeline-runs/pr1/models/m2",
+  );
+  expect(screen.getByRole("button", { name: /Open full view/ })).toBeTruthy();
   expect(screen.getByText("A model failed.")).toBeTruthy();
 });
 
@@ -587,6 +592,20 @@ test("Run again on a model's run asks first, then retries that pipeline run", as
   expect(said).toContain("Run sales/daily again?");
   await waitFor(() =>
     expect(sent).toEqual([{ address: `/api/v1${root}/pipeline-runs/pr1/retry`, body: {} }]),
+  );
+});
+
+test("Retry what failed on a failed model run runs only what failed (#406)", async () => {
+  serveModelRun();
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Retry what failed…" }));
+  await answer("Retry");
+  await waitFor(() =>
+    expect(sent).toEqual([
+      { address: `/api/v1${root}/pipeline-runs/pr1/retry`, body: { only: "failed" } },
+    ]),
   );
 });
 

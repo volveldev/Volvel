@@ -541,11 +541,11 @@ test("adding a flow or script chooses a workspace, then what is deployed and not
     ],
   });
   show(<AssistantSettings base={base} tenantId="t1" />);
-  fireEvent.click(await screen.findByRole("button", { name: "Add a flow or script" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add a flow, script or model" }));
   const workspace = (await screen.findByLabelText("Workspace")) as HTMLSelectElement;
   await waitFor(() => expect(workspace.disabled).toBe(false));
   fireEvent.change(workspace, { target: { value: "w1" } });
-  const pick = (await screen.findByLabelText("Flow or script")) as HTMLSelectElement;
+  const pick = (await screen.findByLabelText("Flow, script or model")) as HTMLSelectElement;
   await waitFor(() => expect(pick.disabled).toBe(false));
   // The one already listed is not offered again.
   expect(within(pick).queryByText(/flows\/nightly/)).toBeNull();
@@ -554,4 +554,69 @@ test("adding a flow or script chooses a workspace, then what is deployed and not
   expect(await screen.findByRole("button", { name: "Remove scripts/report" })).toBeTruthy();
   save();
   await waitFor(() => expect(puts()[0]?.body).toEqual({ runWithoutAsking: ["f1", "s1"] }));
+});
+
+test("a model and a model folder are offered from what is deployed, and saved by id and by folder (#497)", async () => {
+  settings = setUp({ runWithoutAsking: [] });
+  routes[`GET ${base}/workspaces`] = () => ({
+    items: [{ id: "w1", slug: "prod", name: "Production" }],
+  });
+  routes[`GET ${base}/workspaces/w1/resources`] = () => ({
+    items: [
+      { id: "m1", kind: "model", path: "reports/by_clinic", title: null },
+      { id: "m2", kind: "model", path: "reports/daily/top", title: null },
+    ],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  const addOne = async (value: string) => {
+    fireEvent.click(await screen.findByRole("button", { name: "Add a flow, script or model" }));
+    const workspace = (await screen.findByLabelText("Workspace")) as HTMLSelectElement;
+    await waitFor(() => expect(workspace.disabled).toBe(false));
+    fireEvent.change(workspace, { target: { value: "w1" } });
+    const pick = (await screen.findByLabelText("Flow, script or model")) as HTMLSelectElement;
+    await waitFor(() => expect(pick.disabled).toBe(false));
+    fireEvent.change(pick, { target: { value } });
+    return pick;
+  };
+  const pick = await addOne("folder:reports");
+  // Each model once, and each folder a model is in, with how many models are under it.
+  expect([...pick.options].map((one) => one.text)).toEqual([
+    "Choose a flow, script or model",
+    "Model reports/by_clinic",
+    "Model reports/daily/top",
+    "Model folder reports/ (2 models)",
+    "Model folder reports/daily/ (1 model)",
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByRole("button", { name: "Remove reports/" })).toBeTruthy();
+  expect(screen.getByText("Model folder")).toBeTruthy();
+  expect(screen.getByText("2 models in it now")).toBeTruthy();
+
+  const again = await addOne("m2");
+  // The folder listed is not offered again.
+  expect(within(again).queryByText("Model folder reports/ (2 models)")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(await screen.findByRole("button", { name: "Remove reports/daily/top" })).toBeTruthy();
+  save();
+  await waitFor(() =>
+    expect(puts()[0]?.body).toEqual({
+      runWithoutAsking: [{ workspaceId: "w1", folder: "reports" }, "m2"],
+    }),
+  );
+});
+
+test("a listed model folder with no model in it now says so", async () => {
+  settings = setUp({
+    runWithoutAsking: [
+      {
+        kind: "model_folder",
+        path: "reports",
+        models: 0,
+        workspace: { id: "w1", slug: "prod", name: "Production" },
+      },
+    ],
+  });
+  show(<AssistantSettings base={base} tenantId="t1" />);
+  expect(await screen.findByText("No model is deployed in it now")).toBeTruthy();
+  expect(screen.getByText("reports/")).toBeTruthy();
 });

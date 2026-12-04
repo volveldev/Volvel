@@ -11,7 +11,7 @@ import { sql } from "@volvel/db";
 import { derivedToolName, type FlowBody, validateJson } from "@volvel/manifest";
 import { figuresFor, TenantHealthAnswer } from "../../routes/figures.js";
 import type { Tool } from "../../routes/mcp-server.js";
-import { editAnswer, inRepository, standingIn } from "../assistant/may.js";
+import { editAnswer, inRepository, type Needs, standingIn } from "../assistant/may.js";
 import { HttpError } from "../errors.js";
 import { payloadSchemas } from "../execution/bundles.js";
 import { type Known, redact, redactText } from "../execution/redact.js";
@@ -25,6 +25,7 @@ import { tenantHealth } from "../health.js";
 import type { RequestContext, WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { rowsInWords } from "./row-words.js";
+import { modelRunner } from "./run-models.js";
 import { inputWords, shortened } from "./words.js";
 
 /** How long a tool call waits for a run to end before it answers with the run's ID. */
@@ -434,7 +435,7 @@ export async function workspaceTools(
   if (via === "mcp") {
     tools.push(...[...byResource.values()].slice(0, MAX_TOOLS));
   } else {
-    tools.push(...(await byPath(kernel, ctx, workspace, resources, byResource)));
+    tools.push(...(await byPath(kernel, ctx, workspace, resources, byResource, contextNow)));
   }
 
   // A tool's name follows its path. After a rename the name it had still answers, while the
@@ -834,20 +835,27 @@ async function byPath(
   workspace: WorkspaceRef,
   resources: Runnable[],
   byResource: ReadonlyMap<string, Tool>,
+  contextNow: () => Record<string, unknown>,
 ): Promise<Tool[]> {
-  if (resources.length === 0) return [];
   const target = { tenantId: workspace.tenantId, workspaceId: workspace.id };
-  const aliases = await kernel.db
-    .selectFrom("resource_alias")
-    .select(["resource_id", "path"])
-    .where("workspace_id", "=", workspace.id)
-    .where(
-      "resource_id",
-      "in",
-      resources.map((one) => one.id),
-    )
-    .where("expires_at", ">", new Date())
-    .execute();
+  // The deployed models, which `run` runs too (#409), for someone who may run them: a model run
+  // is asked of the whole workspace, as its route asks it.
+  const models = await modelRunner(kernel, ctx, workspace, contextNow);
+  if (resources.length === 0 && !models) return [];
+  const aliases =
+    resources.length === 0
+      ? []
+      : await kernel.db
+          .selectFrom("resource_alias")
+          .select(["resource_id", "path"])
+          .where("workspace_id", "=", workspace.id)
+          .where(
+            "resource_id",
+            "in",
+            resources.map((one) => one.id),
+          )
+          .where("expires_at", ">", new Date())
+          .execute();
   const byId = new Map(resources.map((one) => [one.id, one]));
   const atPath = new Map(resources.map((one) => [one.path, one]));
   for (const alias of aliases) {
@@ -860,7 +868,7 @@ async function byPath(
     new HttpError(
       404,
       "not_found",
-      `There is no script or flow \`${path}\` in this workspace. list_resources lists them.`,
+      `There is no ${models ? "script, flow or model" : "script or flow"} \`${path}\` in this workspace. list_resources lists them.`,
     );
 
   /** The tool that runs or starts `path`, named as the call was, or why there is none. */
@@ -868,7 +876,21 @@ async function byPath(
     (name: "run" | "start", kind: "script" | "flow") => async (call: Record<string, unknown>) => {
       const path = pathOf(call);
       const resource = atPath.get(path);
+      // A model is run by `run`, with what reads it or to chosen models (#409).
+      if (!resource && models?.has(path)) {
+        if (name !== "run") {
+          throw new HttpError(400, "validation_failed", `\`${path}\` is a model: run it with run.`);
+        }
+        return models.resolve(path, call);
+      }
       if (!resource) throw missing(path);
+      if (call.downstream !== undefined || call.to !== undefined) {
+        throw new HttpError(
+          400,
+          "validation_failed",
+          `\`${path}\` is a ${resource.kind}: downstream and to are for a model.`,
+        );
+      }
       if (resource.kind !== kind) {
         throw new HttpError(
           400,
@@ -927,19 +949,24 @@ async function byPath(
   };
   const tools: Tool[] = [];
   const kinds = new Set([...byResource.keys()].map((id) => byId.get(id)?.kind));
-  if (kinds.has("script")) {
-    tools.push({
+  const scripts = kinds.has("script");
+  if (scripts || models) {
+    const run: Tool & { needs: Needs } = {
       name: "run",
-      description:
-        "Runs a script of this workspace by its path, and waits a short while for it to end. Call describe first unless you know what it takes.",
+      description: scripts
+        ? "Runs a script of this workspace by its path, and waits a short while for it to end. Call describe first unless you know what it takes."
+        : "",
       inputSchema: callSchema("script"),
       outputSchema: runAnswerSchema(undefined),
       failed: endedBadly,
       effect: "operate",
       permission: "run:write",
+      // A grant on one script is enough; a model run is asked of the whole workspace (#390).
+      needs: { any: models ? ["run:write", "model_run:write"] : ["run:write"], paths: true },
       resolve: resolver("run", "script"),
       call: unresolved,
-    });
+    };
+    tools.push(models ? models.extend(run, scripts) : run);
   }
   if (kinds.has("flow")) {
     tools.push({

@@ -196,7 +196,7 @@ export async function usableTools<T extends { needs?: Needs | undefined }>(
  * The areas the summary says, in its order (#390). Each is what the tools of this milestone need,
  * so the summary and the tool list cannot part ways.
  */
-const AREAS: readonly [string, Needs][] = [
+const AREAS: readonly [string, Needs, { saidOnlyIfYes?: true }?][] = [
   ["read", { any: ["resource:read"], paths: true }],
   ["draft flows, tables, models, schedules and triggers", { all: ["resource:write"], dev: true }],
   ["draft scripts", { all: ["resource:write", "code:write"], dev: true, code: true }],
@@ -204,6 +204,10 @@ const AREAS: readonly [string, Needs][] = [
   ["queries in SQL", { any: ["sql:read"] }],
   ["run scripts", { any: ["run:write"], paths: true }],
   ["start flows", { any: ["flow_run:write"], paths: true }],
+  // A model run is asked of the whole workspace, as its route asks it (#409). Said only when held:
+  // without it, `run` takes no model, so there is nothing to propose, and the summary stays
+  // within its ceiling for someone who lacks the most.
+  ["run models", { any: ["model_run:write"] }, { saidOnlyIfYes: true }],
   ["cancel runs", { any: ["run:write", "flow_run:write"], paths: true }],
   ["pause triggers", { any: ["trigger:write"] }],
   ["decide approvals", { any: ["approval:write"] }],
@@ -233,6 +237,7 @@ export async function permissionsText(standing: Standing): Promise<string> {
   const no = new Map<string, string[]>();
   for (const [index, one] of answers.entries()) {
     const area = AREAS[index]?.[0] as string;
+    if (one.may === "no" && AREAS[index]?.[2]?.saidOnlyIfYes) continue;
     if (one.may === "yes") yes.push(area);
     else if (one.may === "some") {
       const named =

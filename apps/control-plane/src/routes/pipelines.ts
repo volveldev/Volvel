@@ -432,28 +432,51 @@ export const pipelineRoutes =
         schema: {
           summary: "Run a pipeline run's models again",
           description:
-            "Starts a new pipeline run of the same models, asked for the same way, that says " +
-            "which run it retries. Refused for one that has not ended.",
+            "Starts a new pipeline run that says which run it retries. With no body, the same " +
+            'models, asked for the same way. With `only: "failed"`, the models of the run that ' +
+            "failed, failed their tests, were blocked or were canceled. With `model`, that model " +
+            "of the run alone, or with `downstream` every model of the run that reads it, " +
+            "directly or not. Nothing is copied from the run: each model reads its inputs again. " +
+            "Refused for one that has not ended.",
           tags: ["pipelines"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
+          body: Type.Optional(
+            Type.Object({
+              only: Type.Optional(Type.Literal("failed")),
+              model: Type.Optional(Type.String({ pattern: PATH_PATTERN, maxLength: 255 })),
+              downstream: Type.Optional(Type.Boolean()),
+            }),
+          ),
           response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },
         },
       },
-      async ({ ctx, params, headers }, reply) => {
+      async ({ ctx, params, headers, body }, reply) => {
         await onePipelineRun(params.w, params.id);
+        if (body?.downstream && !body.model) {
+          throw badRequest("A retry goes downstream from one model of the run: name it.");
+        }
         let id = "";
         await ctx.mutate(async (_trx, audit) => {
-          id = await retryPipelineRun(kernel, params.id, {
-            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
-            from: fromOf(ctx, headers),
-          });
+          id = await retryPipelineRun(
+            kernel,
+            params.id,
+            {
+              startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+              from: fromOf(ctx, headers),
+            },
+            body ?? {},
+          );
           await audit({
             action: "pipeline_run.retried",
             targetType: "pipeline_run",
             targetId: id,
             tenantId: params.t,
             workspaceId: params.w,
-            details: { retryOf: params.id },
+            details: {
+              retryOf: params.id,
+              ...(body?.only ? { only: body.only } : {}),
+              ...(body?.model ? { model: body.model, downstream: Boolean(body.downstream) } : {}),
+            },
           });
         });
         return reply.code(201).send({ pipelineRun: await onePipelineRun(params.w, id) });

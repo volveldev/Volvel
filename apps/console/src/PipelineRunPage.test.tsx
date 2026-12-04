@@ -1,0 +1,248 @@
+// @vitest-environment happy-dom
+import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { PipelineRunPage } from "./pipelines/PipelineRunPage.tsx";
+import { askedFor } from "./pipelines/runs.ts";
+import { answer, show } from "./testing.tsx";
+
+/**
+ * A pipeline run's page (#406): the cascade as a list, the model run chosen with its rows, tests,
+ * failing rows and statement, and retry of what failed, of one model, and from one model down.
+ */
+
+configure({ asyncUtilTimeout: 5000 });
+
+const root = "/tenants/t1/workspaces/w1";
+const link = "/t/t1/workspaces/w1";
+let routes: Record<string, (body: unknown) => [number, unknown]>;
+let calls: { method: string; url: string; body: unknown }[];
+
+const pipelineRun = {
+  id: "p1",
+  status: "failed",
+  model: "sales/by-region",
+  models: ["sales/by-region"],
+  downstream: true,
+  to: [],
+  trigger: "manual",
+  triggerDetail: {},
+  startedBy: { type: "member", id: "m1" },
+  from: "cli",
+  retryOf: null,
+  error: "sales/top failed its tests.",
+  bundleVersion: 7,
+  counts: { succeeded: 1, tests_failed: 1, blocked: 1 },
+  createdAt: "2026-12-04T10:00:00.000Z",
+  finishedAt: "2026-12-04T10:00:09.000Z",
+};
+
+const modelRun = (over: object) => ({
+  pipelineRunId: "p1",
+  table: "",
+  position: 0,
+  status: "succeeded",
+  after: [],
+  waitingFor: null,
+  writeMode: "replace",
+  statement: null,
+  rows: null,
+  tests: null,
+  inputMarks: null,
+  error: null,
+  createdAt: "2026-12-04T10:00:00.000Z",
+  startedAt: "2026-12-04T10:00:01.000Z",
+  finishedAt: "2026-12-04T10:00:03.000Z",
+  ...over,
+});
+
+const modelRuns = [
+  modelRun({
+    id: "m1",
+    path: "sales/by-region",
+    table: "sales/by-region",
+    statement: 'INSERT INTO "t_1" ("region") SELECT region FROM orders',
+    rows: { given: 2, inserted: 2, updated: 0, deleted: 1, read: { orders: 200 } },
+  }),
+  modelRun({
+    id: "m2",
+    path: "sales/top",
+    table: "sales/top",
+    position: 1,
+    status: "tests_failed",
+    after: ["m1"],
+    statement: 'INSERT INTO "t_2" SELECT * FROM "t_1"',
+    rows: { given: 2, inserted: 2, updated: 0, deleted: 0, read: { "sales/by-region": 2 } },
+    tests: [
+      {
+        test: { type: "accepted_values", column: "region", values: ["east"] },
+        passed: false,
+        failing: 2,
+        sample: [{ region: "north" }, { region: "south" }],
+      },
+    ],
+    error: {
+      code: "tests_failed",
+      message: "A test of the rows failed, so they were not kept: the table holds the rows it had.",
+    },
+  }),
+  modelRun({
+    id: "m3",
+    path: "sales/report",
+    table: "sales/report",
+    position: 2,
+    status: "blocked",
+    after: ["m2"],
+    startedAt: null,
+    error: {
+      code: "blocked",
+      message:
+        '"sales/top", which it reads, did not succeed, so it was not run. Its table keeps the rows it had.',
+    },
+  }),
+];
+
+beforeEach(() => {
+  calls = [];
+  routes = {
+    [`GET ${root}/pipeline-runs/p1`]: () => [200, { pipelineRun, modelRuns }],
+    [`POST ${root}/pipeline-runs/p1/retry`]: () => [201, { pipelineRun: { id: "p2" } }],
+    [`POST ${root}/pipeline-runs/p1/cancel`]: () => [200, { pipelineRun }],
+    [`GET ${root}/pipeline-runs/nope`]: () => [404, { status: 404, detail: "Not found." }],
+  };
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: true,
+    media: query,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  }));
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(init.body as string) : undefined;
+    calls.push({ method, url: address, body });
+    const path = address.replace("/api/v1", "").split("?")[0] as string;
+    const handler = routes[`${method} ${path}`];
+    const [status, value] = handler
+      ? handler(body)
+      : [404, { status: 404, detail: `No mock for ${method} ${path}` }];
+    return new Response(JSON.stringify(value), { status });
+  });
+  history.replaceState(null, "", `${link}/pipeline-runs/p1`);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+const posted = () => calls.filter((one) => one.method === "POST");
+
+test("what a run asked for, in words", () => {
+  const run = { model: "a", models: ["a"], downstream: false, to: [] as string[] };
+  expect(askedFor(run)).toBe("a");
+  expect(askedFor({ ...run, downstream: true })).toBe("a, and every model that reads it");
+  expect(askedFor({ ...run, to: ["c"] })).toBe("a, to c");
+  expect(askedFor({ ...run, models: ["a", "b"] })).toBe("a and b");
+});
+
+test("a failed cascade opens on the model that failed: its tests, failing rows and statement", async () => {
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  // Said above the cascade, as a flow run's failed step is.
+  expect(await screen.findByText(/Failed at/)).toBeTruthy();
+  const list = screen.getByRole("grid", { name: "Model runs in run order" });
+  expect(within(list).getByText("sales/report")).toBeTruthy();
+  expect(within(list).getByText("After sales/top")).toBeTruthy();
+  // Where it came from, and what it was asked.
+  expect(screen.getByText("By hand, from the CLI")).toBeTruthy();
+  expect(screen.getByText("Asked for sales/by-region, and every model that reads it")).toBeTruthy();
+  // The model run shown is the one whose tests failed.
+  const panel = screen.getByRole("region", { name: /sales\/top/ });
+  expect(within(panel).getByText("Why its rows were not kept")).toBeTruthy();
+  expect(within(panel).getByText("Failed")).toBeTruthy();
+  expect(within(panel).getByText("north")).toBeTruthy();
+  expect(within(panel).getByText('INSERT INTO "t_2" SELECT * FROM "t_1"')).toBeTruthy();
+  expect(within(panel).getByText("sales/by-region").closest("a")?.getAttribute("href")).toBe(
+    `${link}/tables/sales/by-region`,
+  );
+});
+
+test("the address chooses a model run: a blocked one says why, and wrote nothing", async () => {
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m3" />);
+  const panel = await screen.findByRole("region", { name: /sales\/report/ });
+  expect(within(panel).getByText(/which it reads, did not succeed/)).toBeTruthy();
+  expect(
+    within(panel).getByText("Nothing was written: its table keeps the rows it had."),
+  ).toBeTruthy();
+  expect(within(panel).getByText("None: it did not get as far as writing.")).toBeTruthy();
+  // The last model of the run: nothing reads it, so only "Retry this model".
+  expect(within(panel).getByRole("button", { name: /Retry this model/ })).toBeTruthy();
+  expect(within(panel).queryByRole("button", { name: /Retry from here/ })).toBeNull();
+});
+
+test("a model run's address that is not in the run says so and shows another", async () => {
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m9" />);
+  expect(await screen.findByText(/not part of this run/)).toBeTruthy();
+  expect(screen.getByText(/Showing sales\/top instead/)).toBeTruthy();
+});
+
+test("retry from here runs the model and what reads it in the run; retry this model, it alone", async () => {
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m2" />);
+  const panel = await screen.findByRole("region", { name: /sales\/top/ });
+  fireEvent.click(within(panel).getByRole("button", { name: /Retry from here/ }));
+  const said = await answer("Retry");
+  expect(said).toContain("Runs again: sales/top, sales/report.");
+  await waitFor(() =>
+    expect(posted().at(-1)?.body).toEqual({ model: "sales/top", downstream: true }),
+  );
+  await waitFor(() => expect(location.pathname).toBe(`${link}/pipeline-runs/p2`));
+  fireEvent.click(within(panel).getByRole("button", { name: /Retry this model/ }));
+  await answer("Retry");
+  await waitFor(() => expect(posted().at(-1)?.body).toEqual({ model: "sales/top" }));
+});
+
+test("Re-run offers what failed, named, and the same request again", async () => {
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  await screen.findByText(/Failed at/);
+  fireEvent.click(screen.getByRole("button", { name: /Re-run/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /Retry what failed \(2 models\)/ }));
+  const said = await answer("Retry");
+  expect(said).toContain("Runs again: sales/top, sales/report.");
+  await waitFor(() => expect(posted().at(-1)?.body).toEqual({ only: "failed" }));
+});
+
+test("a run that goes on can be canceled, and says what that does", async () => {
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: { ...pipelineRun, status: "running", error: null, finishedAt: null },
+      modelRuns: [
+        modelRun({ id: "m1", path: "sales/by-region", status: "running", finishedAt: null }),
+        modelRun({
+          id: "m2",
+          path: "sales/top",
+          status: "waiting",
+          after: ["m1"],
+          startedAt: null,
+          finishedAt: null,
+        }),
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m2" />);
+  const panel = await screen.findByRole("region", { name: /sales\/top/ });
+  expect(
+    within(panel).getByText(/It starts when sales\/by-region, which it reads, has succeeded/),
+  ).toBeTruthy();
+  // Nothing to retry while it goes.
+  expect(within(panel).queryByRole("button", { name: /Retry/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel run" }));
+  const said = await answer("Cancel run");
+  expect(said).toContain("Models still waiting do not run.");
+  await waitFor(() => expect(posted().at(-1)?.url).toContain("/pipeline-runs/p1/cancel"));
+});
+
+test("a run that is not there says so, with the way to the runs of models", async () => {
+  show(<PipelineRunPage root={root} link={link} id="nope" />);
+  expect(await screen.findByText("Nothing here")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Go to the runs of models" }).getAttribute("href")).toBe(
+    `${link}/runs?kind=model`,
+  );
+});

@@ -458,11 +458,30 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
   return true;
 }
 
-/** Starts the same again: the models asked for, as they were asked. */
+/**
+ * What a retry runs again (#406). Nothing is copied from the run it retries, as a flow's retry
+ * copies its steps: each model reads its inputs again (decision 0014).
+ *
+ * - Nothing chosen: the models asked for, as they were asked.
+ * - `only: "failed"`: the models of the run that did not succeed: failed, tests failed, blocked
+ *   or canceled. One that a pause skipped is left to its pause.
+ * - `model`: one model of the run, alone, or with `downstream` every model of the run that reads
+ *   it, directly or not. Only the run's models: a run that went to chosen models stays within them.
+ */
+export interface RetryChoice {
+  only?: "failed" | undefined;
+  model?: string | undefined;
+  downstream?: boolean | undefined;
+}
+
+/** The model runs' statuses a retry of what failed runs again. */
+const RETRIED: readonly ModelRunStatus[] = ["failed", "tests_failed", "blocked", "cancelled"];
+
 export async function retryPipelineRun(
   kernel: Kernel,
   id: string,
   by: { startedBy: { type: string; id: string | null }; from: StartedFrom },
+  choice: RetryChoice = {},
 ): Promise<string> {
   const run = await kernel.db
     .selectFrom("pipeline_run")
@@ -471,12 +490,56 @@ export async function retryPipelineRun(
     .executeTakeFirst();
   if (!run) throw notFound("The pipeline run");
   if (run.status === "running") throw conflict("The pipeline run has not ended yet.");
+  if (choice.only && choice.model) {
+    throw badRequest("A retry runs what failed, or one model of the run, not both.");
+  }
+  if (!choice.only && !choice.model) {
+    return runModels(kernel, {
+      workspaceId: run.workspace_id,
+      models: run.models,
+      downstream: run.downstream,
+      to: run.to_models,
+      trigger: { type: "retry", detail: { retryOf: run.id } },
+      retryOf: run.id,
+      tags: run.tags,
+      ...by,
+    });
+  }
+  const models = await kernel.db
+    .selectFrom("model_run")
+    .select(["id", "model_path", "status", "after"])
+    .where("pipeline_run_id", "=", id)
+    .orderBy("position")
+    .execute();
+  let chosen: string[];
+  if (choice.only === "failed") {
+    chosen = models.filter((one) => RETRIED.includes(one.status)).map((one) => one.model_path);
+    if (chosen.length === 0) {
+      throw conflict("Every model of the run succeeded or was paused: none failed.");
+    }
+  } else {
+    const from = models.find((one) => one.model_path === choice.model);
+    if (!from) throw notFound(`The model "${choice.model}" in this pipeline run`);
+    const picked = new Set([from.id]);
+    if (choice.downstream) {
+      // In the graph's order, each after what it reads: one pass finds every reader.
+      for (const one of models) {
+        if (one.after.some((read) => picked.has(read))) picked.add(one.id);
+      }
+    }
+    chosen = models.filter((one) => picked.has(one.id)).map((one) => one.model_path);
+  }
   return runModels(kernel, {
     workspaceId: run.workspace_id,
-    models: run.models,
-    downstream: run.downstream,
-    to: run.to_models,
-    trigger: { type: "retry", detail: { retryOf: run.id } },
+    models: chosen,
+    trigger: {
+      type: "retry",
+      detail: {
+        retryOf: run.id,
+        ...(choice.only ? { only: choice.only } : {}),
+        ...(choice.model ? { model: choice.model, downstream: Boolean(choice.downstream) } : {}),
+      },
+    },
     retryOf: run.id,
     tags: run.tags,
     ...by,

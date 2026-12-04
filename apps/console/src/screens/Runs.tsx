@@ -27,7 +27,7 @@ import {
   useDensity,
 } from "../kit/DataTable.tsx";
 import { Elapsed, WaitedAndRan } from "../kit/Elapsed.tsx";
-import { count, counted, hm, stamp } from "../kit/format.ts";
+import { counted, hm, stamp } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues, MasterDetail, NextStep } from "../kit/layout.tsx";
 import { Junction } from "../kit/motifs.tsx";
@@ -39,6 +39,13 @@ import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
+import { startedBy as modelRunStartedBy, rowsWritten } from "../pipelines/DerivedTable.tsx";
+import {
+  askedFor,
+  CANCEL_PIPELINE_RUN,
+  type PipelineRun,
+  type PipelineRunDetail,
+} from "../pipelines/runs.ts";
 import { Link, navigate, TEXT_LINK, useUrlState } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { CancelOlder } from "./CancelOlder.tsx";
@@ -49,6 +56,7 @@ import {
   flowFromFailed,
   flowFromStart,
   isSourceRun,
+  pipelineAgain,
   scriptAgain,
   scriptAgainCurl,
   sourceLink,
@@ -632,38 +640,34 @@ export function RunsWorkbench({
         refresh();
       },
     };
+    /** A model's run again is a pipeline run, on its own page. */
+    const startedModels = (next: string) => {
+      notify.success("Started again.", {
+        action: { label: "Open it", onClick: () => navigate(`${link}/pipeline-runs/${next}`) },
+      });
+      refresh();
+    };
     const mine = mayAct(one);
     return [
       { label: "Open", onSelect: () => navigate(page) },
+      ...(mine && one.kind === "model" && (one.state === "failed" || one.state === "canceled")
+        ? [
+            {
+              label: "Retry what failed…",
+              onSelect: () =>
+                void pipelineAgain(
+                  { ...again, target: one.target, started: startedModels },
+                  { only: "failed" },
+                ),
+            },
+          ]
+        : []),
       ...(mine && one.kind === "model" && !going
         ? [
             {
               label: "Run again…",
               onSelect: () =>
-                void ask
-                  .confirm({
-                    title: `Run ${one.target} again?`,
-                    text: "The same request runs again, on what is deployed now.",
-                    action: "Run again",
-                  })
-                  .then((sure) =>
-                    sure
-                      ? api
-                          .post<{ pipelineRun: { id: string } }>(
-                            `${root}/pipeline-runs/${one.id}/retry`,
-                          )
-                          .then((done) => {
-                            notify.success("Started again.", {
-                              action: {
-                                label: "Open it",
-                                onClick: () =>
-                                  navigate(`${link}/pipeline-runs/${done.pipelineRun.id}`),
-                              },
-                            });
-                            refresh();
-                          }, notify.error)
-                      : undefined,
-                  ),
+                void pipelineAgain({ ...again, target: one.target, started: startedModels }),
             },
           ]
         : []),
@@ -710,7 +714,7 @@ export function RunsWorkbench({
                       one.kind === "flow"
                         ? "The flow stops, with every step it has going."
                         : one.kind === "model"
-                          ? "Models still waiting do not run. One that is running has its statement canceled, and keeps its last rows."
+                          ? CANCEL_PIPELINE_RUN
                           : "The run stops where it is.",
                     action: "Cancel the run",
                     cancel: "Keep it",
@@ -1221,48 +1225,15 @@ export function RunsWorkbench({
   );
 }
 
-/** What a pipeline run is: one request to run a model, or several. */
-interface PipelineRun {
-  id: string;
-  status: string;
-  model: string;
-  models: string[];
-  downstream: boolean;
-  to: string[];
-  trigger: string;
-  from: string;
-  retryOf: string | null;
-  error: string | null;
-  bundleVersion: number | null;
-  createdAt: string;
-  finishedAt: string | null;
-}
-
-interface ModelRunRow {
-  id: string;
-  path: string;
-  status: string;
-  rows: { inserted: number; updated: number; deleted: number } | null;
-  error: { code: string; message: string } | null;
-}
-
-/** What the run asked for, in words. */
-function askedFor(run: PipelineRun): string {
-  if (run.to.length > 0) return `${run.model}, to ${run.to.join(", ")}`;
-  if (run.downstream) return `${run.model}, and every model that reads it`;
-  return run.model;
-}
-
 /**
  * A pipeline run in the inspector: what was asked, how it ended, and each model run in it, in the
- * order they ran. The run's own page is #406's; its address leads here until then.
+ * order they ran, each a link to it on the run's own page (#406).
  */
 function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: string }) {
   const streaming = useStreamConnected();
-  const found = useLoad<{ pipelineRun: PipelineRun; modelRuns: ModelRunRow[] }>(
-    `${root}/pipeline-runs/${id}`,
-    { every: streaming ? undefined : 5000 },
-  );
+  const found = useLoad<PipelineRunDetail>(`${root}/pipeline-runs/${id}`, {
+    every: streaming ? undefined : 5000,
+  });
   if (found.error && !found.data) return <ErrorState error={found.error} onRetry={found.reload} />;
   if (!found.data) return <Loading />;
   const { pipelineRun: run, modelRuns } = found.data;
@@ -1279,7 +1250,7 @@ function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: 
             value: run.finishedAt ? <Time value={run.finishedAt} /> : "—",
             mono: true,
           },
-          { label: "Started by", value: TRIGGER[run.trigger] ?? run.trigger },
+          { label: "Started by", value: modelRunStartedBy(run) },
           ...(run.bundleVersion !== null
             ? [
                 {
@@ -1303,7 +1274,12 @@ function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: 
             {modelRuns.map((one) => (
               <li key={one.id} className="flex flex-col gap-1">
                 <span className="flex flex-wrap items-center justify-between gap-2">
-                  <Mono className="[overflow-wrap:anywhere]">{one.path}</Mono>
+                  <Link
+                    to={`${link}/pipeline-runs/${run.id}/models/${one.id}`}
+                    className="font-mono text-code [overflow-wrap:anywhere]"
+                  >
+                    {one.path}
+                  </Link>
                   <StatePill state={modelRunState(one.status)} />
                 </span>
                 {one.error ? (
@@ -1311,16 +1287,16 @@ function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: 
                     {one.error.message}
                   </span>
                 ) : one.rows ? (
-                  <span className="text-meta text-ink-muted">
-                    {count(one.rows.inserted)} added, {count(one.rows.updated)} changed,{" "}
-                    {count(one.rows.deleted)} removed
-                  </span>
+                  <span className="text-meta text-ink-muted">{rowsWritten(one.rows)}</span>
                 ) : null}
               </li>
             ))}
           </ul>
         )}
       </section>
+      <Button variant="primary" onClick={() => navigate(`${link}/pipeline-runs/${run.id}`)}>
+        Open full view <ArrowUpRight aria-hidden="true" size={16} />
+      </Button>
     </div>
   );
 }

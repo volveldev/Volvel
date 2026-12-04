@@ -13,6 +13,8 @@ import type { AssistantTool, Caller } from "./kernel/assistant/tools.js";
 import { PROVIDER_ADAPTERS } from "./kernel/assistant.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { forbidden } from "./kernel/errors.js";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { workspaceTools } from "./kernel/tools/workspace-tools.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -91,9 +93,10 @@ async function post(client: Client, path: string, body: unknown) {
   return { status: response?.statusCode, events };
 }
 
-const conversation = async () => {
+const conversation = async (mode?: "auto") => {
   const made = await alice.post(`/tenants/${tenant}/assistant/conversations`, {
     workspaceId: dev,
+    ...(mode ? { mode } : {}),
   });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
   return made.body.id as string;
@@ -235,6 +238,30 @@ beforeAll(async () => {
   });
 
   say(
+    "run by clinic with what reads it",
+    [
+      {
+        type: "tool_call",
+        id: "call_run",
+        name: "run",
+        input: { path: "reports/by_clinic", downstream: true },
+      },
+    ],
+    [{ type: "text", text: "Both models are running." }],
+  );
+  say(
+    "run top to by clinic",
+    [
+      {
+        type: "tool_call",
+        id: "call_back",
+        name: "run",
+        input: { path: "reports/top", to: ["reports/by_clinic"] },
+      },
+    ],
+    [{ type: "text", text: "That run reaches nothing." }],
+  );
+  say(
     "draft a model of fees by clinic",
     draftCall("call_new", {
       kind: "model",
@@ -266,6 +293,7 @@ beforeAll(async () => {
 }, 90_000);
 
 afterAll(async () => {
+  await settleModelJobs(t?.kernel);
   Reflect.deleteProperty(PROVIDER_ADAPTERS, "anthropic");
   await t?.stop();
 });
@@ -368,6 +396,7 @@ describe("describe_table says where a table's rows come from (#409)", () => {
       sql: TOP,
       rows: "Written only by its model, never by people or apps.",
       link: `/t/${tenant}/workspaces/${dev}/pipelines/edit/reports/top`,
+      status: "never run",
     });
     expect(top.inputs).toEqual([{ name: "reports/by_clinic", kind: "model" }]);
     expect(top.readBy).toBeUndefined();
@@ -400,4 +429,259 @@ describe("describe_table says where a table's rows come from (#409)", () => {
     expect(top.inputs).toBeUndefined();
     expect(top.readBy).toBeUndefined();
   });
+});
+
+/** Runs the `models` step until nothing is queued or running, as the background loop would. */
+async function drain(most = 50) {
+  for (let i = 0; i < most; i += 1) {
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const going = await t.db
+      .selectFrom("model_run")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("status", "in", ["waiting", "queued", "running"])
+      .executeTakeFirst();
+    if (!going) return;
+  }
+  throw new Error("the model runs did not end");
+}
+
+describe("run runs a model and what reads it, as the person (#409)", () => {
+  test("its card names each model in the order they run; Do it starts one pipeline run from the assistant, linked; the table then says its status and last run", async () => {
+    const id = await conversation();
+    const action = actionOf((await ask(id, "run by clinic with what reads it")).events);
+    expect(action).toMatchObject({
+      tool: "run",
+      summary:
+        "Run the model `reports/by_clinic`, then the model that reads it: `reports/top`. Each writes its table again.",
+    });
+    // Nothing runs before Do it.
+    expect(await t.db.selectFrom("pipeline_run").select("id").execute()).toHaveLength(0);
+
+    expect((await decide(id, action.id)).status).toBe(200);
+    const { status, result } = await resultOf(action.id);
+    expect(status).toBe("done");
+    expect(result).toMatchObject({
+      status: "running",
+      models: [
+        { model: "reports/by_clinic", status: expect.any(String) },
+        { model: "reports/top", status: "waiting" },
+      ],
+    });
+    expect(result.link).toBe(
+      `/t/${tenant}/workspaces/${dev}/pipeline-runs/${result.pipelineRunId}`,
+    );
+    const run = await t.db
+      .selectFrom("pipeline_run")
+      .selectAll()
+      .where("id", "=", result.pipelineRunId)
+      .executeTakeFirstOrThrow();
+    expect(run).toMatchObject({
+      started_from: "assistant",
+      started_by_type: "member",
+      started_by_id: people.alice?.id,
+      trigger_type: "manual",
+      downstream: true,
+      models: ["reports/by_clinic"],
+    });
+    const audit = await t.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "pipeline_run.started")
+      .where("target_id", "=", result.pipelineRunId)
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({
+      via: "assistant",
+      conversationId: id,
+      actionId: action.id,
+    });
+
+    await drain();
+    const top = await read("alice", "describe_table", { table: "reports/top" });
+    expect(top.builtBy).toMatchObject({
+      status: "succeeded",
+      lastRun: {
+        status: "succeeded",
+        finishedAt: expect.any(String),
+        rows: expect.any(Object),
+        link: `/t/${tenant}/workspaces/${dev}/pipeline-runs/${result.pipelineRunId}`,
+      },
+    });
+    // Who may not read the model's runs is not told them.
+    const told = await read("tom", "describe_table", { table: "reports/top" });
+    expect(told.builtBy.status).toBeUndefined();
+    expect(told.builtBy.lastRun).toBeUndefined();
+  }, 60_000);
+
+  test("a run to a model it does not reach is refused before any card, in the route's words", async () => {
+    const id = await conversation();
+    const { events } = await ask(id, "run top to by clinic");
+    expect(actionOf(events)).toBeUndefined();
+    // The model is told why, as the tool's answer, and can try again.
+    expect(JSON.stringify(calls.at(-1)?.prompt)).toContain(
+      '\\"reports/by_clinic\\" does not read \\"reports/top\\"',
+    );
+  }, 60_000);
+
+  test("in Auto a model's run with nothing listed waits on its card, which says none is listed", async () => {
+    const id = await conversation("auto");
+    const action = actionOf((await ask(id, "run by clinic with what reads it")).events);
+    expect(action).toMatchObject({
+      tool: "run",
+      summary:
+        "Run the model `reports/by_clinic`, then the model that reads it: `reports/top`. Each writes its table again. Auto asks first: none of these models is listed to run without asking.",
+    });
+    expect((await resultOf(action.id)).status).toBe("pending");
+  }, 60_000);
+
+  test("run takes a model's path, with downstream and to, only for someone who may run models", async () => {
+    const at = { id: dev, tenantId: tenant, slug: "dev" };
+    const own = await workspaceTools(t.kernel, callerOf("alice"), at, {
+      via: "assistant",
+      mask: "always",
+    });
+    const run = own.find((one) => one.name === "run") as Any;
+    expect(run.description).toContain("Runs a model of this workspace by its path.");
+    expect(Object.keys(run.inputSchema.properties)).toEqual(["path", "input", "downstream", "to"]);
+    expect(run.needs).toEqual({ any: ["run:write", "model_run:write"], paths: true });
+    const toms = await workspaceTools(t.kernel, callerOf("tom"), at, {
+      via: "assistant",
+      mask: "always",
+    });
+    expect(toms.find((one) => one.name === "run")).toBeUndefined();
+  });
+});
+
+describe("a tenant admin lists models and model folders to run without asking in Auto (#497)", () => {
+  const settings = (runWithoutAsking: unknown[]) =>
+    alice.put(`/tenants/${tenant}/assistant/settings`, { runWithoutAsking });
+  const modelId = async (path: string) =>
+    (
+      await t.db
+        .selectFrom("resource")
+        .select("id")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", path)
+        .executeTakeFirstOrThrow()
+    ).id;
+  const autoRows = (conversationId: string) =>
+    t.db
+      .selectFrom("assistant_action")
+      .select(["id", "tool", "status", "auto", "result", "summary"])
+      .where("conversation_id", "=", conversationId)
+      .where("auto", "=", true)
+      .execute() as Promise<Any[]>;
+
+  test("one model listed: a run of it with what reads it still asks, and its card names the one not listed", async () => {
+    await drain();
+    const listed = await settings([await modelId("reports/by_clinic")]);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(listed.body.runWithoutAsking).toEqual([
+      expect.objectContaining({ kind: "model", path: "reports/by_clinic" }),
+    ]);
+    const id = await conversation("auto");
+    const action = actionOf((await ask(id, "run by clinic with what reads it")).events);
+    expect(action.summary).toContain(
+      "Auto asks first: `reports/top` is not listed to run without asking.",
+    );
+    expect((await resultOf(action.id)).status).toBe("pending");
+    expect(await autoRows(id)).toEqual([]);
+  }, 60_000);
+
+  test("a listed folder covers every model in it: the run goes with no card, and the run, its audit entry and the action say Auto ran it", async () => {
+    await drain();
+    const listed = await settings([{ workspaceId: dev, folder: "reports" }]);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(listed.body.runWithoutAsking).toEqual([
+      {
+        kind: "model_folder",
+        path: "reports",
+        models: 2,
+        workspace: { id: dev, slug: "dev", name: "Dev" },
+      },
+    ]);
+    const audited = await t.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "assistant.settings_changed")
+      .orderBy("occurred_at", "desc")
+      .orderBy("id", "desc")
+      .executeTakeFirstOrThrow();
+    expect(audited.details).toMatchObject({
+      runWithoutAsking: { added: ["reports/"], removed: 1 },
+    });
+
+    const id = await conversation("auto");
+    const { events } = await ask(id, "run by clinic with what reads it");
+    expect(events.filter((one) => one.event === "action")).toEqual([]);
+    const [row] = await autoRows(id);
+    expect(row).toMatchObject({ tool: "run", status: "done", auto: true });
+    expect(row.summary).not.toContain("Auto asks first");
+    const run = await t.db
+      .selectFrom("pipeline_run")
+      .select(["id", "trigger_detail", "started_from"])
+      .where("id", "=", row.result.pipelineRunId)
+      .executeTakeFirstOrThrow();
+    expect(run.started_from).toBe("assistant");
+    expect(run.trigger_detail).toMatchObject({
+      via: "assistant",
+      conversationId: id,
+      actionId: row.id,
+      mode: "auto",
+    });
+    const audit = await t.db
+      .selectFrom("audit_entry")
+      .select("details")
+      .where("action", "=", "pipeline_run.started")
+      .where("target_id", "=", run.id)
+      .executeTakeFirstOrThrow();
+    expect(audit.details).toMatchObject({ via: "assistant", actionId: row.id, mode: "auto" });
+    await drain();
+  }, 60_000);
+
+  test("both models listed one by one: the run goes with no card; in Ask first it still asks", async () => {
+    await drain();
+    const both = await settings([await modelId("reports/by_clinic"), await modelId("reports/top")]);
+    expect(both.status, JSON.stringify(both.body)).toBe(200);
+    const id = await conversation("auto");
+    const { events } = await ask(id, "run by clinic with what reads it");
+    expect(events.filter((one) => one.event === "action")).toEqual([]);
+    expect(await autoRows(id)).toHaveLength(1);
+    await drain();
+
+    const plain = await conversation();
+    const asked = actionOf((await ask(plain, "run by clinic with what reads it")).events);
+    expect(asked.summary).not.toContain("Auto asks first");
+    expect((await resultOf(asked.id)).status).toBe("pending");
+  }, 60_000);
+
+  test("a model is listed by its id: renamed, it stays listed at its new path; a folder must hold a model, and a gone id is refused", async () => {
+    const byClinic = await modelId("reports/by_clinic");
+    await settings([byClinic]);
+    await t.db
+      .updateTable("resource")
+      .set({ path: "kept/by_clinic" })
+      .where("id", "=", byClinic)
+      .execute();
+    try {
+      const read = await alice.get(`/tenants/${tenant}/assistant/settings`);
+      expect(read.body.runWithoutAsking).toEqual([
+        expect.objectContaining({ resourceId: byClinic, kind: "model", path: "kept/by_clinic" }),
+      ]);
+    } finally {
+      await t.db
+        .updateTable("resource")
+        .set({ path: "reports/by_clinic" })
+        .where("id", "=", byClinic)
+        .execute();
+    }
+    const empty = await settings([{ workspaceId: dev, folder: "nothing/here" }]);
+    expect(empty.status).toBe(400);
+    expect(empty.body.detail).toContain("No model is deployed in the folder `nothing/here`");
+    const gone = await settings(["00000000-0000-4000-8000-000000000000"]);
+    expect(gone.status).toBe(400);
+    expect(gone.body.detail).toContain("flow, script or model");
+    await settings([]);
+  }, 60_000);
 });

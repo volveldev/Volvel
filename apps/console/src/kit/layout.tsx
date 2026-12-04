@@ -92,6 +92,9 @@ export function Inspector(props: InspectorProps) {
         title={title}
         description={eyebrow}
         footer={footer}
+        // Details to read, as beside the list: opening it, or choosing another, focuses its title.
+        focusOn="title"
+        subject={props.subject}
       >
         <ErrorBoundary what="This panel" compact>
           {children}

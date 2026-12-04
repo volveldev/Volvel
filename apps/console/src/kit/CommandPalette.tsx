@@ -136,7 +136,7 @@ const KIND_LABEL: Record<string, string> = {
   data_source: "Data source",
   run: "Run",
   flow_run: "Flow run",
-  pipeline_run: "Pipeline run",
+  pipeline_run: "Model run",
   member: "Member",
   end_user: "End user",
 };
@@ -638,7 +638,7 @@ export function CommandPalette({
                       title: `Run ${one.title} again?`,
                       text:
                         one.kind === "pipeline_run"
-                          ? "The same request, on what is deployed now."
+                          ? "The same request runs again. Each model reads its inputs again, on what is deployed now."
                           : "With the same input, on the version it ran.",
                       action: "Run again",
                     });

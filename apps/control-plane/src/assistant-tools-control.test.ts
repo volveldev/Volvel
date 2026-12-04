@@ -7,6 +7,7 @@ import {
   GATE,
   gateOf,
   offeredTo,
+  unlistedWords,
 } from "./kernel/assistant/tools.js";
 import { mutate } from "./kernel/audit.js";
 import { check, checkMany } from "./kernel/authorize.js";
@@ -165,6 +166,29 @@ describe("the gate", () => {
     const everything = new Set(["anything"]);
     expect(gateOf({ effect: "cancel", resourceId: "anything" }, "auto", everything)).toBe("waits");
     expect(gateOf({ effect: "operate" }, "auto", everything)).toBe("waits");
+  });
+
+  test("a run of several models goes by itself in Auto only when each is listed (#497)", () => {
+    const runs = [
+      { resourceId: "a", path: "reports/a" },
+      { resourceId: "b", path: "reports/b" },
+    ];
+    const tool = { effect: "operate" as const, resourceId: "a", runs };
+    expect(gateOf(tool, "auto", new Set(["a", "b"]))).toBe("runs");
+    expect(gateOf(tool, "auto", new Set(["a"]))).toBe("waits");
+    expect(gateOf(tool, "ask_first", new Set(["a", "b"]))).toBe("waits");
+    expect(unlistedWords(tool, "auto", new Set(["a"]))).toBe(
+      "Auto asks first: `reports/b` is not listed to run without asking.",
+    );
+    expect(unlistedWords(tool, "auto", new Set())).toBe(
+      "Auto asks first: none of these models is listed to run without asking.",
+    );
+    expect(unlistedWords(tool, "auto", new Set(["a", "b"]))).toBeUndefined();
+    expect(unlistedWords(tool, "ask_first", new Set())).toBeUndefined();
+    // A flow or script names no runs: its card is as it was.
+    expect(
+      unlistedWords({ effect: "operate", resourceId: "a" }, "auto", new Set()),
+    ).toBeUndefined();
   });
 
   test("the tools are offered by permission, each with its effect and a lean schema", async () => {

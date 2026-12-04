@@ -5,7 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import type { Positions } from "../flowCanvas.ts";
-import { useMay } from "../kit/Can.tsx";
+import { permissionTo, useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
@@ -90,10 +90,8 @@ interface RunRequest {
 }
 
 /** What a person without the permission is told, where a control is held back. */
-const MAY_NOT_RUN =
-  "Starting a run of a model needs the model_run:write permission in this workspace.";
-const MAY_NOT_PAUSE =
-  "Pausing a model or a folder needs the trigger:write permission in this workspace.";
+const MAY_NOT_RUN = `Starting a run of a model takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
+const MAY_NOT_PAUSE = `Pausing a model or a folder takes ${permissionTo("trigger:write")} in this workspace. Ask whoever manages roles in this tenant.`;
 
 /** The levels a neighbourhood can show, each way. */
 const LEVELS = ["1", "2", "3", "all"] as const;
@@ -171,8 +169,19 @@ function cardOf(node: DrawnNode): PipelineCardData {
   };
 }
 
-/** Fits the graph in view when what is drawn changes: a focus, a folder opened, a filter. */
-function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] | undefined }) {
+/**
+ * Fits the graph in view when what is drawn changes: a focus, a folder opened, a filter. The
+ * pipeline graph and a pipeline run's graph (#406) both fit by it; `testId` is the canvas's.
+ */
+export function FitsWhenChanged({
+  token,
+  on,
+  testId = "pipeline-graph",
+}: {
+  token: string;
+  on?: readonly string[] | undefined;
+  testId?: string;
+}) {
   const flow = useReactFlow<CanvasNode>();
   const last = useRef<string>(undefined);
   useEffect(() => {
@@ -184,7 +193,7 @@ function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] 
       const cards = flow.getNodes();
       // The canvas must have its size (its styles come with the screen's code, and may arrive
       // after it), and its cards theirs. It is controlled: what it measured is on its own copy.
-      const box = document.querySelector('[data-testid="pipeline-graph"]')?.getBoundingClientRect();
+      const box = document.querySelector(`[data-testid="${testId}"]`)?.getBoundingClientRect();
       if (
         box &&
         box.width > 0 &&
@@ -216,7 +225,7 @@ function FitsWhenChanged({ token, on }: { token: string; on?: readonly string[] 
     };
     frame = requestAnimationFrame(fit);
     return () => cancelAnimationFrame(frame);
-  }, [token, flow, on]);
+  }, [token, flow, on, testId]);
   return null;
 }
 

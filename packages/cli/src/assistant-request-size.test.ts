@@ -44,6 +44,9 @@ import { buildRepository } from "./build.js";
 // delete_resource's kinds and in the summary, what a model's body is, and a line saying that
 // describe_table gives the model, SQL and inputs behind a table's numbers, to follow back. It saves
 // a refused card on a model's first draft and the steps of finding a table's model by hand.
+// #409's runs took it to 24,541 (+22), within the budget: "run models" in the summary, and "last
+// run" in the describe_table line. `run` takes a model only in a workspace with models deployed,
+// so Fernhill's tool list is the same bytes.
 const BUDGET = 24_550;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));

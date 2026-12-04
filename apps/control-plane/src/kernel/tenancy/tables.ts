@@ -227,6 +227,14 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["resource_id"],
     export: "always",
   },
+  // The model folders listed the same way (#497), by their path in their workspace.
+  {
+    table: "assistant_unasked_folder",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["workspace_id", "path"],
+    export: "always",
+  },
   {
     table: "flow_sample",
     ofTenant: own,

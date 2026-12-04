@@ -56,7 +56,7 @@ In short:
    - **Ask first** is the mode of every new chat. Reads run without asking. Every other tool call is **never run by the loop**: the loop stores a **pending action** and draws a card that says what will happen, in the platform's words ("Start `inventory/reorder` with …", "Approve step `approve` of run …", "Save a draft of the flow `inventory/large-orders`. Nothing is deployed."). Nothing is written until the person presses **Do it**.
    - **Auto** is a switch the person turns on for one chat, when a tenant admin allows it (allowed by default). In Auto:
      - a `read` or `draft` call runs straight away, and the chat lists what it did, with **Undo** where it applies;
-     - an `operate` call still waits on a card, unless the flow or script is on the tenant admin's list of what the assistant may run without asking (empty by default);
+     - an `operate` call still waits on a card, unless the flow, script or model is on the tenant admin's list of what the assistant may run without asking (empty by default). The list holds flows, scripts and models by resource id, and model folders by their path in their workspace, each covering the models under it (#497). A run of several models (a model with what reads it, or to chosen models) runs by itself only when **every** model it runs is listed; otherwise its card says which are not;
      - a `decide` call **always** waits on a card. The assistant never decides an approval by itself;
      - a `cancel` call **always** waits on a card (owner, 2026-12-03, #377). Its card says what the run has done so far, and that canceling cannot be undone;
      - a `share` call **always** waits on a card (#380, the default the owner's decisions of 2026-12-03 name). Its card names who sees the dashboard now and who will;
@@ -70,7 +70,7 @@ In short:
      | --- | --- | --- |
      | `read` | Runs | Runs |
      | `draft` | Card | Runs, with Undo |
-     | `operate` | Card | Card, unless the admin listed it |
+     | `operate` | Card | Card, unless the admin listed it (each model, for a run of several) |
      | `decide` | Card | Card |
      | `cancel` | Card | Card |
      | `share` | Card | Card |

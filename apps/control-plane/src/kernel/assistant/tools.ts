@@ -4,8 +4,8 @@
  * list (#265), plus the assistant's own (#263, #264, #266), each added here as a source.
  */
 import type { JSONValue, ToolEffect, ToolSpec } from "@volvel/assistant";
-import type { AssistantMode } from "@volvel/db";
-import { validateJson } from "@volvel/manifest";
+import { type AssistantMode, sql } from "@volvel/db";
+import { MODEL_KIND, validateJson } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
 import type { Db } from "../audit.js";
 import { boundInside } from "../authorize.js";
@@ -92,7 +92,8 @@ export type ChatMode = AssistantMode;
 /**
  * What a call of each effect does in each mode: the one table every gate reads (decision 0010, 3,
  * POLISH-013). `runs`: at once, by itself. `asks`: it waits on a card for Do it. `listed`: it runs
- * by itself when a tenant admin listed its flow or script, and asks otherwise. `pauses`: the
+ * by itself when a tenant admin listed its flow, script or model (each model, for a run of several),
+ * and asks otherwise. `pauses`: the
  * question waits for the person's answer.
  */
 export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed" | "pauses">> = {
@@ -124,36 +125,89 @@ export const GATE: Record<ChatMode, Record<ToolEffect, "runs" | "asks" | "listed
 };
 
 /**
+ * The resources a call of `tool` runs that are not listed: none when every one is. A call that
+ * names no resource has nothing that could be listed, so it gives `undefined`.
+ */
+export function unlistedOf(
+  tool: Pick<Tool, "resourceId" | "runs">,
+  listed: ReadonlySet<string>,
+): { resourceId: string; path: string }[] | undefined {
+  const runs =
+    tool.runs ?? (tool.resourceId !== undefined ? [{ resourceId: tool.resourceId, path: "" }] : []);
+  if (runs.length === 0) return undefined;
+  return runs.filter((one) => !listed.has(one.resourceId));
+}
+
+/**
+ * For a card in Auto, of a run of models that waits because some are not listed (#497): which
+ * ones, in a sentence after the card's own words. Nothing for a flow or script, whose card says
+ * only what it runs, or outside Auto.
+ */
+export function unlistedWords(
+  tool: Pick<Tool, "effect" | "resourceId" | "runs">,
+  mode: ChatMode,
+  listed: ReadonlySet<string>,
+): string | undefined {
+  if (GATE[mode]?.[tool.effect] !== "listed" || !tool.runs) return undefined;
+  const unlisted = unlistedOf(tool, listed) ?? [];
+  if (unlisted.length === 0) return undefined;
+  const named = unlisted.map((one) => `\`${one.path}\``);
+  const words =
+    named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
+  return tool.runs.length === 1
+    ? `Auto asks first: ${words} is not listed to run without asking.`
+    : unlisted.length === tool.runs.length
+      ? "Auto asks first: none of these models is listed to run without asking."
+      : `Auto asks first: ${words} ${unlisted.length === 1 ? "is" : "are"} not listed to run without asking.`;
+}
+
+/**
  * What the loop does with a call of `tool` in `mode`: run it now, or keep it waiting for the
- * person. `listed` holds the flows and scripts a tenant admin lets the assistant run without
- * asking. A tool with no effect it knows waits.
+ * person. `listed` holds the flows, scripts and models a tenant admin lets the assistant run
+ * without asking; a call that runs several models (`runs`) runs by itself only when each one is
+ * listed (#497). A tool with no effect it knows waits.
  */
 export function gateOf(
-  tool: Pick<Tool, "effect" | "resourceId">,
+  tool: Pick<Tool, "effect" | "resourceId" | "runs">,
   mode: ChatMode = "ask_first",
   listed: ReadonlySet<string> = new Set(),
 ): "runs" | "waits" {
   const rule = GATE[mode]?.[tool.effect];
   if (rule === "runs") return "runs";
-  if (rule === "listed" && tool.resourceId !== undefined && listed.has(tool.resourceId)) {
-    return "runs";
-  }
+  if (rule === "listed" && unlistedOf(tool, listed)?.length === 0) return "runs";
   return "waits";
 }
 
-/** The flows and scripts a tenant admin lets the assistant run without asking, in Auto (#288). */
+/**
+ * What a tenant admin lets the assistant run without asking, in Auto (#288), by resource id: the
+ * flows, scripts and models listed one by one, and each model deployed now under a listed model
+ * folder (#497). A model is kept by its id, so a renamed one stays listed and a removed one goes.
+ */
 export async function unaskedRuns(db: Db, tenantId: string): Promise<Set<string>> {
-  const rows = await db
-    .selectFrom("assistant_unasked_run")
-    .select("resource_id")
-    .where("tenant_id", "=", tenantId)
-    .execute();
-  return new Set(rows.map((row) => row.resource_id));
+  const [rows, inFolders] = await Promise.all([
+    db
+      .selectFrom("assistant_unasked_run")
+      .select("resource_id")
+      .where("tenant_id", "=", tenantId)
+      .execute(),
+    db
+      .selectFrom("assistant_unasked_folder as f")
+      .innerJoin("resource as r", (join) =>
+        join
+          .onRef("r.workspace_id", "=", "f.workspace_id")
+          .on("r.kind", "=", MODEL_KIND)
+          .on(sql<boolean>`starts_with(r.path, f.path || '/')`),
+      )
+      .select("r.id as resource_id")
+      .where("f.tenant_id", "=", tenantId)
+      .execute(),
+  ]);
+  return new Set([...rows, ...inFolders].map((row) => row.resource_id));
 }
 
 /** Whether a call of `tool` waits for the person, in `mode`. */
 export const asks = (
-  tool: Pick<Tool, "effect" | "resourceId">,
+  tool: Pick<Tool, "effect" | "resourceId" | "runs">,
   mode: ChatMode = "ask_first",
   listed?: ReadonlySet<string>,
 ): boolean => gateOf(tool, mode, listed) === "waits";
