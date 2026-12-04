@@ -24,6 +24,7 @@ import { RetiredData } from "../kit/RetiredData.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
 import { EnvTag, Mono, StatePill, Tag } from "../kit/status.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
+import { type ModelReview, ModelReviewList } from "../pipelines/ModelReview.tsx";
 import { Link, navigate, useUrlParam } from "../router.tsx";
 import { DriftView } from "./Drift.tsx";
 import { DeployVersion } from "./Execution.tsx";
@@ -61,6 +62,8 @@ interface Summary {
   breaking?: { path: string; message: string }[];
   /** Data the deploy takes out of use and keeps: a retired table's rows, a retired column's values. */
   cautions?: { path: string; message: string }[];
+  /** What the deploy does to each model's derived table, and what reads it (#407). */
+  models?: ModelReview[];
 }
 
 /** A draft saved more than a day ago: likely not part of what is being released now. */
@@ -475,6 +478,7 @@ function ReviewStep({
                     : ""}
                 </p>
                 <RetiredData cautions={preview.data.summary.cautions} />
+                <ModelReviewList models={preview.data.summary.models} link={link} />
                 {(preview.data.summary.warnings ?? []).length > 0 ? (
                   <Notice tone="attention">
                     <span className="flex items-center gap-1.5 font-medium">
@@ -950,6 +954,10 @@ export function PreviewPanels({
               ) : (
                 <p className="m-0 text-meta text-ink-muted">No table changes.</p>
               )}
+              <ModelReviewList
+                models={data.summary.models}
+                link={link.replace(/\/workspaces\/[^/]+$/, `/workspaces/${data.target.id}`)}
+              />
             </>
           ) : null}
         </Panel>

@@ -43,7 +43,7 @@ import { requireStanding } from "../kernel/pages/standing.js";
 import { dashboardProblems, interfaceProblems } from "../kernel/pages.js";
 import { listOf } from "../pagination.js";
 import { ProblemIssue } from "../problem.js";
-import { AnyObject, Id, iso, NullableId, Time, WorkspaceParams } from "./shared.js";
+import { AnyObject, Id, iso, ModelReviews, NullableId, Time, WorkspaceParams } from "./shared.js";
 
 const PathParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
 const pathPattern = new RegExp(PATH_PATTERN);
@@ -151,6 +151,7 @@ const Summary = Type.Object({
   ),
   unchanged: Type.Integer(),
   deleted: Type.Integer(),
+  models: Type.Optional(ModelReviews),
   data: Type.Array(Type.String()),
   warnings: Type.Optional(Type.Array(Type.Object({ path: Type.String(), message: Type.String() }))),
   changes: Type.Array(

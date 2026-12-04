@@ -5,6 +5,7 @@ import {
   type ModelFacts,
   type ModelStatus,
   modelStatusOf,
+  pipelineStatusOf,
   type WriteMode,
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
@@ -33,6 +34,8 @@ export interface ModelGraphAnswer {
 export interface ModelResource {
   path: string;
   ownership: string;
+  /** Where it is kept: in the repository when it was last deployed from there (#485). */
+  keptIn?: OwnedIn | undefined;
   body: {
     description?: string;
     mergeKey?: string[];
@@ -173,7 +176,11 @@ export function buildPipeline({
       kind: "model",
       folder: model.folder,
       rows: table ? table.rowCount : null,
-      place: resource ? ownedIn(resource.ownership) : draft === "new" ? "console" : null,
+      place: resource
+        ? ownedIn(resource.ownership, resource.keptIn)
+        : draft === "new"
+          ? "console"
+          : null,
       draft,
       reads: [],
       readBy: [],
@@ -321,20 +328,9 @@ export function matches(node: PipelineNode, search: string): boolean {
   return [node.id, node.folder].some((one) => one.toLowerCase().includes(words));
 }
 
-/** The worst of some statuses, as a collapsed folder says it. */
-const WORST: readonly ModelStatus[] = [
-  "failed",
-  "tests_failing",
-  "blocked",
-  "stale",
-  "running",
-  "queued",
-  "paused",
-  "never_built",
-  "fresh",
-];
+/** The worst of some statuses, as a collapsed folder says it: the rule the Pipelines list uses. */
 export function worstOf(statuses: readonly ModelStatus[]): ModelStatus {
-  return WORST.find((one) => statuses.includes(one)) ?? "never_built";
+  return pipelineStatusOf(statuses)?.status ?? "never_built";
 }
 
 // ----- What is drawn -----

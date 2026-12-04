@@ -420,34 +420,13 @@ export function describeChanges(before: CatalogTable[], after: CatalogTable[]): 
     if (old.status === "retired" && table.status === "active") {
       lines.push(`Table ${table.name} brought back, with its rows.`);
     }
+    // A derived table's columns are said in the models' part of the review (#407), with what
+    // each change means for the rows it holds, which depends on its write mode.
+    if (table.builtBy) continue;
     const columns = new Map(old.columns.map((column) => [column.id, column]));
-    // A derived table's column whose type changed is retired and added again (decision 0013).
-    const retyped = new Map(
-      table.builtBy
-        ? table.columns.flatMap((column) => {
-            const previous = columns.get(column.id);
-            const added = table.columns.find(
-              (other) =>
-                !columns.has(other.id) && other.status === "active" && other.name === column.name,
-            );
-            return previous?.status === "active" && column.status === "retired" && added
-              ? [[column.id, added] as const]
-              : [];
-          })
-        : [],
-    );
-    const readded = new Set([...retyped.values()].map((column) => column.id));
     for (const column of table.columns) {
       const previous = columns.get(column.id);
       const at = `Table ${table.name}: column`;
-      const added = retyped.get(column.id);
-      if (added) {
-        lines.push(
-          `${at} ${column.name} changed from ${column.type} to ${added.type}. The values it had are kept in a retired column, and the model fills it at its next run.`,
-        );
-        continue;
-      }
-      if (readded.has(column.id)) continue;
       if (!previous) {
         if (column.status === "active") lines.push(`${at} ${column.name} added.`);
         continue;

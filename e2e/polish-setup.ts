@@ -488,6 +488,10 @@ export const workbenches = (ctx: Polish) => [
 export const screens = (ctx: Polish) => [
   ...workbenches(ctx),
   ["overview", `${ctx.ws}/overview`],
+  // Build › Pipelines (#405), a workbench in `nav.ts`, measured here and not with the workbenches:
+  // the polish tenant has no models, so it shows its empty state and has no first row to place.
+  // Its rows are measured by `pipelines-list.spec.ts` (@pipelines), on a workspace with models.
+  ["pipelines", `${ctx.ws}/pipelines`],
   ["release", `${ctx.ws}/release`],
   ["tables", `${ctx.ws}/tables`],
   ["a table's definition", `${ctx.ws}/tables/patients?view=definition`],

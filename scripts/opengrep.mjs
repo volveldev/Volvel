@@ -105,8 +105,9 @@ export const ALLOWED = {
   "sql-raw-literal": {
     // Values written into DDL, which takes no bound parameter: Kysely's sql.lit quotes them
     // (column defaults, an enum's values, a rule's attribute name); and the dollar-quoted body
-    // of a row rule's function, from physical names and an attribute name the schema checks.
-    "apps/control-plane/src/kernel/data/apply.ts": 5,
+    // of a row rule's function, from physical names and an attribute name the schema checks; and
+    // a derived table's catalog ID (a UUID the platform made) in its write policy.
+    "apps/control-plane/src/kernel/data/apply.ts": 6,
     // A schema's comment and a view's, which take no bound parameter: a sha256 hex the code
     // makes, quoted (two).
     "apps/control-plane/src/kernel/data/query/views.ts": 2,

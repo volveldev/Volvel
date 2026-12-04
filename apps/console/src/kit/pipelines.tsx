@@ -111,6 +111,36 @@ export function modelStatusOf(facts: ModelFacts): ModelStatus {
 }
 
 /**
+ * Which status a pipeline (a folder of models) shows when its models differ: what needs a person
+ * first, then what is behind, then what is happening now. First is worst. The list (#405) and
+ * a folder collapsed on the graph (#404) both take it.
+ */
+const PIPELINE_ORDER: readonly ModelStatus[] = [
+  "failed",
+  "tests_failing",
+  "blocked",
+  "stale",
+  "running",
+  "queued",
+  "paused",
+  "never_built",
+  "fresh",
+];
+
+/**
+ * A pipeline's status from its models' (#405; a folder collapsed into one node on the graph, #404,
+ * takes the same): the worst of them, and how many models have it. `undefined` with no models.
+ */
+export function pipelineStatusOf(
+  statuses: readonly ModelStatus[],
+): { status: ModelStatus; count: number } | undefined {
+  const status = PIPELINE_ORDER.find((one) => statuses.includes(one));
+  return status === undefined
+    ? undefined
+    : { status, count: statuses.filter((one) => one === status).length };
+}
+
+/**
  * What the people who read a model's derived table see now, for each status. `built` is false
  * when no run of it has ever kept its rows: the table is then empty, whatever the status.
  */
@@ -317,10 +347,12 @@ export interface ImpactTable extends MaybeDerived {
   path: string;
   /** About how many rows it holds now, when known. */
   rows?: number | null | undefined;
-  /** Whether it is written again from nothing: a replace, or a merge whose key changed. */
+  /** Whether it is written again from nothing: a replace model. A changed merge key keeps the rows. */
   fromScratch?: boolean | undefined;
-  /** Why it is rebuilt from scratch, when that is not its write mode ("The merge key changed."). */
+  /** Why it is rebuilt from scratch ("A replace model writes every row again at its next run."). */
   why?: string | undefined;
+  /** More about what happens to it, under its name: the deploy review's lines for its model. */
+  about?: ReactNode;
   /** What reads it, models first. Empty when nothing does. */
   readers: readonly ImpactReader[];
 }
@@ -487,6 +519,7 @@ function ImpactRow({ table, link }: { table: ImpactTable; link?: string | undefi
           <span>Rebuilt from scratch.{table.why ? ` ${table.why}` : ""}</span>
         </span>
       ) : null}
+      {table.about ? <div className="min-w-0 text-body-sm">{table.about}</div> : null}
       {readers.length === 0 ? (
         <span className="text-body-sm text-ink-subtle">Nothing reads it.</span>
       ) : (

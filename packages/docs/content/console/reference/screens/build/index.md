@@ -7,6 +7,7 @@ pages:
   - flow-editor
   - scripts
   - script-editor
+  - pipelines
   - app-builder
   - app-builder-editor
   - published-apps
@@ -27,6 +28,7 @@ Scripts, flows and apps, and everything else a workspace holds.
 - [The flow editor](flow-editor): Where a flow is drawn: steps on a canvas, what each takes and gives, and a test run beside it.
 - [Scripts](scripts): A script is a function the workspace runs: on a schedule, from a trigger, as a step of a flow, or by hand.
 - [The script editor](script-editor): Where a script is written and tried, with the SDK's types to hand and a run of the draft one key away.
+- [Pipelines](pipelines): A pipeline is a folder of models, SQL queries whose results Volvel keeps in derived tables.
 - [App Builder](app-builder): Apps made in the console: pages of widgets over tables, with filters that readers set.
 - [Building an interface](app-builder-editor): The builder for one app: add widgets to a page, place and size them on it, and set each one in Data, Display, Actions and Rules.
 - [Published apps](published-apps): The apps a workspace serves, where each is served, and who may open it.

@@ -91,6 +91,7 @@ import {
   Id,
   iso,
   isoOrNull,
+  ModelReviews,
   Name,
   NoContent,
   NullableId,
@@ -223,6 +224,7 @@ const Summary = Type.Object({
         "Data the deploy took out of use and kept: a retired table's rows, a retired column's values.",
     }),
   ),
+  models: Type.Optional(ModelReviews),
   changes: Type.Optional(
     Type.Array(
       Type.Object({

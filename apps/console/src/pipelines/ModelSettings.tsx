@@ -310,8 +310,14 @@ export function ModelSettings({
                     {
                       path,
                       builtBy: path,
-                      fromScratch: mode === "replace" || keyChanged,
-                      ...(keyChanged ? { why: "The merge key changed." } : {}),
+                      fromScratch: mode === "replace",
+                      // A new key keeps the rows; one they repeat is refused at deploy (owner, 2026-12-04).
+                      ...(keyChanged
+                        ? {
+                            about:
+                              "Its merge key changes. The rows it holds are kept, and its next run merges on the new key. A key those rows repeat is refused at deploy, which names the repeated values.",
+                          }
+                        : {}),
                       readers: readers.data.items.map(
                         (one): ImpactReader => ({
                           kind: one.by.kind,

@@ -17,6 +17,11 @@ export interface DataStore {
   readonly shared: boolean;
   readonly owner: Kysely<PlatformSchema>;
   readonly rows: Kysely<PlatformSchema>;
+  /**
+   * The same role as `rows`, on a pool of its own for model runs (decision 0012 §6): a run's
+   * statement may take minutes, and never holds a connection a row request or a query needs.
+   */
+  readonly models: Kysely<PlatformSchema>;
   /** The role `rows` signs in as. Workspace tables are granted to it. */
   readonly role: string;
   /**
@@ -202,6 +207,17 @@ begin
 end
 $claim$;
 revoke all on function vx.claim() from public;
+-- A UUIDv7 made of built-in functions only, so Postgres 16 has it (\`uuidv7()\` came in 18): the
+-- ID a model's run gives each row it adds (decision 0012 §3), as Volvel's own IDs are v7.
+create or replace function vx.uuid7() returns uuid
+language sql volatile parallel safe set search_path = pg_catalog as $uuid7$
+  select encode(
+    set_bit(set_bit(overlay(uuid_send(gen_random_uuid())
+      placing substring(int8send(floor(extract(epoch from clock_timestamp()) * 1000)::bigint) from 3)
+      from 1 for 6), 52, 1), 53, 1),
+    'hex')::uuid
+$uuid7$;
+revoke all on function vx.uuid7() from public;
 `;
 
 /** The signature `vx.claim()` checks: two rounds of SHA-256 with the key in front, as hex. */
@@ -228,10 +244,17 @@ export interface DataStoreOptions {
   /** The platform database's own connection, when this store is that database. */
   platform?: Kysely<PlatformSchema>;
   maxConnections?: number;
+  /** Connections for model runs (decision 0012 §6). Default 2. */
+  modelConnections?: number;
   onConnectionError?: (error: Error) => void;
 }
 
-function pool(connectionString: string, max: number, onError?: (error: Error) => void) {
+function pool(
+  connectionString: string,
+  max: number,
+  onError?: (error: Error) => void,
+  name = "volvel-data",
+) {
   const made = new pg.Pool({
     connectionString,
     max,
@@ -239,7 +262,7 @@ function pool(connectionString: string, max: number, onError?: (error: Error) =>
     // A connection opened while the database took no writes keeps refusing them: renewed each minute.
     maxLifetimeSeconds: 60,
     connectionTimeoutMillis: 5_000,
-    application_name: "volvel-data",
+    application_name: name,
   });
   // An idle connection the server closes must not take the control plane down.
   made.on("error", (error) => onError?.(error));
@@ -280,10 +303,22 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
     address.password = password;
     const rowsPool = pool(address.toString(), max, options.onConnectionError);
     const rows = new Kysely<PlatformSchema>({ dialect: new PostgresDialect({ pool: rowsPool }) });
+    // Made lazily by `pg`: a store whose workspaces have no models opens none of these.
+    const models = new Kysely<PlatformSchema>({
+      dialect: new PostgresDialect({
+        pool: pool(
+          address.toString(),
+          options.modelConnections ?? 2,
+          options.onConnectionError,
+          "volvel-models",
+        ),
+      }),
+    });
     return {
       shared: options.platform !== undefined,
       owner,
       rows,
+      models,
       role,
       sign: (claim) => `${claim}.${claimSignature(claimKey, claim)}`,
       rowStats: () => statsOf(rowsPool),
@@ -293,6 +328,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
       },
       async close() {
         await rows.destroy();
+        await models.destroy();
         if (!options.platform) await owner.destroy();
       },
     };
@@ -337,6 +373,7 @@ async function setUp(
       .execute(trx);
     await sql`grant usage on schema vx to ${sql.id(role)}`.execute(trx);
     await sql`grant execute on function vx.claim() to ${sql.id(role)}`.execute(trx);
+    await sql`grant execute on function vx.uuid7() to ${sql.id(role)}`.execute(trx);
     // Tables made before this role existed, by an earlier version.
     const schemas = await sql<{ name: string }>`
         select nspname as name from pg_namespace where nspname ~ '^ws_[0-9a-f]{32}$'
