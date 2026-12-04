@@ -802,9 +802,11 @@ export function RunsWorkbench({
     {
       header: "Result",
       priority: 2,
-      // What a run ended in takes the room left, and ends in an ellipsis with the whole of it on
-      // hover and in the run beside the list. The target keeps its 14rem instead: which run it is
-      // reads first (#494). The tiers count the two as before, so the same columns are shown.
+      // What a run ended in reads whole on a wide screen (14rem). Below that it takes the room left,
+      // and ends in an ellipsis with the whole of it on hover and in the run beside the list: the
+      // target keeps its 14rem instead, as which run it is reads first (#494). The tiers count the
+      // two as before, so the same columns are shown.
+      width: "3xl:w-[14rem]",
       truncate: true,
       cell: (one) =>
         one.errorSummary ? (
