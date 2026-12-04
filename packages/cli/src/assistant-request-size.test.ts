@@ -47,7 +47,11 @@ import { buildRepository } from "./build.js";
 // #409's runs took it to 24,541 (+22), within the budget: "run models" in the summary, and "last
 // run" in the describe_table line. `run` takes a model only in a workspace with models deployed,
 // so Fernhill's tool list is the same bytes.
-const BUDGET = 24_550;
+// #410 gave Fernhill a pipeline (`revenue/*`), so Maya's sandbox has models deployed and `run`
+// takes one: 24,782 (+241), the `model`, `downstream` and `to` of `run` that every workspace with
+// models has. Nothing in the assistant changed; the test now measures what a workspace with
+// models sends.
+const BUDGET = 24_800;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
