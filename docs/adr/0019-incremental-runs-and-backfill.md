@@ -1,6 +1,6 @@
 # Decision 0019: an incremental model reads a window of its own column, and a backfill is a run in slices
 
-Status: **proposed**, 2026-12-05. For the owner to accept.
+Status: **accepted**, 2026-12-05. The owner accepts it, with the five recommendations of "Decided by the owner".
 Date: 2026-12-05.
 Prompted by: #511, part of 0.11.0 (#413).
 Builds on: decision 0012 (a model's write), 0013 (a derived table), 0014 (model runs). Keeps 0012's rule: the platform writes, the tenant writes only the SELECT, and no text a tenant typed is spliced into the platform's part.
@@ -97,7 +97,7 @@ incremental:
 ```
 
 - **`by`** is a column the SELECT gives, so a column of the derived table. Its type is `timestamp`, `date` or `integer`. A `number`, text or any other type is refused by the check, with the types it takes. Since `updated_at` is the platform's own name (`derived.ts:30`), an input's `updated_at` is given a name of the tenant's: `o.updated_at as changed_at`.
-- **`lookback`** is how far below the highest value a run reads again: a duration (`6 hours`, `2 days`) for a timestamp, days for a date, a number for an integer.
+- **`lookback`** is how far below the highest value a run reads again: a duration (`6 hours`, `2 days`) for a timestamp, days for a date, a number for an integer. Left out, it is 1 day for a timestamp or a date; an integer must say one.
 - `defineModel` takes the same `incremental` object. The console's "Reads" setting (#528) writes it.
 
 Why a column of the SELECT, and not a column of an input:
@@ -221,10 +221,10 @@ An extract (decision 0018) says `incremental` in the same words, with `by` a col
 | Slices of one model in parallel | Against one run of a model at a time (decision 0014 §4), and a history table must be written in order. Parallel slices are #513's question, with partitions |
 | Run downstream once after all slices | A downstream model's window is its own `by` at its highest value: rows rewritten in an old month would not be in it |
 
-## Open for the owner
+## Decided by the owner (2026-12-05)
 
-1. **Incremental with append.** Recommended: refused (above). The alternative allows it with no lookback, and says that rows of open transactions can be missed.
-2. **The default lookback.** Recommended: 1 day for a timestamp or a date. An integer has no default and must say one, since nothing tells how late its rows come.
-3. **Slices offered, and the most.** Recommended: day, week and month; at most 366 slices, an instance setting.
-4. **A failed slice.** Recommended: the slices after it are Blocked, and a retry runs them. The alternative goes on with the next slices of a merge model, and stops only a history model.
-5. **Replace with incremental replaces the window.** Recommended as in section 4. The alternative refuses replace with incremental, and leaves merge (and history) as the only incremental modes.
+1. **Incremental with append is refused** by the check.
+2. **The default lookback is 1 day** for a timestamp or a date. An integer has no default and must say one.
+3. **Slices are day, week and month**, at most 366 in a backfill, an instance setting (`BACKFILL_SLICES_MOST`).
+4. **A failed slice blocks the slices after it**, and a retry runs them.
+5. **Replace with incremental replaces the window** (section 4).
