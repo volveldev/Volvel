@@ -1,6 +1,6 @@
 # Decision 0016: a worker lands a model run's rows in a staging table, and the platform writes them in one transaction
 
-Status: **proposed**, 2026-12-05. For the owner to accept.
+Status: **accepted**, 2026-12-05. The owner accepts it, with the defaults below.
 Date: 2026-12-05.
 Prompted by: #508, part of 0.11.0 (#413). Code models (#509, decision 0017) and extracts on workers (#510, decision 0018) both land their rows this way. Built by #515.
 Builds on: decision 0012 (a model's write), decision 0014 (model runs and their records). Changes neither.
@@ -190,8 +190,9 @@ In the SDK the code never sees a chunk. A code model returns or yields rows; the
 | The worker writes into the data store itself | Workers reach only the control plane (`volvel-worker-host:6-11`), and the platform writes (decision 0012) |
 | Holding the commit request open until the write ends | The write may take minutes, and a worker would hold a request and a slot for it |
 
-## Open for the owner
 
-1. **The defaults.** Recommended: chunks of at most 10,000 rows or 4 MB before compression; 8 MB a body and 32 MB inflated; `LANDING_SESSION_MB_MOST` 2,048; `LANDING_POOL_SIZE` 2; four chunks in flight from the SDK; `429` with `Retry-After: 1`.
-2. **The lease.** Recommended: a session lives as long as its attempt, with no clock of its own; the attempt's own heartbeat and lease decide when it is over, and the landing step drops it within a minute after. The alternative is an idle limit of its own (say 10 minutes without a chunk), which would end a session whose code is still working out its next rows.
-3. **A write that fails is not tried again from the staged rows.** Recommended as written: the run fails as a SQL model's does, and a new run lands its rows again. The alternative keeps the staged rows for a while so that "Retry" after, say, a lock timeout skips the landing; it adds a retention and a second way to retry.
+## Owner's decisions (2026-12-05)
+
+1. **The defaults, as recommended.** Chunks of at most 10,000 rows or 4 MB before compression; 8 MB a body and 32 MB inflated; `LANDING_SESSION_MB_MOST` 2,048; `LANDING_POOL_SIZE` 2; four chunks in flight from the SDK; `429` with `Retry-After: 1`.
+2. **The lease.** A session lives as long as its attempt, with no clock of its own: the attempt's heartbeat and lease decide when it is over, and the landing step drops it within a minute after.
+3. **A write that fails is not tried again from the staged rows.** The run fails as a SQL model's does, and a new run lands its rows again.
