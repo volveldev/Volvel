@@ -275,6 +275,97 @@ describe("P31: a source's column the database fills in", () => {
   });
 });
 
+describe("#540: a source bound with a role that may only read", () => {
+  // Roles belong to the whole server: each run makes its own, and drops it after.
+  const role = `reader_540_${Math.random().toString(36).slice(2, 8)}`;
+  const writer = `${role}_w`;
+  const secret = "only-reads-540";
+  const tables = async (path: string) => {
+    const listed = await alice.get(`${ws()}/data-source-tables/${path}`);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    return Object.fromEntries(listed.body.items.map((one: Any) => [one.name, one]));
+  };
+  const bindAs = (path: string, user: string) =>
+    alice.put(`${ws()}/data-source-bindings/${path}`, {
+      config: { ...sourceConfig, user },
+      password: secret,
+    });
+
+  beforeAll(async () => {
+    const there = external.router.platform();
+    await sql`create table codes (code text not null unique, label text)`.execute(there);
+    await sql`create table loose (code text unique, label text)`.execute(there);
+    await sql`create table both_keys (n integer unique not null, id integer primary key)`.execute(
+      there,
+    );
+    await sql`insert into codes values ('A', 'first')`.execute(there);
+    await sql.raw(`create role ${role} login password '${secret}'`).execute(there);
+    await sql.raw(`grant select on all tables in schema public to ${role}`).execute(there);
+    await sql.raw(`create role ${writer} login password '${secret}'`).execute(there);
+    await sql.raw(`grant select on all tables in schema public to ${writer}`).execute(there);
+    await sql.raw(`grant insert, update on codes to ${writer}`).execute(there);
+    expect((await bindAs("reader", role)).status).toBe(204);
+    expect((await bindAs("writer", writer)).status).toBe(204);
+  });
+
+  afterAll(async () => {
+    await alice.delete(`${ws()}/data-source-bindings/reader`);
+    await alice.delete(`${ws()}/data-source-bindings/writer`);
+    const there = external.router.platform();
+    for (const one of [role, writer]) {
+      await sql.raw(`drop owned by ${one}`).execute(there);
+      await sql.raw(`drop role ${one}`).execute(there);
+    }
+  });
+
+  test("finds its tables' keys: a primary key, or a unique column never empty", async () => {
+    const seen = await tables("reader");
+    expect(seen.customers.key).toBe("id");
+    expect(seen["order items"].key).toBe("id");
+    expect(seen.codes.key).toBe("code");
+    // A unique column that may be empty does not name a row.
+    expect(seen.loose.key).toBeNull();
+    // The primary key is the key, whatever else is unique.
+    expect(seen.both_keys.key).toBe("id");
+    // As the owner sees them.
+    expect((await tables("erp")).codes.key).toBe("code");
+  });
+
+  test("says what its user may write, table by table", async () => {
+    const reader = await tables("reader");
+    expect(reader.customers.writes).toEqual({ insert: false, update: false, delete: false });
+    expect(reader.customers.readOnly).toBe("The data source's user may only read this table.");
+    const writing = await tables("writer");
+    expect(writing.codes.writes).toEqual({ insert: true, update: true, delete: false });
+    expect(writing.codes.readOnly).toBeUndefined();
+    expect(writing.customers.writes.insert).toBe(false);
+    expect((await tables("erp")).customers.writes).toEqual({
+      insert: true,
+      update: true,
+      delete: true,
+    });
+    // Asked to write anyway, the source's refusal is said in its words.
+    const refused = await alice.post(`${ws()}/source-rows/customers/reader`, { name: "x" });
+    expect(refused.status).toBe(502);
+    expect(refused.body.detail).toBe('The data source "reader" does not let its user do that.');
+  });
+
+  test("a session that is read-only writes nothing, and says why", async () => {
+    const there = external.router.platform();
+    await sql.raw(`alter role ${writer} set default_transaction_read_only = on`).execute(there);
+    // The pool of a binding is opened again when the binding changes.
+    await bindAs("writer", writer);
+    const writing = await tables("writer");
+    expect(writing.codes.writes).toEqual({ insert: false, update: false, delete: false });
+    expect(writing.codes.readOnly).toBe(
+      "The data source's user may only read: its sessions are read-only.",
+    );
+    const refused = await alice.post(`${ws()}/source-rows/codes/writer`, { code: "B" });
+    expect(refused.status).toBe(502);
+    expect(refused.body.detail).toBe('The data source "writer" only lets its user read.');
+  });
+});
+
 describe("DAT-22: the columns of a SQL result", () => {
   const run = (text: string) => alice.post(`${ws()}/queries/run`, { sql: text });
 

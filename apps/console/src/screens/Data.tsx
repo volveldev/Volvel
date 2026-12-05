@@ -180,6 +180,10 @@ interface RowsBrowserProps {
   keyColumn: string | null;
   /** Whether a row can be added, when that is not what changing one takes (a source's table with no key). */
   canAdd?: boolean;
+  /** Whether a row's values can be changed, where it may be deleted but not changed. Default yes. */
+  canEdit?: boolean;
+  /** Whether a row can be deleted, where it may be changed but not deleted. Default yes. */
+  canDelete?: boolean;
   columns: RowColumn[];
   /** Where files are uploaded to, when the table can hold them. */
   filesPath?: string;
@@ -382,6 +386,8 @@ function RowsBrowser(
   const pageData = filterBroken ? undefined : page.data;
   const may = useNeeds(props.needs);
   const canChange = rowPath !== null && keyColumn !== null && may.can;
+  const canEdit = canChange && props.canEdit !== false;
+  const canDelete = canChange && props.canDelete !== false;
   /** A row may be added to a table with no key: only changing and deleting need one. */
   const canAdd = props.canAdd ?? (rowPath !== null && keyColumn !== null);
   const keyOf = (row: DataRow) => String(row[keyColumn ?? ""] ?? JSON.stringify(row));
@@ -436,7 +442,7 @@ function RowsBrowser(
       name: column.name,
       description: column.description,
       type: column.type,
-      editable: canChange && column.writable && column.type !== "file",
+      editable: canEdit && column.writable && column.type !== "file",
       control: CELL_CONTROLS.has(column.type),
       clearable: !column.required,
       sortable: !["json", "enum_list"].includes(column.type),
@@ -692,7 +698,7 @@ function RowsBrowser(
             onFilter={(column, text) => {
               setTyped((current) => ({ ...current, [column]: text }));
             }}
-            {...(canChange
+            {...(canEdit
               ? {
                   onEdit: (row: DataRow, column: string, value: unknown) =>
                     saveRow(row, { [column]: value }),
@@ -748,7 +754,7 @@ function RowsBrowser(
           subject={url.row}
           onClose={() => void choose(undefined)}
           footer={
-            open && canChange && rowPath ? (
+            open && canDelete && rowPath ? (
               <RemoveButton
                 label="Delete row"
                 confirm="Delete this row? It is removed for everyone. This cannot be undone."
@@ -766,7 +772,7 @@ function RowsBrowser(
               key={keyOf(open)}
               row={open}
               columns={columns}
-              editable={canChange}
+              editable={canEdit}
               rowsPath={props.rowsPath}
               filesPath={props.filesPath}
               onSave={(values) => saveRow(open, values)}
@@ -4317,7 +4323,33 @@ function SourceActions({
 interface SourceTable {
   name: string;
   key: string | null;
+  /** What the source's user may do to the rows. An older instance does not say: all of it. */
+  writes?: { insert: boolean; update: boolean; delete: boolean };
+  /** Why none of it, when none. */
+  readOnly?: string;
   columns: (RowColumn & { hasDefault?: boolean })[];
+}
+
+/**
+ * What a source's table says above its rows when some of what a table offers is not done there:
+ * the source's user may not write it, or it has no key to change a row by.
+ */
+export function sourceTableNote(table: SourceTable): string | undefined {
+  const writes = table.writes ?? { insert: true, update: true, delete: true };
+  if (!writes.insert && !writes.update && !writes.delete)
+    return `${table.readOnly ?? "The data source's user may only read this table."} Its rows are shown here, not changed.`;
+  if (table.key === null)
+    return writes.insert
+      ? "This table has no primary key, so rows can be added but not changed or deleted."
+      : "The data source's user may not add rows to this table, and it has no primary key to change or delete one by.";
+  const may = [
+    writes.insert ? "add" : null,
+    writes.update ? "change" : null,
+    writes.delete ? "delete" : null,
+  ].filter((one): one is string => one !== null);
+  if (may.length === 3) return undefined;
+  const list = may.length === 1 ? may[0] : `${may.slice(0, -1).join(", ")} and ${may.at(-1)}`;
+  return `The data source's user may only ${list} rows of this table.`;
 }
 
 /**
@@ -4340,6 +4372,8 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
   // What is done to the source is done here as in the list: its binding is read for the buttons.
   const bindings = useLoad<{ items: SourceBinding[] }>(`${root}/data-source-bindings`);
   const binding = bindings.data?.items.find((one) => one.path === path);
+  const writes = table?.writes ?? { insert: true, update: true, delete: true };
+  const note = table ? sourceTableNote(table) : undefined;
 
   return (
     <Page
@@ -4407,7 +4441,7 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
               label={`Rows of ${table.name}`}
               rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
               rowPath={
-                table.key
+                table.key && (writes.update || writes.delete)
                   ? (key) =>
                       `${root}/source-row/${encodeURIComponent(table.name)}/${encodeURIComponent(key)}/${path}`
                   : null
@@ -4418,18 +4452,15 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
                 permission: "data_source:write",
                 what: "the rows of this table",
               }}
-              canAdd
+              canAdd={writes.insert}
+              canEdit={writes.update}
+              canDelete={writes.delete}
               // A column the database fills in (a sequence, a default) is not asked for.
               columns={table.columns.map((column) => ({
                 ...column,
                 required: column.required && !column.hasDefault,
               }))}
-              {...(table.key
-                ? {}
-                : {
-                    readOnlyNote:
-                      "This table has no primary key, so rows can be added but not changed or deleted.",
-                  })}
+              {...(note ? { readOnlyNote: note } : {})}
             />
           </div>
         </div>

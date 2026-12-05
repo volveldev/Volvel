@@ -323,8 +323,24 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   name: Type.String(),
                   key: Type.Union([Type.String(), Type.Null()], {
                     description:
-                      "The column that identifies a row. Without one, rows cannot be changed.",
+                      "The column that identifies a row: the primary key's, or a unique column that is never empty. Without one, rows cannot be changed.",
                   }),
+                  writes: Type.Object(
+                    {
+                      insert: Type.Boolean(),
+                      update: Type.Boolean(),
+                      delete: Type.Boolean(),
+                    },
+                    {
+                      description:
+                        "What the data source's user may do to the table's rows, as the source grants it. A read-only session may do none.",
+                    },
+                  ),
+                  readOnly: Type.Optional(
+                    Type.String({
+                      description: "Why its rows cannot be written, when none may be.",
+                    }),
+                  ),
                   columns: Type.Array(
                     Type.Object({
                       name: Type.String(),
@@ -352,6 +368,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           items: tables.map((table) => ({
             name: table.name,
             key: table.key,
+            writes: table.writes ?? { insert: false, update: false, delete: false },
+            ...(table.readOnly ? { readOnly: table.readOnly } : {}),
             columns: table.columns.map(({ name, type, required, hasDefault, writable }) => ({
               name,
               type,
