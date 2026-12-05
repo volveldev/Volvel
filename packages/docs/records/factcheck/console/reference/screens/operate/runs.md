@@ -76,3 +76,15 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | Each model in the inspector links to its own run on that page | apps/console/src/screens/Runs.tsx:1277-1281 | writer, from the code | holds |
 | **Retry what failed…** in the row menu: a model run that is failed or canceled; asks to retry what failed; "Started again." with **Open it** | apps/console/src/screens/Runs.tsx:643-665; apps/console/src/screens/runAgain.ts:137-158 | writer, from the code | holds |
 | Cancel N queued is offered only with Kind not Flows or Models, a queued script run in the list, and `run:write`; Cancel by age... only with `run:write` or `flow_run:write` | apps/console/src/screens/Runs.tsx:1025-1039 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Run again…** on a model run asks "Run *model* again?" with "The same request runs again. Each model reads its inputs again, on what is deployed now." | apps/console/src/screens/runAgain.ts:127-155 | second agent, from the code, 2026-12-04 | corrected: the page quoted "The same request runs again, on what is deployed now." |
+| **Retry what failed…** from the row menu asks "Retry what failed?" and does not name the models (the menu gives no list); it says "Each model reads its inputs again, on what is deployed now." | apps/console/src/screens/Runs.tsx:661-672; apps/console/src/screens/runAgain.ts:144-155 | second agent, from the code, 2026-12-04 | corrected: the page said it names the models that run again |
+| Cancel on a model run says "…has its statement canceled, and its table keeps the rows it had." | apps/console/src/pipelines/runs.ts:77-78; apps/console/src/screens/Runs.tsx:722-726 | second agent, from the code, 2026-12-04 | corrected: the page said "and keeps its last rows" |
+| The inspector lists each model's rows as "N new, N changed, N removed", "No row changed", "Nothing written" or "Nothing was kept" | apps/console/src/screens/Runs.tsx:1307; apps/console/src/pipelines/DerivedTable.tsx:116-134 | second agent, from the code, 2026-12-04 | corrected: the page said "N added, N changed, N removed" |
+| Cancel N queued needs Kind not Flows or Models, a queued script run and `run:write`; Cancel by age needs a script or flow run in progress and `run:write` or `flow_run:write`; model runs are canceled and run again one at a time; the kind, folder and table filters; the Kind and Trigger words; `model_run:read` leaves a kind out | apps/console/src/screens/Runs.tsx:415-438,505-558,1025-1039; apps/control-plane/src/routes/operations.ts:125,176-177,327-344 | second agent, from the code, 2026-12-04 | holds |

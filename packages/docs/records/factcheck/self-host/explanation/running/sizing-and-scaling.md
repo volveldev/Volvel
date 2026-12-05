@@ -59,3 +59,11 @@ Commit `6c27126c`. Written by the writer, from the code; checked by a second age
 | Model runs have a pool of their own, with connections opened only when a model runs. | `packages/db/src/datastore.ts:320-329` ("Made lazily by `pg`") | second agent, 2026-12-04 | holds |
 | Each replica opens up to `DATABASE_POOL_SIZE + DATA_POOL_SIZE + MODEL_POOL_SIZE + 3`; a dedicated database adds 5, 5 and `MODEL_POOL_SIZE`. | `apps/control-plane/src/main.ts:43-47`; `packages/db/src/datastore.ts:288-330` | second agent, 2026-12-04 | holds for the model pool; the other numbers carried from the existing record, not re-derived |
 | The page no longer says "one such run wrote 1.3 GB before its time ran out": no source in the code or a record held it. | the sentence in the page before this check | second agent, 2026-12-04 | corrected |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `MODEL_RUNS_AT_ONCE` defaults to 2, from 1 to 64, and a workspace's own number (1 to 10) holds; `MODEL_TEMP_FILE_LIMIT_MB` is 1024, 0 for none | apps/control-plane/src/config.ts:388-389; apps/control-plane/src/config-vars.ts:112-118; apps/control-plane/src/kernel/pipelines.ts:251-258 | second agent, from the code, 2026-12-04 | holds |

@@ -29,3 +29,11 @@ Lines for the rows added or changed on 2026-12-04 are current at commit `6c27126
 | The screen's picture (`console/pipelines-list`) is the Sandbox list of Fernhill | `packages/docs/shots/pipelines.mjs` | second agent, 2026-12-04 | holds |
 | The search box (PL:96-103) shows the placeholder "Find by folder or model"; "Find a pipeline" is only its screen-reader label | `screens/Pipelines.tsx:98-106` | second agent, 2026-12-04 | corrected: the page now names both |
 | Without `model_run:read` the list shows the notice, and Health and Last cascade say "Not known", the inspector's Last cascade too; another failure shows the retry notice | apps/console/src/screens/Pipelines.tsx:138,169,188,267,293; apps/console/src/kit/pipelines.tsx:350-373 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Without `model_run:read` the notice reads "…they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant."; Health and Last cascade say Not known | apps/console/src/kit/pipelines.tsx:350-359; apps/console/src/screens/Pipelines.tsx:138,169,188,267,293 | second agent, from the code, 2026-12-04 | corrected: the page left out "the permission to see the runs of models (" and ")" |

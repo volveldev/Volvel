@@ -36,3 +36,11 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | `volvel run <model> --to <unknown>` names the model the instance did not find | packages/cli/src/model-run.ts:107-109 | writer, from the code | holds |
 | Ctrl+C says `volvel runs <id> --tenant .. --workspace ..` shows the run | packages/cli/src/model-run.ts:187 | writer, from the code | holds |
 | `volvel runs <pipeline run id>` shows "Pipeline run of <model>: <status>" and a line per model; a model line with rows null and no error says "Nothing was kept." | packages/cli/src/model-run.ts:43-53,202-225 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `volvel runs <pipeline run id>` shows "Pipeline run of *model*: *status*" and a line for each model, `--json` prints `pipelineRun` and `modelRuns`; a script run's ID shows that run; `Nothing was kept.` when a model's rows were not kept and it has no error; exit 130 says `volvel runs <id> --tenant … --workspace …`; with `--to`, the path reported as not deployed is the one named | packages/cli/src/model-run.ts:43-53,107-112,187-190,202-224; packages/cli/src/cli.ts:1103-1107 | second agent, from the code, 2026-12-04 | holds |

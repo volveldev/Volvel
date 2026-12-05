@@ -38,3 +38,11 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | Re-run choices: **Retry what failed (N models)…**, **Again, as asked…**, **Retry this model**, **Retry from here (N models)**; the dialog text; the new run says **Retry of a run** | apps/console/src/pipelines/PipelineRunPage.tsx:356-389,714-725; apps/console/src/screens/runAgain.ts:137-158 | writer, in a browser (**Retry this model**, the dialog, the new run with Retry of a run) | holds |
 | **Retry what failed** is not offered when no model failed, failed its tests, was blocked or was canceled; a skipped model is not retried | apps/console/src/pipelines/runs.ts:90-95; apps/control-plane/src/kernel/pipelines.ts:478-518 | writer, from the code | holds |
 | A run still going cannot be retried (409) | apps/control-plane/src/kernel/pipelines.ts:492 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The run page opens on the failed model and says "Failed at *model*:"; the Re-run menu, Retry this model and Retry from here; the new run says Retry of a run; the row menu has Retry what failed… and Run again…; Retry what failed leaves out a skipped model; each retry from the run page names the models | apps/console/src/pipelines/PipelineRunPage.tsx:79-86,141-163,236-394,700-728; apps/console/src/screens/Runs.tsx:661-684; apps/control-plane/src/kernel/pipelines.ts:477-518 | second agent, from the code, 2026-12-04 | holds |

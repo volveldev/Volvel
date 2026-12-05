@@ -40,3 +40,11 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | A workspace runs the number of model runs set under **Model runs at once**, 1 to 10, 2 until set | apps/console/src/screens/Environments.tsx:373-385; apps/control-plane/src/routes/workspaces.ts:55-58,451-458 | writer, from the code | holds |
 | "Queued: it starts when the workspace runs fewer models than it may at once." | apps/console/src/pipelines/PipelineRunPage.tsx:656-661 | writer, from the code | holds |
 | The assistant runs a model alone, with what reads it, or to the models named; its card; recorded as started from the assistant; needs `model_run:write` | `.changeset/pipelines-409-runs.md`; `packages/docs/content/console/reference/assistant.md:189` | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Open the run opens the run's page; the assistant starts a run recorded as from the assistant, by the person, and needs `model_run:write`; it shows a card unless in Auto with each model (or its folder) listed; a queued model run says the workspace limit, 2 until a tenant admin sets 1 to 10 | apps/console/src/pipelines/PipelineGraph.tsx:523; apps/control-plane/src/kernel/tools/run-models.ts:61-136; apps/control-plane/src/kernel/assistant/tools.ts:131-205; apps/control-plane/src/kernel/pipelines.ts:251-258 | second agent, from the code, 2026-12-04 | holds |

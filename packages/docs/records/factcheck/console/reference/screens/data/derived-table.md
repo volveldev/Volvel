@@ -36,3 +36,11 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | In **History**, the time under **Started** links to `pipeline-runs/<pipeline run id>/models/<model run id>` when the run belongs to a pipeline run | apps/console/src/pipelines/DerivedTable.tsx:270-285 | writer, from the code | holds |
 | History's first sentence gives the write mode and the counts of the last run that ended ("Last run: ..."), "Not run yet." only when no run has ended, and nothing when the model's runs are not known | apps/console/src/pipelines/DerivedTable.tsx:242-250; apps/console/src/kit/pipelines.tsx:269-300 | writer, from the code | holds |
 | The header's description line is the description, the row count and who sees rows, with no "Managed as files" for a derived table; where the model is kept is the facts' In the console or In the repository | apps/console/src/screens/Data.tsx:2142-2146; apps/console/src/pipelines/DerivedTable.tsx:192; apps/console/src/kit/ownership.ts:13-15 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The History line reads "Last run: 1,204 rows.", "Last run: 32 new, 118 changed.", "Last run: 40 added." or "Not run yet."; a model whose runs are not known says nothing of them; the Started time links to the run on the pipeline run page, on this model's run; the description line leaves ownership to the facts | apps/console/src/kit/pipelines.tsx:268-309; apps/console/src/pipelines/DerivedTable.tsx:236-247,288-300; apps/console/src/screens/Data.tsx:2143-2148 | second agent, from the code, 2026-12-04 | holds |

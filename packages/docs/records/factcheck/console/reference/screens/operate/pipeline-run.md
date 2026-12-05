@@ -36,3 +36,14 @@ Lines are current at commit `551a5f90` (branch feat/410-pipelines-docs-fernhill-
 | Permissions: the controls need `model_run:write` | PRP:235,681; `apps/control-plane/src/routes/pipelines.ts:429-431` | writer, from the code | holds |
 | Permissions: see the page and each model run need `model_run:read` | `apps/control-plane/src/routes/pipelines.ts:364-366` | writer, from the code | holds |
 | For a run whose tests failed, Rows shows what was read and "Its SELECT gave", and Written says "Nothing was kept: its tests failed, and its table holds the rows it had." | apps/console/src/pipelines/PipelineRunPage.tsx:780-791; apps/console/src/pipelines/DerivedTable.tsx:120-128 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Copy as curl sends the retry call with an empty `{}` body (the same request again) | apps/console/src/screens/runAgain.ts:183; apps/console/src/kit/copy.tsx:84-91 | second agent, from the code, 2026-12-04 | corrected: the page said "no body"; the curl has `-d '{}'` |
+| A control held back says "It needs `model_run:write`." and whom to ask | apps/console/src/kit/Can.tsx:303; apps/console/src/api.ts:7-8 | second agent, from the code, 2026-12-04 | corrected: the page said the line says what the permission lets a person do, then its name |
+| Header, failure notice, tabs from 768 px (`WIDE.rail`) and the list only below, side by side from 1920 px (`--breakpoint-3xl: 120rem`), the model chosen by default, list columns and drop order, graph words, standing notices, model panel rows, the retry choices and their dialogs (`Retry what failed?`, `Run X again?`, `Retry X?`, `Retry X and what reads it?`), Retry from here shown for 2 or more models, the API retry choices | apps/console/src/pipelines/PipelineRunPage.tsx:79-86,99-108,141-201,236-394,421-859; apps/console/src/kit/layout.tsx:40; apps/console/src/screens/runAgain.ts:127-161; apps/control-plane/src/kernel/pipelines.ts:480-545 | second agent, from the code, 2026-12-04 | holds |
+| The queued notice and the workspace's Model runs at once | apps/console/src/pipelines/PipelineRunPage.tsx:656-661; apps/console/src/screens/Environments.tsx:373-391 | second agent, from the code, 2026-12-04 | holds |

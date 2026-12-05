@@ -57,3 +57,11 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | A person can start a run from the graph, `volvel run`, the API, or the assistant; each needs `model_run:write` | apps/control-plane/src/routes/pipelines.ts:270-283; `packages/docs/content/console/reference/assistant.md:189,428` | writer, from the code | holds |
 | In Auto the assistant runs without a card only listed models or folders; a run of several only when all are listed | `.changeset/pipelines-497.md`; `packages/docs/content/console/reference/assistant.md:178,189` | writer, from the code | holds |
 | A run that ended can be run again from its page: as asked, only what did not succeed, or from one model | apps/console/src/pipelines/PipelineRunPage.tsx:356-389,714-725 | writer, in a browser | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The limits table (statement time, rows, runs at once with the tenant admin's number) and the list of ways a person starts a run, including the assistant's Auto rule | apps/control-plane/src/config.ts:386-389; apps/control-plane/src/kernel/assistant/tools.ts:131-205 | second agent, from the code, 2026-12-04 | holds |
