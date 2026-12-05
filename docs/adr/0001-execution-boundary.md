@@ -121,7 +121,8 @@ Verified in the code, 2026-11-14.
 | Compiling console code (`packages/compose`) | esbuild, imports locked to the SDK and `node:` | Complies: compiling isn't executing | None |
 | S6 as written: importing console code to read zod schemas | Would run tenant code in a control plane thread | **Would violate Rule 1** | `describe` task |
 | Failure alerts to a notify connection (`kernel/execution/alerts.ts:135`) | The control plane builds the tenant's HTTP connection and posts to its URL | **Violates Rule 2** | `deliver` task, or the egress guard as a stopgap |
-| Data sources (`kernel/data/sources.ts:114`) | The control plane opens a Postgres connection to a tenant-supplied host to read and write rows for apps | **Violates Rule 2** | Named exception for now (apps read through it in the request path); egress guard. Longer term, a data source can be served through the tenant's worker, as its pool's network decides |
+| Data sources, for apps (`kernel/data/sources.ts:120`) | The control plane opens a Postgres connection to a tenant-supplied host to read and write rows for apps, list tables and check health | **Violates Rule 2** | Named exception, behind the egress guard. Sources the control plane cannot reach are 0.12's question (#414). Amended by decision 0018 |
+| Data sources, for extracts (decision 0018), added 2026-12-05 | The tenant's worker reads the source in an `extract` or `describe-source` task, given only that source, for that task | Complies | None. A managed worker reaches a private source address only inside `WORKER_SOURCE_ALLOW`, for its own tenant |
 | Data source health checks | Same connection, on a schedule | **Violates Rule 2** | Behind the egress guard, with the above |
 | Git sync (`kernel/git.ts:144`) | Fetches and pushes to a tenant-supplied remote | Rule 2 | Named exception: it is the platform's own work on the tenant's repository. Egress guard; HTTPS only |
 | SSO metadata (`kernel/sso/metadata.ts:57`) | Fetches a tenant-supplied OIDC or SAML metadata URL | Rule 2 | Named exception: sign-in is the control plane's job. Egress guard |
@@ -201,7 +202,7 @@ Then milestone 6 as planned (SchemaForm, triggers, app actions), with S6's deriv
 | Question | Decision |
 | --- | --- |
 | The rules | Both adopted as stated |
-| Data sources | Stay on the control plane for now, behind the egress guard, as a named exception. Serving them through the tenant's worker is a later item |
+| Data sources | Stay on the control plane for now, behind the egress guard, as a named exception. Serving them through the tenant's worker is a later item. **Amended by decision 0018** (2026-12-05): apps' reads, table lists and health checks stay on the control plane, behind the egress guard, as a named exception; extracts read a source on the tenant's worker |
 | Managed workers' network | Option 2: a worker host container beside the control plane, on a network of its own. Option 3 is the fallback where no worker host is deployed: in-process managed workers only for tenants whose code only the operator writes. Option 1 is added in the worker host image as defense in depth where its runtime allows |
 | Apps' address | A separate app address is the default. Code apps are served on the console's address only when the operator says so explicitly. **Superseded by decision 0008** (0.7.0): code apps are sandboxed and act with a token, and the console's address is the default |
 
@@ -222,3 +223,10 @@ The authorization itself happens in the member's browser, and calling the API wi
 - **It goes through the egress guard all the same.** `guardedFetch` is passed as each provider package's `fetch`, with the loop's own signal in place of the guard's 10-second default, so Stop and the loop's time limit end the request.
 
 A custom provider address (an OpenAI-compatible endpoint, a self-hosted model) would make the destination tenant-chosen. It is not part of 0.9.0. The design leaves room for it, and allowing it is a later amendment here and to decision 0010.
+
+## Amendment: extracts read a data source on the tenant's worker (2026-12-05)
+
+0.11.0 adds extract models, which copy a data source's table into a derived table. The owner decided that they run on the tenant's worker from the start, so that a source on the client's own network (0.12) is read the same way. Decision 0018 records how. For this record:
+- **The data source row splits in two.** Apps' reads and writes, table lists and health checks stay on the control plane as a named exception. Extracts, and the `describe-source` task that reads a source's columns, are the tenant's execution context's work, as Rule 2 asks.
+- **Two task kinds join the mechanism**: `extract` and `describe-source`. Each is given the one source it names, by `GET /worker/tasks/:id/source`, while its worker holds it.
+- **Managed workers' network gains one opening.** A worker's user may reach the private address of a source bound in its own tenant, on that source's port, when the operator's `WORKER_SOURCE_ALLOW` on the worker host includes it. Other tenants' workers on the same host may not.
