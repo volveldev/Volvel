@@ -1,16 +1,16 @@
 # Decision 0018: an extract reads its data source on the tenant's worker
 
-Status: **proposed**, 2026-12-05. For the owner to accept.
+Status: **accepted** by the owner, 2026-12-05. See "Owner's decisions" at the end.
 Date: 2026-12-05.
 Prompted by: #510, part of 0.11.0 (#413).
 Amends: decision 0001, its inventory row for data sources and its owner's decision on them (section 9).
-Builds on: decision 0012 (a model's write), 0013 (a derived table), 0014 (model runs), and decision 0016 (bulk landing, #508), whose landing session this record uses and does not define.
+Builds on: decision 0012 (a model's write), 0013 (a derived table), 0014 (model runs), and decision 0016 (a worker lands a model run's rows in a staging table, #508, #535), whose landing session an extract lands through.
 
 ## Summary
 
 An **extract model** copies one table of a bound data source into a derived table, so SQL models can join it. The owner decided that extracts run on the tenant's worker from the start, and land their rows through the same path as code models, so that a source on the client's own network (0.12) needs nothing new.
 
-1. **An extract is a task**, of a new kind `extract`, queued by the model run on the worker pool the data source names. The worker reads; the control plane writes, as decision 0012 says, from the rows landed (decision 0016).
+1. **An extract is a task**, of a new kind `extract`, queued by the model run on the worker pool the data source names. The worker reads and lands the rows in decision 0016's staging table, as gzipped CSV chunks; the control plane writes them, as decision 0012 says.
 2. **The task is given the one source it names**, by `GET /worker/tasks/:id/source`, while it holds the task. The password lives in the task's own process for the task's life, is never written to disk, and each serve is audited without it.
 3. **The read is one snapshot**: one `repeatable read, read only` transaction, one cursor, 5,000 rows a fetch, every value taken as Postgres's own text. Measured: 1,000,000 rows of 12 columns in 8 s, the same rows and the same sum as at the start while another session changed the table 1,062 times.
 4. **The network**: a standalone worker on the client's network needs nothing. A managed worker already reaches public addresses. A private address is opened for **one worker's user at a time**, for the bound sources of the tenant it serves, and only inside networks the operator lists on the worker host (`WORKER_SOURCE_ALLOW`). Tried on the worker host's own rules in Docker.
@@ -38,7 +38,7 @@ An **extract model** copies one table of a bound data source into a derived tabl
 
 ## What was tried
 
-On the dev Postgres (18), in a database of its own. The source was a 12-column table of 1,000,000 rows (206 MB) with a `citext`, an enum, a domain over `int4`, a `numeric(12,2)`, a `timestamp` without a time zone with microseconds, a `timestamptz`, a `text[]`, a `jsonb` and a `uuid`, read by a login role granted only `select`. The reader was a Node script with `pg`, as a worker's task process would be. Landing (decision 0016 was not settled) was stood in for by inserting each chunk into an unlogged table on the platform's side with `jsonb_to_recordset` and a cast to each declared column.
+On the dev Postgres (18), in a database of its own. The source was a 12-column table of 1,000,000 rows (206 MB) with a `citext`, an enum, a domain over `int4`, a `numeric(12,2)`, a `timestamp` without a time zone with microseconds, a `timestamptz`, a `text[]`, a `jsonb` and a `uuid`, read by a login role granted only `select`. The reader was a Node script with `pg`, as a worker's task process would be. Landing was stood in for, since decision 0016 was not yet settled, by inserting each chunk into an unlogged table on the platform's side with `jsonb_to_recordset` and a cast to each declared column. Decision 0016 measured the landing itself (gzipped CSV through `COPY` into an unlogged staging table, 1.8 to 8 s for 1,000,000 rows), so the figures below are for the read; the stand-in's landing time is not the one an extract will have.
 
 **The read, in one snapshot.** `begin isolation level repeatable read read only`, a `count(*)` and `sum(amount)` as the first statement (which takes the snapshot), then `declare … no scroll cursor` and `fetch 5000` until empty.
 
@@ -92,7 +92,12 @@ User 10001 connected to 172.19.0.2:5432; user 10002 (another tenant's worker) wa
 - It is a task and not a run: the code it runs is the platform's, not the tenant's (decision 0001: "work the tenant's execution context does for the platform"). Tasks gain a time limit per kind: an extract's is the model's run limit, `MODEL_STATEMENT_TIMEOUT_MS` (up to an hour), not the few minutes of the others.
 - The task is queued on the **worker pool the data source names**. The `data_source` kind gains an optional `worker:` (a pool), as a script has. With none, the workspace's default pool.
 - While no worker takes it, the model run is `queued`, and its line says "Waiting for a worker". After the task's wait (`WAIT`, 10 minutes for `extract`), the model run fails with the words a script run uses when no worker took it, and the derived table keeps its rows.
-- The worker reads the source in the task's own process (section 3) and hands rows to a **landing session** bound to the model run (decision 0016). When the read ends, the worker commits the session and completes the task with a summary: rows read, the snapshot's time, and for an incremental extract the highest watermark read. The control plane then writes from the landed rows exactly as decision 0012 writes a SQL model's result: one transaction, the claim, the lock, the mode, the tests, the counts, the change mark and the one event.
+- The worker reads the source in the task's own process (section 3) and lands the rows through **decision 0016**:
+  - it opens a landing session for the task's attempt (`POST …/landing`, under the `extract` task), which answers the derived table's columns in order with their types;
+  - it writes each fetch as Postgres's CSV with a header row, gzipped, at most 10,000 rows or 4 MB before compression, and sends it as `PUT …/landing/<session>/chunks/<sequence>`, up to four at a time; the control plane copies each into the session's unlogged staging table (`vx_landing.s_<session>`) with `COPY`, and Postgres checks every value against its column;
+  - when the read ends, it commits the session (`202`, the write is queued on the `models` queue) and completes the task with a summary: rows read, the snapshot's time, and for an incremental extract the highest watermark read.
+- The control plane then writes from the staging table exactly as decision 0012 writes a SQL model's result: one transaction, the claim, the lock, the mode, the tests, the counts, the change mark and the one event. A chunk that fails (a value that will not fit) fails the session with its line and column, and the model run with it.
+- The reader's text values (section 3) are what decision 0016's CSV carries: Postgres's own text output, read back by Postgres's own input. No value passes through a JavaScript `Date` or number on the way.
 - A worker that dies mid-read: the task goes silent (`SILENT_MS`), fails, the session lapses and is dropped, and the model run fails. A retry is a new model run that reads again from the start. There is no resuming a half-read snapshot: its snapshot is gone with its connection.
 
 ### 2. The credential
@@ -122,7 +127,7 @@ interface SourceReader {
 - **One snapshot.** `begin isolation level repeatable read read only`; for an incremental extract, `select max(<watermark>)` first, in the same snapshot, so the high mark recorded is the one read; then one `no scroll` cursor over the columns with their conversions, `fetch 5000` until empty; `commit`.
 - **Every value as Postgres's text** (`types: { getTypeParser: () => (v) => v }`). The worker never turns a value into a JavaScript `Date` or number. The platform's cast in the write turns text into the column's type, so Postgres refuses what will not fit, as decision 0012 lets it.
 - **The session's settings**: `TimeZone=UTC`, `default_transaction_read_only=on`, `statement_timeout` of 5 minutes for each statement (not 15 s), `idle_in_transaction_session_timeout` of 5 minutes, so a worker that stops answering does not hold the source's snapshot past that, and `application_name=volvel-extract`, so the source's owner can see it.
-- **How long the transaction stays open**: the whole read, at most the task's limit. A reader that waits on landing (decision 0016's back-pressure) waits inside the transaction, so a wait longer than the idle limit ends the extract: the idle limit is the longer of the two.
+- **How long the transaction stays open**: the whole read, at most the task's limit. A reader told to wait by the landing (decision 0016: `429` with `Retry-After: 1`) waits inside the transaction, so a wait longer than the idle limit ends the extract: the idle limit is the longer of the two. The fetch size, 5,000 rows, is under decision 0016's 10,000-row chunk, so one fetch is one chunk.
 - **Errors** are put in the words `sourceFailure` (`kernel/data/sources.ts:197`) uses today, moved to `@volvel/manifest` so the worker and the control plane say the same: cannot be reached, password refused, no such database, not allowed, took too long, and "The table or a column is gone since the last deploy: deploy again to read its columns".
 
 ### 4. The network
@@ -201,7 +206,7 @@ The owner's decision on data sources becomes: "Apps' reads, table lists and heal
 
 - Extracts work the same for a source on the internet, on the operator's private network, and (in 0.12) on the client's network: the worker is wherever the source is reachable from.
 - The control plane never holds a long connection to a source, and never reads a million rows from one.
-- A source's password leaves the control plane, to the worker of a task that names it. On a managed worker the tenant's own scripts run as the same user as the task's process. A script able to read another process of its user could read the password. The rows it would reach are the ones `uses.sources` already lets a script read and write; the password reaches more (other schemas, from elsewhere). A read-only user for extracts bounds this.
+- A source's password leaves the control plane, to the worker of a task that names it. On a managed worker the tenant's own scripts run as the same user as the task's process. A script able to read another process of its user could read the password. The rows it would reach are the ones `uses.sources` already lets a script read and write; the password reaches more (other schemas, from elsewhere). A read-only user for extracts bounds this, and the docs and the data source's binding screen say so (owner, 2026-12-05).
 - The source's snapshot holds back its vacuum for the length of an extract.
 - New: two task kinds, a task time limit per kind, a route, an audit action, a reader in the worker with `pg`, the type map in `@volvel/manifest`, a lease field, a worker host setting and the per-slot rules, and the `worker:` field on `data_source`.
 - The source's pages and the extract editor's preview (#527) read through different paths in 0.11: the pages through the control plane, the preview through a worker. They show the same types through the one map.
@@ -221,11 +226,14 @@ The owner's decision on data sources becomes: "Apps' reads, table lists and heal
 | Resume an extract after a worker dies | The snapshot dies with the connection. Rows read from a new snapshot would not be of the same moment |
 | `information_schema.data_type` as the key of the one map | It reports `USER-DEFINED` for `citext` and enums, and `ARRAY` for every array |
 
-## Open for the owner
+## Owner's decisions (2026-12-05)
 
-1. **A private source address on managed workers.** Recommended: opened per worker user, for the tenant's own bound sources, inside the operator's `WORKER_SOURCE_ALLOW` on the worker host (section 4). The alternatives: only `WORKER_EGRESS_ALLOW` (every tenant's scripts reach it), or no operator list (request forgery).
-2. **Apps' reads of a source move to workers too?** Recommended: not in 0.11 (section 7). Decide in 0.12 for sources that only a worker can reach.
-3. **A timestamp without a time zone in an extract.** Recommended: read as UTC unless the extract says a zone for the column, with a line in the review. The alternative is to refuse it until a zone is given, as a SQL model does, which stops most first extracts of an older database.
-4. **Where the pool is named.** Recommended: `worker:` on the `data_source` kind, as on a script. The alternative is on the binding, which differs per workspace without a change to the bundle.
-5. **The password on a managed worker** (Consequences). Recommended: accept it, with the docs recommending a read-only user for extracts.
-6. **Defaults.** Recommended: 5,000 rows a fetch; 5 minutes for a statement and for idle in a transaction on the source; the extract's limit the model's run limit; a 10-minute wait for a worker; a 30-second wait at deploy for a description.
+| Question | Decision |
+| --- | --- |
+| A private source address on managed workers | Opened per tenant: for a worker's own user, for the sources bound in its own tenant, on their port, and only inside a new operator list on the worker host, `WORKER_SOURCE_ALLOW` (section 4) |
+| Apps' reads of a source | Stay on the control plane in 0.11 (section 7). Decided again in 0.12, for sources only a worker can reach |
+| A timestamp without a time zone in an extract | Read as UTC unless the extract names a zone for that column, with a line in the deploy review (section 6) |
+| Where the pool is named | `worker:` on the `data_source` kind, as on a script |
+| The source's password on a managed worker | Accepted (Consequences). The docs and the data source's binding screen advise binding a read-only user for extracts |
+| Defaults | 5,000 rows a fetch; 5 minutes for a statement and 5 minutes idle in a transaction on the source; the extract's limit is the model's run limit (`MODEL_STATEMENT_TIMEOUT_MS`); a 10-minute wait for a worker; a 30-second wait at deploy for a description |
+| Landing | Through decision 0016: an unlogged staging table, gzipped CSV chunks copied with `COPY`, the write queued at commit |
