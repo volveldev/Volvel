@@ -1721,6 +1721,15 @@ export const modelKind: KindDefinition = {
         description:
           "One SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line.",
       },
+      // PROTOTYPE #509: a code model. Never merged.
+      language: { enum: ["sql", "typescript"], description: "Left out, `sql`." },
+      entry: { type: "string", description: "The name the model's code is exported under in the bundle." },
+      output: jsonSchema,
+      reads: { type: "array", items: path, uniqueItems: true, maxItems: 50, description: "Tables its code reads." },
+      uses: { type: "object", additionalProperties: true },
+      worker: { type: "string", pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", maxLength: 40 },
+      timeoutSeconds: { type: "integer", minimum: 1, maximum: 3600 },
+      memoryMb: { type: "integer", minimum: 64, maximum: 4096 },
       writeMode: {
         enum: [...MODEL_WRITE_MODES],
         description:
@@ -1926,7 +1935,7 @@ export const modelKind: KindDefinition = {
           "The model's previous path. Its derived table and the rows it holds go with it.",
       },
     },
-    required: ["sql"],
+    oneOf: [{ required: ["sql"] }, { required: ["entry", "output"] }],
     additionalProperties: false,
   },
 };
@@ -1948,6 +1957,10 @@ export type ModelTest =
 export interface ModelBody {
   description?: string;
   sql: string;
+  language?: "sql" | "typescript";
+  entry?: string;
+  output?: Record<string, unknown>;
+  reads?: string[];
   /** Left out, `replace`. */
   writeMode?: ModelWriteMode;
   /** For `merge` only. */

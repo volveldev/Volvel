@@ -710,8 +710,73 @@ export type ModelOptions = ResourceNames & {
  * dashboards, queries and scripts read it as any table. Models in one folder are a pipeline,
  * and run in the order they read each other. The same checks as `<path>.model.yaml` hold.
  */
-export function defineModel(options: ModelOptions): ResourceDefinition {
-  return resource("model", options, () => compact(bodyOf(options)));
+export function defineModel(options: ModelOptions): ResourceDefinition;
+export function defineModel<Output extends z.ZodObject>(
+  options: CodeModelOptions<Output>,
+): CodeModelDefinition;
+export function defineModel(
+  options: ModelOptions | CodeModelOptions<z.ZodObject>,
+): ResourceDefinition {
+  if (!("run" in options)) return resource("model", options, () => compact(bodyOf(options)));
+  // PROTOTYPE #509: a code model. Never merged.
+  const code = options as CodeModelOptions<z.ZodObject>;
+  const definition = resource("model", code, (entry) =>
+    compact({
+      description: code.description,
+      writeMode: code.writeMode,
+      mergeKey: code.mergeKey,
+      tests: code.tests,
+      triggers: code.triggers,
+      worker: code.worker,
+      memoryMb: code.memoryMb,
+      language: "typescript",
+      entry,
+      output: orderedJsonSchema(code.output, { io: "output" }),
+      reads: (code.reads ?? []).map(pathOf),
+      uses: compact({
+        connections: code.connections?.map(pathOf),
+        secrets: code.secrets,
+        variables: code.variables?.map(pathOf),
+        sources: code.sources?.map(pathOf),
+      }),
+      timeoutSeconds: code.timeoutSeconds ?? 900,
+    }),
+  );
+  return {
+    ...definition,
+    kind: "model",
+    output: code.output,
+    rows: (ctx: ScriptContext) => code.run(ctx),
+  } as CodeModelDefinition;
+}
+
+/** PROTOTYPE #509: what `defineModel` takes for a code model. */
+export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
+  path: string;
+  description?: string;
+  output: Output;
+  reads?: Ref[];
+  connections?: Ref[];
+  secrets?: string[];
+  variables?: Ref[];
+  sources?: Ref[];
+  writeMode?: "replace" | "append" | "merge";
+  mergeKey?: string[];
+  tests?: Kinds.ModelBody["tests"];
+  triggers?: Kinds.ModelBody["triggers"];
+  timeoutSeconds?: number;
+  memoryMb?: number;
+  worker?: string;
+  run(
+    ctx: ScriptContext,
+  ): AsyncIterable<z.input<Output>> | Iterable<z.input<Output>> | Promise<z.input<Output>[]>;
+};
+
+/** PROTOTYPE #509: a code model, as the build finds it among a repository's exports. */
+export interface CodeModelDefinition extends ResourceDefinition {
+  readonly kind: "model";
+  readonly output: z.ZodObject;
+  rows(ctx: ScriptContext): AsyncIterable<unknown> | Iterable<unknown> | Promise<unknown[]>;
 }
 
 /** What `defineEvent` takes: the event's name and the schema of its payload. */

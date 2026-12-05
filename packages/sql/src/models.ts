@@ -185,6 +185,29 @@ export async function checkModels(
     };
     const body = model.body;
     const writeMode = body.writeMode ?? "replace";
+    if (body.language === "typescript") {
+      // PROTOTYPE #509: a code model's inputs are what it declares it reads; its columns are its output's.
+      const inputs: ModelRead[] = (body.reads ?? []).map((name) => ({
+        name,
+        line: 1,
+        column: 1,
+        kind: modelPaths.has(name) ? "model" : scope.tables.has(name) ? "table" : "unknown",
+      })) as ModelRead[];
+      for (const read of inputs) {
+        if (read.kind === "unknown" && !scope.anyTable) say("/body/reads", noTable(read.name, scope));
+      }
+      reads.set(model.path, inputs);
+      nodes.push({
+        path: model.path,
+        folder: folderOf(model.path),
+        writeMode,
+        inputs,
+        columns: Object.keys(
+          ((body.output as { properties?: object } | undefined)?.properties ?? {}) as object,
+        ),
+      });
+      continue;
+    }
     checkBody(model, scope, modelPaths, say);
 
     let checked: CheckedQuery | undefined;
