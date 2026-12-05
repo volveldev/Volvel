@@ -35,7 +35,7 @@ A run that failed says, above the models, "Failed at *model*:" with the model's 
 
 ### The models of the run
 
-From 768 px wide, two tabs, **List** and **Graph**, kept in the address as `?view=graph` (the list is the default and is not written). A narrower window shows the list only. From 1920 px the models stand beside the model chosen; below that, the model chosen is under them.
+Two tabs, **List** and **Graph**, at every width, kept in the address as `?view=graph` (the list is the default and is not written). On a touch screen the graph is dragged to move around it and pinched to zoom. From 1920 px the models stand beside the model chosen; below that, the model chosen is under them.
 
 **List.** A table named "Model runs in run order": one row for each model, in the order they run. Choose a row, or press :kbd[Enter] on it, to see that model's run.
 
