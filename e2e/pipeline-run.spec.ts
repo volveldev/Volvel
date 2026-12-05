@@ -108,6 +108,16 @@ test("a failed cascade's page says where it failed, shows the failing rows and t
   await signInAs(page, "operator");
   // Opened from the run log's inspector, as a person finds it.
   await page.goto(`${link}/runs?run=${runId}`);
+  // The row menu's retry names the models it runs again, as the run page does.
+  await page
+    .getByRole("button", { name: /^Actions for/ })
+    .first()
+    .click();
+  await page.getByRole("menuitem", { name: "Retry what failed…" }).click();
+  const asked = page.getByRole("dialog");
+  await expect(asked).toContainText("Runs again: shop/top, shop/report.");
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await expect(asked).toBeHidden();
   await page.getByRole("button", { name: /Open full view/ }).click();
   await expect(page).toHaveURL(new RegExp(`/pipeline-runs/${runId}$`));
 

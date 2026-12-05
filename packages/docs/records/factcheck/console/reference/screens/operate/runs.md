@@ -88,3 +88,11 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Cancel on a model run says "…has its statement canceled, and its table keeps the rows it had." | apps/console/src/pipelines/runs.ts:77-78; apps/console/src/screens/Runs.tsx:722-726 | second agent, from the code, 2026-12-04 | corrected: the page said "and keeps its last rows" |
 | The inspector lists each model's rows as "N new, N changed, N removed", "No row changed", "Nothing written" or "Nothing was kept" | apps/console/src/screens/Runs.tsx:1307; apps/console/src/pipelines/DerivedTable.tsx:116-134 | second agent, from the code, 2026-12-04 | corrected: the page said "N added, N changed, N removed" |
 | Cancel N queued needs Kind not Flows or Models, a queued script run and `run:write`; Cancel by age needs a script or flow run in progress and `run:write` or `flow_run:write`; model runs are canceled and run again one at a time; the kind, folder and table filters; the Kind and Trigger words; `model_run:read` leaves a kind out | apps/console/src/screens/Runs.tsx:415-438,505-558,1025-1039; apps/control-plane/src/routes/operations.ts:125,176-177,327-344 | second agent, from the code, 2026-12-04 | holds |
+
+## The row menu's retry names the models (fix after #406)
+
+Lines are current at this fix's branch, 2026-12-04. Paths are under the repository root.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Retry what failed…** from the row menu asks "Retry what failed?", finds the run's models while it asks and names them as the run page does ("Runs again: *model*, *model*."), with "Each model reads its inputs again, on what is deployed now."; until then "Finding the models that run again…"; on a failure, why, that the retry still runs every model that failed, failed its tests, was blocked or was canceled, and **Look again** | apps/console/src/screens/Runs.tsx:661-672; apps/console/src/screens/runAgain.ts:150-168; apps/console/src/screens/ModelsAgain.tsx:10-59; apps/console/src/pipelines/runs.ts:98-100 | writer, from the code and in a browser | corrected: the page said the row menu does not name them |
