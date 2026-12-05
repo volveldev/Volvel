@@ -48,8 +48,8 @@ export default [
     "console/workspace-settings",
     "settings",
     "releases-tenant",
-    [{ role: "heading", name: "Run limit" }],
-    // Tall: the page goes on to the time zone and the run limit.
+    [{ role: "heading", name: "Run limits" }],
+    // Tall: the page goes on to the time zone and the run limits.
     { viewport: { width: 1440, height: 1500 } },
   ),
 ];
