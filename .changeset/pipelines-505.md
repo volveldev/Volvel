@@ -10,7 +10,7 @@
   longer warned of, and neither is a model whose rules are each one of its input's.
 - **Rules the review cannot compare are a note, not a warning.** When a model's rules and an
   input's differ, the console lists them under **Rules to check** rather than **Check before
-  deploying**, and `volvel deploy --preview` prints them as `Check:` rather than `Warning:`. Read
+  deploying**, and `volvel deploy --preview` prints them as `Note:` rather than `Warning:`. Read
   both and make sure the model's show no one what the input's would hide.
 - Fernhill's revenue pipeline deploys with no rules warning. `revenue/daily_by_clinic` says in
   its file why its rules differ from those of `invoices`.

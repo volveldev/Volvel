@@ -683,7 +683,7 @@ export function modelReviewLines(models: readonly ModelReview[]): string[] {
     lines.push(`    ${model.fromScratch ? `Rebuilt from scratch. ${model.why}` : model.why}`);
     for (const line of model.table) lines.push(`    ${line}`);
     for (const line of model.warnings) lines.push(`    Warning: ${line}`);
-    for (const line of model.notes ?? []) lines.push(`    Check: ${line}`);
+    for (const line of model.notes ?? []) lines.push(`    Note: ${line}`);
     lines.push(
       model.readers.length === 0
         ? "    Nothing reads it."
