@@ -36,7 +36,7 @@ An ID older than the window is found only under **Everything kept** or **Between
 4. To cancel what has been going too long, press **Cancel by age…**. Choose **Which runs**: **Flow runs that are going** or **Script runs, queued and going**. Under **Started more than this long ago** give an amount and a unit. Press **Continue**, read the warning and press **Cancel runs older than** the length you gave.
 :::
 
-**Cancel N queued** is offered only when the status chip is **All** or **Queued**, **Kind** is not **Flows** or **Models**, at least one queued script run is in the list, and you hold `run:write` on the whole workspace. It counts only the script runs it cancels. **Cancel by age…** is offered while any run in the list is in progress, and only to someone who holds `run:write` or `flow_run:write`.
+**Cancel N queued** is offered only when the status chip is **All** or **Queued**, **Kind** is not **Flows** or **Models**, at least one queued script run is in the list, and you hold `run:write` on the whole workspace. It counts only the script runs it cancels. **Cancel by age…** is offered while any script or flow run in the list is in progress (a model run is not counted), and only to someone who holds `run:write` or `flow_run:write`.
 
 ::screenshot{name=console/operate-cancel-by-age alt="The Cancel runs by age dialog, with a choice of flow runs or script runs and a field for how long ago they started."}
 

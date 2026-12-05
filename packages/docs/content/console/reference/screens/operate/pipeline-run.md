@@ -25,7 +25,7 @@ The page is reached from the [Runs](runs) list (a model run's row, its **Open** 
 | **Retry of a run** | On a run that retries another: links to that run. |
 | **Cancel run** | While the run goes. Asks "Cancel this run?" ("Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.") with **Cancel run** and **Keep running**, then says "Canceled. Models that were waiting will not run." |
 | **Re-run** | A menu, once the run has ended: **Retry what failed (N models)…** and **Again, as asked…**. See below. |
-| **Copy as curl: run this again as asked** | Copies the `POST …/pipeline-runs/<id>/retry` call with no body. |
+| **Copy as curl: run this again as asked** | Copies the `POST …/pipeline-runs/<id>/retry` call with an empty `{}` body, which asks for the same request again. |
 
 Without `model_run:write`, **Cancel run**, **Re-run** and the retry buttons are disabled and the reason is written beside them.
 
@@ -106,7 +106,7 @@ A model can also be run from the [assistant](../../assistant), which records the
 | See the page, the models of the run and each model's run | `model_run:read` |
 | **Cancel run**, **Re-run**, **Retry this model**, **Retry from here** | `model_run:write`, at the workspace |
 
-A control held back says what the permission lets a person do, then its name. The server decides again when you press a control.
+A control held back says "It needs `model_run:write`." and whom to ask for access. The server decides again when you press a control.
 
 ## Related
 

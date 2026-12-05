@@ -76,3 +76,13 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | The workspace answers `modelRunsAtOnce`: what was set, or the instance's `MODEL_RUNS_AT_ONCE` | apps/control-plane/src/routes/workspaces.ts:55-58,99 | writer, from the code | holds |
 | A run past MODEL_TEMP_FILE_LIMIT_MB fails with the text in the limits table | apps/control-plane/src/kernel/data/model-run.ts:546-565 | writer, from the code | holds |
 | A run whose tests failed keeps what it counted (rows read and given); rows.inserted, updated and deleted are null | apps/control-plane/src/kernel/data/model-run.ts (counted); apps/console/src/pipelines/PipelineRunPage.tsx:780-791 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `POST …/pipeline-runs/{id}/retry` bodies, the 409, 404 and 400 refusals, `model_run:write`; the cancel and list routes; `x-volvel-client: cli` and the five "from" values; `to` at most 50 | apps/control-plane/src/routes/pipelines.ts:285-291,439-500; apps/control-plane/src/routes/pipelines.ts:137-141; apps/control-plane/src/kernel/pipelines.ts:27,480-545 | second agent, from the code, 2026-12-04 | holds |
+| `PATCH …/workspaces/<id>` takes `modelRunsAtOnce` (1 to 10, `workspace:write`); the answer carries the number in force; the runner reads it as it queues the next model; the instance's default is 2 | apps/control-plane/src/routes/workspaces.ts:99,435,451-458; apps/control-plane/src/kernel/pipelines.ts:251-258; apps/control-plane/src/config.ts:389 | second agent, from the code, 2026-12-04 | holds |
+| The temporary-files message, and the null counts of a run whose tests failed | apps/control-plane/src/kernel/data/model-run.ts:557-563; apps/console/src/pipelines/PipelineRunPage.tsx:780-791 | second agent, from the code, 2026-12-04 | holds |

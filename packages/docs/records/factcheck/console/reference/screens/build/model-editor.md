@@ -48,3 +48,11 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | Run from the graph… opens the graph in its list view on this model, from 768 px wide (`WIDE.rail`) | MS:944-960; `kit/layout.tsx:40` | second agent, 2026-12-04 | holds |
 | Ctrl+Enter (:kbd[⌘↵]) previews as many rows as **Rows to preview** says, as the Preview button does, and runs nothing while the field says what is wrong | apps/console/src/screens/ModelEditor.tsx:369-370; apps/console/src/pipelines/ModelPreview.tsx:46-54,109 | writer, from the code | holds |
 | **Read by** for a deployed model with no draft begins "Each run of this model writes N tables"; with a draft, "Once deployed, this draft changes" | apps/console/src/kit/pipelines.tsx:403-408,465 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The editor's run key previews as many rows as **Rows to preview** says, and runs nothing while that field is wrong; Read by begins "Each run of this model writes" for a deployed model with no draft | apps/console/src/screens/ModelEditor.tsx:367-377; apps/console/src/pipelines/ModelPreview.tsx:49-54; apps/console/src/pipelines/ModelSettings.tsx:312; apps/console/src/kit/pipelines.tsx:407 | second agent, from the code, 2026-12-04 | holds |

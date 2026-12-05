@@ -85,7 +85,7 @@ A collapsed folder's drawer says "N models in this folder, in the order they run
 | **Run…** | A sheet titled **Run this model**. It says "This run changes N tables" and about how many rows they hold, which tables are **Rebuilt from scratch** (a replace model), what reads each table and whether it reads it in a draft. |
 | **Run with what reads it…** | **Run with what reads it**: the same, for "This run and the models after it". |
 | **Run from here to…** | The graph dims what the model does not reach. Choose one or more of the models it reaches. A notice says "Run from *model* to the models you choose." and how many are chosen, with **Cancel** and **What this run changes**, which opens **Run from here to the models chosen**. |
-| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens [the pipeline run page](../operate/pipeline-run). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model needs the model_run:write permission in this workspace." |
+| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens [the pipeline run page](../operate/pipeline-run). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model takes the permission to run models (model_run:write) in this workspace. Ask whoever manages roles in this tenant." |
 
 In **With drafts**, the sheet says "A run runs what is deployed. A model in a draft runs as it is once it is deployed." A refusal is shown in the sheet. A run starts a pipeline run, which is listed in [Runs](../operate/runs).
 
@@ -95,7 +95,7 @@ In **With drafts**, the sheet says "A run runs what is deployed. A model in a dr
 | --- | --- |
 | Loading | "Loading the pipeline graph". |
 | Not loaded | The error state, "the pipeline graph" or "the graph with its drafts", with a retry. |
-| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take `model_run:read` in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**. |
+| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**. |
 | No models | "No models yet", or "No models, deployed or in a draft" in **With drafts**, with how a model is written in the repository: as `<path>.model.yaml`, with its SQL under `sql: |`. |
 | Filtered to nothing | "No model is failing or stale", with "Every model's last run kept its rows, and none has an input that changed since.", or "Nothing to show", with "Nothing matches what is chosen." and **Show every model**. |
 | Laying out | A large graph says "Loading the layout of N nodes" until the layout is done. |

@@ -43,3 +43,13 @@ Lines are current at commit `551a5f90`, 2026-12-04. Paths are under the reposito
 | After **Run**, "Started a run of N models." with **Open the run** opening `pipeline-runs/<id>`, the pipeline run page | apps/console/src/pipelines/PipelineGraph.tsx:505-509 | writer, from the code | holds |
 | The drawer's section is labeled "Show only its neighborhood" | apps/console/src/pipelines/PipelineGraph.tsx:1260-1261 | writer, from the code | holds |
 | Without `model_run:read` the graph shows "Each model's status and last run are not shown: they take model_run:read in this workspace. Ask whoever manages roles in this tenant."; a failed read says "The runs of these models could not be read, so their statuses are not known. Try again." with Try again; each status then reads Not known | apps/console/src/kit/pipelines.tsx:350-373; apps/console/src/pipelines/PipelineGraph.tsx:638,1091 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Run sheet's refusal reads "Starting a run of a model takes the permission to run models (model_run:write) in this workspace. Ask whoever manages roles in this tenant." | apps/console/src/pipelines/PipelineGraph.tsx:94; apps/console/src/kit/Can.tsx:214-221 | second agent, from the code, 2026-12-04 | corrected: the page quoted "…needs the model_run:write permission in this workspace." |
+| Without `model_run:read` the notice reads "…they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant.", with no button; another failure says "…so their statuses are not known. Try again." with Try again; the list says Not known | apps/console/src/kit/pipelines.tsx:350-373; apps/console/src/pipelines/PipelineGraph.tsx:638,1085-1092 | second agent, from the code, 2026-12-04 | corrected: the page left out "the permission to see the runs of models (" and ")" |
+| The drawer says "Show only its neighborhood"; Open the run opens the pipeline run page | apps/console/src/pipelines/PipelineGraph.tsx:1261,523 | second agent, from the code, 2026-12-04 | holds |

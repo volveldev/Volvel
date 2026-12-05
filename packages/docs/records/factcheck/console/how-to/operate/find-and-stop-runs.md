@@ -21,3 +21,12 @@ Checked by: second agent, 2026-11-23. Run in a workspace of my own (Operate chec
 | Notices after Cancel by age. | CancelOlder.tsx:76 | corrected: "N script runs canceled." added |
 | "A run that waits for a time has no Cancel run on its page." | RunPage.tsx:260 | fault fixed (fb): a waiting run's page offers Cancel run, confirmed in the code; the troubleshooting item is removed. |
 | Cancel N queued counts only script runs and is not offered for Kind Models; Cancel by age... needs `run:write` or `flow_run:write` | apps/console/src/screens/Runs.tsx:1025-1039 | writer, from the code | holds |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| Cancel by age is offered while a script or flow run is in progress, and only with `run:write` or `flow_run:write`; model runs are not counted | apps/console/src/screens/Runs.tsx:415-418,1035 | second agent, from the code, 2026-12-04 | corrected: the page said "any run in the list" |
+| Cancel N queued: Kind not Flows or Models, a queued script run, `run:write` on the workspace, counts only script runs | apps/console/src/screens/Runs.tsx:411-414,1025-1034 | second agent, from the code, 2026-12-04 | holds |
