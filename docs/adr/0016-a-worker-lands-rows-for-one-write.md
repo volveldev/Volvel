@@ -172,7 +172,7 @@ In the SDK the code never sees a chunk. A code model returns or yields rows; the
 - A first load of a million rows costs the data store about the size of the rows on disk while it lands (182 MB for 12 columns here), and no WAL, until the write, which costs what a SQL model's write of the same rows costs.
 - The object store is not on a model's path, and `storage.ts` does not need streams or multipart for it.
 - A failure at any step leaves the derived table as it was. What it leaves behind is one table in the data store, which the landing step drops.
-- Each data store gains a schema, `vx_landing`, and a ledger. Export, clone, restore and teardown skip it (`kernel/tenancy/tables.ts:526` lists the tables they treat as the platform's).
+- Each data store gains a schema, `vx_landing`, and a ledger. Export, clone and restore skip it, as they skip `data_model_write` (`INSTANCE_TABLES`, `kernel/tenancy/tables.ts:493`). The platform's `landing_session` is a tenant's table (`OWNED_TABLES`, `:38`), never exported.
 - The `POST /worker/runs/:id/data` route is unchanged. Its 1,000 rows become a named constant.
 
 ## Rejected
