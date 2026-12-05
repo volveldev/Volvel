@@ -62,7 +62,7 @@ The page's title is the table's name. Under it: its description, how many rows i
 
 The page fills the window. The rows are the one thing that scrolls, with the column headings pinned above them, and the page around them stays still. The **Rows** and **Definition** views both work this way, on a phone as on a desktop. The view is in the address (`?view=definition`).
 
-**New model reading this**, at the right of the title, opens [the model editor](../build/model-editor#a-new-model) on a new model that reads this table. It is on every table that is not retired.
+**New model reading this**, at the right of the title, opens [the model editor](../build/model-editor#a-new-model) on a new model that reads this table. It is on every table that is not retired, for someone who holds `resource:write`; without it the button is not shown.
 
 A table that a model builds is a derived table. Its page has a **Derived** tag, a region of facts under the title, **Schema** in place of **Definition**, two more tabs, **History** and **Tests**, and rows that only the model changes. It is described in [Derived tables](derived-table).
 

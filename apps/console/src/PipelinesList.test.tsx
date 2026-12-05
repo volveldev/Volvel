@@ -165,6 +165,30 @@ test("without the permission to read model runs, no status is shown, rather than
   expect(screen.queryByRole("button", { name: /Failing/ })).toBeNull();
 });
 
+test("without resource:write nothing offers a new model, and the empty state says who adds one (#494)", async () => {
+  const served = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) => {
+    if ((address.split("?")[0] ?? "").endsWith("/allowed")) {
+      return new Response(JSON.stringify({ allowed: [] }), { status: 200 });
+    }
+    return served(address, init);
+  });
+  show(<Pipelines root={root} link={link} editable />);
+  fireEvent.click(await screen.findByText("4 models · 3 in a draft"));
+  await screen.findByRole("list", { name: "Its models" });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("button", { name: "New model" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "New model here" })).toBeNull();
+  cleanup();
+  graph = [];
+  resources = [];
+  show(<Pipelines root={root} link={link} editable />);
+  expect(
+    await screen.findByText(/here by someone who may change this workspace's resources/),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "New model" })).toBeNull();
+});
+
 test("choosing a pipeline opens its models, with the graph and a new model in its folder", async () => {
   show(<Pipelines root={root} link={link} editable />);
   fireEvent.click(await screen.findByText("4 models · 3 in a draft"));

@@ -20,7 +20,7 @@ The list has a description line ("A pipeline is a folder of models. A model is a
 
 | Control | What it does |
 | --- | --- |
-| **New model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace only. |
+| **New model** | Opens [the model editor](model-editor#a-new-model) on a new model, at `pipelines/new`. Shown in a dev workspace only, to someone who holds `resource:write`. |
 | **Find a pipeline** (the box shows "Find by folder or model") | Keeps the pipelines whose folder, or whose model's path, holds the words typed. The words are in the address (`?q=`). |
 | **Show** | Chips that filter the list: **All**, **Failing** (a model's last run failed, its tests failed, or it was blocked), **Stale or never built** and **Drafted** (a draft touches a model of the folder). Each carries a count. The choice is in the address (`?filter=`). |
 | A row | Chooses the pipeline and opens its inspector (`?item=`). The folder's name is a link that opens the folder's graph. |
@@ -68,16 +68,16 @@ Its footer has two buttons:
 | Button | What it does |
 | --- | --- |
 | **Open the graph** | Opens the folder's [graph](pipeline-graph). |
-| **New model here** | Opens the model editor on a new model in this folder, at `pipelines/new?folder=`. Shown in a dev workspace only. |
+| **New model here** | Opens the model editor on a new model in this folder, at `pipelines/new?folder=`. Shown in a dev workspace only, to someone who holds `resource:write`. |
 
 ### States of the list
 
 | State | What you see |
 | --- | --- |
-| Empty, dev workspace | "No pipelines yet", with "A model keeps a table derived from others current: a daily total, a join, a clean copy. Apps, scripts and flows write the sources of truth; models write derived tables." and "Write a model here, or add a `<path>.model.yaml` file to your repository's resources folder and run `volvel deploy`. A folder of models is a pipeline.", and **New model**. |
+| Empty, dev workspace | "No pipelines yet", with "A model keeps a table derived from others current: a daily total, a join, a clean copy. Apps, scripts and flows write the sources of truth; models write derived tables." and "Write a model here, or add a `<path>.model.yaml` file to your repository's resources folder and run `volvel deploy`. A folder of models is a pipeline.", and **New model**. Without `resource:write` the second sentence is "Models are added from the tenant's repository, as `<path>.model.yaml` files and `volvel deploy`, or here by someone who may change this workspace's resources. A folder of models is a pipeline.", with no **New model**. |
 | Empty, production workspace | The same first words, and "Models reach a production workspace by promotion from its dev workspace, or with `volvel deploy` from the tenant's repository." |
 | A search or filter finds none | "No pipeline matches", with "Try another word, or show every pipeline." |
-| May read, not change | A line under the title names `resource:write` and what it is for ("this workspace's models"), and **New model** is grayed out. |
+| May read, not change | A line under the title names `resource:write` and what it is for ("this workspace's models"), and **New model** and **New model here** are not shown. |
 | Not loaded | The error state, with a retry. |
 
 ## Permissions

@@ -44,7 +44,7 @@ import { ApiError, api, useLoad, withCode } from "../api.ts";
 import { ask, failureText, notify } from "../ask.tsx";
 import { AttachedPages, workspaceOf } from "../help/glossary.tsx";
 import { useAddressBox } from "../kit/addressBox.ts";
-import { type Needs, useNeeds } from "../kit/Can.tsx";
+import { type Needs, useMay, useNeeds } from "../kit/Can.tsx";
 import { useEditedObject } from "../kit/current.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { type DraftBase, putDraft, putOnDraftNow, readDraft } from "../kit/draftApi.ts";
@@ -2053,6 +2053,8 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   // A change to the definition is a draft until it is deployed (#272).
   const drafted = useTableDraft<TableBody>(root, name);
   useEditedObject("This table", root, "table", name);
+  // A new model is a draft of the workspace's resources: offered only with resource:write (#494).
+  const may = useMay(root, "resource:write");
   const [asked, setView] = useUrlParam<"rows" | "definition" | "history" | "tests">(
     "view",
     "rows",
@@ -2128,7 +2130,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       title={data.name}
       state={data.builtBy ? <DerivedTag /> : undefined}
       action={
-        !retired && !onlyDraft ? (
+        !retired && !onlyDraft && may("resource:write") ? (
           <Button
             size="small"
             onClick={() => navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)}

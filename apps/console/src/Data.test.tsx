@@ -2740,3 +2740,15 @@ test("#269: a table the console may not change refuses a proposal as read-only",
   });
   expect(result).toMatchObject({ applied: false, reason: "read_only" });
 });
+
+test("New model reading this is offered only with resource:write (#494)", async () => {
+  routes[`GET /api/v1${root}/allowed`] = () => [200, { allowed: [] }];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  await screen.findByText("A-1");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(screen.queryByRole("button", { name: "New model reading this" })).toBeNull();
+  cleanup();
+  routes[`GET /api/v1${root}/allowed`] = () => [200, { allowed: ["resource:write"] }];
+  show(<TableView root={root} name="orders" link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByRole("button", { name: "New model reading this" })).toBeTruthy();
+});

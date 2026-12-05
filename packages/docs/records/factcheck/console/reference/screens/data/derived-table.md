@@ -6,7 +6,7 @@ Lines are current at commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-
 | --- | --- | --- | --- |
 | A derived table is a table with `builtBy`; its page is the table's page with the Derived tag; the list marks it | DA:1787-1791,2095,2129; KP:196-202 | second agent, 2026-12-04 | holds |
 | The Derived tag is fixed when the table is made | KP:192-196 | second agent, 2026-12-04 | holds |
-| New model reading this opens the editor with `?reads=`, on every table not retired | DA:2131-2136 | second agent, 2026-12-04 | holds |
+| New model reading this opens the editor with `?reads=`, on every table not retired, for someone with `resource:write` (#500) | `apps/console/src/screens/Data.tsx:2056-2058,2133` | writer (#500), 2026-12-04 | holds |
 | Description line: description, rows, who sees rows, "Managed as files." | DA:2138-2142 | second agent, 2026-12-04 | holds |
 | Facts: Status (pill with sentence), Rows last changed ("Not since it was made"), Built by (link and ownership tag), Read by (counted by kind; the first three; "and N more"; "Nothing deployed uses it") | DT:128-185; `kit/references.tsx:64-77` | second agent, 2026-12-04 | holds |
 | On a phone only Status and Built by show | DT:141-170 (`hidden sm:contents`) | second agent, 2026-12-04 | holds |

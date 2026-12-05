@@ -131,5 +131,5 @@ Lines current at commit `6c27126c`, paths under `apps/console/src`. Written by t
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The Tables list marks a table a model builds with a Derived tag after its name | screens/Data.tsx:1787-1791 | second agent, 2026-12-04 | holds |
-| A table's page has New model reading this (opens the model editor with `?reads=`), on every table that is not retired | screens/Data.tsx:2131-2136 | second agent, 2026-12-04 | holds |
+| A table's page has New model reading this (opens the model editor with `?reads=`), on every table that is not retired, for someone with `resource:write` (#500) | `apps/console/src/screens/Data.tsx:2056-2058,2133` | writer (#500), 2026-12-04 | holds |
 | A derived table's page is described on `data/derived-table`: Derived tag, facts, Schema in place of Definition, History, Tests, read-only rows | screens/Data.tsx:2095-2121; the record of `data/derived-table` | second agent, 2026-12-04 | holds |

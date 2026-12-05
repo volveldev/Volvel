@@ -383,9 +383,12 @@ function OpenModel({
         <Notice tone="attention">
           There is no model at {path}. It was discarded or removed, or the address is wrong.
         </Notice>
-        <div>
-          <Button onClick={() => navigate(`${link}/pipelines/new`)}>New model</Button>
-        </div>
+        {/* Offered as the editor's Save is: with resource:write (#494). */}
+        {editable && schema.data?.maySave === true ? (
+          <div>
+            <Button onClick={() => navigate(`${link}/pipelines/new`)}>New model</Button>
+          </div>
+        ) : null}
       </Page>
     );
   }

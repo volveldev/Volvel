@@ -22,7 +22,7 @@ The title is **Pipeline graph**, or **Pipeline** and the folder when the graph w
 | **What the graph shows**: **Deployed**, **With drafts** | In a dev workspace, whether the graph is what is deployed or what it will be once the drafts are deployed. A draft's models and lines are marked. In the address as `?show=drafts`. |
 | **View**: **Graph**, **List** | The canvas or the list. Shown from 768 px wide; a narrower window shows the list only. In the address as `?view=list`. |
 | **Find a model or a table** | Dims the cards whose path or folder does not hold the words typed, and keeps the rows of the list that do. In the address as `?q=`. |
-| **Which models**: **All**, **Only failing or stale** | **Only failing or stale** keeps the models whose status is **Failed**, **Tests failing**, **Blocked** or **Stale**, with the tables and models they read. Each chip carries a count. In the address as `?only=attention`. |
+| **Which models**: **All**, **Only failing or stale** | **Only failing or stale** keeps the models whose status is **Failed**, **Tests failing**, **Blocked** or **Stale**, with the tables and models they read. Each chip carries a count. In the address as `?only=attention`. When the runs cannot be read (see **Runs not read**) the chip is not offered, and `?only=attention` shows every model. |
 | **Show all** | Shown with "Around *model*: *N* up, *N* down." after **Focus here**: ends the focus. |
 | **Collapse every folder**, **Open every folder** | Shown on the graph when the workspace has folders. |
 
@@ -95,7 +95,7 @@ In **With drafts**, the sheet says "A run runs what is deployed. A model in a dr
 | --- | --- |
 | Loading | "Loading the pipeline graph". |
 | Not loaded | The error state, "the pipeline graph" or "the graph with its drafts", with a retry. |
-| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**. |
+| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**, and **Only failing or stale** is not offered. |
 | No models | "No models yet", or "No models, deployed or in a draft" in **With drafts**, with how a model is written in the repository: as `<path>.model.yaml`, with its SQL under `sql: |`. |
 | Filtered to nothing | "No model is failing or stale", with "Every model's last run kept its rows, and none has an input that changed since.", or "Nothing to show", with "Nothing matches what is chosen." and **Show every model**. |
 | Laying out | A large graph says "Loading the layout of N nodes" until the layout is done. |

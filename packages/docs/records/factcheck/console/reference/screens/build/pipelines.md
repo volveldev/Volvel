@@ -4,7 +4,7 @@ Lines for the rows added or changed on 2026-12-04 are current at commit `6c27126
 
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
-| Title Pipelines; description line; **New model** only in a dev workspace; `resource:write` is needed and the notice says "this workspace's models" | PL:81-84 | second agent, 2026-12-04 | holds |
+| Title Pipelines; description line; **New model** only in a dev workspace and only with `resource:write` (not shown without it, #500); the notice says "this workspace's models" | `apps/console/src/screens/Pipelines.tsx:61-64,102` | writer (#500), 2026-12-04 | holds |
 | A pipeline is a folder of models; the models in no folder are named **Top level** | PR:91-92, 188-192 | second agent, 2026-12-04 | holds |
 | Search: the accessible name is "Find a pipeline", the visible placeholder is "Find by folder or model"; it matches the folder or a model's path; `?q=`; **Show** chips All, Failing, Stale or never built, Drafted with counts; `?filter=`; `?item=` | PL:28-62, 85-120; PR:206-214 | second agent, 2026-12-04 | holds |
 | In a dev workspace the list is the graph with drafts | PL:43-48 | second agent, 2026-12-04 | holds |
@@ -19,11 +19,11 @@ Lines for the rows added or changed on 2026-12-04 are current at commit `6c27126
 | A folder's name links to the graph at `pipelines/graph?folder={folder}`, the whole graph for the top level | PR:94-101; PL:125-133 | second agent, 2026-12-04 | holds |
 | New model at `pipelines/new`, with `?folder=`; editor at `pipelines/edit/{path}` | PR:103-107 | second agent, 2026-12-04 | holds |
 | Inspector: title the folder, eyebrow Pipeline, status with sentence, Models, Kept, Last cascade, Started by, Its models; a model's name opens the editor in a dev workspace and the graph otherwise or when a draft removes it | PL:207-295 | second agent, 2026-12-04 | holds |
-| Inspector footer: **Open the graph**; **New model here** in a dev workspace only | PL:222-236 | second agent, 2026-12-04 | holds |
+| Inspector footer: **Open the graph**; **New model here** in a dev workspace only, with `resource:write` (#500) | `apps/console/src/screens/Pipelines.tsx:268-273` | writer (#500), 2026-12-04 | holds |
 | Empty states: dev, production, nothing matches; both empty states say "A model keeps a table derived from others current: a daily total, a join, a clean copy. Apps, scripts and flows write the sources of truth; models write derived tables." first | `apps/console/src/screens/Pipelines.tsx:185-229` | second agent, 2026-12-04 | holds |
 | Not allowed and not loaded states | PL:82, 183-184; `kit/CollectionView.tsx:45,77-79` | second agent, 2026-12-04 | holds |
 | Seeing the list needs `resource:read` (both requests); New model needs `resource:write` | `apps/control-plane/src/routes/models.ts:63`; `apps/control-plane/src/routes/workspaces.ts:696`; PL `needs` prop | second agent, 2026-12-04 | holds |
-| A dev workspace's list as its drafts make it: Draft marks, Removing in the inspector, Kept counts; Started by with schedule words; New model grayed for none, absent in production | walk on a throwaway Fernhill, 1440/768/390, light and dark, 2026-12-04 | second agent, 2026-12-04 | holds |
+| A dev workspace's list as its drafts make it: Draft marks, Removing in the inspector, Kept counts; Started by with schedule words; New model not shown without `resource:write` (#500, walked 1440/768/390), absent in production | walk on a throwaway Fernhill, 1440/768/390, light and dark, 2026-12-04 | second agent, 2026-12-04 | holds |
 | A model is kept where it was last deployed from: the repository after a repository deploy or a git sync pull that changed it, the console after a deploy of its draft (#485) | `apps/control-plane/src/kernel/execution/deploy.ts` (`keptInRepository`); `apps/control-plane/src/kernel/resources.ts` (`keptInOf`); `apps/control-plane/src/model-kept.test.ts` | second agent, 2026-12-04 | holds |
 | The page links the model editor, the pipeline graph, Derived tables and Runs | `packages/docs/content/console/reference/screens/build/model-editor.md`, `pipeline-graph.md`, `data/derived-table.md` | second agent, 2026-12-04 | holds |
 | The screen's picture (`console/pipelines-list`) is the Sandbox list of Fernhill | `packages/docs/shots/pipelines.mjs` | second agent, 2026-12-04 | holds |
@@ -37,3 +37,4 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | Without `model_run:read` the notice reads "…they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant."; Health and Last cascade say Not known | apps/console/src/kit/pipelines.tsx:350-359; apps/console/src/screens/Pipelines.tsx:138,169,188,267,293 | second agent, from the code, 2026-12-04 | corrected: the page left out "the permission to see the runs of models (" and ")" |
+| Without `resource:write`, the dev empty state says "Models are added from the tenant's repository, as `<path>.model.yaml` files and `volvel deploy`, or here by someone who may change this workspace's resources. A folder of models is a pipeline." with no New model (#500) | `apps/console/src/screens/Pipelines.tsx:230-250`; walk as a member without `resource:write`, 1440/768/390 | writer (#500), 2026-12-04 | holds |
