@@ -543,6 +543,31 @@ if (hook && unpaid.length >= 3) {
 const chased = await flowRun(P, "billing/chase-unpaid");
 console.log(`   chasing unpaid invoices: ${chased.status}`);
 
+// ----- The revenue pipeline -----
+
+// The repository's models (platform/revenue/) were deployed and promoted with the rest. Their
+// schedule runs them on the hour; Maya runs them once now, with what reads them, so the derived
+// tables hold the morning's invoices from the start. Both workspaces' runs go side by side.
+step("Maya runs the revenue pipeline in Clinics and the sandbox");
+async function modelRun(base, model) {
+  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, downstream: true });
+  for (let i = 0; i < 120; i += 1) {
+    const found = await maya.get(`${base}/pipeline-runs/${pipelineRun.id}`);
+    const status = found.pipelineRun?.status ?? found.status;
+    if (!["queued", "running", "waiting"].includes(status)) return status;
+    await sleep(250);
+  }
+  return "still running";
+}
+for (const [where, status] of await Promise.all(
+  [
+    ["Clinics", P],
+    ["sandbox", D],
+  ].map(async ([where, base]) => [where, await modelRun(base, "revenue/daily_by_clinic")]),
+)) {
+  console.log(`   ${where}: ${status}`);
+}
+
 // ----- A long list to choose from, and someone who only writes documentation -----
 
 step(`The sandbox's ${SUPPLIERS} suppliers, and a table that refers to them`);

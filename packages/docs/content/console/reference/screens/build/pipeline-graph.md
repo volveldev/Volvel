@@ -1,0 +1,122 @@
+---
+title: The pipeline graph
+description: "Every control, state and permission of the pipeline graph: the models and the tables they read drawn in the order they run, with their statuses, the list that shows the same graph, the drawer of a model or a folder, and how a model is run or paused."
+subjects: [pipelines, models]
+since: "0.10"
+---
+
+The pipeline graph draws the workspace's models. Each model is one card with the derived table it builds, the tables a model reads are plain cards, and a line runs from a table to each model that reads it. A model runs after the models it reads, so the graph reads from left to right in the order they run. A **List** view shows the same graph as a table, for the keyboard, for screen readers and for a phone.
+
+The graph opens from a pipeline's name or **Open the graph** on [the Pipelines screen](pipelines), from **Run from the graph…** in [the model editor](model-editor), and from a model's name there in a production workspace. It is in the **Build** area, under **Pipelines**, at `pipelines/graph`. F1 (**Help for this page**) opens the help topic `build-pipelines`.
+
+::screenshot{name=console/pipeline-graph alt="The graph of the revenue pipeline: the tables clinics and invoices on the left, and the models revenue/daily_by_clinic and revenue/clinic_summary inside the revenue folder, each card with its status, rows and tests."}
+
+The title is **Pipeline graph**, or **Pipeline** and the folder when the graph was opened on one (`?folder=`). A graph with more than 200 models opens with its folders collapsed, and one with more than 200 nodes (models and tables) is laid out in the background. A graph opened on a folder collapses the other folders.
+
+## Controls
+
+### The toolbar
+
+| Control | What it does |
+| --- | --- |
+| **What the graph shows**: **Deployed**, **With drafts** | In a dev workspace, whether the graph is what is deployed or what it will be once the drafts are deployed. A draft's models and lines are marked. In the address as `?show=drafts`. |
+| **View**: **Graph**, **List** | The canvas or the list. Shown from 768 px wide; a narrower window shows the list only. In the address as `?view=list`. |
+| **Find a model or a table** | Dims the cards whose path or folder does not hold the words typed, and keeps the rows of the list that do. In the address as `?q=`. |
+| **Which models**: **All**, **Only failing or stale** | **Only failing or stale** keeps the models whose status is **Failed**, **Tests failing**, **Blocked** or **Stale**, with the tables and models they read. Each chip carries a count. In the address as `?only=attention`. When the runs cannot be read (see **Runs not read**) the chip is not offered, and `?only=attention` shows every model. |
+| **Show all** | Shown with "Around *model*: *N* up, *N* down." after **Focus here**: ends the focus. |
+| **Collapse every folder**, **Open every folder** | Shown on the graph when the workspace has folders. |
+
+### The canvas
+
+The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the whole graph that can be shown or hidden (**Map of the graph**). Scrolling the page does not zoom it. Choosing a card opens its drawer and puts it in the address (`?model=`).
+
+| Card | What it shows |
+| --- | --- |
+| A model | What starts it ("By hand", "On schedule every hour at :00", "When its inputs change"), its path, a **Draft** mark when a draft touches it, how it writes ("Replaces all rows", "Adds rows", "Merges on *key*"), its status, its rows ("No table yet" before it is built), its tests ("No tests" or "N tests") and where it is kept. Its edge takes the color of its status. A model only a draft makes has a dashed edge. |
+| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. |
+| A folder, open | A box behind its models, with the folder's name and **Collapse**. |
+| A folder, collapsed | One card: the folder's name, "N models, collapsed", the worst status of its models and **Open**. |
+
+A line is a read: the model on the right reads the table on the left. In **With drafts**, a line only a draft makes is dashed. The legend under the canvas says so, and adds what a dimmed card means while a search or a run is being chosen.
+
+### The list
+
+The list is in the order the models run. Choosing a row opens the drawer.
+
+| Column | What it shows |
+| --- | --- |
+| **Model** | The path and a **Draft** mark. |
+| **Folder** | The folder, or "At the top". |
+| **Status** | The model's status. |
+| **Reads** | The models and tables it reads, with "(table)" for a table. |
+| **Read by** | The models that read its table. |
+| **Last run** | When its last run ended: the time with seconds for today, the date for another day, or "Never". |
+
+A narrow window drops **Folder** and **Last run**, then **Reads** and **Read by**. A search or filter that keeps no model says "No model matches", with "Try another word, or show every model."
+
+### The drawer of a model or a table
+
+The drawer opens beside the graph from 1280 px wide and as a sheet on a narrower window. It is headed **Model and derived table** or **Table**, with the path as its title.
+
+For a model:
+
+| Part | What it holds |
+| --- | --- |
+| Tags | **Derived**, **In the console** or **In the repository**, and a **Draft** mark. |
+| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. |
+| Facts | **Last run**, **Next run**, **Folder**, **Writes** (how it writes, and what its last run wrote), **Rows**, **Tests** and **Starts**. |
+| **Reads**, **Read by** | The models and tables it reads and the models that read it, each a button that chooses it. |
+| **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |
+| **Collapse the folder** *folder* | Folds the model's folder into one card. On the graph only. |
+| **Schedule** | **Pause** or **Resume** for this model and, for a model in a folder, **Pause the folder** or **Resume the folder**. A pause holds the model's schedule and its "inputs changed" starts. A person's Run still runs it. When the folder is paused the model says so, and when the workspace or the instance holds every model it says "Every model in this workspace is paused." or "Every model on this instance is paused." and "It is resumed where it was paused." Pausing takes `trigger:write`. |
+| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**. Each first shows what the run would change. A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide; a phone shows status and history only. |
+| Footer | **Open editor**, which opens [the model editor](model-editor), and **Open its table**, which opens its [derived table](../data/derived-table). |
+
+For a table, the drawer shows where it is kept when that is known, **Rows**, **Read by**, and the footer button **Open the table**. A table a model names that the workspace does not have says "A model reads it, but the workspace has no table at this path" (and ", deployed or in a draft" in **With drafts**).
+
+### The drawer of a folder
+
+A collapsed folder's drawer says "N models in this folder, in the order they run.", has **Pause the folder** or **Resume the folder**, and lists each model with its status. Its footer button is **Open the folder**. For an open folder the button on its box is **Collapse**.
+
+### Running models
+
+| Step | What you see |
+| --- | --- |
+| **Run…** | A sheet titled **Run this model**. It says "This run changes N tables" and about how many rows they hold, which tables are **Rebuilt from scratch** (a replace model), what reads each table and whether it reads it in a draft. |
+| **Run with what reads it…** | **Run with what reads it**: the same, for "This run and the models after it". |
+| **Run from here to…** | The graph dims what the model does not reach. Choose one or more of the models it reaches. A notice says "Run from *model* to the models you choose." and how many are chosen, with **Cancel** and **What this run changes**, which opens **Run from here to the models chosen**. |
+| **Run** or **Run N models** | Starts the run. The console says "Started a run of N models." with the link **Open the run**, which opens [the pipeline run page](../operate/pipeline-run). **Close** shuts the sheet. Without `model_run:write` the button is disabled and says "Starting a run of a model takes the permission to run models (model_run:write) in this workspace. Ask whoever manages roles in this tenant." |
+
+In **With drafts**, the sheet says "A run runs what is deployed. A model in a draft runs as it is once it is deployed." A refusal is shown in the sheet. A run starts a pipeline run, which is listed in [Runs](../operate/runs).
+
+## States
+
+| State | What you see |
+| --- | --- |
+| Loading | "Loading the pipeline graph". |
+| Not loaded | The error state, "the pipeline graph" or "the graph with its drafts", with a retry. |
+| Runs not read | A notice, "The runs of these models could not be read, so their statuses are not known. Try again." with **Try again**. Without `model_run:read` the notice says "Each model's status and last run are not shown: they take the permission to see the runs of models (model_run:read) in this workspace. Ask whoever manages roles in this tenant." and has no button. Either way each model's status reads **Not known** in the list, not **Never built**, and **Only failing or stale** is not offered. |
+| No models | "No models yet", or "No models, deployed or in a draft" in **With drafts**, with how a model is written in the repository: as `<path>.model.yaml`, with its SQL under `sql: |`. |
+| Filtered to nothing | "No model is failing or stale", with "Every model's last run kept its rows, and none has an input that changed since.", or "Nothing to show", with "Nothing matches what is chosen." and **Show every model**. |
+| Laying out | A large graph says "Loading the layout of N nodes" until the layout is done. |
+| Live | The statuses follow the workspace's live stream. While it is not connected they are read again every 10 seconds. |
+
+## Permissions
+
+| Action | Needs |
+| --- | --- |
+| See the graph | `resource:read` |
+| See statuses, last runs and next runs | `model_run:read` |
+| **Run…**, **Run with what reads it…**, **Run from here to…** | `model_run:write` |
+| **Pause**, **Resume**, **Pause the folder**, **Resume the folder** | `trigger:write` |
+| **Open editor** | The editor opens for `resource:read`; changing the model there takes `resource:write` |
+
+See the [permissions reference](../../../../administer/reference/permissions).
+
+## Related
+
+- [Pipelines](pipelines): the list of folders of models.
+- [The model editor](model-editor): write and check one model.
+- [Derived tables](../data/derived-table)
+- [Runs](../operate/runs)
+- [The pipeline run page](../operate/pipeline-run): a run started here, model by model.

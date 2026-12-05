@@ -123,3 +123,13 @@ Lines are those of the working tree of branch `feat/end-user-email-proof`, befor
 | --- | --- | --- | --- |
 | The built-in attribute `email` holds the address once proved and is missing before; a tenant's own attribute of that name is replaced; rules read it through the same function. | `kernel/endusers.ts:536-548` (`endUserAttributes`); `kernel/data/rows.ts:156-169` (`scopeFor`); test "a rule on the built-in email matches a proved address, and never one only typed (#31)" (`apps.test.ts` ("a rule on the built-in email matches a proved address…")) | writer, read in code, not run, 2026-11-28 | holds |
 | `PATCH /tenants/{t}/end-users/{id}` with an attribute `email` answers 400. | `routes/endusers.ts:433-438`; test `apps.test.ts` ("a tenant cannot set an attribute called email…") | writer, read in code, not run, 2026-11-28 | holds |
+
+## Derived tables (0.10, added 2026-12-04)
+
+Lines current at commit `6c27126c`, paths under `apps/console/src`. Written by the page's writer; checked by a second agent on 2026-12-04, against the code at this commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The Tables list marks a table a model builds with a Derived tag after its name | screens/Data.tsx:1787-1791 | second agent, 2026-12-04 | holds |
+| A table's page has New model reading this (opens the model editor with `?reads=`), on every table that is not retired, for someone with `resource:write` (#500) | `apps/console/src/screens/Data.tsx:2056-2058,2133` | writer (#500), 2026-12-04 | holds |
+| A derived table's page is described on `data/derived-table`: Derived tag, facts, Schema in place of Definition, History, Tests, read-only rows | screens/Data.tsx:2095-2121; the record of `data/derived-table` | second agent, 2026-12-04 | holds |

@@ -1,0 +1,52 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's invoices for each day they were issued: how many, what was billed and what has been paid, in cents. Void invoices are left out."
+  sql: |
+    select i.issued_on as day,
+        c.code as clinic,
+        count(*) as invoices,
+        sum(i.total) as billed_cents,
+        coalesce(sum(i.total) filter (where i.status = 'paid'), 0) as paid_cents
+      from invoices i
+      join clinics c on c.id = i.clinic
+      where i.status <> 'void'
+      group by i.issued_on, c.code
+  writeMode: merge
+  mergeKey:
+    - day
+    - clinic
+  columns:
+    day:
+      description: The day the invoices were issued.
+    clinic:
+      description: "The clinic's code: northside, riverside or hilltop."
+    billed_cents:
+      description: What the day's invoices ask for, in cents.
+    paid_cents:
+      description: What of it has been paid, in cents.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  triggers:
+    - type: schedule
+      cron: 0 * * * *
+      timezone: America/Los_Angeles
+  freshness:
+    withinSeconds: 7200
+  tests:
+    - type: not_null
+      column: day
+    - type: unique
+      columns:
+        - day
+        - clinic
+    - type: accepted_values
+      column: clinic
+      values:
+        - northside
+        - riverside
+        - hilltop

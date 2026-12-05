@@ -9,6 +9,7 @@ pages:
   - api
   - access
   - scripts
+  - pipelines
   - apps
   - docs
   - cli

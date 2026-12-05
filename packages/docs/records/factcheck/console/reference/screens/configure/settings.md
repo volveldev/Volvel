@@ -34,3 +34,11 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-24. Wri
 | Clone with data: "Copied 22 resources, 1 row in 1 table and 0 files."; Safety off: "Its connections, data sources, group members and secrets were copied…"; Safety on sentence "…until you set it up" at HEAD | `Environments.tsx:575-590` (HEAD); run | second agent, 2026-11-23 | fault fixed (fb): the sentence says "until you set it up" (Environments.tsx:586), confirmed in the code |
 | Delete a production workspace: dialog text, button disabled until the slug is typed, refusal "This needs the workspace_production:write permission. …" | `Environments.tsx:150-165`; run | second agent, 2026-11-23 | checked, run |
 | Not run: the queued clone state (a second clone waiting; copying is too fast to hold), clone failure, Try again | - | second agent, 2026-11-23 | not run, said here |
+
+## Second check of the 0.10.0 edits (becf9530)
+
+Lines are current at commit `becf9530`, 2026-12-04. Paths are under the repository root. Checked against the code by an independent agent, from the code alone (no browser). A row marked corrected names the page's old words.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Model runs at once**: 1 to 10, the hint line and error words, the save refusal, the audit entry `workspace.updated`, the instance default | apps/console/src/screens/Environments.tsx:284,296,372-389; apps/control-plane/src/routes/workspaces.ts:451-458,516-530 | second agent, from the code, 2026-12-04 | holds |

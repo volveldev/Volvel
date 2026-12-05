@@ -22,7 +22,7 @@ The list has a description line, a **Create table** button and a table with thes
 
 | Column | What it shows |
 | --- | --- |
-| **Table** | The table's name, as a link to its page. A retired table has a **retired** pill after the name. |
+| **Table** | The table's name, as a link to its page. A retired table has a **retired** pill after the name, and a table a model builds has a **Derived** tag. |
 | **What it holds** | The table's description. |
 | **Managed in** | **Files** or **Code**. A retired table says how it was managed. |
 | **Who sees rows** | **Everyone with access**, **Each person sees their own rows (column)**, or **By N rules**. |
@@ -61,6 +61,10 @@ The dialog refuses, and sends nothing, for an empty column name ("Name every col
 The page's title is the table's name. Under it: its description, how many rows it holds, the sentence for who sees rows, and how it is managed ("Managed as files." or "Managed as code."). A retired table says "Was managed as files." or "Was managed as code.". Documentation pages that are about the table are shown under the title.
 
 The page fills the window. The rows are the one thing that scrolls, with the column headings pinned above them, and the page around them stays still. The **Rows** and **Definition** views both work this way, on a phone as on a desktop. The view is in the address (`?view=definition`).
+
+**New model reading this**, at the right of the title, opens [the model editor](../build/model-editor#a-new-model) on a new model that reads this table. It is on every table that is not retired, for someone who holds `resource:write`; without it the button is not shown.
+
+A table that a model builds is a derived table. Its page has a **Derived** tag, a region of facts under the title, **Schema** in place of **Definition**, two more tabs, **History** and **Tests**, and rows that only the model changes. It is described in [Derived tables](derived-table).
 
 A retired table has no tabs. It shows a notice, "This table is retired. It left its definition, so nothing can read or write it, and its N rows are kept." (it goes on to say how the table comes back), with **Bring back** (only for a table managed as files) and **Delete for good**, and its definition below, read only. See Retired tables below.
 

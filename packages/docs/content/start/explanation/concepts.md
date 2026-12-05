@@ -2,7 +2,7 @@
 title: Concepts
 topic: concepts
 description: "Instance, tenant, workspace, resource, deploy and the other words every screen is made of, in the order they fit together."
-subjects: [workspaces, permissions]
+subjects: [workspaces, permissions, pipelines]
 terms:
   - id: volvel-instance
     term: instance
@@ -59,6 +59,22 @@ terms:
     term: trigger
     aliases: [triggers]
     short: A schedule, webhook, form, event or poll that starts a run.
+  - id: volvel-model
+    term: model
+    aliases: [models]
+    short: One SELECT over a workspace's tables, and how its rows are written into a table of its own. A model runs on a schedule, when what it reads has changed, or when someone asks.
+  - id: volvel-derived-table
+    term: derived table
+    aliases: [derived tables]
+    short: The table a model builds, at the model's path. Apps, dashboards and queries read it like any table, and only its model writes it.
+  - id: volvel-pipeline
+    term: pipeline
+    aliases: [pipelines]
+    short: A folder of models. Each model runs after the models whose tables it reads.
+  - id: volvel-model-input
+    term: input
+    aliases: [inputs]
+    short: A table a model's SELECT reads, either a table or another model's derived table. A model can run when an input has changed.
   - id: volvel-approval
     term: approval
     aliases: [approvals]
@@ -107,6 +123,14 @@ A change saved in the console is a :term[draft]{id=draft}. Nothing a draft says 
 
 A :term[run]{id=run} is one execution of a script or a flow. A :term[trigger]{id=volvel-trigger} is what starts a run on its own: a schedule, a webhook, a form, an event or a poll. A flow step can be an :term[approval]{id=volvel-approval}, which holds the flow until a person decides.
 
+## Tables that keep up with the data
+
+A :term[model]{id=volvel-model} is one SELECT over a workspace's tables, and how its rows are written into a table of its own: all the rows again at each run, new rows added, or rows added and changed on a key. The table it builds is its :term[derived table]{id=volvel-derived-table}, at the model's path. The tables the SELECT reads are the model's :term[inputs]{id=volvel-model-input}, and one of them may be another model's derived table.
+
+Apps, dashboards, queries and scripts read a derived table as they read any table. Only its model writes it: a person, the API, a script or an app that tries to change its rows is refused. Change the model, not the rows.
+
+A folder of models is a :term[pipeline]{id=volvel-pipeline}. Each model runs after the models whose tables it reads, so a change reaches every table downstream. A model runs on a schedule, when an input has changed and been quiet for a while, or when someone runs it from the console, the command line or the API. A run that fails its tests keeps the rows the table had. A model is a resource, so it is a draft until it is deployed, and it is written in the console or kept in a repository as a `<path>.model.yaml` file.
+
 ## Who may do what
 
 What a person may do is decided by roles. A role is a set of permissions, written like `flow:write`. A :term[binding]{id=binding} gives a role to a member, a group or a service account, at the tenant, at a workspace or on one resource. A permission given at a workspace counts there alone. A change to who holds what is an :term[access change]{id=volvel-access-change}. When you cannot do something, the screen says which permission it needs; see [What you may do](basics/what-you-may-do).
@@ -129,3 +153,4 @@ flowchart TD
 - [Finding your way](../reference/basics/finding-your-way): the rail, the header and the switchers.
 - [Dev and production workspaces](basics/dev-and-production)
 - [What you may do](basics/what-you-may-do)
+- [Write a model in the repository](../../develop/how-to/pipelines/write-a-model-in-the-repository): a model as a file, checked, deployed and run.
