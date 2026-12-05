@@ -1,5 +1,5 @@
 import { Notice } from "@volvel/ui";
-import { ShieldAlert } from "lucide-react";
+import { ShieldAlert, ShieldQuestion } from "lucide-react";
 import { CodeWords } from "../kit/CodeWords.tsx";
 import { listOf } from "../kit/format.ts";
 import { ImpactPreview, type ImpactTable } from "../kit/pipelines.tsx";
@@ -23,6 +23,8 @@ export interface ModelReview {
   why: string;
   table: string[];
   warnings: string[];
+  /** What to check that the review cannot decide: rules it cannot compare (#505). Softer than a warning. */
+  notes?: string[];
   readers: { kind: string; path: string; how: string }[];
 }
 
@@ -79,7 +81,8 @@ function ModelAbout({ model }: { model: ModelReview }) {
 
 /**
  * The deploy review's part for models: first what to check (rules looser than an input's, rows a
- * new write mode drops), then each model's table in the impact preview, with what changed, whether
+ * new write mode drops), then, softer, rules the review cannot compare with an input's, then each
+ * model's table in the impact preview, with what changed, whether
  * it is rebuilt or carries on, its columns, and what reads it.
  */
 export function ModelReviewList({
@@ -93,6 +96,9 @@ export function ModelReviewList({
   if (!models || models.length === 0) return null;
   const warnings = models.flatMap((model) =>
     model.warnings.map((message) => ({ path: model.path, message })),
+  );
+  const notes = models.flatMap((model) =>
+    (model.notes ?? []).map((message) => ({ path: model.path, message })),
   );
   const tables: ImpactTable[] = models.map((model) => ({
     path: model.path,
@@ -112,6 +118,20 @@ export function ModelReviewList({
           </span>
           <ul className="mt-1 mb-0 flex flex-col gap-1 pl-5">
             {warnings.map((one) => (
+              <li key={`${one.path} ${one.message}`}>
+                <CodeWords>{one.message}</CodeWords>
+              </li>
+            ))}
+          </ul>
+        </Notice>
+      ) : null}
+      {notes.length > 0 ? (
+        <Notice tone="info">
+          <span className="flex items-center gap-1.5 font-medium">
+            <ShieldQuestion aria-hidden="true" size={14} /> Rules to check
+          </span>
+          <ul className="mt-1 mb-0 flex flex-col gap-1 pl-5">
+            {notes.map((one) => (
               <li key={`${one.path} ${one.message}`}>
                 <CodeWords>{one.message}</CodeWords>
               </li>

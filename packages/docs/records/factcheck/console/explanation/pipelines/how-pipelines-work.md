@@ -34,7 +34,7 @@ Code as of commit `6c27126c` (branch feat/410-pipelines-docs-fernhill-e2e), 2026
 | A dev workspace starts with triggers paused; its scheduled models show **Paused** | CO/kit/pipelines.tsx:130-141, 165-168; instance: `/models/status` in sandbox says `paused: true, pausedBy: "workspace"` | second agent, 2026-12-04 | holds |
 | One run of a model at a time; a second waits behind the first; an automatic start that finds a run waiting does not make another | CP/kernel/pipelines.ts:144-157, 321-332 | second agent, 2026-12-04 | holds |
 | A model reads every row of its inputs; its table has its own `rules` and `data:read` | CP/kernel/data/model-run.ts:418-421; MK:1750-1760 | second agent, 2026-12-04 | holds |
-| The deploy review warns when a derived table's row rules are looser than an input's (open over non-open; rules over an owner's rows; differing rules) | CP/kernel/data/model-review.ts:140-175 | second agent, 2026-12-04 | holds |
+| The deploy review warns when a derived table's row rules are looser than an input's (open over non-open; rules over an owner's rows; differing rules) | CP/kernel/data/model-review.ts:140-175 | second agent, 2026-12-04 | superseded by #505 (below): differing rules are a note, not a warning |
 | Preview reads as you do, so hidden rows are left out of it | CO/pipelines/ModelPreview.tsx:150-165 | second agent, 2026-12-04 | holds |
 | Limits: 5 min a statement (`MODEL_STATEMENT_TIMEOUT_MS`, at most 1 h), 1,000,000 rows (`MODEL_ROWS_MOST`), 2 model runs at once (`MODEL_RUNS_AT_ONCE`) | CP/config.ts:386-389; CP/kernel/data/model-run.ts:496, 545 | second agent, 2026-12-04 | holds |
 | SQL at most 20,000 characters; at most 50 tests | MK:1688, 1854 | second agent, 2026-12-04 | holds |
@@ -65,3 +65,14 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The limits table (statement time, rows, runs at once with the tenant admin's number) and the list of ways a person starts a run, including the assistant's Auto rule | apps/control-plane/src/config.ts:386-389; apps/control-plane/src/kernel/assistant/tools.ts:131-205 | second agent, from the code, 2026-12-04 | holds |
+
+## When the rules warning fires (#505)
+
+Lines are current on the branch of #505, 2026-12-05. Paths are under the repository root. Written by the change's writer from the code and its tests.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Check before deploying** warns when the model's table shows every row (open, or a rule for everyone) and an input's does not, or when it has rules and an input keeps each person to their own rows | apps/control-plane/src/kernel/data/model-review.ts:151-187; apps/control-plane/src/model-review.test.ts ("looser") | writer, from the code | holds |
+| An input that lets everyone read hides nothing, and a model whose rules are each one of an input's is as strict: neither is warned of or noted | apps/control-plane/src/kernel/data/model-review.ts:151-153, 172, 188-192; apps/control-plane/src/model-review.test.ts ("stricter", "equal") | writer, from the code | holds |
+| Rules that differ otherwise are noted under **Rules to check**, not warned of: the review cannot tell which is stricter | apps/control-plane/src/kernel/data/model-review.ts:193-195; apps/console/src/pipelines/ModelReview.tsx:100-140; apps/control-plane/src/model-review.test.ts ("undecidable") | writer, from the code | holds |
+| `revenue/daily_by_clinic` reads `invoices`, whose rules go through `clinic.code` and also let a client read their own, so it is noted; its file says why its rules differ; `clinics` lets everyone read | examples/fernhill/platform/revenue/daily_by_clinic.model.yaml; examples/fernhill/platform/invoices.table.yaml; examples/fernhill/platform/clinics.table.yaml | writer, from the code | holds |

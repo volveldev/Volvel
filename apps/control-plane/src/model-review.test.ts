@@ -3,7 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { checkModels, modelProblemText } from "@volvel/sql";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
-import { looserRules } from "./kernel/data/model-review.js";
+import { rulesCheck } from "./kernel/data/model-review.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -110,26 +110,77 @@ afterAll(async () => {
   await t?.stop();
 });
 
-describe("looser rules", () => {
+describe("rules against an input's", () => {
   const open = { type: "open" } as const;
   const owner = { type: "owner", column: "owner_id" } as const;
-  const rules = (column: string) =>
+  type When = Record<string, unknown>;
+  const rules = (...when: (string | When)[]) =>
     ({
       type: "rules",
-      rules: [{ allow: "read", when: { column, in: "groups" } }],
+      rules: when.map((one) => ({
+        allow: "read",
+        when: typeof one === "string" ? { column: one, in: "groups" } : one,
+      })),
     }) as never;
-  test("as #395 found it: open over anything closed, rules over an owner's, and rules that differ", () => {
-    expect(looserRules("m", open, "i", owner)).toMatch(
-      /^`m`: everyone with `data:read` sees every row of its table/,
+  const warning = (said: ReturnType<typeof rulesCheck>) =>
+    said && "warning" in said ? said.warning : undefined;
+  const note = (said: ReturnType<typeof rulesCheck>) =>
+    said && "note" in said ? said.note : undefined;
+
+  test("looser: a table that shows every row over an input that does not is warned of", () => {
+    expect(warning(rulesCheck("m", open, "i", owner))).toMatch(
+      /^`m`: everyone with `data:read` sees every row of its table, and it reads `i`, whose rows each person sees only their own of .* A model reads every row of what it reads, so its table is built from rows some people cannot see in `i`\./,
     );
-    expect(looserRules("m", open, "i", rules("team"))).toMatch(/whose row rules decide/);
-    expect(looserRules("m", rules("team"), "i", owner)).toMatch(/Check that its rules show no one/);
-    expect(looserRules("m", rules("team"), "i", rules("region"))).toMatch(
-      /have different row rules/,
+    expect(warning(rulesCheck("m", open, "i", rules("team")))).toMatch(/whose row rules decide/);
+    // A rule for everyone is as open as no rules.
+    expect(warning(rulesCheck("m", rules({ everyone: true }), "i", rules("team")))).toMatch(
+      /^`m`: a row rule of its table lets everyone see every row, and it reads `i`/,
     );
-    expect(looserRules("m", rules("team"), "i", rules("team"))).toBeUndefined();
-    expect(looserRules("m", open, "i", open)).toBeUndefined();
-    expect(looserRules("m", owner, "i", rules("team"))).toBeUndefined();
+    // Rules over an owner's rows, as #395 found it.
+    expect(warning(rulesCheck("m", rules("team"), "i", owner))).toMatch(
+      /Check that its rules show no one what `i` would hide/,
+    );
+  });
+
+  test("stricter: nothing, when the table's rules are among the input's, or the input shows every row", () => {
+    expect(rulesCheck("m", rules("team"), "i", rules("team", "region"))).toBeUndefined();
+    expect(rulesCheck("m", { type: "rules", rules: [] }, "i", rules("team"))).toBeUndefined();
+    expect(rulesCheck("m", owner, "i", rules("team"))).toBeUndefined();
+    // An input whose rule lets everyone read hides nothing (Fernhill's `clinics`).
+    expect(rulesCheck("m", rules("clinic"), "i", rules({ everyone: true }))).toBeUndefined();
+    expect(rulesCheck("m", open, "i", rules({ everyone: true }))).toBeUndefined();
+  });
+
+  test("equal: nothing, whatever each rule allows besides reading", () => {
+    expect(rulesCheck("m", rules("team"), "i", rules("team"))).toBeUndefined();
+    expect(rulesCheck("m", open, "i", open)).toBeUndefined();
+    expect(
+      rulesCheck("m", rules("team"), "i", {
+        type: "rules",
+        rules: [{ allow: "all", when: { column: "team", in: "groups" } }],
+      } as never),
+    ).toBeUndefined();
+  });
+
+  test("undecidable: rules that differ get the softer note, never the warning", () => {
+    const one = rulesCheck("m", rules("team"), "i", rules("region"));
+    expect(warning(one)).toBeUndefined();
+    expect(note(one)).toBe(
+      "`m`: its row rules differ from those of `i`, and the review cannot tell whether they are as strict. Check that they show no one what those of `i` would hide.",
+    );
+    // Fernhill's revenue model: its `clinic` is the code that `invoices` reads through `clinic.code`.
+    expect(
+      note(
+        rulesCheck(
+          "m",
+          rules("clinic"),
+          "i",
+          rules("clinic.code", { column: "client.code", equals: { attribute: "client_id" } }),
+        ),
+      ),
+    ).toMatch(/cannot tell whether they are as strict/);
+    // One of the table's rules is the input's and one is not.
+    expect(note(rulesCheck("m", rules("team", "region"), "i", rules("team")))).toBeDefined();
   });
 });
 
@@ -338,6 +389,41 @@ describe("the deploy review of a model", () => {
       expect.objectContaining({ path: where, message: rest.join(": ") }),
     );
     await alice.delete(`${ws()}/drafts/sales/daily`);
+  });
+
+  test("rules as strict as the input's say nothing; rules it cannot compare are a note, not a warning (#505)", async () => {
+    const orders = manifest("table", "orders", {
+      columns: {
+        amount: { type: "integer" },
+        region: { type: "text" },
+        owner_id: { type: "uuid" },
+      },
+      policy: {
+        type: "rules",
+        rules: [{ allow: "read", when: { column: "region", in: "groups" } }],
+      },
+    });
+    const daily = (when: object) =>
+      manifest("model", "sales/daily", {
+        sql: "select region, count(*)::int as n from orders group by region",
+        rules: { type: "rules", rules: [{ allow: "read", when }] },
+      });
+    const same = await preview([orders, daily({ column: "region", in: "groups" })]);
+    expect(same.possible, JSON.stringify(same)).toBe(true);
+    const quiet = reviewOf(same.summary, "sales/daily");
+    expect(quiet.warnings).toEqual([]);
+    expect(quiet.notes).toEqual([]);
+
+    const differs = await preview([
+      orders,
+      daily({ column: "region", equals: { attribute: "area" } }),
+    ]);
+    expect(differs.possible, JSON.stringify(differs)).toBe(true);
+    const noted = reviewOf(differs.summary, "sales/daily");
+    expect(noted.warnings).toEqual([]);
+    expect(noted.notes).toEqual([
+      "`sales/daily`: its row rules differ from those of `orders`, and the review cannot tell whether they are as strict. Check that they show no one what those of `orders` would hide.",
+    ]);
   });
 
   test("a removed model's file restored: its table comes back with the rows it kept (#494)", async () => {

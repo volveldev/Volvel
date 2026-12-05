@@ -656,6 +656,8 @@ interface ModelReview {
   why: string;
   table: string[];
   warnings: string[];
+  /** What to check that the review cannot decide (#505). A server before 0.11 sends none. */
+  notes?: string[];
   readers: { kind: string; path: string; how: string }[];
 }
 
@@ -664,7 +666,7 @@ const readerWord = (kind: string) => (kind === "interface" ? "app" : kind.replac
 
 /**
  * The deploy review's lines for models, as the console's release screen says them: what changed,
- * whether the table is rebuilt or carries on, its columns, warnings, and what reads it.
+ * whether the table is rebuilt or carries on, its columns, warnings, what to check, and what reads it.
  */
 export function modelReviewLines(models: readonly ModelReview[]): string[] {
   const lines: string[] = [];
@@ -681,6 +683,7 @@ export function modelReviewLines(models: readonly ModelReview[]): string[] {
     lines.push(`    ${model.fromScratch ? `Rebuilt from scratch. ${model.why}` : model.why}`);
     for (const line of model.table) lines.push(`    ${line}`);
     for (const line of model.warnings) lines.push(`    Warning: ${line}`);
+    for (const line of model.notes ?? []) lines.push(`    Check: ${line}`);
     lines.push(
       model.readers.length === 0
         ? "    Nothing reads it."
