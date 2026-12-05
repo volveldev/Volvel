@@ -94,3 +94,7 @@ export const MODEL_RUN_RETRIED: readonly string[] = [
   "blocked",
   "cancelled",
 ];
+
+/** The models a retry of what failed runs again, in the order they ran: every place names these. */
+export const retriedModels = (modelRuns: Pick<ModelRun, "path" | "status">[]): string[] =>
+  modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status)).map((one) => one.path);

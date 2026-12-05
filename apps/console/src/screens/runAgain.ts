@@ -1,6 +1,9 @@
+import { createElement } from "react";
 import { api } from "../api.ts";
 import { ask, notify } from "../ask.tsx";
 import { curlFor } from "../kit/copy.tsx";
+import { type PipelineRunDetail, retriedModels } from "../pipelines/runs.ts";
+import { ModelsAgain } from "./ModelsAgain.tsx";
 
 /**
  * Running a run again, from wherever it is offered: the run page and the
@@ -129,7 +132,10 @@ export async function pipelineAgain(
   run: Again & {
     /** The model the run was asked for: the title names it. */
     target: string;
-    /** The models the retry runs, in order, when the caller knows them. */
+    /**
+     * The models the retry runs, in order, when the caller knows them. A retry of what failed
+     * without them finds them while it asks.
+     */
     models?: string[] | undefined;
   },
   choice: PipelineRetry = {},
@@ -141,6 +147,13 @@ export async function pipelineAgain(
         ? `Retry ${choice.model} and what reads it?`
         : `Retry ${choice.model}?`
       : `Run ${run.target} again?`;
+  const after = "Each model reads its inputs again, on what is deployed now.";
+  // A retry of what failed, asked from where the run's models are not loaded (the runs list's row
+  // menu), finds them while it asks: every place names the same models.
+  const find = () =>
+    api
+      .get<PipelineRunDetail>(`${run.root}/pipeline-runs/${run.id}`)
+      .then((one) => retriedModels(one.modelRuns));
   const which =
     run.models && run.models.length > 0
       ? `Runs again: ${run.models.join(", ")}. `
@@ -149,7 +162,10 @@ export async function pipelineAgain(
         : "The same request runs again. ";
   const sure = await ask.confirm({
     title,
-    text: `${which}Each model reads its inputs again, on what is deployed now.`,
+    text:
+      choice.only && run.models === undefined
+        ? createElement(ModelsAgain, { load: find, after })
+        : `${which}${after}`,
     action: choice.only || choice.model ? "Retry" : "Run again",
   });
   if (!sure) return;

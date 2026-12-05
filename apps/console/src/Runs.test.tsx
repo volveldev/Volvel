@@ -643,12 +643,49 @@ test("Retry what failed on a failed model run runs only what failed (#406)", asy
   await screen.findByRole("link", { name: "sales/daily" });
   fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
   fireEvent.click(await screen.findByRole("menuitem", { name: "Retry what failed…" }));
-  await answer("Retry");
+  // It names the models it runs again, in the run page's words: only the one that failed.
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText(
+    "Runs again: sales/weekly. Each model reads its inputs again, on what is deployed now.",
+  );
+  const said = await answer("Retry");
+  expect(said).toContain("Retry what failed?");
   await waitFor(() =>
     expect(sent).toEqual([
       { address: `/api/v1${root}/pipeline-runs/pr1/retry`, body: { only: "failed" } },
     ]),
   );
+});
+
+test("Retry what failed says when it cannot find the models, and looks again (#406)", async () => {
+  serveModelRun();
+  const served = globalThis.fetch;
+  let refused = true;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    if (
+      refused &&
+      init.method !== "POST" &&
+      address.split("?")[0]?.endsWith("/pipeline-runs/pr1")
+    ) {
+      return new Response(JSON.stringify({ message: "The database is unreachable." }), {
+        status: 503,
+      });
+    }
+    return served(address, init);
+  });
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("link", { name: "sales/daily" });
+  fireEvent.click(screen.getByRole("button", { name: /^Actions for/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Retry what failed…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect((await within(dialog).findByRole("alert")).textContent).toMatch(
+    /^Could not find which models run again: .+ The retry still runs every model of the run that failed/,
+  );
+  refused = false;
+  fireEvent.click(within(dialog).getByRole("button", { name: "Look again" }));
+  await within(dialog).findByText(/^Runs again: sales\/weekly\./);
+  await answer("Cancel");
+  expect(sent).toEqual([]);
 });
 
 test("Cancel on a running model run goes to its pipeline run", async () => {

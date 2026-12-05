@@ -49,10 +49,10 @@ import {
   askedFor,
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
-  MODEL_RUN_RETRIED,
   type ModelRun,
   type PipelineRun,
   type PipelineRunDetail,
+  retriedModels,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -234,7 +234,7 @@ function PipelineRunHeader({
 }) {
   const may = useNeeds({ base: root, permission: "model_run:write", what: "this run" });
   const live = run.finishedAt === null;
-  const retried = modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status));
+  const retried = retriedModels(modelRuns);
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
   const again = (choice: PipelineRetry, models?: string[]) =>
     pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
@@ -278,11 +278,7 @@ function PipelineRunHeader({
                           key: "retry",
                           label: "Retry what failed",
                           icon: RotateCcw,
-                          run: () =>
-                            again(
-                              { only: "failed" },
-                              retried.map((one) => one.path),
-                            ),
+                          run: () => again({ only: "failed" }, retried),
                         },
                       ]
                     : []),
@@ -368,11 +364,7 @@ function PipelineRunHeader({
                       ? [
                           {
                             label: `Retry what failed (${counted(retried.length, "model")})…`,
-                            onSelect: () =>
-                              void again(
-                                { only: "failed" },
-                                retried.map((one) => one.path),
-                              ),
+                            onSelect: () => void again({ only: "failed" }, retried),
                           },
                         ]
                       : []),
