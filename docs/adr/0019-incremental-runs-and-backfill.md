@@ -32,7 +32,7 @@ In 0.10 every run of a model reads every row of its inputs. An **incremental** m
 | A pipeline run makes one model run per model, keyed by its path; `after` lists the model runs each waits for; retry picks models by path | `kernel/pipelines.ts:199-225`, `:480-550` |
 | One run of a model at a time: a try-lock per model at queueing, and the write's advisory lock | `pipelines.ts:312-334`, `model-run.ts:461-470` |
 | `pipeline_run` has no range; `model_run` has no window | `packages/db/migrations/0123_pipeline_run.sql`, `0122_model_run.sql` |
-| An extract reads its source in one `repeatable read` snapshot and reads `max(<watermark>)` first, in it | decision 0018 (#510, proposed) |
+| An extract reads its source in one `repeatable read` snapshot and reads `max(<watermark>)` first, in it | decision 0018 (#510, accepted) |
 | `MODEL_ROWS_MOST` is 1,000,000 by default | decision 0012 §6 |
 
 ### What was tried
