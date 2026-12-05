@@ -537,8 +537,8 @@
             "config": {
               "host": "localhost",
               "port": 54329,
-              "database": "platform",
-              "user": "platform"
+              "database": "old_records",
+              "user": "old_records_reader"
             },
             "description": "The records of the practice system Fernhill used before."
           }

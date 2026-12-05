@@ -57,12 +57,13 @@ export default [
       ],
     },
   ),
-  // Setting up a data source (#379): the card with its password field. Nothing is typed or pressed.
+  // Setting up a data source (#379): the card with its password field. Fernhill's seed binds
+  // old-records (#507), so the card changes its binding and keeps the stored password unless it
+  // is replaced. Nothing is typed or pressed.
   shot("console/assistant-binding", "sources?assistant=", "assistant-sandbox", [COMPOSER], {
     steps: [
       ...ask("Connect the old records database"),
-      // A password field has no role of its own: it is found by its place on the card.
-      { css: "[data-binding-secret] input[type=password]" },
+      { role: "button", name: "Replace the password" },
       { role: "button", name: "Do it" },
     ],
   }),
