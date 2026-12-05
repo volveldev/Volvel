@@ -82,7 +82,8 @@ export default [
     themes: THEMES,
     viewport: VIEW,
     ready: [{ role: "button", name: "Test" }],
-    steps: [{ click: { role: "button", name: "Test" } }, { text: "Reached" }],
+    // The notice the test gives: the row says Reached before the click too.
+    steps: [{ click: { role: "button", name: "Test" } }, { text: "library-loans: reached." }],
     // How long the test took.
     mask: [...TIMES, "text=/\\d+ ms/"],
   },

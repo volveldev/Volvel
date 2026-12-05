@@ -97,7 +97,11 @@ type Step = Look & {
   click?: { role: string; name: string | RegExp };
 };
 
-/** What a shot waits for before it is taken. */
+/**
+ * What a shot waits for before it is taken. A text only needs to be there: the first one on
+ * the screen is enough, since a screen may show the same words more than once (a name in a
+ * list and again in a readers list). A step that waits for a text comes here too (act).
+ */
 const ready = async (page: Page, looks: Look[]) => {
   for (const look of looks) {
     const scope = look.within
@@ -112,11 +116,11 @@ const ready = async (page: Page, looks: Look[]) => {
             ...(look.level ? { level: look.level } : {}),
           })
         : look.text
-          ? scope.getByText(look.text)
+          ? scope.getByText(look.text).filter({ visible: true }).first()
           : scope;
     await expect(found).toBeVisible({ timeout: 30_000 });
     if (look.text && (look.role || look.css))
-      await expect(scope.getByText(look.text)).toBeVisible();
+      await expect(scope.getByText(look.text).filter({ visible: true }).first()).toBeVisible();
   }
 };
 
