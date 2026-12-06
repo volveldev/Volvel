@@ -77,7 +77,8 @@ const ended = (status: string, over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  history.replaceState(null, "", "/");
+  // The list view: a phone has the graph too, and opens on it (#506).
+  history.replaceState(null, "", "/?view=list");
   wide = false;
   status = { runsAtOnce: 4, pausedFolders: [], models: [] };
   statusFails = false;
@@ -141,7 +142,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("on a phone, the graph is its list in run order, each model with its status, and no way to run", async () => {
+test("on a phone, the list is in run order, each model with its status, and says it shows status only", async () => {
   show(<PipelineGraph root={root} link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   const rows = within(list).getAllByRole("row").slice(1);
@@ -159,10 +160,32 @@ test("on a phone, the graph is its list in run order, each model with its status
   expect(within(drawer).getByText("When its inputs change")).toBeTruthy();
   expect(within(drawer).getByRole("button", { name: /Open editor/ })).toBeTruthy();
   expect(within(drawer).queryByRole("button", { name: /^Run/ })).toBeNull();
+  // Status only on purpose (#404, #506), and said so.
+  expect(within(drawer).getByText(/On a phone the graph shows status only/)).toBeTruthy();
+});
+
+test("on a phone the graph is offered beside the list, opens first, and a card's details are a sheet over it", async () => {
+  history.replaceState(null, "", "/?model=sales/daily");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const views = await screen.findByRole("radiogroup", { name: "View" });
+  expect(within(views).getByRole("radio", { name: "Graph" }).getAttribute("aria-checked")).toBe(
+    "true",
+  );
+  // Not a dialog over the screen: a sheet over the graph's foot, the graph above it in use.
+  const sheet = await screen.findByRole("region", { name: "The model chosen" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(within(sheet).getByText("In the repository")).toBeTruthy();
+  expect(within(sheet).getByText(/On a phone the graph shows status only/)).toBeTruthy();
+  expect(within(sheet).queryByRole("button", { name: /^Run/ })).toBeNull();
+  expect(within(sheet).getByRole("button", { name: /Open editor/ })).toBeTruthy();
+  // The folder can be collapsed from the drawer, as on a wider screen.
+  expect(within(sheet).getByRole("button", { name: /Collapse the folder sales/ })).toBeTruthy();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close the details" }));
+  await waitFor(() => expect(location.search).not.toContain("model="));
 });
 
 test("with drafts, a model only a draft makes is marked, with what starts it as drafted", async () => {
-  history.replaceState(null, "", "/?show=drafts");
+  history.replaceState(null, "", "/?show=drafts&view=list");
   show(<PipelineGraph root={root} link={link} editable />);
   const list = await screen.findByLabelText("Models in run order");
   await waitFor(() => expect(within(list).getAllByRole("row")).toHaveLength(4));

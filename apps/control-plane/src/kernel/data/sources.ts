@@ -297,23 +297,64 @@ export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget
     where c.table_schema = ${schema} and t.table_type = 'BASE TABLE'
     order by c.table_name, c.ordinal_position
   `.execute(db);
-  const keys = await sql<{ table_name: string; column_name: string; n: string }>`
-    select tc.table_name, min(kcu.column_name) as column_name, count(*) as n
-    from information_schema.table_constraints tc
-    join information_schema.key_column_usage kcu
-      on kcu.constraint_schema = tc.constraint_schema and kcu.constraint_name = tc.constraint_name
-    where tc.table_schema = ${schema} and tc.constraint_type = 'PRIMARY KEY'
-    group by tc.table_name
+  // Keys from the catalog, not information_schema: its table_constraints shows a table's
+  // constraints only to a role with some privilege on it other than SELECT, so a role that may only
+  // read, the safe way to bind a source, would see none (#540). A primary key of one column is the
+  // row's key; without one, a unique constraint of one column that is never empty.
+  const keys = await sql<{ table_name: string; column_name: string; primary: boolean }>`
+    select c.relname as table_name, a.attname as column_name, k.contype = 'p' as primary
+    from pg_catalog.pg_constraint k
+    join pg_catalog.pg_class c on c.oid = k.conrelid
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum = k.conkey[1]
+    where n.nspname = ${schema} and k.contype in ('p', 'u') and cardinality(k.conkey) = 1
+      and (k.contype = 'p' or a.attnotnull)
+    order by c.relname, k.contype, a.attnum
+  `.execute(db);
+  // What the source's user may do to each table, asked once as they are listed. A session that is
+  // read-only (the role's default_transaction_read_only, or a standby) writes nothing anywhere.
+  const rights = await sql<{
+    table_name: string;
+    insert: boolean;
+    update: boolean;
+    delete: boolean;
+    read_only: string;
+  }>`
+    select c.relname as table_name,
+      has_table_privilege(c.oid, 'INSERT') as insert,
+      has_table_privilege(c.oid, 'UPDATE') as update,
+      has_table_privilege(c.oid, 'DELETE') as delete,
+      current_setting('transaction_read_only') as read_only
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = ${schema} and c.relkind in ('r', 'p')
   `.execute(db);
   const names = [...new Set(columns.rows.map((column) => column.table_name))];
   return names.map((name) => {
-    const key = keys.rows.find((candidate) => candidate.table_name === name && candidate.n === "1");
+    const key =
+      keys.rows.find((candidate) => candidate.table_name === name && candidate.primary) ??
+      keys.rows.find((candidate) => candidate.table_name === name);
+    const right = rights.rows.find((candidate) => candidate.table_name === name);
+    const readOnly = right?.read_only === "on";
+    const writes = {
+      insert: !readOnly && right?.insert === true,
+      update: !readOnly && right?.update === true,
+      delete: !readOnly && right?.delete === true,
+    };
     return {
       name,
       schema,
       table: name,
       // Rows of a table with no single key column can be listed and added, not changed.
       key: key?.column_name ?? null,
+      writes,
+      ...(writes.insert || writes.update || writes.delete
+        ? {}
+        : {
+            readOnly: readOnly
+              ? "The data source's user may only read: its sessions are read-only."
+              : "The data source's user may only read this table.",
+          }),
       managed: false,
       policy: { type: "open" as const },
       resourceId: null,

@@ -18,6 +18,7 @@ import {
   TASK_KINDS,
   type TaskJob,
 } from "./context.js";
+import { answerLanding, httpLanding, type LandingTransport } from "./landing.js";
 import { type MachineProbe, type MachineShare, NODE_OVERHEAD_MB, procProbe } from "./machine.js";
 import type { FromRunner, ToRunner } from "./runner.js";
 import type { ServedSource, SourceAllowance } from "./source.js";
@@ -222,6 +223,9 @@ interface ScriptProcess {
 function startScript(runner: string, memoryMb: number, probe: MachineProbe): ScriptProcess {
   const child = fork(runner, [], {
     env: runnerEnvironment(),
+    // A landed chunk crosses as a buffer (decision 0016 §8). The runner makes everything else
+    // plain JSON before it sends it, as this channel carried before.
+    serialization: "advanced",
     execArgv: [`--max-old-space-size=${memoryMb}`],
     stdio: ["ignore", "inherit", "pipe", "ipc"],
   });
@@ -580,6 +584,12 @@ export class Worker {
 
   async #execute(job: Job): Promise<void> {
     const runPath = `/runs/${job.runId}`;
+    const runLanding = httpLanding({
+      url: this.#url,
+      token: this.#options.token,
+      holder: runPath,
+      attempt: job.attempt,
+    });
     const began = Date.now();
     /** Why the attempt failed, when it did: said on its span. */
     let failed: string | undefined;
@@ -711,6 +721,13 @@ export class Worker {
                 abort.abort(error);
               }
             });
+          } else if (message.t === "land") {
+            // A model's run lands its rows under its own run and attempt (decision 0016 §8); the
+            // control plane takes them only from a run that is the work of a model run.
+            this.#land(runLanding, started, message, (error) => {
+              ended = error;
+              abort.abort(error);
+            });
           } else if (message.t === "done") {
             resolve(message.output);
           } else if (message.t === "failed") {
@@ -808,6 +825,7 @@ export class Worker {
    */
   async #task(job: TaskJob): Promise<void> {
     const taskPath = `/tasks/${job.taskId}`;
+    const landing = httpLanding({ url: this.#url, token: this.#options.token, holder: taskPath });
     const abort = new AbortController();
     let ended: AttemptOver | CredentialRefused | undefined;
     const end = (error: unknown) => {
@@ -854,6 +872,10 @@ export class Worker {
                 error: "This call is not open to a task.",
               } satisfies ToRunner);
             }
+          } else if (message.t === "land") {
+            // Except to land its model run's rows, under its own task (decision 0016 §8): the
+            // control plane takes them only from a task whose subject is a model run.
+            this.#land(landing, started, message, end);
           } else if (message.t === "done") {
             resolve(message.output);
           } else if (message.t === "failed") {
@@ -904,6 +926,22 @@ export class Worker {
       clearTimeout(timeout);
       endScript(script, killing);
     }
+  }
+
+  /**
+   * Makes a landing call a script's process asked for, on its own job's landing, and answers it.
+   * A refused credential, or an attempt the control plane says is over, ends the attempt.
+   */
+  #land(
+    transport: LandingTransport,
+    child: ChildProcess,
+    message: Extract<FromRunner, { t: "land" }>,
+    over: (error: AttemptOver | CredentialRefused) => void,
+  ): void {
+    void answerLanding(transport, message.call).then((reply) => {
+      if (!reply.ok && reply.status === 401) over(new CredentialRefused(reply.message));
+      if (child.connected) child.send({ t: "landed", id: message.id, reply } satisfies ToRunner);
+    });
   }
 
   /** Makes a call a script asked for, if it is one its own run may make, and answers it. */

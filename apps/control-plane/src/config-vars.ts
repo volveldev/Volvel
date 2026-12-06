@@ -123,6 +123,18 @@ export const CONFIG_VARS = {
     description:
       "How many model runs one replica runs at once, whatever workspace they are of, so that one replica cannot use up its model connections.",
   },
+  LANDING_SESSION_MB_MOST: {
+    group: "Database",
+    default: "2048",
+    description:
+      "The most a worker may land for one attempt of a model run (a code model's or an extract's), in megabytes of CSV before compression. Past it the run fails before anything is written, and the table keeps the rows it had. `MODEL_ROWS_MOST` bounds the same rows by count.",
+  },
+  LANDING_POOL_SIZE: {
+    group: "Database",
+    default: "2",
+    description:
+      "Connections for copying the rows workers land, for each database that holds tenants' tables and each replica. When all are copying, a worker is told to wait a second and send its rows again.",
+  },
 
   S3_ENDPOINT: {
     group: "Files",

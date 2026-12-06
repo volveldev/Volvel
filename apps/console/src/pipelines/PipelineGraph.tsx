@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { api, useLoad } from "../api.ts";
 import { failureText, notify } from "../ask.tsx";
 import type { Positions } from "../flowCanvas.ts";
+import { BottomSheet } from "../kit/BottomSheet.tsx";
 import { permissionTo, useMay } from "../kit/Can.tsx";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, counted, listOf } from "../kit/format.ts";
@@ -33,7 +34,7 @@ import { Code, DraftMark, OwnershipTag, type State } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { Page, when } from "../ListScreen.tsx";
 import { Link, navigate, useUrlParam } from "../router.tsx";
-import { CanvasFrame, FIT } from "../screens/CanvasFrame.tsx";
+import { CanvasFrame, FIT, readableView } from "../screens/CanvasFrame.tsx";
 import {
   type CanvasNode,
   EDGE_DRAFT,
@@ -78,8 +79,8 @@ import {
 /**
  * The pipeline graph (#404, decision 0015): each model and the table it builds as one card, the
  * tables they read, and the order they run in, drawn by the flow canvas. A list view draws the
- * same graph for the keyboard, for screen readers and for a phone. Selecting a card opens its
- * drawer. Each status is the runner's (`GET /models/status`, kept current by the event stream,
+ * same graph for the keyboard and for screen readers; a phone has both, the drawer a sheet over
+ * the graph's foot, and shows status only (#506). Selecting a card opens its drawer. Each status is the runner's (`GET /models/status`, kept current by the event stream,
  * #401); the run actions show what a run would change, and Run starts it.
  */
 
@@ -202,23 +203,23 @@ export function FitsWhenChanged({
         cards.length > 0 &&
         cards.every((one) => flow.getInternalNode(one.id)?.measured?.width)
       ) {
-        void flow
-          .fitView(on && on.length > 0 ? { ...FIT, nodes: on.map((id) => ({ id })) } : FIT)
-          .then(() => {
-            const { x, y, zoom } = flow.getViewport();
-            tries += 1;
-            // A fit that could not be worked out is tried again on the next frame.
-            if (![x, y, zoom].every(Number.isFinite)) {
-              if (tries < 60) frame = requestAnimationFrame(fit);
-              return;
-            }
-            last.current = token;
-            // A graph wider than the canvas at a size text can be read at opens on its first
-            // column, where what runs first is, as a long flow opens on its first step.
-            const bounds = flow.getNodesBounds(flow.getNodes());
-            if (!on && bounds.width * zoom > box.width - 32)
-              void flow.setViewport({ x: 16 - bounds.x * zoom, y, zoom });
-          });
+        // The whole graph as every read-only canvas fits it: a graph wider than the canvas at a
+        // size text can be read at opens on its first column, where what runs first is (#506).
+        const whole =
+          on && on.length > 0 ? undefined : readableView(flow.getNodesBounds(cards), box);
+        const looking = whole
+          ? flow.setViewport(whole).then(() => true)
+          : flow.fitView({ ...FIT, nodes: (on ?? []).map((id) => ({ id })) });
+        void looking.then(() => {
+          const { x, y, zoom } = flow.getViewport();
+          tries += 1;
+          // A fit that could not be worked out is tried again on the next frame.
+          if (![x, y, zoom].every(Number.isFinite)) {
+            if (tries < 60) frame = requestAnimationFrame(fit);
+            return;
+          }
+          last.current = token;
+        });
         return;
       }
       tries += 1;
@@ -262,6 +263,19 @@ export function PipelineGraph({
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string>();
   const [mapShown, setMapShown] = useMiniMapShown();
+  // A phone has the graph too, as the flow builder has (#506): the list is a view beside it.
+  const showGraph = view === "graph";
+  // On a phone the drawer is a sheet over the foot of the graph, as a step's settings are in the
+  // flow builder (#159), so the graph above it stays in use. Running stays a wider screen's.
+  const sheeted = !tablet && showGraph;
+  const [sheetSize, setSheetSize] = useState<"half" | "full">("half");
+  const lastDrawer = useRef<{
+    label: string;
+    title: ReactNode;
+    eyebrow: string;
+    footer: ReactNode;
+    body: ReactNode;
+  }>(undefined);
 
   const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
   const drafted = useLoad<ModelGraphAnswer>(drafts ? `${root}/models/graph?drafts=true` : null);
@@ -548,7 +562,6 @@ export function PipelineGraph({
     }
   };
 
-  const showGraph = tablet && view === "graph";
   const filtered = Boolean(focus) || attentionOnly;
   const listRows = pipeline.order
     .map((path) => pipeline.nodes.get(path) as PipelineNode)
@@ -558,6 +571,104 @@ export function PipelineGraph({
     setFocus(undefined);
     setOnly("all");
     setSearch("");
+  };
+
+  // What is chosen, said in the drawer beside the graph, or in the sheet over its foot on a phone.
+  const drawer =
+    selected || selectedFolder
+      ? {
+          label: selected
+            ? `The ${selected.kind === "model" ? "model" : "table"} chosen`
+            : "The folder chosen",
+          title: <span className="font-mono">{selected?.id ?? selectedFolder}</span>,
+          eyebrow: selected
+            ? selected.kind === "model"
+              ? "Model and derived table"
+              : "Table"
+            : "Folder",
+          footer: selected ? (
+            <DrawerFooter node={selected} link={link} />
+          ) : selectedFolder ? (
+            <Button
+              variant="primary"
+              onClick={() => {
+                toggleFolder(selectedFolder);
+                setChosen(undefined);
+              }}
+            >
+              {collapsed.has(selectedFolder) ? "Open the folder" : "Collapse the folder"}
+            </Button>
+          ) : null,
+          body: selected ? (
+            <NodeDrawer
+              node={selected}
+              pipeline={pipeline}
+              drafts={drafts}
+              running={tablet}
+              mayRun={mayRun}
+              mayPause={mayPause}
+              pausedFolder={pausedFolders.has(selected.folder)}
+              onPause={(path, paused, what) => void setPaused(path, paused, what)}
+              onPick={(id) => setChosen(id)}
+              {...(showGraph && selected.folder
+                ? {
+                    onCollapse: () => {
+                      toggleFolder(selected.folder);
+                      setChosen(undefined);
+                    },
+                  }
+                : {})}
+              onFocus={(levels) => {
+                setFocus(selected.id);
+                setUp(levels.up === "1" ? undefined : levels.up);
+                setDown(levels.down === "1" ? undefined : levels.down);
+              }}
+              onRun={(action) => {
+                setRefused(undefined);
+                if (action === "choose") {
+                  setChoosing({ from: selected.id, to: [] });
+                  setChosen(undefined);
+                  if (!showGraph) setView(undefined);
+                  return;
+                }
+                setPreview({
+                  action,
+                  title: action === "run" ? "Run this model" : "Run with what reads it",
+                  paths: runSet(pipeline, selected.id, action === "run" ? "alone" : "downstream"),
+                  request:
+                    action === "run"
+                      ? { model: selected.id }
+                      : { model: selected.id, downstream: true },
+                });
+              }}
+            />
+          ) : selectedFolder ? (
+            <FolderDrawer
+              folder={selectedFolder}
+              pipeline={pipeline}
+              onPick={(id) => setChosen(id)}
+              paused={pausedFolders.has(selectedFolder)}
+              mayPause={mayPause}
+              onPause={(path, paused, what) => void setPaused(path, paused, what)}
+            />
+          ) : null,
+        }
+      : undefined;
+  // The sheet slides shut showing what it showed.
+  if (drawer) lastDrawer.current = drawer;
+  /** When the sheet is put away, the focus goes back to the card it was opened from. */
+  const backToCard = (id: string | undefined) => {
+    if (!id) return;
+    // After the graph has drawn its cards again without the one chosen.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLElement>(
+            `[data-testid="pipeline-graph"] .react-flow__node[data-id="${CSS.escape(id)}"]`,
+          )
+          ?.focus(),
+      ),
+    );
   };
 
   return (
@@ -574,17 +685,15 @@ export function PipelineGraph({
             ]}
           />
         ) : null}
-        {tablet ? (
-          <FilterChips<"graph" | "list">
-            label="View"
-            value={view}
-            onChange={(next) => setView(next === "graph" ? undefined : next)}
-            options={[
-              { value: "graph", label: "Graph" },
-              { value: "list", label: "List" },
-            ]}
-          />
-        ) : null}
+        <FilterChips<"graph" | "list">
+          label="View"
+          value={view}
+          onChange={(next) => setView(next === "graph" ? undefined : next)}
+          options={[
+            { value: "graph", label: "Graph" },
+            { value: "list", label: "List" },
+          ]}
+        />
         <label className="flex h-8 w-64 max-w-full items-center gap-2 rounded-control border border-line bg-structure px-3 text-ink-subtle">
           <span className="sr-only">Find a model or a table</span>
           <input
@@ -629,7 +738,7 @@ export function PipelineGraph({
             </Button>
           </span>
         ) : null}
-        {tablet && view === "graph" && folders.length > 0 ? (
+        {showGraph && folders.length > 0 ? (
           <Button
             size="small"
             onClick={() => setCollapsed(collapsed.size === folders.length ? "" : folders.join(","))}
@@ -661,102 +770,24 @@ export function PipelineGraph({
         <MasterDetail
           fill
           inspector={
-            selected || selectedFolder ? (
+            drawer && !sheeted ? (
               <Inspector
                 open
-                label={
-                  selected
-                    ? `The ${selected.kind === "model" ? "model" : "table"} chosen`
-                    : "The folder chosen"
-                }
-                title={<span className="font-mono">{selected?.id ?? selectedFolder}</span>}
-                eyebrow={
-                  selected
-                    ? selected.kind === "model"
-                      ? "Model and derived table"
-                      : "Table"
-                    : "Folder"
-                }
+                label={drawer.label}
+                title={drawer.title}
+                eyebrow={drawer.eyebrow}
                 subject={chosen}
                 onClose={() => setChosen(undefined)}
-                footer={
-                  selected ? (
-                    <DrawerFooter node={selected} link={link} />
-                  ) : selectedFolder ? (
-                    <Button
-                      variant="primary"
-                      onClick={() => {
-                        toggleFolder(selectedFolder);
-                        setChosen(undefined);
-                      }}
-                    >
-                      {collapsed.has(selectedFolder) ? "Open the folder" : "Collapse the folder"}
-                    </Button>
-                  ) : null
-                }
+                footer={drawer.footer}
               >
-                {selected ? (
-                  <NodeDrawer
-                    node={selected}
-                    pipeline={pipeline}
-                    drafts={drafts}
-                    running={tablet}
-                    mayRun={mayRun}
-                    mayPause={mayPause}
-                    pausedFolder={pausedFolders.has(selected.folder)}
-                    onPause={(path, paused, what) => void setPaused(path, paused, what)}
-                    onPick={(id) => setChosen(id)}
-                    {...(tablet && selected.folder
-                      ? {
-                          onCollapse: () => {
-                            toggleFolder(selected.folder);
-                            setChosen(undefined);
-                          },
-                        }
-                      : {})}
-                    onFocus={(levels) => {
-                      setFocus(selected.id);
-                      setUp(levels.up === "1" ? undefined : levels.up);
-                      setDown(levels.down === "1" ? undefined : levels.down);
-                    }}
-                    onRun={(action) => {
-                      setRefused(undefined);
-                      if (action === "choose") {
-                        setChoosing({ from: selected.id, to: [] });
-                        setChosen(undefined);
-                        if (!showGraph) setView(undefined);
-                        return;
-                      }
-                      setPreview({
-                        action,
-                        title: action === "run" ? "Run this model" : "Run with what reads it",
-                        paths: runSet(
-                          pipeline,
-                          selected.id,
-                          action === "run" ? "alone" : "downstream",
-                        ),
-                        request:
-                          action === "run"
-                            ? { model: selected.id }
-                            : { model: selected.id, downstream: true },
-                      });
-                    }}
-                  />
-                ) : selectedFolder ? (
-                  <FolderDrawer
-                    folder={selectedFolder}
-                    pipeline={pipeline}
-                    onPick={(id) => setChosen(id)}
-                    paused={pausedFolders.has(selectedFolder)}
-                    mayPause={mayPause}
-                    onPause={(path, paused, what) => void setPaused(path, paused, what)}
-                  />
-                ) : null}
+                {drawer.body}
               </Inspector>
             ) : null
           }
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-2">
+          {/* The graph takes the height left; on a phone too short for it and its legend, the
+              two scroll, and a drag on the graph still moves the graph. */}
+          <div className="flex min-h-0 flex-1 flex-col gap-2 max-md:overflow-y-auto">
             {choosing ? (
               <Notice
                 tone="info"
@@ -805,7 +836,21 @@ export function PipelineGraph({
               />
             ) : showGraph ? (
               positions ? (
-                <div className="flex min-h-[360px] flex-1 flex-col">
+                // biome-ignore lint/a11y/noStaticElementInteractions: Escape from the cards inside it, which hold the focus, puts the sheet away
+                <div
+                  className="relative flex min-h-[240px] flex-1 flex-col overflow-clip md:min-h-[360px]"
+                  data-sheet-over={sheeted && drawer ? sheetSize : undefined}
+                  // Under the sheet, Escape on the graph puts the sheet away, as in the flow
+                  // builder (#159); the focus stays on the card.
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || event.defaultPrevented || !sheeted || !drawer)
+                      return;
+                    if (!(event.target as HTMLElement).closest?.(".react-flow")) return;
+                    event.preventDefault();
+                    setChosen(undefined);
+                    backToCard(chosen);
+                  }}
+                >
                   <FolderActions.Provider value={{ toggle: toggleFolder }}>
                     <NodeRuns.Provider value={statuses}>
                       <NodeUnreached.Provider value={dimmed}>
@@ -840,6 +885,31 @@ export function PipelineGraph({
                       </NodeUnreached.Provider>
                     </NodeRuns.Provider>
                   </FolderActions.Provider>
+                  {sheeted ? (
+                    <BottomSheet
+                      size={drawer ? sheetSize : "closed"}
+                      onSize={(size) => {
+                        if (size === "closed") setChosen(undefined);
+                        else setSheetSize(size);
+                      }}
+                      label={(drawer ?? lastDrawer.current)?.label ?? "The node chosen"}
+                      title={(drawer ?? lastDrawer.current)?.title}
+                      what="the details"
+                      onClose={() => backToCard(chosen)}
+                    >
+                      <div className="flex flex-col gap-4 p-4">
+                        {(drawer ?? lastDrawer.current)?.eyebrow ? (
+                          <p className="m-0 text-meta text-ink-subtle">
+                            {(drawer ?? lastDrawer.current)?.eyebrow}
+                          </p>
+                        ) : null}
+                        {(drawer ?? lastDrawer.current)?.body}
+                        <span className="flex flex-wrap items-center gap-3">
+                          {(drawer ?? lastDrawer.current)?.footer}
+                        </span>
+                      </div>
+                    </BottomSheet>
+                  ) : null}
                 </div>
               ) : (
                 <Loading what={`the layout of ${count(graph.nodes.length)} nodes`} />
@@ -1144,7 +1214,7 @@ function NodeDrawer({
   drafts: boolean;
   /** Collapses the model's folder into one card, on the graph. */
   onCollapse?: () => void;
-  /** Running is offered from a tablet's width up; a phone shows status only. */
+  /** Running is offered from a tablet's width up; a phone shows status only, and says so (#506). */
   running: boolean;
   onPick: (id: string) => void;
   onFocus: (levels: { up: Level; down: Level }) => void;
@@ -1341,6 +1411,12 @@ function NodeDrawer({
             <p className="m-0 text-meta text-ink-subtle">No model reads it, so it runs alone.</p>
           ) : null}
         </section>
+      ) : node.kind === "model" && !running ? (
+        // #404 kept a phone to status on purpose, and #506 kept it so: say it, not leave it missing.
+        <p className="m-0 text-meta text-ink-muted" data-status-only="">
+          On a phone the graph shows status only. A run is started from a wider screen, where what
+          it would change can be read first.
+        </p>
       ) : null}
     </div>
   );

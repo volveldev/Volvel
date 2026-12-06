@@ -66,6 +66,13 @@ export function sourceProblem(path: string, error: unknown): SourceProblem | und
       code: "source_refused",
       message: `The data source "${path}" does not let its user do that.`,
     };
+  // A read-only session (#540): the user's default, or a standby.
+  if (code === "25006")
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `The data source "${path}" only lets its user read.`,
+    };
   return undefined;
 }
 

@@ -26,11 +26,11 @@ The list on the left names each base table of the source's schema, sorted by nam
 
 | Control | What it does |
 | --- | --- |
-| **Keys** | A popover "Keys in the table" with the keys of the grid and the filter forms. Hidden for a table with no primary key. |
+| **Keys** | A popover "Keys in the table" with the keys of the grid and the filter forms. Hidden for a table with no primary key, and for one whose rows cannot all be added, changed and deleted. |
 | **Columns** | A dialog to show, hide and order the columns, **Lock the first column**, **Show every column** and **Done**. |
 | **Compact rows** / **Standard rows** | Switches the row height. |
 | **Rows must match** | **every filter** or **any filter**. Appears when two or more filter boxes are in use. |
-| **Add row** | Opens the **Add row** sheet. It is shown for every table, with or without a key. |
+| **Add row** | Opens the **Add row** sheet. It is shown for a table the data source's user may add rows to, with or without a key. |
 | **Previous**, **Next** | Page through 50 rows at a time. |
 
 The address holds `sort`, `filter`, `page`, `back`, `cols`, `match`, `unlock`, `density` and `row`, as on a workspace table.
@@ -53,9 +53,23 @@ Choosing a row opens the **Row** inspector beside the grid, with the row's key a
 
 Up to 1,000 rows are added in one request through the API.
 
-## A table with no single-column primary key
+## A table's key
+
+A row is changed and deleted by its key: the table's primary key, when it is one column, or else a unique column that is never empty. The key is read from the database's catalog, so a user that may only read the table still has it found.
+
+## A table with no single-column key
 
 The page says "This table has no primary key, so rows can be added but not changed or deleted." **Add row** is shown. **Keys** is hidden, cells cannot be edited and there is no **Delete row**.
+
+## What the data source's user may write
+
+When the tables are listed, Volvel asks the database what its user may do to each one: add rows, change them, delete them. Only that is offered.
+
+- **A table it may only read.** The page says "The data source's user may only read this table. Its rows are shown here, not changed." **Add row** is not shown, cells cannot be edited and there is no **Delete row**.
+- **A user whose sessions are read-only** (its `default_transaction_read_only` is on, or the server is a standby). The page says "The data source's user may only read: its sessions are read-only. Its rows are shown here, not changed." Nothing is offered, for any table.
+- **Some of it.** The page says what it may do, such as "The data source's user may only add rows of this table.", and only that is offered.
+
+Binding a source with a user that may only read is the safe way to read a database Volvel should never change, such as one an extract reads.
 
 ## States
 
@@ -75,7 +89,7 @@ The page says "This table has no primary key, so rows can be added but not chang
 | See the tables and read rows | `data_source:read` |
 | **Add row**, change a cell, **Save row**, **Delete row** | `data_source:write` |
 
-The rows are the database's. Row rules and `data_all` do not apply to them, and changes to a source's rows are not written to the audit log. The database's own user decides what it may read and write: "The data source "<path>" does not let its user do that."
+The rows are the database's. Row rules and `data_all` do not apply to them, and changes to a source's rows are not written to the audit log. The database's own user decides what it may read and write: "The data source "<path>" does not let its user do that.", or "The data source "<path>" only lets its user read." for a read-only session.
 
 ## Related
 
