@@ -24,7 +24,13 @@ import { between, count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { KeyValues, Panel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
-import { historyWritten, modelRunState, WriteModeSentence } from "../kit/pipelines.tsx";
+import {
+  historyWritten,
+  modelRunState,
+  WindowAt,
+  WindowRead,
+  WriteModeSentence,
+} from "../kit/pipelines.tsx";
 import { Code, type RunState, type State, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
@@ -50,11 +56,9 @@ import {
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
   type ModelRun,
-  type ModelRunWindow,
   type PipelineRun,
   type PipelineRunDetail,
   retriedModels,
-  windowValue,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -879,43 +883,5 @@ function ModelRunPanel({
         )}
       </section>
     </Panel>
-  );
-}
-
-/** A bound or a watermark: a time in the reader's zone, a day or a number as Postgres wrote it. */
-function WindowAt({ value }: { value: string }) {
-  const shown = windowValue(value);
-  return "time" in shown ? (
-    <Time value={shown.time} mode="stamp" />
-  ) : (
-    <span className="font-mono text-code tabular-nums">{shown.text}</span>
-  );
-}
-
-/** Which rows an incremental model's run read: its window, or every row and why. */
-function WindowRead({ window, full }: { window: ModelRunWindow; full: boolean }) {
-  if (window.from === null) {
-    return (
-      <span>
-        Every row:{" "}
-        {full ? "a full refresh" : `its table held no value of ${window.by} to start from`}
-      </span>
-    );
-  }
-  return (
-    <span className="flex flex-wrap items-baseline gap-x-1">
-      <span>
-        By <Code>{window.by}</Code>, from
-      </span>
-      <WindowAt value={window.from} />
-      {window.to === null ? (
-        <span>on</span>
-      ) : (
-        <>
-          <span>to</span>
-          <WindowAt value={window.to} />
-        </>
-      )}
-    </span>
   );
 }

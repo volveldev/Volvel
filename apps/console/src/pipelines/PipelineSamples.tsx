@@ -115,6 +115,24 @@ export function PipelineSamples() {
               <li>
                 <WriteModeSentence mode="append" last={null} ran={false} />
               </li>
+              <li>
+                <WriteModeSentence
+                  mode="merge"
+                  keys={["order_id"]}
+                  reads={{ by: "changed_at" }}
+                  last={{ inserted: 12, updated: 3 }}
+                />
+              </li>
+              <li>
+                <WriteModeSentence mode="replace" reads={{ by: "day", lookback: "2 days" }} />
+              </li>
+              <li>
+                <WriteModeSentence
+                  mode="history"
+                  keys={["code"]}
+                  last={{ inserted: 11, updated: 0, closed: 10, gone: 1 }}
+                />
+              </li>
             </ul>
           </Panel>
         </div>

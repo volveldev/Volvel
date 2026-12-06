@@ -318,6 +318,10 @@ describe("a history model's run", () => {
       writeMode: "history",
       rows: { inserted: 1, updated: 0, deleted: 0, closed: 1, gone: 1 },
     });
+    // Its versions, current and closed, and the status's last run with its closes (#528).
+    expect(page.body.model.versions).toEqual({ current: 2, closed: 2 });
+    const status = (await alice.get(`${ws()}/models/status?model=dim/customers`)).body;
+    expect(status.models[0].last.rows).toMatchObject({ inserted: 1, closed: 1, gone: 1 });
   });
 
   test("is referred to by its current versions: a key only closed is a broken reference", async () => {

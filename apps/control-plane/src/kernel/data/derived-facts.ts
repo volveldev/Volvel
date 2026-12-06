@@ -41,6 +41,13 @@ export interface DerivedRun {
     gone?: number;
   } | null;
   tests: DerivedTestResult[];
+  /**
+   * For a run that read by a column (decision 0019 §7): the window it read, from (included) to (not
+   * included), both null for every row, and the highest value its table held after.
+   */
+  window: { by: string; from: string | null; to: string | null; watermark: string | null } | null;
+  /** It was a full refresh: it read every row. */
+  fullRefresh: boolean;
   error: string | null;
   createdAt: string;
   startedAt: string | null;
@@ -50,6 +57,10 @@ export interface DerivedRun {
 export interface DerivedTableFacts {
   writeMode: ModelWriteMode;
   mergeKey: string[];
+  /** How the model reads only new rows, when it does (decision 0019). */
+  incremental?: { by: string; lookback?: string | number };
+  /** For a history: its current versions and its closed ones (decision 0020 §9). */
+  versions?: { current: number; closed: number };
   tests: ModelTest[];
   /** Where the model is kept, in the words every screen uses (#489). */
   keptIn: "repository" | "console";
@@ -86,6 +97,11 @@ export async function modelRunsOf(
       "model_run.rows_closed",
       "model_run.rows_gone",
       "model_run.tests",
+      "model_run.window_by",
+      "model_run.window_from",
+      "model_run.window_to",
+      "model_run.watermark",
+      "pipeline_run.full_refresh",
       "model_run.error",
       "model_run.created_at",
       "model_run.started_at",
@@ -121,6 +137,15 @@ export async function modelRunsOf(
           }
         : null,
       tests: (Array.isArray(row.tests) ? row.tests : []) as DerivedTestResult[],
+      window: row.window_by
+        ? {
+            by: row.window_by,
+            from: row.window_from,
+            to: row.window_to,
+            watermark: row.watermark,
+          }
+        : null,
+      fullRefresh: row.full_refresh ?? false,
       error: row.error?.message ?? null,
       createdAt: new Date(row.created_at).toISOString(),
       startedAt: at(row.started_at),
@@ -135,12 +160,25 @@ export async function derivedTableFacts(
   workspaceId: string,
   model: string,
   resource: { ownership: string; body: unknown; meta?: unknown } | undefined,
+  /** For a history's table: its versions, counted by the caller in the data store. */
+  versions?: (() => Promise<{ current: number; closed: number }>) | undefined,
 ): Promise<DerivedTableFacts> {
   const defined = (resource?.body ?? {}) as Partial<ModelBody>;
   const writeMode = defined.writeMode ?? "replace";
   return {
     writeMode,
     mergeKey: writeMode === "merge" || writeMode === "history" ? (defined.mergeKey ?? []) : [],
+    ...(defined.incremental?.by
+      ? {
+          incremental: {
+            by: defined.incremental.by,
+            ...(defined.incremental.lookback !== undefined
+              ? { lookback: defined.incremental.lookback }
+              : {}),
+          },
+        }
+      : {}),
+    ...(writeMode === "history" && versions ? { versions: await versions() } : {}),
     tests: defined.tests ?? [],
     // Where the model is kept: where it was last deployed from (#489).
     keptIn: resource

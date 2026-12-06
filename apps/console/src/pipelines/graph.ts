@@ -2,10 +2,12 @@ import type { ModelTest, ModelTrigger } from "@volvel/manifest";
 import { cardSize, layOutOnce, type Positions } from "../flowCanvas.ts";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
+  type IncrementalReads,
   type ModelFacts,
   type ModelStatus,
   modelStatusOf,
   pipelineStatusOf,
+  type WriteCounts,
   type WriteMode,
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
@@ -40,6 +42,8 @@ export interface ModelResource {
   body: {
     description?: string;
     mergeKey?: string[];
+    /** How it reads only new rows (decision 0019). */
+    incremental?: IncrementalReads;
     triggers?: ModelTrigger[];
     tests?: ModelTest[];
   };
@@ -72,8 +76,17 @@ export interface ModelStatusAnswer {
     startedAt?: string | null;
     finishedAt: string | null;
     error: { code: string; message: string } | null;
-    rows?: { inserted: number; updated: number; deleted: number } | null;
+    rows?: {
+      inserted: number;
+      updated: number;
+      deleted: number;
+      /** A history's versions closed for a change, and for a key no longer given. */
+      closed?: number;
+      gone?: number;
+    } | null;
   } | null;
+  /** The highest `by` its table held after its last good run that read by a column (decision 0019). */
+  kept?: { by: string; watermark: string | null; at: string } | null;
   lastSucceededAt: string | null;
   inputsChanged: boolean;
   stale: boolean;
@@ -96,7 +109,8 @@ export interface RunFacts extends ModelFacts {
   lastRunId?: string | null | undefined;
   lastError?: string | null | undefined;
   lastFinishedAt?: string | null | undefined;
-  lastRows?: { inserted: number; updated: number; deleted: number } | null | undefined;
+  lastRows?: WriteCounts | null | undefined;
+  kept?: ModelStatusAnswer["kept"] | undefined;
   lastSucceededAt?: string | null | undefined;
   nextRunAt?: string | null | undefined;
   stale?: boolean | undefined;
@@ -121,6 +135,7 @@ export function factsOf(answer: ModelStatusList | undefined): Map<string, RunFac
       lastSucceededAt: one.lastSucceededAt,
       nextRunAt: one.nextRunAt,
       stale: one.stale,
+      kept: one.kept ?? null,
     });
   }
   return out;
@@ -164,6 +179,8 @@ export interface PipelineNode {
   // A model's.
   writeMode?: WriteMode;
   mergeKey?: string[];
+  /** How it reads only new rows, when it does (decision 0019). */
+  incremental?: IncrementalReads;
   triggers?: ModelTrigger[];
   tests?: number;
   description?: string;
@@ -288,6 +305,7 @@ export function buildPipeline({
       readBy: [],
       writeMode: model.writeMode,
       ...(body.mergeKey ? { mergeKey: body.mergeKey } : {}),
+      ...(body.incremental?.by ? { incremental: body.incremental } : {}),
       triggers: body.triggers ?? [],
       tests: body.tests?.length ?? 0,
       ...(body.description ? { description: body.description } : {}),

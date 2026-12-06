@@ -220,6 +220,21 @@ const DerivedModel = Type.Object(
     mergeKey: Type.Array(Type.String(), {
       description: "For `merge` and `history`: the key's columns.",
     }),
+    incremental: Type.Optional(
+      Type.Object(
+        {
+          by: Type.String(),
+          lookback: Type.Optional(Type.Union([Type.String(), Type.Integer()])),
+        },
+        { description: "How the model reads only new rows, when it does (decision 0019)." },
+      ),
+    ),
+    versions: Type.Optional(
+      Type.Object(
+        { current: Type.Integer(), closed: Type.Integer() },
+        { description: "For a history: its current versions and its closed ones." },
+      ),
+    ),
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),
@@ -265,6 +280,22 @@ const DerivedModel = Type.Object(
             sample: Type.Array(AnyObject),
           }),
         ),
+        window: Type.Union(
+          [
+            Type.Object({
+              by: Type.String(),
+              from: NullableString,
+              to: NullableString,
+              watermark: NullableString,
+            }),
+            Type.Null(),
+          ],
+          {
+            description:
+              "For a run that read by a column: the rows it read, from `from` (included) to `to` (not included), both null for every row, and the highest value its table held after.",
+          },
+        ),
+        fullRefresh: Type.Boolean({ description: "It was a full refresh: it read every row." }),
         error: NullableString,
         createdAt: Type.String({ format: "date-time" }),
         startedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),

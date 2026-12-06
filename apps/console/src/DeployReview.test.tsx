@@ -113,6 +113,37 @@ test("each model's table: what changed, whether it carries on or is rebuilt, its
   expect(touched.textContent).not.toContain("A replace model writes");
 });
 
+test("a model whose rows the new SQL did not make offers a full refresh, linked to its Run menu (#528)", () => {
+  const orders: ModelReview = {
+    path: "sales/orders",
+    change: "updated",
+    writeMode: "merge",
+    mergeKey: ["order_id"],
+    changed: ["SQL", "which rows it reads"],
+    rows: 40,
+    fromScratch: false,
+    why: "It carries on: the 40 rows it holds are kept, and its next run merges into them on `order_id`.",
+    table: [
+      "It now reads only new rows, by `changed_at`: its next run reads from the highest `changed_at` its table holds, less 1 day, to when it starts.",
+    ],
+    warnings: [
+      "`sales/orders` now reads only new rows, and its SQL changes: the 40 rows it holds were made by the old SQL.",
+    ],
+    fullRefresh: true,
+    readers: [],
+  };
+  const { container } = show(<ModelReviewList models={[orders, weekly]} link={link} />);
+  const offered = container.querySelectorAll("[data-full-refresh-offered]");
+  expect(offered).toHaveLength(1);
+  expect(offered[0]?.textContent).toContain("After the deploy, run a full refresh");
+  expect(
+    within(offered[0] as HTMLElement)
+      .getByRole("link")
+      .getAttribute("href"),
+  ).toBe(`${link}/pipelines/graph?model=sales%2Forders`);
+  expect(container.textContent).toContain("It now reads only new rows, by changed_at");
+});
+
 test("nothing is drawn when no model changes", () => {
   const { container } = show(<ModelReviewList models={[]} link={link} />);
   expect(container.textContent).toBe("");
