@@ -2,6 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { newId, sql } from "@volvel/db";
 import {
   keyOf,
+  MODEL_CODE_DEFAULTS,
+  MODEL_KIND,
+  type ModelBody,
   type PlatformEventName,
   type StepRetries,
   stepLimits,
@@ -127,6 +130,7 @@ export interface ScriptBody {
  * is a request or a tick, and the sender or the next tick is the retry.
  */
 export function asScript(manifest: { kind: string; body: unknown }): ScriptBody {
+  if (manifest.kind === MODEL_KIND) return modelAsScript(manifest.body as ModelBody);
   if (manifest.kind !== "trigger_source") return manifest.body as ScriptBody;
   const body = manifest.body as {
     entry: string;
@@ -149,12 +153,63 @@ export function asScript(manifest: { kind: string; body: unknown }): ScriptBody 
   };
 }
 
-/** What a run executes, from a stored bundle: a script, or a trigger source in a script's shape. */
+/**
+ * A code model in a script's shape (decision 0017 §4): its entry, its limits with the defaults a
+ * code model has, its retries (none by default), its pool, and what it may reach. The tables it
+ * may read are those in `reads`; it publishes no event.
+ */
+export function modelAsScript(body: ModelBody): ScriptBody {
+  const retries = body.retries;
+  return {
+    entry: body.entry ?? "",
+    input: {},
+    output: {},
+    timeoutSeconds: body.timeoutSeconds ?? MODEL_CODE_DEFAULTS.timeoutSeconds,
+    memoryMb: body.memoryMb ?? MODEL_CODE_DEFAULTS.memoryMb,
+    retries: {
+      limit: retries?.limit ?? MODEL_CODE_DEFAULTS.retries.limit,
+      delaySeconds: retries?.delaySeconds ?? MODEL_CODE_DEFAULTS.retries.delaySeconds,
+      backoff: retries?.backoff ?? MODEL_CODE_DEFAULTS.retries.backoff,
+    },
+    ...(body.worker ? { worker: body.worker } : {}),
+    uses: {
+      connections: body.uses?.connections ?? [],
+      connectionGroups: body.uses?.connectionGroups ?? [],
+      secrets: body.uses?.secrets ?? [],
+      variables: body.uses?.variables ?? [],
+      sources: body.uses?.sources ?? [],
+      tables: body.reads ?? [],
+      events: [],
+    },
+  };
+}
+
+/** The trigger of a run that previews a code model's draft (decision 0017 §8). */
+export const PREVIEW_TRIGGER = "preview";
+
+/** What a preview gives back at most (decision 0017 §8): rows, and their bytes as JSON. */
+export const PREVIEW_CAPS = { rows: 100, bytes: 1024 * 1024 } as const;
+
+/** Whether a run is a code model's work: a model run's, or a preview of a model's draft. */
+export const isModelWork = (run: {
+  model_run_id?: string | null | undefined;
+  trigger_type?: string | undefined;
+}) => !!run.model_run_id || run.trigger_type === PREVIEW_TRIGGER;
+
+/**
+ * What a run executes, from a stored bundle: a script, a trigger source in a script's shape, or,
+ * for a model's work (`model`), a code model in a script's shape.
+ */
 export async function runnable(
   kernel: Kernel,
   bundle: { id: string; storage_key: string },
   path: string,
+  model = false,
 ): Promise<ScriptBody | undefined> {
+  if (model) {
+    const found = await bundleManifest(kernel, bundle, MODEL_KIND, path);
+    return found ? asScript(found) : undefined;
+  }
   const found =
     (await bundleManifest(kernel, bundle, "script", path)) ??
     (await bundleManifest(kernel, bundle, "trigger_source", path));
@@ -686,6 +741,20 @@ async function claimNext(
             .where("id", "=", run.id)
             .returningAll()
             .executeTakeFirstOrThrow();
+          // A code model's run is taken by a worker: its model run is running from now
+          // (decision 0017 §4). Each attempt starts from nothing, so what it read is counted again.
+          if (run.model_run_id) {
+            await trx
+              .updateTable("model_run")
+              .set({
+                status: "running",
+                started_at: sql`coalesce(started_at, now())`,
+                rows_read: null,
+              })
+              .where("id", "=", run.model_run_id)
+              .where("status", "in", ["queued", "running"])
+              .execute();
+          }
           // Checked last, inside the transaction: rolling back leaves the job unclaimed.
           if (abandoned()) throw new ClaimAbandoned();
           kernel.figures.add(run.tenant_id, run.workspace_id, "runs.started");
@@ -790,6 +859,10 @@ export interface EndedRun {
   script_path: string;
   flow_run_id: string | null;
   trigger_detail: Record<string, unknown>;
+  trigger_type?: string;
+  attempt?: number;
+  /** A code model's run: its end ends its model run, not a script's (decision 0017 §4). */
+  model_run_id?: string | null;
 }
 
 /** What follows a run reaching its end: its flow moves on, and the platform says so. */
@@ -800,9 +873,20 @@ async function afterRun(
   reportedDetail: unknown,
   /** Called once the run's end is known, after a trigger source's answer was passed on. */
   settled?: (status: "succeeded" | "failed", message?: string) => void,
+  /** Failed by the dead-letter path: nobody reported how it ended. */
+  lost = false,
 ) {
   let status = reportedStatus;
   let detail = reportedDetail;
+  // A model's work is not a script's run: its end ends its model run (decision 0017 §4), and it
+  // sends none of a script run's events.
+  if (isModelWork({ trigger_type: run.trigger_type ?? "", model_run_id: run.model_run_id })) {
+    const failure = status === "failed" ? (detail as RunFailure) : undefined;
+    settled?.(status, failure?.message);
+    const { afterModelWork } = await import("../code-models.js");
+    await afterModelWork(kernel, run, status, failure, lost);
+    return;
+  }
   const { kickFlow } = await import("../flows/engine.js");
   if (run.flow_run_id) kickFlow(kernel, run.flow_run_id);
   // What a trigger source gave back is what starts the trigger's script or flow. It is passed on
@@ -873,6 +957,11 @@ export function takeCanceled(trx: Trx): EndedRun[] {
 /** Says that runs ended as canceled: `platform/run-finished` with `status: "cancelled"`. */
 export async function announceCanceled(kernel: Kernel, runs: EndedRun[]) {
   for (const run of runs) {
+    if (isModelWork({ trigger_type: run.trigger_type ?? "", model_run_id: run.model_run_id })) {
+      const { afterModelWork } = await import("../code-models.js");
+      await afterModelWork(kernel, run, "cancelled");
+      continue;
+    }
     await publishRunEvent(kernel, run, "platform/run-finished", { status: "cancelled" });
   }
 }
@@ -918,6 +1007,17 @@ export async function failRun(
       .where("status", "=", "running")
       .where("attempt", "=", attempt)
       .execute();
+    // A code model's attempt that will be tried again: what it landed is dropped now, and the
+    // next attempt starts from nothing with a session of its own (decision 0017 §5).
+    if (run.model_run_id) {
+      const { afterLandingAttempt } = await import("../data/landing.js");
+      await afterLandingAttempt(kernel, { kind: "run", id: run.id, attempt }).catch((failure) =>
+        kernel.log.warn(
+          { err: failure, run: run.id },
+          "a model run's landing could not be settled",
+        ),
+      );
+    }
     return { final: false };
   }
   await finishFailed(kernel, run.id, error);
@@ -969,9 +1069,10 @@ export async function finishFailed(kernel: Kernel, runId: string, error: RunFail
     lost ? "runs.lost" : TIME_LIMIT.test(error.message) ? "runs.timed_out" : "runs.failed",
   );
   traceRun(kernel, run, "failed", error.message);
-  await afterRun(kernel, run, "failed", error);
-  // Inside a flow, the flow decides what a failed step means.
-  if (run.flow_run_id) return;
+  await afterRun(kernel, run, "failed", error, undefined, lost);
+  // Inside a flow, the flow decides what a failed step means. A model's work is told of by its
+  // pipeline run's alert.
+  if (run.flow_run_id || isModelWork(run)) return;
   const { sendAlerts } = await import("./alerts.js");
   await sendAlerts(kernel, run).catch((failure) =>
     kernel.log.error({ err: failure, runId }, "failure alert could not be sent"),

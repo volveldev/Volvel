@@ -709,7 +709,8 @@ describe("a landing session", () => {
     const runId = started.body.id as string;
     await t.db
       .updateTable("run")
-      .set({ model_run_id: modelRunId })
+      // A model run's work is pinned to its model, not to a script (#517).
+      .set({ model_run_id: modelRunId, script_path: "landed/append" })
       .where("id", "=", runId)
       .execute();
     // The table's events started runs of the listener before it: claimed until ours comes.

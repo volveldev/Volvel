@@ -893,8 +893,15 @@ export interface ModelRunTable {
   window_to: Generated<string | null>;
   /** The highest value of `by` its table held after the write. Never read to start a run. */
   watermark: Generated<string | null>;
+  /** A code model's: the `run` a worker runs its code in (decision 0017 §4), whose logs it shows. */
+  run_id: Generated<string | null>;
   error: ColumnType<
-    { code: string; message: string } | null,
+    {
+      code: string;
+      message: string;
+      stack?: string;
+      location?: { file: string; line: number; column: number };
+    } | null,
     string | null | undefined,
     string | null
   >;

@@ -173,7 +173,8 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .updateTable("model_run")
       .set({
         statement: prepared.statement,
-        input_marks: JSON.stringify(prepared.marks),
+        // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
+        ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
         write_mode: prepared.mode,
       })
       .where("id", "=", runId)
@@ -218,9 +219,19 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
   const written = outcome.written;
   // Rows read and given are what the plan counted. When tests failed, nothing was kept, so
   // nothing is counted as written.
-  const counted = written ?? outcome.counted;
+  let counted = written ?? outcome.counted;
   // What it read, once the write's transaction knew: kept for a run that stopped after too.
   const ran = prepared?.ran;
+  // Landed rows were read by the worker's code: what it read is what its table calls returned,
+  // counted as they were made (decision 0017 §3).
+  if (session && counted) {
+    counted = {
+      ...counted,
+      read: Object.fromEntries(
+        Object.entries(started.rows_read ?? {}).map(([path, rows]) => [path, Number(rows)]),
+      ),
+    };
+  }
   const finished = await kernel.db
     .updateTable("model_run")
     .set({

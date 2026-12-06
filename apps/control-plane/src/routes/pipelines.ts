@@ -4,6 +4,7 @@ import { MODEL_KIND, type ModelBody, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
+import { findRun, runLogLines } from "../kernel/execution/run-view.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph } from "../kernel/models.js";
@@ -54,7 +55,22 @@ const PipelineStatus = Type.Union([
   Type.Literal("cancelled"),
 ]);
 const RunError = Type.Union([
-  Type.Object({ code: Type.String(), message: Type.String() }),
+  Type.Object({
+    code: Type.String(),
+    message: Type.String(),
+    stack: Type.Optional(
+      Type.String({ description: "A code model's: the first lines of its code's stack." }),
+    ),
+    location: Type.Optional(
+      Type.Object(
+        { file: Type.String(), line: Type.Integer(), column: Type.Integer() },
+        {
+          description:
+            "A code model's: where in its own file the failure was thrown, when the bundle carries its sources.",
+        },
+      ),
+    ),
+  }),
   Type.Null(),
 ]);
 
@@ -104,7 +120,7 @@ const Written = (description: string) =>
   });
 
 const Rows = Type.Object({
-  given: Type.Integer({ description: "Rows the SELECT gave." }),
+  given: Type.Integer({ description: "Rows the SELECT gave, or a code model's code." }),
   inserted: Written("Rows added."),
   updated: Written("Rows changed."),
   deleted: Written("Rows removed."),
@@ -147,6 +163,25 @@ export const ModelRunSchema = Type.Object({
     },
   ),
   error: RunError,
+  work: Type.Union(
+    [
+      Type.Object({
+        runId: Id,
+        status: Type.String({
+          description:
+            "`queued` while no worker has taken it (Waiting for a worker), `running`, `succeeded`, `failed` or `cancelled`.",
+        }),
+        pool: NullableString,
+        attempt: Type.Integer(),
+        maxAttempts: Type.Integer(),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "A code model's: the run its code runs in on a worker of `pool` (decision 0017). Its log is `…/models/:modelRunId/logs`. Null for a SQL model.",
+    },
+  ),
   createdAt: Time,
   startedAt: NullableTime,
   finishedAt: NullableTime,
@@ -224,7 +259,17 @@ const toModelRun = (row: {
   window_to: string | null;
   watermark: string | null;
   window_by: string | null;
-  error: { code: string; message: string } | null;
+  error: {
+    code: string;
+    message: string;
+    stack?: string;
+    location?: { file: string; line: number; column: number };
+  } | null;
+  run_id: string | null;
+  work_status: string | null;
+  work_pool: string | null;
+  work_attempt: number | null;
+  work_max_attempts: number | null;
   created_at: Date;
   started_at: Date | null;
   finished_at: Date | null;
@@ -259,10 +304,33 @@ const toModelRun = (row: {
     ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
     : null,
   error: row.error,
+  work:
+    row.run_id && row.work_status
+      ? {
+          runId: row.run_id,
+          status: row.work_status,
+          pool: row.work_pool,
+          attempt: Number(row.work_attempt ?? 0),
+          maxAttempts: Number(row.work_max_attempts ?? 1),
+        }
+      : null,
   createdAt: iso(row.created_at),
   startedAt: isoOrNull(row.started_at),
   finishedAt: isoOrNull(row.finished_at),
 });
+
+/** Model runs, each with the worker run a code model's code runs in (decision 0017 §4). */
+const modelRunRows = (db: Kernel["db"]) =>
+  db
+    .selectFrom("model_run")
+    .leftJoin("run as work", "work.id", "model_run.run_id")
+    .selectAll("model_run")
+    .select([
+      "work.status as work_status",
+      "work.pool as work_pool",
+      "work.attempt as work_attempt",
+      "work.max_attempts as work_max_attempts",
+    ]);
 
 /**
  * Running models (decision 0014, #401): a run by hand, with what reads it or to chosen models;
@@ -425,13 +493,64 @@ export const pipelineRoutes =
       },
       async ({ params }) => {
         const pipelineRun = await onePipelineRun(params.w, params.id);
-        const models = await db
-          .selectFrom("model_run")
-          .selectAll()
-          .where("pipeline_run_id", "=", params.id)
-          .orderBy("position")
+        const models = await modelRunRows(db)
+          .where("model_run.pipeline_run_id", "=", params.id)
+          .orderBy("model_run.position")
           .execute();
         return { pipelineRun, modelRuns: models.map(toModelRun) };
+      },
+    );
+
+    app.get(
+      `${base}/pipeline-runs/:id/models/:modelRunId/logs`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "A code model run's log lines, oldest first",
+          description:
+            "What its code logged on the worker, each attempt's, with what it was served masked " +
+            "(decision 0017). Pass the last `seq` you have as `after` to read only what is new. A " +
+            "SQL model's run has none.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, id: Id, modelRunId: Id }),
+          querystring: Type.Object({
+            after: Type.Optional(Type.Integer({ minimum: 0 })),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000, default: 500 })),
+          }),
+          response: {
+            200: Type.Object({
+              items: Type.Array(
+                Type.Object({
+                  seq: Type.Integer(),
+                  attempt: Type.Integer(),
+                  time: Time,
+                  level: Type.String(),
+                  message: Type.String(),
+                  fields: Type.Record(Type.String(), Type.Unknown()),
+                }),
+              ),
+              done: Type.Boolean({
+                description: "True when its code has ended and nothing more will come.",
+              }),
+            }),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const found = await db
+          .selectFrom("model_run")
+          .select("run_id")
+          .where("id", "=", params.modelRunId)
+          .where("pipeline_run_id", "=", params.id)
+          .where("workspace_id", "=", params.w)
+          .executeTakeFirst();
+        if (!found) throw notFound("The model run");
+        if (!found.run_id) return { items: [], done: true };
+        const run = await findRun(kernel, params.w, found.run_id).catch(() => undefined);
+        // Its run was let go by retention before its model run: nothing more is kept.
+        if (!run) return { items: [], done: true };
+        return runLogLines(kernel, run, { after: query.after, limit: query.limit ?? 500 });
       },
     );
 

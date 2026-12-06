@@ -1,11 +1,13 @@
 import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
-import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { isCodeModel, MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
+import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { changeMarks } from "./data/marks.js";
 import { runModel } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
+import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
 import type { Kernel } from "./kernel.js";
 import { workspaceModelGraph } from "./models.js";
 
@@ -282,7 +284,7 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
     if (!run || run.finished_at) return undefined;
     const models = await trx
       .selectFrom("model_run")
-      .select(["id", "model_path", "status", "after", "error"])
+      .select(["id", "model_path", "status", "after", "error", "resource_id"])
       .where("pipeline_run_id", "=", id)
       .orderBy("position")
       .execute();
@@ -336,6 +338,26 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
             .set({ waiting_for: other.id })
             .where("id", "=", model.id)
             .execute();
+          continue;
+        }
+        // A code model's work goes to a worker of its pool, not to the `models` queue
+        // (decision 0017 §4): its rows come back through landing, whose commit queues the write.
+        const resource = model.resource_id
+          ? await trx
+              .selectFrom("resource")
+              .select(["id", "body"])
+              .where("id", "=", model.resource_id)
+              .executeTakeFirst()
+          : undefined;
+        if (resource && isCodeModel(resource.body)) {
+          await queueCodeModelRun(kernel, trx, {
+            pipelineRun: run,
+            modelRun: model,
+            resourceId: resource.id,
+            body: resource.body as unknown as ModelBody,
+            limit,
+          });
+          status.set(model.id, "queued");
           continue;
         }
         const job = await kernel.queue.enqueue(
@@ -435,10 +457,70 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       })
       .where("pipeline_run_id", "=", id)
       .where("status", "in", ["waiting", "queued"])
-      .returning(["job_id"])
+      .returning(["job_id", "run_id"])
       .execute();
     for (const one of stopped) {
       if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
+    }
+    // A code model whose code is on a worker, and has not committed its rows: the worker's run
+    // is canceled as any run is (the worker ends the process), and its session dropped below.
+    const coding = await trx
+      .updateTable("model_run")
+      .set({
+        status: "cancelled",
+        finished_at: new Date(),
+        error: JSON.stringify({
+          code: "cancelled",
+          message: "The run was canceled while its code was running. Nothing was written.",
+        }),
+      })
+      .where("pipeline_run_id", "=", id)
+      .where("status", "=", "running")
+      .where("backend_pid", "is", null)
+      .where("run_id", "is not", null)
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom("landing_session as s")
+              .select("s.id")
+              .whereRef("s.model_run_id", "=", "model_run.id")
+              .where("s.status", "in", ["committed", "writing", "written"]),
+          ),
+        ),
+      )
+      .returning(["id", "run_id"])
+      .execute();
+    const workRuns = [...stopped, ...coding]
+      .map((one) => one.run_id)
+      .filter((one): one is string => !!one);
+    for (const runId of workRuns) {
+      const work = await trx
+        .selectFrom("run")
+        .select(["status", "workspace_id"])
+        .where("id", "=", runId)
+        .executeTakeFirst();
+      if (work && (work.status === "queued" || work.status === "running")) {
+        await cancelRun(kernel, trx, work.workspace_id, runId);
+      }
+    }
+    if (coding.length > 0) {
+      await trx
+        .updateTable("landing_session")
+        .set({
+          status: "dropped",
+          ended_at: new Date(),
+          error: JSON.stringify({
+            code: "cancelled",
+            message: "The run was canceled while its rows were landing. Nothing was written.",
+          }),
+        })
+        .where(
+          "model_run_id",
+          "in",
+          coding.map((one) => one.id),
+        )
+        .where("status", "=", "open")
+        .execute();
     }
     // A run whose rows a worker is landing, or whose landed rows wait for their write: its write
     // has not started, so nothing of it is in the table. Its session is dropped, and the
@@ -495,9 +577,15 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       .where("pipeline_run_id", "=", id)
       .where("status", "=", "running")
       .execute();
-    return { tenantId: run.tenant_id, pids: going.map((one) => one.backend_pid) };
+    return {
+      tenantId: run.tenant_id,
+      pids: going.map((one) => one.backend_pid),
+      canceled: takeCanceled(trx),
+    };
   });
   if (!running) return false;
+  // The workers' runs canceled with it: each's landing is settled once the cancel has committed.
+  await announceCanceled(kernel, running.canceled);
   if (running.pids.some((pid) => pid !== null)) {
     const store = await kernel.data.forTenant(running.tenantId);
     for (const pid of running.pids) {

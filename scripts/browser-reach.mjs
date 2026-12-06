@@ -113,8 +113,8 @@ export const TAGS = {
     // The canvas the pipeline graph is drawn on, with the flows' (decision 0015).
     `${SCREEN}(CanvasFrame|FlowCanvas|FlowCanvasParts|flow/FlowMiniMap)\\.tsx$`,
     `${CONSOLE}flowCanvas\\.ts$`,
-    `${ROUTE}(models|pipelines|pipeline-runs|model-runs)\\.ts$`,
-    "^apps/control-plane/src/kernel/(models|pipelines)(\\.ts$|/)",
+    `${ROUTE}(models|pipelines|pipeline-runs|model-runs|model-previews)\\.ts$`,
+    "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",
     // A derived table's build at deploy, and a model's run.
     "^apps/control-plane/src/kernel/data/(derived|model-run|landing)\\.ts$",
     // Rows a worker lands for a model run, and the routes that take them (decision 0016).

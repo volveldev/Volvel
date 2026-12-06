@@ -6,7 +6,7 @@ import { revealSecret } from "../secrets.js";
 import { readConnection, readGroupMember } from "./bindings.js";
 import { storedTokens } from "./oauth.js";
 import { isSecretKey, type Known, maskFor } from "./redact.js";
-import { runnable } from "./runs.js";
+import { isModelWork, runnable } from "./runs.js";
 
 /** What identifies a run for finding what it was served. */
 export interface ServedRun {
@@ -16,6 +16,8 @@ export interface ServedRun {
   script_path: string;
   trigger_type: string;
   trigger_detail: Record<string, unknown>;
+  /** Set for a code model's run (decision 0017): what it was served is its model's `uses`. */
+  model_run_id?: string | null;
 }
 
 /** Values under secret-named keys of a connection's settings. */
@@ -44,7 +46,9 @@ export async function servedValues(kernel: Kernel, db: Db | Trx, run: ServedRun)
       .select(["id", "storage_key"])
       .where("id", "=", run.bundle_id)
       .executeTakeFirst();
-    const body = bundle ? await runnable(kernel, bundle, run.script_path) : undefined;
+    const body = bundle
+      ? await runnable(kernel, bundle, run.script_path, isModelWork(run))
+      : undefined;
     const handed = (run.trigger_type === "flow" ? run.trigger_detail?.grants : undefined) as
       | { connections?: string[] }
       | undefined;
