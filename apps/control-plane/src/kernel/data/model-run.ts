@@ -940,7 +940,7 @@ async function windowOf(
         : sql`date_trunc(${grain}, ${value})`
       : value;
     return firstKept
-      ? sql`greatest(${cut}, ${firstKept}::date::${sql.raw(type)})::text`
+      ? sql`greatest(${cut}, ${firstKept}::date::${sql.raw(type === "date" ? "date" : "timestamptz")})::text`
       : sql`(${cut})::text`;
   };
   const bounds =
@@ -1296,7 +1296,11 @@ async function write(
       };
       plan.ran = ran;
       const partition = plan.partition;
-      const byType = plan.by ? sql.raw(plan.by.type) : undefined;
+      // Only a date or a timestamp is cut into partitions (`prepare` refuses the rest).
+      const byType =
+        plan.by && partition
+          ? sql.raw(plan.by.type === "date" ? "date" : "timestamptz")
+          : undefined;
       if (partition && window && window.to !== null && byType) {
         // The partitions its window covers, from its first day to the day before its end, set
         // running while it goes (decision 0021 §5).

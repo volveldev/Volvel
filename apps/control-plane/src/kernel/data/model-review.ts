@@ -927,12 +927,11 @@ export async function reviewModels(
     const by = table?.columns.find(
       (column) => column.name === body.incremental?.by && column.status === "active",
     );
-    const type =
-      by?.type === "date" ? "date" : by?.type === "timestamp" ? "timestamptz" : undefined;
-    if (firstKept && by && type && rows && previous?.keep !== body.keep) {
+    const dated = by?.type === "date" || by?.type === "timestamp";
+    if (firstKept && by && dated && rows && previous?.keep !== body.keep) {
       const count = await sql<{ n: string }>`
         select count(*) as n from ${sql.id(schema, (table as CatalogTable).physicalName)}
-        where ${sql.id(by.physicalName)} < ${firstKept}::date::${sql.raw(type)}
+        where ${sql.id(by.physicalName)} < ${firstKept}::date::${sql.raw(by.type === "date" ? "date" : "timestamptz")}
       `.execute(data);
       deletes = Number(count.rows[0]?.n ?? 0);
     }

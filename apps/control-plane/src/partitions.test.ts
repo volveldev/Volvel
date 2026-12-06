@@ -513,5 +513,6 @@ describe("copies", () => {
       "2026-03-01": ["succeeded", 31],
       "2026-02-01": ["succeeded", 14],
     });
-  });
+    // Two instances started, one after the other.
+  }, 60_000);
 });
