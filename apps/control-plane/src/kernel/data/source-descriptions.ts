@@ -21,6 +21,8 @@ import { modelIssue } from "../models.js";
 
 /** How long a deploy waits for a worker to read the source tables its extracts name. */
 export const DESCRIBE_WAIT_MS = 30_000;
+/** The wait a deploy takes, which a test may shorten. */
+export const describeWait = { ms: DESCRIBE_WAIT_MS };
 /** How often the deploy looks to see whether the worker has answered. */
 const POLL_MS = 250;
 
@@ -300,7 +302,7 @@ export async function describeExtracts(
     );
   }
   // Waits for every task to end, or for the time to run out.
-  const deadline = Date.now() + (options.waitMs ?? DESCRIBE_WAIT_MS);
+  const deadline = Date.now() + (options.waitMs ?? describeWait.ms);
   const ids = queued.map((task) => task.id);
   for (;;) {
     const open = await kernel.db

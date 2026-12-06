@@ -368,6 +368,79 @@ describe("an external Postgres database as a data source", () => {
     }
   });
 
+  test("an extract's table is read by the worker at deploy, and its derived table typed by the one map (#520)", async () => {
+    const there = external.router.platform();
+    await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea, updated_at timestamptz not null default now())`.execute(
+      there,
+    );
+    try {
+      const extract = (more: object = {}) =>
+        manifest("model", "old/visits", {
+          extract: { source: "erp", table: "visit", rename: { updated_at: "changed_at" }, ...more },
+          writeMode: "merge",
+          mergeKey: ["visit_no"],
+        });
+      const deployed = await deploy(bundle([extract()]));
+      expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+      // A worker read the table for the deploy, and what it read is kept for the next one.
+      const kept = await t.db
+        .selectFrom("data_source_description")
+        .select(["source", "table_name", "description", "task_id"])
+        .where("workspace_id", "=", dev)
+        .execute();
+      expect(kept).toEqual([
+        expect.objectContaining({ source: "erp", table_name: "visit", task_id: expect.any(String) }),
+      ]);
+      const table = await t.db
+        .selectFrom("data_table")
+        .select(["id", "built_by"])
+        .where("workspace_id", "=", dev)
+        .where("name", "=", "old/visits")
+        .where("status", "=", "active")
+        .executeTakeFirstOrThrow();
+      expect(table.built_by).toBe("old/visits");
+      const columns = await t.db
+        .selectFrom("data_column")
+        .select(["name", "type"])
+        .where("table_id", "=", table.id)
+        .orderBy(sql`coalesce(position, 0)`)
+        .orderBy("created_at")
+        .execute();
+      expect(columns.map((one) => [one.name, one.type])).toEqual([
+        ["visit_no", "integer"],
+        ["seen_at", "timestamp"],
+        ["fee_amt", "number"],
+        ["changed_at", "timestamp"],
+      ]);
+      // The editor's check says the same, from what the worker read.
+      const checked = await alice.post(`${ws()}/models/check`, {
+        path: "old/visits",
+        body: extract().body,
+      });
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      expect(checked.body.problems).toEqual([]);
+      expect(checked.body.extract.lines).toEqual([
+        "`seen_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another.",
+        "`fee_amt` is numeric, kept as a number: about 15 significant digits are kept.",
+        "`photo` is bytea, which a table's column cannot hold: it is left out.",
+      ]);
+      // A table the source does not have is refused at deploy, as the worker read it.
+      const missing = await deploy(bundle([extract({ table: "visits" })]));
+      expect(missing.status).toBe(400);
+      expect(JSON.stringify(missing.body)).toContain(
+        'There is no table \\"visits\\" in the data source \\"erp\\"',
+      );
+      // An extract cannot run when its inputs change: a data source never says they did.
+      const triggered = await deploy(
+        bundle([{ ...extract(), body: { ...extract().body, triggers: [{ type: "inputs" }] } }]),
+      );
+      expect(triggered.status).toBe(400);
+    } finally {
+      await deploy(bundle());
+      await sql`drop table visit`.execute(there);
+    }
+  });
+
   test("its rows are read and written through the same calls as a workspace table", async () => {
     const rows = `${ws()}/source-rows/customers/erp`;
     const vip = encodeURIComponent(JSON.stringify({ column: "vip", op: "eq", value: true }));
