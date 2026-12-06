@@ -132,6 +132,13 @@ describe("the write-mode sentence", () => {
     expect(writeModeSentence("append", { last: { inserted: 40 } })).toBe(
       "Adds rows. Last run: 40 added.",
     );
+    // A history's closes are for a change and for a key no longer given (decision 0020 §8).
+    expect(
+      writeModeSentence("history", {
+        key: ["code"],
+        last: { inserted: 11, updated: 2, closed: 10, gone: 1 },
+      }),
+    ).toBe("Keeps each version by code. Last run: 11 opened, 11 closed.");
   });
 
   test("before a first run, with a key of several columns, and with none", () => {

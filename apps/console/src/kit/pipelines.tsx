@@ -254,14 +254,17 @@ export function leftOutHint(tables: readonly MaybeDerived[]): { hint?: string } 
 
 // ----- Write modes -----
 
-/** How a model writes its derived table (decision 0012). History arrives in 0.11. */
-export type WriteMode = "replace" | "append" | "merge";
+/** How a model writes its derived table (decision 0012), and `history` keeps each version (decision 0020). */
+export type WriteMode = "replace" | "append" | "merge" | "history";
 
 /** What the last run wrote, as the runner records it (decision 0012, "Counts"). */
 export interface WriteCounts {
   inserted: number;
   updated?: number | undefined;
   deleted?: number | undefined;
+  /** For a history: versions closed for a change, and for a key no longer given. */
+  closed?: number | undefined;
+  gone?: number | undefined;
 }
 
 /** The parts of the sentence: the mode, the merge key, and what the last run wrote. */
@@ -280,6 +283,14 @@ function writeModeParts(
       lead: key.length > 0 ? "Merges on" : "Merges on its key",
       keys: key,
       after: `.${last ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`) : never}`,
+    };
+  }
+  if (mode === "history") {
+    const closed = (last?.closed ?? 0) + (last?.gone ?? 0);
+    return {
+      lead: key.length > 0 ? "Keeps each version by" : "Keeps each version by its key",
+      keys: key,
+      after: `.${last ? lastRun(`${count(last.inserted)} opened, ${count(closed)} closed`) : never}`,
     };
   }
   if (mode === "append") {

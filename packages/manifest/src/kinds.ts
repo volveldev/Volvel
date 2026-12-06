@@ -1671,8 +1671,18 @@ export const tableKind: KindDefinition = {
 };
 
 /** How a model writes the rows its SELECT gives into its derived table. */
-export const MODEL_WRITE_MODES = ["replace", "append", "merge"] as const;
+export const MODEL_WRITE_MODES = ["replace", "append", "merge", "history"] as const;
 export type ModelWriteMode = (typeof MODEL_WRITE_MODES)[number];
+
+/**
+ * The columns the platform adds to a history model's derived table (decision 0020 §2): when a
+ * version began and stopped being true, and whether it is the key's current one. A history model's
+ * SELECT may not give them.
+ */
+export const HISTORY_COLUMNS = ["valid_from", "valid_to", "is_current"] as const;
+
+/** What a full read of a history model does with a key it no longer gives (decision 0020 §6). */
+export const HISTORY_GONE = ["close", "keep"] as const;
 
 /** What starts a model's run, beside a person, the CLI or the API asking for one. */
 export const MODEL_TRIGGER_TYPES = ["schedule", "manual", "inputs"] as const;
@@ -1724,7 +1734,7 @@ export const modelKind: KindDefinition = {
       writeMode: {
         enum: [...MODEL_WRITE_MODES],
         description:
-          "How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`.",
+          "How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, `merge` adds a row whose `mergeKey` is new and changes the row that has it, and `history` keeps each version of a key's row: when its values change, its current row is closed and a new one opened. Default `replace`.",
       },
       mergeKey: {
         type: "array",
@@ -1733,7 +1743,34 @@ export const modelKind: KindDefinition = {
         uniqueItems: true,
         items: modelColumn,
         description:
-          "For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key.",
+          "For `merge` and `history`: the columns that say which row a row of the SELECT is. With `merge`, a row with the same values in them is changed, not added; with `history`, its current version is closed and a new one opened. Only `merge` and `history` take a key.",
+      },
+      history: {
+        type: "object",
+        description:
+          "For `history`: how versions are kept. Volvel adds three columns to the table: `valid_from`, `valid_to` (empty while the version is current) and `is_current`. A reader that wants only what is true now adds `where is_current`.",
+        properties: {
+          at: {
+            ...modelColumn,
+            description:
+              "A timestamp or date column the SELECT gives that says when a row's values changed: a new version is valid from it, and the version it closes is valid to it. Left out, the time of the run.",
+          },
+          track: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: modelColumn,
+            description:
+              "The columns whose change opens a new version. A change to another column is made in place on the current version. Left out, every column but the key, `at` and an incremental model's `by`.",
+          },
+          gone: {
+            enum: [...HISTORY_GONE],
+            description:
+              "What a run that reads every row does with a key the SELECT no longer gives: `close` its current version (the default), or `keep` it current. A run that reads a window never closes a key for being absent.",
+          },
+        },
+        additionalProperties: false,
       },
       columns: {
         type: "object",
@@ -1944,14 +1981,26 @@ export type ModelTest =
   | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
   | { type: "references"; column: string; table: string; to?: string };
 
+/** How a history model keeps versions (decision 0020 §1). */
+export interface ModelHistory {
+  /** A timestamp or date column of the SELECT that dates a change. Left out, the run's time. */
+  at?: string;
+  /** The columns whose change opens a version. Left out, every column but the key, `at` and `by`. */
+  track?: string[];
+  /** What a full read does with a key no longer given. Left out, `close`. */
+  gone?: (typeof HISTORY_GONE)[number];
+}
+
 /** The body of a `model` manifest, version 1. */
 export interface ModelBody {
   description?: string;
   sql: string;
   /** Left out, `replace`. */
   writeMode?: ModelWriteMode;
-  /** For `merge` only. */
+  /** For `merge` and `history` only. */
   mergeKey?: string[];
+  /** For `history` only: how versions are kept (decision 0020). */
+  history?: ModelHistory;
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   /** The derived table's row rules, in the shapes of a table's `policy`. */

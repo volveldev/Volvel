@@ -1,4 +1,4 @@
-import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { MODEL_KIND, type ModelBody, type ModelWriteMode } from "@volvel/manifest";
 import {
   checkModels,
   type ModelCheck,
@@ -278,7 +278,7 @@ export interface TableLineage {
   /** The model that builds it, when it is a derived table: how it writes, and its SQL. */
   builtBy?: {
     model: string;
-    writeMode: "replace" | "append" | "merge";
+    writeMode: ModelWriteMode;
     mergeKey?: string[];
     sql: string;
   };

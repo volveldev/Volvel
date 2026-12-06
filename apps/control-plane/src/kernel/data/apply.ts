@@ -162,8 +162,24 @@ const refuse = (table: string, column: string, message: string) =>
 export interface DerivedTable {
   /** The table its SELECT describes, with the model's rules, display, indexes and references. */
   body: TableBody;
-  /** For a merge: the columns of its key, held unique with nulls taken as equal. */
-  key: string[] | null;
+  /** For a merge or a history: its key, held unique with nulls taken as equal. */
+  key: TableKey | null;
+  /**
+   * What the rows already there hold in a column the change adds or brings back, by the column's
+   * name: the deploy's time, or a value. A history model's columns, when a table becomes one.
+   */
+  fill?: Partial<Record<string, "now" | true>>;
+}
+
+/** A model's key, as its table's unique index holds it (decision 0013 §5, decision 0020 §2). */
+export interface TableKey {
+  /** The key's columns, by name. */
+  columns: readonly string[];
+  /**
+   * For a history: the boolean column, by name, whose true rows the key is unique among. The
+   * index is partial, `where <current>`, so a key holds many versions and one current one.
+   */
+  current?: string;
 }
 
 /**
@@ -211,7 +227,7 @@ export async function applyTable(
     }
   }
 
-  for (const step of plan.steps) await applyStep(trx, role, resource, schema, step);
+  for (const step of plan.steps) await applyStep(trx, role, resource, schema, step, derived?.fill);
 
   if (before && !plan.steps.some((step) => step.op === "set_policy")) {
     await setPolicy(trx, role, schema, before, before.policy as TablePolicy);
@@ -302,6 +318,7 @@ async function applyStep(
   resource: AppliedResource,
   schema: string,
   step: Step,
+  fill?: DerivedTable["fill"],
 ) {
   const { workspaceId, tenantId } = resource;
 
@@ -388,6 +405,21 @@ async function applyStep(
 
   if (step.op === "add_column") {
     const { column } = step;
+    const filled = fill?.[column.name];
+    if (filled !== undefined) {
+      // A constant default: Postgres keeps it beside the table and writes no row, so readers
+      // wait only for the moment the column is added (decision 0020 §10). Dropped at once: the
+      // rows written from now on are given their value by whoever writes them.
+      const value = filled === "now" ? sql`now()` : sql`${sql.lit(filled)}`;
+      await sql`alter table ${target} add column ${columnDefinition(column)} default ${value}`.execute(
+        trx,
+      );
+      await sql`alter table ${target} alter column ${sql.id(column.physicalName)} drop default`.execute(
+        trx,
+      );
+      await insertColumn(trx, table.id, column);
+      return;
+    }
     if (column.required && (column.default === null || column.default === undefined)) {
       if (await hasRows(trx, schema, table.physical_name)) {
         throw refuse(
@@ -451,6 +483,15 @@ async function applyStep(
         .set({ status: "active", retired_at: null })
         .where("id", "=", column.id)
         .execute();
+      if (fill?.[step.name] !== undefined) {
+        // Rows written while it was retired hold nothing in it: a history model that was
+        // another mode for a while. Only those rows are written.
+        const filled = fill[step.name];
+        const value = filled === "now" ? sql`now()` : sql`${sql.lit(filled)}`;
+        await sql`update ${target} set ${physical} = ${value} where ${physical} is null`.execute(
+          trx,
+        );
+      }
       break;
     case "retire_column":
       // The data stays. The rules go, so that rows can still be written without it.
@@ -1155,15 +1196,43 @@ async function reconcileIndexes(
 }
 
 /**
- * Holds a merge model's key unique (decision 0013, section 5): one index `ux_<hash>` on its
- * columns, with nulls taken as equal, so a key that holds a null merges into one row. Any other
- * key index the platform made goes. A key the rows already there repeat is refused, by name.
+ * The column a table's key is unique among the true rows of, as its `ux_` index says: a history
+ * model's `is_current` (decision 0020 §2), by its name in the database. Undefined for a table with
+ * no key, or whose key holds every row (a merge's).
+ */
+export async function currentColumnOf(
+  db: Parameters<ReturnType<typeof sql>["execute"]>[0],
+  schema: string,
+  physicalTable: string,
+): Promise<string | undefined> {
+  const found = await sql<{ predicate: string | null }>`
+    select pg_get_expr(i.indpred, i.indrelid) as predicate
+    from pg_index i
+    join pg_class c on c.oid = i.indexrelid
+    where i.indrelid = ${`${quoteId(schema)}.${quoteId(physicalTable)}`}::regclass
+      and c.relname like 'ux\\_%' and i.indpred is not null
+    limit 1
+  `.execute(db);
+  const predicate = found.rows[0]?.predicate;
+  // The platform writes it as one column: `c_is_current`, or quoted when it must be.
+  return predicate ? predicate.replace(/^"(.*)"$/, "$1").replaceAll('""', '"') : undefined;
+}
+
+const quoteId = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+/**
+ * Holds a model's key unique (decision 0013, section 5): one index `ux_<hash>` on its columns,
+ * with nulls taken as equal, so a key that holds a null merges into one row. A history's index is
+ * partial, `where <current>`, so a key holds one current version among many (decision 0020 §2).
+ * Any other key index the platform made goes: a change between partial and full drops one and
+ * makes the other. A key the rows already there repeat is refused, by name, and a full key over
+ * a history's closed versions is refused for them.
  */
 async function reconcileKey(
   trx: Trx,
   workspaceId: string,
   tableName: string,
-  key: readonly string[] | null,
+  key: TableKey | null,
 ) {
   const schema = workspaceSchema(workspaceId);
   const table = await activeTable(trx, workspaceId, tableName);
@@ -1173,26 +1242,62 @@ async function reconcileKey(
     .where("table_id", "=", table.id)
     .where("status", "=", "active")
     .execute();
-  const physical = (key ?? []).map(
-    (name) => columns.find((column) => column.name === name)?.physical_name ?? name,
-  );
-  const wanted = key ? constraintName("ux", table.physical_name, physical.join(",")) : null;
+  const physicalOf = (name: string) =>
+    columns.find((column) => column.name === name)?.physical_name ?? name;
+  const names = key?.columns ?? [];
+  const physical = names.map(physicalOf);
+  const current = key?.current === undefined ? undefined : physicalOf(key.current);
+  const wanted = key
+    ? constraintName(
+        "ux",
+        table.physical_name,
+        `${physical.join(",")}${current === undefined ? "" : ` where ${current}`}`,
+      )
+    : null;
   const existing = await sql<{ indexname: string }>`
     select indexname from pg_indexes
     where schemaname = ${schema} and tablename = ${table.physical_name} and indexname like 'ux\\_%'
   `.execute(trx);
+  const target = sql.id(schema, table.physical_name);
+  if (key && current === undefined && !existing.rows.some((row) => row.indexname === wanted)) {
+    // A history becoming a merge: one row per key cannot be held over its closed versions.
+    const was = await currentColumnOf(trx, schema, table.physical_name);
+    if (was !== undefined) {
+      const closed = await sql<{ n: string }>`
+        select count(*) as n from ${target} where ${sql.id(was)} is not true
+      `.execute(trx);
+      const n = Number(closed.rows[0]?.n ?? 0);
+      if (n > 0) {
+        const versions =
+          n === 1 ? "1 closed version" : `${n.toLocaleString("en-US")} closed versions`;
+        throw new HttpError(
+          409,
+          "conflict",
+          `The model "${tableName}" keeps ${versions} of its rows, and a merge holds one row for each key. Give the model a new path to start a merge table, or keep it a history.`,
+          [
+            {
+              path: tableName,
+              message: `keeps ${versions}, which a merge cannot hold. Give the model a new path to start a merge table.`,
+              model: tableName,
+              field: "/body/writeMode",
+            },
+          ],
+        );
+      }
+    }
+  }
   for (const { indexname } of existing.rows) {
     if (indexname !== wanted) await sql`drop index ${sql.id(schema, indexname)}`.execute(trx);
   }
   if (!wanted || existing.rows.some((row) => row.indexname === wanted)) return;
-  const target = sql.id(schema, table.physical_name);
   const ids = sql.join(physical.map((column) => sql.id(column)));
+  const among = current === undefined ? sql`` : sql`where ${sql.id(current)}`;
   // Grouped, nulls are one value, as the index will take them. The first few are named, so
   // whoever deploys knows which rows (owner, 2026-12-04): the key's index makes this cheap.
   const repeated = await sql<{ value: string; keys: string }>`
     select row_to_json(r)::text as value, count(*) over () as keys from (
-      select ${sql.join(physical.map((column, at) => sql`${sql.id(column)} as ${sql.id((key ?? [])[at] ?? column)}`))}, count(*) as vx_n
-      from ${target} group by ${ids} having count(*) > 1
+      select ${sql.join(physical.map((column, at) => sql`${sql.id(column)} as ${sql.id(names[at] ?? column)}`))}, count(*) as vx_n
+      from ${target} ${among} group by ${ids} having count(*) > 1
     ) as r
     order by r.vx_n desc, 1 limit 3
   `.execute(trx);
@@ -1208,11 +1313,11 @@ async function reconcileKey(
     throw new HttpError(
       409,
       "conflict",
-      `The model "${tableName}" merges on (${(key ?? []).join(", ")}), and the rows its table holds already repeat ${count === 1 ? "one key" : `${count} keys`}, so a run could not tell them apart: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}. Keep the key it had, or give the model another path, to build a new table.`,
+      `The model "${tableName}" ${current === undefined ? "merges on" : "keeps the history of"} (${names.join(", ")}), and the ${current === undefined ? "rows" : "current rows"} its table holds already repeat ${count === 1 ? "one key" : `${count} keys`}, so a run could not tell them apart: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}. Keep the key it had, or give the model another path, to build a new table.`,
       [
         {
           path: tableName,
-          message: `repeats ${count === 1 ? "one value" : `${count} values`} of its new merge key: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}.`,
+          message: `repeats ${count === 1 ? "one value" : `${count} values`} of its new ${current === undefined ? "merge" : "history"} key: ${shown.join("; ")}${count > shown.length ? `, and ${count - shown.length} more` : ""}.`,
           model: tableName,
           field: "/body/mergeKey",
         },
@@ -1220,7 +1325,7 @@ async function reconcileKey(
     );
   }
   await sql`
-    create unique index ${sql.id(wanted)} on ${target} (${ids}) nulls not distinct
+    create unique index ${sql.id(wanted)} on ${target} (${ids}) nulls not distinct ${among}
   `.execute(trx);
 }
 
@@ -1388,8 +1493,8 @@ export async function restoreRules(
   role: string,
   workspaceId: string,
   indexes: Map<string, string[][]>,
-  /** The keys of the merge models, by the path of their table. */
-  keys: Map<string, string[]> = new Map(),
+  /** The keys of the merge and history models, by the path of their table. */
+  keys: Map<string, TableKey> = new Map(),
 ) {
   const schema = workspaceSchema(workspaceId);
   for (const table of await loadCatalog(trx, workspaceId)) {

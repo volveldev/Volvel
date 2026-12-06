@@ -33,6 +33,8 @@ export interface ModelBody {
   sql: string;
   writeMode?: WriteMode;
   mergeKey?: string[];
+  /** For a history (decision 0020): what dates a change, what opens a version, what a full read closes. */
+  history?: { at?: string; track?: string[]; gone?: "close" | "keep" };
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   rules?: Rules;
@@ -64,14 +66,23 @@ export const MODEL_PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
 
 /**
  * A body as it is saved: what says nothing is left out, so the file holds only what was set (a
- * `replace` is the default, an empty list is no list), and the merge key only with a merge.
+ * `replace` is the default, an empty list is no list), and the key only with a merge or a history.
  */
 export function tidyModel(body: ModelBody): ModelBody {
   const out: ModelBody = { sql: body.sql };
   if (body.description?.trim()) out.description = body.description.trim();
   if (body.writeMode && body.writeMode !== "replace") out.writeMode = body.writeMode;
-  if (body.writeMode === "merge" && body.mergeKey && body.mergeKey.length > 0)
-    out.mergeKey = body.mergeKey;
+  const keyed = body.writeMode === "merge" || body.writeMode === "history";
+  if (keyed && body.mergeKey && body.mergeKey.length > 0) out.mergeKey = body.mergeKey;
+  if (body.writeMode === "history" && body.history) {
+    const { at, track, gone } = body.history;
+    const kept = {
+      ...(at ? { at } : {}),
+      ...(track && track.length > 0 ? { track } : {}),
+      ...(gone && gone !== "close" ? { gone } : {}),
+    };
+    if (Object.keys(kept).length > 0) out.history = kept;
+  }
   const columns = Object.fromEntries(
     Object.entries(body.columns ?? {})
       .map(([name, note]) => [

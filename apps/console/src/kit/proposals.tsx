@@ -53,7 +53,7 @@ export interface DraftProposal {
   reaches?: string[];
   /** For a model (#409): how it writes, what its SQL reads, what reads its table, what is wrong. */
   model?: {
-    writeMode: "replace" | "append" | "merge";
+    writeMode: "replace" | "append" | "merge" | "history";
     mergeKey?: string[];
     inputs: string[];
     readers: { kind: string; path: string; how?: string; draft?: boolean }[];

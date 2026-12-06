@@ -1,5 +1,11 @@
 import { CompiledQuery, sql } from "@volvel/db";
-import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
+import type {
+  ColumnType,
+  HISTORY_COLUMNS,
+  ModelBody,
+  TableBody,
+  TableColumn,
+} from "@volvel/manifest";
 import {
   type CheckedQuery,
   checkModels,
@@ -13,7 +19,7 @@ import type { Trx } from "../audit.js";
 import { badRequest } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { modelIssue } from "../models.js";
-import { applyTable, loadCatalog, workspaceSchema } from "./apply.js";
+import { applyTable, loadCatalog, type TableKey, workspaceSchema } from "./apply.js";
 import type { CatalogTable, Step } from "./plan.js";
 import { querySchema } from "./query/view-name.js";
 
@@ -226,6 +232,22 @@ export function derivedBody(
         : {}),
     };
   }
+  if (body.writeMode === "history") {
+    const at = body.history?.at;
+    const dated = at === undefined ? undefined : described.find((column) => column.name === at);
+    if (dated && COLUMN_TYPE[dated.type] !== "timestamp" && COLUMN_TYPE[dated.type] !== "date") {
+      issues.push(
+        issue(
+          path,
+          "/body/history/at",
+          `\`${at}\` is ${dated.shown}: a change is dated by a timestamp or a date column.`,
+        ),
+      );
+    }
+    // Written by the platform, after the SELECT's columns: catalog columns, so every reader of
+    // the table's columns has them with nothing new (decision 0020 §2).
+    Object.assign(columns, historyColumns());
+  }
   if (issues.length > 0) {
     throw badRequest(`The model "${path}" cannot build its table.`, issues);
   }
@@ -238,6 +260,38 @@ export function derivedBody(
     ...(body.renamedFrom ? { renamedFrom: body.renamedFrom } : {}),
   };
 }
+
+/** The three columns of a history model's table, as the table defines them (decision 0020 §2). */
+export function historyColumns(): Record<HistoryColumn, TableColumn> {
+  return {
+    valid_from: {
+      type: "timestamp",
+      description: "When this version began to be true. Set by Volvel.",
+    },
+    valid_to: {
+      type: "timestamp",
+      description:
+        "When this version stopped being true; empty while it is current. Set by Volvel.",
+    },
+    is_current: {
+      type: "boolean",
+      required: true,
+      description: "Whether this is the key's current version. Set by Volvel.",
+    },
+  };
+}
+
+type HistoryColumn = (typeof HISTORY_COLUMNS)[number];
+
+/**
+ * What a history model's table holds in the rows already there when its three columns are added:
+ * a merge or another mode becoming a history (decision 0020 §10). Each is a constant default, so
+ * Postgres adds the column without writing a row; the default is dropped again at once.
+ */
+export const HISTORY_FILL: Partial<Record<string, "now" | true>> = {
+  valid_from: "now",
+  is_current: true,
+};
 
 /**
  * Creates or changes a model's derived table to what its SELECT gives now, in the caller's
@@ -258,8 +312,24 @@ export async function applyDerivedTable(
   const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
   const described = await describe(trx, resource.path, select.sql);
   const table = derivedBody(resource.path, body, described);
-  const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
-  return applyTable(trx, role, resource, { body: table, key });
+  return applyTable(trx, role, resource, {
+    body: table,
+    key: modelKey(body),
+    ...(body.writeMode === "history" ? { fill: HISTORY_FILL } : {}),
+  });
+}
+
+/**
+ * A model's key as its table's unique index holds it: a merge's on every row, a history's among
+ * its current versions (decision 0020 §2). Read at deploy and at an import's restore.
+ */
+export function modelKey(body: Pick<ModelBody, "writeMode" | "mergeKey">): TableKey | null {
+  const mode = body.writeMode ?? "replace";
+  if ((mode !== "merge" && mode !== "history") || !body.mergeKey) return null;
+  return {
+    columns: body.mergeKey,
+    ...(mode === "history" ? { current: "is_current" satisfies HistoryColumn } : {}),
+  };
 }
 
 /**
