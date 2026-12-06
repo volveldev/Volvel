@@ -150,8 +150,12 @@ export function PageHeader({
             {help}
             {state}
           </div>
+          {/* Under the title when they do not fit beside it, and wrapped within the width when
+              they do not fit on one row: a phone never cuts the last of them off (#540). */}
           {actions ? (
-            <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
+            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center gap-2">
+              {actions}
+            </div>
           ) : null}
         </div>
         {description && !folded ? <p className="m-0 max-w-measure text-ink-muted">{said}</p> : null}
