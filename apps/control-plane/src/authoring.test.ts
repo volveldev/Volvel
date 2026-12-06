@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, CORE_VERSION, startTestApp, type TestApp } from "./testing.js";
 
 const PASSWORD = "a-good-long-password";
@@ -1620,4 +1621,164 @@ describe("a one-line script edit (P31 fe)", () => {
     );
     expect(listed.about).toEqual(["Changes its code (1 more line)."]);
   });
+});
+
+describe("JSON landed as it comes (#518)", () => {
+  test("a code model with a raw output lands each item as one row, merges on the key its code names, and a SQL model flattens it", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
+    type Any = any;
+    const until = async <T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> => {
+      for (let i = 0; i < 300; i++) {
+        const value = await read();
+        if (done(value)) return value;
+        await sleep(100);
+      }
+      throw new Error("it did not end");
+    };
+    const described = (id: string) =>
+      until(
+        async () => (await alice.get(`${ws()}/tasks/${id}`)).body,
+        (task: Any) => task.status === "succeeded" || task.status === "failed",
+      );
+    // Orders as an API gives them: nested, and with an `id`, which a table has of its own.
+    const order = (id: string, status: string, lines: [string, number][]) => ({
+      id,
+      status,
+      lines: lines.map(([sku, quantity]) => ({ sku, quantity, unit_price_cents: 100 })),
+      delivery: status === "cancelled" ? null : { eta: "2026-12-08" },
+    });
+    const RAW = "feed/raw_orders";
+    const LINES = "feed/order_lines";
+    const saveRaw = async (orders: unknown[]) => {
+      const code =
+        'import { raw } from "@volvel/sdk";\n' +
+        'export const output = raw({ key: "order_id", from: "id" });\n' +
+        `export default async function* () { yield* ${JSON.stringify(orders)}; }\n`;
+      const saved = await draft(
+        RAW,
+        {
+          language: "typescript",
+          writeMode: "merge",
+          mergeKey: ["order_id"],
+          source: { language: "typescript", code },
+        },
+        "model",
+      );
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await described(saved.body.schemaTaskId)).status).toBe("succeeded");
+    };
+    const runToEnd = async () => {
+      const started = await alice.post(`${ws()}/models/run`, { model: RAW, downstream: true });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      const id = started.body.pipelineRun.id as string;
+      const ended = await until(
+        async () => {
+          await runModelJobs(t.kernel);
+          await settleModelJobs(t.kernel);
+          return (await alice.get(`${ws()}/pipeline-runs/${id}`)).body as Any;
+        },
+        (found) => Boolean(found.pipelineRun.finishedAt),
+      );
+      return Object.fromEntries(
+        (ended.modelRuns as Any[]).map((one) => [
+          one.path,
+          [one.status, one.rows?.inserted ?? null, one.rows?.updated ?? null],
+        ]),
+      );
+    };
+    const rows = async (path: string) =>
+      ((await alice.get(`${ws()}/rows/${path}?limit=100`)).body.items as Any[]).map(
+        ({ id: _id, created_at: _c, updated_at: _u, ...rest }) => rest,
+      );
+    const columns = async (path: string) =>
+      ((await alice.get(`${ws()}/tables/${path}`)).body.columns as Any[]).map((one) => [
+        one.name,
+        one.type,
+      ]);
+
+    await saveRaw([
+      order("VSD-1", "placed", [
+        ["VAC-DHPP", 6],
+        ["MED-AMOX", 12],
+      ]),
+      order("VSD-2", "placed", [["SUP-SYR", 24]]),
+    ]);
+    // Its columns are the key, the item and when it came: no schema of the item was written.
+    expect((await alice.get(`${ws()}/drafts/${RAW}`)).body.body.output["x-order"]).toEqual([
+      "order_id",
+      "payload",
+      "received_at",
+    ]);
+    const flattening = await draft(
+      LINES,
+      {
+        sql:
+          "select o.order_id, o.payload ->> 'status' as status,\n" +
+          "    (o.payload #>> '{delivery,eta}')::date as eta, l.sku, l.quantity\n" +
+          `  from "${RAW}" o\n` +
+          "  cross join lateral jsonb_to_recordset(o.payload -> 'lines') as l(sku text, quantity integer)\n",
+      },
+      "model",
+    );
+    expect(flattening.status, JSON.stringify(flattening.body)).toBe(200);
+    const deployed = await alice.post(`${ws()}/changes/deploy`, { paths: [RAW, LINES] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    expect(await columns(RAW)).toEqual([
+      ["order_id", "text"],
+      ["payload", "json"],
+      ["received_at", "timestamp"],
+    ]);
+    expect(await columns(LINES)).toEqual([
+      ["order_id", "text"],
+      ["status", "text"],
+      ["eta", "date"],
+      ["sku", "text"],
+      ["quantity", "integer"],
+    ]);
+
+    expect(await runToEnd()).toEqual({
+      [RAW]: ["succeeded", 2, 0],
+      [LINES]: ["succeeded", 3, 0],
+    });
+    const first = await rows(RAW);
+    expect(first.map((row) => row.order_id).sort()).toEqual(["VSD-1", "VSD-2"]);
+    expect(first.find((row) => row.order_id === "VSD-2")?.payload).toEqual(
+      order("VSD-2", "placed", [["SUP-SYR", 24]]),
+    );
+
+    // The API changes one order and gives a new one: the merge keeps one row per order.
+    await saveRaw([
+      order("VSD-2", "cancelled", [["SUP-SYR", 24]]),
+      order("VSD-3", "placed", [["FOOD-GI", 6]]),
+    ]);
+    const redeployed = await alice.post(`${ws()}/changes/deploy`, { paths: [RAW] });
+    expect(redeployed.status, JSON.stringify(redeployed.body)).toBe(201);
+    const second = await runToEnd();
+    expect(second[RAW]).toEqual(["succeeded", 1, 1]);
+    expect(second[LINES]?.[0]).toBe("succeeded");
+    const merged = await rows(RAW);
+    expect(merged.map((row) => row.order_id).sort()).toEqual(["VSD-1", "VSD-2", "VSD-3"]);
+    expect(merged.find((row) => row.order_id === "VSD-2")?.payload.status).toBe("cancelled");
+    const lines = (await rows(LINES)).sort((a, b) =>
+      `${a.order_id}${a.sku}`.localeCompare(`${b.order_id}${b.sku}`),
+    );
+    expect(lines).toEqual([
+      { order_id: "VSD-1", status: "placed", eta: "2026-12-08", sku: "MED-AMOX", quantity: 12 },
+      { order_id: "VSD-1", status: "placed", eta: "2026-12-08", sku: "VAC-DHPP", quantity: 6 },
+      { order_id: "VSD-2", status: "cancelled", eta: null, sku: "SUP-SYR", quantity: 24 },
+      { order_id: "VSD-3", status: "placed", eta: "2026-12-08", sku: "FOOD-GI", quantity: 6 },
+    ]);
+
+    // Taken away again, so that nothing after this one meets them.
+    for (const path of [LINES, RAW]) {
+      await alice.put(`${ws()}/drafts/${path}`, {
+        kind: "model",
+        schemaVersion: 1,
+        body: {},
+        deleted: true,
+      });
+    }
+    const removed = await alice.post(`${ws()}/changes/deploy`, { paths: [RAW, LINES] });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(201);
+  }, 90_000);
 });

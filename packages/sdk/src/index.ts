@@ -800,7 +800,7 @@ export type ModelRows<Row> = AsyncIterable<Row> | Iterable<Row> | Promise<Iterab
  * (`output`, a `z.object`), what it reads, and `run`, which yields the rows. Its columns are the
  * output's fields, in their order.
  */
-export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
+export type CodeModelOptions<Output extends ModelOutput> = ResourceNames & {
   /** The model's path, and its derived table's: for example `shop/orders-feed`. */
   path: string;
 } & Take<
@@ -808,7 +808,10 @@ export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
     {
       /** Left out, it is said by `output` and `run`. */
       language?: "typescript";
-      /** One row, as a `z.object`. Its fields are the derived table's columns, in their order. */
+      /**
+       * One row, as a `z.object`: its fields are the derived table's columns, in their order. Or
+       * `raw()`, to land each item as it comes, in a `json` column.
+       */
       output: Output;
       /** The tables and derived tables the code reads through `ctx.table`, by path or by definition. */
       reads?: Ref[];
@@ -831,13 +834,96 @@ export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
   >;
 
 /** What `defineModel` takes: a SQL model's options, or a code model's. */
-export type ModelOptions = SqlModelOptions | ExtractModelOptions | CodeModelOptions<z.ZodObject>;
+export type ModelOptions = SqlModelOptions | ExtractModelOptions | CodeModelOptions<ModelOutput>;
+
+/**
+ * What a code model's `output` may be: a `z.object` of one row, or `raw()`, which lands each item
+ * the code gives as it comes.
+ */
+export type ModelOutput = z.ZodObject | z.ZodType<Record<string, unknown>, Record<string, unknown>>;
+
+/** What `raw` takes. */
+export interface RawOptions<Key extends string> {
+  /**
+   * The column that says which item a row is, for a merge: `order_id`. Its value is kept as text.
+   * Left out, a row has no key, and the model appends or replaces.
+   */
+  key?: Key;
+  /**
+   * The item's field the key is read from, when it is named otherwise than the column: `id`.
+   * Left out, the field of the key's own name. A table has an `id` of its own, so an item's `id`
+   * is kept as another name.
+   */
+  from?: string;
+}
+
+/** One row of a raw landing: the item's key, if it names one, the item, and when it came. */
+export type RawRow<Key extends string> = { [Name in Key]: string } & {
+  payload: Record<string, unknown>;
+  received_at: string;
+};
+
+/** A raw landing's output: what each item the code gives becomes. */
+export type RawOutput<Key extends string> = z.ZodType<RawRow<Key>, Record<string, unknown>>;
+
+const isItem = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * A code model's output that lands each item its code gives as it comes (#518): one row per item,
+ * with the whole item in a `json` column, `payload`, and the time it was given, `received_at`.
+ * No schema is written for the item: a SQL model downstream flattens it, so a change in an API's
+ * shape is an edit to that SQL, not a deploy of the code.
+ *
+ * With `key`, each row also has that column, read from the item's field of the same name (or
+ * `from`), as text, so the model can merge on it: `writeMode: merge` and `mergeKey: [<key>]`.
+ *
+ * ```ts
+ * export const output = raw({ key: "order_id", from: "id" });
+ * export default async function* (ctx) { yield* await fetchOrders(ctx); }
+ * ```
+ */
+export function raw(): RawOutput<never>;
+export function raw<Key extends string>(options: RawOptions<Key>): RawOutput<Key>;
+export function raw<Key extends string>(options: RawOptions<Key> = {}): RawOutput<Key> {
+  const { key, from = key } = options;
+  const row = z.object({
+    ...(key ? { [key]: z.string() } : {}),
+    payload: z.looseObject({}),
+    received_at: z.iso.datetime(),
+  });
+  return z.preprocess((item, context) => {
+    if (!isItem(item)) {
+      context.addIssue({
+        code: "custom",
+        message: `is ${Array.isArray(item) ? "a list" : item === null ? "null" : `a ${typeof item}`}: a raw model's code gives each item as an object`,
+        input: item,
+      });
+      return z.NEVER;
+    }
+    const value = key && from !== undefined ? item[from] : undefined;
+    if (key && from !== undefined && (value === undefined || value === null || value === "")) {
+      context.addIssue({
+        code: "custom",
+        message: `is missing: the key \`${key}\` is read from it`,
+        path: [from],
+        input: item,
+      });
+      return z.NEVER;
+    }
+    return {
+      ...(key ? { [key]: typeof value === "object" ? JSON.stringify(value) : String(value) } : {}),
+      payload: item,
+      received_at: new Date().toISOString(),
+    };
+  }, row) as unknown as RawOutput<Key>;
+}
 
 /** A code model made with `defineModel`. The build finds it among a repository's exports; a worker runs its `rows`. */
 export interface CodeModelDefinition extends ResourceDefinition {
   readonly kind: "model";
   /** The schema of one row, which each row the code gives is checked against. */
-  readonly output: z.ZodObject;
+  readonly output: ModelOutput;
   /** The code's rows, one at a time, whichever way `run` gives them. */
   rows(ctx: ScriptContext): AsyncIterable<unknown>;
 }
@@ -869,11 +955,11 @@ async function* oneAtATime<Row>(given: ModelRows<Row>): AsyncGenerator<Row> {
  */
 export function defineModel(options: SqlModelOptions): ResourceDefinition;
 export function defineModel(options: ExtractModelOptions): ResourceDefinition;
-export function defineModel<Output extends z.ZodObject>(
+export function defineModel<Output extends ModelOutput>(
   options: CodeModelOptions<Output>,
 ): CodeModelDefinition;
 export function defineModel(
-  options: SqlModelOptions | ExtractModelOptions | CodeModelOptions<z.ZodObject>,
+  options: SqlModelOptions | ExtractModelOptions | CodeModelOptions<ModelOutput>,
 ): ResourceDefinition | CodeModelDefinition {
   if ("extract" in options && options.extract) {
     const extract = options.extract;
@@ -887,7 +973,7 @@ export function defineModel(
   if (!("run" in options) && !("output" in options)) {
     return resource("model", options, () => compact(bodyOf(options)));
   }
-  const code = options as CodeModelOptions<z.ZodObject>;
+  const code = options as CodeModelOptions<ModelOutput>;
   const definition = resource("model", code, (entry) =>
     compact({
       // What the kind adds is passed on as it is written.

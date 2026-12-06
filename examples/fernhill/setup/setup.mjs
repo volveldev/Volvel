@@ -620,9 +620,9 @@ console.log(`   chasing unpaid invoices: ${chased.status}`);
 // schedule runs them on the hour; Maya runs them once now, with what reads them, so the derived
 // tables hold the morning's invoices from the start. Both workspaces' runs go side by side.
 step("Maya runs the revenue pipeline in Clinics and the sandbox");
-async function modelRun(base, model) {
+async function modelRun(base, model, seconds = 30) {
   const { pipelineRun } = await maya.post(`${base}/models/run`, { model, downstream: true });
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < seconds * 4; i += 1) {
     const found = await maya.get(`${base}/pipeline-runs/${pipelineRun.id}`);
     const status = found.pipelineRun?.status ?? found.status;
     if (!["queued", "running", "waiting"].includes(status)) return status;
@@ -635,6 +635,20 @@ for (const [where, status] of await Promise.all(
     ["Clinics", P],
     ["sandbox", D],
   ].map(async ([where, base]) => [where, await modelRun(base, "revenue/daily_by_clinic")]),
+)) {
+  console.log(`   ${where}: ${status}`);
+}
+
+// The supplies pipeline (platform/supplies/): a code model, run on a worker, lands VetSupply's
+// orders as its API gives them, one document a row, and a SQL model flattens their lines. It has
+// no schedule: Maya runs it now, in both workspaces, so the tables hold the orders from the start.
+// With no worker running, the run waits for one and the setup goes on without it.
+step("Maya lands VetSupply's orders and flattens them, in Clinics and the sandbox");
+for (const [where, status] of await Promise.all(
+  [
+    ["Clinics", P],
+    ["sandbox", D],
+  ].map(async ([where, base]) => [where, await modelRun(base, "supplies/vetsupply_orders", 90)]),
 )) {
   console.log(`   ${where}: ${status}`);
 }
