@@ -672,6 +672,8 @@ export interface RunTable {
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
   worker_id: string | null;
   flow_run_id: string | null;
+  /** The model run it is the work of: a code model's run (decision 0017). */
+  model_run_id: Generated<string | null>;
   step_node: string | null;
   step_item: string | null;
   created_at: Generated<Date>;
@@ -888,6 +890,44 @@ export interface ModelRunTable {
   created_at: Generated<Date>;
   started_at: Date | null;
   finished_at: Date | null;
+}
+
+/** A landing session's status (decision 0016 §1). */
+export type LandingSessionStatus = "open" | "committed" | "writing" | "written" | "failed" | "dropped";
+
+/** A column a landing session stages: its name, its name in the table, and its Postgres type. */
+export interface LandingColumn {
+  name: string;
+  physical: string;
+  type: string;
+}
+
+/** The rows one attempt of a model run's work lands, before its write (decision 0016, #515). */
+export interface LandingSessionTable {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  model_run_id: string;
+  holder_kind: "task" | "run";
+  holder_id: string;
+  attempt: number;
+  table_id: string;
+  columns: ColumnType<LandingColumn[], string, string>;
+  /** The dedicated database location the table is in; null for Volvel's own. */
+  location: string | null;
+  status: Generated<LandingSessionStatus>;
+  chunks: Generated<number>;
+  rows: ColumnType<string, number | undefined, number>;
+  bytes: ColumnType<string, number | undefined, number>;
+  job_id: string | null;
+  error: ColumnType<
+    { code: string; message: string } | null,
+    string | null | undefined,
+    string | null
+  >;
+  created_at: Generated<Date>;
+  ended_at: Date | null;
+  cleared_at: Date | null;
 }
 
 export interface StepRunTable {
@@ -1761,6 +1801,7 @@ export interface PlatformSchema {
   event: EventTable;
   flow_run: FlowRunTable;
   model_run: ModelRunTable;
+  landing_session: LandingSessionTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
   data_model_write: DataModelWriteTable;

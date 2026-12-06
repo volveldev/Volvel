@@ -1,12 +1,14 @@
-export type { Kysely, Transaction } from "kysely";
+export type { Kysely, Selectable, Transaction } from "kysely";
 export { CompiledQuery, sql } from "kysely";
 export { Database, type DatabaseOptions } from "./database.js";
 export {
   CHANGE_TRIGGER,
   changeTrigger,
+  copyIn,
   type DataStore,
   type DataStoreOptions,
   dataRoleName,
+  type LandingConnection,
   openDataStore,
   POLICY_NAMES,
 } from "./datastore.js";
@@ -49,6 +51,9 @@ export type {
   FlowRunStatus,
   GitState,
   ManagedBy,
+  LandingColumn,
+  LandingSessionStatus,
+  LandingSessionTable,
   ModelRunStatus,
   ModelRunTable,
   Ownership,

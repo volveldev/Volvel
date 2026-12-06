@@ -18,6 +18,7 @@ import {
   type LogEntry,
   type TaskJob,
 } from "./context.js";
+import { ipcLanding, type LandingCall, type LandingReply, type LandingTransport } from "./landing.js";
 
 /** What the worker sends. */
 export type ToRunner =
@@ -31,19 +32,37 @@ export type ToRunner =
       bound?: Bound;
     }
   | { t: "reply"; id: number; result?: unknown; error?: string }
+  /** The answer to a landing call (decision 0016 §8). */
+  | { t: "landed"; id: number; reply: LandingReply }
   | { t: "abort"; message: string };
 
 /** What the runner sends back. */
 export type FromRunner =
   | { t: "call"; id: number; method: "GET" | "POST"; path: string; body?: unknown }
+  /** A landing call: a chunk's bytes travel as a buffer, not as JSON. */
+  | { t: "land"; id: number; call: LandingCall }
   | { t: "log"; entry: LogEntry }
   | { t: "done"; output: unknown }
   | { t: "failed"; error: { message: string; stack?: string } };
 
+/**
+ * What crosses to the worker is what JSON would carry, as before the channel took buffers: a
+ * call's body and a log line's fields are made plain here, so a Date is its text and a class's
+ * `toJSON` is used. Only a landing call's chunk is sent as bytes.
+ */
+const plain = (value: unknown) =>
+  value === undefined ? undefined : (JSON.parse(JSON.stringify(value)) as unknown);
+
 const send = (message: FromRunner) =>
   new Promise<void>((resolve) => {
     if (!process.send) return resolve();
-    process.send(message, undefined, {}, () => resolve());
+    let made = message;
+    if (message.t === "call" && message.body !== undefined) {
+      made = { ...message, body: plain(message.body) };
+    } else if (message.t === "log") {
+      made = { ...message, entry: plain(message.entry) as LogEntry };
+    }
+    process.send(made, undefined, {}, () => resolve());
   });
 
 const waiting = new Map<
@@ -51,6 +70,23 @@ const waiting = new Map<
   { resolve: (value: unknown) => void; reject: (e: Error) => void }
 >();
 let next = 0;
+const landingCalls = new Map<number, (reply: LandingReply) => void>();
+
+/**
+ * The landing of the job in this process (decision 0016 §8), through its worker. A task that
+ * lands a model run's rows (an extract's, #521) or a code model's run (#517) writes its rows
+ * with `Lander` or `landRows` over it.
+ */
+export function runnerLanding(): LandingTransport {
+  return ipcLanding(
+    (call) =>
+      new Promise<LandingReply>((resolve) => {
+        next += 1;
+        landingCalls.set(next, resolve);
+        void send({ t: "land", id: next, call });
+      }),
+  );
+}
 const abort = new AbortController();
 let finished = false;
 
@@ -209,6 +245,11 @@ process.on("message", (message: ToRunner) => {
     waiting.delete(message.id);
     if (message.error !== undefined) pending.reject(new Error(message.error));
     else pending.resolve(message.result);
+  } else if (message.t === "landed") {
+    const pending = landingCalls.get(message.id);
+    if (!pending) return;
+    landingCalls.delete(message.id);
+    pending(message.reply);
   } else if (message.t === "abort") {
     abort.abort(new Error(message.message));
   }
