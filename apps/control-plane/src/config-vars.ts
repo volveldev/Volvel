@@ -105,6 +105,12 @@ export const CONFIG_VARS = {
     description:
       "The most rows one model run may write. A run whose SELECT gives more fails, and the table keeps the rows it had.",
   },
+  BACKFILL_SLICES_MOST: {
+    group: "Database",
+    default: "366",
+    description:
+      "The most slices one backfill of a model may have: its range cut by day, week or month. A backfill asked for with more is refused, with the number. Each slice is a model run of its own, and `MODEL_ROWS_MOST` holds for each.",
+  },
   MODEL_TEMP_FILE_LIMIT_MB: {
     group: "Database",
     default: "1024",

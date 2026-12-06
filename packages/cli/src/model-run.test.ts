@@ -154,6 +154,129 @@ test("--full-refresh asks for one, and an incremental model says which rows it r
   });
 });
 
+test("--from and --until backfill a range in slices, each said by its days, and the exit code says how it ended (#524)", async () => {
+  const range = { from: "2026-03-01", to: "2026-03-03", slice: "day" };
+  const slice = (at: number) => ({ at, from: `2026-03-0${at + 1}`, to: `2026-03-0${at + 1}` });
+  const runs = (third: string) => [
+    modelRun("s0", "daily", "succeeded", {
+      slice: slice(0),
+      rows: { inserted: 1, updated: 0, deleted: 0 },
+      window: { by: "day", from: "2026-03-01", to: "2026-03-02", watermark: "2026-03-01" },
+    }),
+    modelRun("s1", "daily", "succeeded", {
+      slice: slice(1),
+      rows: { inserted: 1, updated: 0, deleted: 1 },
+    }),
+    modelRun("s2", "daily", third, {
+      slice: slice(2),
+      ...(third === "failed" ? { error: { code: "x", message: "It failed." } } : {}),
+    }),
+  ];
+  startReply = { status: 201, body: { pipelineRun: pipelineRun({ models: ["daily"], range }) } };
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "succeeded", models: ["daily"], range }),
+      modelRuns: runs("succeeded"),
+    },
+  ];
+  const result = await cli([
+    "run",
+    "daily",
+    "--from",
+    "2026-03-01",
+    "--until",
+    "2026-03-03",
+    "--downstream",
+  ]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toEqual({
+    model: "daily",
+    downstream: true,
+    range: { from: "2026-03-01", to: "2026-03-03" },
+    slice: "day",
+  });
+  expect(result.out).toContain(
+    "Pipeline run pr1: a backfill, 1 to 3 March 2026, by day: 1 model: daily, 3 runs.",
+  );
+  // A slice is named by its days, which say its window.
+  expect(result.out).toContain("daily 2026-03-01: succeeded. 1 inserted, 0 updated, 0 deleted.");
+  expect(result.out).not.toContain("Read day from");
+
+  peeked = true;
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "failed", models: ["daily"], range, error: "It failed." }),
+      modelRuns: runs("failed"),
+    },
+  ];
+  const failed = await cli([
+    "run",
+    "daily",
+    "--from",
+    "2026-03-01",
+    "--until",
+    "2026-03-03",
+    "--slice",
+    "week",
+    "--json",
+  ]);
+  expect(failed.code).toBe(1);
+  expect(calls.filter((call) => call.path.endsWith("/models/run")).at(-1)?.body).toMatchObject({
+    slice: "week",
+  });
+  expect(JSON.parse(failed.out.split("\n").at(-1) as string).pipelineRun.range).toEqual(range);
+});
+
+test("a backfill's flags are checked before anything is sent", async () => {
+  const said = async (args: string[]) => {
+    const result = await cli(["run", "daily", ...args]);
+    expect(result.code).toBe(1);
+    expect(start()).toBeUndefined();
+    return result.err;
+  };
+  expect(await said(["--from", "2026-03-01"])).toContain("A backfill needs its last day too");
+  expect(await said(["--until", "2026-03-31"])).toContain("A backfill needs its first day too");
+  expect(await said(["--from", "2026-03-01", "--until", "31 March"])).toContain(
+    '--until takes a day, written YYYY-MM-DD: "31 March" is not.',
+  );
+  expect(await said(["--from", "March", "--until", "2026-03-31"])).toContain(
+    '--from takes a day, written YYYY-MM-DD: "March" is not.',
+  );
+  expect(
+    await said(["--from", "2026-03-01", "--until", "2026-03-31", "--slice", "year"]),
+  ).toContain('--slice is day, week or month: "year" is not.');
+  expect(await said(["--from", "2026-03-01", "--until", "2026-03-31", "--full-refresh"])).toContain(
+    "--full-refresh and --from cannot be used together",
+  );
+  // `--to` names models, so a backfill cannot also run to some.
+  expect(
+    await said(["--from", "2026-03-01", "--until", "2026-03-31", "--to", "sales/summary"]),
+  ).toContain("--to and --from cannot be used together");
+  expect(await said(["--slice", "day"])).toContain("--slice is for a backfill");
+});
+
+test("runs <id> of a backfill says its range", async () => {
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({
+        status: "succeeded",
+        range: { from: "2026-03-01", to: "2026-03-31", slice: "week" },
+      }),
+      modelRuns: [
+        modelRun("s0", "daily", "succeeded", {
+          slice: { at: 0, from: "2026-03-01", to: "2026-03-01" },
+          rows: { inserted: 1, updated: 0, deleted: 0 },
+        }),
+      ],
+    },
+  ];
+  const result = await cli(["runs", "pr1"]);
+  expect(result.out).toContain(
+    "Pipeline run of orders, a backfill, 1 to 31 March 2026, by week: succeeded",
+  );
+  expect(result.out).toContain("daily 2026-03-01: succeeded.");
+});
+
 test("every request carries x-volvel-client: cli", async () => {
   await cli(["run", "orders", "--no-wait"]);
   expect(calls.length).toBeGreaterThan(1);

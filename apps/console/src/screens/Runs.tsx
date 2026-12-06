@@ -42,9 +42,12 @@ import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { startedBy as modelRunStartedBy, rowsWritten } from "../pipelines/DerivedTable.tsx";
 import {
   askedFor,
+  type BackfillRange,
   CANCEL_PIPELINE_RUN,
+  modelRunName,
   type PipelineRun,
   type PipelineRunDetail,
+  rangeWords,
 } from "../pipelines/runs.ts";
 import { Link, navigate, TEXT_LINK, useUrlState } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
@@ -96,6 +99,8 @@ interface Activity {
   wakeAt?: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** A model run that is a backfill: its range (decision 0019 §7). */
+  range?: BackfillRange | null;
 }
 
 export interface Insight {
@@ -817,6 +822,11 @@ export function RunsWorkbench({
           <span className="font-mono text-code text-ink-muted" title={one.outputSummary}>
             {one.outputSummary}
           </span>
+        ) : one.range ? (
+          // A backfill is one row, with its range (decision 0019 §7).
+          <span className="text-ink-muted" title={`Backfill, ${rangeWords(one.range)}`}>
+            Backfill, {rangeWords(one.range)}
+          </span>
         ) : (
           <span className="text-ink-subtle">—</span>
         ),
@@ -1282,7 +1292,9 @@ function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: 
       />
       <section aria-label="Model runs" className="flex flex-col gap-2">
         <h3 className="m-0 text-label text-ink-subtle uppercase">
-          {counted(modelRuns.length, "model")}
+          {modelRuns.some((one) => one.slice)
+            ? counted(modelRuns.length, "model run")
+            : counted(modelRuns.length, "model")}
         </h3>
         {modelRuns.length === 0 ? (
           <p className="m-0 text-ink-muted">No model has started yet.</p>
@@ -1295,7 +1307,7 @@ function PipelineRunPanel({ root, link, id }: { root: string; link: string; id: 
                     to={`${link}/pipeline-runs/${run.id}/models/${one.id}`}
                     className="font-mono text-code [overflow-wrap:anywhere]"
                   >
-                    {one.path}
+                    {modelRunName(one)}
                   </Link>
                   <StatePill state={modelRunState(one.status)} />
                 </span>

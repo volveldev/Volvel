@@ -14,6 +14,8 @@ import { EXIT } from "./follow.js";
 interface ModelRun {
   id: string;
   path: string;
+  /** In a backfill, the slice it read: its first and last days, both included. */
+  slice?: { at: number; from: string; to: string } | null;
   status: string;
   /** Null counts when nothing was kept: its tests failed and the write was rolled back. */
   rows: { inserted: number | null; updated: number | null; deleted: number | null } | null;
@@ -22,10 +24,18 @@ interface ModelRun {
   error: { code: string; message: string } | null;
 }
 
+/** A backfill's range: its first and last days, both included, and its slice. */
+interface Range {
+  from: string;
+  to: string;
+  slice: "day" | "week" | "month";
+}
+
 interface PipelineRun {
   id: string;
   status: string;
   fullRefresh?: boolean;
+  range?: Range | null;
   model: string;
   models: string[];
   error: string | null;
@@ -56,17 +66,61 @@ export function windowLine(window: NonNullable<ModelRun["window"]>, full: boolea
   return window.watermark === null ? read : `${read} Highest kept: ${window.watermark}.`;
 }
 
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** A day for a person: "1 March 2026". */
+const dayWords = (value: string) => {
+  const [year, month, day] = value.split("-").map(Number);
+  return `${day} ${MONTHS[(month as number) - 1]} ${year}`;
+};
+
+/** A backfill's range, as the run log says it: "1 to 31 March 2026, by day". */
+export function rangeLine(range: Range): string {
+  const [fromYear, fromMonth] = range.from.split("-");
+  const [toYear, toMonth] = range.to.split("-");
+  const days =
+    range.from === range.to
+      ? dayWords(range.to)
+      : fromYear === toYear && fromMonth === toMonth
+        ? `${Number(range.from.slice(8))} to ${dayWords(range.to)}`
+        : fromYear === toYear
+          ? `${dayWords(range.from).replace(` ${fromYear}`, "")} to ${dayWords(range.to)}`
+          : `${dayWords(range.from)} to ${dayWords(range.to)}`;
+  return `${days}, by ${range.slice}`;
+}
+
+/** A model run's name in what is printed: its path, and in a backfill its slice's days. */
+const runName = (run: ModelRun) =>
+  run.slice
+    ? `${run.path} ${run.slice.from === run.slice.to ? run.slice.from : `${run.slice.from} to ${run.slice.to}`}`
+    : run.path;
+
 function modelRunLine(run: ModelRun, full: boolean): string {
   const status = said(run.status);
-  if (!ENDED_MODEL.has(run.status)) return `${run.path}: ${status}`;
-  const window = run.window ? ` ${windowLine(run.window, full)}` : "";
-  if (run.error) return `${run.path}: ${status}. ${run.error.message}${window}`;
+  const name = runName(run);
+  if (!ENDED_MODEL.has(run.status)) return `${name}: ${status}`;
+  // A slice's window is its days, which its name says already.
+  const window = run.window && !run.slice ? ` ${windowLine(run.window, full)}` : "";
+  if (run.error) return `${name}: ${status}. ${run.error.message}${window}`;
   if (run.rows) {
     const { inserted, updated, deleted } = run.rows;
-    if (inserted === null) return `${run.path}: ${status}. Nothing was kept.${window}`;
-    return `${run.path}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.${window}`;
+    if (inserted === null) return `${name}: ${status}. Nothing was kept.${window}`;
+    return `${name}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.${window}`;
   }
-  return `${run.path}: ${status}.${window}`;
+  return `${name}: ${status}.${window}`;
 }
 
 /** The names `--to` carries: repeated, or separated by commas. */
@@ -77,9 +131,13 @@ export function toModels(given: string[] | undefined): string[] {
     .filter((one) => one !== "");
 }
 
+/** The slices a backfill may be cut into. */
+const SLICES = ["day", "week", "month"];
+
 /**
  * `run <model> --tenant <slug> --workspace <slug>`: starts a run of a deployed model, and of what
- * it asks for, then follows the pipeline run until it ends. Exits 0 when it succeeded, 1 when it
+ * it asks for, then follows the pipeline run until it ends. With `--from` and `--until` days, a
+ * backfill of that range in slices (decision 0019 §6). Exits 0 when it succeeded, 1 when it
  * failed, 3 when it was canceled.
  */
 export async function runModel(args: string[], io: Io): Promise<number> {
@@ -94,6 +152,9 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       "no-wait": { type: "boolean" },
       json: { type: "boolean" },
       "full-refresh": { type: "boolean" },
+      from: { type: "string" },
+      until: { type: "string" },
+      slice: { type: "string" },
     },
   });
   const [model, ...extra] = positionals;
@@ -103,8 +164,21 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     );
   }
   if (extra.length > 0) throw new CliError("Run one model at a time: volvel run <model>.");
+  // A backfill: `--from` and `--until` are its range's first and last days. `--to` names models.
+  const range =
+    values.from !== undefined || values.until !== undefined ? backfillRange(values) : undefined;
+  if (!range && values.slice !== undefined) {
+    throw new CliError(
+      "--slice is for a backfill: give its range with --from <day> --until <day>.",
+    );
+  }
   const to = toModels(values.to);
   if (values.to !== undefined && to.length === 0) throw new CliError("--to needs a model.");
+  if (range && to.length > 0) {
+    throw new CliError(
+      "--to and --from cannot be used together. A backfill runs this model, and with --downstream what reads it, over its range.",
+    );
+  }
   if (values.downstream && to.length > 0) {
     throw new CliError(
       "--downstream and --to cannot be used together. --downstream runs every model that reads this one; --to runs from this model to the models named.",
@@ -118,6 +192,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       model,
       ...(values.downstream ? { downstream: true } : {}),
       ...(to.length > 0 ? { to } : {}),
+      ...(range ? { range: { from: range.from, to: range.to }, slice: range.slice } : {}),
       ...(values["full-refresh"] ? { full: true } : {}),
     },
   });
@@ -133,12 +208,16 @@ export async function runModel(args: string[], io: Io): Promise<number> {
   if (!values.json) {
     // What it runs: the models asked for, and with `--downstream` or `--to`, the others too.
     const detail = await request(settings.url, `${base}/pipeline-runs/${first.id}`, settings.token);
-    const paths =
+    const runs =
       detail.status < 300
-        ? (detail.body.modelRuns as { path: string }[]).map((one) => one.path)
-        : first.models;
+        ? (detail.body.modelRuns as ModelRun[])
+        : first.models.map((path) => ({ path }) as ModelRun);
+    const paths = [...new Set(runs.map((one) => one.path))];
+    const models = `${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}`;
     io.out(
-      `Pipeline run ${first.id}: ${paths.length === 1 ? "1 model" : `${paths.length} models`}: ${paths.join(", ")}.`,
+      first.range
+        ? `Pipeline run ${first.id}: a backfill, ${rangeLine(first.range)}: ${models}, ${runs.length === 1 ? "1 run" : `${runs.length} runs`}.`
+        : `Pipeline run ${first.id}: ${models}.`,
     );
   }
   if (values["no-wait"]) {
@@ -234,16 +313,58 @@ export async function showPipelineRun(
     io.out(JSON.stringify({ pipelineRun, modelRuns }));
     return true;
   }
+  const kind = pipelineRun.fullRefresh
+    ? ", a full refresh"
+    : pipelineRun.range
+      ? `, a backfill, ${rangeLine(pipelineRun.range)}`
+      : "";
   io.out(
-    `Pipeline run of ${pipelineRun.model}${pipelineRun.fullRefresh ? ", a full refresh" : ""}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.model}${kind}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
   );
   for (const one of modelRuns) io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
   return true;
 }
 
+/** A backfill's range from `--from`, `--until` and `--slice`, checked before anything is sent. */
+function backfillRange(values: {
+  from?: string | undefined;
+  until?: string | undefined;
+  slice?: string | undefined;
+  "full-refresh"?: boolean | undefined;
+}): Range {
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (values.from === undefined) {
+    throw new CliError(
+      "A backfill needs its first day too: --from <day>, written YYYY-MM-DD. Both days are included.",
+    );
+  }
+  const from = values.from;
+  if (!day.test(from))
+    throw new CliError(`--from takes a day, written YYYY-MM-DD: "${from}" is not.`);
+  if (values.until === undefined) {
+    throw new CliError(
+      "A backfill needs its last day too: --until <day>, written YYYY-MM-DD. Both days are included.",
+    );
+  }
+  const until = values.until;
+  if (!day.test(until)) {
+    throw new CliError(`--until takes a day, written YYYY-MM-DD: "${until}" is not.`);
+  }
+  const slice = values.slice ?? "day";
+  if (!SLICES.includes(slice)) {
+    throw new CliError(`--slice is day, week or month: "${slice}" is not.`);
+  }
+  if (values["full-refresh"]) {
+    throw new CliError(
+      "--full-refresh and --from cannot be used together. A backfill reads each slice of its range; a full refresh reads every row.",
+    );
+  }
+  return { from, to: until, slice: slice as Range["slice"] };
+}
+
 /** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */
 export function isModelRun(args: string[]): boolean {
   return args.some((arg) =>
-    /^--(tenant|workspace|downstream|to|no-wait|full-refresh)(=|$)/.test(arg),
+    /^--(tenant|workspace|downstream|to|from|until|slice|no-wait|full-refresh)(=|$)/.test(arg),
   );
 }
