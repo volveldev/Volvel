@@ -1,6 +1,6 @@
 # Decision 0022: the lake — Postgres only for now, and what would reopen it
 
-Status: **proposed**, 2026-12-06. The owner decides it before 0.11.0 is called done.
+Status: **accepted**, 2026-12-06. The owner accepts it, with the four recommendations of "Decided by the owner".
 Date: 2026-12-06.
 Prompted by: #514, part of 0.11.0 (#413). The spec leaves open "whether an analytical store beside Postgres is used" (`docs/master-spec.md:449`), "against Postgres being the only required stateful service" (`:128`).
 Answers: decision 0003's three objections to "a query engine of its own (DuckDB over exported data)": stale data, a second copy of every table, and row policy written twice (`docs/adr/0003-read-only-sql.md`, Alternatives).
@@ -110,7 +110,7 @@ So a later record starts from here, not from nothing:
 
 ## Consequences
 
-- The spec's "Postgres is the only required stateful service" stays true, and its footprint row can move from "Provisional" to "Locked" if the owner wishes.
+- The spec's "Postgres is the only required stateful service" stays true, and its footprint row is locked (`master-spec.md`, Technology decisions).
 - `ObjectStore` gains nothing in 0.11 for the lake.
 - Large Fernhill-shaped pipelines lean on incremental runs and partitions. Their own measurements (decision 0019 and #513) are the ones to repeat at 100,000,000 rows when the signs above appear.
 - Decision 0003's alternative row stays rejected, with its reasons now measured.
@@ -127,9 +127,9 @@ So a later record starts from here, not from nothing:
 | DuckDB on the tenant's worker | Workers do not reach the object store, and the bucket's key would reach every tenant's files |
 | A rule as a DuckDB session variable | The tenant's own `set variable` undid it (250,000 rows to 750,000) |
 
-## Open for the owner
+## Decided by the owner (2026-12-06)
 
-1. **Postgres only, with the signs of section 4.** Recommended: yes. The alternative is a DuckLake for derived tables in 0.12 or 0.13, on the design of "If the lake is chosen".
-2. **If later: derived tables only, as their only copy, or copies of inputs as well.** Recommended: derived tables only. It answers staleness and the second copy, at the price of a second store for every reader.
-3. **If later: whether a person's typed SQL may read the lake.** Recommended: not until a DuckDB walk and allowed list exist; dashboards' generated SQL first.
-4. **The footprint row of the spec** (`master-spec.md:701`, "Provisional"). Recommended: leave it provisional until this record is accepted, then lock it.
+1. **Postgres only, with the signs of section 4.** No lake is built; the signs reopen this record.
+2. **A later lake holds derived tables only,** as their only copy, never copies of inputs.
+3. **A person's typed SQL does not read a lake** until a DuckDB walk and allowed list of functions exist. The platform's own generated dashboard SQL comes first.
+4. **The spec's footprint row is locked:** containers, Postgres and S3-compatible file storage only, with no analytical store beside Postgres.
