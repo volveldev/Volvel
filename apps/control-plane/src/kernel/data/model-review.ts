@@ -104,6 +104,7 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["reads", "tables it reads"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
+  ["incremental", "which rows it reads"],
   ["columns", "column notes"],
   ["rules", "row rules"],
   ["indexes", "indexes"],

@@ -7,6 +7,10 @@ export {
 export {
   checkModels,
   describedColumnProblems,
+  INCREMENTAL_TYPES,
+  type IncrementalType,
+  incrementalLookback,
+  type Lookback,
   type ModelCheck,
   type ModelGraph,
   type ModelInput,

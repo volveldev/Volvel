@@ -2,6 +2,7 @@ import { modelKind, modelPlace, parseResourceFiles, renderResourceFiles } from "
 import { describe, expect, test } from "vitest";
 import {
   checkModels,
+  incrementalLookback,
   type ModelInput,
   type ModelScope,
   modelProblemText,
@@ -300,6 +301,58 @@ describe("a model's problem is said on its file's line", () => {
   });
 });
 
+describe("an incremental model (#522)", () => {
+  const model = (path: string, body: Record<string, unknown>): ModelInput => ({
+    path,
+    body: { sql: "select o.amount, o.updated_at as changed_at from orders o", ...body },
+  });
+
+  test("reads by a column the SELECT gives, and never appends", async () => {
+    const { problems } = await checkModels(
+      [
+        model("sales/rows", { incremental: { by: "updated_at" } }),
+        model("sales/log", { writeMode: "append", incremental: { by: "changed_at" } }),
+        model("sales/ok", { incremental: { by: "changed_at", lookback: "2 days" } }),
+      ],
+      tables,
+    );
+    expect(problems.map((one) => [one.model, one.field])).toEqual([
+      ["sales/rows", "/body/incremental/by"],
+      ["sales/log", "/body/incremental"],
+    ]);
+  });
+
+  test("takes a lookback that fits the column's type, with a day by default", () => {
+    expect(incrementalLookback({ by: "t" }, "timestamp")).toEqual({
+      lookback: { type: "timestamp", interval: "1 days" },
+      problems: [],
+    });
+    expect(incrementalLookback({ by: "t", lookback: "6 hours" }, "timestamp")).toMatchObject({
+      lookback: { interval: "6 hours" },
+    });
+    expect(incrementalLookback({ by: "d", lookback: "2 weeks" }, "date")).toMatchObject({
+      lookback: { type: "date", days: 14 },
+    });
+    expect(incrementalLookback({ by: "n", lookback: 500 }, "integer")).toMatchObject({
+      lookback: { type: "integer", by: 500 },
+    });
+    const said = (found: ReturnType<typeof incrementalLookback>) =>
+      found.problems.map((one) => `${one.field}: ${one.message}`);
+    expect(said(incrementalLookback({ by: "n" }, "integer"))[0]).toContain(
+      "/body/incremental/lookback: `n` is an integer, which has no lookback of its own",
+    );
+    expect(said(incrementalLookback({ by: "n", lookback: "1 day" }, "integer"))[0]).toContain(
+      "its lookback is a number",
+    );
+    expect(said(incrementalLookback({ by: "d", lookback: "6 hours" }, "date"))[0]).toContain(
+      "which has no hours",
+    );
+    expect(said(incrementalLookback({ by: "x" }, "number", "double precision"))).toEqual([
+      "/body/incremental/by: `x` is double precision. A model reads past the highest value of a timestamp, a date or an integer column: choose one of those, or cast it, as `x::date`.",
+    ]);
+  });
+});
+
 describe("a code model, checked by the same check (decision 0017)", () => {
   const output = (properties: Record<string, unknown>) => ({
     type: "object",
@@ -321,6 +374,16 @@ describe("a code model, checked by the same check (decision 0017)", () => {
       reads: ["customers"],
       ...more,
     } as ModelInput["body"],
+  });
+
+  test("may not read incrementally in 0.11: the window narrows a SELECT", async () => {
+    const { problems } = await checkModels(
+      [feed({ writeMode: "merge", mergeKey: ["order_no"], incremental: { by: "ordered_at" } })],
+      tables,
+    );
+    expect(problems.map((one) => [one.field, one.message.slice(0, 44)])).toEqual([
+      ["/body/incremental", "Only a SQL model reads incrementally for now"],
+    ]);
   });
 
   test("its inputs are its `reads` and its columns its output's, so the graph orders it", async () => {

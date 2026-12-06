@@ -210,6 +210,36 @@
           },
           "description": "For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key."
         },
+        "incremental": {
+          "type": "object",
+          "description": "Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`.",
+          "properties": {
+            "by": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "maxLength": 55,
+              "description": "The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. Volvel keeps an index on it."
+            },
+            "lookback": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]{0,5}) (minute|minutes|hour|hours|day|days|week|weeks)$"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              ],
+              "description": "How far below the highest value a run reads again, for rows that arrive late: a duration for a timestamp (`6 hours`, `2 days`), days for a date (`3 days`), a number for an integer. Default `1 day` for a timestamp or a date; an integer must say one."
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "additionalProperties": false
+        },
         "columns": {
           "type": "object",
           "description": "Notes about the derived table's columns, by name. Each must be a column the SELECT gives. The columns themselves, and their types, are the SELECT's.",

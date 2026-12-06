@@ -54,6 +54,8 @@ export interface PipelineStart {
   idempotencyKey?: string | undefined;
   retryOf?: string | undefined;
   tags?: string[];
+  /** Read every row, and replace each table whole, whatever its model's mode (decision 0019 §5). */
+  fullRefresh?: boolean | undefined;
 }
 
 /** A model, and whether a pause holds what starts it by itself. */
@@ -193,6 +195,7 @@ export async function startPipelineRun(
       idempotency_key: start.idempotencyKey ?? null,
       retry_of: start.retryOf ?? null,
       tags: start.tags ?? [],
+      full_refresh: start.fullRefresh ?? false,
       trace_id: null,
     })
     .execute();
@@ -220,7 +223,10 @@ export async function startPipelineRun(
         after: reads,
         job_id: null,
         waiting_for: null,
-        write_mode: (resource.body as unknown as ModelBody).writeMode ?? "replace",
+        // A full refresh writes as a replace of the whole table (decision 0019 §5).
+        write_mode: start.fullRefresh
+          ? "replace"
+          : ((resource.body as unknown as ModelBody).writeMode ?? "replace"),
         statement: null,
         started_at: null,
         finished_at: paused ? new Date() : null,
@@ -551,6 +557,7 @@ export async function retryPipelineRun(
       trigger: { type: "retry", detail: { retryOf: run.id } },
       retryOf: run.id,
       tags: run.tags,
+      fullRefresh: run.full_refresh,
       ...by,
     });
   }
@@ -591,6 +598,8 @@ export async function retryPipelineRun(
     },
     retryOf: run.id,
     tags: run.tags,
+    // A retry reads as the run it retries did (decision 0019 §8).
+    fullRefresh: run.full_refresh,
     ...by,
   });
 }
