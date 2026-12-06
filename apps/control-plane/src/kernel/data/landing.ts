@@ -1,4 +1,4 @@
-import { Transform, type Readable } from "node:stream";
+import { type Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip } from "node:zlib";
 import {
@@ -199,7 +199,11 @@ async function sessionOf(kernel: Kernel, holder: LandingHolder): Promise<LandedR
 
 /** Why a session takes nothing more, as the worker is told: its attempt is over. */
 function ended(session: LandedRows): HttpError {
-  if (session.status === "committed" || session.status === "writing" || session.status === "written") {
+  if (
+    session.status === "committed" ||
+    session.status === "writing" ||
+    session.status === "written"
+  ) {
     return conflict("This attempt's rows were committed. It takes no more.");
   }
   return conflict(session.error?.message ?? "This attempt's rows were dropped. It takes no more.");
@@ -324,9 +328,12 @@ export async function takeChunk(
       // A gzip stream that does not inflate is the chunk's fault, not the session's.
       const code = (error as { code?: string }).code;
       if (code === "Z_DATA_ERROR" || code === "Z_BUF_ERROR") {
-        throw Object.assign(badRequest("The chunk is not gzip: send it gzipped, or without Content-Encoding."), {
-          chunkOnly: true,
-        });
+        throw Object.assign(
+          badRequest("The chunk is not gzip: send it gzipped, or without Content-Encoding."),
+          {
+            chunkOnly: true,
+          },
+        );
       }
       throw error;
     }
@@ -613,9 +620,7 @@ export async function clearLanding(
 
 async function dropStaged(store: DataStore, sessionId: string) {
   await store.owner.transaction().execute(async (trx) => {
-    await sql
-      .raw(`drop table if exists vx_landing.${q(stagingName(sessionId))}`)
-      .execute(trx);
+    await sql.raw(`drop table if exists vx_landing.${q(stagingName(sessionId))}`).execute(trx);
     await sql`delete from vx_landing.chunk where session = ${sessionId}`.execute(trx);
   });
 }
@@ -649,7 +654,11 @@ async function holders(
       .where("id", "in", runs)
       .execute();
     for (const row of rows) {
-      found.set(`run:${row.id}`, { status: row.status, attempt: row.attempt, error: row.error?.message ?? null });
+      found.set(`run:${row.id}`, {
+        status: row.status,
+        attempt: row.attempt,
+        error: row.error?.message ?? null,
+      });
     }
   }
   return found;
@@ -697,7 +706,10 @@ async function settle(kernel: Kernel, sessions: LandedRows[]): Promise<number> {
       if (going && runGoing) continue;
       error = runGoing
         ? lapsed(holder?.error ?? null)
-        : { code: "run_ended", message: "The model run ended while its rows were landing. Nothing was written." };
+        : {
+            code: "run_ended",
+            message: "The model run ended while its rows were landing. Nothing was written.",
+          };
       if (await endSession(kernel, session, "dropped", error)) ended += 1;
     }
     // The model run fails with the session only once nothing more of it will come: the job is
@@ -711,7 +723,10 @@ async function settle(kernel: Kernel, sessions: LandedRows[]): Promise<number> {
       .where("model_run_id", "=", session.model_run_id)
       .where("id", "<>", session.id)
       .where((eb) =>
-        eb.or([eb("status", "in", ["open", "committed", "writing", "written"]), eb("id", ">", session.id)]),
+        eb.or([
+          eb("status", "in", ["open", "committed", "writing", "written"]),
+          eb("id", ">", session.id),
+        ]),
       )
       .executeTakeFirst();
     if (later) continue;
@@ -737,13 +752,15 @@ export async function sweepLanding(kernel: Kernel): Promise<number> {
     .execute()) as LandedRows[];
   // And the last session of each model run still under way that ended without its rows being
   // written (an abort, a lapse): once its job is over for good, the run fails in its words.
-  const stopped = (await sql<LandedRows>`
+  const stopped = (
+    await sql<LandedRows>`
     select distinct on (s.model_run_id) s.* from landing_session s
     join model_run m on m.id = s.model_run_id and m.status in ('queued', 'running')
     where s.created_at > now() - interval '2 days'
     order by s.model_run_id, s.id desc
     limit 500
-  `.execute(kernel.db)).rows.filter((one) => one.status === "failed" || one.status === "dropped");
+  `.execute(kernel.db)
+  ).rows.filter((one) => one.status === "failed" || one.status === "dropped");
   let done = await settle(kernel, [...open, ...stopped]);
   // Ended, or committed for a run that ended without writing them (a write lost with its replica).
   const over = await sql<{ id: string; location: string | null }>`
@@ -762,7 +779,10 @@ export async function sweepLanding(kernel: Kernel): Promise<number> {
       await clearLanding(kernel, session, "dropped");
       done += 1;
     } catch (error) {
-      kernel.log.warn({ err: error, session: session.id }, "a landing session could not be cleared");
+      kernel.log.warn(
+        { err: error, session: session.id },
+        "a landing session could not be cleared",
+      );
     }
   }
   const located = await kernel.db

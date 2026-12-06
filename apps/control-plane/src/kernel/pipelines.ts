@@ -248,11 +248,7 @@ export async function runModels(kernel: Kernel, start: PipelineStart) {
 }
 
 /** How many model runs a workspace runs at once (decision 0014 §4). */
-export async function runsAtOnce(
-  kernel: Kernel,
-  trx: Trx,
-  workspaceId: string,
-): Promise<number> {
+export async function runsAtOnce(kernel: Kernel, trx: Trx, workspaceId: string): Promise<number> {
   const found = await trx
     .selectFrom("workspace")
     .select("model_runs_at_once")

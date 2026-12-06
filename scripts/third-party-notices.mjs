@@ -30,6 +30,8 @@ export const NO_LICENSE_FILE = {
   "clean-git-ref": "Eli White",
   diff3: "Tyler Wanek",
   minimisted: "Yoshiya Hinosawa",
+  // Its README ends with the MIT license, "Copyright (c) 2013 Brian M. Carlson".
+  "pg-copy-streams": "Brian M. Carlson",
   "pg-types": "Brian M. Carlson",
   pgpass: "Hannes Hörl",
   "react-compiler-runtime": "Meta Platforms, Inc. and affiliates",

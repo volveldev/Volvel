@@ -18,7 +18,12 @@ import {
   type LogEntry,
   type TaskJob,
 } from "./context.js";
-import { ipcLanding, type LandingCall, type LandingReply, type LandingTransport } from "./landing.js";
+import {
+  ipcLanding,
+  type LandingCall,
+  type LandingReply,
+  type LandingTransport,
+} from "./landing.js";
 
 /** What the worker sends. */
 export type ToRunner =

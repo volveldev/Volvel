@@ -893,7 +893,13 @@ export interface ModelRunTable {
 }
 
 /** A landing session's status (decision 0016 §1). */
-export type LandingSessionStatus = "open" | "committed" | "writing" | "written" | "failed" | "dropped";
+export type LandingSessionStatus =
+  | "open"
+  | "committed"
+  | "writing"
+  | "written"
+  | "failed"
+  | "dropped";
 
 /** A column a landing session stages: its name, its name in the table, and its Postgres type. */
 export interface LandingColumn {

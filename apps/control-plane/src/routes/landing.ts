@@ -79,7 +79,9 @@ export function landingRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     async function heldRun(worker: WorkerScope, id: string, attempt?: number): Promise<Held> {
       const run = await activeRun(db, worker, id, attempt ?? 0);
       if (!run.model_run_id) {
-        throw forbiddenBecause("This run is not the work of a model run, so it has no rows to land.");
+        throw forbiddenBecause(
+          "This run is not the work of a model run, so it has no rows to land.",
+        );
       }
       return {
         tenantId: run.tenant_id,
@@ -93,7 +95,9 @@ export function landingRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     async function heldTaskOf(worker: WorkerScope, id: string): Promise<Held> {
       const task = await heldTask(db, worker, id);
       if (!task.subject || !isId(task.subject)) {
-        throw forbiddenBecause("This task is not the work of a model run, so it has no rows to land.");
+        throw forbiddenBecause(
+          "This task is not the work of a model run, so it has no rows to land.",
+        );
       }
       return {
         tenantId: task.tenant_id,

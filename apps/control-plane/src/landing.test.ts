@@ -8,8 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { stagingName, sweepLanding } from "./kernel/data/landing.js";
 import { createModelRun } from "./kernel/data/model-run.js";
-import { cancelPipelineRun, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { queueTask, sweepTasks } from "./kernel/execution/tasks.js";
+import { cancelPipelineRun, runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -82,7 +82,10 @@ async function deploy() {
     manifests: [ORDERS, SCRIPT, LISTENER, ...MODELS],
     code: "export const sink = { execute: async () => ({}) };\n",
   };
-  const stored = await alice.post(`${ws()}/bundles`, { ...unsigned, digest: bundleDigest(unsigned) });
+  const stored = await alice.post(`${ws()}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
   expect(stored.status, JSON.stringify(stored.body)).toBe(201);
   const deployed = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
   expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
@@ -264,7 +267,9 @@ async function rowsOf(path: string): Promise<Any[]> {
 
 async function tableId(path: string): Promise<string> {
   return (
-    await (await store()).owner
+    await (
+      await store()
+    ).owner
       .selectFrom("data_table")
       .select("id")
       .where("workspace_id", "=", dev)
@@ -356,7 +361,10 @@ describe("a landing session", () => {
       { region: "north", amount: 1 },
       { region: "south", amount: 2 },
     ]);
-    expect(await ended(first.modelRunId)).toMatchObject({ status: "succeeded", rows_inserted: "2" });
+    expect(await ended(first.modelRunId)).toMatchObject({
+      status: "succeeded",
+      rows_inserted: "2",
+    });
     const next = await underWay("landed/merge");
     await landRows(next.transport, [
       { region: "north", amount: 1 },
@@ -659,10 +667,22 @@ describe("a landing session", () => {
     expect(await read(undefined)).toBe(0);
     expect(await read({ principal: "", all: true, groups: [], attrs: {} })).toBe(0);
     expect(
-      await read({ principal: "", all: true, groups: [], attrs: {}, build: await tableId("landed/append") }),
+      await read({
+        principal: "",
+        all: true,
+        groups: [],
+        attrs: {},
+        build: await tableId("landed/append"),
+      }),
     ).toBe(0);
     expect(
-      await read({ principal: "", all: true, groups: [], attrs: {}, build: await tableId("landed/replace") }),
+      await read({
+        principal: "",
+        all: true,
+        groups: [],
+        attrs: {},
+        build: await tableId("landed/replace"),
+      }),
     ).toBe(3);
     // The data role may not write it.
     await expect(
@@ -681,7 +701,11 @@ describe("a landing session", () => {
     const started = await alice.post(`${ws()}/runs`, { script: "sink", input: {} });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
     const runId = started.body.id as string;
-    await t.db.updateTable("run").set({ model_run_id: modelRunId }).where("id", "=", runId).execute();
+    await t.db
+      .updateTable("run")
+      .set({ model_run_id: modelRunId })
+      .where("id", "=", runId)
+      .execute();
     // The table's events started runs of the listener before it: claimed until ours comes.
     let job: Any;
     for (let i = 0; i < 50 && job?.runId !== runId; i += 1) {
@@ -730,7 +754,9 @@ describe("a landing session", () => {
     const old = Date.now() - 2 * 60 * 60_000;
     const hex = old.toString(16).padStart(12, "0");
     const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-7000-8000-000000000001`;
-    await sql.raw(`create unlogged table vx_landing.${stagingName(id)} (a text)`).execute(data.owner);
+    await sql
+      .raw(`create unlogged table vx_landing.${stagingName(id)} (a text)`)
+      .execute(data.owner);
     await sweepLanding(t.kernel);
     expect(await staged(id)).toBe(false);
   });
@@ -747,7 +773,11 @@ test.skipIf(!process.env.VX_LANDING_MEASURE)(
     const began = Date.now();
     const lander = await Lander.open(transport);
     for (let at = 0; at < 1_000_000; at += 1) {
-      await lander.write({ region: `region ${at % 97}`, amount: at, status: at % 3 ? "paid" : "open" });
+      await lander.write({
+        region: `region ${at % 97}`,
+        amount: at,
+        status: at % 3 ? "paid" : "open",
+      });
     }
     const totals = await lander.commit();
     const landed = Date.now();
@@ -756,8 +786,8 @@ test.skipIf(!process.env.VX_LANDING_MEASURE)(
     `.execute((await store()).owner);
     const run = await ended(modelRunId);
     const written = Date.now();
-    process.stderr.write(`${
-      JSON.stringify({
+    process.stderr.write(
+      `${JSON.stringify({
         totals,
         landMs: landed - began,
         writeMs: written - landed,

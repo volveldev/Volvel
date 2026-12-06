@@ -338,7 +338,11 @@ export async function modelTarget(
       `The model "${resource.path}" has no table: deploy it again to build one.`,
     );
   }
-  const types = await columnTypes(store.owner, workspaceSchema(run.workspace_id), table.physicalName);
+  const types = await columnTypes(
+    store.owner,
+    workspaceSchema(run.workspace_id),
+    table.physicalName,
+  );
   const columns = table.columns
     .filter((column) => column.status === "active")
     .map((column) => ({
@@ -353,7 +357,8 @@ export async function modelTarget(
 const sameColumns = (a: LandingColumn[], b: LandingColumn[]) =>
   a.length === b.length &&
   a.every(
-    (one, at) => one.name === b[at]?.name && one.physical === b[at]?.physical && one.type === b[at]?.type,
+    (one, at) =>
+      one.name === b[at]?.name && one.physical === b[at]?.physical && one.type === b[at]?.type,
   );
 
 /**

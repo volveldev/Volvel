@@ -125,7 +125,9 @@ describe("a lander", () => {
       'Row 1 has "nope", which the table has no column for.',
     );
     await expect(lander.write({ name: "y".repeat(500) })).rejects.toThrow(/Row 1 is .* MB as CSV/);
-    await expect(lander.writeText(["1"])).rejects.toThrow("Row 1 has 1 values; the table has 4 columns.");
+    await expect(lander.writeText(["1"])).rejects.toThrow(
+      "Row 1 has 1 values; the table has 4 columns.",
+    );
   });
 
   it("writes a reader's text as it is, in the session's order", async () => {
@@ -155,10 +157,14 @@ describe("a lander", () => {
         return undefined;
       },
     });
-    const totals = await landRows(transport, Array.from({ length: 30 }, (_, id) => ({ id })), {
-      chunkRows: 10,
-      backoffMs: 5,
-    });
+    const totals = await landRows(
+      transport,
+      Array.from({ length: 30 }, (_, id) => ({ id })),
+      {
+        chunkRows: 10,
+        backoffMs: 5,
+      },
+    );
     expect(totals).toEqual({ chunks: 3, rows: 30 });
     expect([...tries.entries()].sort()).toEqual([
       [1, 3],

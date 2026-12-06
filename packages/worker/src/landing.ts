@@ -167,7 +167,11 @@ export class Lander {
   #failure: Error | undefined;
   #ended = false;
 
-  private constructor(session: LandingSession, transport: LandingTransport, options: LanderOptions) {
+  private constructor(
+    session: LandingSession,
+    transport: LandingTransport,
+    options: LanderOptions,
+  ) {
     this.session = session.session;
     this.columns = session.columns;
     this.#transport = transport;
@@ -231,7 +235,9 @@ export class Lander {
   }
 
   /** Writes many rows by column name. */
-  async writeMany(rows: Iterable<Record<string, unknown>> | AsyncIterable<Record<string, unknown>>) {
+  async writeMany(
+    rows: Iterable<Record<string, unknown>> | AsyncIterable<Record<string, unknown>>,
+  ) {
     for await (const row of rows) await this.write(row);
   }
 
@@ -306,7 +312,10 @@ export class Lander {
         if (status !== undefined && status < 500) throw error;
         failed += 1;
         if (failed >= this.#options.tries) throw error;
-        await sleep(Math.min(this.#options.backoffMs * 2 ** (failed - 1), 8000), this.#options.signal);
+        await sleep(
+          Math.min(this.#options.backoffMs * 2 ** (failed - 1), 8000),
+          this.#options.signal,
+        );
       }
     }
   }
@@ -327,7 +336,8 @@ export class Lander {
       } catch (error) {
         const status = (error as LandingError).status;
         if (failed > 0 && status === 409) return totals;
-        if ((status !== undefined && status < 500) || failed + 1 >= this.#options.tries) throw error;
+        if ((status !== undefined && status < 500) || failed + 1 >= this.#options.tries)
+          throw error;
         await sleep(Math.min(this.#options.backoffMs * 2 ** failed, 8000), this.#options.signal);
       }
     }
@@ -412,7 +422,11 @@ export function httpLanding(options: {
   const json = { "content-type": "application/json" };
   return {
     async open() {
-      const response = await request("", { method: "POST", headers: json, body: "{}" }, "Opening the landing");
+      const response = await request(
+        "",
+        { method: "POST", headers: json, body: "{}" },
+        "Opening the landing",
+      );
       return (await response.json()) as LandingSession;
     },
     async chunk(session, sequence, body, firstRow) {
@@ -510,7 +524,9 @@ export async function answerLanding(
       ok: false,
       message: failed.message ?? String(error),
       ...(failed.status !== undefined ? { status: failed.status } : {}),
-      ...(failed.retryAfterSeconds !== undefined ? { retryAfterSeconds: failed.retryAfterSeconds } : {}),
+      ...(failed.retryAfterSeconds !== undefined
+        ? { retryAfterSeconds: failed.retryAfterSeconds }
+        : {}),
     };
   }
 }
