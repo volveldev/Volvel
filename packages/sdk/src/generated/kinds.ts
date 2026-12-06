@@ -1276,6 +1276,13 @@ export type ModelBody = {
     /** What a run that reads every row does with a key the SELECT no longer gives: `close` its current version (the default), or `keep` it current. A run that reads a window never closes a key for being absent. */
     gone?: "close" | "keep";
   };
+  /** Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`. */
+  incremental?: {
+    /** The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. Volvel keeps an index on it. */
+    by: string;
+    /** How far below the highest value a run reads again, for rows that arrive late: a duration for a timestamp (`6 hours`, `2 days`), days for a date (`3 days`), a number for an integer. Default `1 day` for a timestamp or a date; an integer must say one. */
+    lookback?: string | number;
+  };
   /** Notes about the derived table's columns, by name. Each must be a column the SELECT gives. The columns themselves, and their types, are the SELECT's. */
   columns?: {
     [name: string]: {

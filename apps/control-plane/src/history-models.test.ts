@@ -3,6 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
 import { createModelRun, runModel } from "./kernel/data/model-run.js";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -528,5 +529,102 @@ describe("changing the mode", () => {
     expect(versions.length).toBeGreaterThan(0);
     for (const one of versions) expect(one.is_current).toBe(true);
     expect(await run("dim/switch")).toMatchObject({ status: "succeeded", rows_inserted: "0" });
+  });
+});
+
+/** Runs the `models` step until nothing is queued or running, as the background loop would. */
+async function drain() {
+  for (let i = 0; i < 50; i += 1) {
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const going = await t.db
+      .selectFrom("model_run")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .where("status", "in", ["waiting", "queued", "running"])
+      .executeTakeFirst();
+    if (!going) return;
+  }
+  throw new Error("the model runs did not end");
+}
+
+describe("an incremental history", () => {
+  const RECENT = manifest("model", "dim/recent", {
+    sql: "select code, region, changed from customers where code >= 10",
+    writeMode: "history",
+    mergeKey: ["code"],
+    incremental: { by: "changed", lookback: "1 hour" },
+  });
+
+  test("reads a window, closes no key it did not read, and changes `by` in place", async () => {
+    const made = await alice.post(`${ws()}/rows/customers`, {
+      rows: [
+        { code: 10, name: "Di", region: "north", changed: "2026-12-02T10:00:00Z" },
+        { code: 11, name: "Ed", region: "south", changed: "2026-12-02T10:00:00Z" },
+        { code: 12, name: "Fa", region: "east", changed: "2026-11-20T10:00:00Z" },
+      ],
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await deploy([RECENT]);
+    // The first run reads every row: the table holds no `changed` yet.
+    const first = await run("dim/recent");
+    expect(first).toMatchObject({ status: "succeeded", rows_inserted: "3", window_from: null });
+
+    // Ed moves; Fa is gone, but before the window, so it is not read and stays current.
+    await change("region = 'west', changed = '2026-12-02T10:30:00Z'", "code = 11");
+    await remove("code = 12");
+    const moved = await run("dim/recent");
+    expect(moved).toMatchObject({
+      status: "succeeded",
+      rows_closed: "1",
+      rows_inserted: "1",
+      rows_gone: "0",
+    });
+    expect(moved.window_from).not.toBeNull();
+    expect(moved.statement).toContain("$1");
+    expect(moved.statement).not.toContain("vx_gone");
+    let versions = await versionsOf("dim/recent");
+    expect(versions.find((one) => one.code === 12)?.is_current).toBe(true);
+    expect(versions.filter((one) => one.code === 11).map((one) => one.region)).toEqual([
+      "south",
+      "west",
+    ]);
+
+    // Only `changed` moves for Di: in place, never a new version.
+    await change("changed = '2026-12-02T10:45:00Z'", "code = 10");
+    const touched = await run("dim/recent");
+    expect(touched).toMatchObject({ status: "succeeded", rows_updated: "1", rows_inserted: "0" });
+    versions = await versionsOf("dim/recent");
+    const di = versions.filter((one) => one.code === 10);
+    expect(di).toHaveLength(1);
+    expect(di[0].changed).toBe("2026-12-02T10:45:00.000Z");
+  });
+
+  test("a full refresh is a full read written as history: it closes gone keys and keeps every version", async () => {
+    const started = await alice.post(`${ws()}/models/run`, { model: "dim/recent", full: true });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    await drain();
+    const detail = (await alice.get(`${ws()}/pipeline-runs/${started.body.pipelineRun.id}`)).body;
+    const [one] = detail.modelRuns;
+    expect(one).toMatchObject({ status: "succeeded", writeMode: "history" });
+    expect(one.rows).toMatchObject({ inserted: 0, deleted: 0, closed: 0, gone: 1 });
+    expect(one.statement).not.toContain("$1");
+    const versions = await versionsOf("dim/recent");
+    expect(versions.filter((v) => v.code === 11)).toHaveLength(2);
+    expect(versions.find((v) => v.code === 12)?.is_current).toBe(false);
+  });
+
+  test("refuses `by` in `track`", async () => {
+    const refused = await deployed([
+      manifest("model", "dim/recent", {
+        ...(RECENT.body as Record<string, unknown>),
+        history: { track: ["region", "changed"] },
+      }),
+    ]);
+    expect(refused.status).not.toBe(201);
+    expect(JSON.stringify(refused.body)).toContain(
+      "is what an incremental model reads new rows by",
+    );
+    models.set("dim/recent", RECENT);
   });
 });

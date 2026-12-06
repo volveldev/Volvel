@@ -1694,6 +1694,25 @@ export const MODEL_TEST_TYPES = ["not_null", "unique", "accepted_values", "refer
 export const MODEL_INPUTS_QUIET_SECONDS = 60;
 export const MODEL_INPUTS_LONGEST_WAIT_SECONDS = 600;
 
+/**
+ * How far below the highest value an incremental model reads again (decision 0019 §1): a duration
+ * for a timestamp or a date (`2 days`, `6 hours`), a number for an integer.
+ */
+export const MODEL_LOOKBACK_PATTERN =
+  "^(0|[1-9][0-9]{0,5}) (minute|minutes|hour|hours|day|days|week|weeks)$";
+
+/** A lookback written as a duration, in its parts: `2 days` is 2 and `day`. */
+export function lookbackParts(
+  lookback: string,
+): { amount: number; unit: "minute" | "hour" | "day" | "week" } | undefined {
+  const found = new RegExp(MODEL_LOOKBACK_PATTERN).exec(lookback);
+  if (!found) return undefined;
+  return {
+    amount: Number(found[1]),
+    unit: (found[2] as string).replace(/s$/, "") as "minute" | "hour" | "day" | "week",
+  };
+}
+
 /** The most SQL one model may hold, in characters: as much as a saved query. */
 export const MAX_MODEL_SQL_LENGTH = 20000;
 
@@ -1770,6 +1789,28 @@ export const modelKind: KindDefinition = {
               "What a run that reads every row does with a key the SELECT no longer gives: `close` its current version (the default), or `keep` it current. A run that reads a window never closes a key for being absent.",
           },
         },
+        additionalProperties: false,
+      },
+      incremental: {
+        type: "object",
+        description:
+          "Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`.",
+        properties: {
+          by: {
+            ...modelColumn,
+            description:
+              "The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. Volvel keeps an index on it.",
+          },
+          lookback: {
+            oneOf: [
+              { type: "string", pattern: MODEL_LOOKBACK_PATTERN },
+              { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+            ],
+            description:
+              "How far below the highest value a run reads again, for rows that arrive late: a duration for a timestamp (`6 hours`, `2 days`), days for a date (`3 days`), a number for an integer. Default `1 day` for a timestamp or a date; an integer must say one.",
+          },
+        },
+        required: ["by"],
         additionalProperties: false,
       },
       columns: {
@@ -1991,6 +2032,14 @@ export interface ModelHistory {
   gone?: (typeof HISTORY_GONE)[number];
 }
 
+/** How an incremental model reads (decision 0019 §1). */
+export interface ModelIncremental {
+  /** A column the SELECT gives: a timestamp, a date or an integer. */
+  by: string;
+  /** A duration (`2 days`) for a timestamp or a date, a number for an integer. */
+  lookback?: string | number;
+}
+
 /** The body of a `model` manifest, version 1. */
 export interface ModelBody {
   description?: string;
@@ -2001,6 +2050,8 @@ export interface ModelBody {
   mergeKey?: string[];
   /** For `history` only: how versions are kept (decision 0020). */
   history?: ModelHistory;
+  /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
+  incremental?: ModelIncremental;
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   /** The derived table's row rules, in the shapes of a table's `policy`. */

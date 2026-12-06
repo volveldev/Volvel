@@ -116,6 +116,44 @@ test("run <model> starts the run, says what it runs, and follows each model to t
   );
 });
 
+test("--full-refresh asks for one, and an incremental model says which rows it read (#522)", async () => {
+  const window = { by: "changed_at", from: null, to: null, watermark: "2026-12-05 19:58:00+00" };
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "succeeded", models: ["orders"], fullRefresh: true }),
+      modelRuns: [
+        modelRun("m1", "orders", "succeeded", {
+          rows: { inserted: 5, updated: 0, deleted: 4 },
+          window,
+        }),
+      ],
+    },
+  ];
+  const result = await cli(["run", "orders", "--full-refresh"]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toEqual({ model: "orders", full: true });
+  expect(result.out).toContain(
+    "orders: succeeded. 5 inserted, 0 updated, 4 deleted. Read every row: a full refresh. Highest kept: 2026-12-05 19:58:00+00.",
+  );
+  peeked = true;
+  pipelineReads = [
+    {
+      pipelineRun: pipelineRun({ status: "succeeded", models: ["orders"] }),
+      modelRuns: [
+        modelRun("m1", "orders", "succeeded", {
+          rows: { inserted: 1, updated: 2, deleted: 0 },
+          window: { ...window, from: "2026-12-04 19:58:00+00", to: "2026-12-05 20:00:00+00" },
+        }),
+      ],
+    },
+  ];
+  const json = await cli(["run", "orders", "--json"]);
+  expect(JSON.parse(json.out.split("\n").at(-1) as string).modelRuns[0].window).toMatchObject({
+    by: "changed_at",
+    from: "2026-12-04 19:58:00+00",
+  });
+});
+
 test("every request carries x-volvel-client: cli", async () => {
   await cli(["run", "orders", "--no-wait"]);
   expect(calls.length).toBeGreaterThan(1);

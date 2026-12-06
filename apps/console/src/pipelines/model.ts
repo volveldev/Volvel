@@ -35,6 +35,8 @@ export interface ModelBody {
   mergeKey?: string[];
   /** For a history (decision 0020): what dates a change, what opens a version, what a full read closes. */
   history?: { at?: string; track?: string[]; gone?: "close" | "keep" };
+  /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
+  incremental?: { by: string; lookback?: string | number };
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   rules?: Rules;
@@ -83,6 +85,7 @@ export function tidyModel(body: ModelBody): ModelBody {
     };
     if (Object.keys(kept).length > 0) out.history = kept;
   }
+  if (body.incremental?.by) out.incremental = body.incremental;
   const columns = Object.fromEntries(
     Object.entries(body.columns ?? {})
       .map(([name, note]) => [
