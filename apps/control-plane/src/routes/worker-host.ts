@@ -1,12 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { Type } from "typebox";
+import { sourceReach } from "../kernel/data/sources.js";
 import {
   claimManagedSlot,
   endManagedSlot,
   tenantsNeedingWorkers,
 } from "../kernel/execution/supervisor.js";
-import { sourceReach } from "../kernel/data/sources.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id, NoContent } from "./shared.js";

@@ -6,8 +6,8 @@ import { newId, sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { LIMIT_GRACE_SECONDS, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
 import { bindSource } from "./kernel/data/sources.js";
+import { LIMIT_GRACE_SECONDS, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
 import { queueTask, sweepTasks } from "./kernel/execution/tasks.js";
 import { fireDueSchedules } from "./kernel/execution/triggers.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -1278,8 +1278,8 @@ describe("the worker protocol", () => {
 
   test("a task that reads a data source is given that one source while it is held, audited without the password (decision 0018)", async () => {
     const ours = protocol(
-      (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "ours for sources" }))
-        .body.token,
+      (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "ours for sources" })).body
+        .token,
     );
     const theirs = protocol(
       (
@@ -1316,7 +1316,11 @@ describe("the worker protocol", () => {
       // A worker that does not take the kind is not given it.
       expect((await ours.claim(undefined, ["test-connection"])).body).toEqual({ job: null });
       const job = (await ours.claim(undefined, ["extract"])).body.job;
-      expect(job).toMatchObject({ kind: "extract", taskId: extract.id, request: { source: "records" } });
+      expect(job).toMatchObject({
+        kind: "extract",
+        taskId: extract.id,
+        request: { source: "records" },
+      });
       const taskPath = `/tasks/${job.taskId}`;
 
       // The one source it names, with its password, and nothing of any other.
@@ -1962,15 +1966,17 @@ describe("managed workers", () => {
 
       // Where the tenant's sources are goes with the lease, for the host to open to its worker
       // alone inside WORKER_SOURCE_ALLOW (decision 0018 §4). Never its password.
-      await t.db.transaction().execute((trx) =>
-        bindSource(
-          t.kernel,
-          trx,
-          { tenantId: tenant, workspaceId: dev, path: "hosted-records" },
-          { host: "Records.Internal", port: 6432, database: "old", user: "reader" },
-          "hosted-password",
-        ),
-      );
+      await t.db
+        .transaction()
+        .execute((trx) =>
+          bindSource(
+            t.kernel,
+            trx,
+            { tenantId: tenant, workspaceId: dev, path: "hosted-records" },
+            { host: "Records.Internal", port: 6432, database: "old", user: "reader" },
+            "hosted-password",
+          ),
+        );
       const id = await start("greet", { name: "Hosted" });
       const leased = await lease(token);
       const given = leased.json().lease;

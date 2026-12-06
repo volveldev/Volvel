@@ -210,7 +210,9 @@ describe("a tenant's data sources, opened to its own worker (decision 0018)", ()
       "insert rule inet volvel_workers workers meta skuid 10001 ip daddr . tcp dport @slot10001_4 accept",
     );
     expect(statements).not.toMatch(/^add rule/m);
-    expect(statements).toContain("add element inet volvel_workers slot10001_4 { 10.20.0.5 . 5432 }");
+    expect(statements).toContain(
+      "add element inet volvel_workers slot10001_4 { 10.20.0.5 . 5432 }",
+    );
   });
 
   test("only what WORKER_SOURCE_ALLOW lists is opened, on the source's port; never loopback or the machine's own", async () => {

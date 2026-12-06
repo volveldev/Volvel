@@ -93,9 +93,11 @@ describe("a worker's reader of a Postgres data source", () => {
   test("describes columns by Postgres's own type name: an enum, a domain as its base, an array, the key", async () => {
     const read = openSourceReader("old-records", source);
     try {
-      const [visits, keyless] = await read.describe(["visits", "keyless"]).then((tables) =>
-        ["visits", "keyless"].map((one) => tables.find((table) => table.name === one)),
-      );
+      const [visits, keyless] = await read
+        .describe(["visits", "keyless"])
+        .then((tables) =>
+          ["visits", "keyless"].map((one) => tables.find((table) => table.name === one)),
+        );
       expect(visits?.key).toBe("id");
       expect(keyless?.key).toBeNull();
       const column = (named: string) => visits?.columns.find((one) => one.name === named);
@@ -165,9 +167,7 @@ describe("a worker's reader of a Postgres data source", () => {
         if (sizes.length === 1) {
           await changer.query("update visits set amount = amount + 1000 where id > 60");
           await changer.query("delete from visits where id = 100");
-          await changer.query(
-            "insert into visits (id, amount, at) values (999, 1, now())",
-          );
+          await changer.query("insert into visits (id, amount, at) values (999, 1, now())");
         }
       }
       expect(sizes).toEqual([50, 50, 20]);
@@ -273,7 +273,7 @@ describe("a managed worker reaches a private source only where it is allowed (de
       { allowance: { allow: "", setting: "WORKER_SOURCE_ALLOW" } },
     );
     const error = await read.describe().catch((caught: Error) => caught);
-    expect((error as Error).message).toContain('is at localhost, a private address');
+    expect((error as Error).message).toContain("is at localhost, a private address");
     expect((error as Error).message).not.toContain("127.0.0.1");
   });
 
@@ -281,7 +281,9 @@ describe("a managed worker reaches a private source only where it is allowed (de
     const read = openSourceReader("old-records", source, {
       allowance: { allow: "127.0.0.0/8, ::1/128, localhost", setting: "WORKER_SOURCE_ALLOW" },
     });
-    await expect(read.describe()).rejects.toThrow("An operator can allow it with WORKER_SOURCE_ALLOW.");
+    await expect(read.describe()).rejects.toThrow(
+      "An operator can allow it with WORKER_SOURCE_ALLOW.",
+    );
   });
 
   test("beside the control plane, the instance's EGRESS_ALLOW is the list, as for the control plane's own reads", async () => {

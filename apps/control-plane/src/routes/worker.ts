@@ -546,7 +546,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const task = await heldTask(db, worker, params.id);
         const named = task.request.source;
         if (!SOURCE_TASK_KINDS.includes(task.kind) || typeof named !== "string") {
-          throw forbiddenBecause("This task does not read a data source, so it may not ask for one.");
+          throw forbiddenBecause(
+            "This task does not read a data source, so it may not ask for one.",
+          );
         }
         const path = await pathNow(db, task.workspace_id, named, "data_source");
         const source = await servedSource(kernel, db, {

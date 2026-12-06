@@ -42,7 +42,11 @@
   },
   "overrides": [
     {
-      "includes": ["packages/db/**"],
+      "includes": [
+        "packages/db/**",
+        "packages/worker/src/source.ts",
+        "packages/worker/src/source.test.ts"
+      ],
       "linter": {
         "rules": {
           "style": {

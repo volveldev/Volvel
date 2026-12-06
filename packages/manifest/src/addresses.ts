@@ -59,7 +59,10 @@ export interface AddressAllow {
  * and `WORKER_SOURCE_ALLOW` are written. Answers the words of the first entry that is neither,
  * naming `setting`.
  */
-export function parseAddressAllow(value: string | undefined, setting: string): AddressAllow | string {
+export function parseAddressAllow(
+  value: string | undefined,
+  setting: string,
+): AddressAllow | string {
   const allow: AddressAllow = { networks: [], hosts: [] };
   for (const raw of (value ?? "").split(",")) {
     const entry = raw.trim();

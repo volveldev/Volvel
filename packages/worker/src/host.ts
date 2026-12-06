@@ -445,7 +445,10 @@ export class WorkerHost {
           // So that a task refuses a private source the host does not open, with words that
           // say who can open it, before it tries to connect.
           ...(reach
-            ? { VOLVEL_SOURCE_ALLOW: reach.allow, VOLVEL_SOURCE_ALLOW_SETTING: "WORKER_SOURCE_ALLOW" }
+            ? {
+                VOLVEL_SOURCE_ALLOW: reach.allow,
+                VOLVEL_SOURCE_ALLOW_SETTING: "WORKER_SOURCE_ALLOW",
+              }
             : {}),
         },
         stdio: ["pipe", "pipe", "pipe"],

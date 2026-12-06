@@ -14,16 +14,12 @@
 import { lookup as dnsLookup } from "node:dns";
 import { isIP, type LookupFunction, Socket } from "node:net";
 import {
-  AddressGuard,
-  isLoopbackAddress,
-  parseAddressAllow,
-} from "@volvel/manifest/addresses";
-import {
   type SourceProblem,
   sourceAddressRefused,
   sourceChanged,
   sourceProblem,
 } from "@volvel/manifest";
+import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
 import pg from "pg";
 
 /** A bound source, as the control plane serves it to a task that reads it. */
@@ -249,7 +245,11 @@ export function openSourceReader(
     const cause = (error as { cause?: unknown }).cause;
     if (error instanceof AddressRefused || cause instanceof AddressRefused) {
       return new SourceError(
-        sourceAddressRefused(path, source.host, options.allowance?.setting ?? "WORKER_SOURCE_ALLOW"),
+        sourceAddressRefused(
+          path,
+          source.host,
+          options.allowance?.setting ?? "WORKER_SOURCE_ALLOW",
+        ),
       );
     }
     const problem = sourceProblem(path, error);
@@ -391,7 +391,8 @@ export function openSourceReader(
       let summary: ReadSummary | undefined;
       const fetchRows = readOptions.fetchRows ?? FETCH_ROWS;
       async function* chunks(): AsyncGenerator<SourceRow[]> {
-        if (busy) throw new Error("The source's connection is in use by a read that has not ended.");
+        if (busy)
+          throw new Error("The source's connection is in use by a read that has not ended.");
         busy = true;
         let db: pg.Client | undefined;
         let ended = false;
@@ -403,7 +404,8 @@ export function openSourceReader(
           if (readOptions.expect) {
             const [now] = await describeIn(db, [table]);
             const gone = readOptions.expect.some(
-              (column) => now?.columns.find((one) => one.name === column.name)?.type !== column.type,
+              (column) =>
+                now?.columns.find((one) => one.name === column.name)?.type !== column.type,
             );
             if (!now || gone) throw new SourceError(sourceChanged(path, table));
           }

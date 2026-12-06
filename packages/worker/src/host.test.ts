@@ -401,11 +401,15 @@ setTimeout(() => process.exit(0), 600);
     const uid = self().uid;
     // Before the worker starts: its user's own sets, a rule for its user alone, and the source
     // inside WORKER_SOURCE_ALLOW on its port. 10.9.0.4 is not in the list, so it is not opened.
-    expect(loaded[0]).toContain(`add set inet volvel_workers slot${uid}_4 { type ipv4_addr . inet_service; }`);
+    expect(loaded[0]).toContain(
+      `add set inet volvel_workers slot${uid}_4 { type ipv4_addr . inet_service; }`,
+    );
     expect(loaded[0]).toContain(
       `insert rule inet volvel_workers workers meta skuid ${uid} ip daddr . tcp dport @slot${uid}_4 accept`,
     );
-    expect(loaded[0]).toContain(`add element inet volvel_workers slot${uid}_4 { 10.20.0.5 . 5432 }`);
+    expect(loaded[0]).toContain(
+      `add element inet volvel_workers slot${uid}_4 { 10.20.0.5 . 5432 }`,
+    );
     expect(loaded[0]).not.toContain("10.9.0.4");
     // A source bound while the worker lives is opened at the next refresh, and the old one closed.
     expect(loaded).toContainEqual(
@@ -426,7 +430,13 @@ setTimeout(() => process.exit(0), 600);
 
   test("a user whose sources cannot be closed is not given to another worker (decision 0018)", async () => {
     leases = [
-      { id: "a", tenantId: "t-a", token: "vxw_a", idleExitSeconds: 1, reach: [{ host: "10.20.0.5", port: 5432 }] },
+      {
+        id: "a",
+        tenantId: "t-a",
+        token: "vxw_a",
+        idleExitSeconds: 1,
+        reach: [{ host: "10.20.0.5", port: 5432 }],
+      },
       { id: "b", tenantId: "t-b", token: "vxw_b", idleExitSeconds: 1 },
     ];
     let calls = 0;
@@ -466,7 +476,9 @@ setTimeout(() => process.exit(0), 600);
     for (let i = 0; i < 100 && ended.length < 2; i++) await sleep(50);
     await host.stop(1);
     await running;
-    expect(logged).toContain("a worker's data sources could not be closed: its user is not given again");
+    expect(logged).toContain(
+      "a worker's data sources could not be closed: its user is not given again",
+    );
     // The second tenant's worker had another user than the first's.
     expect(users).toEqual([50000, 50001]);
   });

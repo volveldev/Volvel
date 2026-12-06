@@ -196,10 +196,14 @@ export class SlotReach {
       this.#holding.set(uid, JSON.stringify({ v4: [], v6: [] }));
       return true;
     } catch (error) {
-      this.#log("error", "a worker's data sources could not be closed: its user is not given again", {
-        uid,
-        error: (error as Error).message,
-      });
+      this.#log(
+        "error",
+        "a worker's data sources could not be closed: its user is not given again",
+        {
+          uid,
+          error: (error as Error).message,
+        },
+      );
       return false;
     }
   }
