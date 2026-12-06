@@ -1,5 +1,6 @@
 import {
   Background,
+  ControlButton,
   Controls,
   type Edge,
   type OnNodesChange,
@@ -7,6 +8,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
+import { fitAcross } from "../flowCanvas.ts";
 import { glide } from "../kit/motion.ts";
 import { useLook } from "../theme.ts";
 import { CANVAS_COLORS, type CanvasNode, edgeTypes, nodeTypes } from "./FlowCanvasParts.tsx";
@@ -23,6 +25,40 @@ import "@xyflow/react/dist/style.css";
 
 /** Whole graph in view, never smaller than text can be read at: a long one is panned, not shrunk. */
 export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
+
+/**
+ * Where the canvas looks to show a graph whole: its whole drawing in view, at a zoom between
+ * `FIT`'s, centred. A graph wider than the frame at the least zoom text can be read at (a long
+ * one on a phone) is not shrunk past reading: drawn left to right it opens on its first column,
+ * where what runs first is; drawn downwards it is as wide as the screen, from its top (#159). The
+ * fit button of every read-only canvas and a pipeline graph's opening both look by it (#506).
+ */
+export function readableView(
+  bounds: { x: number; y: number; width: number; height: number },
+  frame: { width: number; height: number },
+  direction: "horizontal" | "vertical" = "horizontal",
+  margin = 16,
+): { x: number; y: number; zoom: number } {
+  const room = 1 - (2 * Number.parseFloat(FIT.padding)) / 100;
+  const zoom = Math.min(
+    FIT.maxZoom,
+    Math.max(
+      FIT.minZoom,
+      Math.min(
+        (frame.width * room) / Math.max(1, bounds.width),
+        (frame.height * room) / Math.max(1, bounds.height),
+      ),
+    ),
+  );
+  const centred = {
+    zoom,
+    x: frame.width / 2 - (bounds.x + bounds.width / 2) * zoom,
+    y: frame.height / 2 - (bounds.y + bounds.height / 2) * zoom,
+  };
+  if (bounds.width * zoom <= frame.width - 2 * margin) return centred;
+  if (direction === "vertical") return fitAcross(bounds, frame, margin);
+  return { ...centred, x: margin - bounds.x * zoom };
+}
 
 /**
  * The cards in the order they are read, which is the order Tab goes through them (#491): along
@@ -118,6 +154,7 @@ export function CanvasFrame({
   // measured again, and would stay hidden: so the sizes the canvas measured are kept here and
   // handed back with each card.
   const sizes = useRef(new Map<string, { width: number; height: number }>());
+  const box = useRef<HTMLDivElement>(null);
   const sized = useMemo(
     () =>
       (movable ? nodes : inReadingOrder(nodes, direction)).map((node) => {
@@ -135,6 +172,7 @@ export function CanvasFrame({
   };
   return (
     <div
+      ref={box}
       style={{ height }}
       className="overflow-hidden rounded-control bg-sunken vx-no-handles"
       data-testid={testId}
@@ -167,10 +205,29 @@ export function CanvasFrame({
       >
         {children}
         <Background />
-        <Controls
-          showInteractive={false}
-          onFitView={() => canvas?.fitView({ ...FIT, duration: glide(200) })}
-        >
+        {/* xyflow's own fit button fits as well as calling back, and its fit, queued for the next
+            render, lands last: so the fit is this button, which only looks by `readableView`. */}
+        <Controls showInteractive={false} showFitView={false}>
+          <ControlButton
+            className="react-flow__controls-fitview"
+            onClick={() => {
+              if (!canvas) return;
+              const frame = box.current?.getBoundingClientRect();
+              const drawn = canvas.getNodes();
+              if (!frame || frame.width === 0 || drawn.length === 0)
+                return void canvas.fitView({ ...FIT, duration: glide(200) });
+              void canvas.setViewport(
+                readableView(canvas.getNodesBounds(drawn), frame, direction),
+                { duration: glide(200) },
+              );
+            }}
+            aria-label="Fit View"
+            title="Fit View"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 30" aria-hidden="true">
+              <path d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z" />
+            </svg>
+          </ControlButton>
           {controls}
         </Controls>
       </ReactFlow>

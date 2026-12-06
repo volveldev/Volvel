@@ -5,7 +5,7 @@ subjects: [pipelines, models]
 since: "0.10"
 ---
 
-The pipeline graph draws the workspace's models. Each model is one card with the derived table it builds, the tables a model reads are plain cards, and a line runs from a table to each model that reads it. A model runs after the models it reads, so the graph reads from left to right in the order they run. A **List** view shows the same graph as a table, for the keyboard, for screen readers and for a phone.
+The pipeline graph draws the workspace's models. Each model is one card with the derived table it builds, the tables a model reads are plain cards, and a line runs from a table to each model that reads it. A model runs after the models it reads, so the graph reads from left to right in the order they run. A **List** view shows the same graph as a table, for the keyboard and for screen readers. A phone has both.
 
 The graph opens from a pipeline's name or **Open the graph** on [the Pipelines screen](pipelines), from **Run from the graph…** in [the model editor](model-editor), and from a model's name there in a production workspace. It is in the **Build** area, under **Pipelines**, at `pipelines/graph`. F1 (**Help for this page**) opens the help topic `build-pipelines`.
 
@@ -20,7 +20,7 @@ The title is **Pipeline graph**, or **Pipeline** and the folder when the graph w
 | Control | What it does |
 | --- | --- |
 | **What the graph shows**: **Deployed**, **With drafts** | In a dev workspace, whether the graph is what is deployed or what it will be once the drafts are deployed. A draft's models and lines are marked. In the address as `?show=drafts`. |
-| **View**: **Graph**, **List** | The canvas or the list. Shown from 768 px wide; a narrower window shows the list only. In the address as `?view=list`. |
+| **View**: **Graph**, **List** | The canvas or the list, at every width. The graph is the default. In the address as `?view=list`. |
 | **Find a model or a table** | Dims the cards whose path or folder does not hold the words typed, and keeps the rows of the list that do. In the address as `?q=`. |
 | **Which models**: **All**, **Only failing or stale** | **Only failing or stale** keeps the models whose status is **Failed**, **Tests failing**, **Blocked** or **Stale**, with the tables and models they read. Each chip carries a count. In the address as `?only=attention`. When the runs cannot be read (see **Runs not read**) the chip is not offered, and `?only=attention` shows every model. |
 | **Show all** | Shown with "Around *model*: *N* up, *N* down." after **Focus here**: ends the focus. |
@@ -28,7 +28,7 @@ The title is **Pipeline graph**, or **Pipeline** and the folder when the graph w
 
 ### The canvas
 
-The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the whole graph that can be shown or hidden (**Map of the graph**). Scrolling the page does not zoom it. Choosing a card opens its drawer and puts it in the address (`?model=`).
+The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the whole graph that can be shown or hidden (**Map of the graph**); a phone has no map. Scrolling the page does not zoom it. On a touch screen, drag to move around it and pinch to zoom. The graph opens, and the fit button fits it, at a size its cards can be read at: a graph too wide for the window at that size opens on its first column, where the models that run first are. Choosing a card opens its drawer and puts it in the address (`?model=`).
 
 | Card | What it shows |
 | --- | --- |
@@ -56,7 +56,7 @@ A narrow window drops **Folder** and **Last run**, then **Reads** and **Read by*
 
 ### The drawer of a model or a table
 
-The drawer opens beside the graph from 1280 px wide and as a sheet on a narrower window. It is headed **Model and derived table** or **Table**, with the path as its title.
+The drawer opens beside the graph from 1280 px wide and as a sheet on a narrower window. On a phone (narrower than 768 px), on the graph, it is a sheet over the bottom of the graph, which stays in use above it: it opens at half the graph's height, its grip (**Make the details taller**, **Make the details shorter**) or a drag makes it taller or shorter, and **Close the details**, :kbd[Esc] or a drag down closes it. In the list a phone's drawer takes the screen. It is headed **Model and derived table** or **Table**, with the path as its title.
 
 For a model:
 
@@ -69,7 +69,7 @@ For a model:
 | **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |
 | **Collapse the folder** *folder* | Folds the model's folder into one card. On the graph only. |
 | **Schedule** | **Pause** or **Resume** for this model and, for a model in a folder, **Pause the folder** or **Resume the folder**. A pause holds the model's schedule and its "inputs changed" starts. A person's Run still runs it. When the folder is paused the model says so, and when the workspace or the instance holds every model it says "Every model in this workspace is paused." or "Every model on this instance is paused." and "It is resumed where it was paused." Pausing takes `trigger:write`. |
-| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**. Each first shows what the run would change. A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide; a phone shows status and history only. |
+| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**. Each first shows what the run would change. A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide. On a phone the graph shows status only, and the drawer says "On a phone the graph shows status only. A run is started from a wider screen, where what it would change can be read first." |
 | Footer | **Open editor**, which opens [the model editor](model-editor), and **Open its table**, which opens its [derived table](../data/derived-table). |
 
 For a table, the drawer shows where it is kept when that is known, **Rows**, **Read by**, and the footer button **Open the table**. A table a model names that the workspace does not have says "A model reads it, but the workspace has no table at this path" (and ", deployed or in a draft" in **With drafts**).
