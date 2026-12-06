@@ -158,23 +158,22 @@ export async function openLanding(
   // Asked twice at once: the first made it.
   if (!made) return (await sessionOf(kernel, holder)) as LandedRows;
   try {
-    const table = `vx_landing.${q(stagingName(id))}`;
+    const table = sql.id("vx_landing", stagingName(id));
+    const role = sql.id(store.role);
+    // Each type is the derived table's column type as Postgres's catalog names it.
+    const defined = columns.map((column) => sql`${sql.id(column.name)} ${sql.raw(column.type)}`);
     await store.owner.transaction().execute(async (trx) => {
       // Typed as the derived table's columns are, so Postgres checks each value as it is copied.
-      await sql
-        .raw(
-          `create unlogged table ${table} (${columns.map((column) => `${q(column.name)} ${column.type}`).join(", ")})`,
-        )
-        .execute(trx);
+      await sql`create unlogged table ${table} (${sql.join(defined)})`.execute(trx);
       // Only a write of this table reads it (decision 0016 §2): a script, a person or another
       // model's run, all on the same data role, read nothing from it.
-      await sql.raw(`alter table ${table} enable row level security`).execute(trx);
-      await sql
-        .raw(
-          `create policy rows_read on ${table} for select to ${q(store.role)} using ((select vx.claim()) ->> 'build' = '${target.table.id}')`,
-        )
-        .execute(trx);
-      await sql.raw(`grant select on ${table} to ${q(store.role)}`).execute(trx);
+      await sql`alter table ${table} enable row level security`.execute(trx);
+      // DDL takes no bound parameter: the catalog ID was checked to be a UUID above.
+      const build = sql.lit(target.table.id);
+      await sql`create policy rows_read on ${table} for select to ${role} using ((select vx.claim()) ->> 'build' = ${build})`.execute(
+        trx,
+      );
+      await sql`grant select on ${table} to ${role}`.execute(trx);
     });
   } catch (error) {
     await endSession(kernel, made, "failed", {
@@ -620,7 +619,7 @@ export async function clearLanding(
 
 async function dropStaged(store: DataStore, sessionId: string) {
   await store.owner.transaction().execute(async (trx) => {
-    await sql.raw(`drop table if exists vx_landing.${q(stagingName(sessionId))}`).execute(trx);
+    await sql`drop table if exists ${sql.id("vx_landing", stagingName(sessionId))}`.execute(trx);
     await sql`delete from vx_landing.chunk where session = ${sessionId}`.execute(trx);
   });
 }
