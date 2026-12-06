@@ -6,8 +6,9 @@ import { newId, sql } from "@volvel/db";
 import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { bindSource } from "./kernel/data/sources.js";
 import { LIMIT_GRACE_SECONDS, reapDeadRuns, requeueLostRuns } from "./kernel/execution/runs.js";
-import { sweepTasks } from "./kernel/execution/tasks.js";
+import { queueTask, sweepTasks } from "./kernel/execution/tasks.js";
 import { fireDueSchedules } from "./kernel/execution/triggers.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -1275,6 +1276,128 @@ describe("the worker protocol", () => {
     });
   });
 
+  test("a task that reads a data source is given that one source while it is held, audited without the password (decision 0018)", async () => {
+    const ours = protocol(
+      (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "ours for sources" })).body
+        .token,
+    );
+    const theirs = protocol(
+      (
+        await (
+          await t.signIn("gina@globex.example", PASSWORD)
+        ).post(`/tenants/${other}/worker-credentials`, { name: "theirs for sources" })
+      ).body.token,
+    );
+    const secret = "source-password-519";
+    const at = { tenantId: tenant, workspaceId: dev };
+    await t.db.transaction().execute(async (trx) => {
+      await bindSource(
+        t.kernel,
+        trx,
+        { ...at, path: "records" },
+        { host: "records.example.com", port: 6432, database: "old", user: "reader", ssl: true },
+        secret,
+      );
+      await bindSource(
+        t.kernel,
+        trx,
+        { ...at, path: "other-records" },
+        { host: "other.example.com", database: "other", user: "reader" },
+        "another-password",
+      );
+    });
+    try {
+      const extract = await queueTask(t.db, {
+        ...at,
+        kind: "extract",
+        request: { source: "records", model: "models/visits", table: "visits" },
+        subject: "a model run",
+      });
+      // A worker that does not take the kind is not given it.
+      expect((await ours.claim(undefined, ["test-connection"])).body).toEqual({ job: null });
+      const job = (await ours.claim(undefined, ["extract"])).body.job;
+      expect(job).toMatchObject({
+        kind: "extract",
+        taskId: extract.id,
+        request: { source: "records" },
+      });
+      const taskPath = `/tasks/${job.taskId}`;
+
+      // The one source it names, with its password, and nothing of any other.
+      const served = await ours.get(`${taskPath}/source`);
+      expect(served.body).toEqual({
+        connector: "postgres",
+        host: "records.example.com",
+        port: 6432,
+        database: "old",
+        user: "reader",
+        schema: "public",
+        ssl: true,
+        password: secret,
+      });
+      expect(JSON.stringify(served.body)).not.toContain("another-password");
+      // Another tenant's worker cannot read it, even knowing the task.
+      expect((await theirs.get(`${taskPath}/source`)).status).toBe(404);
+
+      // Each serve is audited: which source, for which task, model and worker. Never the
+      // password, the host or the user.
+      const audited = await t.db
+        .selectFrom("audit_entry")
+        .selectAll()
+        .where("action", "=", "data_source.served")
+        .where("tenant_id", "=", tenant)
+        .execute();
+      expect(audited).toHaveLength(1);
+      expect(audited[0]).toMatchObject({
+        target_type: "data_source",
+        target_id: "records",
+        workspace_id: dev,
+        actor_type: "system",
+      });
+      expect(audited[0]?.details).toMatchObject({
+        taskId: extract.id,
+        kind: "extract",
+        model: "models/visits",
+        workerId: expect.any(String),
+      });
+      const written = JSON.stringify(audited[0]);
+      for (const kept of [secret, "records.example.com", "reader"]) {
+        expect(written).not.toContain(kept);
+      }
+
+      // A failure that quotes the password is kept without it.
+      expect(
+        (
+          await ours.post(`${taskPath}/fail`, {
+            error: { message: `could not sign in with ${secret} at records.example.com` },
+          })
+        ).status,
+      ).toBe(204);
+      const failed = (await alice.get(`${ws()}/tasks/${extract.id}`)).body;
+      expect(failed.status).toBe("failed");
+      expect(failed.error.message).not.toContain(secret);
+      // Once the task has ended, the source is not served again.
+      expect((await ours.get(`${taskPath}/source`)).status).toBe(409);
+
+      // A task that is not about a source may not ask for one, even naming one.
+      const describe = await queueTask(t.db, {
+        ...at,
+        kind: "test-connection",
+        request: { connection: "api", source: "records" },
+      });
+      const other = (await ours.claim(undefined, ["test-connection"])).body.job;
+      expect(other.taskId).toBe(describe.id);
+      expect((await ours.get(`/tasks/${other.taskId}/source`)).status).toBe(403);
+      await ours.post(`/tasks/${other.taskId}/complete`, { result: {} });
+    } finally {
+      await t.db
+        .deleteFrom("data_source_binding")
+        .where("workspace_id", "=", dev)
+        .where("path", "in", ["records", "other-records"])
+        .execute();
+    }
+  });
+
   test("the script limit and the workspace limit both hold, and a busy workspace does not starve another", async () => {
     const ours = protocol(
       (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "limits" })).body.token,
@@ -1647,7 +1770,16 @@ describe("managed workers", () => {
       Object.keys(environment)
         .sort()
         .filter((name) => name.startsWith("VOLVEL_")),
-    ).toEqual(["VOLVEL_URL", "VOLVEL_WORKER_IDLE_EXIT", "VOLVEL_WORKER_MACHINE"]);
+    ).toEqual([
+      "VOLVEL_SOURCE_ALLOW",
+      "VOLVEL_SOURCE_ALLOW_SETTING",
+      "VOLVEL_URL",
+      "VOLVEL_WORKER_IDLE_EXIT",
+      "VOLVEL_WORKER_MACHINE",
+    ]);
+    // It reads a data source through the instance's own egress guard (decision 0018 §4).
+    expect(environment.VOLVEL_SOURCE_ALLOW_SETTING).toBe("EGRESS_ALLOW");
+    expect(environment.VOLVEL_SOURCE_ALLOW).toBe("127.0.0.0/8,::1/128,localhost");
     for (const secret of [
       "DATABASE_URL",
       "MASTER_KEY",
@@ -1832,9 +1964,40 @@ describe("managed workers", () => {
         state: "host",
       });
 
+      // Where the tenant's sources are goes with the lease, for the host to open to its worker
+      // alone inside WORKER_SOURCE_ALLOW (decision 0018 §4). Never its password.
+      await t.db
+        .transaction()
+        .execute((trx) =>
+          bindSource(
+            t.kernel,
+            trx,
+            { tenantId: tenant, workspaceId: dev, path: "hosted-records" },
+            { host: "Records.Internal", port: 6432, database: "old", user: "reader" },
+            "hosted-password",
+          ),
+        );
       const id = await start("greet", { name: "Hosted" });
-      const given = (await lease(token)).json().lease;
+      const leased = await lease(token);
+      const given = leased.json().lease;
       expect(given).toMatchObject({ tenantId: tenant, idleExitSeconds: 60 });
+      expect(given.reach).toContainEqual({ host: "records.internal", port: 6432 });
+      expect(leased.body).not.toContain("hosted-password");
+      const reachNow = async () =>
+        (
+          await t.app.inject({
+            method: "POST",
+            url: `/api/v1/worker-host/leases/${given.id}/reach`,
+            headers: { authorization: `Bearer ${token}` },
+          })
+        ).json().reach;
+      // Read again while the worker lives: a source unbound is no longer there.
+      await t.db
+        .deleteFrom("data_source_binding")
+        .where("workspace_id", "=", dev)
+        .where("path", "=", "hosted-records")
+        .execute();
+      expect(await reachNow()).not.toContainEqual({ host: "records.internal", port: 6432 });
       // One worker for a tenant: a second request gets nothing while the first is alive.
       expect((await lease(token)).json()).toEqual({ lease: null });
 
@@ -1857,6 +2020,8 @@ describe("managed workers", () => {
       });
       expect(ended.statusCode).toBe(204);
       expect((await hosted.claim()).status).toBe(401);
+      // An ended lease is opened to nothing.
+      expect(await reachNow()).toEqual([]);
     } finally {
       Object.assign(config, { managedWorkers: before.mode, workerHostToken: before.token });
       setWorkerUserMode("off");

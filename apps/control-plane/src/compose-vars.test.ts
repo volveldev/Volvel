@@ -99,10 +99,12 @@ describe("compose passes the settings", () => {
       "MANAGED_WORKER_GID",
       "MANAGED_WORKER_USERS",
       "WORKER_EGRESS_ALLOW",
+      "WORKER_SOURCE_ALLOW",
     ]) {
       expect(given, name).toMatch(new RegExp(`^ {6}${name}:`, "m"));
     }
     expect(Object.keys(WORKER_VARS)).toContain("WORKER_EGRESS_ALLOW");
+    expect(Object.keys(WORKER_VARS)).toContain("WORKER_SOURCE_ALLOW");
   });
 
   test(".env.example names every setting it can pass", () => {
@@ -112,6 +114,7 @@ describe("compose passes the settings", () => {
     expect([
       ...missing,
       ...(/^#? ?WORKER_EGRESS_ALLOW=/m.test(example) ? [] : ["WORKER_EGRESS_ALLOW"]),
+      ...(/^#? ?WORKER_SOURCE_ALLOW=/m.test(example) ? [] : ["WORKER_SOURCE_ALLOW"]),
     ]).toEqual([]);
   });
 });

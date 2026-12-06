@@ -221,6 +221,13 @@ export class WorkerSupervisor {
       VOLVEL_URL: this.#options.url,
       VOLVEL_WORKER_IDLE_EXIT: String(this.#options.idleExitSeconds ?? 60),
       VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
+      // A worker beside the control plane shares its network and has no firewall of its own: it
+      // reads a data source through the same egress guard as the control plane (decision 0018 §4).
+      VOLVEL_SOURCE_ALLOW: [
+        ...this.#kernel.config.egressAllow.networks,
+        ...this.#kernel.config.egressAllow.hosts,
+      ].join(","),
+      VOLVEL_SOURCE_ALLOW_SETTING: "EGRESS_ALLOW",
     };
   }
 

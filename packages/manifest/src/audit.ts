@@ -63,6 +63,7 @@ export const AUDIT_ACTIONS = [
   "data_source.bound",
   "data_source.checked",
   "data_source.rebound",
+  "data_source.served",
   "data_source.unbound",
   "database_location.described",
   "database_location.removed",

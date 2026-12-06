@@ -1,4 +1,5 @@
 import type { Db, Trx } from "../audit.js";
+import { servedSource } from "../data/sources.js";
 import type { Kernel } from "../kernel.js";
 import { pathNow } from "../resolve.js";
 import { revealSecret } from "../secrets.js";
@@ -111,13 +112,28 @@ export async function connectionValues(
   return values;
 }
 
-/** What a task was given: the one connection it names. */
+/** What a task was given: the one connection it names, or the one data source it reads. */
 export async function taskValues(
   kernel: Kernel,
   db: Db | Trx,
   task: { tenant_id: string; workspace_id: string; request: Record<string, unknown> },
 ): Promise<Known> {
-  const path = task.request.connection;
-  if (typeof path !== "string") return [];
-  return maskFor(await connectionValues(kernel, db, task.tenant_id, task.workspace_id, path));
+  const values: string[] = [];
+  const connection = task.request.connection;
+  if (typeof connection === "string") {
+    values.push(
+      ...(await connectionValues(kernel, db, task.tenant_id, task.workspace_id, connection)),
+    );
+  }
+  const source = task.request.source;
+  if (typeof source === "string") {
+    const id = {
+      tenantId: task.tenant_id,
+      workspaceId: task.workspace_id,
+      path: await pathNow(db, task.workspace_id, source, "data_source").catch(() => source),
+    };
+    const served = await servedSource(kernel, db, id).catch(() => undefined);
+    if (served?.password) values.push(served.password);
+  }
+  return maskFor(values);
 }

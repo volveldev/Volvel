@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { parseMachine } from "./machine.js";
+import { allowanceFromEnv } from "./source.js";
 import { readTokenFile } from "./token.js";
 import { telemetryFromEnv } from "./trace.js";
 import { Worker } from "./worker.js";
@@ -124,10 +125,13 @@ const idleExit = whole(
 );
 // Set by the worker host or control plane that started this worker: the machine it shares.
 const machine = parseMachine(process.env.VOLVEL_WORKER_MACHINE);
+// And what private addresses a data source it reads may be at. A standalone worker has none.
+const sourceAllowance = allowanceFromEnv(process.env);
 const worker = new Worker({
   url,
   token,
   ...(machine ? { machine } : {}),
+  ...(sourceAllowance ? { sourceAllowance } : {}),
   // Spans are sent only when this worker's own environment names somewhere to send them.
   telemetry: telemetryFromEnv(process.env),
   ...(concurrency ? { concurrency } : {}),
