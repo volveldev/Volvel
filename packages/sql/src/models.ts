@@ -2,11 +2,13 @@ import {
   type BundleManifest,
   CODE_MODEL_FIELDS,
   fileAt,
+  HISTORY_COLUMNS,
   isCodeModel,
   lookbackParts,
   MODEL_KIND,
   type ModelBody,
   type ModelPlace,
+  type ModelWriteMode,
   outputColumns,
   SYSTEM_COLUMNS,
 } from "@volvel/manifest";
@@ -27,8 +29,9 @@ import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./p
  *   derived table, with the nearest names suggested when it is neither;
  * - it does not read its own table, and no models read each other in a circle;
  * - its path is not a custom table's: the derived table is at the model's path;
- * - a merge has a key, and only a merge has one;
- * - an incremental model merges or replaces, never appends (decision 0019 §4);
+ * - a merge or a history has a key, and only they have one; a history names its own
+ *   columns in `history`, and its SELECT does not give the columns the platform writes;
+ * - an incremental model merges, replaces or keeps history, never appends (decision 0019 §4);
  * - the columns it gives are named, once each, with names a column may have,
  *   and none of them is `id`, `created_at` or `updated_at`;
  * - every column the body names (mergeKey, notes, display, indexes, rules, tests)
@@ -109,7 +112,7 @@ export interface ModelNode {
   path: string;
   /** The folder it is in, which is its pipeline: `sales` for `sales/daily`, and `""` at the top. */
   folder: string;
-  writeMode: "replace" | "append" | "merge";
+  writeMode: ModelWriteMode;
   /**
    * The tables its SQL reads, each where it names it first. None when the SQL could not be read.
    * A code model's are the tables it declares in `reads`, with no place in any SQL (line 0).
@@ -416,17 +419,57 @@ function checkBody(
       `"${model.path}" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.`,
     );
   }
+  const keyed = writeMode === "merge" || writeMode === "history";
   if (writeMode === "merge" && (body.mergeKey?.length ?? 0) === 0) {
     say(
       "/body/mergeKey",
       `A merge needs a key: the columns that say which row a row ${isCodeModel(body) ? "its code gives" : "of the SELECT"} is, as \`mergeKey: [day, region]\`.`,
     );
   }
-  if (writeMode !== "merge" && body.mergeKey !== undefined) {
+  if (writeMode === "history" && (body.mergeKey?.length ?? 0) === 0) {
     say(
       "/body/mergeKey",
-      `Only a merge takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
+      "A history needs a key: the columns that say which row a row of the SELECT is, so that its versions are kept together, as `mergeKey: [code]`.",
     );
+  }
+  if (!keyed && body.mergeKey !== undefined) {
+    say(
+      "/body/mergeKey",
+      `Only a merge or a history takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
+    );
+  }
+  if (writeMode !== "history" && body.history !== undefined) {
+    say(
+      "/body/history",
+      "Only a history model keeps versions. Take `history` out, or make it `writeMode: history`.",
+    );
+  }
+  if (writeMode === "history" && body.history) {
+    const { at, track } = body.history;
+    const key = new Set(body.mergeKey ?? []);
+    if (at !== undefined && key.has(at)) {
+      say(
+        "/body/history/at",
+        `\`${at}\` is part of the key, so it cannot also date a change. Name the column that says when a row changed.`,
+      );
+    } else if (at !== undefined && (HISTORY_COLUMNS as readonly string[]).includes(at)) {
+      say(
+        "/body/history/at",
+        `\`${at}\` is a column Volvel writes for each version. Name a column of the SELECT that says when a row changed.`,
+      );
+    }
+    (track ?? []).forEach((name, index) => {
+      const why = key.has(name)
+        ? "is part of the key, which says which row a row is: a change to it is another key, not a new version"
+        : name === at
+          ? "dates a change (`at`), so tracking it would open a version every time a row is read again"
+          : name === body.incremental?.by
+            ? "is what an incremental model reads new rows by (`incremental.by`), and moves on each time a row is read again: it is changed in place, never as a new version"
+            : (HISTORY_COLUMNS as readonly string[]).includes(name)
+              ? "is a column Volvel writes for each version"
+              : undefined;
+      if (why) say(`/body/history/track/${index}`, `\`${name}\` ${why}. Take it out of \`track\`.`);
+    });
   }
   if (body.incremental && isCodeModel(body)) {
     say(
@@ -647,6 +690,9 @@ function checkColumns(
       ? { line: column.line, column: column.column }
       : undefined;
   const reserved = new Set<string>(SYSTEM_COLUMNS);
+  // A history model's table has three columns more of the platform's (decision 0020 §2). In
+  // another mode the names are free, so no model deployed before them breaks.
+  const versioned = (model.body.writeMode ?? "replace") === "history";
   const counted = new Map<string, number>();
   // A code model's columns are its output's fields, renamed in its code; a SQL model's, with AS.
   const code = isCodeModel(model.body);
@@ -666,6 +712,12 @@ function checkColumns(
         `\`${column.name}\` is a column every derived table has of its own. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
         where(column),
       );
+    } else if (versioned && (HISTORY_COLUMNS as readonly string[]).includes(column.name)) {
+      say(
+        inBody,
+        `\`${column.name}\` is a column Volvel writes for each version of a history model's rows. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
+        where(column),
+      );
     } else if (!COLUMN_NAME.test(column.name) || column.name.length > COLUMN_NAME_MAX) {
       say(
         inBody,
@@ -680,8 +732,14 @@ function checkColumns(
       );
     }
   }
-  const given = new Set(columns.map((column) => column.name));
-  const names = [...given].filter((name) => name !== "?column?");
+  // A history's table has its own three columns too, which its indexes, tests and rules may name.
+  const given = new Set([
+    ...columns.map((column) => column.name),
+    ...(versioned ? HISTORY_COLUMNS : []),
+  ]);
+  const names = [...new Set(columns.map((column) => column.name))].filter(
+    (name) => name !== "?column?",
+  );
   const missing = (field: string, name: string) => {
     if (given.has(name)) return;
     const near = nearestNames(name, names, 1);
@@ -693,6 +751,10 @@ function checkColumns(
   const body = model.body;
   for (const [index, name] of (body.mergeKey ?? []).entries()) {
     missing(`/body/mergeKey/${index}`, name);
+  }
+  if (body.history?.at !== undefined) missing("/body/history/at", body.history.at);
+  for (const [index, name] of (body.history?.track ?? []).entries()) {
+    missing(`/body/history/track/${index}`, name);
   }
   for (const name of Object.keys(body.columns ?? {})) missing(`/body/columns/${name}`, name);
   if (body.display !== undefined) missing("/body/display", body.display);

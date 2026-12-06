@@ -1,5 +1,5 @@
 import { sql } from "@volvel/db";
-import type { ModelBody, TablePolicy } from "@volvel/manifest";
+import type { ModelBody, ModelWriteMode, TablePolicy } from "@volvel/manifest";
 import { checkModels } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { workspaceReferences } from "../references.js";
@@ -20,7 +20,7 @@ import type { CatalogTable } from "./plan.js";
  * the CLI's `deploy --preview` all show these words.
  */
 
-type WriteMode = "replace" | "append" | "merge";
+type WriteMode = ModelWriteMode;
 
 /** A model the deploy touches: from its manifest and what was deployed before. */
 export interface ModelChange {
@@ -70,7 +70,7 @@ export interface ModelReview {
 
 const modeOf = (body: ModelBody | undefined): WriteMode => body?.writeMode ?? "replace";
 const keyOf = (body: ModelBody | undefined): string[] =>
-  modeOf(body) === "merge" ? (body?.mergeKey ?? []) : [];
+  modeOf(body) === "merge" || modeOf(body) === "history" ? (body?.mergeKey ?? []) : [];
 // The database keeps a body's keys in an order of its own: two are the same when their keys and
 // values are, in whatever order they are written.
 const ordered = (value: unknown): unknown =>
@@ -104,6 +104,7 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["reads", "tables it reads"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
+  ["history", "how versions are kept"],
   ["incremental", "which rows it reads"],
   ["columns", "column notes"],
   ["rules", "row rules"],
@@ -131,11 +132,13 @@ const MODE_WORDS: Record<WriteMode, string> = {
   replace: "replaces all its rows at each run",
   append: "adds rows at each run",
   merge: "merges rows at each run",
+  history: "keeps each version of its rows",
 };
 const MODE_WORDS_BEFORE: Record<WriteMode, string> = {
   replace: "replaced all its rows at each run",
   append: "added rows at each run",
   merge: "merged rows at each run",
+  history: "kept each version of its rows",
 };
 
 /** "the 1,204 rows it holds", or nothing to keep. */
@@ -312,6 +315,12 @@ function carry(
         `It now replaces all its rows: its next run writes the table again from its inputs, and ${held(rows)} ${rows === 1 ? "goes" : "go"}. Rows its inputs no longer give, such as an earlier day's, are not written again.`,
       );
     }
+    if (mode === "history" && rows > 0) {
+      // Decision 0020 §10: the columns are added with constant defaults, so no row is rewritten.
+      table.push(
+        "The rows already there become current versions, valid from this deploy. Their history before it is not known.",
+      );
+    }
   }
   const keyBefore = keyOf(before);
   const keyAfter = keyOf(after);
@@ -332,8 +341,8 @@ function carry(
     fromScratch: false,
     why:
       rows === 0
-        ? `It carries on: it holds no rows yet, and its next run ${mode === "append" ? "adds them" : `merges them on ${codes(keyAfter)}`}.`
-        : `It carries on: ${held(rows)} ${rows === 1 ? "is" : "are"} kept, and its next run ${mode === "append" ? "adds to them" : `merges into them on ${codes(keyAfter)}`}.`,
+        ? `It carries on: it holds no rows yet, and its next run ${mode === "append" ? "adds them" : mode === "history" ? `opens a version of each ${codes(keyAfter)}` : `merges them on ${codes(keyAfter)}`}.`
+        : `It carries on: ${held(rows)} ${rows === 1 ? "is" : "are"} kept, and its next run ${mode === "append" ? "adds to them" : mode === "history" ? `keeps a version of each ${codes(keyAfter)} that changes` : `merges into them on ${codes(keyAfter)}`}.`,
     table,
     warnings,
   };

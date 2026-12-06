@@ -9,7 +9,7 @@ import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
 import { ProblemIssue } from "../problem.js";
-import { AnyObject, WorkspaceParams } from "./shared.js";
+import { AnyObject, WorkspaceParams, WriteMode } from "./shared.js";
 
 const base = "/tenants/:t/workspaces/:w/models";
 
@@ -45,11 +45,7 @@ export const ModelGraphSchema = Type.Object({
       folder: Type.String({
         description: "The folder it is in, which is its pipeline. Empty at the top.",
       }),
-      writeMode: Type.Union([
-        Type.Literal("replace"),
-        Type.Literal("append"),
-        Type.Literal("merge"),
-      ]),
+      writeMode: WriteMode,
       inputs: Type.Array(Read, { description: "The tables its SQL reads." }),
       draft: Type.Boolean({ description: "Whether a draft changes it. Only with `drafts`." }),
     }),

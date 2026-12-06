@@ -35,7 +35,7 @@ import { badRequest, forbiddenBecause } from "../kernel/errors.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { AnyObject, Id, NoContent, NullableString, WorkspaceParams } from "./shared.js";
+import { AnyObject, Id, NoContent, NullableString, WorkspaceParams, WriteMode } from "./shared.js";
 
 const pathPattern = new RegExp(PATH_PATTERN);
 export const WildParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
@@ -216,8 +216,10 @@ const Column = Type.Object({
 /** What a derived table's page says about the model that builds it (#408). */
 const DerivedModel = Type.Object(
   {
-    writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
-    mergeKey: Type.Array(Type.String(), { description: "For `merge`: the key's columns." }),
+    writeMode: WriteMode,
+    mergeKey: Type.Array(Type.String(), {
+      description: "For `merge` and `history`: the key's columns.",
+    }),
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),
@@ -244,6 +246,14 @@ const DerivedModel = Type.Object(
             inserted: Type.Integer(),
             updated: Type.Integer(),
             deleted: Type.Integer(),
+            closed: Type.Optional(
+              Type.Integer({ description: "For a history: versions closed for a change." }),
+            ),
+            gone: Type.Optional(
+              Type.Integer({
+                description: "For a history: versions closed for a key no longer given.",
+              }),
+            ),
           }),
           Type.Null(),
         ]),

@@ -457,6 +457,7 @@ const WRITES: Record<WriteMode, string> = {
   replace: "Replaces all rows",
   append: "Adds rows",
   merge: "Merges on its key",
+  history: "Keeps each version",
 };
 
 /** The card's outline: its status's colour, the action's when chosen, dashed when only a draft has it. */

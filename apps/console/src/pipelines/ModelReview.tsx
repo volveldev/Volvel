@@ -14,7 +14,7 @@ export interface ModelReview {
   path: string;
   from?: string;
   change: "created" | "updated" | "renamed" | "deleted" | "inputs";
-  writeMode: "replace" | "append" | "merge";
+  writeMode: "replace" | "append" | "merge" | "history";
   mergeKey?: string[];
   /** What changed in the model: "SQL", "write mode", "merge key". */
   changed: string[];

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { type FileHandle, open } from "node:fs/promises";
 import { isId, sql } from "@volvel/db";
-import { COLUMN_TYPES, MODEL_KIND } from "@volvel/manifest";
+import { COLUMN_TYPES, MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
-import { restoreRules, restoreStructure, workspaceSchema } from "../data/apply.js";
-import { modelIndexes } from "../data/derived.js";
+import { restoreRules, restoreStructure, type TableKey, workspaceSchema } from "../data/apply.js";
+import { modelIndexes, modelKey } from "../data/derived.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -857,8 +857,10 @@ export async function importTenant(
         }
       }
       const indexes = new Map<string, Map<string, string[][]>>();
-      // A merge model's key is held unique by an index of its own (decision 0013, section 5).
-      const keys = new Map<string, Map<string, string[]>>();
+      // A merge model's key is held unique by an index of its own (decision 0013, section 5); a
+      // history model's among its current versions (decision 0020 §12), since a full index over
+      // its versions would be refused.
+      const keys = new Map<string, Map<string, TableKey>>();
       const definitions = await trx
         .selectFrom("resource")
         .select(["workspace_id", "kind", "path", "body"])
@@ -879,9 +881,13 @@ export async function importTenant(
           definition.kind === MODEL_KIND ? modelIndexes(body) : (body.indexes ?? []),
         );
         indexes.set(definition.workspace_id, ofWorkspace);
-        if (definition.kind === MODEL_KIND && body.writeMode === "merge" && body.mergeKey) {
+        const key =
+          definition.kind === MODEL_KIND
+            ? modelKey(body as Pick<ModelBody, "writeMode" | "mergeKey">)
+            : null;
+        if (key) {
           const keyed = keys.get(definition.workspace_id) ?? new Map();
-          keyed.set(definition.path, body.mergeKey);
+          keyed.set(definition.path, key);
           keys.set(definition.workspace_id, keyed);
         }
       }

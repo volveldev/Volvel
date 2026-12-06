@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { MODEL_KIND, type ModelBody, PATH_PATTERN } from "@volvel/manifest";
+import { MODEL_KIND, type ModelBody, type ModelWriteMode, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
@@ -26,6 +26,7 @@ import {
   Time,
   toPage,
   WorkspaceParams,
+  WriteMode,
 } from "./shared.js";
 
 const ModelRunStatus = Type.Union(
@@ -108,6 +109,12 @@ const Rows = Type.Object({
   inserted: Written("Rows added."),
   updated: Written("Rows changed."),
   deleted: Written("Rows removed."),
+  closed: Type.Optional(
+    Written("For a history: versions closed because their tracked values changed."),
+  ),
+  gone: Type.Optional(
+    Written("For a history: versions closed because the SELECT no longer gave their key."),
+  ),
   read: Type.Record(Type.String(), Type.Integer(), {
     description: "Rows read from each input, by its path.",
   }),
@@ -126,7 +133,7 @@ export const ModelRunSchema = Type.Object({
   waitingFor: Type.Union([Id, Type.Null()], {
     description: "Another run of the same model it waits behind.",
   }),
-  writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+  writeMode: WriteMode,
   statement: NullableString,
   rows: Type.Union([Rows, Type.Null()]),
   tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
@@ -217,6 +224,8 @@ const toModelRun = (row: {
   rows_inserted: string | null;
   rows_updated: string | null;
   rows_deleted: string | null;
+  rows_closed: string | null;
+  rows_gone: string | null;
   rows_read: Record<string, number> | null;
   tests: unknown;
   input_marks: Record<string, number> | null;
@@ -237,7 +246,7 @@ const toModelRun = (row: {
   status: row.status as "waiting",
   after: row.after,
   waitingFor: row.waiting_for,
-  writeMode: row.write_mode as "replace",
+  writeMode: row.write_mode as ModelWriteMode,
   statement: row.statement,
   rows:
     row.rows_given === null
@@ -251,6 +260,13 @@ const toModelRun = (row: {
                 updated: Number(row.rows_updated ?? 0),
                 deleted: Number(row.rows_deleted ?? 0),
               }),
+          // A history's closes (decision 0020 §8): opened is `inserted`, changed in place `updated`.
+          ...(row.write_mode === "history"
+            ? {
+                closed: row.rows_closed === null ? null : Number(row.rows_closed),
+                gone: row.rows_gone === null ? null : Number(row.rows_gone),
+              }
+            : {}),
           read: row.rows_read ?? {},
         },
   tests: Array.isArray(row.tests) ? row.tests : null,
