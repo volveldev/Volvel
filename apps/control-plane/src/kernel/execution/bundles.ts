@@ -160,7 +160,13 @@ export async function storeBundle(
     ? modelsOf(upgraded.manifests, await workspaceTablePaths(trx, workspace.id))
     : { models: [], scope: { tables: new Set<string>() } };
   if (models.length > 0) {
-    for (const problem of (await checkModels(models, scope)).problems) {
+    // A preview is how a code model's draft has its output read (decision 0017): it is not
+    // refused for not having been read yet. A deploy is.
+    const checked = await checkModels(
+      models,
+      origin === "preview" ? { ...scope, unread: true } : scope,
+    );
+    for (const problem of checked.problems) {
       const { path: _path, message: _message, ...where } = modelIssue(problem);
       const text = modelProblemText(problem);
       problems.push(text);

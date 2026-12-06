@@ -86,9 +86,17 @@ export type Parity = [
   Expect<
     Missing<
       // A derived table's rules are `{ owner }` or `{ rules }`, and the type is said by which, as a table's.
+      // A code model's `uses` is written flat, as a script's; `entry` and `schemaSource` are the build's,
+      // and `source` is a model written in the console's.
       K.ModelBody,
       ModelOptions,
-      "rules.type" | "rules.column"
+      | "rules.type"
+      | "rules.column"
+      | ScriptUsesPaths
+      | "entry"
+      | "schemaSource"
+      | "source"
+      | `source.${string}`
     >
   >,
   Expect<Missing<K.QueryBody, QueryOptions>>,

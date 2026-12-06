@@ -96,7 +96,12 @@ const counted = (n: number, one: string, many = `${one}s`) =>
 
 /** A model's fields, each with how it is said when it changes. In the order a person reads them. */
 const FIELDS: [field: keyof ModelBody, words: string][] = [
+  ["language", "language"],
   ["sql", "SQL"],
+  // A code model's (decision 0017). Its code itself is the bundle's, seen only when written in the console.
+  ["source", "code"],
+  ["output", "declared output"],
+  ["reads", "tables it reads"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
   ["incremental", "which rows it reads"],
@@ -116,6 +121,7 @@ export function modelFieldsChanged(before: ModelBody, after: ModelBody): string[
     if (field === "writeMode") return modeOf(before) !== modeOf(after);
     if (field === "mergeKey") return !same(keyOf(before), keyOf(after));
     if (field === "sql") return (before.sql ?? "").trim() !== (after.sql ?? "").trim();
+    if (field === "language") return (before.language ?? "sql") !== (after.language ?? "sql");
     return !same(before[field], after[field]);
   }).map(([, words]) => words);
 }

@@ -1,5 +1,17 @@
 import { CompiledQuery, sql } from "@volvel/db";
-import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
+import {
+  type ColumnType,
+  conversionSql,
+  isCodeModel,
+  type ModelBody,
+  outputColumns,
+  type SourceConversion,
+  type SourceTypeAnswer,
+  sourceColumnType,
+  type TableBody,
+  type TableColumn,
+  untypedOutputField,
+} from "@volvel/manifest";
 import {
   type CheckedQuery,
   checkModels,
@@ -36,44 +48,79 @@ const DESCRIBED = "vx_model_described";
 /** A column of the SELECT, as Postgres describes it. */
 interface DescribedColumn {
   name: string;
-  /** `pg_type.typname`: `int8`, `_text` for an array of text. */
+  /** `pg_type.typname` of its base type: `int8`, `_text` for an array of text. */
   type: string;
   /** As Postgres writes the type for a person: `bigint`, `text[]`. */
   shown: string;
-  /** `pg_type.typcategory`: `A` for an array. */
+  /** `pg_type.typtype` of its base type: `e` for an enum. */
+  typtype: string;
+  /** `pg_type.typcategory` of its base type: `A` for an array. */
   category: string;
+  /** The domain's own name, for a column whose type is a domain. */
+  domain?: string;
 }
 
-/** Postgres's types, by `typname`, and the column type each becomes. Anything else is refused. */
-const COLUMN_TYPE: Record<string, ColumnType> = {
-  int2: "integer",
-  int4: "integer",
-  int8: "integer",
-  float4: "number",
-  float8: "number",
-  // What `sum`, `avg` and a literal `1.5` give. The platform has no exact decimal (owner, 0.10).
-  numeric: "number",
-  text: "text",
-  varchar: "text",
-  bpchar: "text",
-  name: "text",
-  bool: "boolean",
-  timestamptz: "timestamp",
-  date: "date",
-  json: "json",
-  jsonb: "json",
-  uuid: "uuid",
+/**
+ * A column of a derived table to be, from either form of model: a SQL model's as Postgres
+ * describes its SELECT, a code model's as its declared output gives it through the one map.
+ */
+export interface TypedColumn {
+  name: string;
+  /** The column type it becomes. None when no column can hold it: `unheld` says why. */
+  type?: ColumnType;
+  /** Its type as a person reads it: `bigint`, `text[]`, `integer`. */
+  shown: string;
+  /** Why no column can hold it, with what to write instead. */
+  unheld?: string;
+  /** Where a problem with it is said: `/body/sql`, or the output's property. */
+  field: string;
+}
+
+/**
+ * A SQL model's column, as Postgres described it, typed by the one type map (decision 0018 §6):
+ * a type the map takes as it is becomes its column; one it converts is refused, with the
+ * conversion to write in the SELECT, which an extract applies itself.
+ */
+const fromSelect = (column: DescribedColumn): TypedColumn => {
+  const answer = sourceColumnType(column);
+  return {
+    name: column.name,
+    shown: column.shown,
+    field: "/body/sql",
+    ...(answer.type && !answer.conversion
+      ? { type: answer.type }
+      : { unheld: unheld(column, answer) }),
+  };
 };
 
+/**
+ * A code model's columns: its declared output's properties, in their order, through the one map
+ * (decision 0017, section 2). Read from the manifest: no worker and no SELECT.
+ */
+export function outputTyped(body: ModelBody): TypedColumn[] {
+  return outputColumns(body.output).map((column) => ({
+    name: column.name,
+    shown: column.type ?? "no type",
+    field: `/body/output/properties/${column.name}`,
+    ...(column.type
+      ? { type: column.type }
+      : { unheld: column.problem ?? untypedOutputField(column.name) }),
+  }));
+}
+
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
-function unheld(column: DescribedColumn): string {
-  if (column.type === "timestamp") {
-    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: \`${column.name} at time zone 'UTC'\`.`;
+function unheld(column: DescribedColumn, answer: SourceTypeAnswer): string {
+  const write = (conversion: SourceConversion) => `\`${conversionSql(column.name, conversion)}\``;
+  if (answer.conversion === "zone") {
+    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
+  }
+  if (!answer.conversion) {
+    return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as \`encode(${column.name}, 'hex')\` for text.`;
   }
   const cast =
-    column.category === "A"
-      ? `\`to_jsonb(${column.name})\` for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
-      : `\`${column.name}::text\``;
+    answer.conversion === "json"
+      ? `${write("json")} for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
+      : write(answer.conversion);
   return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
 }
 
@@ -119,6 +166,16 @@ export async function rebuiltSelect(
   catalog: readonly CatalogTable[],
   workspaceId: string,
 ): Promise<CheckedQuery> {
+  if (body.sql === undefined) {
+    // A code model's rows come from its code, run on a worker (#517), never from a SELECT here.
+    throw badRequest("The model is not valid.", [
+      modelIssue({
+        model: path,
+        field: "/body/sql",
+        message: "A code model's rows come from its code, run on a worker: it has no SELECT.",
+      }),
+    ]);
+  }
   const direct = directTables(catalog, workspaceId);
   try {
     const checked = await checkQuery(body.sql, {
@@ -175,9 +232,14 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
     ]);
   }
   const described = await sql<DescribedColumn>`
-    select a.attname::text as name, t.typname::text as type,
-      format_type(a.atttypid, a.atttypmod) as shown, t.typcategory::text as category
+    select a.attname::text as name, coalesce(bt.typname, t.typname)::text as type,
+      format_type(a.atttypid, a.atttypmod) as shown,
+      coalesce(bt.typtype, t.typtype)::text as typtype,
+      coalesce(bt.typcategory, t.typcategory)::text as category,
+      case when t.typtype = 'd' then t.typname::text end as domain
     from pg_attribute a join pg_type t on t.oid = a.atttypid
+    -- A domain is read as its base type, as the one type map reads a source's column.
+    left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
     where a.attrelid = ${`pg_temp.${DESCRIBED}`}::regclass and a.attnum > 0 and not a.attisdropped
     order by a.attnum
   `.execute(trx);
@@ -193,7 +255,7 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
 export function derivedBody(
   path: string,
   body: ModelBody,
-  described: readonly DescribedColumn[],
+  described: readonly TypedColumn[],
 ): TableBody {
   const issues: ProblemIssue[] = describedColumnProblems(
     { path, body },
@@ -202,9 +264,9 @@ export function derivedBody(
   const columns: Record<string, TableColumn> = {};
   for (const column of described) {
     if (columns[column.name] || SYSTEM.includes(column.name)) continue;
-    const type = COLUMN_TYPE[column.type];
+    const type = column.type;
     if (!type) {
-      issues.push(issue(path, "/body/sql", unheld(column)));
+      issues.push(issue(path, column.field, column.unheld ?? `\`${column.name}\` has no type.`));
       continue;
     }
     const note = body.columns?.[column.name];
@@ -230,7 +292,7 @@ export function derivedBody(
   if (body.incremental) {
     // Its type is known only now: a timestamp, a date or an integer, with a lookback that fits it.
     const by = described.find((column) => column.name === body.incremental?.by);
-    const type = by ? COLUMN_TYPE[by.type] : undefined;
+    const type = by?.type;
     if (by && type) {
       const found = incrementalLookback(body.incremental, type, by.shown);
       for (const problem of found.problems)
@@ -274,14 +336,20 @@ export async function applyDerivedTable(
   resource: AppliedResource,
 ): Promise<Step[]> {
   const body = resource.body as unknown as ModelBody;
-  const catalog = await loadCatalog(trx, resource.workspaceId);
-  // Its own table is not one it reads: `checkModels` refuses a model that reads itself.
-  const inputs = catalog.filter(
-    (table) => table.name !== resource.path && table.resourceId !== resource.id,
-  );
-  const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
-  const described = await describe(trx, resource.path, select.sql);
-  const table = derivedBody(resource.path, body, described);
+  let typed: TypedColumn[];
+  if (isCodeModel(body)) {
+    // A code model's columns are on its manifest: the deploy waits on no worker (decision 0017).
+    typed = outputTyped(body);
+  } else {
+    const catalog = await loadCatalog(trx, resource.workspaceId);
+    // Its own table is not one it reads: `checkModels` refuses a model that reads itself.
+    const inputs = catalog.filter(
+      (table) => table.name !== resource.path && table.resourceId !== resource.id,
+    );
+    const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
+    typed = (await describe(trx, resource.path, select.sql)).map(fromSelect);
+  }
+  const table = derivedBody(resource.path, body, typed);
   const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
   return applyTable(trx, role, resource, { body: table, key });
 }
@@ -298,6 +366,8 @@ export async function numericColumns(
   body: ModelBody,
   workspaceId: string,
 ): Promise<string[]> {
+  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric.
+  if (isCodeModel(body)) return [];
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);

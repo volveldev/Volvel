@@ -195,6 +195,43 @@ export async function f(ctx: ScriptContext) {
     }
   });
 
+  test("a code model's derived table is typed by its output, and is read only (decision 0017)", async () => {
+    const model = {
+      "platform/feed.model.yaml": "schemaVersion: 1\nbody:\n  language: typescript\n",
+      "platform/feed.model.ts":
+        'import { z } from "@volvel/sdk";\nexport const output = z.object({ order_no: z.int(), note: z.string() });\nexport default async function* () {}\n',
+    };
+    const dir = await fixture({
+      ...model,
+      "src/reads.ts": `import type { ScriptContext } from "@volvel/sdk";
+export async function f(ctx: ScriptContext) {
+  const rows = await ctx.table("feed").find();
+  const no: number | null = rows[0]!.order_no;
+  const note: string | null = rows[0]!.note;
+  return [no, note];
+}
+`,
+    });
+    const built = await buildRepository({ directory: dir, withoutAppSources: true });
+    await writeEnvTypes(dir, built.bundle.manifests);
+    expect(diagnose(dir, ["src/reads.ts", ENV_TYPES_FILE])).toEqual([]);
+    const wrong = await fixture({
+      ...model,
+      "src/wrong.ts": `import type { ScriptContext } from "@volvel/sdk";
+export async function f(ctx: ScriptContext) {
+  const rows = await ctx.table("feed").find();
+  const note: number | null = rows[0]!.note;
+  return [note, ctx.table("feed").insert({ order_no: 1 })];
+}
+`,
+    });
+    await writeEnvTypes(
+      wrong,
+      (await buildRepository({ directory: wrong, withoutAppSources: true })).bundle.manifests,
+    );
+    expect(diagnose(wrong, ["src/wrong.ts", ENV_TYPES_FILE]).length).toBe(2);
+  });
+
   test("a defineTable export keeps its own types beside the generated ones", async () => {
     const dir = await fixture({
       "src/phantom.ts": `import type { ScriptContext } from "@volvel/sdk";
