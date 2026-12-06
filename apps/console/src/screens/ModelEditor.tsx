@@ -398,7 +398,7 @@ function OpenModel({
   const previewColumns = preview.state.answer?.columns;
   // The columns of the SQL as it is now: a check or a preview of SQL typed over since gives none,
   // so a new test or a merge key is never offered a column the SQL no longer gives (#494).
-  // A code model has no SQL: with no check yet, undefined would equal undefined (#526).
+  // An extract or a code model has no SQL: with no check either, undefined equals undefined.
   const checkedColumns = check && check.sql === body.sql ? check.columns : undefined;
   const previewedColumns = preview.state.sql === body.sql ? previewColumns : undefined;
   // A column's type: the preview's, else its derived table's as deployed, so the pickers that take
@@ -484,7 +484,7 @@ function OpenModel({
     changeSql(next);
   };
 
-  // A code model has no SQL to show or preview: it reads as empty (#526).
+  // An extract (#527) or a code model (#526) has no SQL to show or preview: it reads as empty.
   const sql = body.sql ?? "";
   const runPreview = () => {
     // As many rows as the preview's own field asks for (#494): none while it says what is wrong.
