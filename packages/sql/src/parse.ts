@@ -105,6 +105,10 @@ function kindOf(value: Node): string | undefined {
  * The kinds of node a query may be made of. Statements other than `SELECT`,
  * locking, sampling, XML, the SQL/JSON constructors and anything newer than
  * this list are not on it.
+ *
+ * A function in `FROM` (`RangeFunction`) is one on the list, as it is anywhere else in a query,
+ * and its column definition list (`ColumnDef`) names types a cast may name (decision 0003 §1, as
+ * amended for #518).
  */
 const ALLOWED_NODES = new Set([
   "SelectStmt",
@@ -136,6 +140,7 @@ const ALLOWED_NODES = new Set([
   "RangeVar",
   "RangeSubselect",
   "RangeFunction",
+  "ColumnDef",
   "JoinExpr",
   "Alias",
   "WithClause",
@@ -160,16 +165,26 @@ const BARE: Record<string, string> = {
   over: "WindowDef",
   alias: "Alias",
   join_using_alias: "Alias",
+  collClause: "CollateClause",
 };
 
 /** Fields whose presence alone refuses the query, with what to say. */
 const REFUSED_FIELDS: Record<string, string> = {
   intoClause: "SELECT … INTO makes a table. A query only reads.",
   lockingClause: "FOR UPDATE and FOR SHARE lock rows. A query only reads.",
-  coldeflist: "A function that returns a record with a column list is not supported.",
   search_clause: "SEARCH is not supported in a WITH query.",
   cycle_clause: "CYCLE is not supported in a WITH query.",
 };
+
+/** What a column of a function's column definition list holds: a name, a type and a collation. */
+const COLUMN_DEFINITION_FIELDS = new Set([
+  "colname",
+  "typeName",
+  "collClause",
+  "is_local",
+  "inhcount",
+  "location",
+]);
 
 const SYSTEM_COLUMNS = new Set(["ctid", "xmin", "xmax", "cmin", "cmax", "tableoid"]);
 
@@ -267,6 +282,9 @@ class Walk {
         break;
       case "TypeName":
         this.type(body);
+        break;
+      case "ColumnDef":
+        this.columnDefinition(body);
         break;
       case "ColumnRef": {
         const fields = Array.isArray(body.fields) ? body.fields : [];
@@ -369,6 +387,25 @@ class Walk {
     if (!ALLOWED_FUNCTIONS.has(name)) {
       this.refuse(
         `The function ${name}() is not one a query may call. Aggregates, window functions and the functions for numbers, text, dates, arrays and JSON are.`,
+        body,
+      );
+    }
+  }
+
+  /**
+   * A column of a function's column definition list, as in `jsonb_to_recordset(x) as t(id text,
+   * amount numeric)`: a name and a type a cast may name (`type`, through the walk), with a
+   * collation at most. The grammar gives such a column nothing else; anything else is refused,
+   * so one can never default, constrain or generate a value.
+   */
+  columnDefinition(body: Node): void {
+    if (
+      typeof body.colname !== "string" ||
+      !isObject(body.typeName) ||
+      Object.keys(body).some((field) => !COLUMN_DEFINITION_FIELDS.has(field))
+    ) {
+      this.refuse(
+        "A column of a function's column list has a name and a type, and nothing else.",
         body,
       );
     }

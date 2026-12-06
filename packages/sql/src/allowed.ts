@@ -76,15 +76,18 @@ export const FUNCTION_GROUPS: readonly FunctionGroup[] = [
   },
   {
     name: "JSON",
-    description: "Read, build and change JSON values.",
+    description:
+      "Read, build and change JSON values, and turn a document into rows and typed columns: `jsonb_to_recordset(payload->'lines') as l(sku text, quantity int)`.",
     functions:
       words(`jsonb_extract_path jsonb_extract_path_text json_extract_path json_extract_path_text
     jsonb_array_length json_array_length jsonb_typeof json_typeof jsonb_build_object
     json_build_object jsonb_build_array json_build_array to_jsonb to_json row_to_json
     jsonb_array_elements jsonb_array_elements_text json_array_elements json_array_elements_text
     jsonb_each jsonb_each_text json_each json_each_text jsonb_object_keys json_object_keys
-    jsonb_strip_nulls jsonb_pretty jsonb_path_exists jsonb_path_query jsonb_path_query_array
-    jsonb_path_query_first jsonb_set jsonb_insert jsonb_concat jsonb_exists`),
+    jsonb_to_record jsonb_to_recordset json_to_record json_to_recordset
+    jsonb_strip_nulls json_strip_nulls jsonb_pretty jsonb_path_exists jsonb_path_match
+    jsonb_path_query jsonb_path_query_array jsonb_path_query_first jsonb_set jsonb_set_lax
+    jsonb_insert jsonb_concat jsonb_exists`),
   },
   {
     name: "Identifiers",
