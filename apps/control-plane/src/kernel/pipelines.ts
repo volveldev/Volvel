@@ -225,10 +225,12 @@ export async function startPipelineRun(
         after: reads,
         job_id: null,
         waiting_for: null,
-        // A full refresh writes as a replace of the whole table (decision 0019 §5).
-        write_mode: start.fullRefresh
-          ? "replace"
-          : ((resource.body as unknown as ModelBody).writeMode ?? "replace"),
+        // A full refresh writes as a replace of the whole table (decision 0019 §5), but a
+        // history's writes as history, keeping every version (decision 0020 §11).
+        write_mode:
+          start.fullRefresh && (resource.body as unknown as ModelBody).writeMode !== "history"
+            ? "replace"
+            : ((resource.body as unknown as ModelBody).writeMode ?? "replace"),
         statement: null,
         started_at: null,
         finished_at: paused ? new Date() : null,

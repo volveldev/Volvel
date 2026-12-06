@@ -323,7 +323,30 @@ export async function tableDetail(
     builtBy: table.builtBy ?? null,
     changedAt: mark?.changedAt ? new Date(mark.changedAt).toISOString() : null,
     ...(table.builtBy
-      ? { model: await derivedTableFacts(kernel, params.w, table.builtBy, resource) }
+      ? {
+          model: await derivedTableFacts(
+            kernel,
+            params.w,
+            table.builtBy,
+            resource,
+            // A history's versions, current and closed (decision 0020 §9).
+            async () => {
+              const current = table.columns.find(
+                (column) => column.name === "is_current" && column.status === "active",
+              );
+              if (!current) return { current: 0, closed: 0 };
+              const counted = await sql<{ current: string; closed: string }>`
+                select count(*) filter (where ${sql.ref(current.physicalName)}) as current,
+                  count(*) filter (where not ${sql.ref(current.physicalName)}) as closed
+                from ${sql.id(schema, table.physicalName)}
+              `.execute(data);
+              return {
+                current: Number(counted.rows[0]?.current ?? 0),
+                closed: Number(counted.rows[0]?.closed ?? 0),
+              };
+            },
+          ),
+        }
       : {}),
     display: table.display ?? null,
     ...(defined.indexes && defined.indexes.length > 0 ? { indexes: defined.indexes } : {}),

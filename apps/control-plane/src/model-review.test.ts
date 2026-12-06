@@ -3,7 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { checkModels, modelProblemText } from "@volvel/sql";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
-import { rulesCheck } from "./kernel/data/model-review.js";
+import { codeLines, readLines, rulesCheck, windowPlace } from "./kernel/data/model-review.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -316,7 +316,7 @@ describe("the deploy review of a model", () => {
     );
     expect(daily.warnings).toEqual([
       expect.stringMatching(
-        /^It now replaces all its rows: its next run writes the table again from its inputs, and the 3 rows it holds go\./,
+        /^`sales\/daily` now replaces all its rows: its next run writes the table again from its inputs, and the 3 rows it holds go\./,
       ),
     ]);
   });
@@ -462,5 +462,224 @@ describe("the deploy review of a model", () => {
       `Its derived table is brought back with the ${rows} rows it holds, and its next run replaces them.`,
     );
     expect(JSON.stringify(said.summary)).not.toMatch(/empty until its first run/);
+  });
+});
+
+describe("how a model reads and keeps its rows (#528, decisions 0019 §5 and 0020 §10)", () => {
+  const base = { writeMode: "merge" as const, mergeKey: ["code"] };
+  const sqlA = "select code, region, changed as changed_at from events";
+  const sqlB = "select code, upper(region) as region, changed as changed_at from events";
+
+  test("incremental turned on with new SQL warns that only the window is made again, and offers a full refresh", () => {
+    const said = readLines(
+      "sales/orders",
+      { ...base, sql: sqlA },
+      { ...base, sql: sqlB, incremental: { by: "changed_at" } },
+      40,
+      true,
+    );
+    expect(said.table).toEqual([
+      "It now reads only new rows, by `changed_at`: its next run reads from the highest `changed_at` its table holds, less 1 day, to when it starts.",
+    ]);
+    expect(said.fullRefresh).toBe(true);
+    expect(said.warnings[0]).toMatch(
+      /^`sales\/orders` now reads only new rows, and its SQL changes: the 40 rows it holds were made by the old SQL.*`volvel run sales\/orders --full-refresh`/,
+    );
+    // The same SQL: the rows there were made by it, so nothing is offered.
+    const same = readLines(
+      "sales/orders",
+      { ...base, sql: sqlA },
+      { ...base, sql: sqlA, incremental: { by: "changed_at" } },
+      40,
+      false,
+    );
+    expect(same.warnings).toEqual([]);
+    expect(same.fullRefresh).toBe(false);
+  });
+
+  test("turned off, its column changed, its lookback changed", () => {
+    const on = { ...base, sql: sqlA, incremental: { by: "changed_at" } };
+    expect(readLines("m", on, { ...base, sql: sqlA }, 5, false).table).toEqual([
+      "It no longer reads only new rows: its next run reads every row of what it reads, and the rows already there are kept.",
+    ]);
+    const moved = readLines("m", on, { ...on, incremental: { by: "day" } }, 5, false);
+    expect(moved.fullRefresh).toBe(true);
+    expect(moved.table[0]).toMatch(/^It reads new rows by `day` in place of `changed_at`/);
+    expect(moved.warnings[0]).toMatch(/Run a full refresh after the deploy/);
+    expect(
+      readLines(
+        "m",
+        on,
+        { ...on, incremental: { by: "changed_at", lookback: "6 hours" } },
+        5,
+        false,
+      ).table,
+    ).toEqual(["It looks back 6 hours in place of 1 day for rows that arrive late."]);
+  });
+
+  test("an extract that reads only new rows, and copies another way, says its rows were copied by the old extract", () => {
+    const extract = { source: "clinic-db", table: "visit" };
+    const on = { ...base, extract, incremental: { by: "changed_at" } };
+    const said = readLines(
+      "ops/visits",
+      on,
+      { ...on, extract: { ...extract, columns: ["code", "changed_at"] } },
+      12,
+      true,
+    );
+    expect(said.fullRefresh).toBe(true);
+    expect(said.warnings[0]).toMatch(
+      /^`ops\/visits` reads only new rows, and what it copies changes: the 12 rows it holds were copied by the old extract, and only the rows of its next window are copied by the new one\./,
+    );
+  });
+
+  test("a history's settings: versions already there were made with the old ones", () => {
+    const history = { writeMode: "history" as const, mergeKey: ["code"], sql: sqlA };
+    const said = readLines(
+      "m",
+      history,
+      { ...history, history: { track: ["region"], at: "changed_at", gone: "keep" } },
+      3,
+      false,
+    );
+    expect(said.table).toEqual([
+      "A version now opens when `region` changes; a change to another column is made in place.",
+      "Its versions are dated by `changed_at` in place of the time of the run.",
+      "A key a full read no longer gives is now kept current.",
+      "Versions already there were made with the old setting.",
+    ]);
+  });
+
+  test("where a window lands, from its plan", () => {
+    const scan = (filter: string) => ({
+      "Node Type": "Seq Scan",
+      "Relation Name": "t",
+      Filter: filter,
+    });
+    expect(
+      windowPlace({
+        "Node Type": "Index Scan",
+        "Relation Name": "t",
+        "Index Cond": "(changed >= $1)",
+      }),
+    ).toBe("index");
+    expect(windowPlace({ "Node Type": "Hash Join", Plans: [scan("(day >= $1)")] })).toBe("scan");
+    expect(
+      windowPlace({
+        "Node Type": "Subquery Scan",
+        Filter: "(vx_q.n >= $1)",
+        Plans: [{ "Node Type": "WindowAgg", Plans: [scan("(region <> ''::text)")] }],
+      }),
+    ).toBe("after");
+  });
+
+  test("the deploy review says it, with where the window lands and the full refresh offered", async () => {
+    const EVENTS = manifest("table", "events", {
+      columns: {
+        code: { type: "text" },
+        region: { type: "text" },
+        changed: { type: "timestamp" },
+      },
+      indexes: [["changed"]],
+    });
+    const model = (body: object) =>
+      manifest("model", "sales/orders", { ...base, sql: sqlA, ...body });
+    const first = await deploy([ORDERS, EVENTS, model({})]);
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    await insert(
+      "sales/orders",
+      "(id, code, region, changed_at) values (gen_random_uuid(), 'a', 'north', now()), (gen_random_uuid(), 'b', 'south', now())",
+    );
+    const said = await preview([
+      ORDERS,
+      EVENTS,
+      model({ sql: sqlB, incremental: { by: "changed_at" } }),
+    ]);
+    expect(said.possible, JSON.stringify(said)).toBe(true);
+    const orders = reviewOf(said.summary, "sales/orders");
+    expect(orders.changed).toEqual(["SQL", "which rows it reads"]);
+    expect(orders.fullRefresh).toBe(true);
+    expect(orders.table).toContain(
+      "An index finds its window: each run reads only the rows from the highest `changed_at` kept, less its lookback.",
+    );
+    expect(orders.warnings.join(" ")).toMatch(
+      /only the rows of its next window are made by the new one/,
+    );
+
+    // A day worked out from the column: no index serves it.
+    const daily = await preview([
+      ORDERS,
+      EVENTS,
+      model({
+        sql: "select code, region, date_trunc('day', changed) as changed_at from events",
+        incremental: { by: "changed_at" },
+      }),
+    ]);
+    expect(reviewOf(daily.summary, "sales/orders").table.join(" ")).toMatch(
+      /No index serves its window/,
+    );
+
+    // A merge becoming a history: the rows become current versions, and the three columns are not
+    // said as columns a run fills.
+    const history = await preview([
+      ORDERS,
+      EVENTS,
+      manifest("model", "sales/orders", { ...base, sql: sqlA, writeMode: "history" }),
+    ]);
+    const kept = reviewOf(history.summary, "sales/orders");
+    expect(kept.table).toContain(
+      "The rows already there become current versions, valid from this deploy. Their history before it is not known.",
+    );
+    expect(kept.table.join(" ")).not.toMatch(/Column `valid_from`/);
+  });
+});
+
+describe("what the deploy review says of a code model's settings (decision 0017, #517)", () => {
+  const code = {
+    language: "typescript" as const,
+    entry: "feed",
+    output: { type: "object", properties: { n: { type: "integer" } } },
+    reads: ["orders"],
+    uses: { connections: ["erp"] },
+  };
+
+  test("its reads, what it uses, its pool and its limits are each said, and nothing when none changed", () => {
+    expect(codeLines(code, code)).toEqual([]);
+    expect(
+      codeLines(code, {
+        ...code,
+        reads: ["clients"],
+        uses: { connections: ["erp", "crm"], secrets: ["key"] },
+        worker: "nightly",
+        timeoutSeconds: 60,
+        memoryMb: 1024,
+        retries: { limit: 2 },
+      }),
+    ).toEqual([
+      "Its code may now read `clients`.",
+      "Its code no longer reads `orders`: a call to it fails its run.",
+      "Its code now uses the connection `crm`: in a production workspace, the deploy is refused until it is set there.",
+      "Its code now uses the secret `key`: in a production workspace, the deploy is refused until it is set there.",
+      "Its code runs on a worker of the `nightly` pool in place of the default pool. With no worker of it, a run fails after 10 minutes.",
+      "Its code may run for 60 seconds in place of 900 seconds.",
+      "Its code may use 1024 MB of memory in place of 512 MB.",
+      "A run whose code fails is tried again up to 2 times, each time from nothing.",
+    ]);
+  });
+
+  test("a model that becomes code, or stops being code, says where its rows come from", () => {
+    const select = { sql: "select 1 as n" };
+    expect(codeLines(select, code)).toEqual([
+      "Its rows now come from its TypeScript, run on a worker of the default pool, in place of a SELECT.",
+    ]);
+    expect(codeLines(code, select)).toEqual([
+      "Its rows now come from a SELECT, in place of its TypeScript run on a worker.",
+    ]);
+    expect(codeLines(select, { sql: "select 2 as n" })).toEqual([]);
+  });
+
+  test("the lines are part of what is said of how it reads and keeps its rows", () => {
+    const said = readLines("shop/feed", code, { ...code, reads: ["orders", "clients"] }, 3, false);
+    expect(said.table).toEqual(["Its code may now read `clients`."]);
   });
 });

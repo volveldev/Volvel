@@ -4,7 +4,7 @@
  * (`Runs.tsx`) and the run's own page (`PipelineRunPage.tsx`, #406).
  */
 import { listOf } from "../kit/format.ts";
-import type { WriteMode } from "../kit/pipelines.tsx";
+import type { ModelRunWindow, WriteMode } from "../kit/pipelines.tsx";
 import type { DerivedTestResult } from "./DerivedTable.tsx";
 
 /** One request to run a model, or several. */
@@ -85,26 +85,9 @@ export interface ModelRun {
   finishedAt: string | null;
 }
 
-/** The rows an incremental model's run read, as Postgres writes its column's type. */
-export interface ModelRunWindow {
-  by: string;
-  from: string | null;
-  to: string | null;
-  watermark: string | null;
-}
+// The window's shape and words are the kit's: a run's page and a derived table's page show it.
+export { type ModelRunWindow, windowValue } from "../kit/pipelines.tsx";
 
-/**
- * A bound or a watermark as Postgres wrote it, for a person: a time (`2026-12-05 19:58:00+00`) as
- * an instant to show in the reader's zone; a day (`2026-12-05`) or a number as it is.
- */
-export function windowValue(value: string): { time: string } | { text: string } {
-  const found = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/.exec(
-    value,
-  );
-  if (!found) return { text: value };
-  const [, date, time, hours, minutes] = found;
-  return { time: `${date}T${time}${hours}:${minutes ?? "00"}` };
-}
 /** The pool a code model's work goes to, in words. */
 export const poolWords = (pool: string | null) =>
   pool ? `the "${pool}" pool` : "the default pool";

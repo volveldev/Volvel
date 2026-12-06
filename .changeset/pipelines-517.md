@@ -25,6 +25,10 @@
 - **A production deploy checks a code model's `uses`.** A deploy to a production workspace is
   refused while a connection, secret, variable or data source the code uses is not set there, as
   it already is for a script.
+- **The deploy review says what changes in a code model.** Before you deploy, it says when a
+  model turns from SQL into code or back, when its code may read a new table or no longer reads
+  one, when it uses a new connection, secret, variable or data source (and that a production
+  deploy waits until it is set there), and when its pool, time limit, memory or retries change.
 - **Preview a code model's draft through the API.** `POST …/model-previews` with `{ model }`
   runs the draft on a worker and returns at most 100 rows (1 MB), checked against its `output`,
   in at most 60 seconds. Nothing is written. Read the result and the log at
