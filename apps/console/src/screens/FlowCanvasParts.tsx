@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import {
   Clock,
+  FileCode2,
   Folder,
   FolderOpen,
   Minimize2,
@@ -427,6 +428,8 @@ export interface PipelineCardData {
   name: string;
   /** What starts it, in words ("By hand", "When its inputs change"). */
   starts?: string[];
+  /** A code model (decision 0017): the same card, with a code mark. */
+  code?: boolean;
   writeMode?: WriteMode;
   mergeKey?: string[];
   rows?: number | null;
@@ -495,6 +498,12 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
           </span>
         </span>
         <span className="flex min-w-0 items-center gap-2">
+          {card.code ? (
+            <span className="inline-flex shrink-0 text-ink-muted" title="Code model">
+              <FileCode2 size={14} aria-hidden />
+              <span className="sr-only">Code model:</span>
+            </span>
+          ) : null}
           <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
             {card.name}
           </span>

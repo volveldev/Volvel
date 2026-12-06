@@ -76,6 +76,12 @@ export const ModelGraphSchema = Type.Object({
       }),
       writeMode: WriteMode,
       inputs: Type.Array(Read, { description: "The tables its SQL reads." }),
+      language: Type.Optional(
+        Type.Literal("typescript", {
+          description:
+            "`typescript` for a code model, whose inputs are its `reads`. Left out for SQL.",
+        }),
+      ),
       source: Type.Optional(
         Type.Object(
           {

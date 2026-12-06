@@ -164,6 +164,7 @@ function cardOf(node: DrawnNode): PipelineCardData {
     type: node.type,
     name: one.id,
     starts: startsOf(one.triggers ?? []),
+    ...(one.code ? { code: true } : {}),
     ...(one.writeMode ? { writeMode: one.writeMode } : {}),
     ...(one.mergeKey ? { mergeKey: one.mergeKey } : {}),
     rows: one.rows,
@@ -587,7 +588,9 @@ export function PipelineGraph({
           title: <span className="font-mono">{selected?.id ?? selectedFolder}</span>,
           eyebrow: selected
             ? selected.kind === "model"
-              ? "Model and derived table"
+              ? selected.code
+                ? "Code model and derived table"
+                : "Model and derived table"
               : "Table"
             : "Folder",
           footer: selected ? (
@@ -1183,6 +1186,7 @@ function PipelineList({
           cell: (row) => (
             <span className="flex min-w-0 flex-col gap-1">
               <span className="font-mono text-code [overflow-wrap:anywhere]">{row.id}</span>
+              {row.code ? <span className="text-meta text-ink-muted">Code model</span> : null}
               <DraftMark draft={row.draft} />
             </span>
           ),
@@ -1313,6 +1317,10 @@ function NodeDrawer({
               ...(node.facts?.nextRunAt
                 ? [{ label: "Next run", value: when(node.facts.nextRunAt) }]
                 : []),
+              {
+                label: "Written in",
+                value: node.code ? "Code, run on a worker" : "SQL",
+              },
               { label: "Folder", value: node.folder || "At the top", mono: Boolean(node.folder) },
               {
                 label: "Writes",

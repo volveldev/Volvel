@@ -591,6 +591,16 @@ describe("trying a draft out", () => {
     const mismatch = await previewed(await preview("shop/mismatch"));
     expect(mismatch.status).toBe("failed");
     expect(mismatch.error).toContain("Row 2 does not match the model's output: `n`");
+    // Said for the editor, by what it was (#526).
+    expect(mismatch.failure).toMatchObject({ code: "output" });
+    expect(mismatch.failure.message).toContain("Row 2 does not match the model's output: `n`");
+    expect(first.failure).toBeNull();
+    // The graph says it is code.
+    const graph = (await alice.get(`${ws()}/models/graph?drafts=true`)).body;
+    expect(
+      graph.models.find((one: Any) => one.path === "shop/numbers")?.language,
+      "a code model is marked on the graph",
+    ).toBe("typescript");
 
     // One at a time per person per model: a new preview cancels the one still going.
     await save(
@@ -603,7 +613,12 @@ describe("trying a draft out", () => {
       (one) => one.status === "running",
     );
     const again = await preview("shop/slow");
-    expect((await alice.get(`${ws()}/model-previews/${slow}`)).body.status).toBe("cancelled");
+    const replaced = (await alice.get(`${ws()}/model-previews/${slow}`)).body;
+    expect(replaced.status).toBe("cancelled");
+    expect(replaced.failure).toMatchObject({
+      code: "replaced",
+      message: "A newer preview of this model was started, so this one was canceled.",
+    });
     const cancelled = await alice.post(`${ws()}/runs/${again}/cancel`);
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
 

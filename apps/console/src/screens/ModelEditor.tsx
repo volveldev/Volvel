@@ -1,9 +1,18 @@
-import { Button, Notice, SegmentedControl, SelectField, TextField } from "@volvel/ui";
+import { outputColumns } from "@volvel/manifest";
+import {
+  Button,
+  MultiSelectField,
+  Notice,
+  SegmentedControl,
+  SelectField,
+  TextField,
+} from "@volvel/ui";
 import { Save } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText, notify, takenText } from "../ask.tsx";
 import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
+import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { PermissionTo } from "../kit/Can.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
@@ -22,15 +31,18 @@ import {
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
+import { SchemaReading } from "../kit/SchemaReading.tsx";
 import { DraftMark, OwnershipTag } from "../kit/status.tsx";
 import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { Page } from "../ListScreen.tsx";
+import { CodePreview, useCodePreview } from "../pipelines/CodePreview.tsx";
 import { ModelPreview, previewLimit, usePreview } from "../pipelines/ModelPreview.tsx";
 import { type KnownColumn, ModelSettings } from "../pipelines/ModelSettings.tsx";
 import {
   folderOf,
   inSql,
+  isCodeModel,
   MODEL,
   MODEL_PATH,
   type ModelBody,
@@ -38,11 +50,15 @@ import {
   type ModelCheckAnswer,
   type ModelIssue,
   replaceTableAt,
+  starterCodeModel,
   starterModel,
   suggestedNames,
   tidyModel,
 } from "../pipelines/model.ts";
 import { navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
+import { useTaskEnd } from "../tasks.ts";
+import { type LimitsBody, LimitsFields, useCodeChoices } from "./CodeSettings.tsx";
+import { RepositorySource } from "./RepositorySource.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 
 const CodeEditor = lazy(() =>
@@ -135,16 +151,31 @@ function OpenModel({
   const [view, setView] = useUrlParam<"sql" | "source">("view", "sql");
   const [reveal, setReveal] = useState<{ line: number; column?: number; at: number }>();
   const sqlEditor = useRef<CodeEditorHandle | null>(null);
+  const codeEditor = useRef<CodeEditorHandle | null>(null);
+  // A code model's output, read by a worker from the code each save (decision 0017 §2), waited
+  // for as the script editor waits for its schema.
+  // A new code model opens while its output is read: New model names the reading it started.
+  const [readingAsked, setReadingAsked] = useQueryValue("reading");
+  const [reading, setReading] = useState<string | undefined>(readingAsked ?? undefined);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: taken once, then out of the address
+  useEffect(() => {
+    if (readingAsked) setReadingAsked(null);
+  }, []);
+  const [readingFailed, setReadingFailed] = useState<string>();
 
-  const keep = useDraftSave<ModelBody, { revision: number }>({
+  const keep = useDraftSave<ModelBody, { revision: number; schemaTaskId?: string }>({
     send: (now, at) =>
-      putDraft<{ revision: number }>(
+      putDraft<{ revision: number; schemaTaskId?: string }>(
         root,
         path,
         { ...MODEL, body: tidyModel(now) as unknown as Record<string, unknown> },
         at ? { revision: at } : { first: true },
       ),
-    applied: (_answer, _sent, newest) => {
+    applied: (answer, _sent, newest) => {
+      if (answer.schemaTaskId) {
+        setReadingFailed(undefined);
+        setReading(answer.schemaTaskId);
+      }
       if (newest) {
         notify.success(`${path} is saved as a draft. It is checked again when it is deployed.`, {
           link: { label: "Review and deploy", href: `${link}/release` },
@@ -201,16 +232,32 @@ function OpenModel({
   const readOnly = !maySave || fromCode || removing || kept;
   const draftState = !draft ? null : removing ? "removed" : deployed ? "changed" : "new";
 
-  // ----- Changes, with Undo for the drawer's settings. The SQL has the editor's own. -----
+  // ----- Changes, with Undo for the drawer's settings. The SQL and the code have the editor's
+  // own; what a worker read from the code is the code's, and Undo leaves it be. -----
   const latest = useRef(body);
   latest.current = body;
   const history = useHistory<Omit<ModelBody, "sql">>(
     () => {
-      const { sql: _sql, ...rest } = latest.current;
+      const {
+        sql: _sql,
+        source: _source,
+        output: _output,
+        schemaSource: _schemaSource,
+        entry: _entry,
+        ...rest
+      } = latest.current;
       return rest;
     },
     (settings) => {
-      const next = { ...settings, sql: latest.current.sql };
+      const { sql, source, output, schemaSource, entry } = latest.current;
+      const next = {
+        ...settings,
+        sql,
+        ...(source ? { source } : {}),
+        ...(output ? { output } : {}),
+        ...(schemaSource ? { schemaSource } : {}),
+        ...(entry ? { entry } : {}),
+      };
       setBody(next);
       keep.edit(next);
       setVersion((n) => n + 1);
@@ -229,6 +276,35 @@ function OpenModel({
     setBody(merged);
     keep.edit(merged);
   };
+  const changeCode = (text: string) => {
+    if (readOnly || text === latest.current.source?.code) return;
+    const merged: ModelBody = {
+      ...latest.current,
+      source: { language: "typescript", code: text },
+    };
+    setBody(merged);
+    keep.edit(merged);
+  };
+  // What a worker read from the code just saved goes on screen, unless something was typed since:
+  // it is the draft's, and taken without making it unsaved.
+  const describing = useTaskEnd(root, reading, (task) => {
+    setReading(undefined);
+    if (task.status === "failed") {
+      setReadingFailed(task.error?.message ?? "The worker could not read it.");
+      return;
+    }
+    void readDraft<ModelBody>(root, path)
+      .then((read) => {
+        if (!read || read.revision !== keep.known() || keep.isDirty()) return;
+        const next: ModelBody = { ...latest.current };
+        if (read.body.output) next.output = read.body.output;
+        if (read.body.schemaSource) next.schemaSource = read.body.schemaSource;
+        latest.current = next;
+        setBody(next);
+        keep.adopt(next);
+      })
+      .catch(() => {});
+  });
   // The assistant's proposals for this model's draft land here while it is open (decision 0010,
   // 3; #409). The SQL goes through the editor's own history, a step its Undo takes back; the
   // drawer's settings through the drawer's. Save keeps it, as it keeps typing: until then, Leave asks.
@@ -238,10 +314,13 @@ function OpenModel({
     read: () => latest.current as unknown as Record<string, unknown>,
     write: (proposed) => {
       const next = proposed as unknown as ModelBody;
-      const { sql: _was, ...before } = latest.current;
-      const { sql: _now, ...after } = next;
+      const { sql: _was, source: _wasCode, ...before } = latest.current;
+      const { sql: _now, source: _nowCode, ...after } = next;
       if (JSON.stringify(before) !== JSON.stringify(after)) history.record(APPLIED_LABEL);
       if (sqlEditor.current && next.sql !== latest.current.sql) sqlEditor.current.apply(next.sql);
+      const nextCode = next.source?.code;
+      if (codeEditor.current && nextCode !== undefined && nextCode !== latest.current.source?.code)
+        codeEditor.current.apply(nextCode);
       latest.current = next;
       setBody(next);
       keep.edit(next);
@@ -319,7 +398,8 @@ function OpenModel({
   const previewColumns = preview.state.answer?.columns;
   // The columns of the SQL as it is now: a check or a preview of SQL typed over since gives none,
   // so a new test or a merge key is never offered a column the SQL no longer gives (#494).
-  const checkedColumns = check?.sql === body.sql ? check.columns : undefined;
+  // A code model has no SQL: with no check yet, undefined would equal undefined (#526).
+  const checkedColumns = check && check.sql === body.sql ? check.columns : undefined;
   const previewedColumns = preview.state.sql === body.sql ? previewColumns : undefined;
   // A column's type: the preview's, else its derived table's as deployed, so the pickers that take
   // only some types (a key, the column it reads new rows by, what dates a version) list those.
@@ -339,6 +419,37 @@ function OpenModel({
       };
     });
   }, [checkedColumns, previewedColumns, builtColumns]);
+
+  // ----- A code model (decision 0017; #526): its code, its output's columns, its preview. -----
+  const code = isCodeModel(body);
+  const codeColumns: KnownColumn[] | undefined = useMemo(
+    () =>
+      body.output
+        ? outputColumns(body.output).map((one) => ({
+            name: one.name,
+            ...(one.type ? { type: one.type } : {}),
+          }))
+        : undefined,
+    [body.output],
+  );
+  const codePreview = useCodePreview(root, path);
+  // The Preview button and ⌘↵ in the code go one way: the confirmation, the save, the run.
+  const startCodePreview = useRef<() => void>(() => {});
+  // The workspace's own names, so `ctx.table("orders")` completes and is checked, as in the
+  // script editor. The editor works without them, so a failure to read them is not shown.
+  const [declarations, setDeclarations] = useState<string>();
+  useEffect(() => {
+    if (!code || plainEditorOnly()) return;
+    let live = true;
+    api.text(`${root}/types.d.ts`).then(
+      (text) => live && setDeclarations(text),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [root, code]);
+  const [codeMarkers, setCodeMarkers] = useState<Marker[]>([]);
 
   // ----- The Source view: the file, written by the manifest's writer, loaded when first shown. -----
   const [source, setSource] = useState<{ name: string; text: string; markers: Marker[] }>();
@@ -373,7 +484,8 @@ function OpenModel({
     changeSql(next);
   };
 
-  const sql = body.sql;
+  // A code model has no SQL to show or preview: it reads as empty (#526).
+  const sql = body.sql ?? "";
   const runPreview = () => {
     // As many rows as the preview's own field asks for (#494): none while it says what is wrong.
     const limit = previewLimit(preview.wanted, check?.preview?.mostRows ?? 1000);
@@ -413,7 +525,11 @@ function OpenModel({
     <Page
       title={path}
       mono
-      description="A model is one SELECT over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
+      description={
+        code
+          ? "A code model is TypeScript that yields rows, run on a worker. Volvel checks each row against its output and writes them into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
+          : "A model is one SELECT over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
+      }
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-center gap-2">
@@ -518,31 +634,73 @@ function OpenModel({
               size="small"
               value={view}
               options={[
-                { value: "sql", label: "SQL" },
+                { value: "sql", label: code ? "Code" : "SQL" },
                 { value: "source", label: "Source" },
               ]}
               onChange={(next) => setView(next)}
             />
             <CheckLine check={check} failed={checkFailed} />
           </div>
-          <div className={view === "sql" ? "" : "hidden"}>
-            <Suspense fallback={<Loading />}>
-              <CodeEditor
-                label={`SQL of ${path}`}
-                handle={sqlEditor}
-                language="sql"
-                path={`models/${path}.sql`}
-                value={sql}
-                onChange={changeSql}
-                readOnly={readOnly}
-                height="18rem"
-                problems={sqlMarkers}
-                onRun={runPreview}
-                onSave={() => void save()}
-                reveal={reveal}
+          {code ? (
+            <div className={view === "sql" ? "flex flex-col gap-2" : "hidden"}>
+              {body.source ? (
+                <Suspense fallback={<Loading />}>
+                  <CodeEditor
+                    label={`Code of ${path}`}
+                    handle={codeEditor}
+                    language="typescript"
+                    path={`models/${path}.model.ts`}
+                    declarations={declarations}
+                    value={body.source.code}
+                    onChange={changeCode}
+                    readOnly={readOnly}
+                    height="24rem"
+                    onMarkers={setCodeMarkers}
+                    onRun={readOnly ? undefined : () => startCodePreview.current()}
+                    onSave={readOnly ? undefined : () => void save()}
+                    reveal={reveal}
+                  />
+                </Suspense>
+              ) : (
+                // Kept in the repository: its code is in the bundle, read-only here.
+                <RepositorySource root={root} path={path} />
+              )}
+              <SchemaReading
+                waiting={describing.waiting}
+                slow={describing.slow}
+                failed={readingFailed}
               />
-            </Suspense>
-          </div>
+              {codeMarkers.length > 0 ? (
+                <section aria-label="Problems in the code" className="flex flex-col gap-1">
+                  <CodeProblemList
+                    markers={codeMarkers}
+                    build={[]}
+                    onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
+                  />
+                </section>
+              ) : null}
+            </div>
+          ) : null}
+          {code ? null : (
+            <div className={view === "sql" ? "" : "hidden"}>
+              <Suspense fallback={<Loading />}>
+                <CodeEditor
+                  label={`SQL of ${path}`}
+                  handle={sqlEditor}
+                  language="sql"
+                  path={`models/${path}.sql`}
+                  value={sql}
+                  onChange={changeSql}
+                  readOnly={readOnly}
+                  height="18rem"
+                  problems={sqlMarkers}
+                  onRun={runPreview}
+                  onSave={() => void save()}
+                  reveal={reveal}
+                />
+              </Suspense>
+            </div>
+          )}
           {view === "source" ? (
             <div className="flex flex-col gap-2">
               <p className="m-0 text-body-sm text-ink-muted">
@@ -552,7 +710,15 @@ function OpenModel({
                     , at <code className="font-mono text-code">platform/{source.name}</code>
                   </>
                 ) : null}
-                . Every setting of the drawer is in it. Change it in the SQL and the drawer.
+                {code ? (
+                  <>
+                    , beside its code in{" "}
+                    <code className="font-mono text-code">{path}.model.ts</code>. Every setting of
+                    the drawer is in it. Change it in the code and the drawer.
+                  </>
+                ) : (
+                  ". Every setting of the drawer is in it. Change it in the SQL and the drawer."
+                )}
               </p>
               {source ? (
                 <Suspense fallback={<Loading />}>
@@ -572,18 +738,41 @@ function OpenModel({
             </div>
           ) : null}
           <ProblemList problems={problems} onShow={show} onUse={readOnly ? undefined : putName} />
-          <section className="flex flex-col gap-2">
-            <SectionLabel>Preview</SectionLabel>
-            <ModelPreview
-              preview={preview}
-              sql={sql}
-              mergeKey={body.mergeKey}
-              writeMode={body.writeMode ?? "replace"}
-              limits={check?.preview}
-              maySql={maySql}
-              onPlace={show}
-            />
-          </section>
+          {code ? (
+            // Shown to whoever may edit the model, as saving its draft is (decision 0017 §8).
+            readOnly ? null : (
+              <section className="flex flex-col gap-2">
+                <SectionLabel>Preview</SectionLabel>
+                <CodePreview
+                  preview={codePreview}
+                  trigger={startCodePreview}
+                  path={path}
+                  code={body.source?.code ?? ""}
+                  columns={codeColumns ?? []}
+                  pool={body.worker}
+                  limitSeconds={body.timeoutSeconds}
+                  dirty={keep.dirty || !draft}
+                  describing={describing.waiting}
+                  describeFailed={readingFailed !== undefined}
+                  onSaveFirst={() => keep.save(true)}
+                  onPlace={show}
+                />
+              </section>
+            )
+          ) : (
+            <section className="flex flex-col gap-2">
+              <SectionLabel>Preview</SectionLabel>
+              <ModelPreview
+                preview={preview}
+                sql={sql}
+                mergeKey={body.mergeKey}
+                writeMode={body.writeMode ?? "replace"}
+                limits={check?.preview}
+                maySql={maySql}
+                onPlace={show}
+              />
+            </section>
+          )}
         </div>
         <aside
           aria-label="The model's settings"
@@ -597,7 +786,7 @@ function OpenModel({
             deployed={deployed?.body}
             change={change}
             readOnly={readOnly}
-            columns={columns}
+            columns={code ? codeColumns : columns}
             tables={tableNames}
             inputs={check?.inputs}
             problems={problems.filter((problem) => !inSql(problem))}
@@ -605,10 +794,79 @@ function OpenModel({
             version={version}
             isNew={!deployed}
             drafted={!deployed || draft !== undefined || keep.dirty}
+            code={
+              code
+                ? {
+                    reads: (
+                      <MultiSelectField
+                        label="Tables its code reads"
+                        hint="Its inputs on the graph: it runs after the models it reads, and ctx.table reads only these."
+                        value={body.reads ?? []}
+                        options={[
+                          ...tableNames.map((name) => ({ value: name, label: name })),
+                          ...(body.reads ?? [])
+                            .filter((name) => !tableNames.includes(name))
+                            .map((name) => ({ value: name, label: `${name} (not found)` })),
+                        ]}
+                        disabled={readOnly}
+                        placeholder="None"
+                        onChange={(next) => change({ reads: next }, "the change to what it reads")}
+                      />
+                    ),
+                    runsOn: (
+                      <CodeRunsOn
+                        root={root}
+                        body={body}
+                        readOnly={readOnly}
+                        problems={problems}
+                        change={(next) =>
+                          change(next as ModelChange, "the change to how it runs", "runs")
+                        }
+                      />
+                    ),
+                  }
+                : undefined
+            }
           />
         </aside>
       </div>
     </Page>
+  );
+}
+
+/**
+ * What a code model's code runs with on a worker: what it uses, its pool, its time and memory, and
+ * its retries. The script editor's fields (`LimitsFields`), one set for both (POLISH-002). Its
+ * lists are read only when a code model is open.
+ */
+function CodeRunsOn({
+  root,
+  body,
+  readOnly,
+  problems,
+  change,
+}: {
+  root: string;
+  body: ModelBody;
+  readOnly: boolean;
+  problems: readonly ModelIssue[];
+  change: (next: Partial<LimitsBody>) => void;
+}) {
+  const choices = useCodeChoices(root);
+  return (
+    <LimitsFields
+      kind="model"
+      noun="code model"
+      body={body as unknown as LimitsBody}
+      change={change}
+      changeFailure={() => {}}
+      readOnly={readOnly}
+      fieldError={(pointer) => {
+        const found = problems.find((one) => (one.field ?? "").startsWith(pointer));
+        return found ? (found.sentence ?? found.message) : undefined;
+      }}
+      choices={choices}
+    />
   );
 }
 
@@ -695,8 +953,9 @@ function ProblemList({
 }
 
 /**
- * A new model: its pipeline (a folder), its name, how it writes, and the table it reads first.
- * It is made as a draft that passes the checks, and opens in the editor.
+ * A new model: what it is written in, its pipeline (a folder), its name, how it writes, and the
+ * table it reads first. It is made as a draft that passes the checks, and opens in the editor. A
+ * code model (#526) starts from code that declares its output and yields a row.
  */
 function NewModel({ root, link, editable }: { root: string; link: string; editable: boolean }) {
   useTitleObject("New model");
@@ -705,6 +964,9 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
     `${root}/models/graph?drafts=true`,
   );
   const [reads] = useQueryValue("reads");
+  // What it is written in, kept in the address so a reload or a shared link keeps it (POLISH-006).
+  const [written, setWritten] = useQueryValue("language");
+  const language: "sql" | "typescript" = written === "typescript" ? "typescript" : "sql";
   // Build › Pipelines' "New model here" names the folder (#405); `~` is the top level.
   const [inFolder] = useQueryValue("folder");
   const [folderChoice, setFolderChoice] = useState<string | undefined>(
@@ -748,19 +1010,25 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
     setBusy(true);
     setProblem(undefined);
     try {
-      const body = starterModel({
-        writeMode,
-        reads: chosen,
-        key: writeMode === "merge" ? key || undefined : undefined,
-      });
-      await putDraft(
+      const body =
+        language === "typescript"
+          ? starterCodeModel({ writeMode, reads: table || undefined })
+          : starterModel({
+              writeMode,
+              reads: chosen,
+              key: writeMode === "merge" ? key || undefined : undefined,
+            });
+      const made = await putDraft<{ schemaTaskId?: string }>(
         root,
         path,
         { ...MODEL, body: body as unknown as Record<string, unknown> },
         { create: true },
       );
       notify.success(`${path} is made as a draft.`);
-      navigate(`${link}/pipelines/edit/${path}`);
+      // A code model's output is being read from its code: the editor waits for it as it opens.
+      navigate(
+        `${link}/pipelines/edit/${path}${made.schemaTaskId ? `?reading=${encodeURIComponent(made.schemaTaskId)}` : ""}`,
+      );
     } catch (error) {
       setProblem(takenText(error) ?? failureText(error));
     } finally {
@@ -772,7 +1040,7 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
     <Page
       title="New model"
       width="form"
-      description="A model is one SELECT over the workspace's tables. Volvel writes its rows into the table it builds, at the model's path, and keeps that table current. It starts as a draft that passes the checks."
+      description="A model is one SELECT over the workspace's tables, or code that yields rows. Volvel writes its rows into the table it builds, at the model's path, and keeps that table current. It starts as a draft that passes the checks."
     >
       {mayKeep ? null : (
         <Notice tone="plain">
@@ -794,6 +1062,28 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
         }}
       >
         <fieldset disabled={!mayKeep} className="m-0 flex flex-col gap-4 border-0 p-0">
+          <div className="flex flex-col gap-1">
+            <SegmentedControl
+              label="Written in"
+              value={language}
+              options={[
+                { value: "sql", label: "SQL" },
+                { value: "typescript", label: "Code" },
+              ]}
+              onChange={(next) => setWritten(next === "typescript" ? "typescript" : null)}
+            />
+            <p className="m-0 text-body-sm text-ink-muted">
+              {language === "typescript" ? (
+                <>
+                  TypeScript that yields rows, run on a worker: for rows that come from an outside
+                  service, or that SQL cannot make. Writing code in the console takes{" "}
+                  <PermissionTo permission="code:write" />.
+                </>
+              ) : (
+                "One SELECT over the workspace's tables."
+              )}
+            </p>
+          </div>
           <SelectField
             name="folder"
             label="Pipeline"
@@ -831,7 +1121,11 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
           <SelectField
             name="reads"
             label="Reads"
-            hint="The table its SELECT starts from. It can read more once it is made."
+            hint={
+              language === "typescript"
+                ? "A table its code reads, with ctx.table. It can read more once it is made."
+                : "The table its SELECT starts from. It can read more once it is made."
+            }
             value={table}
             options={[
               { value: "", label: "No table yet" },
@@ -854,7 +1148,13 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
             ]}
             onChange={(next) => setWriteMode(next as typeof writeMode)}
           />
-          {writeMode === "merge" && chosen && keyColumns.length > 0 ? (
+          {writeMode === "merge" && language === "typescript" ? (
+            <p className="m-0 text-body-sm text-ink-muted">
+              It merges on <code className="font-mono">day</code>, a field of the code it starts
+              from. Choose its key in the editor once its output says its columns.
+            </p>
+          ) : null}
+          {writeMode === "merge" && language === "sql" && chosen && keyColumns.length > 0 ? (
             <SelectField
               name="key"
               label="Key"

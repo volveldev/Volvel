@@ -144,6 +144,89 @@ test("the drawer's settings and the SQL are saved as one draft, which a reload a
   await expect(page.locator(".monaco-editor").last()).toContainText("sql: |");
 });
 
+test("a code model made in the console previews on a worker with nothing written, deploys, runs, and a failing run keeps its rows @pipelines", async () => {
+  test.setTimeout(240_000);
+  await page.goto(`${link}/pipelines/new?language=typescript`);
+  await expect(page.getByRole("radio", { name: "Code" })).toBeChecked();
+  await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
+  await page.getByLabel("Folder", { exact: true }).fill("feeds");
+  await page.getByLabel("Name").fill("hello");
+  await page.getByLabel("Reads").selectOption("shop/orders");
+  await page.getByRole("button", { name: "Make the model" }).click();
+
+  await expect(page).toHaveURL(/\/pipelines\/edit\/feeds\/hello$/);
+  await expect(page.locator(".monaco-editor").first()).toContainText("export const output");
+  // The output's columns come from the code, read by a worker.
+  const columns = page.getByRole("list", { name: "Its columns" });
+  await expect(columns).toContainText("day", { timeout: 60_000 });
+  await expect(columns).toContainText("note");
+
+  // The first preview asks, in the words beside the button.
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  const asked = page.getByRole("dialog");
+  await expect(asked).toContainText("Its calls to outside services are really made");
+  await asked.getByRole("button", { name: "Preview" }).click();
+  const preview = page.getByRole("region", { name: "Preview", exact: true });
+  await expect(preview.getByText(/^1 row\./)).toBeVisible({ timeout: 90_000 });
+  await expect(preview.getByText("Hello from code")).toBeVisible();
+  await expect(preview.getByRole("region", { name: "The preview's log" })).toContainText(
+    "Read rows",
+  );
+  // Nothing was written: the model has no table until it is deployed and run.
+  const before = await page.evaluate(
+    async (path) => (await fetch(`/api/v1${path}/tables/feeds/hello`)).status,
+    W,
+  );
+  expect(before).toBe(404);
+  await expectNoAxeViolations(page, "the code model editor");
+
+  // Deployed and run, its rows are written.
+  await call(page, "POST", `${W}/changes/deploy`, { paths: ["feeds/hello"] });
+  const ran = await call(page, "POST", `${W}/models/run`, { model: "feeds/hello" });
+  await expect
+    .poll(
+      async () =>
+        (await call(page, "GET", `${W}/pipeline-runs/${ran.pipelineRun.id}`)).pipelineRun.status,
+      { timeout: 90_000 },
+    )
+    .toBe("succeeded");
+  const rows = await call(page, "GET", `${W}/rows/feeds/hello`);
+  expect(rows.items).toHaveLength(1);
+
+  // Code that throws fails the run, and the table keeps the rows it had.
+  const draft = await call(page, "GET", `${W}/drafts/feeds/hello`).catch(() => undefined);
+  const deployed = await call(page, "GET", `${W}/resources/feeds/hello`);
+  const body = (draft?.body ?? deployed.body) as { source: { code: string } };
+  await call(page, "PUT", `${W}/drafts/feeds/hello`, {
+    kind: "model",
+    schemaVersion: 1,
+    body: {
+      ...body,
+      source: {
+        language: "typescript",
+        code: body.source.code.replace(
+          "export default async function* (ctx: ScriptContext) {",
+          'export default async function* (ctx: ScriptContext) {\n  throw new Error("the feed is down");',
+        ),
+      },
+    },
+    ...(draft ? { revision: draft.revision } : { first: true }),
+  });
+  await call(page, "POST", `${W}/changes/deploy`, { paths: ["feeds/hello"] });
+  const failing = await call(page, "POST", `${W}/models/run`, { model: "feeds/hello" });
+  await expect
+    .poll(
+      async () =>
+        (await call(page, "GET", `${W}/pipeline-runs/${failing.pipelineRun.id}`)).pipelineRun
+          .status,
+      { timeout: 90_000 },
+    )
+    .toBe("failed");
+  expect((await call(page, "GET", `${W}/rows/feeds/hello`)).items).toHaveLength(1);
+  await page.goto(`${link}/pipeline-runs/${failing.pipelineRun.id}`);
+  await expect(page.getByText(/the feed is down/).first()).toBeVisible();
+});
+
 for (const [width, height] of [
   [768, 1024],
   [390, 844],
