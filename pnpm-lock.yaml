@@ -746,6 +746,13 @@ importers:
       nodemailer:
         specifier: ^10.6.2
         version: 10.6.2
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+    devDependencies:
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
 
 packages:
 

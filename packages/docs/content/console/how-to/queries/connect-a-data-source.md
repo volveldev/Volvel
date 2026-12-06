@@ -30,7 +30,7 @@ A source can instead be declared in the repository with `defineDataSource`: see 
 
 :::steps
 1. Open **Data**, then **Data sources**. The source is listed as **Not set up here**. Press **Connect** on its row. **Connect database** at the top does the same and asks which declared source first.
-2. Fill in **Host**, **Port** (5432 when empty), **Database** and **User**. **Password** is stored sealed and never shown again. **Schema** is the schema whose tables are offered, `public` when empty.
+2. Fill in **Host**, **Port** (5432 when empty), **Database** and **User**. For a source that extract models copy from, give a user that may only read (`select`): a worker is given its password for each copy. **Password** is stored sealed and never shown again. **Schema** is the schema whose tables are offered, `public` when empty.
 3. **Encrypt the connection** starts at **Yes**: the server's certificate is checked. Choose **No** for a database whose certificate a public authority did not sign, such as one with a private authority or a self-signed certificate.
 4. Press **Connect <path>**. The row now says where it points, for example "library on db.example.com, as reader", **Password** says **Set**, and **Health** says **Not tested**.
 5. Press **Test**. **Health** says **Reached** with the time the answer took and when it was tested. If it fails, it says **Failed** and the reason.

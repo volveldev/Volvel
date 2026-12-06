@@ -3916,7 +3916,12 @@ const SOURCE_FIELDS = [
   { name: "host", label: "Host", placeholder: "db.example.com" },
   { name: "port", label: "Port", type: "number", placeholder: "5432", required: false },
   { name: "database", label: "Database" },
-  { name: "user", label: "User" },
+  {
+    name: "user",
+    label: "User",
+    // Decision 0018: an extract hands the password to a worker of this workspace for its read.
+    hint: "For a source that extract models copy from, a user that may only read (select) is safest: a worker is given its password for each copy.",
+  },
   { name: "password", label: "Password", type: "password", required: false },
   {
     name: "schema",

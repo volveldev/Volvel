@@ -87,7 +87,12 @@ describe("no bypass", () => {
           continue;
         }
         const source = await readFile(path, "utf8");
-        if (/from\s+["'](pg|pg-pool|pg-native)["']|new\s+Kysely\b/.test(source)) {
+        // A worker reads a tenant's data source itself, never the platform's database (decision 0018).
+        const tenantSource = [
+          join("packages", "worker", "src", "source.ts"),
+          join("packages", "worker", "src", "source.test.ts"),
+        ].includes(rel);
+        if (!tenantSource && /from\s+["'](pg|pg-pool|pg-native)["']|new\s+Kysely\b/.test(source)) {
           offenders.push(rel);
         }
       }

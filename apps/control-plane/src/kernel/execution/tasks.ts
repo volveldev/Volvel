@@ -12,14 +12,25 @@ import type { Kernel } from "../kernel.js";
 import type { WorkerScope } from "./runs.js";
 import { type MachineClaim, machineHasRoom, mustHold, onMachine } from "./workers.js";
 
-export const TASK_KINDS = ["describe", "deliver", "test-connection"] as const;
+export const TASK_KINDS = [
+  "describe",
+  "deliver",
+  "test-connection",
+  "describe-source",
+  "extract",
+] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
+
+/** The kinds that read a data source on the worker, given it by `GET /worker/tasks/:id/source` (decision 0018). */
+export const SOURCE_TASK_KINDS: readonly TaskKind[] = ["describe-source", "extract"];
 
 /** How long a task may wait for a worker before whoever asked is told nobody took it. */
 const WAIT: Record<TaskKind, number> = {
   describe: 10 * 60_000,
   deliver: 60 * 60_000,
   "test-connection": 2 * 60_000,
+  "describe-source": 10 * 60_000,
+  extract: 10 * 60_000,
 };
 /** A running task whose worker has said nothing for this long is failed. */
 const SILENT_MS = 60_000;

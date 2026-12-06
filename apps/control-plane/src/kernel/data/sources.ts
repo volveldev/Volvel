@@ -1,4 +1,5 @@
 import { type Kysely, newId, openExternalPostgres, sql } from "@volvel/db";
+import { sourceProblem } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, guardedLookup } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -116,6 +117,67 @@ export async function readSourcePassword(
     : null;
 }
 
+/**
+ * A bound source as a worker reads it itself, for one task (decision 0018 §2): where it is, as
+ * whom, and its password, opened. Nothing of it is kept by the worker past the task.
+ */
+export interface ServedSource {
+  connector: "postgres";
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  schema: string;
+  ssl: boolean;
+  password?: string;
+}
+
+/** The bound source at `path`, as `ServedSource`, or `undefined` when it is not bound. */
+export async function servedSource(
+  kernel: Kernel,
+  db: Db | Trx,
+  id: { tenantId: string; workspaceId: string; path: string },
+): Promise<ServedSource | undefined> {
+  const binding = await db
+    .selectFrom("data_source_binding")
+    .select(["id", "config", "credential"])
+    .where("workspace_id", "=", id.workspaceId)
+    .where("tenant_id", "=", id.tenantId)
+    .where("path", "=", id.path)
+    .executeTakeFirst();
+  if (!binding) return undefined;
+  const config = binding.config as unknown as SourceConfig;
+  const password = await readSourcePassword(kernel, db, id, binding);
+  return {
+    connector: "postgres",
+    host: config.host,
+    port: config.port ?? 5432,
+    database: config.database,
+    user: config.user,
+    schema: config.schema ?? "public",
+    ssl: config.ssl === true,
+    ...(password ? { password } : {}),
+  };
+}
+
+/**
+ * Where a tenant's bound sources are, for the worker host to open to that tenant's worker alone,
+ * inside `WORKER_SOURCE_ALLOW` (decision 0018 §4). Each host and port once.
+ */
+export async function sourceReach(
+  db: Db | Trx,
+  tenantId: string,
+): Promise<{ host: string; port: number }[]> {
+  const rows = await sql<{ host: string; port: number }>`
+    select distinct lower(config->>'host') as host, coalesce((config->>'port')::int, 5432) as port
+    from data_source_binding
+    where tenant_id = ${tenantId} and config->>'host' is not null
+    order by 1, 2
+    limit 200
+  `.execute(db);
+  return rows.rows;
+}
+
 /** A connection to a bound source. Pools are reused until the binding changes. */
 export async function openSource(
   kernel: Kernel,
@@ -193,62 +255,14 @@ export async function closeAllSources() {
   await Promise.all(open.map((pool) => pool.db.destroy()));
 }
 
-/** Problems reaching a source are the binding's, not Volvel's. */
+/**
+ * Problems reaching a source are the binding's, not Volvel's. The words are `sourceProblem`'s
+ * (@volvel/manifest), which a worker reading a source for an extract says too (decision 0018).
+ */
 export function sourceFailure(path: string, error: unknown): unknown {
   if (error instanceof HttpError) return error;
-  const code = (error as { code?: string }).code ?? "";
-  const message = (error as Error).message ?? "";
-  const network =
-    ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EHOSTUNREACH", "ECONNRESET"].includes(code) ||
-    /timeout|terminated/i.test(message);
-  if (network)
-    return new HttpError(
-      502,
-      "source_unreachable",
-      `The data source "${path}" could not be reached. Check its address.`,
-    );
-  // The server asked for a password and none is stored: the address changed, or none was given.
-  if (/client password must be a string/i.test(message))
-    return new HttpError(
-      502,
-      "source_refused",
-      `No password is set for the data source "${path}". Change it and type the password.`,
-    );
-  // Encrypt is on and the server has no SSL: the driver stops before it connects.
-  if (/server does not support SSL/i.test(message))
-    return new HttpError(
-      502,
-      "source_refused",
-      `The data source "${path}" does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server.`,
-    );
-  if (code === "28P01" || code === "28000")
-    return new HttpError(
-      502,
-      "source_refused",
-      `The data source "${path}" refused the user name or password.`,
-    );
-  if (code === "3D000")
-    return new HttpError(
-      502,
-      "source_refused",
-      `The data source "${path}" has no database by that name.`,
-    );
-  if (code === "42501")
-    return new HttpError(
-      502,
-      "source_refused",
-      `The data source "${path}" does not let its user do that.`,
-    );
-  // A read-only session (#540): the user's default, or a standby.
-  if (code === "25006")
-    return new HttpError(
-      502,
-      "source_refused",
-      `The data source "${path}" only lets its user read.`,
-    );
-  if (code === "57014")
-    return new HttpError(504, "source_slow", `The data source "${path}" took too long to answer.`);
-  return error;
+  const problem = sourceProblem(path, error);
+  return problem ? new HttpError(problem.status, problem.code, problem.message) : error;
 }
 
 /** The platform's type for a Postgres type, or null for one it can only show as text. */

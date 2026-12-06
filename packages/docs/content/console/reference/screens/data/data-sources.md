@@ -104,6 +104,7 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 | Session time zone | UTC |
 | Certificate | Checked when **Encrypt the connection** is **Yes**. There is no way to trust a private authority: choose **No**. A server that has no SSL at all fails with 'The data source "…" does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server.' |
 | Addresses | Loopback, private, link-local, shared and reserved addresses are refused unless the operator lists them in `EGRESS_ALLOW`. A script's own network access is held separately, by the worker host. |
+| Read by a worker | An extract model's rows are read by a worker of the pool the source's `worker:` names (the default pool without it), not by the instance. It is given the source's password for that one read. **User**'s hint says to bind a user that may only read (`select`). On the worker host, a private address is reached only inside the operator's `WORKER_SOURCE_ALLOW`. |
 
 A source's health is tested about every 10 minutes while it is connected, with a 5-second wait. A source that is down is said with the same words wherever it is read: "The data source "<path>" could not be reached. Check its address." (502), "…refused the user name or password.", "…has no database by that name.", "…does not let its user do that." and, with no password stored, "No password is set for the data source "<path>". Change it and type the password."
 
@@ -117,7 +118,7 @@ A source's health is tested about every 10 minutes while it is connected, with a
 | **Declare source**, **Edit**, and deploy a declaration | `resource:write` |
 | Put a source's table on a dashboard or an app page | `data_source:read` for the person who saves the page. Whoever looks at the page needs `data:read`. A repository deploy is not asked. |
 
-`workspace_admin` holds `data_source:*`. `developer` and `viewer` read only. See [SQL and data source permissions](../../../../administer/reference/queries/sql-and-source-permissions). Connecting, changing, removing and testing a source are written to the audit log as `data_source.bound`, `data_source.rebound`, `data_source.unbound` and `data_source.checked`, with where it points and never the password. Changes to a source's rows are not written to the audit log: the rows are the database's, not Volvel's.
+`workspace_admin` holds `data_source:*`. `developer` and `viewer` read only. See [SQL and data source permissions](../../../../administer/reference/queries/sql-and-source-permissions). Connecting, changing, removing and testing a source are written to the audit log as `data_source.bound`, `data_source.rebound`, `data_source.unbound` and `data_source.checked`, with where it points and never the password. Each time a worker is given a source to read it for an extract, the log says `data_source.served`, with the source, the task, its model and the worker, and never the password, the host or the user. Changes to a source's rows are not written to the audit log: the rows are the database's, not Volvel's.
 
 The address and the password of a source are not part of the code. They are copied when a workspace is cloned.
 

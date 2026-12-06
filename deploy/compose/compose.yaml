@@ -142,6 +142,9 @@ services:
       MANAGED_WORKER_USERS: ${MANAGED_WORKER_USERS:-256}
       # What a script may reach that is private: nothing, unless listed. Not EGRESS_ALLOW.
       WORKER_EGRESS_ALLOW: ${WORKER_EGRESS_ALLOW:-}
+      # Private networks where a tenant's data sources may be, which its own worker alone may then
+      # reach on the source's port, to read it for extracts. Nothing unless listed. Not EGRESS_ALLOW.
+      WORKER_SOURCE_ALLOW: ${WORKER_SOURCE_ALLOW:-}
     # Lets a tenant's script reach a service on this machine by the name host.docker.internal, on
     # Linux as Docker Desktop already does. Nothing reaches it unless WORKER_EGRESS_ALLOW names it:
     # the firewall still refuses private addresses.

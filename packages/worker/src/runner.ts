@@ -24,6 +24,7 @@ import {
   type LandingReply,
   type LandingTransport,
 } from "./landing.js";
+import type { ServedSource, SourceAllowance } from "./source.js";
 
 /** What the worker sends. */
 export type ToRunner =
@@ -35,6 +36,10 @@ export type ToRunner =
       manifests?: BundleManifest[];
       /** The connection the task is about, read by the worker. */
       bound?: Bound;
+      /** The data source an `extract` or `describe-source` task reads, read by the worker. */
+      source?: ServedSource;
+      /** What private addresses the source may be at, for a managed worker. */
+      sourceAllowance?: SourceAllowance;
     }
   | { t: "reply"; id: number; result?: unknown; error?: string }
   /** The answer to a landing call (decision 0016 §8). */

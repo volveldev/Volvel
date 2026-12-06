@@ -10,7 +10,8 @@
  */
 import { lookup as dnsLookup } from "node:dns";
 import type { LookupFunction } from "node:net";
-import { BlockList, isIP } from "node:net";
+import { isIP } from "node:net";
+import { type AddressAllow, AddressGuard, parseAddressAllow } from "@volvel/manifest/addresses";
 import { Agent, Headers, type RequestInit, type Response, fetch as undiciFetch } from "undici";
 
 /**
@@ -32,137 +33,24 @@ export class EgressRefused extends Error {
   }
 }
 
-const internal = new BlockList();
-for (const [network, prefix] of [
-  ["0.0.0.0", 8],
-  ["10.0.0.0", 8],
-  ["100.64.0.0", 10],
-  ["127.0.0.0", 8],
-  ["169.254.0.0", 16],
-  ["172.16.0.0", 12],
-  ["192.0.0.0", 24],
-  ["192.0.2.0", 24],
-  ["192.168.0.0", 16],
-  ["198.18.0.0", 15],
-  ["198.51.100.0", 24],
-  ["203.0.113.0", 24],
-  ["224.0.0.0", 4],
-  ["240.0.0.0", 4],
-] as const) {
-  internal.addSubnet(network, prefix, "ipv4");
-}
-for (const [network, prefix] of [
-  ["::", 128],
-  ["::1", 128],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
-  ["2001:db8::", 32],
-  // Ways an IPv4 address, private or not, is carried in IPv6: NAT64 (both ranges), 6to4,
-  // Teredo. A network that translates them reaches what they name. Site-local is retired.
-  ["64:ff9b::", 96],
-  ["64:ff9b:1::", 48],
-  ["2002::", 16],
-  ["2001::", 32],
-  ["fec0::", 10],
-] as const) {
-  internal.addSubnet(network, prefix, "ipv6");
-}
-
 /** What the operator allows despite the rules: networks and names. */
-export interface EgressAllow {
-  networks: string[];
-  hosts: string[];
-}
+export type EgressAllow = AddressAllow;
 
-let allowedNetworks = new BlockList();
-let allowedHosts = new Set<string>();
+let guard = new AddressGuard();
 
 /** Sets what the operator allows. Called once, when the kernel is made. */
 export function configureEgress(allow: EgressAllow) {
-  allowedNetworks = new BlockList();
-  for (const network of allow.networks) {
-    const [address, bits] = network.split("/") as [string, string | undefined];
-    const family = isIP(address) === 6 ? "ipv6" : "ipv4";
-    allowedNetworks.addSubnet(address, Number(bits ?? (family === "ipv6" ? 128 : 32)), family);
-  }
-  allowedHosts = new Set(allow.hosts.map((host) => host.toLowerCase()));
+  guard = new AddressGuard(allow);
 }
 
 /** Reads `EGRESS_ALLOW`: a comma-separated list of CIDRs and host names. */
 export function parseEgressAllow(value: string | undefined): EgressAllow | string {
-  const allow: EgressAllow = { networks: [], hosts: [] };
-  for (const raw of (value ?? "").split(",")) {
-    const entry = raw.trim();
-    if (!entry) continue;
-    const [address, bits] = entry.split("/") as [string, string | undefined];
-    const family = isIP(address);
-    if (family !== 0) {
-      const max = family === 6 ? 128 : 32;
-      const prefix = bits === undefined ? max : Number(bits);
-      if (!Number.isInteger(prefix) || prefix < 0 || prefix > max) {
-        return `EGRESS_ALLOW has an entry that is not a network: ${entry}.`;
-      }
-      allow.networks.push(`${address}/${prefix}`);
-    } else if (bits === undefined && /^[a-z0-9.-]+$/i.test(entry)) {
-      allow.hosts.push(entry.toLowerCase());
-    } else {
-      return `EGRESS_ALLOW has an entry that is neither a network nor a host name: ${entry}.`;
-    }
-  }
-  return allow;
-}
-
-/** The 16 bytes of an IPv6 address, as `isIP` has accepted it (it may end in a dotted IPv4). */
-function ipv6Bytes(address: string): number[] {
-  let text = address.toLowerCase().split("%")[0] ?? "";
-  const dotted = /^(.*:)(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
-  if (dotted) {
-    const [, head, a, b, c, d] = dotted as unknown as [string, string, ...string[]];
-    const hex = (x: string, y: string) => (Number(x) * 256 + Number(y)).toString(16);
-    text = `${head}${hex(a as string, b as string)}:${hex(c as string, d as string)}`;
-  }
-  const [left = "", right] = text.split("::") as [string, string | undefined];
-  const groups = (part: string) => (part === "" ? [] : part.split(":"));
-  const head = groups(left);
-  const tail = right === undefined ? [] : groups(right);
-  const words = [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail];
-  return words.flatMap((word) => {
-    const value = Number.parseInt(word as string, 16);
-    return [value >> 8, value & 255];
-  });
-}
-
-/** An IPv4 address carried in an IPv6 one (mapped, or NAT64), judged by its bits, or none. */
-function embeddedIpv4(address: string): string | undefined {
-  const bytes = ipv6Bytes(address);
-  const zeros = bytes.slice(0, 10).every((byte) => byte === 0);
-  const mapped = zeros && bytes[10] === 255 && bytes[11] === 255;
-  const nat64 =
-    bytes[0] === 0 &&
-    bytes[1] === 0x64 &&
-    bytes[2] === 0xff &&
-    bytes[3] === 0x9b &&
-    bytes.slice(4, 12).every((byte) => byte === 0);
-  return mapped || nat64 ? bytes.slice(12).join(".") : undefined;
+  return parseAddressAllow(value, "EGRESS_ALLOW");
 }
 
 /** Whether the instance may reach `address` for `host`. */
 export function addressAllowed(host: string, address: string): boolean {
-  if (allowedHosts.has(host.toLowerCase())) return true;
-  const family = isIP(address);
-  if (family === 0) return false;
-  const inner = family === 6 ? embeddedIpv4(address) : undefined;
-  // The operator's networks are checked against the IPv4 address a mapped form carries.
-  if (
-    inner
-      ? allowedNetworks.check(inner, "ipv4")
-      : allowedNetworks.check(address, family === 6 ? "ipv6" : "ipv4")
-  ) {
-    return true;
-  }
-  if (inner && internal.check(inner, "ipv4")) return false;
-  return !internal.check(address, family === 6 ? "ipv6" : "ipv4");
+  return guard.allows(host, address);
 }
 
 /**
