@@ -6,6 +6,7 @@ import {
   DerivedNote,
   derivedLeftOut,
   derivedNote,
+  historyWritten,
   ImpactPreview,
   type ImpactTable,
   impactSummary,
@@ -139,6 +140,25 @@ describe("the write-mode sentence", () => {
         last: { inserted: 11, updated: 2, closed: 10, gone: 1 },
       }),
     ).toBe("Keeps each version by code. Last run: 11 opened, 11 closed.");
+  });
+
+  test("a history's run, as its page says it (decision 0020 §8)", () => {
+    expect(
+      historyWritten({
+        given: 1_000_000,
+        inserted: 11_000,
+        updated: 0,
+        closed: 10_000,
+        gone: 1_000,
+      }),
+    ).toBe(
+      "Opened 11,000 versions (1,000 new keys). Closed 10,000 that changed and 1,000 no longer given. 989,000 unchanged.",
+    );
+    expect(historyWritten({ given: 3, inserted: 0, updated: 1, closed: 0, gone: 0 })).toBe(
+      "Changed 1 in place. 2 unchanged.",
+    );
+    expect(historyWritten({ given: 3, inserted: 0, closed: 0, gone: 0 })).toBe("3 unchanged.");
+    expect(historyWritten({ inserted: 0, closed: 0, gone: 0 })).toBe("No version changed.");
   });
 
   test("before a first run, with a key of several columns, and with none", () => {

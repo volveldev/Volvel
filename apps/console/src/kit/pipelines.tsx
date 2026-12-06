@@ -308,6 +308,47 @@ function writeModeParts(
 }
 
 /**
+ * What a history's run wrote (decision 0020 §8): "Opened 11,000 versions (1,000 new keys). Closed
+ * 10,000 that changed and 1,000 no longer given. 989,000 unchanged." Versions opened for a changed
+ * key are as many as it closed for a change; the rest are new keys. With `given`, the keys it read
+ * and left as they were are counted too. One place for the run page and the table's page.
+ */
+export function historyWritten(rows: {
+  given?: number | undefined;
+  inserted: number;
+  updated?: number | undefined;
+  closed?: number | undefined;
+  gone?: number | undefined;
+}): string {
+  const closed = rows.closed ?? 0;
+  const gone = rows.gone ?? 0;
+  const updated = rows.updated ?? 0;
+  const fresh = Math.max(rows.inserted - closed, 0);
+  const versions = (n: number) => (n === 1 ? "1 version" : `${count(n)} versions`);
+  const parts: string[] = [];
+  if (rows.inserted > 0) {
+    parts.push(
+      `Opened ${versions(rows.inserted)}${fresh > 0 ? ` (${fresh === 1 ? "1 new key" : `${count(fresh)} new keys`})` : ""}.`,
+    );
+  }
+  if (closed + gone > 0) {
+    const why = listOf(
+      [
+        closed > 0 ? `${count(closed)} that changed` : "",
+        gone > 0 ? `${count(gone)} no longer given` : "",
+      ].filter(Boolean),
+    );
+    parts.push(`Closed ${why}.`);
+  }
+  if (updated > 0) parts.push(`Changed ${count(updated)} in place.`);
+  if (rows.given !== undefined) {
+    const unchanged = Math.max(rows.given - rows.inserted - updated, 0);
+    if (unchanged > 0 || parts.length === 0) parts.push(`${count(unchanged)} unchanged.`);
+  }
+  return parts.length === 0 ? "No version changed." : parts.join(" ");
+}
+
+/**
  * "Replaces all rows. Last run: 1,204 rows.", "Merges on day. Last run: 32 new, 118 changed.",
  * "Adds rows. Last run: 40 added.": how a model writes, and what its last run wrote, as text.
  */
