@@ -20,6 +20,7 @@ import {
 } from "./context.js";
 import { type MachineProbe, type MachineShare, NODE_OVERHEAD_MB, procProbe } from "./machine.js";
 import type { FromRunner, ToRunner } from "./runner.js";
+import type { ServedSource, SourceAllowance } from "./source.js";
 import { attemptSpan, sendAttemptSpan, type WorkerTelemetry } from "./trace.js";
 
 export type WorkerLog = (
@@ -69,6 +70,12 @@ export interface WorkerOptions {
   probe?: MachineProbe;
   /** Where this worker sends a span for each attempt. Without it, it sends none. */
   telemetry?: WorkerTelemetry | undefined;
+  /**
+   * What private addresses a task may reach to read a data source, as the worker host or control
+   * plane that started this worker says (decision 0018 §4). A standalone worker has none, and
+   * reaches what its own network reaches.
+   */
+  sourceAllowance?: SourceAllowance | undefined;
 }
 
 /** A bundle's code on disk, and what it says it contains. */
@@ -827,6 +834,11 @@ export class Worker {
       const bound = job.request.connection
         ? await this.#call<Bound>("GET", `${taskPath}/connection`)
         : undefined;
+      // The one data source the task reads, while this worker holds the task. It goes to the
+      // task's process over IPC and is never written down (decision 0018 §2).
+      const source = job.request.source
+        ? await this.#call<ServedSource>("GET", `${taskPath}/source`)
+        : undefined;
       const memoryMb = job.memoryMb ?? DEFAULT_MEMORY_MB;
       script = startScript(this.#runner, memoryMb, this.#probe);
       const { child: started } = script;
@@ -856,6 +868,10 @@ export class Worker {
         job,
         ...(bundle ? { bundleFile: bundle.file, manifests: bundle.manifests } : {}),
         ...(bound ? { bound } : {}),
+        ...(source ? { source } : {}),
+        ...(source && this.#options.sourceAllowance
+          ? { sourceAllowance: this.#options.sourceAllowance }
+          : {}),
       } satisfies ToRunner);
       const aborted = new Promise<never>((_, reject) => {
         const stop = () => {

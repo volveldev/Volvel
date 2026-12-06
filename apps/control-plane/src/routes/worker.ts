@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { HEARTBEAT_SECONDS } from "@volvel/db";
 import { Type } from "typebox";
-import type { Principal } from "../kernel/audit.js";
+import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
 import {
   callerOf,
   deleteRowKeepingFiles,
@@ -27,7 +27,7 @@ import {
   updateRow,
   withData,
 } from "../kernel/data/rows.js";
-import { openSource, sourceFailure, sourceTable } from "../kernel/data/sources.js";
+import { openSource, servedSource, sourceFailure, sourceTable } from "../kernel/data/sources.js";
 import { badRequest, forbiddenBecause, HttpError, notFound } from "../kernel/errors.js";
 import { readConnection, readGroupMember } from "../kernel/execution/bindings.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
@@ -51,6 +51,7 @@ import {
   endTask,
   heldTask,
   MAX_RESULT_BYTES,
+  SOURCE_TASK_KINDS,
 } from "../kernel/execution/tasks.js";
 import { kickStarted } from "../kernel/execution/triggers.js";
 import { machineOf, mustHold, noteScriptsSeen, seeWorker } from "../kernel/execution/workers.js";
@@ -104,6 +105,8 @@ const TaskJob = Type.Object({
     Type.Literal("describe"),
     Type.Literal("deliver"),
     Type.Literal("test-connection"),
+    Type.Literal("describe-source"),
+    Type.Literal("extract"),
   ]),
   taskId: Id,
   workspaceId: Id,
@@ -511,6 +514,71 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           task.workspace_id,
           await pathNow(db, task.workspace_id, path, "connection"),
         );
+      },
+    );
+
+    app.get(
+      "/worker/tasks/:id/source",
+      {
+        config,
+        schema: {
+          summary: "Read the data source a task reads",
+          description:
+            "For an `extract` or `describe-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018). Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
+          tags: ["worker protocol"],
+          params: TaskParams,
+          response: {
+            200: Type.Object({
+              connector: Type.Literal("postgres"),
+              host: Type.String(),
+              port: Type.Integer(),
+              database: Type.String(),
+              user: Type.String(),
+              schema: Type.String(),
+              ssl: Type.Boolean(),
+              password: Type.Optional(Type.String()),
+            }),
+          },
+        },
+      },
+      async (request) => {
+        const { worker, params } = request;
+        const task = await heldTask(db, worker, params.id);
+        const named = task.request.source;
+        if (!SOURCE_TASK_KINDS.includes(task.kind) || typeof named !== "string") {
+          throw forbiddenBecause("This task does not read a data source, so it may not ask for one.");
+        }
+        const path = await pathNow(db, task.workspace_id, named, "data_source");
+        const source = await servedSource(kernel, db, {
+          tenantId: task.tenant_id,
+          workspaceId: task.workspace_id,
+          path,
+        });
+        if (!source) throw notFound(`A binding for the data source ${path}`);
+        const model = task.request.model;
+        // Who was given it, for what, and when. Never the password, nor where it points.
+        await writeAudit(
+          db,
+          {
+            principal: { ...SYSTEM, name: "Worker" },
+            ipAddress: request.ip,
+            requestId: request.id,
+          },
+          {
+            action: "data_source.served",
+            targetType: "data_source",
+            targetId: path,
+            tenantId: task.tenant_id,
+            workspaceId: task.workspace_id,
+            details: {
+              taskId: task.id,
+              kind: task.kind,
+              ...(typeof model === "string" ? { model } : {}),
+              workerId: task.worker_id,
+            },
+          },
+        );
+        return source;
       },
     );
 

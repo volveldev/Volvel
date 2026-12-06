@@ -6,6 +6,7 @@ import {
   endManagedSlot,
   tenantsNeedingWorkers,
 } from "../kernel/execution/supervisor.js";
+import { sourceReach } from "../kernel/data/sources.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { Id, NoContent } from "./shared.js";
@@ -50,6 +51,19 @@ export function workerHostRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   tenantId: Id,
                   token: Type.String(),
                   idleExitSeconds: Type.Integer(),
+                  reach: Type.Optional(
+                    Type.Array(
+                      Type.Object({
+                        host: Type.String(),
+                        port: Type.Integer({ minimum: 1, maximum: 65535 }),
+                      }),
+                      {
+                        maxItems: 200,
+                        description:
+                          "Where the tenant's bound data sources are (decision 0018). The host opens those inside WORKER_SOURCE_ALLOW to this lease's worker alone, on their port, so that it can read them for extracts. Absent from an older control plane.",
+                      },
+                    ),
+                  ),
                 }),
                 Type.Null(),
               ]),
@@ -72,12 +86,49 @@ export function workerHostRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 tenantId,
                 token: credential.token,
                 idleExitSeconds: IDLE_EXIT_SECONDS,
+                reach: await sourceReach(kernel.db, tenantId),
               },
             };
           }
           if (gone() || Date.now() >= deadline) return { lease: null };
           await sleep(Math.min(1000, Math.max(0, deadline - Date.now())));
         }
+      },
+    );
+
+    app.post(
+      "/worker-host/leases/:id/reach",
+      {
+        config,
+        schema: {
+          summary: "Read again where a lease's tenant's data sources are",
+          description:
+            "The lease's `reach` as it is now, for a worker that outlives a source being bound or moved. Asked at each refresh of the host's rules. A lease that has ended or expired has none.",
+          tags: ["worker host"],
+          params: Type.Object({ id: Id }),
+          response: {
+            200: Type.Object({
+              reach: Type.Array(
+                Type.Object({
+                  host: Type.String(),
+                  port: Type.Integer({ minimum: 1, maximum: 65535 }),
+                }),
+                { maxItems: 200 },
+              ),
+            }),
+          },
+        },
+      },
+      async ({ params }) => {
+        const lease = await kernel.db
+          .selectFrom("worker_credential")
+          .select("tenant_id")
+          .where("id", "=", params.id)
+          .where("managed", "=", true)
+          .where("revoked_at", "is", null)
+          .where((eb) => eb.or([eb("expires_at", "is", null), eb("expires_at", ">", new Date())]))
+          .executeTakeFirst();
+        return { reach: lease ? await sourceReach(kernel.db, lease.tenant_id) : [] };
       },
     );
 

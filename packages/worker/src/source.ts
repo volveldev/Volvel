@@ -1,0 +1,481 @@
+/**
+ * Reading a tenant's data source on its worker (decision 0018 §3). An `extract` or
+ * `describe-source` task is given the one source it names (`GET /worker/tasks/:id/source`), and
+ * reads it here, in the task's own process: the password stays in this process's memory for the
+ * task's life, and is never written down.
+ *
+ * Every value is read as Postgres's own text, never as a JavaScript `Date` or number: the platform
+ * casts the text into the derived table's column in its write, so nothing moves with the worker's
+ * time zone and no digit of a `bigint` or `numeric` is lost. A read is one snapshot: one
+ * `repeatable read, read only` transaction and one cursor.
+ *
+ * 0.12's SQL Server and MySQL readers take the same `SourceReader` interface.
+ */
+import { lookup as dnsLookup } from "node:dns";
+import { isIP, type LookupFunction, Socket } from "node:net";
+import {
+  AddressGuard,
+  isLoopbackAddress,
+  parseAddressAllow,
+} from "@volvel/manifest/addresses";
+import {
+  type SourceProblem,
+  sourceAddressRefused,
+  sourceChanged,
+  sourceProblem,
+} from "@volvel/manifest";
+import pg from "pg";
+
+/** A bound source, as the control plane serves it to a task that reads it. */
+export interface ServedSource {
+  connector: "postgres";
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  /** The schema whose tables are read. */
+  schema: string;
+  /** Connect over TLS, and check the server's certificate. */
+  ssl: boolean;
+  password?: string;
+}
+
+/**
+ * What a managed worker may reach of a private address, as the one that started it says
+ * (`VOLVEL_SOURCE_ALLOW`, `VOLVEL_SOURCE_ALLOW_SETTING`): the worker host's `WORKER_SOURCE_ALLOW`,
+ * or the control plane's `EGRESS_ALLOW` for a worker beside it. A standalone worker has none, and
+ * reaches what its own network reaches.
+ */
+export interface SourceAllowance {
+  /** The list, as the setting is written: networks and names, with commas. */
+  allow: string;
+  /** The setting's name, for the words that say who may change it. */
+  setting: string;
+}
+
+/** A column of a source's table, as the one type map reads it (decision 0018 §6). */
+export interface SourceColumn {
+  name: string;
+  /** Postgres's name for its type (`typname`); a domain's is its base type's. */
+  type: string;
+  /** `b` base, `e` enum, `r` range, `c` composite, `p` pseudo, `m` multirange, of the base type. */
+  typtype: string;
+  /** Postgres's category of the base type: `A` for an array, `N` numeric, `S` string, and so on. */
+  category: string;
+  /** The domain's own name, for a column whose type is a domain. */
+  domain?: string;
+  nullable: boolean;
+}
+
+/** A table (or view) of the source's schema. */
+export interface SourceTable {
+  name: string;
+  columns: SourceColumn[];
+  /** Its primary key, when that is one column. */
+  key: string | null;
+}
+
+/**
+ * A column to read, and how its text is made, when the one type map says it needs a conversion.
+ * The reader writes the SQL: a conversion is one of these, never an expression.
+ */
+export interface ReadColumn {
+  name: string;
+  conversion?: "text" | "numeric" | "json" | { zone: string };
+}
+
+/** Read only the rows past this value of a column that grows (decision 0019). */
+export interface Watermark {
+  column: string;
+  /** The highest value the last extract read, as text, or null for the first. */
+  after: string | null;
+}
+
+/** A row, as text in the order of the columns asked for. `null` is SQL's null. */
+export type SourceRow = (string | null)[];
+
+export interface ReadOptions {
+  /** Only the rows past a watermark. */
+  past?: Watermark;
+  /**
+   * The columns the last deploy described, by name and type: checked in the snapshot before any
+   * row is read, and a column gone or changed ends the read with words that say to deploy again.
+   */
+  expect?: Pick<SourceColumn, "name" | "type">[];
+  /** Rows a fetch. Default 5,000. */
+  fetchRows?: number;
+}
+
+/** What a read found, once its rows have all been taken. */
+export interface ReadSummary {
+  rows: number;
+  /** The source's clock at the snapshot. */
+  at: string;
+  /** For a read past a watermark: the highest value in the snapshot, as text, or null if none. */
+  highMark: string | null;
+}
+
+export interface SourceRead {
+  /** The rows, a fetch at a time, all of one moment. Breaking off ends the read. */
+  chunks: AsyncIterable<SourceRow[]>;
+  /** What the read found. Throws before its chunks are all taken. */
+  summary(): ReadSummary;
+}
+
+export interface SourceReader {
+  /** The tables named, or all of the schema: their columns, source types, and key. */
+  describe(tables?: string[]): Promise<SourceTable[]>;
+  /** A few rows, for the editor's preview. */
+  sample(table: string, columns: ReadColumn[], rows: number): Promise<SourceRow[]>;
+  /** Every row (or every row past the watermark) of one moment, in chunks. */
+  read(table: string, columns: ReadColumn[], options?: ReadOptions): SourceRead;
+  /** Closes the connection. A reader is not used again. */
+  close(): Promise<void>;
+}
+
+/** A fault reading a source, in the words `sourceProblem` gives it, with its code. */
+export class SourceError extends Error {
+  readonly code: SourceProblem["code"];
+  constructor(problem: SourceProblem) {
+    super(problem.message);
+    this.name = "SourceError";
+    this.code = problem.code;
+  }
+}
+
+/** Rows a fetch: under decision 0016's 10,000-row chunk, so one fetch is one chunk. */
+export const FETCH_ROWS = 5_000;
+/** A statement on the source, and a transaction idle on it, are cut off after this. */
+export const SOURCE_STATEMENT_MS = 5 * 60_000;
+/** A source that does not answer a connection in this long is given up on. */
+const CONNECT_MS = 10_000;
+
+/** A name as Postgres reads it, whatever it holds. */
+const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
+/** A string as a Postgres literal. */
+const literal = (text: string) => `'${text.replaceAll("'", "''")}'`;
+
+/** A column's SELECT expression: its text, through its conversion. */
+function selected(column: ReadColumn): string {
+  const name = ident(column.name);
+  const { conversion } = column;
+  if (!conversion) return name;
+  if (conversion === "text") return `${name}::text`;
+  if (conversion === "numeric") return `${name}::numeric`;
+  if (conversion === "json") return `to_jsonb(${name})`;
+  // A timestamp without a time zone is a moment in the zone the extract names (UTC by default).
+  return `${name} at time zone ${literal(conversion.zone)}`;
+}
+
+/** Refuses an address the worker may not reach, with the words that say who may allow it. */
+class AddressRefused extends Error {
+  constructor(readonly host: string) {
+    super(`${host} is a private address this worker may not reach.`);
+  }
+}
+
+/** A lookup that refuses what `allowance` does not let through: the address checked is the one used. */
+function guardedLookup(guard: AddressGuard, strictLoopback: boolean): LookupFunction {
+  const allowed = (host: string, address: string) =>
+    !(strictLoopback && isLoopbackAddress(address)) && guard.allows(host, address);
+  return (hostname, options, callback) => {
+    dnsLookup(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error) return callback(error, "", 0);
+      const list = addresses as { address: string; family: number }[];
+      if (list.length === 0 || list.some((one) => !allowed(hostname, one.address))) {
+        return callback(new AddressRefused(hostname) as NodeJS.ErrnoException, "", 0);
+      }
+      if ((options as { all?: boolean }).all) {
+        return (callback as unknown as (e: null, a: typeof list) => void)(null, list);
+      }
+      const first = list[0] as { address: string; family: number };
+      callback(null, first.address, first.family);
+    });
+  };
+}
+
+/** A socket that resolves the host pg connects to with `lookup`. */
+function socketWith(lookup: LookupFunction) {
+  return () => {
+    const socket = new Socket();
+    const connect = socket.connect.bind(socket) as (...args: unknown[]) => Socket;
+    // pg connects with (port, host). The lookup goes in as an option of the same call.
+    (socket as unknown as { connect: (...args: unknown[]) => Socket }).connect = (
+      ...args: unknown[]
+    ) =>
+      typeof args[0] === "number" && typeof args[1] === "string"
+        ? connect({ port: args[0], host: args[1], lookup })
+        : connect(...args);
+    return socket;
+  };
+}
+
+/** Every type as Postgres's text: no value becomes a `Date` or a number on the way. */
+const asText = { getTypeParser: () => (value: string) => value };
+
+/**
+ * Opens a reader of a Postgres source. It connects at its first use. `path` names the source in
+ * what it says when something fails.
+ */
+export function openSourceReader(
+  path: string,
+  source: ServedSource,
+  options: { allowance?: SourceAllowance | undefined } = {},
+): SourceReader {
+  if (source.connector !== "postgres") {
+    throw new Error(`A ${String(source.connector)} data source cannot be read by this worker.`);
+  }
+  let lookup: LookupFunction | undefined;
+  let refuseLiteral: (() => void) | undefined;
+  if (options.allowance) {
+    const { allowance } = options;
+    const parsed = parseAddressAllow(allowance.allow, allowance.setting);
+    // A list that cannot be read lets nothing private through, rather than everything.
+    const guard = new AddressGuard(typeof parsed === "string" ? undefined : parsed);
+    // On the worker host, loopback is never opened, whatever the list says.
+    const strict = allowance.setting !== "EGRESS_ALLOW";
+    lookup = guardedLookup(guard, strict);
+    const host = source.host.replace(/^\[|\]$/g, "");
+    if (isIP(host)) {
+      refuseLiteral = () => {
+        if ((strict && isLoopbackAddress(host)) || !guard.allows(host, host)) {
+          throw new AddressRefused(source.host);
+        }
+      };
+    }
+  }
+  const words = (error: unknown): Error => {
+    if (error instanceof SourceError) return error;
+    const cause = (error as { cause?: unknown }).cause;
+    if (error instanceof AddressRefused || cause instanceof AddressRefused) {
+      return new SourceError(
+        sourceAddressRefused(path, source.host, options.allowance?.setting ?? "WORKER_SOURCE_ALLOW"),
+      );
+    }
+    const problem = sourceProblem(path, error);
+    return problem ? new SourceError(problem) : (error as Error);
+  };
+
+  let client: pg.Client | undefined;
+  let opening: Promise<pg.Client> | undefined;
+  let busy = false;
+  const open = (): Promise<pg.Client> => {
+    opening ??= (async () => {
+      refuseLiteral?.();
+      const made = new pg.Client({
+        host: source.host,
+        port: source.port,
+        database: source.database,
+        user: source.user,
+        ...(source.password !== undefined ? { password: source.password } : {}),
+        ssl: source.ssl ? { rejectUnauthorized: true } : false,
+        connectionTimeoutMillis: CONNECT_MS,
+        application_name: "volvel-extract",
+        types: asText,
+        ...(lookup ? { stream: socketWith(lookup) } : {}),
+      });
+      // A source that closes the connection must not take the task's process down.
+      made.on("error", () => {});
+      await made.connect();
+      // Set once connected, not as startup options, which some poolers in front of Postgres refuse.
+      await made.query(
+        `select set_config('TimeZone', 'UTC', false),
+          set_config('default_transaction_read_only', 'on', false),
+          set_config('statement_timeout', '${SOURCE_STATEMENT_MS}', false),
+          set_config('idle_in_transaction_session_timeout', '${SOURCE_STATEMENT_MS}', false)`,
+      );
+      client = made;
+      return made;
+    })().catch((error: unknown) => {
+      opening = undefined;
+      throw words(error);
+    });
+    return opening;
+  };
+  /** One statement at a time: a read holds the connection until its chunks are taken. */
+  const hold = async <T>(work: (db: pg.Client) => Promise<T>): Promise<T> => {
+    if (busy) throw new Error("The source's connection is in use by a read that has not ended.");
+    busy = true;
+    try {
+      return await work(await open());
+    } catch (error) {
+      throw words(error);
+    } finally {
+      busy = false;
+    }
+  };
+  const schema = source.schema;
+
+  const describeIn = async (db: pg.Client, tables?: string[]): Promise<SourceTable[]> => {
+    const columns = await db.query<{
+      table: string;
+      name: string;
+      type: string;
+      typtype: string;
+      category: string;
+      domain: string | null;
+      nullable: string;
+    }>(
+      `select c.relname as "table", a.attname as name,
+         coalesce(bt.typname, t.typname) as type,
+         coalesce(bt.typtype, t.typtype) as typtype,
+         coalesce(bt.typcategory, t.typcategory) as category,
+         case when t.typtype = 'd' then t.typname end as domain,
+         (not a.attnotnull)::text as nullable
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+       join pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+       join pg_type t on t.oid = a.atttypid
+       left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+       where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
+         and ($2::text[] is null or c.relname = any($2::text[]))
+       order by c.relname, a.attnum`,
+      [schema, tables ?? null],
+    );
+    const keys = await db.query<{ table: string; key: string }>(
+      `select c.relname as "table", min(a.attname) as key
+       from pg_index i
+       join pg_class c on c.oid = i.indrelid
+       join pg_namespace n on n.oid = c.relnamespace
+       join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
+       where i.indisprimary and n.nspname = $1
+       group by c.relname
+       having count(*) = 1`,
+      [schema],
+    );
+    const found = new Map<string, SourceTable>();
+    for (const row of columns.rows) {
+      let table = found.get(row.table);
+      if (!table) {
+        table = {
+          name: row.table,
+          columns: [],
+          key: keys.rows.find((key) => key.table === row.table)?.key ?? null,
+        };
+        found.set(row.table, table);
+      }
+      table.columns.push({
+        name: row.name,
+        type: row.type,
+        typtype: row.typtype,
+        category: row.category,
+        ...(row.domain ? { domain: row.domain } : {}),
+        nullable: row.nullable === "true",
+      });
+    }
+    return [...found.values()];
+  };
+
+  const from = (table: string) => `${ident(schema)}.${ident(table)}`;
+
+  return {
+    describe: (tables) => hold((db) => describeIn(db, tables)),
+
+    sample: (table, columns, rows) =>
+      hold(async (db) => {
+        await db.query("begin isolation level repeatable read read only");
+        try {
+          const found = await db.query({
+            text: `select ${columns.map(selected).join(", ")} from ${from(table)} limit ${Math.max(0, Math.floor(rows))}`,
+            rowMode: "array",
+          });
+          return found.rows as SourceRow[];
+        } catch (error) {
+          throw changedOr(error, path, table);
+        } finally {
+          await db.query("rollback").catch(() => {});
+        }
+      }),
+
+    read(table, columns, readOptions = {}) {
+      let summary: ReadSummary | undefined;
+      const fetchRows = readOptions.fetchRows ?? FETCH_ROWS;
+      async function* chunks(): AsyncGenerator<SourceRow[]> {
+        if (busy) throw new Error("The source's connection is in use by a read that has not ended.");
+        busy = true;
+        let db: pg.Client | undefined;
+        let ended = false;
+        try {
+          db = await open();
+          await db.query("begin isolation level repeatable read read only");
+          // The first statement takes the snapshot: the columns are checked in it.
+          const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
+          if (readOptions.expect) {
+            const [now] = await describeIn(db, [table]);
+            const gone = readOptions.expect.some(
+              (column) => now?.columns.find((one) => one.name === column.name)?.type !== column.type,
+            );
+            if (!now || gone) throw new SourceError(sourceChanged(path, table));
+          }
+          const past = readOptions.past;
+          let highMark: string | null = null;
+          if (past) {
+            highMark =
+              (
+                await db.query<{ high: string | null }>(
+                  `select max(${ident(past.column)})::text as high from ${from(table)}`,
+                )
+              ).rows[0]?.high ?? null;
+          }
+          const where = past?.after != null ? ` where ${ident(past.column)} > $1` : "";
+          await db.query(
+            `declare vx_read no scroll cursor for select ${columns.map(selected).join(", ")} from ${from(table)}${where}`,
+            past?.after != null ? [past.after] : [],
+          );
+          let rows = 0;
+          for (;;) {
+            const fetched = await db.query({
+              text: `fetch ${fetchRows} from vx_read`,
+              rowMode: "array",
+            });
+            if (fetched.rows.length === 0) break;
+            rows += fetched.rows.length;
+            yield fetched.rows as SourceRow[];
+          }
+          await db.query("commit");
+          ended = true;
+          summary = { rows, at, highMark };
+        } catch (error) {
+          throw changedOr(error, path, table, words);
+        } finally {
+          // A read broken off, or failed, gives its snapshot back to the source at once.
+          if (db && !ended) await db.query("rollback").catch(() => {});
+          busy = false;
+        }
+      }
+      return {
+        chunks: { [Symbol.asyncIterator]: chunks },
+        summary() {
+          if (!summary) throw new Error("The read has not ended: its rows are not all taken.");
+          return summary;
+        },
+      };
+    },
+
+    async close() {
+      const open = client;
+      client = undefined;
+      opening = undefined;
+      await open?.end().catch(() => {});
+    },
+  };
+}
+
+/** A table or a column that is not there, as the words that say to deploy again. */
+function changedOr(
+  error: unknown,
+  path: string,
+  table: string,
+  words: (error: unknown) => Error = (e) => e as Error,
+): Error {
+  const code = (error as { code?: string }).code;
+  if (code === "42P01" || code === "42703") return new SourceError(sourceChanged(path, table));
+  return words(error);
+}
+
+/** The allowance a worker was started with, from its environment, or none for a standalone worker. */
+export function allowanceFromEnv(env: NodeJS.ProcessEnv): SourceAllowance | undefined {
+  const setting = env.VOLVEL_SOURCE_ALLOW_SETTING?.trim();
+  if (!setting) return undefined;
+  return { allow: env.VOLVEL_SOURCE_ALLOW ?? "", setting };
+}

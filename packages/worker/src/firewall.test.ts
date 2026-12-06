@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { SlotReach } from "./reach.js";
 
 /**
  * The worker host's start script writes the firewall rules a worker's user is held to
@@ -175,5 +176,72 @@ describe("the worker host's firewall rules", () => {
         process.kill(-(child.pid as number), "SIGKILL");
       } catch {}
     }
+  });
+});
+
+/**
+ * A tenant's private data source is opened to its own worker's user alone (decision 0018 §4):
+ * the host adds a set of address and port for each user to the start script's table, and a rule
+ * for that user ahead of the refusals. Tried on the real rules with NET_ADMIN in Docker (#519).
+ */
+describe("a tenant's data sources, opened to its own worker (decision 0018)", () => {
+  const reachFor = (allow: string) =>
+    new SlotReach({
+      allow,
+      tableLoaded: async () => true,
+      nft: async () => {},
+      resolve: async (host) =>
+        ({ "records.corp": ["10.20.0.5", "fd20::5"], "self.internal": ["10.9.9.9"] })[host] ?? [
+          host,
+        ],
+      ownAddresses: () => ["10.9.9.9"],
+    });
+
+  test("the host's statements name the start script's own table and chain, ahead of its refusals", async () => {
+    const { rules } = await run([], { VOLVEL_URL: "http://control-plane:8080" });
+    expect(rules).toContain("table inet volvel_workers {");
+    expect(rules).toContain("  chain workers {");
+    const statements = reachFor("10.20.0.0/16").statements(10001, {
+      v4: ["10.20.0.5 . 5432"],
+      v6: [],
+    });
+    // `insert` puts the user's rule first in the chain: an `add` would come after the refusals.
+    expect(statements).toContain(
+      "insert rule inet volvel_workers workers meta skuid 10001 ip daddr . tcp dport @slot10001_4 accept",
+    );
+    expect(statements).not.toMatch(/^add rule/m);
+    expect(statements).toContain("add element inet volvel_workers slot10001_4 { 10.20.0.5 . 5432 }");
+  });
+
+  test("only what WORKER_SOURCE_ALLOW lists is opened, on the source's port; never loopback or the machine's own", async () => {
+    const reach = reachFor("10.20.0.0/16, fd20::/16, self.internal, 127.0.0.0/8");
+    const found = await reach.elements([
+      { host: "records.corp", port: 5432 },
+      // Private and not listed: stays refused.
+      { host: "10.99.0.1", port: 5432 },
+      // Public: reached already, nothing to open.
+      { host: "203.0.114.7", port: 5432 },
+      // Listed, but loopback, or this machine's own address, is never opened.
+      { host: "127.0.0.1", port: 5432 },
+      { host: "self.internal", port: 5432 },
+    ]);
+    expect(found).toEqual({ v4: ["10.20.0.5 . 5432"], v6: ["fd20::5 . 5432"] });
+  });
+
+  test("two tenants' workers on one host never share a set, and an exit empties its user's", () => {
+    const reach = reachFor("10.20.0.0/16");
+    const one = reach.statements(10001, { v4: ["10.20.0.5 . 5432"], v6: [] });
+    const other = reach.statements(10002, { v4: [], v6: [] });
+    expect(one).toContain("@slot10001_4");
+    expect(one).not.toContain("slot10002");
+    expect(other).toContain("meta skuid 10002 ip daddr . tcp dport @slot10002_4 accept");
+    expect(other).not.toContain("add element");
+    expect(other).toContain("flush set inet volvel_workers slot10002_4");
+  });
+
+  test("a list the host cannot read stops it, rather than opening more or less than meant", () => {
+    expect(() => new SlotReach({ allow: "10.20.0.0/33" })).toThrow(
+      "WORKER_SOURCE_ALLOW has an entry that is not a network: 10.20.0.0/33.",
+    );
   });
 });
