@@ -534,21 +534,27 @@ export const pipelineRoutes =
             limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000, default: 500 })),
           }),
           response: {
-            200: Type.Object({
-              items: Type.Array(
-                Type.Object({
-                  seq: Type.Integer(),
-                  attempt: Type.Integer(),
-                  time: Time,
-                  level: Type.String(),
-                  message: Type.String(),
-                  fields: Type.Record(Type.String(), Type.Unknown()),
+            200: Type.Object(
+              {
+                items: Type.Array(
+                  Type.Object({
+                    seq: Type.Integer(),
+                    attempt: Type.Integer(),
+                    time: Time,
+                    level: Type.String(),
+                    message: Type.String(),
+                    fields: Type.Record(Type.String(), Type.Unknown()),
+                  }),
+                ),
+                done: Type.Boolean({
+                  description: "True when its code has ended and nothing more will come.",
                 }),
-              ),
-              done: Type.Boolean({
-                description: "True when its code has ended and nothing more will come.",
-              }),
-            }),
+              },
+              {
+                description:
+                  "At most `limit` lines, after `after`. The list has no cursor: pass the last `seq` you have as `after` to read the lines past it.",
+              },
+            ),
           },
         },
       },
