@@ -1,6 +1,6 @@
 # Decision 0020: a history model keeps every version of a row, closed and opened by the platform in one statement
 
-Status: **proposed**, 2026-12-05. For the owner to accept.
+Status: **accepted**, 2026-12-06. The owner accepts it, with the five recommendations below.
 Date: 2026-12-05.
 Prompted by: #512, part of 0.11.0 (#413). Built by #523, in the console by #528.
 Builds on: decision 0012 (a model's write), 0013 (a derived table), 0019 (incremental runs and backfill). Keeps 0012's rule: the platform writes, the tenant writes only the SELECT, and no text a tenant typed is spliced into the platform's part.
@@ -271,10 +271,12 @@ A history table holds one current version per key across all time. Postgres requ
 | A full refresh of a history model as a replace | It would drop every closed version |
 | Several versions of one key in one run | Needs an order between them and a gap rule; left for later, if a model needs it |
 
-## Open for the owner
+## Owner decisions (2026-12-06)
 
-1. **Keys gone on a full read.** Recommended: closed, with `gone: keep` to keep them current. The alternative keeps them by default.
-2. **Tracked columns by default.** Recommended: every column but the key, the incremental `by` and `at`; untracked changes are made in place. The alternative tracks every column, with no list.
-3. **A current-rows view.** Recommended: none; `where is_current`, and the console's table page filtered to current versions by default. The alternative makes a second view per history table.
-4. **A full refresh of a history model.** Recommended: a full read written as history, keeping every version (decision 0019 left it to this record).
-5. **A change dated before the current version.** Recommended: the run fails and names the keys. The alternative writes it at the run's time and says so in the run's log.
+The owner accepted each recommendation:
+
+1. **Keys gone on a full read** are closed by default; `history: { gone: keep }` keeps them current (section 6).
+2. **Tracked columns:** every column but the key, the incremental `by` and `at`. Changes to untracked columns are made in place on the current version, and `history: { track }` narrows the list (section 4).
+3. **No current-rows view.** Readers write `where is_current`, and the console's page of a history table opens filtered to current versions (section 9).
+4. **A full refresh of a history model** is a full read written as history, keeping every version (section 11).
+5. **A change dated before the current version** fails the run and names the keys (section 5).
