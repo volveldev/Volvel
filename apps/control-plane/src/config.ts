@@ -121,6 +121,10 @@ export interface Limits {
   modelRunsAtOnce: number;
   /** Model runs one replica runs at once (decision 0014 §4). */
   modelRunsPerReplica: number;
+  /** Megabytes of CSV, before compression, one landing session may stage (decision 0016 §6). */
+  landingSessionMbMost: number;
+  /** Owner connections for copying landed chunks, per data store and replica (decision 0016 §6). */
+  landingPoolSize: number;
   /**
    * Starts with every trigger in every tenant paused, whatever the console says: the
    * operator's emergency stop, for an instance that cannot stay up long enough to pause them.
@@ -388,6 +392,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelTempFileLimitMb: whole("MODEL_TEMP_FILE_LIMIT_MB", 0, 10_000_000) ?? 1024,
     modelRunsAtOnce: whole("MODEL_RUNS_AT_ONCE", 1, 64) ?? 2,
     modelRunsPerReplica: whole("MODEL_RUNS_PER_REPLICA", 1, 64) ?? 2,
+    landingSessionMbMost: whole("LANDING_SESSION_MB_MOST", 1, 1_000_000) ?? 2048,
+    landingPoolSize: whole("LANDING_POOL_SIZE", 1, 100) ?? 2,
     triggersPaused: (value("TRIGGERS_PAUSED") ?? "false") === "true",
     scheduleBacklogLimit: whole("SCHEDULE_BACKLOG_LIMIT", 0, 1_000_000) ?? 200,
     exportsAtOnce: whole("EXPORTS_AT_ONCE", 1, 100) ?? 3,

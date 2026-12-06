@@ -100,6 +100,7 @@ export class DataStores {
   readonly gate: TenantGate;
   readonly #modelConnections: number;
   readonly #modelTempFileLimitMb: number;
+  readonly #landingConnections: number;
 
   constructor(
     database: Database,
@@ -112,7 +113,10 @@ export class DataStores {
     modelConnections = 2,
     /** The most a model's statement may spill to temporary files, in megabytes (#401). */
     modelTempFileLimitMb = 0,
+    /** Owner connections for copying landed chunks in each dedicated database (decision 0016 §6). */
+    landingConnections = 2,
   ) {
+    this.#landingConnections = landingConnections;
     this.#modelConnections = modelConnections;
     this.#modelTempFileLimitMb = modelTempFileLimitMb;
     this.gate = new TenantGate(tenantConnections);
@@ -208,6 +212,7 @@ export class DataStores {
       maxConnections: 5,
       modelConnections: this.#modelConnections,
       modelTempFileLimitMb: this.#modelTempFileLimitMb,
+      landingConnections: this.#landingConnections,
       onConnectionError: (error) =>
         this.#log.warn({ err: error }, "a connection to a dedicated database failed"),
     });

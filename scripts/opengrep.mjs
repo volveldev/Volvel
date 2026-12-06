@@ -111,6 +111,10 @@ export const ALLOWED = {
     // A schema's comment and a view's, which take no bound parameter: a sha256 hex the code
     // makes, quoted (two).
     "apps/control-plane/src/kernel/data/query/views.ts": 2,
+    // A landing session's staging table (#515), whose DDL takes no bound parameter: each
+    // column's type as Postgres's catalog names the derived table's own, and the table's
+    // catalog ID (a UUID the platform made, checked first) in its read policy.
+    "apps/control-plane/src/kernel/data/landing.ts": 2,
     // An operator from the fixed COMPARE table, checked before; a bucket from the fixed BUCKETS
     // list, checked before (two); a group's position, a number.
     "apps/control-plane/src/kernel/data/rows.ts": 4,

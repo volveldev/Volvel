@@ -297,6 +297,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "history",
   },
+  // The rows a worker landed for a model run (decision 0016): they live as long as the attempt,
+  // in a staging table that is never exported, so neither is the session that names it.
+  {
+    table: "landing_session",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["id"],
+    export: "never",
+  },
   {
     table: "step_run",
     ofTenant: (id) => sql`t.flow_run_id in (select id from flow_run where tenant_id = ${id})`,

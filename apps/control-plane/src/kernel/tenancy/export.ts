@@ -60,6 +60,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
   promotion_request:
     "Requests to promote one workspace to another that were waiting: they name this instance's bundles and members. Ask again.",
   workspace_clone: "A copy of a workspace that was being made: make it again.",
+  landing_session:
+    "Rows workers were landing for model runs in progress: they live only as long as their run. Run the model again.",
   member_recent_scope: MEMBER_PREFERENCES,
   member_recent_item: MEMBER_PREFERENCES,
   member_saved_view: MEMBER_PREFERENCES,
