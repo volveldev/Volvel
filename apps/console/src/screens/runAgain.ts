@@ -125,6 +125,8 @@ export interface PipelineRetry {
   only?: "failed";
   model?: string;
   downstream?: boolean;
+  /** With `model`: one slice of a backfill, by its place in the range. */
+  slice?: number;
 }
 
 /** A pipeline run, again: what runs is said first when it is known, then it is started. */
@@ -137,6 +139,8 @@ export async function pipelineAgain(
      * without them finds them while it asks.
      */
     models?: string[] | undefined;
+    /** What the title names in place of the model: a slice of a backfill says its days. */
+    name?: string | undefined;
   },
   choice: PipelineRetry = {},
 ): Promise<void> {
@@ -144,8 +148,8 @@ export async function pipelineAgain(
     ? "Retry what failed?"
     : choice.model
       ? choice.downstream
-        ? `Retry ${choice.model} and what reads it?`
-        : `Retry ${choice.model}?`
+        ? `Retry ${run.name ?? choice.model} and what reads it?`
+        : `Retry ${run.name ?? choice.model}?`
       : `Run ${run.target} again?`;
   const after = "Each model reads its inputs again, on what is deployed now.";
   // A retry of what failed, asked from where the run's models are not loaded (the runs list's row

@@ -9,6 +9,7 @@ import {
 import { MODEL_KIND, type ModelBody, type ModelTest } from "@volvel/manifest";
 import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
 import type { Trx } from "../audit.js";
+import { rangeOf, type Slice, slicesOf, sliceWords } from "../backfill.js";
 import { HttpError } from "../errors.js";
 import { publishPlatformEvent } from "../flows/events.js";
 import type { Kernel } from "../kernel.js";
@@ -297,6 +298,8 @@ interface Incremental {
   remove?: string;
   /** The SELECT with its window, as a merge's repeated keys are looked for in it. */
   select: string;
+  /** A backfill's slice: the window is the slice, with no lookback (decision 0019 §6). */
+  slice?: Slice;
 }
 
 /** What a run did read, known once its transaction has read the table's highest value. */
@@ -426,6 +429,7 @@ async function prepare(
     model_path: string;
     resource_id: string | null;
     pipeline_run_id: string | null;
+    slice: number | null;
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
@@ -463,16 +467,25 @@ async function prepare(
   }
 
   const schema = workspaceSchema(run.workspace_id);
-  // A full refresh is asked for with the pipeline run, and holds for each model it runs.
-  const full = run.pipeline_run_id
-    ? ((
-        await kernel.db
-          .selectFrom("pipeline_run")
-          .select("full_refresh")
-          .where("id", "=", run.pipeline_run_id)
-          .executeTakeFirst()
-      )?.full_refresh ?? false)
-    : false;
+  // A full refresh is asked for with the pipeline run, and holds for each model it runs. So is a
+  // backfill's range, which says the slice this run reads (decision 0019 §6).
+  const pipeline = run.pipeline_run_id
+    ? await kernel.db
+        .selectFrom("pipeline_run")
+        .select(["full_refresh", "range_from", "range_to", "slice"])
+        .where("id", "=", run.pipeline_run_id)
+        .executeTakeFirst()
+    : undefined;
+  const full = pipeline?.full_refresh ?? false;
+  const range = pipeline && run.slice !== null ? rangeOf(pipeline) : undefined;
+  const slice = range ? slicesOf(range)[run.slice as number] : undefined;
+  if (run.slice !== null && !slice) {
+    throw new RunStopped(
+      "failed",
+      "no_slice",
+      "Its pipeline run has no range for the slice it was to read. Start the backfill again.",
+    );
+  }
   const mode = full ? "replace" : (body.writeMode ?? "replace");
   const key =
     mode === "merge"
@@ -523,6 +536,13 @@ async function prepare(
     ? columns.find((column) => column.name === body.incremental?.by)
     : undefined;
   let incremental: Incremental | undefined;
+  if (slice && (!body.incremental || landed)) {
+    throw new RunStopped(
+      "failed",
+      "not_incremental",
+      `The model "${path}" is no longer incremental, so it has no slice of a range to read. Run it whole instead.`,
+    );
+  }
   if (body.incremental && !full && !landed) {
     if (!by) {
       throw new RunStopped(
@@ -543,6 +563,13 @@ async function prepare(
         `${found.problems.map((one) => one.message).join(" ")} Deploy the model again once it is changed.`,
       );
     }
+    if (slice && found.lookback.type === "integer") {
+      throw new RunStopped(
+        "failed",
+        "not_sliced",
+        `The model "${path}" reads new rows by "${by.name}", an integer, which has no days to cut a range into. Run it whole instead.`,
+      );
+    }
     // An integer has no upper bound: the statement's snapshot is one (decision 0019 §2).
     const upper = found.lookback.type !== "integer";
     const windowed = selectOf({ by, upper });
@@ -558,6 +585,7 @@ async function prepare(
       select: windowed,
       ...(remove ? { remove } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
+      ...(slice ? { slice } : {}),
     };
   }
 
@@ -623,6 +651,15 @@ async function windowOf(
   incremental: Incremental,
 ): Promise<{ from: string; to: string | null } | undefined> {
   const { by, lookback } = incremental;
+  if (incremental.slice) {
+    // A slice's bounds are its days, at midnight UTC (runs set the zone), as the column's type
+    // writes them, whatever the table holds already.
+    const bounds = await sql<{ from: string; to: string }>`
+      select ${incremental.slice.from}::date::${sql.raw(by.type)}::text as "from",
+        ${incremental.slice.to}::date::${sql.raw(by.type)}::text as "to"
+    `.execute(trx);
+    return bounds.rows[0];
+  }
   const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
   const column = sql.ref(`vx_t.${by.physical}`);
   const bounds =
@@ -784,6 +821,13 @@ async function write(
       }
       // The rows the SELECT gave: the write's own input, beside the plans that read the claim.
       const given = actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer"));
+      if (given > most && incremental?.slice) {
+        throw new RunStopped(
+          "failed",
+          "too_many_rows",
+          `Its slice, ${sliceWords(incremental.slice)}, gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill by a shorter slice.`,
+        );
+      }
       if (given > most) {
         // A full read of an incremental model by a time or a day is backfilled in slices instead.
         const backfill = Boolean(

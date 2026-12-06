@@ -70,6 +70,20 @@ const Activity = Type.Object({
   }),
   startedAt: NullableTime,
   finishedAt: NullableTime,
+  range: Type.Union(
+    [
+      Type.Object({
+        from: Type.String(),
+        to: Type.String(),
+        slice: Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")]),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "For a model run that is a backfill: its first and last days, both included, and its slice. Null otherwise.",
+    },
+  ),
 });
 
 const Diagnosis = Type.Object({
@@ -99,6 +113,9 @@ interface ActivityRow {
   started_at: Date | null;
   finished_at: Date | null;
   sort_value: number | null;
+  range_from: string | null;
+  range_to: string | null;
+  range_slice: "day" | "week" | "month" | null;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -183,7 +200,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             b.version, r.created_at, r.scheduled_for,
             case when r.status = 'queued' and r.scheduled_for > now() then r.scheduled_for end as wake_at,
             r.started_at,
-            r.finished_at
+            r.finished_at, null::text as range_from, null::text as range_to, null::text as range_slice
           from run r join bundle b on b.id = r.bundle_id
           where r.workspace_id = ${w} and r.flow_run_id is null and ${window("r.created_at")}
             ${filters.target ? sql`and r.script_path = ${filters.target}` : sql``}
@@ -200,7 +217,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             b.version, f.created_at, null::timestamptz as scheduled_for,
             (select min(s.wake_at) from step_run s
               where s.flow_run_id = f.id and s.status = 'waiting') as wake_at,
-            f.created_at as started_at, f.finished_at
+            f.created_at as started_at, f.finished_at, null::text as range_from, null::text as range_to, null::text as range_slice
           from flow_run f join bundle b on b.id = f.bundle_id
           where f.workspace_id = ${w} and f.parent_flow_run_id is null and ${window("f.created_at")}
             ${filters.target ? sql`and f.flow_path = ${filters.target}` : sql``}
@@ -212,7 +229,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ${runStateSql("p.status")} as state, p.trigger_type, false as source, 1 as attempt, 1 as max_attempts,
             p.error->>'message' as error, p.error_summary, null::text as output_summary, p.tags,
             coalesce(b.version, 0) as version, p.created_at, null::timestamptz as scheduled_for,
-            null::timestamptz as wake_at, p.created_at as started_at, p.finished_at
+            null::timestamptz as wake_at, p.created_at as started_at, p.finished_at,
+            p.range_from::text as range_from, p.range_to::text as range_to, p.slice as range_slice
           from pipeline_run p left join bundle b on b.id = p.bundle_id
           where p.workspace_id = ${w} and ${window("p.created_at")}
             ${filters.target ? sql`and p.model_path = ${filters.target}` : sql``}
@@ -439,6 +457,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               wakeAt: row.wake_at ? iso(row.wake_at) : null,
               startedAt: row.started_at ? iso(row.started_at) : null,
               finishedAt: row.finished_at ? iso(row.finished_at) : null,
+              range:
+                row.range_from && row.range_to && row.range_slice
+                  ? { from: row.range_from, to: row.range_to, slice: row.range_slice }
+                  : null,
             }),
           ),
           counts: Object.fromEntries(counted.rows.map((row) => [row.status, Number(row.n)])),

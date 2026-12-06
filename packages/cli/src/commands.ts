@@ -119,6 +119,12 @@ export const COMMANDS = [
     "Run a deployed model on the instance, write its derived table, and follow the pipeline run until it ends, printing each model's status, its rows inserted, updated and deleted, or its error. --downstream also runs every model that reads it, directly or not. --to runs from this model to the models named (repeat it or separate them with commas); it cannot go with --downstream. --full-refresh reads every row and replaces each table whole, whatever its write mode: for an incremental model whose SQL changed. An incremental model says which rows it read and the highest value it kept. --no-wait returns once the run has started. --json prints the run as JSON. Exits 0 when the run succeeded, 1 failed, 3 canceled. The flags --tenant and --workspace tell it from a script run on this machine.",
   ),
   entry(
+    "run",
+    REPOSITORY,
+    "run <model> --from <day> --to <day> [--slice day|week|month] [--downstream] --tenant <slug> --workspace <slug> [--no-wait] [--json]",
+    "Backfill an incremental model that reads by a timestamp or a date: one pipeline run over the days from --from to --to, both included, written YYYY-MM-DD. The range is cut into slices, a day each unless --slice says week (Monday to Sunday) or month, at midnight UTC. Each slice is a model run that reads and writes only its days, oldest first, one after another; a slice that does not succeed stops the slices after it, and a retry of what failed runs only those. --downstream also runs every model that reads it: an incremental one in the same slices, any other once after the last. A range of more slices than the instance allows (366 unless BACKFILL_SLICES_MOST says otherwise) is refused. Prints each slice as it ends. Exits 0 when every slice succeeded, 1 when one failed, 3 canceled.",
+  ),
+  entry(
     "pull",
     REPOSITORY,
     "pull --tenant <slug> --workspace <slug> [--deployed] [--force]",
