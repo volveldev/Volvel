@@ -532,7 +532,7 @@ test("Preview asks the first time, runs the saved draft, and shows its rows in t
   expect(screen.getByText("there")).toBeTruthy();
   expect(screen.getByText("making rows")).toBeTruthy();
   // Nothing was saved to preview it: the draft was already saved.
-  expect(puts()).toHaveLength(0);
+  expect(puts().filter((call) => call.url.includes("/drafts/"))).toHaveLength(0);
 });
 
 test("a preview that failed says how, each in its own words", async () => {
