@@ -56,7 +56,6 @@ import {
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
   type ModelRun,
-  type ModelRunWindow,
   modelRunName,
   modelRunsNamed,
   type PipelineRun,
@@ -64,7 +63,6 @@ import {
   poolWords,
   retriedModels,
   sliceDays,
-  windowValue,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -884,7 +882,7 @@ function ModelRunPanel({
             ? [
                 {
                   label: "Slice",
-                  value: `${sliceDays(slice)}: it reads and writes these days alone`,
+                  value: `${sliceDays(slice)}: it reads and writes ${slice.from === slice.to ? "this day" : "these days"} alone`,
                 },
               ]
             : []),

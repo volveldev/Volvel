@@ -218,7 +218,7 @@ test("a backfill lists each slice by its days, draws a model once, and retries o
   expect(within(list).getByText("After sales/daily 2026-03-02")).toBeTruthy();
   // The failed slice is shown, named by its days.
   const panel = screen.getByRole("region", { name: /sales\/daily 2026-03-02/ });
-  expect(within(panel).getByText("2026-03-02: it reads and writes these days alone")).toBeTruthy();
+  expect(within(panel).getByText("2026-03-02: it reads and writes this day alone")).toBeTruthy();
   fireEvent.click(within(panel).getByRole("button", { name: /Retry this slice/ }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText("Retry sales/daily 2026-03-02?")).toBeTruthy();
