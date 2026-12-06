@@ -1,5 +1,11 @@
 import { type Kysely, newId, sql } from "@volvel/db";
-import { hasNul, isCalendarDate, isIsoTime, type TablePolicy } from "@volvel/manifest";
+import {
+  hasNul,
+  isCalendarDate,
+  isIsoTime,
+  type SourceConversion,
+  type TablePolicy,
+} from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { endUserAttributes } from "../endusers.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -24,6 +30,11 @@ export interface ColumnMeta {
   retired?: string[];
   /** For a reference: the table it points to. */
   references?: string;
+  /**
+   * For a column of a source's table: how its value is read, as the one type map says
+   * (decision 0018 §6). A time without a time zone is read as UTC, as an extract reads it.
+   */
+  conversion?: SourceConversion;
 }
 
 /** A table that rows can be read from and written to: a workspace's own, or one in an external source. */
@@ -494,7 +505,12 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
 /** A column in a select list, under its logical name. Dates are read as text so no time zone touches them. */
 function selected(column: ColumnMeta) {
   const physical = sql.ref(column.physicalName);
-  if (column.type === "date" || !KNOWN.has(column.type))
+  if (column.conversion === "zone")
+    return sql`${physical} at time zone 'UTC' as ${sql.id(column.name)}`;
+  if (column.conversion === "json") return sql`to_jsonb(${physical}) as ${sql.id(column.name)}`;
+  if (column.conversion === "numeric")
+    return sql`${physical}::numeric as ${sql.id(column.name)}`;
+  if (column.type === "date" || column.conversion === "text" || !KNOWN.has(column.type))
     return sql`${physical}::text as ${sql.id(column.name)}`;
   return sql`${physical} as ${sql.id(column.name)}`;
 }

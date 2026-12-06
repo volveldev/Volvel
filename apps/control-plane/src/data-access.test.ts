@@ -308,9 +308,64 @@ describe("an external Postgres database as a data source", () => {
       name: ["text", true],
       vip: ["boolean", true],
       balance: ["number", true],
-      tags: ["ARRAY", false],
+      // An array is kept as json, as an extract keeps it (decision 0018 §6): read, not written.
+      tags: ["json", false],
       joined: ["date", true],
     });
+  });
+
+  test("its columns are typed by the one type map, and a time without a zone is read as UTC (#520)", async () => {
+    const there = external.router.platform();
+    await sql`create type mood as enum ('calm', 'busy')`.execute(there);
+    await sql`create domain positive as int4 check (value > 0)`.execute(there);
+    await sql`create table typed (id int primary key, seen timestamp, state mood, tries positive, tags text[], span interval, raw bytea, price money)`.execute(
+      there,
+    );
+    await sql`insert into typed values (1, '2019-03-01 10:45:00', 'calm', 3, array['a', 'b'], '1 day', '\\x00', 12.5)`.execute(
+      there,
+    );
+    try {
+      const tables = (await alice.get(`${ws()}/data-source-tables/erp`)).body.items;
+      const typed = tables.find((table: Any) => table.name === "typed");
+      expect(
+        Object.fromEntries(typed.columns.map((c: Any) => [c.name, [c.type, c.writable]])),
+      ).toEqual({
+        id: ["integer", true],
+        seen: ["timestamp", true],
+        state: ["text", true],
+        tries: ["integer", true],
+        tags: ["json", false],
+        span: ["text", false],
+        raw: ["bytea", false],
+        price: ["number", false],
+      });
+      const row = (await alice.get(`${ws()}/source-row/typed/1/erp`)).body;
+      // The source's 10:45 is 10:45 UTC, whatever zone the control plane runs in: the rule an
+      // extract follows, so the source's pages and its extracts show the same moment.
+      expect(row).toMatchObject({
+        seen: "2019-03-01T10:45:00.000Z",
+        state: "calm",
+        tries: 3,
+        tags: ["a", "b"],
+        span: "1 day",
+        price: 12.5,
+      });
+      // Written as it is read: a moment in UTC is kept as its UTC wall time.
+      expect(
+        (
+          await alice.patch(`${ws()}/source-row/typed/1/erp`, {
+            seen: "2019-03-02T08:00:00.000Z",
+            state: "busy",
+          })
+        ).body,
+      ).toMatchObject({ seen: "2019-03-02T08:00:00.000Z", state: "busy" });
+      const kept = await sql<{ seen: string }>`select seen::text as seen from typed`.execute(there);
+      expect(kept.rows[0]?.seen).toBe("2019-03-02 08:00:00");
+    } finally {
+      await sql`drop table typed`.execute(there);
+      await sql`drop type mood`.execute(there);
+      await sql`drop domain positive`.execute(there);
+    }
   });
 
   test("its rows are read and written through the same calls as a workspace table", async () => {

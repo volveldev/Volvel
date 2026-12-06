@@ -31,7 +31,7 @@ export interface Job {
 }
 
 /** The kinds of task this worker does for the control plane (decision 0001). */
-export const TASK_KINDS = ["describe", "deliver", "test-connection"] as const;
+export const TASK_KINDS = ["describe", "deliver", "test-connection", "describe-source"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 /** A bundle a task loads code from. */
@@ -58,6 +58,8 @@ export interface TaskJob {
     payload?: unknown;
     /** `extract`, `describe-source`: the data source read, by path (decision 0018). */
     source?: string;
+    /** `describe-source`: the tables of the source's schema to describe; all of them when left out. */
+    tables?: string[];
     [field: string]: unknown;
   };
   timeoutSeconds: number;

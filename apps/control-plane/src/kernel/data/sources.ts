@@ -1,5 +1,10 @@
 import { type Kysely, newId, openExternalPostgres, sql } from "@volvel/db";
-import { sourceProblem } from "@volvel/manifest";
+import {
+  type PostgresType,
+  type SourceConversion,
+  sourceColumnType,
+  sourceProblem,
+} from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, guardedLookup } from "../egress.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
@@ -265,37 +270,62 @@ export function sourceFailure(path: string, error: unknown): unknown {
   return problem ? new HttpError(problem.status, problem.code, problem.message) : error;
 }
 
-/** The platform's type for a Postgres type, or null for one it can only show as text. */
-function platformType(dataType: string): string | null {
-  if (["text", "character varying", "character", "citext", "name"].includes(dataType))
-    return "text";
-  if (["integer", "bigint", "smallint"].includes(dataType)) return "integer";
-  if (["numeric", "real", "double precision"].includes(dataType)) return "number";
-  if (dataType === "boolean") return "boolean";
-  if (dataType.startsWith("timestamp")) return "timestamp";
-  if (dataType === "date") return "date";
-  if (dataType === "json" || dataType === "jsonb") return "json";
-  if (dataType === "uuid") return "uuid";
-  return null;
+/**
+ * A source's column as the one type map shows it (decision 0018 §6): its type, how its value is
+ * read, and whether a person may write it. A value is written as the text the platform's type
+ * gives it, so only a type whose text Postgres takes back as it is may be written: one taken as it
+ * is, a time without a time zone (written in UTC, as it is read), a `citext` and an enum.
+ */
+export function sourceColumnMeta(column: PostgresType): {
+  type: string;
+  conversion?: SourceConversion;
+  writable: boolean;
+} {
+  const answer = sourceColumnType(column);
+  if (answer.type === null) return { type: column.type, writable: false };
+  const writable =
+    answer.conversion === undefined ||
+    answer.conversion === "zone" ||
+    (answer.conversion === "text" && (answer.note === "case" || column.typtype === "e"));
+  return {
+    type: answer.type,
+    ...(answer.conversion ? { conversion: answer.conversion } : {}),
+    writable,
+  };
 }
 
 interface SourceColumn {
   table_name: string;
   column_name: string;
-  data_type: string;
-  is_nullable: string;
-  column_default: string | null;
-  is_identity: string;
+  type: string;
+  typtype: string;
+  category: string;
+  domain: string | null;
+  not_null: boolean;
+  has_default: boolean;
 }
 
 /** The tables of a source's schema, as the platform can read and write them. */
 export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget[]> {
+  // From the catalog, with a domain read as its base type: `information_schema.data_type` says
+  // `USER-DEFINED` for a citext and an enum alike, which the one type map tells apart. Only the
+  // tables the source's user may touch, as information_schema would show them.
   const columns = await sql<SourceColumn>`
-    select c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default, c.is_identity
-    from information_schema.columns c
-    join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name
-    where c.table_schema = ${schema} and t.table_type = 'BASE TABLE'
-    order by c.table_name, c.ordinal_position
+    select c.relname as table_name, a.attname as column_name,
+      coalesce(bt.typname, t.typname)::text as type,
+      coalesce(bt.typtype, t.typtype)::text as typtype,
+      coalesce(bt.typcategory, t.typcategory)::text as category,
+      case when t.typtype = 'd' then t.typname::text end as domain,
+      a.attnotnull as not_null,
+      (a.atthasdef or a.attidentity <> '' or a.attgenerated <> '') as has_default
+    from pg_catalog.pg_class c
+    join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+    join pg_catalog.pg_attribute a on a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped
+    join pg_catalog.pg_type t on t.oid = a.atttypid
+    left join pg_catalog.pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+    where n.nspname = ${schema} and c.relkind in ('r', 'p')
+      and has_any_column_privilege(c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+    order by c.relname, a.attnum
   `.execute(db);
   // Keys from the catalog, not information_schema: its table_constraints shows a table's
   // constraints only to a role with some privilege on it other than SELECT, so a role that may only
@@ -360,17 +390,20 @@ export async function sourceTables(db: AnyDb, schema: string): Promise<RowTarget
       resourceId: null,
       columns: columns.rows
         .filter((column) => column.table_name === name)
-        .map((column): ColumnMeta => {
-          const type = platformType(column.data_type);
-          return {
+        .map(
+          (column): ColumnMeta => ({
             name: column.column_name,
             physicalName: column.column_name,
-            type: type ?? column.data_type,
-            required: column.is_nullable === "NO",
-            hasDefault: column.column_default !== null || column.is_identity === "YES",
-            writable: type !== null,
-          };
-        }),
+            ...sourceColumnMeta({
+              type: column.type,
+              typtype: column.typtype,
+              category: column.category,
+              domain: column.domain ?? undefined,
+            }),
+            required: column.not_null,
+            hasDefault: column.has_default,
+          }),
+        ),
     };
   });
 }

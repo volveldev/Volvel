@@ -399,6 +399,7 @@ export {
   type ValidationResult,
   validateJson,
 } from "./registry.js";
+export * from "./source-types.js";
 export * from "./source-words.js";
 export {
   SSO_REFUSAL_REASONS,

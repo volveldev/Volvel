@@ -1,0 +1,159 @@
+/**
+ * The one type map (decision 0018 §6): what a Postgres type becomes in a table of the platform,
+ * whether it comes from a data source's table or from a SQL model's SELECT. The worker builds an
+ * extract's conversions from it, the control plane types a derived table's columns with it, and a
+ * source's table pages show and write their columns through it, so that all three say the same.
+ *
+ * It is keyed by Postgres's own name for a type (`pg_type.typname`), with a domain read as its
+ * base type and an enum and an array known by `typtype` and `typcategory`: not by
+ * `information_schema.data_type`, which says `USER-DEFINED` for a `citext` and an enum alike.
+ *
+ * The rule that makes it one map: a type with no conversion is taken as it is everywhere. A type
+ * with one is converted by an extract, which has no SELECT to write it in, and a SQL model's
+ * SELECT is refused with the conversion to write.
+ */
+
+/** The column types a source's value can become: the ones a value read as text can be cast to. */
+export type SourceColumnType =
+  | "integer"
+  | "number"
+  | "text"
+  | "boolean"
+  | "timestamp"
+  | "date"
+  | "json"
+  | "uuid";
+
+/**
+ * How a value is turned into its column's type, as the reader writes it in its own SQL: never an
+ * expression a person typed. `zone` reads a timestamp without a time zone as a moment in a zone,
+ * UTC unless the extract names one for the column.
+ */
+export type SourceConversion = "text" | "numeric" | "json" | "zone";
+
+/** Why the deploy review says something about a column, when it does. */
+export type SourceTypeNote =
+  /** A `numeric` kept as a `number`: about 15 significant digits are kept. */
+  | "numeric"
+  /** A time without a time zone, read as a moment in a zone (UTC unless one is named). */
+  | "zone"
+  /** A `citext`: kept as text, its comparisons are no longer case-blind. */
+  | "case"
+  /** A type the platform has no column for, kept as its text. */
+  | "as-text"
+  /** A domain: kept as its base type, its check is not. */
+  | "domain"
+  /** A type the platform cannot hold at all (`bytea`): left out. */
+  | "left-out";
+
+/** A column's type as Postgres's catalog says it (`pg_type`), with a domain's base type read. */
+export interface PostgresType {
+  /** `pg_type.typname` of the base type: `int8`, `_text` for an array of text. */
+  type: string;
+  /** `pg_type.typtype` of the base type: `b` base, `e` enum, `r` range, `c` composite. */
+  typtype?: string | undefined;
+  /** `pg_type.typcategory` of the base type: `A` for an array. */
+  category?: string | undefined;
+  /** The domain's own name, for a column whose type is a domain. */
+  domain?: string | undefined;
+}
+
+/** What the one map answers for a type. */
+export interface SourceTypeAnswer {
+  /** The column type it becomes, or `null` for one the platform cannot hold. */
+  type: SourceColumnType | null;
+  /** How its value is converted on the way, when it is not taken as it is. */
+  conversion?: SourceConversion;
+  /** What the deploy review says of it, when anything. */
+  note?: SourceTypeNote;
+}
+
+/** The types taken as they are, by `typname`. */
+const TAKEN: Record<string, SourceColumnType> = {
+  int2: "integer",
+  int4: "integer",
+  int8: "integer",
+  float4: "number",
+  float8: "number",
+  // What `sum`, `avg` and a literal `1.5` give. The platform has no exact decimal (owner, 0.10).
+  numeric: "number",
+  text: "text",
+  varchar: "text",
+  bpchar: "text",
+  name: "text",
+  bool: "boolean",
+  timestamptz: "timestamp",
+  date: "date",
+  json: "json",
+  jsonb: "json",
+  uuid: "uuid",
+};
+
+/** The one map's answer for a type. */
+export function sourceColumnType(column: PostgresType): SourceTypeAnswer {
+  const domain = column.domain ? ({ note: "domain" } as const) : {};
+  if (column.category === "A") return { type: "json", conversion: "json", ...domain };
+  if (column.typtype === "e") return { type: "text", conversion: "text", ...domain };
+  const taken = TAKEN[column.type];
+  if (taken) {
+    if (column.type === "numeric") return { type: taken, note: "numeric" };
+    return { type: taken, ...domain };
+  }
+  switch (column.type) {
+    case "timestamp":
+      return { type: "timestamp", conversion: "zone", note: "zone" };
+    case "citext":
+      return { type: "text", conversion: "text", note: "case" };
+    case "money":
+      return { type: "number", conversion: "numeric", ...domain };
+    case "bytea":
+      return { type: null, note: "left-out" };
+    default:
+      return { type: "text", conversion: "text", note: "as-text" };
+  }
+}
+
+/**
+ * The conversion of a column, as SQL a person writes it in a SELECT: the suggestion a SQL model's
+ * refusal gives. `name` is the column's name as the SELECT gives it.
+ */
+export function conversionSql(name: string, conversion: SourceConversion, zone = "UTC"): string {
+  switch (conversion) {
+    case "text":
+      return `${name}::text`;
+    case "numeric":
+      return `${name}::numeric`;
+    case "json":
+      return `to_jsonb(${name})`;
+    case "zone":
+      return `${name} at time zone '${zone.replaceAll("'", "''")}'`;
+  }
+}
+
+/**
+ * What the deploy review says of an extract's column, or `undefined` when nothing is worth saying.
+ * `zone` is the zone the extract reads a time without a time zone in.
+ */
+export function sourceTypeLine(
+  column: string,
+  sourceType: PostgresType,
+  answer: SourceTypeAnswer,
+  zone = "UTC",
+): string | undefined {
+  switch (answer.note) {
+    case "numeric":
+      return `\`${column}\` is numeric, kept as a number: about 15 significant digits are kept.`;
+    case "zone":
+      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.`;
+    case "case":
+      return `\`${column}\` is citext, kept as text: comparing its values is no longer blind to case.`;
+    case "as-text":
+      return `\`${column}\` is ${sourceType.type}, which a table's column cannot hold: it is kept as its text.`;
+    case "domain":
+      return `\`${column}\` is the domain ${sourceType.domain}, kept as ${answer.type}: the domain's check is not kept.`;
+    case "left-out":
+      return `\`${column}\` is ${sourceType.type}, which a table's column cannot hold: it is left out.`;
+    default:
+      return undefined;
+  }
+}
