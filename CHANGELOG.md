@@ -4,6 +4,49 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.11.0, released 2026-12-06
+
+### For operators
+
+- **Workers can land many rows for one model run, and the table changes once.** The work of a
+  model run on a worker (a code model's, an extract's, in this release) hands its rows to the
+  control plane in gzipped chunks, which wait in a staging table in the database the table is in.
+  When the rows end, the model's write puts them in the table in one transaction, with its write
+  mode and tests, as a SQL model's run does. A failure anywhere, a cancel, or a worker that stops
+  answering leaves the table as it was, and the run says why. Rows waiting take about their own
+  size on the database's disk, and write no WAL until the write.
+- **Two new settings.** `LANDING_SESSION_MB_MOST` (2048) bounds how much one run may land, in
+  megabytes of CSV; `MODEL_ROWS_MOST` bounds the same rows by count. `LANDING_POOL_SIZE` (2) is
+  the connections each replica uses, for each database, to copy landed rows; when they are all
+  busy, a worker is told to wait a second. A background step drops what a run that is over had
+  landed, within a minute.
+
+### For tenant developers
+
+- **The pipeline graph works on a phone.** A phone now has the graph as well as the list, and
+  opens on the graph, as a flow's page does. Drag to move around it, pinch to zoom, and the fit
+  button brings the first models into view at a size you can read. Tap a model and its details
+  open in a sheet over the bottom of the graph, so the graph stays in view. Folders, the legend,
+  search and "Only failing or stale" work there too. On a phone the graph shows status only: you
+  start runs from a wider screen, and the sheet says so. A pipeline run's page also has its
+  Graph tab on a phone.
+
+- **Fernhill has an outside database to read.** The example declares a data source, `old-records`: the records of VetBase, the practice system Fernhill used before, with its clients, pets, about 3,200 visits and 2,800 payments from 2019 to 2023, in that system's own names, money in `numeric` dollars and times without a time zone. Its seed makes the database beside the dev stack's own, with a role that may only read it, and binds it in both workspaces. On an instance that cannot reach a Postgres on your machine, the seed says so and leaves the data source not set up. The VetSupply stand-in also lists its orders as JSON pages, at `GET /vetsupply/orders`. The example's README says what is in both.
+
+- **The deploy review warns about a model's row rules only when they may show too much.** It
+  warns when the model's table shows every row and an input's does not, or when the table has
+  rules and an input keeps each person to their own rows. An input that lets everyone read is no
+  longer warned of, and neither is a model whose rules are each one of its input's.
+- **Rules the review cannot compare are a note, not a warning.** When a model's rules and an
+  input's differ, the console lists them under **Rules to check** rather than **Check before
+  deploying**, and `volvel deploy --preview` prints them as `Note:` rather than `Warning:`. Read
+  both and make sure the model's show no one what the input's would hide.
+- Fernhill's revenue pipeline deploys with no rules warning. `revenue/daily_by_clinic` says in
+  its file why its rules differ from those of `invoices`.
+
+- **A data source bound with a user that may only read works as it should.** Its tables' keys are found now, where the page used to say "This table has no primary key". Without a primary key, a unique column that is never empty is the key. A data source's page now offers only what its database user may do: Add row, changing a cell and Delete row each show only when that user may do them, and the page says why when it may not, as for a user whose sessions are read-only. `GET …/data-source-tables/<path>` gives each table's `writes` and, when it may write none, `readOnly`.
+- **On a phone, a data source's buttons wrap** under its name instead of running off the screen.
+
 ## 0.10.0, released 2026-12-05
 
 ### For operators
