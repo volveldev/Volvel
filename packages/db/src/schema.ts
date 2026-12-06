@@ -818,6 +818,8 @@ export interface PipelineRunTable {
   idempotency_key: string | null;
   retry_of: string | null;
   tags: ColumnType<string[], string[] | undefined, string[]>;
+  /** It read every row, and replaced each table it wrote whole (decision 0019 §5). */
+  full_refresh: Generated<boolean>;
   error: ErrorColumn;
   error_summary: Generated<string | null>;
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
@@ -880,6 +882,15 @@ export interface ModelRunTable {
   tests: NullableJson;
   /** The backend that ran the write, for a cancel. */
   backend_pid: number | null;
+  /**
+   * The window an incremental model read, as Postgres writes its `by` column's type: from, which
+   * it included, to, which it did not. Null for no bound (decision 0019 §7).
+   */
+  window_by: Generated<string | null>;
+  window_from: Generated<string | null>;
+  window_to: Generated<string | null>;
+  /** The highest value of `by` its table held after the write. Never read to start a run. */
+  watermark: Generated<string | null>;
   error: ColumnType<
     { code: string; message: string } | null,
     string | null | undefined,

@@ -1,6 +1,6 @@
 import { CompiledQuery, type DataStore, type ModelRunStatus, newId, sql } from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelTest } from "@volvel/manifest";
-import type { CheckedQuery } from "@volvel/sql";
+import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { HttpError } from "../errors.js";
 import { publishPlatformEvent } from "../flows/events.js";
@@ -140,9 +140,10 @@ export async function runModel(kernel: Kernel, runId: string) {
   };
   let store: DataStore | undefined;
   let table: CatalogTable | undefined;
+  let prepared: Prepared | undefined;
   try {
     store = await kernel.data.forTenant(started.tenant_id);
-    const prepared = await prepare(kernel, store, started);
+    prepared = await prepare(kernel, store, started);
     table = prepared.table;
     await kernel.db
       .updateTable("model_run")
@@ -184,6 +185,8 @@ export async function runModel(kernel: Kernel, runId: string) {
   // Rows read and given are what the plan counted. When tests failed, nothing was kept, so
   // nothing is counted as written.
   const counted = written ?? outcome.counted;
+  // What it read, once the write's transaction knew: kept for a run that stopped after too.
+  const ran = prepared?.ran;
   const finished = await kernel.db
     .updateTable("model_run")
     .set({
@@ -197,6 +200,16 @@ export async function runModel(kernel: Kernel, runId: string) {
       rows_read: counted ? JSON.stringify(counted.read) : null,
       tests: outcome.tests ? JSON.stringify(outcome.tests) : null,
       error: outcome.error ? JSON.stringify(outcome.error) : null,
+      ...(ran
+        ? {
+            statement: ran.statement,
+            write_mode: ran.mode,
+            window_by: ran.by,
+            window_from: ran.from,
+            window_to: ran.to,
+            watermark: ran.watermark,
+          }
+        : {}),
     })
     .where("id", "=", runId)
     .returningAll()
@@ -236,10 +249,40 @@ interface WrittenColumn {
   type: string;
 }
 
+/**
+ * How an incremental model reads (decision 0019): past the highest value of `by` its table holds,
+ * less the lookback, to when the run starts. A run whose table is empty reads every row.
+ */
+interface Incremental {
+  by: WrittenColumn;
+  lookback: Lookback;
+  /** The statement of a run that reads a window: its bounds are `$1` and, but for an integer, `$2`. */
+  statement: string;
+  insert: string;
+  /** A replace's delete of the rows of the window, before the insert. */
+  remove?: string;
+  /** The SELECT with its window, as a merge's repeated keys are looked for in it. */
+  select: string;
+}
+
+/** What a run did read, known once its transaction has read the table's highest value. */
+interface Ran {
+  statement: string;
+  mode: "replace" | "append" | "merge";
+  /** The column an incremental model reads by. */
+  by: string | null;
+  /** The window's bounds, as Postgres writes the type of `by`. Null for no bound. */
+  from: string | null;
+  to: string | null;
+  /** The highest value of `by` the table held after the write. */
+  watermark: string | null;
+}
+
 interface Prepared {
   /** The model run, named in the write's own transaction (decision 0014 §3). */
   runId: string;
   workspaceId: string;
+  /** How it writes when it reads every row: a full refresh replaces, whatever the model's mode. */
   mode: "replace" | "append" | "merge";
   table: CatalogTable;
   catalog: CatalogTable[];
@@ -250,7 +293,17 @@ interface Prepared {
   /** The statement the platform built, without the plan that counts what it did. */
   statement: string;
   insert: string;
+  /** The SELECT as the write reads it, without the cap: a merge's repeated keys are looked for in it. */
+  select: string;
   marks: Record<string, number>;
+  /** For an incremental model, unless the run is a full refresh. */
+  incremental?: Incremental;
+  /** The run was asked to read every row and replace the table (decision 0019 §5). */
+  full: boolean;
+  /** An incremental model's `by`, under a full refresh too: its highest value is recorded after the write. */
+  by?: WrittenColumn;
+  /** Set by the write's transaction: what the run read. */
+  ran?: Ran;
 }
 
 /**
@@ -260,7 +313,13 @@ interface Prepared {
 async function prepare(
   kernel: Kernel,
   store: DataStore,
-  run: { id: string; workspace_id: string; model_path: string; resource_id: string | null },
+  run: {
+    id: string;
+    workspace_id: string;
+    model_path: string;
+    resource_id: string | null;
+    pipeline_run_id: string | null;
+  },
 ): Promise<Prepared> {
   // By its ID, as a flow run finds its flow: a model renamed since the run was made is the same
   // model, and builds the same table at its new path.
@@ -315,7 +374,17 @@ async function prepare(
       physical: column.physicalName,
       type: types.get(column.physicalName) ?? "text",
     }));
-  const mode = body.writeMode ?? "replace";
+  // A full refresh is asked for with the pipeline run, and holds for each model it runs.
+  const full = run.pipeline_run_id
+    ? ((
+        await kernel.db
+          .selectFrom("pipeline_run")
+          .select("full_refresh")
+          .where("id", "=", run.pipeline_run_id)
+          .executeTakeFirst()
+      )?.full_refresh ?? false)
+    : false;
+  const mode = full ? "replace" : (body.writeMode ?? "replace");
   const key =
     mode === "merge"
       ? (body.mergeKey ?? []).map((name) => {
@@ -333,21 +402,76 @@ async function prepare(
 
   const target = `${q(schema)}.${q(table.physicalName)}`;
   const most = kernel.config.limits.modelRowsMost;
-  // The tenant's SELECT, as `checkQuery` wrote it again, is the only part not written here. One
-  // row past the most is read, to know there were more, and nothing after it.
-  const source = `(select * from (${checked.sql}) as vx_q limit ${most + 1}) as vx_m`;
   const rest = columns.filter((column) => !key.includes(column));
-  let insert = `insert into ${target} as vx_t (id${columns.map((c) => `, ${q(c.physical)}`).join("")}) select vx.uuid7()${columns.map((c) => `, vx_m.${q(c.name)}::${c.type}`).join("")} from ${source}`;
-  if (mode === "merge") {
-    insert += ` on conflict (${key.map((c) => q(c.physical)).join(", ")}) `;
-    // A row whose values are the same is not written, so its `updated_at` stays and the count of
-    // changed rows is true.
-    insert +=
-      rest.length === 0
-        ? "do nothing"
-        : `do update set ${rest.map((c) => `${q(c.physical)} = excluded.${q(c.physical)}`).join(", ")}, updated_at = now() where (${rest.map((c) => `vx_t.${q(c.physical)}`).join(", ")}) is distinct from (${rest.map((c) => `excluded.${q(c.physical)}`).join(", ")})`;
-  }
+  // The tenant's SELECT, as `checkQuery` wrote it again, is the only part not written here. An
+  // incremental run's window is the platform's: over a column of the catalog, quoted, with its
+  // bounds bound as `$1` and `$2`, never written into the text (decision 0019 §2). It goes before
+  // the cap, which counts the window's rows. One row past the most is read, to know there were
+  // more, and nothing after it.
+  const selectOf = (window?: { by: WrittenColumn; upper: boolean }) => {
+    if (!window) return `select * from (${checked.sql}) as vx_q`;
+    const by = `vx_q.${q(window.by.name)}`;
+    const upper = window.upper ? ` and ${by} < $2::${window.by.type}` : "";
+    return `select * from (${checked.sql}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
+  };
+  const insertOf = (select: string) => {
+    let insert = `insert into ${target} as vx_t (id${columns.map((c) => `, ${q(c.physical)}`).join("")}) select vx.uuid7()${columns.map((c) => `, vx_m.${q(c.name)}::${c.type}`).join("")} from (${select} limit ${most + 1}) as vx_m`;
+    if (mode === "merge") {
+      insert += ` on conflict (${key.map((c) => q(c.physical)).join(", ")}) `;
+      // A row whose values are the same is not written, so its `updated_at` stays and the count of
+      // changed rows is true.
+      insert +=
+        rest.length === 0
+          ? "do nothing"
+          : `do update set ${rest.map((c) => `${q(c.physical)} = excluded.${q(c.physical)}`).join(", ")}, updated_at = now() where (${rest.map((c) => `vx_t.${q(c.physical)}`).join(", ")}) is distinct from (${rest.map((c) => `excluded.${q(c.physical)}`).join(", ")})`;
+    }
+    return insert;
+  };
+  const select = selectOf();
+  const insert = insertOf(select);
   const statement = mode === "replace" ? `delete from ${target};\n${insert};` : `${insert};`;
+
+  const by = body.incremental
+    ? columns.find((column) => column.name === body.incremental?.by)
+    : undefined;
+  let incremental: Incremental | undefined;
+  if (body.incremental && !full) {
+    if (!by) {
+      throw new RunStopped(
+        "failed",
+        "no_by",
+        `The table has no column "${body.incremental.by}" to read new rows by: deploy the model again.`,
+      );
+    }
+    const found = incrementalLookback(
+      body.incremental,
+      INCREMENTAL_KIND[by.type] ?? by.type,
+      by.type,
+    );
+    if (!("lookback" in found)) {
+      throw new RunStopped(
+        "failed",
+        "incremental_invalid",
+        `${found.problems.map((one) => one.message).join(" ")} Deploy the model again once it is changed.`,
+      );
+    }
+    // An integer has no upper bound: the statement's snapshot is one (decision 0019 §2).
+    const upper = found.lookback.type !== "integer";
+    const windowed = selectOf({ by, upper });
+    const windowInsert = insertOf(windowed);
+    const remove =
+      mode === "replace"
+        ? `delete from ${target} where ${q(by.physical)} >= $1::${by.type}${upper ? ` and ${q(by.physical)} < $2::${by.type}` : ""}`
+        : undefined;
+    incremental = {
+      by,
+      lookback: found.lookback,
+      insert: windowInsert,
+      select: windowed,
+      ...(remove ? { remove } : {}),
+      statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
+    };
+  }
 
   // Each input's change mark as the run starts, for "inputs changed" (decision 0014 §5).
   const inputs = catalog.filter((one) => checked.tables.includes(one.name));
@@ -379,10 +503,61 @@ async function prepare(
     columns,
     key,
     tests: body.tests ?? [],
-    statement,
+    // Before the write, the statement it will most likely run: its window's, for an incremental model.
+    statement: incremental?.statement ?? statement,
     insert,
+    select,
     marks,
+    full,
+    ...(by ? { by } : {}),
+    ...(incremental ? { incremental } : {}),
   };
+}
+
+/** Each type Postgres writes that an incremental model reads by, as a table's column type. */
+const INCREMENTAL_KIND: Record<string, string> = {
+  "timestamp with time zone": "timestamp",
+  date: "date",
+  bigint: "integer",
+  integer: "integer",
+  smallint: "integer",
+};
+
+/**
+ * The bounds of an incremental run's window, read in its transaction after the lock: the highest
+ * value of `by` the table holds, less the lookback, included; and the run's start, excluded. For a
+ * date, the day after today (runs are in UTC); for an integer, no upper bound. None when the table
+ * holds no value of `by` yet: its first run reads every row (decision 0019 §3).
+ */
+async function windowOf(
+  trx: Trx,
+  plan: Prepared,
+  incremental: Incremental,
+): Promise<{ from: string; to: string | null } | undefined> {
+  const { by, lookback } = incremental;
+  const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
+  const column = sql.ref(`vx_t.${by.physical}`);
+  const bounds =
+    lookback.type === "timestamp"
+      ? sql`(max(${column}) - ${lookback.interval}::interval)::text as "from", now()::text as "to"`
+      : lookback.type === "date"
+        ? sql`(max(${column}) - ${lookback.days}::integer)::text as "from", (current_date + 1)::text as "to"`
+        : sql`(max(${column}) - ${lookback.by}::bigint)::text as "from", null::text as "to"`;
+  const found = await sql<{ from: string | null; to: string | null }>`
+    select ${bounds} from ${target} as vx_t
+  `.execute(trx);
+  const row = found.rows[0];
+  if (!row?.from) return undefined;
+  return { from: row.from, to: row.to };
+}
+
+/** The highest value of `by` the table holds, read after the write: what the next run starts from. */
+async function watermarkOf(trx: Trx, plan: Prepared, by: WrittenColumn) {
+  const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
+  const found = await sql<{ top: string | null }>`
+    select max(${sql.id(by.physical)})::text as top from ${target}
+  `.execute(trx);
+  return found.rows[0]?.top ?? null;
 }
 
 /** Each column's type as Postgres writes it (`bigint`, `timestamp with time zone`), by its name in the table. */
@@ -470,8 +645,32 @@ async function write(
         );
       }
       const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
+      // An incremental run reads its window; with none yet (an empty table), every row, written
+      // by its mode. The bounds are bound values, as the statement's `$1` and `$2`.
+      const incremental = plan.incremental;
+      const window = incremental ? await windowOf(trx, plan, incremental) : undefined;
+      const windowed = window && incremental ? incremental : undefined;
+      const bound = window ? [window.from, ...(window.to === null ? [] : [window.to])] : [];
+      const insert = windowed ? windowed.insert : plan.insert;
+      const ran: Ran = {
+        statement: windowed
+          ? windowed.statement
+          : plan.mode === "replace"
+            ? `delete from ${q(workspaceSchema(plan.workspaceId))}.${q(plan.table.physicalName)};\n${plan.insert};`
+            : `${plan.insert};`,
+        mode: plan.mode,
+        by: plan.by?.name ?? null,
+        from: window?.from ?? null,
+        to: window?.to ?? null,
+        watermark: null,
+      };
+      plan.ran = ran;
       let deleted = 0;
-      if (plan.mode === "replace") {
+      if (windowed?.remove) {
+        // A replace by window: the rows of the window go, and the window's rows are written.
+        const gone = await trx.executeQuery(CompiledQuery.raw(windowed.remove, bound));
+        deleted = Number(gone.numAffectedRows ?? 0);
+      } else if (plan.mode === "replace" && !windowed) {
         // Readers see the rows there were until this transaction commits (decision 0012 §3).
         const gone = await sql`delete from ${target}`.execute(trx);
         deleted = Number(gone.numAffectedRows ?? 0);
@@ -484,7 +683,8 @@ async function write(
         // how many rows it read from each input, counted by Postgres (decision 0014 §1).
         const explained = await trx.executeQuery<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
           CompiledQuery.raw(
-            `explain (analyze, timing off, summary off, format json) ${plan.insert}`,
+            `explain (analyze, timing off, summary off, format json) ${insert}`,
+            bound,
           ),
         );
         root = explained.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode;
@@ -492,15 +692,22 @@ async function write(
         if ((error as { code?: string }).code !== "21000" || plan.mode !== "merge") throw error;
         await sql`rollback to savepoint vx_write`.execute(trx);
         await signed();
-        throw await repeatedKeys(trx, plan);
+        throw await repeatedKeys(trx, plan, windowed ? windowed.select : plan.select, bound);
       }
       // The rows the SELECT gave: the write's own input, beside the plans that read the claim.
       const given = actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer"));
       if (given > most) {
+        // A full read of an incremental model by a time or a day is backfilled in slices instead.
+        const backfill = Boolean(
+          (incremental && !windowed && incremental.lookback.type !== "integer") ||
+            (plan.full && plan.by && INCREMENTAL_KIND[plan.by.type] !== "integer"),
+        );
         throw new RunStopped(
           "failed",
           "too_many_rows",
-          `The SELECT gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Narrow the SELECT, or write it as a merge of what changed.`,
+          backfill
+            ? `A full read gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill the model in slices from its first day instead.`
+            : `The SELECT gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Narrow the SELECT, or write it as a merge of what changed.`,
         );
       }
       const conflicting = root["Conflicting Tuples"] ?? 0;
@@ -515,9 +722,11 @@ async function write(
       }
 
       const tests: ModelTestResult[] = [];
+      // A replace by window wrote the rows of its window, not the whole table.
+      const whole = plan.mode === "replace" && !windowed;
       for (const test of plan.tests) {
         await signed();
-        tests.push(await runTest(trx, plan, test));
+        tests.push(await runTest(trx, plan, test, whole));
       }
       const failed = tests.filter((one) => !one.passed);
       if (failed.length > 0) {
@@ -534,6 +743,7 @@ async function write(
       await sql`insert into public.data_model_write (model_run_id, table_id) values (${plan.runId}, ${plan.table.id})`.execute(
         trx,
       );
+      if (plan.by) ran.watermark = await watermarkOf(trx, plan, plan.by);
       return { given, inserted, updated, deleted, read, tests };
     });
   } catch (error) {
@@ -599,12 +809,18 @@ const duration = (ms: number) => {
  * The keys a merge's SELECT gives more than once, read after Postgres refused the write for them
  * (`21000`, which names none), from the same SELECT in the same transaction (decision 0012 §3).
  */
-async function repeatedKeys(trx: Trx, plan: Prepared): Promise<RunStopped> {
+async function repeatedKeys(
+  trx: Trx,
+  plan: Prepared,
+  select: string,
+  bound: unknown[],
+): Promise<RunStopped> {
   const names = plan.key.map((column) => column.name);
   const keyed = names.map(q).join(", ");
   const found = await trx.executeQuery<{ keys: string; rows: string; sample: unknown[][] }>(
     CompiledQuery.raw(
-      `select count(*) as keys, coalesce(sum(n), 0) as rows, (array_agg(k order by n desc))[1:${SAMPLE}] as sample from (select jsonb_build_array(${keyed}) as k, count(*) as n from (${plan.checked.sql}) as vx_m group by ${keyed} having count(*) > 1) as r`,
+      `select count(*) as keys, coalesce(sum(n), 0) as rows, (array_agg(k order by n desc))[1:${SAMPLE}] as sample from (select jsonb_build_array(${keyed}) as k, count(*) as n from (${select}) as vx_m group by ${keyed} having count(*) > 1) as r`,
+      bound,
     ),
   );
   const row = found.rows[0];
@@ -640,11 +856,16 @@ function testSentence(result: ModelTestResult): string {
 }
 
 /**
- * One test, on the rows the run wrote. A replace wrote every row; an append or a merge the rows
- * whose `updated_at` is this transaction's time. `unique` looks at the whole table, since a row
- * written now may repeat one written before.
+ * One test, on the rows the run wrote. A replace of the whole table wrote every row; an append, a
+ * merge or a replace of a window the rows whose `updated_at` is this transaction's time. `unique`
+ * looks at the whole table, since a row written now may repeat one written before.
  */
-async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<ModelTestResult> {
+async function runTest(
+  trx: Trx,
+  plan: Prepared,
+  test: ModelTest,
+  whole: boolean,
+): Promise<ModelTestResult> {
   const physical = (name: string) => {
     if (name === "id") return "id";
     const found = plan.columns.find((column) => column.name === name);
@@ -657,7 +878,7 @@ async function runTest(trx: Trx, plan: Prepared, test: ModelTest): Promise<Model
     }
     return found.physical;
   };
-  const written = plan.mode === "replace" ? sql`true` : sql`vx_t.updated_at = now()`;
+  const written = whole ? sql`true` : sql`vx_t.updated_at = now()`;
   const byName = new Map(plan.columns.map((column) => [column.physical, column.name]));
   // A row by the names its columns have now: a retired column's values are left out.
   const named = (row: Record<string, unknown>) =>

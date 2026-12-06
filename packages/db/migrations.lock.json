@@ -122,5 +122,6 @@
   "0121_derived_tables.sql": "8facb77f304efa35284e5a32fb787e4d1d2d0fc6916d95562c296626ba5bbe26",
   "0122_model_run.sql": "afe6d961859b5e524462ba95df1bc45a8d40f220ba54bae7dfd03687f203ac4b",
   "0123_pipeline_run.sql": "48c28a6fcf1bfa0e25c756d273e4434e4dfa6cd29639d16282c530d72ec2d27c",
-  "0124_assistant_unasked_folder.sql": "8abd1182d90520c65c89d95ad03082acf236b1c74872a1a6cf1f10ef08e7cf44"
+  "0124_assistant_unasked_folder.sql": "8abd1182d90520c65c89d95ad03082acf236b1c74872a1a6cf1f10ef08e7cf44",
+  "0125_incremental_models.sql": "effc549829690f4612b071aef6f7a185a41b2882a9812c3ee2bbbe7d9ece3aa5"
 }
