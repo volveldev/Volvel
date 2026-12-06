@@ -12,6 +12,7 @@ Fernhill runs three clinics in Portland, Oregon: Northside, Riverside and Hillto
 | **Clinic operations**: the day, visits, money, pets and owners, stock, callbacks. Built from widgets, and uses every widget, page kind and feature of the app builder (see below) | `src/operations.ts` (`screens/operations`, query `reports/vet-workload`) | Practice managers: members of the tenant |
 | **Clinic load**: a gauge of one clinic's visits today against what it can take. A widget of the tenant's own, drawn in a sandboxed frame | `src/widgets/clinic-load/` (`x/clinic-load`: `widget.ts`, `view.tsx`, `fixture.json`), placed on Clinic operations' Visits page and on the sandbox dashboard `boards/clinic-visits` | Anyone who can read the page |
 | **Integrations**: TextLine (SMS), VetSupply (stock orders), PayFern (signed payment webhook) | `platform/*.connection.yaml`, `platform/payments/`, `stand-ins/` | Scripts and flows |
+| **Old records**: the database of VetBase, the practice system Fernhill used before, as the data source `old-records` (see [The old records database](#the-old-records-database)) | `platform/old-records.data_source.yaml`, `setup/old-records.mjs` | Extracts, the data-source browser, the assistant |
 | **Shared code for scripts and apps**: lists, visit lengths, status words, dollars, and Pacific clock time | `src/constants.ts`, `src/time.ts` (no imports, so apps can use them) | Both |
 | **Flows**: invoice and thank-you text after a visit; reorder with a manager's approval; weekly chasing of unpaid invoices; public registration form | `platform/**/*.flow.yaml`, `*.schedule.yaml`, `*.trigger.yaml`; their scripts in `src/scripts.ts` | Event, schedule, webhook and form triggers |
 | **Phone assistant**: an AI agent connected over MCP with a service account's key | `platform/access/agent-*.binding.yaml`, `setup/agent.mjs` | The `phone-assistant` service account |
@@ -29,7 +30,7 @@ Who sees what is decided by the tables' rules, not by the apps. Front-desk staff
 
 ## What is YAML, and what is code
 
-Fernhill is YAML first. Of its 96 resources, 65 are files under `platform/` (tables, events, variables, connections, roles, bindings, schedules, triggers, flows, a query, two models, the theme, the console's apps) and 24 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
+Fernhill is YAML first. Of its 97 resources, 66 are files under `platform/` (tables, events, variables, connections, a data source, roles, bindings, schedules, triggers, flows, a query, two models, the theme, the console's apps) and 24 are `define*` calls in `src/`. The tables are typed in scripts by name: `ctx.table("appointments")` is typed by `.platform/volvel-env.d.ts`, which `volvel build` writes, and a code app types its tables with `table<TableOf<"pets">>("pets")` from `@volvel/sdk`.
 
 What stays code, and why:
 
@@ -57,7 +58,7 @@ VOLVEL_URL=http://localhost:8080 node setup/setup.mjs          # --reset to star
 
 1. The operator creates the tenant and opens access to set it up.
 2. Four members and sixty locums (`locum.01` to `locum.60`, no role, so the members list has a second page), "Practice managers" and "Billing" groups (Billing: Rowan Ellis and Devi Shah; with the practice managers they may mark an invoice paid), two workspaces (`clinics` in production, `sandbox` in dev), end-user groups and front-desk accounts.
-3. Connects TextLine and VetSupply in both workspaces and stores PayFern's signing secret.
+3. Connects TextLine and VetSupply in both workspaces and stores PayFern's signing secret. Makes the old records database, if it is not there, and binds it in both workspaces as the data source `old-records` (see below).
 4. Maya deploys the repository with the CLI (it carries roles and bindings, and a deploy that changes who holds what needs a role that may), and promotes it.
 5. Seeds six weeks of history in Clinics: about 2,900 visits and 2,100 invoices. The sandbox gets a smaller group (six clients a clinic) over eight weeks, so the builder's charts have a few weeks of lines and bars to draw.
 6. Plays out a morning:
@@ -84,7 +85,28 @@ Sign-ins and addresses are written to `.platform/demo.json`. Every account's pas
 | Pet owner | `george.lewis@example.net` (portal) | `/apps/fernhill/clinics/pet-portal/` |
 | Everything on one hostname | — | `http://fernhill.localhost:8080/` |
 
-The stand-ins page at `http://127.0.0.1:4020/` shows every text and supplier order the platform sent.
+The stand-ins page at `http://127.0.0.1:4020/` shows every text and supplier order the platform sent. `GET /vetsupply/orders` (with VetSupply's token) lists the orders as JSON pages, for a model to land: 180 orders from September to November 2026, the same on every start, then those placed since. It takes `page`, `per_page` (50, at most 200) and `updated_since` (an ISO time), lists the oldest change first, and answers `{ data, page, per_page, total, next_page }`; each order has its `lines` and its `delivery` nested.
+
+## The old records database
+
+Before the platform, Fernhill ran on VetBase, a practice-management system, from 2019 until it moved in mid-2023. Its database is kept, read only, as the data source `old-records`, for extracts to read. `setup/old-records.mjs` makes it and says what is in it:
+
+| Table | Rows | What it holds |
+| --- | --- | --- |
+| `cust` | 620 | Clients: `cust_no`, `surname` (in capitals), `given_name`, `phone`, `email` (often empty), `town`, `branch` (`NTH`, `RIV`, `HIL`), `active_yn`, `opened_on`, and `last_modified` |
+| `animal` | 913 | Pets: `animal_no`, `cust_no`, `name`, `species` (`CANINE`, `FELINE`, `RABBIT`, `AVIAN`, `OTHER`), `breed`, `born_on`, `weight_kg` (`numeric(5,2)`), `deceased_yn` |
+| `visit` | 3,207 | Visits from March 2019 to June 2023: `visit_no`, `animal_no`, `branch`, `seen_at`, `vet_code`, `reason_cd`, `notes`, `fee_amt` (`numeric(9,2)`, dollars), `status` (`C` complete, `X` canceled, `N` no-show), `updated_at` |
+| `payment` | 2,815 | Payments against visits: `pay_no`, `visit_no`, `paid_at`, `amount` (`numeric(9,2)`, dollars), `method` (`CARD`, `CASH`, `CHQ`), `ref`, `updated_at` |
+
+It is VetBase's, not the platform's: its own names, money in `numeric` dollars where the platform keeps cents, and times as `timestamp without time zone` in the clinics' Pacific time. `updated_at` (on `visit` and `payment`, and `last_modified` on `cust`) moves when a row was corrected, sometimes long after the visit, so an incremental extract has late rows to find. The rows are the same on every machine.
+
+How the seed makes and binds it:
+
+- **Where.** In the Postgres of the dev stack (`localhost:54329`), as a database of its own, `old_records`, beside the instance's. `OLD_RECORDS_ADMIN_URL` names another server, as a role that may create databases and roles; `OLD_RECORDS_FOR_INSTANCE` is that server's `host:port` as the instance reaches it, when not the same (on a Compose install, where `127.0.0.1` is the container itself).
+- **Once.** A database already made at this version is left as it was, whatever ran against it; copies of Fernhill seeded side by side wait for each other. To have it made again, drop it: `drop database old_records`.
+- **Read only, with its own role.** `old_records_reader`, password `vetbase-read-2019`, may connect to it and read its tables, and its sessions are read-only. No other role may connect to it, besides its owner (the role that made it) and superusers.
+- **Bound in both workspaces.** The repository declares `old-records` (`platform/old-records.data_source.yaml`), and the seed binds it in Clinics and the sandbox to that database as `old_records_reader`, then checks it. The assistant's scripted turn "Connect the old records database" points at the same database, so in a seeded Fernhill its card changes the binding to the address it has.
+- **An instance elsewhere.** When `VOLVEL_URL` is not this machine (the Fly test instance), a Postgres here is not one the instance reaches, and the seed skips the binding unless `OLD_RECORDS_ADMIN_URL` is set: it says so, and `old-records` stays **Not set up here**. `demo.json` has `oldRecords: null` then, and the address and rows otherwise.
 
 ## Talk to it as the agent
 
