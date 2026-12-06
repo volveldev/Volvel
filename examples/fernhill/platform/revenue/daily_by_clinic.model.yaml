@@ -24,6 +24,12 @@ body:
       description: What the day's invoices ask for, in cents.
     paid_cents:
       description: What of it has been paid, in cents.
+  # Why these rules differ from those of `invoices`: `invoices` lets a clinic's group read its
+  # invoices through `clinic.code`, and a client read their own through `client.code`. This table
+  # has a clinic's code in `clinic` and no client, and each row adds up a clinic's day, so only the
+  # clinic's group reads it: no one sees a figure built from invoices they could not see. `clinics`
+  # lets everyone read. The deploy review cannot compare the two shapes, so it says to check them
+  # (a note, not a warning).
   rules:
     type: rules
     rules:

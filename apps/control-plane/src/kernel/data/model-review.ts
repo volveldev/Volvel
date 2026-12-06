@@ -12,7 +12,8 @@ import type { CatalogTable } from "./plan.js";
  * it, what that does to its derived table (rebuilt, or carried on with the rows it holds), the
  * columns added, widened, changed or retired, and what reads the table. It warns when the table's
  * row rules are looser than an input's (the owner's access decision, 0.10): a model reads every
- * row of its inputs, and its table has row rules of its own.
+ * row of its inputs, and its table has row rules of its own. Where the rules differ and their
+ * shapes do not say which is stricter, it notes it instead (#505).
  *
  * Worked out in the deploy's transaction once every table is in place, so a preview, which takes
  * the deploy back, says what the deploy would do. The console's release screen, its promotion and
@@ -58,6 +59,11 @@ export interface ModelReview {
   table: string[];
   /** What to check before deploying: rules looser than an input's, rows a new write mode drops. */
   warnings: string[];
+  /**
+   * What to check that the review cannot decide: row rules that differ from an input's in a way
+   * their shapes do not settle. Softer than a warning.
+   */
+  notes: string[];
   /** What reads its derived table once deployed: models, apps, dashboards, queries. */
   readers: ModelReader[];
 }
@@ -141,31 +147,52 @@ function policyWords(policy: TablePolicy): string {
   return "whose rows everyone with `data:read` sees";
 }
 
+/** Whether a policy shows every row to everyone with `data:read`: open, or a rule for everyone. */
+const showsAll = (policy: TablePolicy) =>
+  policy.type === "open" ||
+  (policy.type === "rules" && policy.rules.some((rule) => "everyone" in rule.when));
+
 /**
- * The warning when a derived table's row rules are looser than an input's, as #395 found it: open
- * over anything that is not open, rules over an owner's rows, and rules that differ, which cannot
- * be compared in general. Nothing when they are as strict.
+ * What the review says about a derived table's row rules against an input's (#395, #505). Each
+ * rule lets a person read the rows it matches, whatever else it allows, so a table's rules are a
+ * list of conditions any one of which shows a row.
+ *
+ * - A `warning` when the table may show someone rows the input hides: it shows every row while
+ *   the input does not, or it has rules over an input whose rows each person sees only their own of.
+ * - A `note`, softer, when both have rules and the table's are not among the input's: whether they
+ *   are as strict cannot be told from their shapes (a derived table's columns are not the input's).
+ * - Nothing when the input shows every row, or each of the table's rules is one of the input's.
  */
-export function looserRules(
+export function rulesCheck(
   model: string,
   modelPolicy: TablePolicy,
   input: string,
   inputPolicy: TablePolicy,
-): string | undefined {
+): { warning: string } | { note: string } | undefined {
+  if (showsAll(inputPolicy)) return undefined;
   const reads = `A model reads every row of what it reads, so its table is built from rows some people cannot see in ${code(input)}.`;
-  if (inputPolicy.type === "open") return undefined;
-  if (modelPolicy.type === "open") {
-    return `${code(model)}: everyone with \`data:read\` sees every row of its table, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give it row rules as strict as those of ${code(input)}.`;
+  if (showsAll(modelPolicy)) {
+    const sees =
+      modelPolicy.type === "open"
+        ? "everyone with `data:read` sees every row of its table"
+        : "a row rule of its table lets everyone see every row";
+    return {
+      warning: `${code(model)}: ${sees}, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Give it row rules as strict as those of ${code(input)}.`,
+    };
   }
   if (modelPolicy.type === "rules" && inputPolicy.type === "owner") {
-    return `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`;
+    return {
+      warning: `${code(model)}: its table has row rules, and it reads ${code(input)}, ${policyWords(inputPolicy)}. ${reads} Check that its rules show no one what ${code(input)} would hide.`,
+    };
   }
-  if (
-    modelPolicy.type === "rules" &&
-    inputPolicy.type === "rules" &&
-    !same(modelPolicy, inputPolicy)
-  ) {
-    return `${code(model)}: its table and ${code(input)} have different row rules. ${reads} Check that its rules show no one what those of ${code(input)} would hide.`;
+  if (modelPolicy.type === "rules" && inputPolicy.type === "rules") {
+    const among = modelPolicy.rules.every((rule) =>
+      inputPolicy.rules.some((one) => same(one.when, rule.when)),
+    );
+    if (among) return undefined;
+    return {
+      note: `${code(model)}: its row rules differ from those of ${code(input)}, and the review cannot tell whether they are as strict. Check that they show no one what those of ${code(input)} would hide.`,
+    };
   }
   return undefined;
 }
@@ -399,6 +426,7 @@ export async function reviewModels(
         why: "Nothing builds its derived table any more: the table is retired, its rows kept.",
         table: [],
         warnings: [],
+        notes: [],
         readers: readersOf(one.path),
       });
       return;
@@ -423,12 +451,14 @@ export async function reviewModels(
     );
     const numeric = numbers.filter((name) => fresh.has(name) || sqlChanged);
     const warnings = [...said.warnings.filter(Boolean)];
+    const notes: string[] = [];
     if (table) {
       for (const input of inputsOf.get(one.path) ?? []) {
         const read = byName.get(input);
         if (!read) continue;
-        const warning = looserRules(one.path, table.policy, input, read.policy);
-        if (warning) warnings.push(warning);
+        const check = rulesCheck(one.path, table.policy, input, read.policy);
+        if (check && "warning" in check) warnings.push(check.warning);
+        if (check && "note" in check) notes.push(check.note);
       }
     }
     reviews.push({
@@ -451,6 +481,7 @@ export async function reviewModels(
           : []),
       ],
       warnings,
+      notes,
       readers: readersOf(one.path),
     });
   };
@@ -460,6 +491,10 @@ export async function reviewModels(
   }
   // An unchanged model is listed only when something about its table is worth saying.
   return reviews.filter(
-    (one) => one.change !== "inputs" || one.table.length > 0 || one.warnings.length > 0,
+    (one) =>
+      one.change !== "inputs" ||
+      one.table.length > 0 ||
+      one.warnings.length > 0 ||
+      one.notes.length > 0,
   );
 }
