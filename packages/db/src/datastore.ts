@@ -1,6 +1,7 @@
 import { createHash, createHmac } from "node:crypto";
 import { CompiledQuery, Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
+import copyStreams from "pg-copy-streams";
 import { surviveLostConnections } from "./lost-connection.js";
 import { type PoolStats, statsOf } from "./pool-stats.js";
 import type { PlatformSchema } from "./schema.js";
@@ -25,6 +26,12 @@ export interface DataStore {
   /** The role `rows` signs in as. Workspace tables are granted to it. */
   readonly role: string;
   /**
+   * An owner connection for copying a landed chunk into its staging table (decision 0016 §6), or
+   * nothing when every one is copying: a chunk is told to wait, never queued. Made lazily, on a
+   * pool of their own, so a chunk never holds a connection a row request or a deploy needs.
+   */
+  landing(): Promise<LandingConnection> | undefined;
+  /**
    * Signs a claim of who is asking, for `app.claim`. Row policies read the
    * claim through `vx.claim()`, which checks the signature against a key the
    * `rows` role cannot read: so nothing run on `rows` can say it is someone else.
@@ -35,6 +42,42 @@ export interface DataStore {
   ping(): Promise<void>;
   close(): Promise<void>;
 }
+
+/** An owner connection lent for copying one chunk. Give it back with `release`, once. */
+export interface LandingConnection {
+  readonly client: pg.PoolClient;
+  /** Gives it back; with an error, the connection is closed instead of reused. */
+  release(error?: Error): void;
+}
+
+/**
+ * A stream that takes the rows of `copy … from stdin` on a connection: what is piped into it is
+ * sent to Postgres as it comes. Its `rowCount` is Postgres's count once it has finished.
+ */
+export function copyIn(client: pg.PoolClient, statement: string) {
+  return client.query(copyStreams.from(statement));
+}
+
+/**
+ * Where landed rows wait for their write (decision 0016 §2): one unlogged table for each session,
+ * made when it opens, and the ledger of the chunks each took. Owned by the owner role, which alone
+ * copies into them; the data role may use the schema, and read a session's table only as its
+ * table's build. Unlogged, so landing writes no WAL; a crash restart empties them, which the
+ * commit finds by comparing the ledger with the platform's counts.
+ */
+const LANDING = `
+create schema if not exists vx_landing;
+revoke all on schema vx_landing from public;
+create unlogged table if not exists vx_landing.chunk (
+  session uuid not null,
+  sequence integer not null,
+  rows integer not null,
+  bytes bigint not null,
+  taken_at timestamptz not null default now(),
+  primary key (session, sequence)
+);
+revoke all on vx_landing.chunk from public;
+`;
 
 /** The sign-in for row requests in one database. Named after it, so two instances on one server never share one. */
 export function dataRoleName(database: string): string {
@@ -252,6 +295,8 @@ export interface DataStoreOptions {
   maxConnections?: number;
   /** Connections for model runs (decision 0012 §6). Default 2. */
   modelConnections?: number;
+  /** Owner connections for copying landed chunks (decision 0016 §6). Default 2. */
+  landingConnections?: number;
   /**
    * The most a model's statement may spill to temporary files, in megabytes; 0 or left out for
    * Postgres's own. Set on each model connection when Postgres lets the data role have it.
@@ -353,12 +398,45 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
           : {}),
       }),
     });
+    // Owner connections for landed chunks, made when the first chunk comes.
+    const landingMax = options.landingConnections ?? 2;
+    let landingPool: pg.Pool | undefined;
+    let lent = 0;
+    const landing = (): Promise<LandingConnection> | undefined => {
+      if (lent >= landingMax) return undefined;
+      landingPool ??= pool(
+        options.connectionString,
+        landingMax,
+        options.onConnectionError,
+        "volvel-landing",
+      );
+      lent += 1;
+      return landingPool.connect().then(
+        (client) => {
+          let given = false;
+          return {
+            client,
+            release(error?: Error) {
+              if (given) return;
+              given = true;
+              lent -= 1;
+              client.release(error ?? false);
+            },
+          };
+        },
+        (error) => {
+          lent -= 1;
+          throw error;
+        },
+      );
+    };
     return {
       shared: options.platform !== undefined,
       owner,
       rows,
       models,
       role,
+      landing,
       sign: (claim) => `${claim}.${claimSignature(claimKey, claim)}`,
       rowStats: () => statsOf(rowsPool),
       async ping() {
@@ -368,6 +446,7 @@ export async function openDataStore(options: DataStoreOptions): Promise<DataStor
       async close() {
         await rows.destroy();
         await models.destroy();
+        await landingPool?.end();
         if (!options.platform) await owner.destroy();
       },
     };
@@ -395,6 +474,7 @@ async function setUp(
     await sql`select pg_advisory_xact_lock(${SETUP_LOCK})`.execute(trx);
     if (!options.platform) await sql.raw(CATALOG).execute(trx);
     await sql.raw(CLAIMS).execute(trx);
+    await sql.raw(LANDING).execute(trx);
     // The platform database has it from its migrations, which have run by now.
     await sql.raw(MARK_EVERY_TABLE).execute(trx);
     // Hex only, so it is safe to place in the statement.
@@ -413,6 +493,8 @@ async function setUp(
     await sql`grant usage on schema vx to ${sql.id(role)}`.execute(trx);
     await sql`grant execute on function vx.claim() to ${sql.id(role)}`.execute(trx);
     await sql`grant execute on function vx.uuid7() to ${sql.id(role)}`.execute(trx);
+    // A model's write reads its session's staging table, granted table by table (decision 0016 §2).
+    await sql`grant usage on schema vx_landing to ${sql.id(role)}`.execute(trx);
     // A model's write says, in its own transaction, which run wrote it (decision 0014 §3).
     await sql`grant insert on data_model_write to ${sql.id(role)}`.execute(trx);
     // So that the model connections may hold a limit on temporary files (#401). Only Postgres 15

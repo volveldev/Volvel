@@ -25,6 +25,7 @@ import {
   pickerFilter,
   Sources,
   SourceView,
+  sourceTableNote,
   Tables,
   TableView,
   toFilter,
@@ -444,6 +445,76 @@ test("an external source's tables are browsed, and one without a key cannot be c
   // What the note says can be done is offered (DAT-23).
   expect(screen.getByText(/rows can be added but not changed or deleted/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add row" })).toBeTruthy();
+});
+
+test("#540: a source's table its user may only read offers no Add row, change or delete, and says why", async () => {
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+    200,
+    {
+      items: [
+        {
+          name: "visit",
+          key: "visit_no",
+          writes: { insert: false, update: false, delete: false },
+          readOnly: "The data source's user may only read: its sessions are read-only.",
+          columns: [
+            { name: "visit_no", type: "integer", required: true, writable: true },
+            { name: "reason", type: "text", required: true, writable: true },
+          ],
+        },
+        {
+          name: "audit",
+          key: "id",
+          writes: { insert: true, update: false, delete: false },
+          columns: [{ name: "id", type: "integer", required: true, writable: true }],
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/visit/erp`] = () => [
+    200,
+    { items: [{ visit_no: 7, reason: "VACC" }], nextCursor: null },
+  ];
+  routes[`GET /api/v1${root}/source-rows/audit/erp`] = () => [
+    200,
+    { items: [{ id: 1 }], nextCursor: null },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  fireEvent.doubleClick(await screen.findByText("VACC"));
+  expect(screen.queryByLabelText("reason")).toBeNull();
+  expect(
+    screen.getByText(
+      "The data source's user may only read: its sessions are read-only. Its rows are shown here, not changed.",
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Delete row" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "audit" }));
+  await screen.findByText("The data source's user may only add rows of this table.");
+  expect(screen.getByRole("button", { name: "Add row" })).toBeTruthy();
+});
+
+test("#540: what a source's table says follows what its user may do", () => {
+  const table = (writes: { insert: boolean; update: boolean; delete: boolean }, key = "id") => ({
+    name: "t",
+    key,
+    writes,
+    columns: [],
+  });
+  const all = { insert: true, update: true, delete: true };
+  expect(sourceTableNote(table(all))).toBeUndefined();
+  expect(sourceTableNote({ name: "t", key: "id", columns: [] })).toBeUndefined();
+  expect(sourceTableNote(table(all, null as unknown as string))).toMatch(/no primary key/);
+  expect(sourceTableNote(table({ insert: true, update: true, delete: false }))).toBe(
+    "The data source's user may only add and change rows of this table.",
+  );
+  expect(sourceTableNote(table({ insert: false, update: true, delete: true }))).toBe(
+    "The data source's user may only change and delete rows of this table.",
+  );
+  expect(sourceTableNote(table({ insert: false, update: false, delete: false }))).toBe(
+    "The data source's user may only read this table. Its rows are shown here, not changed.",
+  );
 });
 
 test("DAT-23, DAT-21: a table with no key is added to, and a table's name with a space is encoded in its address", async () => {

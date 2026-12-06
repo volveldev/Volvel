@@ -61,6 +61,7 @@ import { pathNow } from "../kernel/resolve.js";
 import { revealSecret } from "../kernel/secrets.js";
 import { runTraceparent } from "../kernel/trace.js";
 import { announceScriptRows } from "./data.js";
+import { landingRoutes } from "./landing.js";
 import { AnyObject, Id, NoContent, Time } from "./shared.js";
 
 const Attempt = Type.Integer({ minimum: 1 });
@@ -132,6 +133,8 @@ const LOGS_BODY_LIMIT = 4 * 1024 * 1024;
 export const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const OUTPUT_BODY_LIMIT = MAX_OUTPUT_BYTES + 64 * 1024;
 const DATA_BODY_LIMIT = 8 * 1024 * 1024;
+/** The most rows one insert of the data route takes. Many more go through landing (decision 0016). */
+export const DATA_INSERT_ROWS_MOST = 1000;
 
 function cappedFields(fields: unknown): unknown {
   const size = Buffer.byteLength(JSON.stringify(fields));
@@ -405,6 +408,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
     );
 
     // ----- Tasks -----
+
+    // Rows a task lands for the model run it is the work of (decision 0016).
+    await app.register(landingRoutes(kernel));
 
     const TaskParams = Type.Object({ id: Id });
 
@@ -880,6 +886,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, params, body }) => {
         const { run, may } = await pinned(worker, params.id, body.attempt);
+        if (run.model_run_id) {
+          throw forbiddenBecause("A model's code publishes no events: a script or a flow does.");
+        }
         if (!may.event(body.event)) {
           throw forbiddenBecause(`This needs a declared use of the event "${body.event}".`);
         }
@@ -977,6 +986,12 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, params, body }) => {
         const { run, body: script, may } = await pinned(worker, params.id, body.attempt);
+        // A model's run reads; its rows reach a table only by being landed (decision 0017).
+        if (run.model_run_id && (!["find", "get", "aggregate"].includes(body.op) || body.as)) {
+          throw forbiddenBecause(
+            "A model's code reads tables and never writes them: its rows reach its table by being returned.",
+          );
+        }
         const args = (body.args ?? {}) as {
           filter?: unknown;
           sort?: string[];
@@ -1006,8 +1021,10 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               });
             case "insert": {
               const rows = args.rows ?? [];
-              if (rows.length === 0 || rows.length > 1000)
-                throw badRequest("Insert between 1 and 1,000 rows at a time.");
+              if (rows.length === 0 || rows.length > DATA_INSERT_ROWS_MOST)
+                throw badRequest(
+                  `Insert between 1 and ${DATA_INSERT_ROWS_MOST.toLocaleString("en-US")} rows at a time.`,
+                );
               return own
                 ? insertRowsKeepingFiles(
                     kernel,
@@ -1127,6 +1144,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, params, body }) => {
         const { run } = await pinned(worker, params.id, body.attempt);
+        if (run.model_run_id) {
+          throw forbiddenBecause("A model's code stores no files: a script or a flow does.");
+        }
         const stored = await storeFile(
           kernel,
           db,

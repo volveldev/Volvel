@@ -22,7 +22,7 @@ import { DataTable } from "../kit/DataTable.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { between, count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
-import { KeyValues, Panel, useWide, WIDE } from "../kit/layout.tsx";
+import { KeyValues, Panel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import { historyWritten, modelRunState, WriteModeSentence } from "../kit/pipelines.tsx";
 import { Code, type RunState, type State, StatePill } from "../kit/status.tsx";
@@ -103,8 +103,8 @@ function PipelineRunView({
   });
   const [, tenantId, workspaceId] = /^\/tenants\/([^/]+)\/workspaces\/([^/]+)/.exec(root) ?? [];
   useRecordRecent(tenantId, workspaceId, found.data ? "pipeline_run" : undefined, id);
-  const tablet = useWide(WIDE.rail);
-  // List or graph: in the address, so a reload or a link keeps it. A phone shows the list.
+  // List or graph: in the address, so a reload or a link keeps it. A phone has both, as a flow
+  // run's page has (#506), and opens on the list, as every width does.
   const [view, setView] = useUrlParam<"list" | "graph">("view", "list");
 
   if (found.error?.status === 404 && !found.data) {
@@ -164,41 +164,37 @@ function PipelineRunView({
       {/* From 1920 px the cascade stands beside the model run chosen. */}
       <div className="flex flex-col gap-4 3xl:grid 3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 3xl:items-start">
         <div className="min-w-0">
-          {tablet ? (
-            <Tabs
-              value={view}
-              onChange={(next) => setView(next === "list" ? undefined : (next as "graph"))}
-              label="Views of this run"
-              tabs={[
-                {
-                  id: "list",
-                  label: "List",
-                  content: (
-                    <div className="pt-3">
-                      <CascadeList
-                        link={link}
-                        id={id}
-                        runs={modelRuns}
-                        chosen={chosen?.id}
-                        onPick={pick}
-                      />
-                    </div>
-                  ),
-                },
-                {
-                  id: "graph",
-                  label: "Graph",
-                  content: (
-                    <div className="pt-3">
-                      <CascadeGraph runs={modelRuns} chosen={chosen?.path} onPick={pick} />
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          ) : (
-            <CascadeList link={link} id={id} runs={modelRuns} chosen={chosen?.id} onPick={pick} />
-          )}
+          <Tabs
+            value={view}
+            onChange={(next) => setView(next === "list" ? undefined : (next as "graph"))}
+            label="Views of this run"
+            tabs={[
+              {
+                id: "list",
+                label: "List",
+                content: (
+                  <div className="pt-3">
+                    <CascadeList
+                      link={link}
+                      id={id}
+                      runs={modelRuns}
+                      chosen={chosen?.id}
+                      onPick={pick}
+                    />
+                  </div>
+                ),
+              },
+              {
+                id: "graph",
+                label: "Graph",
+                content: (
+                  <div className="pt-3">
+                    <CascadeGraph runs={modelRuns} chosen={chosen?.path} onPick={pick} />
+                  </div>
+                ),
+              },
+            ]}
+          />
         </div>
         <div className="flex min-w-0 flex-col gap-4">
           {chosen ? (
@@ -409,7 +405,7 @@ const wroteWords = (one: ModelRun) =>
 const testWords = (one: ModelRun) =>
   one.tests && one.tests.length > 0 ? testsSaid(one.tests) : "No tests ran";
 
-/** The cascade as a table in run order: the keyboard's and a phone's form of the graph. */
+/** The cascade as a table in run order: the keyboard's form of the graph, first at every width. */
 function CascadeList({
   link,
   id,

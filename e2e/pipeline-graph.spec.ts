@@ -91,8 +91,13 @@ test.beforeAll(async ({ browser }) => {
 });
 
 async function open(browser: Browser, width: number, theme: "light" | "dark", query = "") {
+  // A phone is touched (#506).
+  const phone = width === 390;
   const page = await (
-    await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 } })
+    await browser.newContext({
+      viewport: { width, height: phone ? 844 : 900 },
+      ...(phone ? { hasTouch: true, isMobile: true } : {}),
+    })
   ).newPage();
   await signInAs(page, "operator");
   await page.evaluate((choice) => localStorage.setItem("vx-theme", choice), theme);
@@ -197,17 +202,50 @@ test("by keyboard, a card takes the focus and Enter opens it; the list view says
   await page.context().close();
 });
 
-test("on a phone, in dark, the graph is its list with each model's status, and nothing to run @pipelines", async ({
+test("on a phone, in dark, the graph is touched: a tapped card's details are a sheet over it, status only, kept by a reload @pipelines", async ({
   browser,
 }) => {
   const page = await open(browser, 390, "dark");
-  await expect(page.getByRole("radio", { name: "Graph" })).toHaveCount(0);
+  // The graph first, as a flow's page shows its graph on a phone (#506), the list beside it.
+  await expect(page.getByRole("radio", { name: "Graph" })).toBeChecked();
+  const graph = page.getByTestId("pipeline-graph");
+  const card = graph.locator('.react-flow__node[data-id="sales/daily_revenue"]');
+  await expect(card).toBeVisible();
+  // The fit keeps cards readable: a graph wider than the phone opens on its first column.
+  await expect(graph.locator('.react-flow__node[data-id="orders"]')).toBeInViewport();
+  await card.tap();
+  await expect(page).toHaveURL(/model=sales%2Fdaily_revenue/);
+  // A sheet over the graph's foot, not a dialog over the screen: the graph above stays in use.
+  const sheet = page.getByRole("region", { name: "The model chosen" });
+  await expect(sheet.getByRole("heading", { name: "sales/daily_revenue" })).toBeVisible();
+  // As in the flow builder, the card tapped keeps the focus, and the controls stay above the sheet.
+  await expect(card).toBeFocused();
+  await expect(sheet.getByText("It has not run yet. Readers see an empty table.")).toBeVisible();
+  await expect(sheet.getByText(/On a phone the graph shows status only/)).toBeVisible();
+  await expect(sheet.getByRole("button", { name: /^Run/ })).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(await sideways(page)).toBeLessThanOrEqual(0);
+  await expectNoAxeViolations(page, "the pipeline graph on a phone, a card chosen");
+  // Escape on the card puts the sheet away, as in the flow builder, and the card keeps the focus.
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/model=/);
+  await expect(card).toBeFocused();
+  await card.tap();
+  await page.reload();
+  await expect(sheet.getByRole("heading", { name: "sales/daily_revenue" })).toBeVisible();
+  // The zoom controls stay above the sheet: fit to the screen, as every read-only canvas does.
+  await page.getByRole("button", { name: "Fit View" }).tap();
+  await expect(card).toBeInViewport();
+  await sheet.getByRole("button", { name: "Close the details" }).tap();
+  await expect(page).not.toHaveURL(/model=/);
+  await expect(card).toBeFocused();
+  // The legend and the filter for what needs attention are on the phone too.
+  await expect(page.getByRole("list", { name: "Legend" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Only failing or stale/ })).toBeVisible();
+  await page.getByRole("radio", { name: "List" }).tap();
+  await expect(page).toHaveURL(/view=list/);
   const list = page.getByLabel("Models in run order");
   await expect(list.getByText("Never built")).toHaveCount(2);
-  await list.getByText("sales/daily_revenue").first().click();
-  const drawer = page.getByRole("dialog");
-  await expect(drawer.getByText("It has not run yet. Readers see an empty table.")).toBeVisible();
-  await expect(drawer.getByRole("button", { name: /^Run/ })).toHaveCount(0);
   expect(await sideways(page)).toBeLessThanOrEqual(0);
   await page.context().close();
 });

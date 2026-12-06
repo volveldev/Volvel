@@ -200,10 +200,20 @@ for (const [width, height] of [
     await page.evaluate(() => localStorage.setItem("vx-theme", "dark"));
     await page.goto(`${link}/pipeline-runs/${runId}`);
     await expect(page.getByText(/Failed at/)).toBeVisible();
-    // A phone shows the list, not the canvas.
-    await expect(page.getByRole("tab", { name: "Graph" })).toHaveCount(width === 390 ? 0 : 1);
+    // The list first at every width, and the graph beside it, on a phone too (#506).
     const list = page.getByRole("grid", { name: "Model runs in run order" });
     await expect(list).toBeVisible();
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await expect(page).toHaveURL(/view=graph/);
+    await expect(
+      page.getByTestId("pipeline-run-graph").locator(".react-flow__node"),
+    ).not.toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    await page.getByRole("tab", { name: "List" }).click();
     await expect(page.getByRole("region", { name: /shop\/top/ }).locator("pre")).toBeVisible();
     expect(
       await page.evaluate(

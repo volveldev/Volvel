@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { SideSheet } from "@volvel/ui";
 import { afterEach, expect, test } from "vitest";
 import { PermissionTo, permissionTo } from "./kit/Can.tsx";
-import { inReadingOrder } from "./screens/CanvasFrame.tsx";
+import { inReadingOrder, readableView } from "./screens/CanvasFrame.tsx";
 import { pipelineCardName } from "./screens/FlowCanvasParts.tsx";
 
 /** What the runner's walk found (#491), each in its shared piece. */
@@ -77,4 +77,20 @@ test("a sheet of details opens on its title, not on a select inside it", async (
     </SideSheet>,
   );
   await waitFor(() => expect(document.activeElement?.textContent).toBe("sales/daily"));
+});
+
+test("a canvas's fit keeps text readable: a graph too wide opens on its first column, or as wide as the screen when it runs down (#506)", () => {
+  const phone = { width: 358, height: 560 };
+  // Small enough to show whole: centred, at no more than its own size.
+  const small = readableView({ x: 0, y: 0, width: 200, height: 100 }, phone);
+  expect(small.zoom).toBe(1);
+  expect(small.x).toBeCloseTo(79);
+  // Too wide at the least readable zoom: that zoom, from its left edge, where what runs first is.
+  const wide = readableView({ x: 40, y: 0, width: 1600, height: 300 }, phone);
+  expect(wide.zoom).toBe(0.7);
+  expect(wide.x).toBeCloseTo(16 - 40 * 0.7);
+  // Drawn downwards: as wide as the screen, from its top.
+  const down = readableView({ x: 0, y: 0, width: 600, height: 1200 }, phone, "vertical");
+  expect(down.y).toBe(16);
+  expect(down.zoom).toBeCloseTo(0.74);
 });

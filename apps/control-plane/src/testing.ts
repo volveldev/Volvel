@@ -83,6 +83,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
       modelTempFileLimitMb: 1024,
       modelRunsAtOnce: 2,
       modelRunsPerReplica: 2,
+      landingSessionMbMost: 2048,
+      landingPoolSize: 2,
       triggersPaused: false,
       scheduleBacklogLimit: 200,
       exportsAtOnce: 3,

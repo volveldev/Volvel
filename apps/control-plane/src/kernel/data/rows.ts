@@ -42,6 +42,10 @@ export interface RowTarget {
   display?: string | null;
   /** For a derived table, the path of the model that builds it: no person or app writes it. */
   builtBy?: string | null;
+  /** For a source's table, what its user may do to the rows, as the source says. */
+  writes?: { insert: boolean; update: boolean; delete: boolean };
+  /** For a source's table its user may not write, why. */
+  readOnly?: string;
 }
 
 /**
