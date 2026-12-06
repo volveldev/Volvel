@@ -35,7 +35,7 @@ import { badRequest, forbiddenBecause } from "../kernel/errors.js";
 import { publishPlatformEvent } from "../kernel/flows/events.js";
 import { access, guestLimit, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
-import { AnyObject, Id, NoContent, NullableString, WorkspaceParams } from "./shared.js";
+import { AnyObject, Id, NoContent, NullableString, WorkspaceParams, WriteMode } from "./shared.js";
 
 const pathPattern = new RegExp(PATH_PATTERN);
 export const WildParams = Type.Object({ t: Id, w: Id, "*": Type.String() });
@@ -216,8 +216,25 @@ const Column = Type.Object({
 /** What a derived table's page says about the model that builds it (#408). */
 const DerivedModel = Type.Object(
   {
-    writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
-    mergeKey: Type.Array(Type.String(), { description: "For `merge`: the key's columns." }),
+    writeMode: WriteMode,
+    mergeKey: Type.Array(Type.String(), {
+      description: "For `merge` and `history`: the key's columns.",
+    }),
+    incremental: Type.Optional(
+      Type.Object(
+        {
+          by: Type.String(),
+          lookback: Type.Optional(Type.Union([Type.String(), Type.Integer()])),
+        },
+        { description: "How the model reads only new rows, when it does (decision 0019)." },
+      ),
+    ),
+    versions: Type.Optional(
+      Type.Object(
+        { current: Type.Integer(), closed: Type.Integer() },
+        { description: "For a history: its current versions and its closed ones." },
+      ),
+    ),
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),
@@ -244,6 +261,14 @@ const DerivedModel = Type.Object(
             inserted: Type.Integer(),
             updated: Type.Integer(),
             deleted: Type.Integer(),
+            closed: Type.Optional(
+              Type.Integer({ description: "For a history: versions closed for a change." }),
+            ),
+            gone: Type.Optional(
+              Type.Integer({
+                description: "For a history: versions closed for a key no longer given.",
+              }),
+            ),
           }),
           Type.Null(),
         ]),
@@ -255,6 +280,22 @@ const DerivedModel = Type.Object(
             sample: Type.Array(AnyObject),
           }),
         ),
+        window: Type.Union(
+          [
+            Type.Object({
+              by: Type.String(),
+              from: NullableString,
+              to: NullableString,
+              watermark: NullableString,
+            }),
+            Type.Null(),
+          ],
+          {
+            description:
+              "For a run that read by a column: the rows it read, from `from` (included) to `to` (not included), both null for every row, and the highest value its table held after.",
+          },
+        ),
+        fullRefresh: Type.Boolean({ description: "It was a full refresh: it read every row." }),
         error: NullableString,
         createdAt: Type.String({ format: "date-time" }),
         startedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()]),

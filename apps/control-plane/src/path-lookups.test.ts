@@ -27,6 +27,9 @@ const ALLOWED: Record<string, number> = {
   "kernel/authoring.ts": 2,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
+  // The pool of the data source an extract names, as deployed now, to say which worker to start:
+  // the deploy being refused names it at this path, so a source renamed away is not followed (#520).
+  "kernel/data/source-descriptions.ts": 1,
   // The live resource at the exact path a draft is saved at, to compare the draft with it (moved
   // from routes/authoring.ts by #330; Phase 24 M2 had already made it the shared `fits` check).
   "kernel/drafts.ts": 1,

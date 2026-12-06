@@ -1,11 +1,20 @@
-import { sql } from "@volvel/db";
-import type { ModelBody, TablePolicy } from "@volvel/manifest";
-import { checkModels } from "@volvel/sql";
+import { CompiledQuery, sql } from "@volvel/db";
+import {
+  HISTORY_COLUMNS as HISTORY_NAMES,
+  isCodeModel,
+  isExtractModel,
+  MODEL_CODE_DEFAULTS,
+  type ModelBody,
+  type ModelWriteMode,
+  type TablePolicy,
+} from "@volvel/manifest";
+import { checkModels, extractShape } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { workspaceReferences } from "../references.js";
-import { workspaceSchema } from "./apply.js";
-import { numericColumns } from "./derived.js";
+import { loadCatalog, workspaceSchema } from "./apply.js";
+import { numericColumns, rebuiltSelect } from "./derived.js";
 import type { CatalogTable } from "./plan.js";
+import { lastDescriptions, refKey, unansweredReads } from "./source-descriptions.js";
 
 /**
  * The deploy review's part for models (#407): for each model a deploy changes, what changed in
@@ -20,7 +29,7 @@ import type { CatalogTable } from "./plan.js";
  * the CLI's `deploy --preview` all show these words.
  */
 
-type WriteMode = "replace" | "append" | "merge";
+type WriteMode = ModelWriteMode;
 
 /** A model the deploy touches: from its manifest and what was deployed before. */
 export interface ModelChange {
@@ -64,13 +73,21 @@ export interface ModelReview {
    * their shapes do not settle. Softer than a warning.
    */
   notes: string[];
+  /**
+   * A full refresh is offered after the deploy: it reads only new rows, and the rows already there
+   * were made by other SQL or read by another column (decision 0019 §5).
+   */
+  fullRefresh?: boolean;
   /** What reads its derived table once deployed: models, apps, dashboards, queries. */
   readers: ModelReader[];
 }
 
+/** A history's three columns (decision 0020 §2). */
+const HISTORY_COLUMNS: ReadonlySet<string> = new Set(HISTORY_NAMES);
+
 const modeOf = (body: ModelBody | undefined): WriteMode => body?.writeMode ?? "replace";
 const keyOf = (body: ModelBody | undefined): string[] =>
-  modeOf(body) === "merge" ? (body?.mergeKey ?? []) : [];
+  modeOf(body) === "merge" || modeOf(body) === "history" ? (body?.mergeKey ?? []) : [];
 // The database keeps a body's keys in an order of its own: two are the same when their keys and
 // values are, in whatever order they are written.
 const ordered = (value: unknown): unknown =>
@@ -102,8 +119,16 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["source", "code"],
   ["output", "declared output"],
   ["reads", "tables it reads"],
+  ["uses", "what its code uses"],
+  ["worker", "worker pool"],
+  ["timeoutSeconds", "time limit"],
+  ["memoryMb", "memory"],
+  ["retries", "retries"],
+  // An extract's (decision 0018): the source table it copies, and how.
+  ["extract", "source table"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
+  ["history", "how versions are kept"],
   ["incremental", "which rows it reads"],
   ["columns", "column notes"],
   ["rules", "row rules"],
@@ -131,11 +156,345 @@ const MODE_WORDS: Record<WriteMode, string> = {
   replace: "replaces all its rows at each run",
   append: "adds rows at each run",
   merge: "merges rows at each run",
+  history: "keeps each version of its rows",
 };
 const MODE_WORDS_BEFORE: Record<WriteMode, string> = {
   replace: "replaced all its rows at each run",
   append: "added rows at each run",
   merge: "merged rows at each run",
+  history: "kept each version of its rows",
+};
+
+/** Whether a body reads only new rows (decision 0019). */
+const incrementalOf = (body: ModelBody | undefined) =>
+  body?.incremental?.by ? body.incremental : undefined;
+
+/**
+ * What a model's write does at each run: a replace that reads only new rows replaces the rows of
+ * its window, not all of them (decision 0019 §4).
+ */
+const modeWords = (body: ModelBody | undefined, past = false): string => {
+  const mode = modeOf(body);
+  if (mode === "replace" && incrementalOf(body)) {
+    return past
+      ? "replaced the rows of its window at each run"
+      : "replaces the rows of its window at each run";
+  }
+  return (past ? MODE_WORDS_BEFORE : MODE_WORDS)[mode];
+};
+
+/** "1 day", "6 hours", "1,000": a lookback as the model says it, its default when it says none. */
+export const lookbackWords = (lookback: string | number | undefined): string =>
+  lookback === undefined
+    ? "1 day"
+    : typeof lookback === "number"
+      ? lookback.toLocaleString("en-US")
+      : lookback;
+
+/** The full refresh a person is offered after the deploy, in the words the CLI and the console use. */
+const fullRefreshOf = (path: string) =>
+  `Run a full refresh after the deploy to read every row again: \`volvel run ${path} --full-refresh\`, or "Run a full refresh…" on the model in the pipeline graph.`;
+
+/**
+ * What the deploy review says of a change to how a model reads and keeps its rows (decisions
+ * 0019 §5 and 0020 §10): incremental turned on or off, its column or lookback changed, its SQL
+ * changed while it reads only new rows, a history's settings, and a code model's output. `rows`
+ * is what its table holds. Said before the deploy, with what to do: `fullRefresh` when one is
+ * offered.
+ */
+export function readLines(
+  path: string,
+  before: ModelBody,
+  after: ModelBody,
+  rows: number,
+  sqlChanged: boolean,
+): { table: string[]; warnings: string[]; fullRefresh: boolean } {
+  // What its rows are made by: an extract's are copied from its source table (decision 0018).
+  const made = isExtractModel(after)
+    ? {
+        changes: "what it copies changes",
+        old: "copied by the old extract",
+        next: "copied by the new one",
+      }
+    : { changes: "its SQL changes", old: "made by the old SQL", next: "made by the new one" };
+  const table: string[] = [];
+  const warnings: string[] = [];
+  let fullRefresh = false;
+  const was = incrementalOf(before);
+  const now = incrementalOf(after);
+  if (!was && now) {
+    table.push(
+      rows === 0
+        ? `It now reads only new rows, by ${code(now.by)}. Its table holds none, so its next run reads every row; each run after it reads from the highest ${code(now.by)} kept, less ${lookbackWords(now.lookback)}.`
+        : `It now reads only new rows, by ${code(now.by)}: its next run reads from the highest ${code(now.by)} its table holds, less ${lookbackWords(now.lookback)}, to when it starts.`,
+    );
+    if (rows > 0 && sqlChanged) {
+      fullRefresh = true;
+      warnings.push(
+        `${code(path)} now reads only new rows, and ${made.changes}: ${held(rows)} were ${made.old}, and only the rows of its next window are ${made.next}. ${fullRefreshOf(path)}`,
+      );
+    }
+  } else if (was && !now) {
+    table.push(
+      `It no longer reads only new rows: its next run reads every row of what it reads${modeOf(after) === "merge" || modeOf(after) === "history" ? ", and the rows already there are kept" : ""}.`,
+    );
+  } else if (was && now) {
+    if (was.by !== now.by) {
+      table.push(
+        `It reads new rows by ${code(now.by)} in place of ${code(was.by)}: its next run reads from the highest ${code(now.by)} its table holds, less ${lookbackWords(now.lookback)}.`,
+      );
+      if (rows > 0) {
+        fullRefresh = true;
+        warnings.push(
+          `${code(path)} reads new rows by ${code(now.by)} in place of ${code(was.by)}: ${held(rows)} were read by ${code(was.by)}, and its next run reads only from the highest ${code(now.by)} among them. ${fullRefreshOf(path)}`,
+        );
+      }
+    } else if (lookbackWords(was.lookback) !== lookbackWords(now.lookback)) {
+      table.push(
+        `It looks back ${lookbackWords(now.lookback)} in place of ${lookbackWords(was.lookback)} for rows that arrive late.`,
+      );
+    }
+    if (sqlChanged && rows > 0 && was.by === now.by) {
+      fullRefresh = true;
+      warnings.push(
+        `${code(path)} reads only new rows, and ${made.changes}: ${held(rows)} were ${made.old}, and only the rows of its next window are ${made.next}. ${fullRefreshOf(path)}`,
+      );
+    }
+  }
+
+  // A history's own settings (decision 0020 §10): versions already there stay as they were made.
+  if (modeOf(before) === "history" && modeOf(after) === "history") {
+    const was = before.history ?? {};
+    const now = after.history ?? {};
+    const changes: string[] = [];
+    if (!same(keyOf(before), keyOf(after))) {
+      changes.push(`Its key changes from ${codes(keyOf(before))} to ${codes(keyOf(after))}.`);
+    }
+    if (!same(was.track ?? null, now.track ?? null)) {
+      changes.push(
+        now.track && now.track.length > 0
+          ? `A version now opens when ${codes(now.track)} ${now.track.length === 1 ? "changes" : "change"}; a change to another column is made in place.`
+          : "A version now opens when any column but the key changes.",
+      );
+    }
+    if ((was.at ?? null) !== (now.at ?? null)) {
+      changes.push(
+        now.at
+          ? `Its versions are dated by ${code(now.at)} in place of ${was.at ? code(was.at) : "the time of the run"}.`
+          : `Its versions are dated by the time of the run in place of ${code(was.at as string)}.`,
+      );
+    }
+    if ((was.gone ?? "close") !== (now.gone ?? "close")) {
+      changes.push(
+        (now.gone ?? "close") === "keep"
+          ? "A key a full read no longer gives is now kept current."
+          : "A key a full read no longer gives now has its current version closed.",
+      );
+    }
+    if (changes.length > 0) {
+      table.push(...changes);
+      if (rows > 0) table.push("Versions already there were made with the old setting.");
+    }
+  }
+
+  // A code model's declared output (decision 0017): its table's columns follow it.
+  if (isCodeModel(after) && !same(before.output, after.output)) {
+    table.push(
+      rows > 0
+        ? "Its code declares a new output, and its table's columns follow it: the rows already there keep the values they have until a run writes them again."
+        : "Its code declares a new output, and its table's columns follow it.",
+    );
+  }
+  table.push(...codeLines(before, after));
+  return { table, warnings, fullRefresh };
+}
+
+const USES: [key: keyof NonNullable<ModelBody["uses"]>, one: string, many: string][] = [
+  ["connections", "connection", "connections"],
+  ["connectionGroups", "connection group", "connection groups"],
+  ["secrets", "secret", "secrets"],
+  ["variables", "variable", "variables"],
+  ["sources", "data source", "data sources"],
+];
+
+const poolOf = (body: ModelBody) =>
+  body.worker ? `the ${code(body.worker)} pool` : "the default pool";
+
+const retriesOf = (body: ModelBody) => body.retries?.limit ?? MODEL_CODE_DEFAULTS.retries.limit;
+
+/**
+ * What the deploy review says of a change to a code model's code settings (decision 0017, #517):
+ * it becomes code or SQL, the tables its code may read, what it uses, the pool it runs on, and its
+ * limits. Its output is said in `readLines`; its code itself is the bundle's.
+ */
+export function codeLines(before: ModelBody, after: ModelBody): string[] {
+  const wasCode = isCodeModel(before);
+  const isCode = isCodeModel(after);
+  if (!wasCode && !isCode) return [];
+  if (!wasCode) {
+    return [
+      `Its rows now come from its TypeScript, run on a worker of ${poolOf(after)}, in place of ${isExtractModel(before) ? "an extract" : "a SELECT"}.`,
+    ];
+  }
+  if (!isCode) {
+    return [
+      `Its rows now come from ${isExtractModel(after) ? "an extract" : "a SELECT"}, in place of its TypeScript run on a worker.`,
+    ];
+  }
+  const lines: string[] = [];
+  const was = new Set(before.reads ?? []);
+  const now = new Set(after.reads ?? []);
+  const added = [...now].filter((one) => !was.has(one));
+  const gone = [...was].filter((one) => !now.has(one));
+  if (added.length > 0) {
+    lines.push(`Its code may now read ${codes(added)}.`);
+  }
+  if (gone.length > 0) {
+    lines.push(
+      `Its code no longer reads ${codes(gone)}: a call to ${gone.length === 1 ? "it" : "one of them"} fails its run.`,
+    );
+  }
+  for (const [key, one, many] of USES) {
+    const had = new Set(before.uses?.[key] ?? []);
+    const has = new Set(after.uses?.[key] ?? []);
+    const more = [...has].filter((name) => !had.has(name));
+    const less = [...had].filter((name) => !has.has(name));
+    if (more.length > 0) {
+      lines.push(
+        `Its code now uses the ${more.length === 1 ? one : many} ${codes(more)}: in a production workspace, the deploy is refused until ${more.length === 1 ? "it is" : "they are"} set there.`,
+      );
+    }
+    if (less.length > 0) {
+      lines.push(`Its code no longer uses the ${less.length === 1 ? one : many} ${codes(less)}.`);
+    }
+  }
+  if ((before.worker ?? null) !== (after.worker ?? null)) {
+    lines.push(
+      `Its code runs on a worker of ${poolOf(after)} in place of ${poolOf(before)}. With no worker of it, a run fails after 10 minutes.`,
+    );
+  }
+  const limit = (body: ModelBody) => body.timeoutSeconds ?? MODEL_CODE_DEFAULTS.timeoutSeconds;
+  if (limit(before) !== limit(after)) {
+    lines.push(
+      `Its code may run for ${counted(limit(after), "second")} in place of ${counted(limit(before), "second")}.`,
+    );
+  }
+  const memory = (body: ModelBody) => body.memoryMb ?? MODEL_CODE_DEFAULTS.memoryMb;
+  if (memory(before) !== memory(after)) {
+    lines.push(`Its code may use ${memory(after)} MB of memory in place of ${memory(before)} MB.`);
+  }
+  if (retriesOf(before) !== retriesOf(after)) {
+    lines.push(
+      retriesOf(after) === 0
+        ? "A run whose code fails is no longer tried again."
+        : `A run whose code fails is tried again up to ${counted(retriesOf(after), "time")}, each time from nothing.`,
+    );
+  }
+  return lines;
+}
+
+/** A node of `explain (format json)`, as far as where a window lands needs it. */
+export interface WindowPlanNode {
+  "Node Type": string;
+  "Relation Name"?: string;
+  "Index Cond"?: string;
+  "Recheck Cond"?: string;
+  Filter?: string;
+  Plans?: WindowPlanNode[];
+}
+
+/**
+ * Where Postgres put a run's window, from its plan with sequential scans off (decision 0019 §3):
+ * in an index's condition (`index`), in the filter of a scan of an input, which reads every row to
+ * find it (`scan`), or in a filter above the SELECT, applied after it has read everything (`after`).
+ * The window's bound is the plan's only `$1`.
+ */
+export function windowPlace(plan: WindowPlanNode): "index" | "scan" | "after" {
+  const nodes: WindowPlanNode[] = [];
+  const walk = (node: WindowPlanNode) => {
+    nodes.push(node);
+    for (const child of node.Plans ?? []) walk(child);
+  };
+  walk(plan);
+  const bound = (text: string | undefined) => text?.includes("$1") ?? false;
+  if (nodes.some((node) => bound(node["Index Cond"]) || bound(node["Recheck Cond"]))) {
+    return "index";
+  }
+  if (nodes.some((node) => node["Relation Name"] && bound(node.Filter))) return "scan";
+  return "after";
+}
+
+/** The column types a window's bounds are cast to, by the catalog's type. */
+const BOUND_TYPES: Record<string, string> = {
+  timestamp: "timestamptz",
+  date: "date",
+  integer: "bigint",
+};
+
+/**
+ * The deploy review's sentence on how fast a run finds its window (decision 0019 §3, #511): the
+ * window placed over the model's SELECT as a run places it, planned by Postgres with its bound
+ * left unknown and sequential scans off, so that an index is used wherever one can be. Nothing is
+ * read. Nothing is said when the plan cannot be made: the run's own check says what is wrong.
+ */
+async function windowReach(
+  data: Trx,
+  path: string,
+  body: ModelBody,
+  table: CatalogTable,
+  workspaceId: string,
+): Promise<string | undefined> {
+  const by = body.incremental?.by;
+  const column = table.columns.find((one) => one.name === by && one.status === "active");
+  const type = column ? BOUND_TYPES[column.type] : undefined;
+  if (!by || !type || body.sql === undefined) return undefined;
+  try {
+    const catalog = await loadCatalog(data, workspaceId);
+    const select = await rebuiltSelect(
+      path,
+      body,
+      catalog.filter((one) => one.name !== path),
+      workspaceId,
+    );
+    const name = `"${by.replaceAll('"', '""')}"`;
+    // In a savepoint: a plan Postgres refuses must not end the deploy's transaction.
+    await sql`savepoint vx_window_reach`.execute(data);
+    let plan: WindowPlanNode | undefined;
+    try {
+      await sql`set local enable_seqscan = off`.execute(data);
+      const found = await data.executeQuery<{ "QUERY PLAN": { Plan: WindowPlanNode }[] }>(
+        CompiledQuery.raw(
+          `explain (format json, generic_plan) select * from (${select.sql}) as vx_q where vx_q.${name} >= $1::${type}`,
+        ),
+      );
+      plan = found.rows[0]?.["QUERY PLAN"][0]?.Plan;
+    } finally {
+      // Back as it was, the setting with it.
+      await sql`rollback to savepoint vx_window_reach`.execute(data);
+      await sql`release savepoint vx_window_reach`.execute(data);
+    }
+    if (!plan) return undefined;
+    const place = windowPlace(plan);
+    if (place === "index") {
+      return `An index finds its window: each run reads only the rows from the highest ${code(by)} kept, less its lookback.`;
+    }
+    if (place === "scan") {
+      return `No index serves its window, so each run reads every row of what it reads to find it. When ${code(by)} passes an input's column through, an index on that column (\`indexes:\` of its table) serves it; a value worked out from a column, by \`date_trunc\` or a cast, is served by none.`;
+    }
+    return `Its window is applied after its SELECT: ${code(by)} is worked out (by a grouping, a window function or \`distinct on\`), so each run reads every row of what it reads, and writes only the window's. A model that keeps ${code(by)} as a column, read by this one, lets a run read only the window.`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** What a model reads at its first run, and at each run after: said of a new incremental model. */
+const firstReadLine = (body: ModelBody): string[] => {
+  const by = incrementalOf(body);
+  return by
+    ? [
+        `Its first run reads every row; each run after it reads only new rows, from the highest ${code(by.by)} kept, less ${lookbackWords(by.lookback)}.`,
+      ]
+    : [];
 };
 
 /** "the 1,204 rows it holds", or nothing to keep. */
@@ -210,8 +569,17 @@ function columnSentences(
   rows: number,
   before: CatalogTable | undefined,
   after: CatalogTable,
+  /** Columns said elsewhere: a history's three, added or retired with its mode. */
+  skip?: ReadonlySet<string>,
 ): string[] {
   if (!before) return [];
+  if (skip) {
+    const keep = (table: CatalogTable) => ({
+      ...table,
+      columns: table.columns.filter((column) => !skip.has(column.name)),
+    });
+    return columnSentences(mode, rows, keep(before), keep(after));
+  }
   const out: string[] = [];
   const was = new Map(before.columns.map((column) => [column.id, column]));
   const added = after.columns.filter((column) => !was.has(column.id) && column.status === "active");
@@ -268,12 +636,18 @@ function columnSentences(
 
 /** What happens to the rows a model's table holds: rebuilt at its next run, or carried on. */
 function carry(
+  path: string,
   change: ModelChange["change"] | "inputs",
   before: ModelBody | undefined,
   after: ModelBody,
   rows: number | null,
+  /** A history's closed versions, before the deploy: what a replace would drop. */
+  closed = 0,
 ): { fromScratch: boolean; why: string; table: string[]; warnings: string[] } {
   const mode = modeOf(after);
+  // A replace that reads only new rows replaces its window's rows, and keeps the rest (decision 0019 §4).
+  const windowed = mode === "replace" && incrementalOf(after) !== undefined;
+  const scratch = mode === "replace" && !windowed;
   const table: string[] = [];
   const warnings: string[] = [];
   // A removed model's file restored: its table comes back, with the rows it kept when retired.
@@ -281,15 +655,19 @@ function carry(
     const key = keyOf(after);
     const next =
       mode === "replace"
-        ? `its next run replaces ${rows === 1 ? "it" : "them"}`
+        ? windowed
+          ? "its next run replaces the rows of its window"
+          : `its next run replaces ${rows === 1 ? "it" : "them"}`
         : mode === "append"
           ? "its next run adds to them"
-          : `its next run merges into them${key.length > 0 ? ` on ${codes(key)}` : ""}`;
+          : mode === "history"
+            ? `its next run keeps a version of each ${codes(key)} that changes`
+            : `its next run merges into them${key.length > 0 ? ` on ${codes(key)}` : ""}`;
     return {
-      fromScratch: mode === "replace",
+      fromScratch: scratch,
       why:
         rows === 0
-          ? `Its derived table is brought back, holding no rows; it ${MODE_WORDS[mode]}${key.length > 0 ? ` on ${codes(key)}` : ""}.`
+          ? `Its derived table is brought back, holding no rows; it ${modeWords(after)}${key.length > 0 ? ` on ${codes(key)}` : ""}.`
           : `Its derived table is brought back with ${held(rows)}, and ${next}.`,
       table,
       warnings,
@@ -299,17 +677,44 @@ function carry(
     const key = keyOf(after);
     return {
       fromScratch: false,
-      why: `A new derived table: it ${MODE_WORDS[mode]}${key.length > 0 ? ` on ${codes(key)}` : ""}, and is empty until its first run.`,
-      table,
+      why: `A new derived table: it ${modeWords(after)}${key.length > 0 ? ` on ${codes(key)}` : ""}, and is empty until its first run.`,
+      table: firstReadLine(after),
       warnings,
     };
   }
   const was = modeOf(before);
   if (before && was !== mode) {
-    table.push(`It ${MODE_WORDS_BEFORE[was]}, and now ${MODE_WORDS[mode]}.`);
-    if (mode === "replace" && rows > 0) {
+    table.push(`It ${modeWords(before, true)}, and now ${modeWords(after)}.`);
+    if (scratch && rows > 0) {
       warnings.push(
-        `It now replaces all its rows: its next run writes the table again from its inputs, and ${held(rows)} ${rows === 1 ? "goes" : "go"}. Rows its inputs no longer give, such as an earlier day's, are not written again.`,
+        `${code(path)} now replaces all its rows: its next run writes the table again from its inputs, and ${held(rows)} ${rows === 1 ? "goes" : "go"}. Rows its inputs no longer give, such as an earlier day's, are not written again.${was === "history" && closed > 0 ? ` Its ${counted(closed, "closed version")} ${closed === 1 ? "goes" : "go"} with them.` : ""}`,
+      );
+    }
+    if (windowed && rows > 0) {
+      table.push(
+        `Its next run deletes the rows whose ${code(incrementalOf(after)?.by ?? "")} is in its window and writes them again from its inputs; the rest are kept.`,
+      );
+      if (was === "history" && closed > 0) {
+        warnings.push(
+          `${code(path)} no longer keeps versions: its runs replace the rows of their window, closed versions among them. Its ${counted(closed, "closed version")} outside a window ${closed === 1 ? "stays" : "stay"}, and ${closed === 1 ? "is" : "are"} no longer told apart from current rows.`,
+        );
+      }
+    }
+    if (was === "history" && mode !== "history") {
+      // Decision 0020 §10: the three columns are retired, their values kept (decision 0013).
+      table.push(
+        "It no longer keeps versions: `valid_from`, `valid_to` and `is_current` are retired, their values kept.",
+      );
+      if (mode === "append" && closed > 0) {
+        table.push(
+          `Its ${counted(closed, "closed version")} ${closed === 1 ? "stays" : "stay"} among its rows, no longer told apart from current ones.`,
+        );
+      }
+    }
+    if (mode === "history" && rows > 0) {
+      // Decision 0020 §10: the columns are added with constant defaults, so no row is rewritten.
+      table.push(
+        "The rows already there become current versions, valid from this deploy. Their history before it is not known.",
       );
     }
   }
@@ -320,7 +725,7 @@ function carry(
       `Its merge key changes from ${codes(keyBefore)} to ${codes(keyAfter)}.${rows > 0 ? ` The ${counted(rows, "row")} it holds ${rows === 1 ? "is" : "are"} kept, and its next run merges on the new key.` : ""}`,
     );
   }
-  if (mode === "replace") {
+  if (scratch) {
     return {
       fromScratch: true,
       why: "A replace model writes every row again at its next run.",
@@ -328,12 +733,13 @@ function carry(
       warnings,
     };
   }
+  const by = incrementalOf(after)?.by ?? "";
   return {
     fromScratch: false,
     why:
       rows === 0
-        ? `It carries on: it holds no rows yet, and its next run ${mode === "append" ? "adds them" : `merges them on ${codes(keyAfter)}`}.`
-        : `It carries on: ${held(rows)} ${rows === 1 ? "is" : "are"} kept, and its next run ${mode === "append" ? "adds to them" : `merges into them on ${codes(keyAfter)}`}.`,
+        ? `It carries on: it holds no rows yet, and its next run ${mode === "append" ? "adds them" : mode === "history" ? `opens a version of each ${codes(keyAfter)}` : windowed ? "reads every row" : `merges them on ${codes(keyAfter)}`}.`
+        : `It carries on: ${held(rows)} ${rows === 1 ? "is" : "are"} kept, and its next run ${mode === "append" ? "adds to them" : mode === "history" ? `keeps a version of each ${codes(keyAfter)} that changes` : windowed ? `replaces the rows of its window by ${code(by)}` : `merges into them on ${codes(keyAfter)}`}.`,
     table,
     warnings,
   };
@@ -408,6 +814,62 @@ export async function reviewModels(
     }>`select count(*) as n from ${sql.id(schema, table.physicalName)}`.execute(data);
     return Number(count.rows[0]?.n ?? 0);
   };
+  /** A history's closed versions: its rows whose `is_current` is false. */
+  const closedIn = async (table: CatalogTable) => {
+    const current = table.columns.find(
+      (column) => column.name === "is_current" && column.status === "active",
+    );
+    if (!current) return 0;
+    const count = await sql<{
+      n: string;
+    }>`select count(*) as n from ${sql.id(schema, table.physicalName)} where not ${sql.ref(current.physicalName)}`.execute(
+      data,
+    );
+    return Number(count.rows[0]?.n ?? 0);
+  };
+
+  // What a worker last read of the source tables the extracts name (decision 0018 §5).
+  const extracts = present.flatMap((one) =>
+    one.after?.extract
+      ? [{ source: one.after.extract.source, table: one.after.extract.table }]
+      : [],
+  );
+  const tenant =
+    extracts.length > 0
+      ? (
+          await trx
+            .selectFrom("workspace")
+            .select("tenant_id")
+            .where("id", "=", workspaceId)
+            .executeTakeFirstOrThrow()
+        ).tenant_id
+      : "";
+  const at = { tenantId: tenant, workspaceId };
+  const described = await lastDescriptions(trx, at, extracts);
+  const unanswered = await unansweredReads(trx, at, extracts);
+  const extractLines = async (body: ModelBody) => {
+    if (!isExtractModel(body)) return undefined;
+    const ref = { source: body.extract.source, table: body.extract.table };
+    const last = described.get(refKey(ref));
+    if (!last?.table) return undefined;
+    const notes: string[] = [];
+    const day = last.at.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
+    const missed = unanswered.get(refKey(ref));
+    if (missed) {
+      notes.push(
+        `Columns as last read from ${ref.source} on ${day}; ${missed.status === "failed" ? `a worker could not read them again: ${missed.error ?? "it failed"}` : "no worker answered to read them again"}.`,
+      );
+    } else if (!last.here) {
+      notes.push(
+        `Columns as read from ${ref.source} for another workspace on ${day}: a worker of this workspace has not read them.`,
+      );
+    }
+    return { table: extractShape(body.extract, last.table).lines, notes };
+  };
 
   const reviews: ModelReview[] = [];
   const seen = new Set<string>();
@@ -441,11 +903,43 @@ export async function reviewModels(
     const table = derivedOf(one.path);
     const old = table ? was.get(table.id) : undefined;
     const rows = old ? await rowsIn(table) : null;
-    const said = carry(one.change, one.before, one.after, rows);
-    const columns = table ? columnSentences(modeOf(one.after), rows ?? 0, old, table) : [];
+    const wasHistory = modeOf(one.before) === "history";
+    const isHistory = modeOf(one.after) === "history";
+    const closed = wasHistory && old && rows ? await closedIn(old) : 0;
+    const said = carry(one.path, one.change, one.before, one.after, rows, closed);
+    // A history's three columns, added or retired with the mode, are said by the mode's lines
+    // (decision 0020 §10): they are filled at the deploy, not by a run.
+    const columns = table
+      ? columnSentences(
+          modeOf(one.after),
+          rows ?? 0,
+          old,
+          table,
+          one.before && wasHistory !== isHistory ? HISTORY_COLUMNS : undefined,
+        )
+      : [];
     // A numeric is kept as a number: said where the column is new, or its SQL is.
     const sqlChanged =
       !one.before || (one.before.sql ?? "").trim() !== (one.after.sql ?? "").trim();
+    // An extract's rows change with what it copies, as a SQL model's change with its SQL.
+    const madeChanged = isExtractModel(one.after)
+      ? !one.before || !same(one.before.extract ?? null, one.after.extract)
+      : sqlChanged;
+    const read =
+      one.before && one.change !== "inputs" && rows !== null
+        ? readLines(one.path, one.before, one.after, rows, madeChanged)
+        : { table: [], warnings: [], fullRefresh: false };
+    // Where its window is placed, when that may have changed (decision 0019 §3).
+    const by = incrementalOf(one.after);
+    // An extract's window is read from its source by a worker, not placed in a SELECT here.
+    const reach =
+      by &&
+      table &&
+      !isExtractModel(one.after) &&
+      one.change !== "inputs" &&
+      (sqlChanged || !same(incrementalOf(one.before), by))
+        ? await windowReach(data, one.path, one.after, table, workspaceId)
+        : undefined;
     const numbers =
       sqlChanged || columns.length > 0
         ? await numericColumns(data, one.path, one.after, workspaceId)
@@ -458,7 +952,7 @@ export async function reviewModels(
         : (table?.columns.map((column) => column.name) ?? []),
     );
     const numeric = numbers.filter((name) => fresh.has(name) || sqlChanged);
-    const warnings = [...said.warnings.filter(Boolean)];
+    const warnings = [...said.warnings.filter(Boolean), ...read.warnings];
     const notes: string[] = [];
     if (table) {
       for (const input of inputsOf.get(one.path) ?? []) {
@@ -469,6 +963,11 @@ export async function reviewModels(
         if (check && "note" in check) notes.push(check.note);
       }
     }
+    // An extract's lines: how its source's types are kept, and how old what it was made from is.
+    // Its input, the source, has no row rules: whoever may read the source reads every row of it,
+    // as its pages show it, so its table's rules are never looser than the source's (#505).
+    const extracted = one.change === "inputs" ? undefined : await extractLines(one.after);
+    if (extracted) notes.push(...extracted.notes);
     reviews.push({
       path: one.path,
       ...("from" in one && one.from !== undefined ? { from: one.from } : {}),
@@ -479,14 +978,18 @@ export async function reviewModels(
       rows,
       fromScratch: said.fromScratch,
       why: said.why,
+      ...(read.fullRefresh ? { fullRefresh: true } : {}),
       table: [
         ...said.table,
+        ...read.table,
+        ...(reach ? [reach] : []),
         ...columns,
         ...(numeric.length > 0
           ? [
               `${numeric.length === 1 ? "Column" : "Columns"} ${codes(numeric)} ${numeric.length === 1 ? "is" : "are"} numeric in the SQL and kept as a number, which holds about 15 significant digits. Where every digit matters, round ${numeric.length === 1 ? "it" : "them"} in the SQL, or cast to text.`,
             ]
           : []),
+        ...(extracted?.table ?? []),
       ],
       warnings,
       notes,

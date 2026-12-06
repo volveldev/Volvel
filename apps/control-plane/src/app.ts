@@ -72,6 +72,7 @@ import { locationRoutes } from "./routes/locations.js";
 import { masterKeyRoutes } from "./routes/master-key.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { memberResetRoutes } from "./routes/member-resets.js";
+import { modelPreviewRoutes } from "./routes/model-previews.js";
 import { modelRoutes } from "./routes/models.js";
 import { operationsRoutes } from "./routes/operations.js";
 import { pageActionRoutes } from "./routes/page-actions.js";
@@ -358,6 +359,7 @@ export async function buildApp(options: AppOptions) {
       await api.register(queryRoutes(kernel));
       await api.register(modelRoutes(kernel));
       await api.register(pipelineRoutes(kernel));
+      await api.register(modelPreviewRoutes(kernel));
       await api.register(sourceRoutes(kernel));
       await api.register(locationRoutes(kernel));
       await api.register(environmentRoutes(kernel));

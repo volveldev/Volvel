@@ -263,6 +263,9 @@ export {
   ENUM_COLORS,
   eventKind,
   flowKind,
+  HISTORY_COLUMNS,
+  HISTORY_GONE,
+  isExtractModel,
   isThemeValue,
   lookbackParts,
   MAX_MODEL_SQL_LENGTH,
@@ -276,6 +279,8 @@ export {
   MODEL_TRIGGER_TYPES,
   MODEL_WRITE_MODES,
   type ModelBody,
+  type ModelExtract,
+  type ModelHistory,
   type ModelIncremental,
   type ModelLanguage,
   type ModelTest,
@@ -414,6 +419,7 @@ export {
   type ValidationResult,
   validateJson,
 } from "./registry.js";
+export * from "./source-types.js";
 export * from "./source-words.js";
 export {
   SSO_REFUSAL_REASONS,

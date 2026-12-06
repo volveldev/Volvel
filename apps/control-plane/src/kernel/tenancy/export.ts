@@ -62,6 +62,8 @@ export const NOT_CARRIED_BY_TABLE: Record<string, string> = {
   workspace_clone: "A copy of a workspace that was being made: make it again.",
   landing_session:
     "Rows workers were landing for model runs in progress: they live only as long as their run. Run the model again.",
+  data_source_description:
+    "What workers last read of data sources' tables for extract models: deploying reads them again, from the databases bound here.",
   member_recent_scope: MEMBER_PREFERENCES,
   member_recent_item: MEMBER_PREFERENCES,
   member_saved_view: MEMBER_PREFERENCES,

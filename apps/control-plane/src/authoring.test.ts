@@ -515,6 +515,109 @@ describe("trying a draft out", () => {
     expect(removed.status, JSON.stringify(removed.body)).toBe(201);
   });
 
+  test("a code model's draft previews on a worker: its rows come back, and nothing is written (decision 0017 §8)", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
+    type Any = any;
+    const until = async <T>(read: () => Promise<T>, done: (value: T) => boolean): Promise<T> => {
+      for (let i = 0; i < 300; i++) {
+        const value = await read();
+        if (done(value)) return value;
+        await sleep(100);
+      }
+      throw new Error("it did not end");
+    };
+    const described = async (id: string) =>
+      until(
+        async () => (await alice.get(`${ws()}/tasks/${id}`)).body,
+        (task: Any) => task.status === "succeeded" || task.status === "failed",
+      );
+    const preview = async (model: string) => {
+      const started = await alice.post(`${ws()}/model-previews`, { model });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      return started.body.runId as string;
+    };
+    const previewed = async (id: string) =>
+      until(
+        async () => (await alice.get(`${ws()}/model-previews/${id}`)).body as Any,
+        (one) => !["queued", "running"].includes(one.status),
+      );
+    const modelCode = (rows: string) =>
+      'import { z } from "@volvel/sdk";\n' +
+      "export const output = z.object({ n: z.int(), word: z.string() });\n" +
+      `export default async function* (ctx) {\n  console.log("making rows");\n${rows}\n}\n`;
+    const save = async (path: string, rows: string) => {
+      const saved = await draft(
+        path,
+        {
+          language: "typescript",
+          source: { language: "typescript", code: modelCode(rows) },
+        },
+        "model",
+      );
+      expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+      expect((await described(saved.body.schemaTaskId)).status).toBe("succeeded");
+    };
+
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the model's own code, with its template
+    await save("shop/numbers", "  for (let n = 1; n <= 150; n++) yield { n, word: `w${n}` };");
+    // At most a hundred rows come back, checked and in the declared columns; nothing is written.
+    const first = await previewed(await preview("shop/numbers"));
+    expect(first).toMatchObject({ status: "succeeded", stopped: "rows", model: "shop/numbers" });
+    expect(first.rows).toHaveLength(100);
+    expect(first.rows[0]).toEqual({ n: 1, word: "w1" });
+    expect(first.logs.map((line: Any) => line.message)).toContain("making rows");
+    expect((await alice.get(`${ws()}/tables/shop/numbers`)).status).toBe(404);
+    // Audited, with how it ended and how many rows, never the rows.
+    const audit = await alice.get(`/tenants/${tenant}/audit?action=model.previewed`);
+    expect(audit.body.items[0].details).toMatchObject({
+      model: "shop/numbers",
+      runId: first.runId,
+      ended: "succeeded",
+      rows: 100,
+    });
+    expect(JSON.stringify(audit.body.items[0].details)).not.toContain("w1");
+    // Not in the run log: it is the model editor's.
+    const activity = await alice.get(`${ws()}/activity?limit=100`);
+    expect(
+      (activity.body.items as Any[]).some((one) => one.id === first.runId),
+      "a preview is not in the run log",
+    ).toBe(false);
+
+    // A row that does not match the output stops it, as it would stop a run.
+    await save(
+      "shop/mismatch",
+      '  yield { n: 1, word: "one" };\n  yield { n: "two", word: "two" };',
+    );
+    const mismatch = await previewed(await preview("shop/mismatch"));
+    expect(mismatch.status).toBe("failed");
+    expect(mismatch.error).toContain("Row 2 does not match the model's output: `n`");
+
+    // One at a time per person per model: a new preview cancels the one still going.
+    await save(
+      "shop/slow",
+      "  yield { n: 1, word: 'one' };\n  await new Promise((resolve) => ctx.signal.addEventListener('abort', resolve));",
+    );
+    const slow = await preview("shop/slow");
+    await until(
+      async () => (await alice.get(`${ws()}/model-previews/${slow}`)).body as Any,
+      (one) => one.status === "running",
+    );
+    const again = await preview("shop/slow");
+    expect((await alice.get(`${ws()}/model-previews/${slow}`)).body.status).toBe("cancelled");
+    const cancelled = await alice.post(`${ws()}/runs/${again}/cancel`);
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+
+    // A SQL model's rows are its SELECT's: it is not previewed this way.
+    const sql = await draft("shop/plain", { sql: "select 1 as one" }, "model");
+    expect(sql.status, JSON.stringify(sql.body)).toBe(200);
+    expect((await alice.post(`${ws()}/model-previews`, { model: "shop/plain" })).status).toBe(409);
+
+    // Nothing of them is left for the tests after this one.
+    for (const path of ["shop/numbers", "shop/mismatch", "shop/slow", "shop/plain"]) {
+      await alice.delete(`${ws()}/drafts/${path}`);
+    }
+  });
+
   test("code that does not build says where", async () => {
     await draft("orders/broken", scriptBody("export default async () => {\n  return (;\n};\n"));
     const preview = await alice.get(`${ws()}/changes/preview`);

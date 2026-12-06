@@ -349,7 +349,7 @@ export function LogViewer({
     const here = marked_ === number;
     return (
       <div
-        className={`group flex gap-3 rounded-inner ${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"} ${
+        className={`group flex flex-wrap gap-x-3 rounded-inner ${wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"} ${
           LEVEL[line.level] ?? ""
         } ${here ? "bg-action-soft" : ""}`}
       >
@@ -357,13 +357,14 @@ export function LogViewer({
           type="button"
           onClick={() => linkTo(number)}
           aria-label={`Link to line ${number}`}
-          className="w-12 shrink-0 text-right text-ink-subtle tabular-nums hover:text-action"
+          className="w-12 shrink-0 self-start text-right text-ink-subtle tabular-nums hover:text-action"
         >
           {number}
         </button>
         <span className="shrink-0 text-ink-muted">{clock(line.time)}</span>
         <span className="w-10 shrink-0 uppercase">{line.level}</span>
-        <span className="min-w-0 flex-1">
+        {/* Narrow, as in a panel on a phone, the message has a line of its own under the rest. */}
+        <span className="min-w-0 flex-1 basis-full pl-15 @md:basis-0 @md:pl-0">
           {marked(line.message, needle, isCurrent)}
           {fields ? (
             <>
@@ -552,7 +553,7 @@ export function LogViewer({
             tabIndex={0}
             onScroll={onScroll}
             style={fill ? undefined : { maxHeight }}
-            className={`overflow-auto rounded-control border border-line bg-sunken p-3 font-mono text-code-sm leading-relaxed ${
+            className={`@container overflow-auto rounded-control border border-line bg-sunken p-3 font-mono text-code-sm leading-relaxed ${
               fill ? "min-h-64 flex-1" : ""
             }`}
           >

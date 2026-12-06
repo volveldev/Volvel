@@ -7,17 +7,23 @@
  * so, in each place, in the shared words of #402.
  */
 import { EmptyState } from "@volvel/ui";
+import type { ReactNode } from "react";
 import { useLoad } from "../api.ts";
 import { DataTable } from "../kit/DataTable.tsx";
 import { count, duration, listOf } from "../kit/format.ts";
 import { ObjectLink, objectHref } from "../kit/objects.tsx";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
+  historyWritten,
+  type IncrementalReads,
+  type ModelRunWindow,
   type ModelStatus,
   ModelStatusPill,
   modelRunState,
   modelStatusOf,
   readersCounted,
+  WindowAt,
+  WindowRead,
   type WriteMode,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
@@ -44,8 +50,19 @@ export interface DerivedRun {
   trigger: string | null;
   from: string | null;
   writeMode: string;
-  rows: { inserted: number; updated: number; deleted: number } | null;
+  rows: {
+    inserted: number;
+    updated: number;
+    deleted: number;
+    /** A history's versions closed for a change, and for a key no longer given (decision 0020). */
+    closed?: number;
+    gone?: number;
+  } | null;
   tests: DerivedTestResult[];
+  /** For a run that read by a column: the window it read and the highest value kept after. */
+  window?: ModelRunWindow | null | undefined;
+  /** It was a full refresh: it read every row. */
+  fullRefresh?: boolean | undefined;
   error: string | null;
   createdAt: string;
   startedAt: string | null;
@@ -56,6 +73,10 @@ export interface DerivedRun {
 export interface DerivedModelFacts {
   writeMode: WriteMode;
   mergeKey: string[];
+  /** How it reads only new rows, when it does (decision 0019). */
+  incremental?: IncrementalReads | undefined;
+  /** For a history: its current versions and its closed ones (decision 0020 §9). */
+  versions?: { current: number; closed: number } | undefined;
   tests: ModelTest[];
   /** Where the model is kept (#489). */
   keptIn?: OwnedIn | undefined;
@@ -117,7 +138,13 @@ export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
 /** "1,204 new, 18 changed, 3 removed": what a run wrote, by kind, the kinds it wrote. */
 export function rowsWritten(
   rows:
-    | { inserted: number | null; updated: number | null; deleted: number | null }
+    | {
+        inserted: number | null;
+        updated: number | null;
+        deleted: number | null;
+        closed?: number | null | undefined;
+        gone?: number | null | undefined;
+      }
     | null
     | undefined,
 ): string {
@@ -125,6 +152,15 @@ export function rowsWritten(
   // Counted by the plan, then rolled back: its tests failed (#494).
   if (rows.inserted === null || rows.updated === null || rows.deleted === null) {
     return "Nothing was kept";
+  }
+  // A history's run opens and closes versions: said as its run page says it.
+  if (typeof rows.closed === "number" || typeof rows.gone === "number") {
+    return historyWritten({
+      inserted: rows.inserted,
+      updated: rows.updated,
+      closed: rows.closed ?? 0,
+      gone: rows.gone ?? 0,
+    });
   }
   const parts = [
     rows.inserted > 0 ? `${count(rows.inserted)} new` : "",
@@ -244,6 +280,7 @@ export function DerivedHistory({
             <WriteModeSentence
               mode={model.writeMode}
               keys={model.mergeKey}
+              reads={model.incremental}
               last={runs.find((run) => run.finishedAt)?.rows ?? null}
               ran={runs.some((run) => run.finishedAt)}
             />
@@ -254,6 +291,7 @@ export function DerivedHistory({
         <p className="m-0 text-body-sm">
           <span className="text-ink-subtle">Rows last changed:</span> <ChangedAt at={changedAt} />
         </p>
+        {model ? <ReadAndKept model={model} /> : null}
       </div>
       <DataTable<DerivedRun>
         variant="static"
@@ -305,6 +343,21 @@ export function DerivedHistory({
             header: "Rows written",
             cell: (run) => rowsWritten(run.rows),
           },
+          // Which rows each run read, for a model that reads only new rows (decision 0019 §7).
+          ...(model?.incremental
+            ? [
+                {
+                  header: "Read",
+                  priority: 3 as const,
+                  cell: (run: DerivedRun) =>
+                    run.window ? (
+                      <WindowRead window={run.window} full={run.fullRefresh === true} />
+                    ) : (
+                      ""
+                    ),
+                },
+              ]
+            : []),
           {
             header: "Tests",
             priority: 2,
@@ -331,6 +384,59 @@ export function DerivedHistory({
         </p>
       ) : null}
     </section>
+  );
+}
+
+/**
+ * What an incremental model's last good run read and the highest value it kept (decision 0019
+ * §7), and a history's versions, current and closed (decision 0020 §9): said under the table's
+ * history, in the words of a run's page.
+ */
+function ReadAndKept({ model }: { model: DerivedModelFacts }) {
+  const read = model.runs.find((run) => run.status === "succeeded" && run.window);
+  const lines: { label: string; value: ReactNode }[] = [];
+  if (model.incremental) {
+    lines.push({
+      label: "Last read",
+      value:
+        read?.window && read.window.by === model.incremental.by ? (
+          <WindowRead window={read.window} full={read.fullRefresh === true} />
+        ) : (
+          <span className="text-ink-muted">
+            No run has read by {model.incremental.by} yet: its next run reads every row.
+          </span>
+        ),
+    });
+    if (read?.window && read.window.by === model.incremental.by) {
+      lines.push({
+        label: "Highest kept",
+        value: read.window.watermark ? (
+          <WindowAt value={read.window.watermark} />
+        ) : (
+          <span className="text-ink-muted">None: no row has a value of {read.window.by}</span>
+        ),
+      });
+    }
+  }
+  if (model.versions) {
+    lines.push({
+      label: "Versions",
+      value: `${count(model.versions.current)} current, ${count(model.versions.closed)} closed`,
+    });
+  }
+  if (lines.length === 0) return null;
+  return (
+    <dl
+      aria-label="What it reads and keeps"
+      className="m-0 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-body-sm"
+    >
+      {lines.map((line) => (
+        <div key={line.label} className="contents">
+          <dt className="text-ink-subtle">{line.label}</dt>
+          <dd className="m-0 min-w-0">{line.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

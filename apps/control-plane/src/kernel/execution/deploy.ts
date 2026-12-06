@@ -77,6 +77,19 @@ async function missingBindings(trx: Trx, workspace: WorkspaceRef, manifests: Bun
     for (const name of uses?.secrets ?? []) need.secrets.add(name);
     for (const path of uses?.variables ?? []) need.variables.add(path);
   }
+  // A code model's code reads what it names as a script does, on each of its runs (decision 0017).
+  for (const manifest of manifests) {
+    if (manifest.kind !== "model") continue;
+    const uses = (
+      manifest.body as {
+        uses?: Partial<ScriptBody["uses"]> & { connectionGroups?: string[] };
+      }
+    ).uses;
+    for (const path of uses?.connections ?? []) need.connections.add(path);
+    for (const name of uses?.secrets ?? []) need.secrets.add(name);
+    for (const path of uses?.variables ?? []) need.variables.add(path);
+    for (const path of uses?.sources ?? []) need.sources.add(path);
+  }
   // A webhook that checks signatures needs the secret it checks them against.
   for (const manifest of manifests) {
     if (manifest.kind === "trigger") {

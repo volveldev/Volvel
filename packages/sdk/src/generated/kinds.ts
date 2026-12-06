@@ -1310,10 +1310,19 @@ export type ModelBody = {
     /** The code itself. It may import the SDK and `node:` modules only. */
     code: string;
   };
-  /** How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`. */
-  writeMode?: "replace" | "append" | "merge";
-  /** For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key. */
+  /** How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, `merge` adds a row whose `mergeKey` is new and changes the row that has it, and `history` keeps each version of a key's row: when its values change, its current row is closed and a new one opened. Default `replace`. */
+  writeMode?: "replace" | "append" | "merge" | "history";
+  /** For `merge` and `history`: the columns that say which row a row of the SELECT is. With `merge`, a row with the same values in them is changed, not added; with `history`, its current version is closed and a new one opened. Only `merge` and `history` take a key. */
   mergeKey?: string[];
+  /** For `history`: how versions are kept. Volvel adds three columns to the table: `valid_from`, `valid_to` (empty while the version is current) and `is_current`. A reader that wants only what is true now adds `where is_current`. */
+  history?: {
+    /** A timestamp or date column the SELECT gives that says when a row's values changed: a new version is valid from it, and the version it closes is valid to it. Left out, the time of the run. */
+    at?: string;
+    /** The columns whose change opens a new version. A change to another column is made in place on the current version. Left out, every column but the key, `at` and an incremental model's `by`. */
+    track?: string[];
+    /** What a run that reads every row does with a key the SELECT no longer gives: `close` its current version (the default), or `keep` it current. A run that reads a window never closes a key for being absent. */
+    gone?: "close" | "keep";
+  };
   /** Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`. */
   incremental?: {
     /** The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. Volvel keeps an index on it. */
@@ -1429,6 +1438,23 @@ export type ModelBody = {
   })[];
   /** The model's previous path. Its derived table and the rows it holds go with it. */
   renamedFrom?: string;
+  /** For an extract model: a table of a data source, copied into the derived table, so that SQL models can join it. A worker reads the source (decision 0018), and the deploy makes the derived table's columns from what a worker last read of the source table. An extract has no `sql`. */
+  extract?: {
+    /** The data source, by path. It must be bound in the workspace. */
+    source: string;
+    /** The table of the source to copy, by its name in the schema the source is bound to: `visit`. */
+    table: string;
+    /** The source table's columns to copy, by their names there. Left out, every column a table's column can hold: a column of a type none can (`bytea`) is left out, and the deploy review says so. */
+    columns?: string[];
+    /** A name in the derived table for a source column, by the source's name: `updated_at: changed_at`. `id`, `created_at` and `updated_at` are the derived table's own columns, so a source column with one of those names is given another here. Every other name of the model (`mergeKey`, `incremental.by`, tests, notes) is the derived table's. */
+    rename?: {
+      [name: string]: string;
+    };
+    /** The time zone a source column of times without a time zone (`timestamp`) is in, by the source's name: `seen_at: America/Los_Angeles`. Left out, such a column is read as UTC, and the deploy review says so. */
+    zones?: {
+      [name: string]: string;
+    };
+  };
 };
 
 /** The body of a query resource's file, version 1. */

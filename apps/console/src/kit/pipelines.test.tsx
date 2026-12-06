@@ -6,6 +6,7 @@ import {
   DerivedNote,
   derivedLeftOut,
   derivedNote,
+  historyWritten,
   ImpactPreview,
   type ImpactTable,
   impactSummary,
@@ -14,7 +15,9 @@ import {
   modelRunState,
   modelStatusOf,
   modelStatusSentence,
+  NextRead,
   readersCounted,
+  rebuiltFromScratch,
   WriteModeSentence,
   writableTables,
   writeModeSentence,
@@ -132,6 +135,32 @@ describe("the write-mode sentence", () => {
     expect(writeModeSentence("append", { last: { inserted: 40 } })).toBe(
       "Adds rows. Last run: 40 added.",
     );
+    // A history's closes are for a change and for a key no longer given (decision 0020 §8).
+    expect(
+      writeModeSentence("history", {
+        key: ["code"],
+        last: { inserted: 11, updated: 2, closed: 10, gone: 1 },
+      }),
+    ).toBe("Keeps each version by code. Last run: 11 opened, 11 closed.");
+  });
+
+  test("a history's run, as its page says it (decision 0020 §8)", () => {
+    expect(
+      historyWritten({
+        given: 1_000_000,
+        inserted: 11_000,
+        updated: 0,
+        closed: 10_000,
+        gone: 1_000,
+      }),
+    ).toBe(
+      "Opened 11,000 versions (1,000 new keys). Closed 10,000 that changed and 1,000 no longer given. 989,000 unchanged.",
+    );
+    expect(historyWritten({ given: 3, inserted: 0, updated: 1, closed: 0, gone: 0 })).toBe(
+      "Changed 1 in place. 2 unchanged.",
+    );
+    expect(historyWritten({ given: 3, inserted: 0, closed: 0, gone: 0 })).toBe("3 unchanged.");
+    expect(historyWritten({ inserted: 0, closed: 0, gone: 0 })).toBe("No version changed.");
   });
 
   test("before a first run, with a key of several columns, and with none", () => {
@@ -159,6 +188,64 @@ describe("the write-mode sentence", () => {
       "day",
       "region",
     ]);
+  });
+
+  test("every mode that reads only new rows says by what, and how far back (#528)", () => {
+    const reads = { by: "changed_at" };
+    expect(writeModeSentence("merge", { key: ["order_id"], reads })).toBe(
+      "Merges on order_id. Reads only new rows by changed_at, looking back 1 day.",
+    );
+    expect(writeModeSentence("history", { key: ["code"], reads, ran: false })).toBe(
+      "Keeps each version by code. Reads only new rows by changed_at, looking back 1 day. Not run yet.",
+    );
+    expect(
+      writeModeSentence("replace", {
+        reads: { by: "day", lookback: "2 days" },
+        last: { inserted: 32 },
+      }),
+    ).toBe(
+      "Replaces the rows of its window. Reads only new rows by day, looking back 2 days. Last run: 32 rows.",
+    );
+    expect(writeModeSentence("merge", { key: ["id"], reads: { by: "seq", lookback: 1000 } })).toBe(
+      "Merges on id. Reads only new rows by seq, looking back 1,000.",
+    );
+    // Append never reads only new rows: the check refuses it, and the sentence says none.
+    expect(writeModeSentence("append", { reads })).toBe("Adds rows.");
+    const { container } = render(
+      <WriteModeSentence mode="merge" keys={["order_id"]} reads={reads} />,
+    );
+    expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
+      "order_id",
+      "changed_at",
+    ]);
+  });
+
+  test("what is rebuilt from scratch: a replace of every row, and any full refresh but a history's", () => {
+    expect(rebuiltFromScratch("replace", undefined).fromScratch).toBe(true);
+    expect(rebuiltFromScratch("replace", { by: "day" }).fromScratch).toBe(false);
+    expect(rebuiltFromScratch("merge", { by: "day" }, true).fromScratch).toBe(true);
+    expect(rebuiltFromScratch("history", { by: "day" }, true).fromScratch).toBe(false);
+  });
+
+  test("before a run, the window it will read or that it reads every row", () => {
+    const reads = { by: "changed_at" };
+    const text = (node: Parameters<typeof render>[0]) => {
+      const { container } = render(node);
+      const said = container.textContent;
+      cleanup();
+      return said;
+    };
+    expect(text(<NextRead reads={reads} rows={0} />)).toBe(
+      "Its table holds no rows, so this run reads every row. Each run after it reads only new rows by changed_at.",
+    );
+    expect(text(<NextRead reads={reads} rows={10} />)).toContain(
+      "from the highest value its table holds, less 1 day,",
+    );
+    expect(
+      text(
+        <NextRead reads={reads} rows={10} kept={{ by: "changed_at", watermark: "2026-12-05" }} />,
+      ),
+    ).toContain("2026-12-05 (the highest kept) less 1 day, to when it starts.");
   });
 });
 

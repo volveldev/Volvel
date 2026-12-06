@@ -1,10 +1,11 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { MODEL_KIND, type ModelBody, PATH_PATTERN } from "@volvel/manifest";
+import { MODEL_KIND, type ModelBody, type ModelWriteMode, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel/backfill.js";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
+import { findRun, runLogLines } from "../kernel/execution/run-view.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph } from "../kernel/models.js";
@@ -27,6 +28,7 @@ import {
   Time,
   toPage,
   WorkspaceParams,
+  WriteMode,
 } from "./shared.js";
 
 const ModelRunStatus = Type.Union(
@@ -55,7 +57,22 @@ const PipelineStatus = Type.Union([
   Type.Literal("cancelled"),
 ]);
 const RunError = Type.Union([
-  Type.Object({ code: Type.String(), message: Type.String() }),
+  Type.Object({
+    code: Type.String(),
+    message: Type.String(),
+    stack: Type.Optional(
+      Type.String({ description: "A code model's: the first lines of its code's stack." }),
+    ),
+    location: Type.Optional(
+      Type.Object(
+        { file: Type.String(), line: Type.Integer(), column: Type.Integer() },
+        {
+          description:
+            "A code model's: where in its own file the failure was thrown, when the bundle carries its sources.",
+        },
+      ),
+    ),
+  }),
   Type.Null(),
 ]);
 
@@ -118,10 +135,16 @@ const Written = (description: string) =>
   });
 
 const Rows = Type.Object({
-  given: Type.Integer({ description: "Rows the SELECT gave." }),
+  given: Type.Integer({ description: "Rows the SELECT gave, or a code model's code." }),
   inserted: Written("Rows added."),
   updated: Written("Rows changed."),
   deleted: Written("Rows removed."),
+  closed: Type.Optional(
+    Written("For a history: versions closed because their tracked values changed."),
+  ),
+  gone: Type.Optional(
+    Written("For a history: versions closed because the SELECT no longer gave their key."),
+  ),
   read: Type.Record(Type.String(), Type.Integer(), {
     description: "Rows read from each input, by its path.",
   }),
@@ -154,7 +177,7 @@ export const ModelRunSchema = Type.Object({
   waitingFor: Type.Union([Id, Type.Null()], {
     description: "Another run of the same model it waits behind.",
   }),
-  writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+  writeMode: WriteMode,
   statement: NullableString,
   rows: Type.Union([Rows, Type.Null()]),
   tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
@@ -175,6 +198,25 @@ export const ModelRunSchema = Type.Object({
     },
   ),
   error: RunError,
+  work: Type.Union(
+    [
+      Type.Object({
+        runId: Id,
+        status: Type.String({
+          description:
+            "`queued` while no worker has taken it (Waiting for a worker), `running`, `succeeded`, `failed` or `cancelled`.",
+        }),
+        pool: NullableString,
+        attempt: Type.Integer(),
+        maxAttempts: Type.Integer(),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "A code model's: the run its code runs in on a worker of `pool` (decision 0017). Its log is `…/models/:modelRunId/logs`. Null for a SQL model.",
+    },
+  ),
   createdAt: Time,
   startedAt: NullableTime,
   finishedAt: NullableTime,
@@ -255,6 +297,8 @@ const toModelRun =
     rows_inserted: string | null;
     rows_updated: string | null;
     rows_deleted: string | null;
+    rows_closed: string | null;
+    rows_gone: string | null;
     rows_read: Record<string, number> | null;
     tests: unknown;
     input_marks: Record<string, number> | null;
@@ -262,7 +306,17 @@ const toModelRun =
     window_to: string | null;
     watermark: string | null;
     window_by: string | null;
-    error: { code: string; message: string } | null;
+    error: {
+      code: string;
+      message: string;
+      stack?: string;
+      location?: { file: string; line: number; column: number };
+    } | null;
+    run_id: string | null;
+    work_status: string | null;
+    work_pool: string | null;
+    work_attempt: number | null;
+    work_max_attempts: number | null;
     created_at: Date;
     started_at: Date | null;
     finished_at: Date | null;
@@ -276,7 +330,7 @@ const toModelRun =
     status: row.status as "waiting",
     after: row.after,
     waitingFor: row.waiting_for,
-    writeMode: row.write_mode as "replace",
+    writeMode: row.write_mode as ModelWriteMode,
     statement: row.statement,
     rows:
       row.rows_given === null
@@ -290,6 +344,13 @@ const toModelRun =
                   updated: Number(row.rows_updated ?? 0),
                   deleted: Number(row.rows_deleted ?? 0),
                 }),
+            // A history's closes (decision 0020 §8): opened is `inserted`, changed in place `updated`.
+            ...(row.write_mode === "history"
+              ? {
+                  closed: row.rows_closed === null ? null : Number(row.rows_closed),
+                  gone: row.rows_gone === null ? null : Number(row.rows_gone),
+                }
+              : {}),
             read: row.rows_read ?? {},
           },
     tests: Array.isArray(row.tests) ? row.tests : null,
@@ -298,10 +359,33 @@ const toModelRun =
       ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
       : null,
     error: row.error,
+    work:
+      row.run_id && row.work_status
+        ? {
+            runId: row.run_id,
+            status: row.work_status,
+            pool: row.work_pool,
+            attempt: Number(row.work_attempt ?? 0),
+            maxAttempts: Number(row.work_max_attempts ?? 1),
+          }
+        : null,
     createdAt: iso(row.created_at),
     startedAt: isoOrNull(row.started_at),
     finishedAt: isoOrNull(row.finished_at),
   });
+
+/** Model runs, each with the worker run a code model's code runs in (decision 0017 §4). */
+const modelRunRows = (db: Kernel["db"]) =>
+  db
+    .selectFrom("model_run")
+    .leftJoin("run as work", "work.id", "model_run.run_id")
+    .selectAll("model_run")
+    .select([
+      "work.status as work_status",
+      "work.pool as work_pool",
+      "work.attempt as work_attempt",
+      "work.max_attempts as work_max_attempts",
+    ]);
 
 /**
  * Running models (decision 0014, #401): a run by hand, with what reads it or to chosen models;
@@ -492,15 +576,72 @@ export const pipelineRoutes =
       },
       async ({ params }) => {
         const pipelineRun = await onePipelineRun(params.w, params.id);
-        const models = await db
-          .selectFrom("model_run")
-          .selectAll()
-          .where("pipeline_run_id", "=", params.id)
-          .orderBy("position")
+        const models = await modelRunRows(db)
+          .where("model_run.pipeline_run_id", "=", params.id)
+          .orderBy("model_run.position")
           .execute();
         const range = pipelineRun.range;
         const slices = range ? slicesOf(range) : [];
         return { pipelineRun, modelRuns: models.map(toModelRun(slices)) };
+      },
+    );
+
+    app.get(
+      `${base}/pipeline-runs/:id/models/:modelRunId/logs`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "A code model run's log lines, oldest first",
+          description:
+            "What its code logged on the worker, each attempt's, with what it was served masked " +
+            "(decision 0017). Pass the last `seq` you have as `after` to read only what is new. A " +
+            "SQL model's run has none.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, id: Id, modelRunId: Id }),
+          querystring: Type.Object({
+            after: Type.Optional(Type.Integer({ minimum: 0 })),
+            limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000, default: 500 })),
+          }),
+          response: {
+            200: Type.Object(
+              {
+                items: Type.Array(
+                  Type.Object({
+                    seq: Type.Integer(),
+                    attempt: Type.Integer(),
+                    time: Time,
+                    level: Type.String(),
+                    message: Type.String(),
+                    fields: Type.Record(Type.String(), Type.Unknown()),
+                  }),
+                ),
+                done: Type.Boolean({
+                  description: "True when its code has ended and nothing more will come.",
+                }),
+              },
+              {
+                description:
+                  "At most `limit` lines, after `after`. The list has no cursor: pass the last `seq` you have as `after` to read the lines past it.",
+              },
+            ),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        await findWorkspace(kernel, params.t, params.w);
+        const found = await db
+          .selectFrom("model_run")
+          .select("run_id")
+          .where("id", "=", params.modelRunId)
+          .where("pipeline_run_id", "=", params.id)
+          .where("workspace_id", "=", params.w)
+          .executeTakeFirst();
+        if (!found) throw notFound("The model run");
+        if (!found.run_id) return { items: [], done: true };
+        const run = await findRun(kernel, params.w, found.run_id).catch(() => undefined);
+        // Its run was let go by retention before its model run: nothing more is kept.
+        if (!run) return { items: [], done: true };
+        return runLogLines(kernel, run, { after: query.after, limit: query.limit ?? 500 });
       },
     );
 
@@ -632,12 +773,34 @@ export const pipelineRoutes =
               inserted: Type.Integer(),
               updated: Type.Integer(),
               deleted: Type.Integer(),
+              closed: Type.Optional(
+                Type.Integer({ description: "For a history: versions closed for a change." }),
+              ),
+              gone: Type.Optional(
+                Type.Integer({
+                  description: "For a history: versions closed for a key no longer given.",
+                }),
+              ),
             }),
             Type.Null(),
           ]),
         }),
         Type.Null(),
       ]),
+      kept: Type.Union(
+        [
+          Type.Object({
+            by: Type.String({ description: "The column it read by." }),
+            watermark: NullableString,
+            at: Time,
+          }),
+          Type.Null(),
+        ],
+        {
+          description:
+            "For a model that read by a column (decision 0019): the highest value of `by` its table held after its last run that succeeded, as Postgres writes the column's type, and when that run ended. A run reads from it, less the lookback. Null when no run that read by a column has succeeded.",
+        },
+      ),
       lastSucceededAt: NullableTime,
       inputsChanged: Type.Boolean({
         description: "An input changed after its last successful run read it.",
@@ -745,9 +908,13 @@ export const pipelineRoutes =
           rows_inserted: string | null;
           rows_updated: string | null;
           rows_deleted: string | null;
+          write_mode: string;
+          rows_closed: string | null;
+          rows_gone: string | null;
         }>`
           select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at,
-            finished_at, error, rows_inserted, rows_updated, rows_deleted
+            finished_at, error, rows_inserted, rows_updated, rows_deleted, write_mode, rows_closed,
+            rows_gone
           from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
             and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
           order by model_path, id desc
@@ -756,6 +923,18 @@ export const pipelineRoutes =
           select model_path, max(finished_at) as at from model_run
           where workspace_id = ${params.w} and model_path in (${sql.join(paths)}) and status = 'succeeded'
           group by model_path
+        `.execute(db);
+        // The highest value each model's table held after its last good run that read by a column.
+        const kept = await sql<{
+          model_path: string;
+          window_by: string;
+          watermark: string | null;
+          finished_at: Date;
+        }>`
+          select distinct on (model_path) model_path, window_by, watermark, finished_at
+          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+            and status = 'succeeded' and window_by is not null and finished_at is not null
+          order by model_path, id desc
         `.execute(db);
         const schedules = await db
           .selectFrom("trigger_state")
@@ -829,9 +1008,22 @@ export const pipelineRoutes =
                             inserted: Number(ended.rows_inserted),
                             updated: Number(ended.rows_updated ?? 0),
                             deleted: Number(ended.rows_deleted ?? 0),
+                            // A history's closes (decision 0020 §8), for its sentence.
+                            ...(ended.write_mode === "history"
+                              ? {
+                                  closed: Number(ended.rows_closed ?? 0),
+                                  gone: Number(ended.rows_gone ?? 0),
+                                }
+                              : {}),
                           },
                   }
                 : null,
+              kept: (() => {
+                const one = kept.rows.find((row) => row.model_path === node.path);
+                return one
+                  ? { by: one.window_by, watermark: one.watermark, at: iso(one.finished_at) }
+                  : null;
+              })(),
               lastSucceededAt: good ? iso(new Date(good)) : null,
               inputsChanged: (changed.get(node.path)?.changed.length ?? 0) > 0,
               stale: !!good && within !== null && now - new Date(good).getTime() > within * 1000,

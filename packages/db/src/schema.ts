@@ -880,13 +880,17 @@ export interface ModelRunTable {
   waiting_for: string | null;
   /** The model runs of its pipeline run whose tables it reads: it waits for them (#401). */
   after: ColumnType<string[], string[] | undefined, string[]>;
-  write_mode: "replace" | "append" | "merge";
+  write_mode: "replace" | "append" | "merge" | "history";
   /** The statement the platform built and ran. */
   statement: string | null;
   rows_given: ColumnType<string | null, number | null | undefined, number | null>;
   rows_inserted: ColumnType<string | null, number | null | undefined, number | null>;
   rows_updated: ColumnType<string | null, number | null | undefined, number | null>;
   rows_deleted: ColumnType<string | null, number | null | undefined, number | null>;
+  /** A history run: versions closed because their tracked values changed (decision 0020 §8). */
+  rows_closed: ColumnType<string | null, number | null | undefined, number | null>;
+  /** A history run: versions closed because a full read no longer gave their key. */
+  rows_gone: ColumnType<string | null, number | null | undefined, number | null>;
   /** Rows read from each input, by its path. */
   rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** Each input's change mark when the run started, by its path. */
@@ -906,8 +910,15 @@ export interface ModelRunTable {
   watermark: Generated<string | null>;
   /** Its slice of a backfill's range, from 0. Null for a run that is not a slice. */
   slice: Generated<number | null>;
+  /** A code model's: the `run` a worker runs its code in (decision 0017 §4), whose logs it shows. */
+  run_id: Generated<string | null>;
   error: ColumnType<
-    { code: string; message: string } | null,
+    {
+      code: string;
+      message: string;
+      stack?: string;
+      location?: { file: string; line: number; column: number };
+    } | null,
     string | null | undefined,
     string | null
   >;
@@ -930,6 +941,18 @@ export interface LandingColumn {
   name: string;
   physical: string;
   type: string;
+}
+
+/** What a worker last read of a data source's table, for an extract model (decision 0018 §5). */
+export interface DataSourceDescriptionTable {
+  tenant_id: string;
+  workspace_id: string;
+  source: string;
+  table_name: string;
+  /** The table's columns and key, or null when the source has no such table. */
+  description: unknown;
+  described_at: Date;
+  task_id: string | null;
 }
 
 /** The rows one attempt of a model run's work lands, before its write (decision 0016, #515). */
@@ -1832,6 +1855,7 @@ export interface PlatformSchema {
   flow_run: FlowRunTable;
   model_run: ModelRunTable;
   landing_session: LandingSessionTable;
+  data_source_description: DataSourceDescriptionTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
   data_model_write: DataModelWriteTable;

@@ -1,15 +1,21 @@
 import {
   type BundleManifest,
   CODE_MODEL_FIELDS,
+  type DescribedSourceTable,
   fileAt,
+  HISTORY_COLUMNS,
   isCodeModel,
+  isExtractModel,
   lookbackParts,
   MODEL_KIND,
   type ModelBody,
+  type ModelExtract,
   type ModelPlace,
+  type ModelWriteMode,
   outputColumns,
   SYSTEM_COLUMNS,
 } from "@volvel/manifest";
+import { extractShape } from "./extract.js";
 import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./parse.js";
 
 /**
@@ -27,8 +33,9 @@ import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./p
  *   derived table, with the nearest names suggested when it is neither;
  * - it does not read its own table, and no models read each other in a circle;
  * - its path is not a custom table's: the derived table is at the model's path;
- * - a merge has a key, and only a merge has one;
- * - an incremental model merges or replaces, never appends (decision 0019 §4);
+ * - a merge or a history has a key, and only they have one; a history names its own
+ *   columns in `history`, and its SELECT does not give the columns the platform writes;
+ * - an incremental model merges, replaces or keeps history, never appends (decision 0019 §4);
  * - the columns it gives are named, once each, with names a column may have,
  *   and none of them is `id`, `created_at` or `updated_at`;
  * - every column the body names (mergeKey, notes, display, indexes, rules, tests)
@@ -82,6 +89,22 @@ export interface ModelScope {
    * a table missing from it is said to be missing there.
    */
   repository?: boolean;
+  /**
+   * For an extract: the data sources declared, by path. Left out, any source is taken, as for a
+   * draft, which is checked again when it is deployed.
+   */
+  sources?: ReadonlySet<string>;
+  /**
+   * For an extract: the data sources bound in the workspace. Left out when that is not known, as
+   * in a repository, or not asked, as for a clone left unbound on purpose.
+   */
+  bound?: ReadonlySet<string>;
+  /**
+   * For an extract: its source table as a worker last read it, `null` when the source was read
+   * and has no such table, and `undefined` when it has not been read. Left out, nothing is known
+   * of the source's tables, as in a repository: the deploy checks them.
+   */
+  described?: (source: string, table: string) => DescribedSourceTable | null | undefined;
 }
 
 /** One thing wrong with a model. */
@@ -109,7 +132,7 @@ export interface ModelNode {
   path: string;
   /** The folder it is in, which is its pipeline: `sales` for `sales/daily`, and `""` at the top. */
   folder: string;
-  writeMode: "replace" | "append" | "merge";
+  writeMode: ModelWriteMode;
   /**
    * The tables its SQL reads, each where it names it first. None when the SQL could not be read.
    * A code model's are the tables it declares in `reads`, with no place in any SQL (line 0).
@@ -119,6 +142,11 @@ export interface ModelNode {
   columns?: string[];
   /** `typescript` for a code model (decision 0017). Left out for a SQL model. */
   language?: "typescript";
+  /**
+   * For an extract (decision 0018): the data source's table it copies, its one input. A source
+   * is not a node: the graph draws it beside the model (#527).
+   */
+  source?: { path: string; table: string };
 }
 
 /**
@@ -208,6 +236,21 @@ export async function checkModels(
     if (!checkShape(model, say)) {
       reads.set(model.path, []);
       nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs: [] });
+      continue;
+    }
+    if (isExtractModel(body)) {
+      // An extract (decision 0018): its one input is its source's table, and its columns are what
+      // a worker last read of it, through the one type map.
+      const columns = checkExtract(model, body.extract, scope, say);
+      reads.set(model.path, []);
+      nodes.push({
+        path: model.path,
+        folder: folderOf(model.path),
+        writeMode,
+        inputs: [],
+        source: { path: body.extract.source, table: body.extract.table },
+        ...(columns ? { columns } : {}),
+      });
       continue;
     }
     if (isCodeModel(body)) {
@@ -416,17 +459,57 @@ function checkBody(
       `"${model.path}" is a custom table's path. A model builds the table at its own path, so it may not have a table's: give the model another path, or remove the table.`,
     );
   }
+  const keyed = writeMode === "merge" || writeMode === "history";
   if (writeMode === "merge" && (body.mergeKey?.length ?? 0) === 0) {
     say(
       "/body/mergeKey",
       `A merge needs a key: the columns that say which row a row ${isCodeModel(body) ? "its code gives" : "of the SELECT"} is, as \`mergeKey: [day, region]\`.`,
     );
   }
-  if (writeMode !== "merge" && body.mergeKey !== undefined) {
+  if (writeMode === "history" && (body.mergeKey?.length ?? 0) === 0) {
     say(
       "/body/mergeKey",
-      `Only a merge takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
+      "A history needs a key: the columns that say which row a row of the SELECT is, so that its versions are kept together, as `mergeKey: [code]`.",
     );
+  }
+  if (!keyed && body.mergeKey !== undefined) {
+    say(
+      "/body/mergeKey",
+      `Only a merge or a history takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
+    );
+  }
+  if (writeMode !== "history" && body.history !== undefined) {
+    say(
+      "/body/history",
+      "Only a history model keeps versions. Take `history` out, or make it `writeMode: history`.",
+    );
+  }
+  if (writeMode === "history" && body.history) {
+    const { at, track } = body.history;
+    const key = new Set(body.mergeKey ?? []);
+    if (at !== undefined && key.has(at)) {
+      say(
+        "/body/history/at",
+        `\`${at}\` is part of the key, so it cannot also date a change. Name the column that says when a row changed.`,
+      );
+    } else if (at !== undefined && (HISTORY_COLUMNS as readonly string[]).includes(at)) {
+      say(
+        "/body/history/at",
+        `\`${at}\` is a column Volvel writes for each version. Name a column of the SELECT that says when a row changed.`,
+      );
+    }
+    (track ?? []).forEach((name, index) => {
+      const why = key.has(name)
+        ? "is part of the key, which says which row a row is: a change to it is another key, not a new version"
+        : name === at
+          ? "dates a change (`at`), so tracking it would open a version every time a row is read again"
+          : name === body.incremental?.by
+            ? "is what an incremental model reads new rows by (`incremental.by`), and moves on each time a row is read again: it is changed in place, never as a new version"
+            : (HISTORY_COLUMNS as readonly string[]).includes(name)
+              ? "is a column Volvel writes for each version"
+              : undefined;
+      if (why) say(`/body/history/track/${index}`, `\`${name}\` ${why}. Take it out of \`track\`.`);
+    });
   }
   if (body.incremental && isCodeModel(body)) {
     say(
@@ -503,13 +586,109 @@ function checkBody(
 }
 
 /**
- * Whether a model is a SQL model or a code model, and only one: `sql`, or `language: typescript`
- * with its code. A field only the other has is refused on its line. False when the model is
- * neither, or both, so that nothing more is said of what it reads.
+ * An extract's own checks (decision 0018): it has no SQL; its source is declared and bound; it
+ * has no `inputs` trigger, since a source has no change marks; and, once a worker has read its
+ * source table, the table and columns are there, and every name the body gives is a column it
+ * copies. The derived table's columns, in order, when they are known.
+ */
+function checkExtract(
+  model: ModelInput,
+  extract: ModelExtract,
+  scope: ModelScope,
+  say: (field: string, message: string) => void,
+): string[] | undefined {
+  const body = model.body;
+  const where = scope.repository ? "this repository" : "this workspace";
+  if (scope.sources && !scope.sources.has(extract.source)) {
+    const near = nearestNames(extract.source, scope.sources);
+    say(
+      "/body/extract/source",
+      `There is no data source "${extract.source}" in ${where}.${near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : ""}`,
+    );
+    return undefined;
+  }
+  if (scope.bound && !scope.bound.has(extract.source)) {
+    say(
+      "/body/extract/source",
+      `The data source "${extract.source}" is not set up in ${where}: a worker has nothing to read. Set up its connection under Data, Data sources.`,
+    );
+  }
+  (body.triggers ?? []).forEach((trigger, index) => {
+    if (trigger.type === "inputs") {
+      say(
+        `/body/triggers/${index}`,
+        "A data source does not say when its tables change, so an extract cannot run when its inputs change. Run it on a schedule, as `type: schedule`, or by hand.",
+      );
+    }
+  });
+  const table = scope.described?.(extract.source, extract.table);
+  if (table === null) {
+    say(
+      "/body/extract/table",
+      `There is no table "${extract.table}" in the data source "${extract.source}", as a worker last read it.`,
+    );
+    return undefined;
+  }
+  if (!table) return undefined;
+  const shape = extractShape(extract, table);
+  for (const problem of shape.problems) say(problem.field, problem.message);
+  const names = shape.columns.map((column) => column.name);
+  checkColumns(
+    model,
+    {
+      sql: "",
+      tables: [],
+      reads: [],
+      parameters: 0,
+      columns: names.map((name) => ({ name, named: true })),
+    },
+    say,
+  );
+  if (body.incremental) {
+    const by = shape.columns.find((column) => column.name === body.incremental?.by);
+    if (by) {
+      const found = incrementalLookback(body.incremental, by.type, by.sourceType);
+      for (const problem of found.problems) say(problem.field, problem.message);
+    }
+  }
+  return names;
+}
+
+/**
+ * Whether a model is a SQL model, a code model or an extract, and only one: `sql`,
+ * `language: typescript` with its code, or `extract`. A field only another has is refused on its
+ * line. False when the model is none, or more than one, so that nothing more is said of what it
+ * reads.
  */
 function checkShape(model: ModelInput, say: (field: string, message: string) => void): boolean {
   const body = model.body;
   const hasSql = typeof body.sql === "string";
+  if (isExtractModel(body)) {
+    let fine = true;
+    if (hasSql) {
+      fine = false;
+      say(
+        "/body/sql",
+        "An extract's rows are its data source's table, so it has no `sql`. Take `sql` out, or take `extract` out to make it a SQL model.",
+      );
+    }
+    if (isCodeModel(body)) {
+      fine = false;
+      say(
+        "/body/language",
+        "An extract's rows are its data source's table, so it has no code. Take `language` out, or take `extract` out to make it a code model.",
+      );
+    }
+    for (const field of CODE_MODEL_FIELDS) {
+      if (body[field] === undefined || isCodeModel(body)) continue;
+      fine = false;
+      say(
+        `/body/${field}`,
+        `\`${field}\` is only a code model's (\`language: typescript\`). An extract's columns are its source table's: take \`${field}\` out.`,
+      );
+    }
+    return fine;
+  }
   if (isCodeModel(body)) {
     if (hasSql) {
       say(
@@ -523,7 +702,7 @@ function checkShape(model: ModelInput, say: (field: string, message: string) => 
   if (!hasSql) {
     say(
       "/body/sql",
-      "A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, or code, as `language: typescript` with its code beside the file.",
+      "A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, code, as `language: typescript` with its code beside the file, or a data source's table, as `extract: { source, table }`.",
     );
     return false;
   }
@@ -647,6 +826,9 @@ function checkColumns(
       ? { line: column.line, column: column.column }
       : undefined;
   const reserved = new Set<string>(SYSTEM_COLUMNS);
+  // A history model's table has three columns more of the platform's (decision 0020 §2). In
+  // another mode the names are free, so no model deployed before them breaks.
+  const versioned = (model.body.writeMode ?? "replace") === "history";
   const counted = new Map<string, number>();
   // A code model's columns are its output's fields, renamed in its code; a SQL model's, with AS.
   const code = isCodeModel(model.body);
@@ -666,6 +848,12 @@ function checkColumns(
         `\`${column.name}\` is a column every derived table has of its own. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
         where(column),
       );
+    } else if (versioned && (HISTORY_COLUMNS as readonly string[]).includes(column.name)) {
+      say(
+        inBody,
+        `\`${column.name}\` is a column Volvel writes for each version of a history model's rows. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
+        where(column),
+      );
     } else if (!COLUMN_NAME.test(column.name) || column.name.length > COLUMN_NAME_MAX) {
       say(
         inBody,
@@ -680,19 +868,35 @@ function checkColumns(
       );
     }
   }
-  const given = new Set(columns.map((column) => column.name));
-  const names = [...given].filter((name) => name !== "?column?");
+  // A history's table has its own three columns too, which its indexes, tests and rules may name.
+  const given = new Set([
+    ...columns.map((column) => column.name),
+    ...(versioned ? HISTORY_COLUMNS : []),
+  ]);
+  const names = [...new Set(columns.map((column) => column.name))].filter(
+    (name) => name !== "?column?",
+  );
   const missing = (field: string, name: string) => {
     if (given.has(name)) return;
     const near = nearestNames(name, names, 1);
+    const extract = isExtractModel(model.body);
+    const [not, it] = code
+      ? ["its output does not declare", "It declares"]
+      : extract
+        ? ["the extract does not copy", "It copies"]
+        : ["the SELECT does not give", "It gives"];
     say(
       field,
-      `names \`${name}\`, which ${code ? "its output does not declare" : "the SELECT does not give"}.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} ${code ? "It declares" : "It gives"} ${quoted(names)}.`,
+      `names \`${name}\`, which ${not}.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} ${it} ${quoted(names)}.`,
     );
   };
   const body = model.body;
   for (const [index, name] of (body.mergeKey ?? []).entries()) {
     missing(`/body/mergeKey/${index}`, name);
+  }
+  if (body.history?.at !== undefined) missing("/body/history/at", body.history.at);
+  for (const [index, name] of (body.history?.track ?? []).entries()) {
+    missing(`/body/history/track/${index}`, name);
   }
   for (const name of Object.keys(body.columns ?? {})) missing(`/body/columns/${name}`, name);
   if (body.display !== undefined) missing("/body/display", body.display);
@@ -914,10 +1118,15 @@ export function modelsOf(
     ...[...(options.tables ?? [])].filter((path) => !paths.has(path)),
   ]);
   const beside = [...(options.models ?? [])].filter((path) => !paths.has(path));
+  // The data sources an extract may name: the ones the manifests declare.
+  const sources = new Set(
+    manifests.filter((manifest) => manifest.kind === "data_source").map((one) => one.path),
+  );
   return {
     models,
     scope: {
       tables,
+      sources,
       ...(beside.length > 0 ? { models: new Set(beside) } : {}),
       ...(options.repository ? { repository: true } : {}),
     },
