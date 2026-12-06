@@ -234,7 +234,8 @@ export function envDeclarations(manifests: readonly TypedManifest[]): string {
       case "model": {
         // A derived table (decision 0013): read like any table, written only by its model, so
         // nothing may be given to insert or update. A SQL model's columns are its SELECT's, which
-        // only Postgres can describe, so a row's values are not typed here. A code model's are its
+        // only Postgres can describe, so a row's values are not typed here, nor are an extract's,
+        // which only a worker reading its source can (decision 0018). A code model's are its
         // declared output's, typed by the one map (decision 0017), each of which may be empty.
         const notes = (isObject(body.columns) ? body.columns : {}) as Record<
           string,

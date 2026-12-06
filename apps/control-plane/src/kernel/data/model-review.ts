@@ -1,11 +1,17 @@
 import { sql } from "@volvel/db";
-import type { ModelBody, ModelWriteMode, TablePolicy } from "@volvel/manifest";
-import { checkModels } from "@volvel/sql";
+import {
+  isExtractModel,
+  type ModelBody,
+  type ModelWriteMode,
+  type TablePolicy,
+} from "@volvel/manifest";
+import { checkModels, extractShape } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { workspaceReferences } from "../references.js";
 import { workspaceSchema } from "./apply.js";
 import { numericColumns } from "./derived.js";
 import type { CatalogTable } from "./plan.js";
+import { lastDescriptions, refKey, unansweredReads } from "./source-descriptions.js";
 
 /**
  * The deploy review's part for models (#407): for each model a deploy changes, what changed in
@@ -102,6 +108,8 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["source", "code"],
   ["output", "declared output"],
   ["reads", "tables it reads"],
+  // An extract's (decision 0018): the source table it copies, and how.
+  ["extract", "source table"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
   ["history", "how versions are kept"],
@@ -418,6 +426,49 @@ export async function reviewModels(
     return Number(count.rows[0]?.n ?? 0);
   };
 
+  // What a worker last read of the source tables the extracts name (decision 0018 §5).
+  const extracts = present.flatMap((one) =>
+    one.after?.extract
+      ? [{ source: one.after.extract.source, table: one.after.extract.table }]
+      : [],
+  );
+  const tenant =
+    extracts.length > 0
+      ? (
+          await trx
+            .selectFrom("workspace")
+            .select("tenant_id")
+            .where("id", "=", workspaceId)
+            .executeTakeFirstOrThrow()
+        ).tenant_id
+      : "";
+  const at = { tenantId: tenant, workspaceId };
+  const described = await lastDescriptions(trx, at, extracts);
+  const unanswered = await unansweredReads(trx, at, extracts);
+  const extractLines = async (body: ModelBody) => {
+    if (!isExtractModel(body)) return undefined;
+    const ref = { source: body.extract.source, table: body.extract.table };
+    const last = described.get(refKey(ref));
+    if (!last?.table) return undefined;
+    const notes: string[] = [];
+    const day = last.at.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
+    const missed = unanswered.get(refKey(ref));
+    if (missed) {
+      notes.push(
+        `Columns as last read from ${ref.source} on ${day}; ${missed.status === "failed" ? `a worker could not read them again: ${missed.error ?? "it failed"}` : "no worker answered to read them again"}.`,
+      );
+    } else if (!last.here) {
+      notes.push(
+        `Columns as read from ${ref.source} for another workspace on ${day}: a worker of this workspace has not read them.`,
+      );
+    }
+    return { table: extractShape(body.extract, last.table).lines, notes };
+  };
+
   const reviews: ModelReview[] = [];
   const seen = new Set<string>();
   const review = async (
@@ -478,6 +529,11 @@ export async function reviewModels(
         if (check && "note" in check) notes.push(check.note);
       }
     }
+    // An extract's lines: how its source's types are kept, and how old what it was made from is.
+    // Its input, the source, has no row rules: whoever may read the source reads every row of it,
+    // as its pages show it, so its table's rules are never looser than the source's (#505).
+    const extracted = one.change === "inputs" ? undefined : await extractLines(one.after);
+    if (extracted) notes.push(...extracted.notes);
     reviews.push({
       path: one.path,
       ...("from" in one && one.from !== undefined ? { from: one.from } : {}),
@@ -496,6 +552,7 @@ export async function reviewModels(
               `${numeric.length === 1 ? "Column" : "Columns"} ${codes(numeric)} ${numeric.length === 1 ? "is" : "are"} numeric in the SQL and kept as a number, which holds about 15 significant digits. Where every digit matters, round ${numeric.length === 1 ? "it" : "them"} in the SQL, or cast to text.`,
             ]
           : []),
+        ...(extracted?.table ?? []),
       ],
       warnings,
       notes,

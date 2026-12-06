@@ -21,6 +21,7 @@ import {
   saveDraft,
 } from "../kernel/authoring.js";
 import { dashboardsNaming } from "../kernel/dashboard-queries.js";
+import { describeExtracts } from "../kernel/data/source-descriptions.js";
 import { describeChange } from "../kernel/describe.js";
 import {
   enterDrafts,
@@ -1151,6 +1152,12 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           await mayWriteCode(ctx, workspace);
         }
         await requireStanding(kernel, ctx, workspace, drafts, { deploying: true });
+        // An extract's columns are read by a worker, before the deploy's transaction (decision 0018).
+        await describeExtracts(
+          kernel,
+          { tenantId: workspace.tenantId, workspaceId: workspace.id },
+          drafts.filter((draft) => !draft.deleted),
+        );
         const result = await ctx.mutate((trx, audit) =>
           deployDrafts(kernel, trx, audit, workspace, ctx.principal, {
             paths: body.paths,

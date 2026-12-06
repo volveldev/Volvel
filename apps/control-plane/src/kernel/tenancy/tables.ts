@@ -306,6 +306,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "never",
   },
+  // What a worker last read of a data source's table (decision 0018): read again by a worker of
+  // wherever the tenant is deployed, against the database bound there.
+  {
+    table: "data_source_description",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["workspace_id", "source", "table_name"],
+    export: "never",
+  },
   {
     table: "step_run",
     ofTenant: (id) => sql`t.flow_run_id in (select id from flow_run where tenant_id = ${id})`,

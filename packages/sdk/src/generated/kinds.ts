@@ -1438,6 +1438,23 @@ export type ModelBody = {
   })[];
   /** The model's previous path. Its derived table and the rows it holds go with it. */
   renamedFrom?: string;
+  /** For an extract model: a table of a data source, copied into the derived table, so that SQL models can join it. A worker reads the source (decision 0018), and the deploy makes the derived table's columns from what a worker last read of the source table. An extract has no `sql`. */
+  extract?: {
+    /** The data source, by path. It must be bound in the workspace. */
+    source: string;
+    /** The table of the source to copy, by its name in the schema the source is bound to: `visit`. */
+    table: string;
+    /** The source table's columns to copy, by their names there. Left out, every column a table's column can hold: a column of a type none can (`bytea`) is left out, and the deploy review says so. */
+    columns?: string[];
+    /** A name in the derived table for a source column, by the source's name: `updated_at: changed_at`. `id`, `created_at` and `updated_at` are the derived table's own columns, so a source column with one of those names is given another here. Every other name of the model (`mergeKey`, `incremental.by`, tests, notes) is the derived table's. */
+    rename?: {
+      [name: string]: string;
+    };
+    /** The time zone a source column of times without a time zone (`timestamp`) is in, by the source's name: `seen_at: America/Los_Angeles`. Left out, such a column is read as UTC, and the deploy review says so. */
+    zones?: {
+      [name: string]: string;
+    };
+  };
 };
 
 /** The body of a query resource's file, version 1. */
