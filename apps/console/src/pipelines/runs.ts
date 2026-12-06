@@ -22,6 +22,8 @@ export interface PipelineRun {
   from: string;
   startedBy?: { type: string; id: string | null };
   retryOf: string | null;
+  /** It read every row, and replaced each table whole (decision 0019 §5). */
+  fullRefresh?: boolean;
   error: string | null;
   bundleVersion: number | null;
   counts?: Record<string, number>;
@@ -54,10 +56,36 @@ export interface ModelRun {
   } | null;
   tests: DerivedTestResult[] | null;
   inputMarks: Record<string, number> | null;
+  /**
+   * For an incremental model: the column it read by, the window it read (from, included, to, not
+   * included; both null when it read every row), and the highest value its table held after.
+   */
+  window?: ModelRunWindow | null;
   error: { code: string; message: string } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+}
+
+/** The rows an incremental model's run read, as Postgres writes its column's type. */
+export interface ModelRunWindow {
+  by: string;
+  from: string | null;
+  to: string | null;
+  watermark: string | null;
+}
+
+/**
+ * A bound or a watermark as Postgres wrote it, for a person: a time (`2026-12-05 19:58:00+00`) as
+ * an instant to show in the reader's zone; a day (`2026-12-05`) or a number as it is.
+ */
+export function windowValue(value: string): { time: string } | { text: string } {
+  const found = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/.exec(
+    value,
+  );
+  if (!found) return { text: value };
+  const [, date, time, hours, minutes] = found;
+  return { time: `${date}T${time}${hours}:${minutes ?? "00"}` };
 }
 
 export interface PipelineRunDetail {
@@ -66,11 +94,19 @@ export interface PipelineRunDetail {
 }
 
 /** What the run asked for, in words. */
-export function askedFor(run: Pick<PipelineRun, "model" | "models" | "downstream" | "to">): string {
-  if (run.to.length > 0) return `${run.model}, to ${run.to.join(", ")}`;
-  if (run.downstream) return `${run.model}, and every model that reads it`;
-  if (run.models.length > 1) return listOf(run.models);
-  return run.model;
+export function askedFor(
+  run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh">,
+): string {
+  const asked =
+    run.to.length > 0
+      ? `${run.model}, to ${run.to.join(", ")}`
+      : run.downstream
+        ? `${run.model}, and every model that reads it`
+        : run.models.length > 1
+          ? listOf(run.models)
+          : run.model;
+  // Every row read, and each table replaced whole (decision 0019 §5).
+  return run.fullRefresh ? `${asked}, as a full refresh` : asked;
 }
 
 /** What cancelling a pipeline run does, said before it is done. */

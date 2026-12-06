@@ -135,6 +135,7 @@ const examples: Record<string, ResourceDefinition[]> = {
       sql: "select day, region, sum(total) as total from orders group by day, region",
       writeMode: "merge",
       mergeKey: ["day", "region"],
+      incremental: { by: "day", lookback: "3 days" },
       columns: { total: { description: "x", references: "orders" } },
       display: "region",
       rules: {

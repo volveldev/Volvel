@@ -148,6 +148,58 @@ test("what a run asked for, in words", () => {
   expect(askedFor({ ...run, downstream: true })).toBe("a, and every model that reads it");
   expect(askedFor({ ...run, to: ["c"] })).toBe("a, to c");
   expect(askedFor({ ...run, models: ["a", "b"] })).toBe("a and b");
+  expect(askedFor({ ...run, fullRefresh: true })).toBe("a, as a full refresh");
+});
+
+test("an incremental model's run says which rows it read and the highest value it kept (#522)", async () => {
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun,
+      modelRuns: [
+        modelRun({
+          id: "m1",
+          path: "sales/rows",
+          table: "sales/rows",
+          writeMode: "merge",
+          rows: { given: 3, inserted: 1, updated: 1, deleted: 0, read: { orders: 3 } },
+          window: {
+            by: "changed_at",
+            from: "2026-12-03 19:00:00+00",
+            to: "2026-12-05 20:00:00.5+00",
+            watermark: "2026-12-05 19:58:00+00",
+          },
+        }),
+        modelRun({
+          id: "m2",
+          path: "sales/daily",
+          table: "sales/daily",
+          position: 1,
+          rows: { given: 3, inserted: 3, updated: 0, deleted: 0, read: { orders: 3 } },
+          window: { by: "day", from: null, to: null, watermark: "2026-12-05" },
+        }),
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m1" />);
+  const panel = await screen.findByRole("region", { name: /sales\/rows/ });
+  expect(within(panel).getByText("Rows read")).toBeTruthy();
+  expect(within(panel).getByText("changed_at")).toBeTruthy();
+  // Times are shown in the reader's zone, from the instant Postgres wrote.
+  const times = within(panel)
+    .getAllByRole("time")
+    .map((one) => one.getAttribute("datetime"));
+  expect(times).toContain("2026-12-03T19:00:00.000Z");
+  expect(times).toContain("2026-12-05T20:00:00.500Z");
+  expect(times).toContain("2026-12-05T19:58:00.000Z");
+  cleanup();
+
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m2" />);
+  const daily = await screen.findByRole("region", { name: /sales\/daily/ });
+  expect(
+    within(daily).getByText("Every row: its table held no value of day to start from"),
+  ).toBeTruthy();
+  expect(within(daily).getByText("2026-12-05")).toBeTruthy();
 });
 
 test("a failed cascade opens on the model that failed: its tests, failing rows and statement", async () => {

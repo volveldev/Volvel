@@ -33,6 +33,8 @@ export interface ModelBody {
   sql: string;
   writeMode?: WriteMode;
   mergeKey?: string[];
+  /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
+  incremental?: { by: string; lookback?: string | number };
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   rules?: Rules;
@@ -72,6 +74,7 @@ export function tidyModel(body: ModelBody): ModelBody {
   if (body.writeMode && body.writeMode !== "replace") out.writeMode = body.writeMode;
   if (body.writeMode === "merge" && body.mergeKey && body.mergeKey.length > 0)
     out.mergeKey = body.mergeKey;
+  if (body.incremental?.by) out.incremental = body.incremental;
   const columns = Object.fromEntries(
     Object.entries(body.columns ?? {})
       .map(([name, note]) => [

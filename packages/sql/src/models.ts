@@ -1,6 +1,7 @@
 import {
   type BundleManifest,
   fileAt,
+  lookbackParts,
   MODEL_KIND,
   type ModelBody,
   type ModelPlace,
@@ -24,6 +25,7 @@ import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./p
  * - it does not read its own table, and no models read each other in a circle;
  * - its path is not a custom table's: the derived table is at the model's path;
  * - a merge has a key, and only a merge has one;
+ * - an incremental model merges or replaces, never appends (decision 0019 §4);
  * - the columns it gives are named, once each, with names a column may have,
  *   and none of them is `id`, `created_at` or `updated_at`;
  * - every column the body names (mergeKey, notes, display, indexes, rules, tests)
@@ -383,6 +385,12 @@ function checkBody(
       `Only a merge takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
     );
   }
+  if (body.incremental && writeMode === "append") {
+    say(
+      "/body/incremental",
+      "An incremental model merges or replaces the rows it reads: appending them would add again each row its lookback reads again. Make it `writeMode: merge`, with a `mergeKey`, or `writeMode: replace` to replace the rows of each run's window.",
+    );
+  }
   for (const [name, column] of Object.entries(body.columns ?? {})) {
     const target = column.references;
     if (target === undefined) continue;
@@ -528,6 +536,7 @@ function checkColumns(
   }
   for (const name of Object.keys(body.columns ?? {})) missing(`/body/columns/${name}`, name);
   if (body.display !== undefined) missing("/body/display", body.display);
+  if (body.incremental) missing("/body/incremental/by", body.incremental.by);
   for (const [at, index] of (body.indexes ?? []).entries()) {
     for (const [place, name] of index.entries()) missing(`/body/indexes/${at}/${place}`, name);
   }
@@ -551,6 +560,75 @@ function checkColumns(
       missing(`/body/tests/${index}/column`, test.column);
     }
   });
+}
+
+/** The column types an incremental model may read by (decision 0019 §1). */
+export const INCREMENTAL_TYPES = ["timestamp", "date", "integer"] as const;
+export type IncrementalType = (typeof INCREMENTAL_TYPES)[number];
+
+/** What a run of an incremental model reads again below the highest value, as Postgres takes it. */
+export type Lookback =
+  | { type: "timestamp"; interval: string }
+  | { type: "date"; days: number }
+  | { type: "integer"; by: number };
+
+/**
+ * An incremental model's `by` and `lookback` against the type its column has, which is known once
+ * Postgres describes the SELECT (at deploy) or reads the table (at a run): the lookback a run
+ * reads again, or the problems, each with the field it is about. `type` is the table's column type
+ * (`timestamp`, `date`, `integer`, `number`, `text`…), and `shown` how Postgres writes it.
+ */
+export function incrementalLookback(
+  incremental: NonNullable<ModelBody["incremental"]>,
+  type: string,
+  shown = type,
+): { lookback: Lookback; problems: [] } | { problems: { field: string; message: string }[] } {
+  const { by, lookback } = incremental;
+  if (!(INCREMENTAL_TYPES as readonly string[]).includes(type)) {
+    return {
+      problems: [
+        {
+          field: "/body/incremental/by",
+          message: `\`${by}\` is ${shown}. A model reads past the highest value of a timestamp, a date or an integer column: choose one of those, or cast it, as \`${by}::date\`.`,
+        },
+      ],
+    };
+  }
+  const refuse = (message: string) => ({
+    problems: [{ field: "/body/incremental/lookback", message }],
+  });
+  if (type === "integer") {
+    if (lookback === undefined) {
+      return refuse(
+        `\`${by}\` is an integer, which has no lookback of its own: say how far below the highest value a run reads again, for rows that arrive late, as \`lookback: 1000\`.`,
+      );
+    }
+    if (typeof lookback !== "number") {
+      return refuse(
+        `\`${by}\` is an integer, so its lookback is a number, as \`lookback: 1000\`, not "${lookback}".`,
+      );
+    }
+    return { lookback: { type: "integer", by: lookback }, problems: [] };
+  }
+  const parts = typeof lookback === "string" ? lookbackParts(lookback) : undefined;
+  if (lookback !== undefined && !parts) {
+    return refuse(
+      `\`${by}\` is a ${type}, so its lookback is a duration, as \`lookback: 2 days\`${type === "timestamp" ? " or `6 hours`" : ""}, not ${JSON.stringify(lookback)}.`,
+    );
+  }
+  const { amount, unit } = parts ?? { amount: 1, unit: "day" as const };
+  if (type === "date") {
+    if (unit !== "day" && unit !== "week") {
+      return refuse(
+        `\`${by}\` is a date, which has no hours: look back by days, as \`lookback: 2 days\`.`,
+      );
+    }
+    return {
+      lookback: { type: "date", days: unit === "week" ? amount * 7 : amount },
+      problems: [],
+    };
+  }
+  return { lookback: { type: "timestamp", interval: `${amount} ${unit}s` }, problems: [] };
 }
 
 /**

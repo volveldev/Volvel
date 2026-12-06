@@ -5,6 +5,7 @@ import { COLUMN_TYPES, MODEL_KIND } from "@volvel/manifest";
 import { type Actor, mutate, type Trx } from "../audit.js";
 import type { PassphraseWrappedKey } from "../crypto.js";
 import { restoreRules, restoreStructure, workspaceSchema } from "../data/apply.js";
+import { modelIndexes } from "../data/derived.js";
 import { cleanEmail } from "../endusers.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -870,8 +871,13 @@ export async function importTenant(
           indexes?: string[][];
           writeMode?: string;
           mergeKey?: string[];
+          incremental?: { by: string };
         };
-        ofWorkspace.set(definition.path, body.indexes ?? []);
+        // A model's table keeps its own indexes too: one on an incremental model's `by`.
+        ofWorkspace.set(
+          definition.path,
+          definition.kind === MODEL_KIND ? modelIndexes(body) : (body.indexes ?? []),
+        );
         indexes.set(definition.workspace_id, ofWorkspace);
         if (definition.kind === MODEL_KIND && body.writeMode === "merge" && body.mergeKey) {
           const keyed = keys.get(definition.workspace_id) ?? new Map();
