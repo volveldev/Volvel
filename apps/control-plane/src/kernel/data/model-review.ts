@@ -115,7 +115,7 @@ export function modelFieldsChanged(before: ModelBody, after: ModelBody): string[
   return FIELDS.filter(([field]) => {
     if (field === "writeMode") return modeOf(before) !== modeOf(after);
     if (field === "mergeKey") return !same(keyOf(before), keyOf(after));
-    if (field === "sql") return before.sql.trim() !== after.sql.trim();
+    if (field === "sql") return (before.sql ?? "").trim() !== (after.sql ?? "").trim();
     return !same(before[field], after[field]);
   }).map(([, words]) => words);
 }
@@ -438,7 +438,8 @@ export async function reviewModels(
     const said = carry(one.change, one.before, one.after, rows);
     const columns = table ? columnSentences(modeOf(one.after), rows ?? 0, old, table) : [];
     // A numeric is kept as a number: said where the column is new, or its SQL is.
-    const sqlChanged = !one.before || one.before.sql.trim() !== one.after.sql.trim();
+    const sqlChanged =
+      !one.before || (one.before.sql ?? "").trim() !== (one.after.sql ?? "").trim();
     const numbers =
       sqlChanged || columns.length > 0
         ? await numericColumns(data, one.path, one.after, workspaceId)

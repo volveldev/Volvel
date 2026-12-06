@@ -58,6 +58,20 @@ export interface PostgresType {
   domain?: string | undefined;
 }
 
+/** A column of a source's table, as a worker's `describe-source` task reads it from the catalog. */
+export interface DescribedSourceColumn extends PostgresType {
+  name: string;
+  nullable: boolean;
+}
+
+/** A table of a source, as a worker last described it (decision 0018 §5). */
+export interface DescribedSourceTable {
+  name: string;
+  columns: DescribedSourceColumn[];
+  /** Its primary key, when that is one column. */
+  key: string | null;
+}
+
 /** What the one map answers for a type. */
 export interface SourceTypeAnswer {
   /** The column type it becomes, or `null` for one the platform cannot hold. */

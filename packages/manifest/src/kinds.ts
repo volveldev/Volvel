@@ -1707,6 +1707,8 @@ export function lookbackParts(
 export const MAX_MODEL_SQL_LENGTH = 20000;
 
 const modelColumn = { type: "string", pattern: columnName, maxLength: 55 };
+/** A name in a data source, as Postgres takes it without quotes: a table's or a column's. */
+const sourceName = { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_$]*$", maxLength: 63 };
 
 /**
  * A model: one SELECT over the workspace's tables, and how its result is
@@ -1966,8 +1968,52 @@ export const modelKind: KindDefinition = {
         description:
           "The model's previous path. Its derived table and the rows it holds go with it.",
       },
+      extract: {
+        type: "object",
+        description:
+          "For an extract model: a table of a data source, copied into the derived table, so that SQL models can join it. A worker reads the source (decision 0018), and the deploy makes the derived table's columns from what a worker last read of the source table. An extract has no `sql`.",
+        properties: {
+          source: {
+            ...path,
+            description: "The data source, by path. It must be bound in the workspace.",
+          },
+          table: {
+            ...sourceName,
+            description:
+              "The table of the source to copy, by its name in the schema the source is bound to: `visit`.",
+          },
+          columns: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: sourceName,
+            description:
+              "The source table's columns to copy, by their names there. Left out, every column a table's column can hold: a column of a type none can (`bytea`) is left out, and the deploy review says so.",
+          },
+          rename: {
+            type: "object",
+            propertyNames: sourceName,
+            additionalProperties: modelColumn,
+            maxProperties: 200,
+            description:
+              "A name in the derived table for a source column, by the source's name: `updated_at: changed_at`. `id`, `created_at` and `updated_at` are the derived table's own columns, so a source column with one of those names is given another here. Every other name of the model (`mergeKey`, `incremental.by`, tests, notes) is the derived table's.",
+          },
+          zones: {
+            type: "object",
+            propertyNames: sourceName,
+            additionalProperties: { type: "string", minLength: 1, maxLength: 64 },
+            maxProperties: 200,
+            description:
+              "The time zone a source column of times without a time zone (`timestamp`) is in, by the source's name: `seen_at: America/Los_Angeles`. Left out, such a column is read as UTC, and the deploy review says so.",
+          },
+        },
+        required: ["source", "table"],
+        additionalProperties: false,
+      },
     },
-    required: ["sql"],
+    // A model has `sql` or `extract`: which one, and the words when it has neither or both, are
+    // `checkModels`'s, so that the problem is said on the line of the file it is on.
     additionalProperties: false,
   },
 };
@@ -1996,7 +2042,8 @@ export interface ModelIncremental {
 /** The body of a `model` manifest, version 1. */
 export interface ModelBody {
   description?: string;
-  sql: string;
+  /** A SQL model's SELECT. An extract has none. */
+  sql?: string;
   /** Left out, `replace`. */
   writeMode?: ModelWriteMode;
   /** For `merge` only. */
@@ -2012,7 +2059,28 @@ export interface ModelBody {
   freshness?: { withinSeconds: number };
   tests?: ModelTest[];
   renamedFrom?: string;
+  /** An extract model's source table (decision 0018). An extract has no `sql`. */
+  extract?: ModelExtract;
 }
+
+/** An extract model's source table, and how its columns are copied (decision 0018). */
+export interface ModelExtract {
+  /** The data source, by path. */
+  source: string;
+  /** The table, in the schema the source is bound to. */
+  table: string;
+  /** The source columns copied, by their names there. Left out, all a column can hold. */
+  columns?: string[];
+  /** A derived table's name for a source column, by the source's name. */
+  rename?: Record<string, string>;
+  /** The time zone of a source column of times without a zone, by the source's name. UTC by default. */
+  zones?: Record<string, string>;
+}
+
+/** Whether a model is an extract: its rows are a data source's table, read by a worker. */
+export const isExtractModel = (
+  body: Pick<ModelBody, "extract">,
+): body is { extract: ModelExtract } => body.extract !== undefined;
 
 export const dataSourceKind: KindDefinition = {
   kind: "data_source",

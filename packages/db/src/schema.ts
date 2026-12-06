@@ -919,6 +919,18 @@ export interface LandingColumn {
   type: string;
 }
 
+/** What a worker last read of a data source's table, for an extract model (decision 0018 §5). */
+export interface DataSourceDescriptionTable {
+  tenant_id: string;
+  workspace_id: string;
+  source: string;
+  table_name: string;
+  /** The table's columns and key, or null when the source has no such table. */
+  description: unknown;
+  described_at: Date;
+  task_id: string | null;
+}
+
 /** The rows one attempt of a model run's work lands, before its write (decision 0016, #515). */
 export interface LandingSessionTable {
   id: string;
@@ -1819,6 +1831,7 @@ export interface PlatformSchema {
   flow_run: FlowRunTable;
   model_run: ModelRunTable;
   landing_session: LandingSessionTable;
+  data_source_description: DataSourceDescriptionTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
   data_model_write: DataModelWriteTable;

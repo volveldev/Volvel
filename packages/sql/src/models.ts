@@ -1,12 +1,16 @@
 import {
   type BundleManifest,
+  type DescribedSourceTable,
   fileAt,
+  isExtractModel,
   lookbackParts,
   MODEL_KIND,
   type ModelBody,
+  type ModelExtract,
   type ModelPlace,
   SYSTEM_COLUMNS,
 } from "@volvel/manifest";
+import { extractShape } from "./extract.js";
 import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./parse.js";
 
 /**
@@ -70,6 +74,22 @@ export interface ModelScope {
    * a table missing from it is said to be missing there.
    */
   repository?: boolean;
+  /**
+   * For an extract: the data sources declared, by path. Left out, any source is taken, as for a
+   * draft, which is checked again when it is deployed.
+   */
+  sources?: ReadonlySet<string>;
+  /**
+   * For an extract: the data sources bound in the workspace. Left out when that is not known, as
+   * in a repository, or not asked, as for a clone left unbound on purpose.
+   */
+  bound?: ReadonlySet<string>;
+  /**
+   * For an extract: its source table as a worker last read it, `null` when the source was read
+   * and has no such table, and `undefined` when it has not been read. Left out, nothing is known
+   * of the source's tables, as in a repository: the deploy checks them.
+   */
+  described?: (source: string, table: string) => DescribedSourceTable | null | undefined;
 }
 
 /** One thing wrong with a model. */
@@ -102,6 +122,11 @@ export interface ModelNode {
   inputs: ModelRead[];
   /** The columns its SELECT gives, in order. Only set when known without the database. */
   columns?: string[];
+  /**
+   * For an extract (decision 0018): the data source's table it copies, its one input. A source
+   * is not a node: the graph draws it beside the model (#527).
+   */
+  source?: { path: string; table: string };
 }
 
 /**
@@ -188,6 +213,30 @@ export async function checkModels(
     const body = model.body;
     const writeMode = body.writeMode ?? "replace";
     checkBody(model, scope, modelPaths, say);
+    if (isExtractModel(body)) {
+      // An extract (decision 0018): its one input is its source's table, and its columns are what
+      // a worker last read of it, through the one type map.
+      const columns = checkExtract(model, body.extract, scope, say);
+      reads.set(model.path, []);
+      nodes.push({
+        path: model.path,
+        folder: folderOf(model.path),
+        writeMode,
+        inputs: [],
+        source: { path: body.extract.source, table: body.extract.table },
+        ...(columns ? { columns } : {}),
+      });
+      continue;
+    }
+    if (body.sql === undefined) {
+      say(
+        "/body/sql",
+        "A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, or a data source's table, as `extract: { source, table }`.",
+      );
+      reads.set(model.path, []);
+      nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs: [] });
+      continue;
+    }
 
     let checked: CheckedQuery | undefined;
     try {
@@ -455,6 +504,81 @@ function checkBody(
 }
 
 /**
+ * An extract's own checks (decision 0018): it has no SQL; its source is declared and bound; it
+ * has no `inputs` trigger, since a source has no change marks; and, once a worker has read its
+ * source table, the table and columns are there, and every name the body gives is a column it
+ * copies. The derived table's columns, in order, when they are known.
+ */
+function checkExtract(
+  model: ModelInput,
+  extract: ModelExtract,
+  scope: ModelScope,
+  say: (field: string, message: string) => void,
+): string[] | undefined {
+  const body = model.body;
+  if (body.sql !== undefined) {
+    say(
+      "/body/sql",
+      "An extract's rows are its data source's table, so it has no `sql`. Take `sql` out, or take `extract` out to make it a SQL model.",
+    );
+  }
+  const where = scope.repository ? "this repository" : "this workspace";
+  if (scope.sources && !scope.sources.has(extract.source)) {
+    const near = nearestNames(extract.source, scope.sources);
+    say(
+      "/body/extract/source",
+      `There is no data source "${extract.source}" in ${where}.${near.length > 0 ? ` Did you mean ${listed(near.map((one) => `"${one}"`))}?` : ""}`,
+    );
+    return undefined;
+  }
+  if (scope.bound && !scope.bound.has(extract.source)) {
+    say(
+      "/body/extract/source",
+      `The data source "${extract.source}" is not set up in ${where}: a worker has nothing to read. Set up its connection under Data, Data sources.`,
+    );
+  }
+  (body.triggers ?? []).forEach((trigger, index) => {
+    if (trigger.type === "inputs") {
+      say(
+        `/body/triggers/${index}`,
+        "A data source does not say when its tables change, so an extract cannot run when its inputs change. Run it on a schedule, as `type: schedule`, or by hand.",
+      );
+    }
+  });
+  const table = scope.described?.(extract.source, extract.table);
+  if (table === null) {
+    say(
+      "/body/extract/table",
+      `There is no table "${extract.table}" in the data source "${extract.source}", as a worker last read it.`,
+    );
+    return undefined;
+  }
+  if (!table) return undefined;
+  const shape = extractShape(extract, table);
+  for (const problem of shape.problems) say(problem.field, problem.message);
+  const names = shape.columns.map((column) => column.name);
+  checkColumns(
+    model,
+    {
+      sql: "",
+      tables: [],
+      reads: [],
+      parameters: 0,
+      columns: names.map((name) => ({ name, named: true })),
+    },
+    say,
+  );
+  if (body.incremental) {
+    const by = shape.columns.find((column) => column.name === body.incremental?.by);
+    if (by) {
+      const found = incrementalLookback(body.incremental, by.type, by.sourceType);
+      for (const problem of found.problems) say(problem.field, problem.message);
+    }
+  }
+  return names;
+}
+
+/**
  * The same checks of a model's columns as `checkModels` makes, on the names Postgres gives
  * them when the model is deployed (#399): for a SELECT with a `*`, whose columns are known only
  * then, and for any other, as the last word.
@@ -525,9 +649,10 @@ function checkColumns(
   const missing = (field: string, name: string) => {
     if (given.has(name)) return;
     const near = nearestNames(name, names, 1);
+    const extract = isExtractModel(model.body);
     say(
       field,
-      `names \`${name}\`, which the SELECT does not give.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} It gives ${quoted(names)}.`,
+      `names \`${name}\`, which ${extract ? "the extract does not copy" : "the SELECT does not give"}.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} It ${extract ? "copies" : "gives"} ${quoted(names)}.`,
     );
   };
   const body = model.body;
@@ -754,10 +879,15 @@ export function modelsOf(
     ...[...(options.tables ?? [])].filter((path) => !paths.has(path)),
   ]);
   const beside = [...(options.models ?? [])].filter((path) => !paths.has(path));
+  // The data sources an extract may name: the ones the manifests declare.
+  const sources = new Set(
+    manifests.filter((manifest) => manifest.kind === "data_source").map((one) => one.path),
+  );
   return {
     models,
     scope: {
       tables,
+      sources,
       ...(beside.length > 0 ? { models: new Set(beside) } : {}),
       ...(options.repository ? { repository: true } : {}),
     },

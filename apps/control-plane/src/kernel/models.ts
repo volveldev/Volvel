@@ -280,7 +280,10 @@ export interface TableLineage {
     model: string;
     writeMode: "replace" | "append" | "merge";
     mergeKey?: string[];
-    sql: string;
+    /** A SQL model's SELECT. An extract has none. */
+    sql?: string;
+    /** For an extract: the data source's table it copies (decision 0018). */
+    extract?: { source: string; table: string };
   };
   /** What the model's SQL reads: a custom table, another model's derived table, or neither. */
   inputs?: { name: string; kind: "model" | "table" | "unknown" }[];
@@ -318,7 +321,10 @@ export async function tableLineage(
       model: table,
       writeMode: body.writeMode ?? "replace",
       ...(body.mergeKey ? { mergeKey: [...body.mergeKey] } : {}),
-      sql: body.sql,
+      ...(body.sql !== undefined ? { sql: body.sql } : {}),
+      ...(body.extract
+        ? { extract: { source: body.extract.source, table: body.extract.table } }
+        : {}),
     },
     inputs: (node?.inputs ?? []).map((one) => ({ name: one.name, kind: one.kind })),
     readers,

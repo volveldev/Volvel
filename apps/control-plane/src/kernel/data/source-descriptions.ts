@@ -1,0 +1,308 @@
+/**
+ * What a worker last read of a data source's tables (decision 0018 §5). An extract model's derived
+ * table is made from it: the control plane never reads the source to know its columns. A deploy
+ * asks a worker to read them again, in a `describe-source` task, when an extract is new or names
+ * another source, table or columns, or when nothing has been read of its table here, and waits a
+ * while for the answer. With no worker to answer, the deploy uses what was read last, and says so.
+ */
+import { sql } from "@volvel/db";
+import {
+  type DescribedSourceTable,
+  isExtractModel,
+  MODEL_KIND,
+  type ModelBody,
+} from "@volvel/manifest";
+import type { Db, Trx } from "../audit.js";
+import type { Kernel } from "../kernel.js";
+import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
+
+/** How long a deploy waits for a worker to read the source tables its extracts name. */
+export const DESCRIBE_WAIT_MS = 30_000;
+/** How often the deploy looks to see whether the worker has answered. */
+const POLL_MS = 250;
+
+/** A source table, as an extract names it. */
+export interface SourceTableRef {
+  source: string;
+  table: string;
+}
+
+/** What was last read of a source table. */
+export interface LastDescription {
+  /** The table, or null when the source was read and has no such table. */
+  table: DescribedSourceTable | null;
+  at: Date;
+  /** Whether it was read for this workspace, and not borrowed from another of the tenant's. */
+  here: boolean;
+}
+
+/** A source table's key in a map. */
+export const refKey = (ref: SourceTableRef) => `${ref.source}\u0000${ref.table}`;
+
+/** What a worker answered, if it is a description: names and types, of a size the platform keeps. */
+function describedTables(result: unknown): DescribedSourceTable[] | undefined {
+  const tables = (result as { tables?: unknown } | null)?.tables;
+  if (!Array.isArray(tables)) return undefined;
+  const text = (value: unknown, most = 63): value is string =>
+    typeof value === "string" && value.length > 0 && value.length <= most;
+  const found: DescribedSourceTable[] = [];
+  for (const table of tables.slice(0, 500)) {
+    const { name, columns, key } = (table ?? {}) as Record<string, unknown>;
+    if (!text(name) || !Array.isArray(columns) || columns.length > 1600) continue;
+    const kept = columns.flatMap((column) => {
+      const one = (column ?? {}) as Record<string, unknown>;
+      if (!text(one.name) || !text(one.type)) return [];
+      return [
+        {
+          name: one.name,
+          type: one.type,
+          typtype: text(one.typtype, 1) ? one.typtype : "b",
+          category: text(one.category, 1) ? one.category : "U",
+          ...(text(one.domain) ? { domain: one.domain } : {}),
+          nullable: one.nullable !== false,
+        },
+      ];
+    });
+    found.push({ name, columns: kept, key: text(key) ? key : null });
+  }
+  return found;
+}
+
+// A worker's answer is kept as the last description of each table it was asked about: a table it
+// was asked about and did not find is kept as missing, so that the check can say so.
+onTaskEnded("describe-source", async (_kernel, task, outcome, db) => {
+  if (!("result" in outcome)) return;
+  const source = task.request.source;
+  const tables = describedTables(outcome.result);
+  if (typeof source !== "string" || !tables) return;
+  const asked = Array.isArray(task.request.tables)
+    ? (task.request.tables as unknown[]).filter((one): one is string => typeof one === "string")
+    : tables.map((table) => table.name);
+  const at = new Date();
+  for (const name of asked) {
+    const table = tables.find((one) => one.name === name) ?? null;
+    await db
+      .insertInto("data_source_description")
+      .values({
+        tenant_id: task.tenant_id,
+        workspace_id: task.workspace_id,
+        source,
+        table_name: name,
+        description: table === null ? null : JSON.stringify(table),
+        described_at: at,
+        task_id: task.id,
+      })
+      .onConflict((conflict) =>
+        conflict.columns(["workspace_id", "source", "table_name"]).doUpdateSet({
+          description: table === null ? null : JSON.stringify(table),
+          described_at: at,
+          task_id: task.id,
+        }),
+      )
+      .execute();
+  }
+});
+
+/**
+ * What was last read of each source table: in this workspace, or else in another of the tenant's
+ * (a clone, or a workspace promoted from), whose source should have the same tables.
+ */
+export async function lastDescriptions(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  refs: readonly SourceTableRef[],
+): Promise<Map<string, LastDescription>> {
+  const found = new Map<string, LastDescription>();
+  if (refs.length === 0) return found;
+  const rows = await db
+    .selectFrom("data_source_description")
+    .select(["workspace_id", "source", "table_name", "description", "described_at"])
+    .where("tenant_id", "=", at.tenantId)
+    .where(
+      "source",
+      "in",
+      refs.map((ref) => ref.source),
+    )
+    .where(
+      "table_name",
+      "in",
+      refs.map((ref) => ref.table),
+    )
+    .execute();
+  // This workspace's first, then the newest.
+  rows.sort(
+    (a, b) =>
+      Number(b.workspace_id === at.workspaceId) - Number(a.workspace_id === at.workspaceId) ||
+      b.described_at.getTime() - a.described_at.getTime(),
+  );
+  for (const row of rows) {
+    const key = refKey({ source: row.source, table: row.table_name });
+    if (found.has(key)) continue;
+    found.set(key, {
+      table: (row.description as DescribedSourceTable | null) ?? null,
+      at: row.described_at,
+      here: row.workspace_id === at.workspaceId,
+    });
+  }
+  return found;
+}
+
+/** The pool of workers that reads a data source: its `worker:`, or the default pool. */
+async function poolOf(db: Db | Trx, workspaceId: string, source: string) {
+  const row = await db
+    .selectFrom("resource")
+    .select(sql<string | null>`body->>'worker'`.as("pool"))
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", "data_source")
+    .where("path", "=", source)
+    .executeTakeFirst();
+  return row?.pool ?? null;
+}
+
+/** The extracts among models, each with the source table it names. */
+export function extractsOf(
+  models: readonly { kind?: string; path: string; body: unknown }[],
+): { path: string; body: ModelBody & { extract: NonNullable<ModelBody["extract"]> } }[] {
+  return models.flatMap((one) => {
+    if (one.kind !== undefined && one.kind !== MODEL_KIND) return [];
+    const body = one.body as ModelBody;
+    return isExtractModel(body) ? [{ path: one.path, body }] : [];
+  });
+}
+
+/** The fields of an extract whose change asks the source to be read again. */
+const readOf = (body: ModelBody | undefined) =>
+  body?.extract
+    ? JSON.stringify([body.extract.source, body.extract.table, body.extract.columns ?? null])
+    : undefined;
+
+/**
+ * Asks a worker to read the source tables the extracts name, where that is needed, and waits up
+ * to `waitMs` for the answers. Needed: an extract that is new, or names another source, table or
+ * columns than the one deployed, or whose table nothing has been read of in this workspace. A
+ * source not bound in the workspace is not asked: there is nothing a worker could read.
+ *
+ * The tasks are queued and committed on their own, before the deploy's transaction, so that a
+ * worker can take them while the deploy waits. A task no worker takes in time stays queued for
+ * its kind's wait (10 minutes): a worker that starts then reads the table, for the next deploy.
+ */
+export async function describeExtracts(
+  kernel: Kernel,
+  at: { tenantId: string; workspaceId: string },
+  models: readonly { kind?: string; path: string; body: unknown }[],
+  options: { waitMs?: number; force?: boolean } = {},
+): Promise<TaskRow[]> {
+  const extracts = extractsOf(models);
+  if (extracts.length === 0) return [];
+  const deployed = await kernel.db
+    .selectFrom("resource")
+    .select(["path", "body"])
+    .where("workspace_id", "=", at.workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .where(
+      "path",
+      "in",
+      extracts.map((one) => one.path),
+    )
+    .execute();
+  const before = new Map(deployed.map((row) => [row.path, row.body as unknown as ModelBody]));
+  const refs = extracts.map((one) => ({
+    source: one.body.extract.source,
+    table: one.body.extract.table,
+  }));
+  const last = await lastDescriptions(kernel.db, at, refs);
+  const bound = new Set(
+    (
+      await kernel.db
+        .selectFrom("data_source_binding")
+        .select("path")
+        .where("workspace_id", "=", at.workspaceId)
+        .where("tenant_id", "=", at.tenantId)
+        .execute()
+    ).map((row) => row.path),
+  );
+  // One task for each source, naming each of its tables that needs reading.
+  const wanted = new Map<string, Set<string>>();
+  for (const one of extracts) {
+    const { source, table } = one.body.extract;
+    if (!bound.has(source)) continue;
+    const changed = readOf(before.get(one.path)) !== readOf(one.body);
+    const known = last.get(refKey({ source, table }));
+    if (!options.force && !changed && known?.here) continue;
+    wanted.set(source, (wanted.get(source) ?? new Set()).add(table));
+  }
+  if (wanted.size === 0) return [];
+  const given = new Map(
+    models
+      .filter((one) => one.kind === "data_source")
+      .map((one) => [one.path, (one.body as { worker?: string }).worker ?? null]),
+  );
+  const queued: TaskRow[] = [];
+  for (const [source, tables] of wanted) {
+    queued.push(
+      await queueTask(kernel.db, {
+        tenantId: at.tenantId,
+        workspaceId: at.workspaceId,
+        // The pool the source names in what is being deployed, else in what is deployed now.
+        pool: given.has(source)
+          ? (given.get(source) ?? null)
+          : await poolOf(kernel.db, at.workspaceId, source),
+        kind: "describe-source",
+        subject: source,
+        request: { source, tables: [...tables].sort() },
+      }),
+    );
+  }
+  // Waits for every task to end, or for the time to run out.
+  const deadline = Date.now() + (options.waitMs ?? DESCRIBE_WAIT_MS);
+  const ids = queued.map((task) => task.id);
+  for (;;) {
+    const open = await kernel.db
+      .selectFrom("task")
+      .select("id")
+      .where("id", "in", ids)
+      .where("status", "in", ["queued", "running"])
+      .execute();
+    if (open.length === 0 || Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+  }
+  return queued;
+}
+
+/**
+ * Why the last read of a source table is not new: the latest task asked to read it again, and
+ * did not, since that description. `undefined` when the description is the latest word.
+ */
+export async function unansweredReads(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  refs: readonly SourceTableRef[],
+): Promise<Map<string, { status: string; error?: string }>> {
+  const found = new Map<string, { status: string; error?: string }>();
+  if (refs.length === 0) return found;
+  const tasks = await db
+    .selectFrom("task")
+    .select(["status", "request", "error", "created_at"])
+    .where("tenant_id", "=", at.tenantId)
+    .where("workspace_id", "=", at.workspaceId)
+    .where("kind", "=", "describe-source")
+    .where("created_at", ">", sql<Date>`now() - interval '1 day'`)
+    .orderBy("created_at", "desc")
+    .limit(200)
+    .execute();
+  for (const ref of refs) {
+    const key = refKey(ref);
+    const latest = tasks.find((task) => {
+      const request = task.request as { source?: unknown; tables?: unknown };
+      return (
+        request.source === ref.source &&
+        Array.isArray(request.tables) &&
+        request.tables.includes(ref.table)
+      );
+    });
+    if (!latest || latest.status === "succeeded") continue;
+    const error = (latest.error as { message?: string } | null)?.message;
+    found.set(key, { status: latest.status, ...(error ? { error } : {}) });
+  }
+  return found;
+}
