@@ -75,6 +75,8 @@ export const ALLOWED = {
     // The worker host starts workers, each as a user of its own, and ends what they leave.
     "packages/worker/src/host.ts": 1,
     "packages/worker/src/sweep.ts": 1,
+    // And loads the per-user nftables sets that open a tenant's data sources to its worker (decision 0018).
+    "packages/worker/src/reach.ts": 1,
     // The worker runs each attempt of a script in a process of its own.
     "packages/worker/src/worker.ts": 1,
   },

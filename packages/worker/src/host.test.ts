@@ -7,12 +7,21 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { WorkerHost } from "./host.js";
+import { type Reach, SlotReach } from "./reach.js";
 
 const TOKEN = "host-token-".padEnd(40, "x");
 let scratch: string;
 let server: Server;
 let url: string;
-let leases: { id: string; tenantId: string; token: string; idleExitSeconds: number }[];
+let leases: {
+  id: string;
+  tenantId: string;
+  token: string;
+  idleExitSeconds: number;
+  reach?: Reach[];
+}[];
+/** What `/leases/:id/reach` answers. */
+let reachNow: Reach[] = [];
 let ended: string[];
 let routeOff = false;
 let asked = 0;
@@ -37,6 +46,10 @@ beforeEach(async () => {
     if (request.url === "/api/v1/worker-host/lease") {
       response.setHeader("content-type", "application/json");
       return response.end(JSON.stringify({ lease: leases.shift() ?? null }));
+    }
+    if (/^\/api\/v1\/worker-host\/leases\/[^/]+\/reach$/.test(request.url ?? "")) {
+      response.setHeader("content-type", "application/json");
+      return response.end(JSON.stringify({ reach: reachNow }));
     }
     const done = /^\/api\/v1\/worker-host\/leases\/([^/]+)\/ended$/.exec(request.url ?? "");
     if (done) {
@@ -335,5 +348,138 @@ describe("the worker host", () => {
     children[0]?.kill("SIGTERM");
     for (let i = 0; i < 100 && ended.length === 0; i++) await sleep(50);
     expect(ended).toEqual(["lease-1"]);
+  });
+
+  test("a tenant's private sources are opened to its own worker's user, and closed before the user is given again (decision 0018)", async () => {
+    leases = [
+      {
+        id: "lease-1",
+        tenantId: "tenant-1",
+        token: "vxw_tenant-1",
+        idleExitSeconds: 7,
+        reach: [
+          { host: "records.corp", port: 5432 },
+          { host: "10.9.0.4", port: 6432 },
+        ],
+      },
+    ];
+    reachNow = [{ host: "10.20.0.8", port: 5433 }];
+    const loaded: string[] = [];
+    const reach = new SlotReach({
+      allow: "10.20.0.0/16, records.corp",
+      tableLoaded: async () => true,
+      nft: async (statements) => {
+        loaded.push(statements);
+      },
+      resolve: async (host) => (host === "records.corp" ? ["10.20.0.5"] : [host]),
+      ownAddresses: () => [],
+    });
+    // A worker that lives long enough for one refresh of what its tenant has bound.
+    const bin = join(scratch, "worker.mjs");
+    await writeFile(
+      bin,
+      `import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(scratch, "seen.json"))}, JSON.stringify({ env: process.env }));
+process.stdin.resume();
+setTimeout(() => process.exit(0), 600);
+`,
+    );
+    const host = new WorkerHost({
+      url,
+      token: TOKEN,
+      user: { ...self(), count: 4 },
+      workerBin: bin,
+      leaseWaitSeconds: 0,
+      reach,
+      reachRefreshMs: 100,
+    });
+    const running = host.run();
+    for (let i = 0; i < 100 && ended.length === 0; i++) await sleep(50);
+    await host.stop(1);
+    await running;
+
+    const uid = self().uid;
+    // Before the worker starts: its user's own sets, a rule for its user alone, and the source
+    // inside WORKER_SOURCE_ALLOW on its port. 10.9.0.4 is not in the list, so it is not opened.
+    expect(loaded[0]).toContain(
+      `add set inet volvel_workers slot${uid}_4 { type ipv4_addr . inet_service; }`,
+    );
+    expect(loaded[0]).toContain(
+      `insert rule inet volvel_workers workers meta skuid ${uid} ip daddr . tcp dport @slot${uid}_4 accept`,
+    );
+    expect(loaded[0]).toContain(
+      `add element inet volvel_workers slot${uid}_4 { 10.20.0.5 . 5432 }`,
+    );
+    expect(loaded[0]).not.toContain("10.9.0.4");
+    // A source bound while the worker lives is opened at the next refresh, and the old one closed.
+    expect(loaded).toContainEqual(
+      expect.stringContaining(`add element inet volvel_workers slot${uid}_4 { 10.20.0.8 . 5433 }`),
+    );
+    // The sets and rules are made once for a user, then only refilled.
+    expect(loaded.filter((one) => one.includes("insert rule"))).toHaveLength(1);
+    // When it exits, its user's sets are emptied, before the lease is said to be over.
+    const last = loaded.at(-1) as string;
+    expect(last).toContain(`flush set inet volvel_workers slot${uid}_4`);
+    expect(last).not.toContain("add element");
+    expect(ended).toEqual(["lease-1"]);
+    // The worker is told what the host opens, to refuse anything else first in its own words.
+    const seen = JSON.parse(await readFile(join(scratch, "seen.json"), "utf8"));
+    expect(seen.env.VOLVEL_SOURCE_ALLOW).toBe("10.20.0.0/16, records.corp");
+    expect(seen.env.VOLVEL_SOURCE_ALLOW_SETTING).toBe("WORKER_SOURCE_ALLOW");
+  });
+
+  test("a user whose sources cannot be closed is not given to another worker (decision 0018)", async () => {
+    leases = [
+      {
+        id: "a",
+        tenantId: "t-a",
+        token: "vxw_a",
+        idleExitSeconds: 1,
+        reach: [{ host: "10.20.0.5", port: 5432 }],
+      },
+      { id: "b", tenantId: "t-b", token: "vxw_b", idleExitSeconds: 1 },
+    ];
+    let calls = 0;
+    const logged: string[] = [];
+    const reach = new SlotReach({
+      allow: "10.20.0.0/16",
+      tableLoaded: async () => true,
+      // The first load opens; the one that should close fails.
+      nft: async () => {
+        calls += 1;
+        if (calls === 2) throw new Error("Error: Could not process rule");
+      },
+      resolve: async (host) => [host],
+      ownAddresses: () => [],
+      log: (_level, message) => logged.push(message),
+    });
+    const users: number[] = [];
+    const bin = await fakeWorker();
+    const spawning = ((command: string, args: string[], options: { uid: number }) => {
+      users.push(options.uid);
+      return spawn(command, args, { ...options, uid: undefined, gid: undefined } as never);
+    }) as unknown as typeof Spawn;
+    const host = new WorkerHost({
+      url,
+      token: TOKEN,
+      user: { uid: 50000, gid: 50000, count: 4 },
+      scratchRoot: scratch,
+      spawn: spawning,
+      sweep: () => ({ killed: 0, removed: [], left: [] }),
+      workerBin: bin,
+      leaseWaitSeconds: 0,
+      reach,
+      reachRefreshMs: 0,
+      maxWorkers: 1,
+    });
+    const running = host.run();
+    for (let i = 0; i < 100 && ended.length < 2; i++) await sleep(50);
+    await host.stop(1);
+    await running;
+    expect(logged).toContain(
+      "a worker's data sources could not be closed: its user is not given again",
+    );
+    // The second tenant's worker had another user than the first's.
+    expect(users).toEqual([50000, 50001]);
   });
 });

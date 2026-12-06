@@ -19,6 +19,10 @@
     "./parts": {
       "types": "./dist/parts.d.ts",
       "default": "./dist/parts.js"
+    },
+    "./addresses": {
+      "types": "./dist/addresses.d.ts",
+      "default": "./dist/addresses.js"
     }
   },
   "files": [

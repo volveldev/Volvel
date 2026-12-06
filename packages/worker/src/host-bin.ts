@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { WorkerHost } from "./host.js";
+import { SlotReach } from "./reach.js";
 
 const { values } = parseArgs({
   options: {
@@ -30,7 +31,9 @@ Options:
                       MANAGED_WORKERS_MAX also sets it.
 
 WORKER_HOST_TOKEN is the token the control plane was given. VOLVEL_URL can be
-used instead of --url. Each worker runs as a user of its own: the next free one of
+used instead of --url. WORKER_SOURCE_ALLOW lists the private networks and names
+where tenants' data sources may be: each is opened, on its port, to the worker of
+the tenant that bound it alone. Each worker runs as a user of its own: the next free one of
 MANAGED_WORKER_USERS (256 by default) from MANAGED_WORKER_UID and MANAGED_WORKER_GID,
 10001 by default, so no more than that many workers run at once. This process must
 be able to switch to them.`);
@@ -105,10 +108,20 @@ const maxWorkers = positive(
   "--max-workers",
 );
 
+// Where tenants' private data sources may be: opened to the worker of the tenant that bound each.
+let reach: SlotReach;
+try {
+  reach = new SlotReach({ allow: setting("WORKER_SOURCE_ALLOW"), log });
+} catch (error) {
+  console.error((error as Error).message);
+  process.exit(2);
+}
+
 const host = new WorkerHost({
   url,
   token,
   user,
+  reach,
   ...(maxWorkers ? { maxWorkers } : {}),
   ...(slots ? { runSlots: slots } : {}),
   ...(floor !== undefined ? { memoryFloorMb: floor } : {}),

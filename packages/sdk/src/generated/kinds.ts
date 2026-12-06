@@ -507,6 +507,8 @@ export type DashboardBody = {
 export type DataSourceBody = {
   /** What kind of database it is. Only `postgres` is read. */
   connector: "postgres";
+  /** The worker pool that reads this source for extract models, for a database only a worker in a particular place can reach, such as inside a client's network. Without it, a worker of the default pool. Apps, its pages and scripts' `uses.sources` still reach it from the control plane. */
+  worker?: string;
   /** What it is for, in plain text. */
   description?: string;
 };

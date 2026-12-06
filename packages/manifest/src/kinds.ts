@@ -2024,6 +2024,13 @@ export const dataSourceKind: KindDefinition = {
         const: "postgres",
         description: "What kind of database it is. Only `postgres` is read.",
       },
+      worker: {
+        type: "string",
+        pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
+        maxLength: 40,
+        description:
+          "The worker pool that reads this source for extract models, for a database only a worker in a particular place can reach, such as inside a client's network. Without it, a worker of the default pool. Apps, its pages and scripts' `uses.sources` still reach it from the control plane.",
+      },
       description: aboutIt,
     },
     required: ["connector"],

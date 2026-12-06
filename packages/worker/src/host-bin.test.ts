@@ -35,6 +35,16 @@ describe("volvel-worker-host's settings", () => {
     expect(result.status).not.toBe(2);
   });
 
+  test("a WORKER_SOURCE_ALLOW entry that is neither a network nor a name exits 2 and says which (#519)", () => {
+    const result = run(["--url", "http://127.0.0.1:1"], {
+      WORKER_SOURCE_ALLOW: "10.0.0.0/8, db internal",
+    });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(
+      "WORKER_SOURCE_ALLOW has an entry that is neither a network nor a host name: db internal.",
+    );
+  });
+
   test("MANAGED_WORKERS_MAX is read, and checked, as the instance's setting of that name is (HOST-20)", () => {
     const result = run(["--url", "http://127.0.0.1:1"], { MANAGED_WORKERS_MAX: "0" });
     expect(result.status).toBe(2);

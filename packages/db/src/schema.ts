@@ -1577,7 +1577,7 @@ export interface TaskTable {
   tenant_id: string;
   workspace_id: string;
   pool: string | null;
-  kind: "describe" | "deliver" | "test-connection";
+  kind: "describe" | "deliver" | "test-connection" | "describe-source" | "extract";
   request: Json<Record<string, unknown>>;
   subject: string | null;
   status: Generated<"queued" | "running" | "succeeded" | "failed">;

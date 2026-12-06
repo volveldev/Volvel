@@ -447,6 +447,11 @@ export const WORKER_VARS = {
     description:
       "Private networks and host names that a tenant's scripts may reach, as a list with commas, such as an API inside your network: `10.20.0.0/16,api.internal`. Set on the worker host. Without it, a script reaches no private, loopback or link-local address, and that is the whole firewall; the control plane's address and the name servers are always open. Names are looked up when the host starts. It does nothing without the `NET_ADMIN` capability. It is not `EGRESS_ALLOW`, which is what the instance itself may reach.",
   },
+  WORKER_SOURCE_ALLOW: {
+    group: "Worker host",
+    description:
+      "Private networks and host names where tenants' data sources may be, as a list with commas: `10.30.0.0/16,db.internal`. Set on the worker host. A worker reads a data source itself for an extract model, and the host opens a source's address, on the source's port alone, to the worker of the tenant that bound it and to no other, when the address is inside this list. Without it, a managed worker reaches a source on a public address only. Loopback and the host's own addresses are never opened. It does nothing without the `NET_ADMIN` capability. It is not `WORKER_EGRESS_ALLOW`, which opens what it lists to every tenant's scripts.",
+  },
 } as const satisfies Record<string, ConfigVar>;
 
 export type ConfigVarName = keyof typeof CONFIG_VARS;

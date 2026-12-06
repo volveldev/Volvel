@@ -96,7 +96,7 @@ const examples: Record<string, ResourceDefinition[]> = {
       create: () => ({}),
     }),
   ],
-  data_source: [defineDataSource({ path: "crm", description: "x" })],
+  data_source: [defineDataSource({ path: "crm", description: "x", worker: "office" })],
   event: [
     defineEvent({ path: "orders/placed", description: "x", payload: z.object({ id: z.string() }) }),
   ],

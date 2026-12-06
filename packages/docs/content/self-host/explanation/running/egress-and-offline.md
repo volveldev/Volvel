@@ -20,6 +20,7 @@ An address that a tenant chooses can be reached by the instance, or by a worker.
 | --- | --- | --- |
 | The control plane, for a tenant | An identity provider's settings and endpoints, a Git remote, a data source, an OAuth connection's token address, and a hostname a tenant registers, to check it. | `EGRESS_ALLOW` |
 | A script on a worker | Anything a script calls. | The worker host's firewall, opened by `WORKER_EGRESS_ALLOW` |
+| An extract on a worker | The data source an extract model copies, read by the tenant's own worker. | The worker host's firewall, opened to that tenant's worker alone by `WORKER_SOURCE_ALLOW` |
 
 **The instance's guard.** It refuses an address that is loopback, private, link-local (cloud metadata included), shared or reserved, and says so. It checks the address actually connected to and every redirect (10 seconds to answer, 5 redirects). To let it reach an internal Git server, an identity provider or a database on your network, list it in `EGRESS_ALLOW`, comma separated, as networks or host names:
 
@@ -30,6 +31,8 @@ EGRESS_ALLOW=10.20.0.0/16,git.internal,192.168.1.40
 A name in the list is allowed whatever it resolves to. A network is allowed for any name that resolves into it.
 
 **The worker host's firewall.** It refuses a script every private, loopback, link-local and special address, and the worker host's own, except the control plane's port and the name servers' port 53. To let scripts reach an API inside your network, list it on the worker host in `WORKER_EGRESS_ALLOW`, in the same form. It is empty unless you set it, and it needs the `NET_ADMIN` capability. See [Workers, users and what a script can reach](managed-workers-and-isolation).
+
+**A data source read by a worker.** An extract model's rows are read by the tenant's worker, not the control plane. A standalone worker reaches what its own network reaches. On the worker host, a source on a private address is opened only when it is inside `WORKER_SOURCE_ALLOW`, only to the worker of the tenant that bound it, and only on the source's port. Apps' reads of a source, its table list and its health check stay on the control plane, behind `EGRESS_ALLOW`. See [Workers, users and what a script can reach](managed-workers-and-isolation#a-tenants-data-sources).
 
 Everything else a tenant's systems are asked, such as posting a failure alert or trying a connection, is done by a worker, not the control plane.
 

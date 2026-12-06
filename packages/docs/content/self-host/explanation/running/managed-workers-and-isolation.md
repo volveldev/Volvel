@@ -46,6 +46,7 @@ With `NET_ADMIN`, the host writes one nftables table, `inet volvel_workers`, at 
 - the control plane, on its own port only (from `VOLVEL_URL` or `--url`);
 - the name servers, on port 53 only. Docker's name server at `127.0.0.11` is open on any port, because Docker rewrites the port;
 - what `WORKER_EGRESS_ALLOW` lists: networks and host names, comma separated, on any port, empty unless you set it;
+- a data source the worker's own tenant has bound, on that source's port only, when its address is inside `WORKER_SOURCE_ALLOW` (below);
 - the public internet.
 
 Refused are every private, loopback, link-local and special IPv4 and IPv6 range (cloud metadata among them; mapped, NAT64, 6to4, Teredo and site-local forms too), and the machine's own addresses.
@@ -57,6 +58,23 @@ A packet with no owning socket, such as IPv6 neighbor discovery the kernel sends
 Without `NET_ADMIN`, the host says so in its log and starts, and only the container's network keeps workers from the instance's services. Block `169.254.169.254` at the machine if the instance runs in a cloud.
 
 `WORKER_EGRESS_ALLOW` is not `EGRESS_ALLOW`. See [What an instance reaches](egress-and-offline).
+
+### A tenant's data sources
+
+An extract model copies a table of a data source, and its worker reads the source itself. A source on a public address is reached already. A source on a private address is opened to one worker's user at a time:
+
+- Each lease names where the tenant's bound sources are, host and port.
+- The host looks each name up and keeps the addresses that fall inside `WORKER_SOURCE_ALLOW` (networks and host names, comma separated, set on the worker host, empty unless you set it).
+- It puts them, each with its port, in two sets of that worker's user alone (`slot<uid>_4` and `slot<uid>_6` in `inet volvel_workers`), with a rule for that user ahead of the refusals. Another tenant's worker, a user of its own, is still refused them.
+- It reads the tenant's sources again every 30 seconds while the worker lives, so a source bound or moved meanwhile is opened, and one removed is closed.
+- It empties the sets when the worker exits, before the user is swept and given to another tenant. A user whose sets cannot be emptied is never given again, as one that cannot be swept.
+- Loopback and the machine's own addresses are never opened, whatever the list says.
+
+A worker is told the list too, so a source outside it fails its extract before it tries to connect, with words that name the setting: "…is at 10.99.0.1, a private address the worker host does not let workers reach. An operator can allow it with WORKER_SOURCE_ALLOW."
+
+`WORKER_SOURCE_ALLOW` is not `WORKER_EGRESS_ALLOW`: a network in `WORKER_EGRESS_ALLOW` is open to every tenant's scripts on every port, and one in `WORKER_SOURCE_ALLOW` only to the worker of a tenant that bound a source there, on its port.
+
+The worker is given the source's password for the one task that reads it, while it holds that task, and keeps it in the task's process only. A tenant's own scripts run as the same user as that process, and one that read the process could read the password. Advise tenants to bind a source that extracts read with a user that may only `select`.
 
 ### What was tried
 
@@ -73,6 +91,8 @@ An instance whose tenants write code and do not trust each other runs `MANAGED_W
 ## Process mode
 
 Without a worker host, the control plane starts workers itself. They can reach whatever the control plane reaches. So it starts one only for a tenant whose code only the operator writes. A tenant whose code is written by anyone else, a member or a group with `code:write` who holds no instance-wide role, or any service account, gets none. Its Workers page says it runs on standalone workers only.
+
+A worker in this mode reads a data source for an extract through the control plane's own egress guard: a private address is refused unless `EGRESS_ALLOW` lists it, as for the control plane's own reads.
 
 Workers in this mode run as a user other than the control plane's where the container may switch users, but one user for all tenants. The image starts the control plane on `node-cp` and workers on plain Node, which cannot switch back. Without `CAP_SETUID` and `CAP_SETGID` it starts the control plane on plain Node, says so, and workers run as the control plane's own user.
 
