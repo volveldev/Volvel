@@ -468,7 +468,12 @@ function checkBody(
       `Only a merge takes a key. This model ${writeMode === "append" ? "appends" : "replaces"} its rows: take \`mergeKey\` out, or make it \`writeMode: merge\`.`,
     );
   }
-  if (body.incremental && writeMode === "append") {
+  if (body.incremental && isCodeModel(body)) {
+    say(
+      "/body/incremental",
+      "Only a SQL model reads incrementally for now: Volvel narrows a SELECT to the rows past its highest value, and a code model's rows come from its code. Take `incremental` out, and have the code read only the rows it needs.",
+    );
+  } else if (body.incremental && writeMode === "append") {
     say(
       "/body/incremental",
       "An incremental model merges or replaces the rows it reads: appending them would add again each row its lookback reads again. Make it `writeMode: merge`, with a `mergeKey`, or `writeMode: replace` to replace the rows of each run's window.",
@@ -833,7 +838,7 @@ function checkColumns(
   }
   for (const name of Object.keys(body.columns ?? {})) missing(`/body/columns/${name}`, name);
   if (body.display !== undefined) missing("/body/display", body.display);
-  if (body.incremental) missing("/body/incremental/by", body.incremental.by);
+  if (body.incremental && !code) missing("/body/incremental/by", body.incremental.by);
   for (const [at, index] of (body.indexes ?? []).entries()) {
     for (const [place, name] of index.entries()) missing(`/body/indexes/${at}/${place}`, name);
   }

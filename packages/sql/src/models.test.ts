@@ -376,6 +376,16 @@ describe("a code model, checked by the same check (decision 0017)", () => {
     } as ModelInput["body"],
   });
 
+  test("may not read incrementally in 0.11: the window narrows a SELECT", async () => {
+    const { problems } = await checkModels(
+      [feed({ writeMode: "merge", mergeKey: ["order_no"], incremental: { by: "ordered_at" } })],
+      tables,
+    );
+    expect(problems.map((one) => [one.field, one.message.slice(0, 44)])).toEqual([
+      ["/body/incremental", "Only a SQL model reads incrementally for now"],
+    ]);
+  });
+
   test("its inputs are its `reads` and its columns its output's, so the graph orders it", async () => {
     const { problems, graph } = await checkModels(
       [
