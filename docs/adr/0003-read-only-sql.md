@@ -1,7 +1,7 @@
 # Decision 0003: read-only SQL over a workspace's tables
 
 Status: **accepted as proposed** 2026-11-18. The owner asked for phase 18 to be built through M9 without stopping here, so the open decisions at the end were taken as recommended, and each is the owner's to change. Built as M7 to M9 of phase 18, which records where this text and the code disagree.
-Date: 2026-11-18. Amended 2026-12-04 by decision 0012, section 7 (#411): "Views" and "Limits" now say what the code does.
+Date: 2026-11-18. Amended 2026-12-04 by decision 0012, section 7 (#411): "Views" and "Limits" now say what the code does. Amended 2026-12-06 (#518): section 1's rule for a function in `FROM` now says what the code does, and a function's column definition list is allowed; section 2 names the file the list is in.
 Prompted by: the owner's notes after phase 17. Dashboards read one table at a time, nothing can join two, and an analyst has no way to ask a question the row API was not built for.
 
 ## Summary
@@ -40,14 +40,20 @@ Checked in M0 of phase 18: the parser runs in Node as WebAssembly (MIT, 1.8 MB, 
 - CTEs that are themselves selects. A data-changing CTE parses as part of a select, so every CTE's own statement is checked;
 - joins, subqueries, set operations, grouping, window functions, `VALUES`, `LIMIT` and `OFFSET`;
 - parameters `$1`…, bound by the driver, never spliced;
-- no `TABLESAMPLE`, no function in `FROM` other than `unnest` and `generate_series`, no system column (`ctid`, `xmin`, `tableoid` and the rest), no cast to an object-identifier type (`regclass`, `regproc`, …).
+- a function in `FROM` only when it is on the list (section 2), as anywhere else in the query, with `LATERAL`, `WITH ORDINALITY` and `ROWS FROM` (amended, #518);
+- a function's column definition list, as `jsonb_to_recordset(x) as t(sku text, quantity int)`, naming only the types a cast may name, and nothing but a name, a type and a collation for each column (amended, #518);
+- no `TABLESAMPLE`, no system column (`ctid`, `xmin`, `tableoid` and the rest), no cast to an object-identifier type (`regclass`, `regproc`, …).
 
 The SQL sent is the deparsed tree.
+
+**A function in `FROM`** (amended, #518). This section first said "no function in `FROM` other than `unnest` and `generate_series`". The walk as built never kept that rule: it allows a function in `FROM` and checks it against the list as it checks one anywhere else. The record is changed to the code, not the code to the record, for two reasons. A function on the list is there because it only works on the values it is given (section 2), and that holds wherever it is called: a set-returning function such as `jsonb_array_elements` already gives its rows in the select list, so allowing it in `FROM` adds nothing a query can reach. And flattening JSON landed as it comes needs it there: `cross join lateral jsonb_array_elements(p.payload -> 'items')`, and the record-returning `jsonb_to_recordset`, which Postgres calls only in `FROM`, with a column definition list.
+
+That list types the record's columns, so its types are held to the list a cast is (`ALLOWED_TYPES`): a column of `regclass`, `oid`, a table's row type or a type in a schema is refused as a cast to it is. The functions that fill a row of a type the query names (`jsonb_populate_record` and its kin) stay off the list, since the type would be a table's.
 
 ### 2. Allowed relations and functions
 
 - A relation is a name the query defines itself (a CTE or an alias), or a table of this workspace, written bare or as `"dir/name"`. A schema-qualified name is refused, so `pg_catalog.pg_class` and `information_schema.tables` are, and a bare `pg_class` is not a table of the workspace.
-- A function is allowed by name from a list kept in one file: aggregates, window functions, maths, text, dates and times, JSON reading, arrays, `coalesce` and its kin, and casts to data types. Everything else is refused, which is how `set_config`, `current_setting`, `pg_sleep`, `pg_read_file`, `query_to_xml`, `dblink`, `lo_*`, `nextval` and `txid_current` are. A new function is added to the list by a change to the platform, never by a tenant.
+- A function is allowed by name from a list kept in one file (`packages/sql/src/allowed.ts`, shared by the control plane, the CLI and the console): aggregates, window functions, maths, text, dates and times, JSON reading, arrays, `coalesce` and its kin, and casts to data types. Everything else is refused, which is how `set_config`, `current_setting`, `pg_sleep`, `pg_read_file`, `query_to_xml`, `dblink`, `lo_*`, `nextval` and `txid_current` are. A new function is added to the list by a change to the platform, never by a tenant.
 - Operators are allowed. They can be slow, and the statement timeout is what answers that.
 
 ### 3. Views

@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Environment } from "@marcbachmann/cel-js";
-import { ComposeError, composeBundle, coreNodesFor } from "@volvel/compose";
+import { ComposeError, composeBundle, composeCode, coreNodesFor } from "@volvel/compose";
 import { checkWorkspaceDocs, workspaceDocsWarnings } from "@volvel/docs-engine";
 import {
   type Bundle,
@@ -19,6 +19,7 @@ import {
   flowTypeProblemText,
   formatFor,
   ignoredFolder,
+  isCodeModel,
   isResourceFile,
   keyOf,
   MAX_BUNDLE_SOURCE,
@@ -32,6 +33,7 @@ import {
   type RepositoryConfig,
   type ResourceFile,
   resolveKeyReferences,
+  withFieldOrder,
 } from "@volvel/manifest";
 import { checkModels, modelProblemText, modelsOf } from "@volvel/sql";
 import { build as esbuild } from "esbuild";
@@ -308,6 +310,11 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
       ),
     );
   }
+  // A code model kept as files declares its columns in its code: read here, as `defineModel`'s are.
+  const unread = await describeFileModels(directory, fromFiles.manifests, sdkEntry, (problems) =>
+    composeProblems(problems, fromFiles.manifests, parsed.files, folder),
+  );
+  if (unread.length > 0) throw new BuildError(unread);
   const manifests = [...fromCode, ...fromFiles.manifests].sort(inOrder);
   if (manifests.length === 0) {
     throw new BuildError([`${entry} exports no resources. Export what you define with the SDK.`]);
@@ -398,22 +405,93 @@ export async function buildRepository(given: BuildOptions): Promise<Built> {
     };
   } catch (error) {
     if (error instanceof ComposeError) {
-      // A problem in a resource's code names it by path. Whoever builds needs the file.
       throw new BuildError(
-        error.problems.map((problem) => {
-          const named = /^(.+)\.([a-z][a-z0-9_]*)\.ts(?=:)/.exec(problem);
-          const manifest = named
-            ? fromFiles.manifests.find((one) => one.path === named[1] && one.kind === named[2])
-            : undefined;
-          const file = manifest ? parsed.files.get(keyOf(manifest)) : undefined;
-          return named && file
-            ? `${file.replace(/\.yaml$/, ".ts")}${problem.slice(named[0].length)}`
-            : `${folder}/${problem}`;
-        }),
+        composeProblems(error.problems, fromFiles.manifests, parsed.files, folder),
       );
     }
     throw error;
   }
+}
+
+/** A problem in a resource's code names it by path. Whoever builds needs the file. */
+function composeProblems(
+  problems: readonly string[],
+  manifests: readonly BundleManifest[],
+  files: ReadonlyMap<string, string>,
+  folder: string,
+): string[] {
+  return problems.map((problem) => {
+    const named = /^(.+)\.([a-z][a-z0-9_]*)\.ts(?=:)/.exec(problem);
+    const manifest = named
+      ? manifests.find((one) => one.path === named[1] && one.kind === named[2])
+      : undefined;
+    const file = manifest ? files.get(keyOf(manifest)) : undefined;
+    return named && file
+      ? `${file.replace(/\.yaml$/, ".ts")}${problem.slice(named[0].length)}`
+      : `${folder}/${problem}`;
+  });
+}
+
+/**
+ * Reads the declared `output` of each code model kept as files (`<path>.model.yaml` beside
+ * `<path>.model.ts`) from its code, and writes it onto the model, as the build writes a
+ * `defineModel`'s from its zod and a worker's `describe` writes a console draft's (decision 0017,
+ * section 2). The code is compiled as the console's is, and loaded once, here, in the
+ * repository's own process, as the build loads the repository's code. The problems, if any.
+ */
+async function describeFileModels(
+  directory: string,
+  manifests: BundleManifest[],
+  sdkEntry: string,
+  placed: (problems: readonly string[]) => string[],
+): Promise<string[]> {
+  const models = manifests.filter(
+    (manifest) => manifest.kind === "model" && isCodeModel(manifest.body),
+  );
+  if (models.length === 0) return [];
+  let code: string;
+  try {
+    code = await composeCode("", models, { sdkEntry });
+  } catch (error) {
+    if (error instanceof ComposeError) return placed(error.problems);
+    throw error;
+  }
+  const scratch = join(directory, ".platform");
+  await mkdir(scratch, { recursive: true });
+  const file = join(scratch, `describe-${process.pid}-${Date.now()}.mjs`);
+  await writeFile(file, code);
+  let describe: ((entry: string) => { output?: unknown }) | undefined;
+  try {
+    const loaded = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
+    describe = loaded.__vx_describe as typeof describe;
+  } catch (error) {
+    return placed(
+      models.map(
+        (model) => `${model.path}.model.ts: could not be loaded: ${(error as Error).message}`,
+      ),
+    );
+  } finally {
+    await rm(file, { force: true });
+  }
+  const problems: string[] = [];
+  for (const model of models) {
+    const found = describe?.(String(model.body.entry));
+    const output = found?.output;
+    if (output === null || typeof output !== "object" || Array.isArray(output)) {
+      problems.push(
+        ...placed([
+          `${model.path}.model.ts:1: exports no \`output\`. A code model's code exports \`output\`, a z.object of one row: its fields are the table's columns.`,
+        ]),
+      );
+      continue;
+    }
+    model.body = {
+      ...model.body,
+      output: withFieldOrder(output as Record<string, unknown>),
+      schemaSource: "code",
+    };
+  }
+  return problems;
 }
 
 /** Bundles the repository's code and loads it once, to read what it defines. */

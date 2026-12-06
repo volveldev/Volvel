@@ -21,7 +21,6 @@ import {
   addEdge,
   Background,
   type Connection,
-  Controls,
   type Edge,
   ReactFlow,
   type ReactFlowInstance,
@@ -44,13 +43,11 @@ import {
   directionOf,
   type FlowDirection,
   firstOf,
-  fitAcross,
   type GraphEdge,
   type GraphNode,
   NEW_FLOW_DIRECTION,
   OTHERWISE,
   portsOf,
-  TOUCH_ZOOM,
 } from "../flowCanvas.ts";
 import {
   type Clip,
@@ -82,6 +79,7 @@ import { SplitPane } from "../kit/SplitPane.tsx";
 import { DraftMark, StatePill, stateLabel } from "../kit/status.tsx";
 import { navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
 import { useLook } from "../theme.ts";
+import { CanvasControls, FIT, readableView, roomToFit } from "./CanvasFrame.tsx";
 import { CelField, ExpressionPreview } from "./CelField.tsx";
 import {
   APPROVAL_FAILS_NOTE,
@@ -225,26 +223,8 @@ export function changedScript(
 /** The ports of a step for connections leaving it, from the canvas's port model. */
 const outputs = (node: FlowNode) => portsOf(node);
 
-/** The whole flow in view, but never smaller than text can be read at: a long flow is panned, not shrunk. */
-// Padding is a share of the canvas (xyflow 13 reads a bare number as pixels): 10% is what 0.25 was.
-export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
 /** How long steps take to glide to their places after a tidy: `motion-slow` (tokens.css). */
 const TIDY_MS = 240;
-/**
- * Whether a flow of this size fits a canvas of that size whole, at a zoom text can be read at.
- * It is the arithmetic of `fitView` with `FIT`'s padding (a share of the canvas on each side).
- */
-export function fitsWhole(
-  flow: { width: number; height: number },
-  canvas: { width: number; height: number },
-): boolean {
-  if (flow.width <= 0 || flow.height <= 0 || canvas.width <= 0 || canvas.height <= 0) return true;
-  const share = 1 + 2 * 0.1;
-  return (
-    Math.min(canvas.width / (flow.width * share), canvas.height / (flow.height * share)) >=
-    FIT.minZoom
-  );
-}
 /**
  * The step a flow reads from: the one with nothing leading to it that is furthest left, then
  * highest, or, drawn top to bottom, highest, then furthest left.
@@ -1465,34 +1445,26 @@ export function FlowEditor({
       { label: "Fit the flow in view", onSelect: () => fitFlow(glide(200)) },
     ];
   };
-  // The whole flow in view. A flow too wide for the canvas at a zoom that can be read (a phone, a
-  // tablet) is not shrunk past reading: it opens at that zoom, centered on its first step.
+  // The whole flow in view, as every canvas fits (`readableView`, #549). A flow too wide for the
+  // canvas at a zoom that can be read (a phone, a tablet) is not shrunk past reading: drawn left to
+  // right it opens on its first step, kept a touch target; drawn downwards it is as wide as the
+  // screen, from its top, clear of the Add step button over the canvas's top left.
   const fitFlow = (duration = 0) => {
     if (!canvas) return;
-    const box = canvasBox.current?.getBoundingClientRect();
-    const first = firstStepOf(canvas.getNodes(), canvas.getEdges(), direction);
-    const bounds = canvas.getNodesBounds(canvas.getNodes());
-    // A flow drawn downwards is read downwards: on a narrow screen it is as wide as the screen.
-    if (box && direction === "vertical" && !fitsWhole(bounds, box)) {
-      // Clear of the Add step button over the canvas's top left.
-      void canvas.setViewport(fitAcross(bounds, box, 16, 56), { duration });
-      return;
-    }
-    const start = first ? canvas.getNode(first) : undefined;
-    if (box && start && !fitsWhole(bounds, box)) {
-      // Drawn left to right, it opens on its first step at the left, a step kept a touch target.
-      const zoom = TOUCH_ZOOM;
-      void canvas.setViewport(
-        {
-          zoom,
-          x: 16 - start.position.x * zoom,
-          y: box.height / 2 - (start.position.y + (start.measured?.height ?? 60) / 2) * zoom,
-        },
-        { duration },
-      );
-      return;
-    }
-    void canvas.fitView({ ...FIT, duration });
+    const frame = roomToFit(canvasBox.current?.querySelector(".react-flow") ?? canvasBox.current);
+    const drawn = canvas.getNodes();
+    if (!frame || frame.width === 0 || drawn.length === 0)
+      return void canvas.fitView({ ...FIT, duration });
+    const first = firstStepOf(drawn, canvas.getEdges(), direction);
+    const step = first ? canvas.getNode(first) : undefined;
+    const start = step ? { ...step.position, height: step.measured?.height ?? 60 } : undefined;
+    void canvas.setViewport(
+      readableView(canvas.getNodesBounds(drawn), frame, direction, 16, {
+        top: 56,
+        ...(start ? { start } : {}),
+      }),
+      { duration },
+    );
   };
   const fitFlowRef = useRef(fitFlow);
   fitFlowRef.current = fitFlow;
@@ -2403,11 +2375,13 @@ export function FlowEditor({
                             className="focus-visible:outline-offset-[-2px]"
                           >
                             <Background />
-                            <Controls onFitView={() => fitFlow(glide(200))}>
+                            {/* The fit is the shared button, not xyflow's, whose own fit lands
+                                last and would override this one (#549). */}
+                            <CanvasControls onFit={() => fitFlow(glide(200))}>
                               {testing ? null : (
                                 <MiniMapToggle shown={mapShown} onChange={setMapShown} />
                               )}
-                            </Controls>
+                            </CanvasControls>
                             {/* With the test panel open the canvas is short, and on a phone it is small: the map would cover the graph. */}
                             {testing ? null : <FlowMiniMap className={miniMapClass(mapShown)} />}
                           </ReactFlow>
@@ -2943,7 +2917,12 @@ export function FlowEditor({
       second={inspectorPane}
     />
   ) : (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-clip">
+    <div
+      className="relative flex min-h-0 flex-1 flex-col overflow-clip"
+      // The zoom controls sit above a half-open sheet, where they can still be pressed, as on a
+      // pipeline's graph (the shared rule in styles.css, #506, #549).
+      data-sheet-over={sheet === "closed" ? undefined : sheet}
+    >
       {canvasPane}
       <BottomSheet
         size={sheet}

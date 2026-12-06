@@ -16,6 +16,7 @@ import {
   procProbe,
   Reservations,
 } from "./machine.js";
+import type { Reach, SlotReach } from "./reach.js";
 import { type SweepResult, sweepUser } from "./sweep.js";
 import type { WorkerLog } from "./worker.js";
 
@@ -71,6 +72,13 @@ export interface WorkerHostOptions {
   workerBin?: string;
   /** How long one lease request waits. Lower in tests. */
   leaseWaitSeconds?: number;
+  /**
+   * Opens each tenant's private data sources to its own worker, inside WORKER_SOURCE_ALLOW
+   * (decision 0018 §4). Without it, nothing is opened and workers are told nothing of it.
+   */
+  reach?: SlotReach;
+  /** How often what each worker's tenant has bound is read again. Default 30 s; 0 never. */
+  reachRefreshMs?: number;
 }
 
 interface Lease {
@@ -78,6 +86,8 @@ interface Lease {
   tenantId: string;
   token: string;
   idleExitSeconds: number;
+  /** Where the tenant's bound data sources are. Absent from an older control plane. */
+  reach?: Reach[];
 }
 
 /** What a worker's environment may hold. Nothing of the host's. */
@@ -108,6 +118,9 @@ export class WorkerHost {
   readonly #slots = new Map<string, number>();
   /** Slots whose worker has ended and whose user is being emptied, or could not be: not given. */
   readonly #held = new Set<number>();
+  /** The live leases, for reading again where their tenants' sources are. */
+  readonly #leases = new Map<string, Lease>();
+  #reachTimer: NodeJS.Timeout | undefined;
   #stopping = false;
   #asking: AbortController | undefined;
 
@@ -172,6 +185,7 @@ export class WorkerHost {
       );
     }
     this.#guard.start();
+    this.#startReachRefresh();
     let routeOffSaid = false;
     while (!this.#stopping) {
       if (this.#workers.size >= max || this.#noRoomForAWorker()) {
@@ -225,6 +239,7 @@ export class WorkerHost {
     this.#asking?.abort();
     this.#resting?.abort();
     this.#guard.stop();
+    if (this.#reachTimer) clearInterval(this.#reachTimer);
     await Promise.all(
       [...this.#workers.entries()].map(
         ([leaseId, child]) =>
@@ -254,6 +269,41 @@ export class WorkerHost {
           }),
       ),
     );
+  }
+
+  /**
+   * Reads again, now and then, where each live lease's tenant's sources are, and the addresses
+   * their names have, so that a source bound or moved while its tenant's worker lives is opened
+   * to it, and one removed is closed.
+   */
+  #startReachRefresh() {
+    const reach = this.#options.reach;
+    const every = this.#options.reachRefreshMs ?? 30_000;
+    if (!reach || every === 0) return;
+    let busy = false;
+    this.#reachTimer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      void (async () => {
+        for (const [leaseId, lease] of this.#leases) {
+          const slot = this.#slots.get(leaseId);
+          if (slot === undefined) continue;
+          try {
+            const response = await this.#call(`/leases/${leaseId}/reach`, undefined);
+            const now = ((await response.json()) as { reach: Reach[] }).reach;
+            // Only while the same worker lives: its user may have been given to another since.
+            if (this.#slots.get(leaseId) !== slot) continue;
+            lease.reach = now;
+            await reach.open(this.#options.user.uid + slot, now, { tenantId: lease.tenantId });
+          } catch {
+            // Asked again at the next refresh. What is open stays as it was.
+          }
+        }
+      })().finally(() => {
+        busy = false;
+      });
+    }, every);
+    this.#reachTimer.unref?.();
   }
 
   async #call(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
@@ -331,6 +381,17 @@ export class WorkerHost {
     this.#held.delete(slot);
   }
 
+  /**
+   * Closes what was opened to the user of `slot`, then empties it. A user whose sources could not
+   * be closed is never given again by this host, as one that could not be swept.
+   */
+  async #closeReach(slot: number, tenantId: string) {
+    this.#held.add(slot);
+    const closed = await this.#options.reach?.close(this.#options.user.uid + slot);
+    if (closed === false) return;
+    this.#empty(slot, tenantId);
+  }
+
   /** The lowest user slot no live lease holds. */
   #freeSlot(): number {
     const taken = new Set([...this.#slots.values(), ...this.#held]);
@@ -366,6 +427,11 @@ export class WorkerHost {
       void this.#ended(lease);
       return false;
     }
+    const reach = this.#options.reach;
+    // The tenant's private sources inside WORKER_SOURCE_ALLOW, to this worker's user alone. A
+    // failure is said and opens nothing: the worker still starts, and a source it cannot reach
+    // fails its extract with the source's words.
+    if (reach) await reach.open(uid, lease.reach ?? [], { tenantId: lease.tenantId });
     let child: ChildProcess;
     try {
       child = (this.#options.spawn ?? spawn)(process.execPath, [this.#bin, "--token-stdin"], {
@@ -376,6 +442,14 @@ export class WorkerHost {
           VOLVEL_URL: this.#url,
           VOLVEL_WORKER_IDLE_EXIT: String(lease.idleExitSeconds),
           VOLVEL_WORKER_MACHINE: formatMachine(this.machine),
+          // So that a task refuses a private source the host does not open, with words that
+          // say who can open it, before it tries to connect.
+          ...(reach
+            ? {
+                VOLVEL_SOURCE_ALLOW: reach.allow,
+                VOLVEL_SOURCE_ALLOW_SETTING: "WORKER_SOURCE_ALLOW",
+              }
+            : {}),
         },
         stdio: ["pipe", "pipe", "pipe"],
         cwd: home,
@@ -386,6 +460,7 @@ export class WorkerHost {
       // Node throws at once when it may not switch to the worker's user: this is not an
       // unreachable control plane, and the lease is over.
       this.#slots.delete(lease.id);
+      if (reach) void this.#closeReach(slot, lease.tenantId);
       const root = process.getuid?.() === 0;
       this.#log("error", "a worker could not be started", {
         tenantId: lease.tenantId,
@@ -401,6 +476,7 @@ export class WorkerHost {
     // Handed over once, on a pipe, and kept out of the worker's environment and command line.
     child.stdin?.end(`${lease.token}\n`);
     this.#workers.set(lease.id, child);
+    this.#leases.set(lease.id, lease);
     this.#starting.add(PLANNED_WORKER_MB);
     this.#log("info", "started a worker", { tenantId: lease.tenantId, pid: child.pid });
     for (const stream of [child.stdout, child.stderr]) {
@@ -414,12 +490,14 @@ export class WorkerHost {
       if (ended) return;
       ended = true;
       this.#workers.delete(lease.id);
+      this.#leases.delete(lease.id);
       // The user is held back until it is empty: what the worker's scripts left must not be
-      // the next tenant's (#29).
+      // the next tenant's (#29), nor the sources opened to it (decision 0018 §4).
       this.#held.add(slot);
       this.#slots.delete(lease.id);
       this.#log("info", "a worker exited", { tenantId: lease.tenantId, code });
-      this.#empty(slot, lease.tenantId);
+      if (reach) void this.#closeReach(slot, lease.tenantId);
+      else this.#empty(slot, lease.tenantId);
       void rm(home, { recursive: true, force: true }).catch(() => {});
       void this.#ended(lease);
     };

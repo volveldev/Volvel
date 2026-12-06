@@ -704,7 +704,9 @@ export function makeDraftTools(
     const kept = inRepository(resource);
     if (kept && resource && !draft) {
       // A script the repository built without its source cannot be taken over, as its editor says.
-      const takeable = !(isCodeKind(kind) && !(resource.body as { source?: unknown }).source);
+      const takeable = !(
+        isCodeKind(kind, resource.body) && !(resource.body as { source?: unknown }).source
+      );
       throw conflict(
         `${keptInRepository("draft", kept, `\`${path}\``)}: the assistant does not draft it.${
           takeable

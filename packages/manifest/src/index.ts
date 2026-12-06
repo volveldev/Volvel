@@ -87,6 +87,7 @@ export { ERROR_CODES, type ErrorCode, type ErrorCodeEntry, isErrorCode } from ".
 export * from "./figures.js";
 export { fileSchemas } from "./file-schema.js";
 export {
+  carriesCode,
   DOC_KIND,
   docsRoots,
   entryFor,
@@ -250,6 +251,7 @@ export {
   BUILTIN_CONNECTORS,
   type BuiltinConnector,
   bindingKind,
+  CODE_MODEL_FIELDS,
   COLUMN_TYPES,
   CONCURRENCY_KEY,
   type ColumnType,
@@ -267,8 +269,10 @@ export {
   lookbackParts,
   MAX_MODEL_SQL_LENGTH,
   MAX_SOURCE_LENGTH,
+  MODEL_CODE_DEFAULTS,
   MODEL_INPUTS_LONGEST_WAIT_SECONDS,
   MODEL_INPUTS_QUIET_SECONDS,
+  MODEL_LANGUAGES,
   MODEL_LOOKBACK_PATTERN,
   MODEL_TEST_TYPES,
   MODEL_TRIGGER_TYPES,
@@ -276,6 +280,7 @@ export {
   type ModelBody,
   type ModelHistory,
   type ModelIncremental,
+  type ModelLanguage,
   type ModelTest,
   type ModelTrigger,
   type ModelWriteMode,
@@ -305,6 +310,13 @@ export {
   WIDGET_ENTRY_PATTERN,
   widgetKind,
 } from "./kinds.js";
+export {
+  columnTypeOf,
+  isCodeModel,
+  type OutputColumn,
+  outputColumns,
+  untypedOutputField,
+} from "./model-output.js";
 export {
   type CheckContext,
   CONTAINER_HEAD_ROWS,
@@ -405,6 +417,7 @@ export {
   type ValidationResult,
   validateJson,
 } from "./registry.js";
+export * from "./source-words.js";
 export {
   SSO_REFUSAL_REASONS,
   SSO_REFUSAL_WORDS,

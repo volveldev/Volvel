@@ -148,6 +148,52 @@ describe("composing a bundle", () => {
     expect(module.__vx_describe("toString")).toEqual({});
   });
 
+  test("a code model written in the console exports its rows and its output, and describe reads it", async () => {
+    const feed: BundleManifest = {
+      kind: "model",
+      schemaVersion: 1,
+      path: "shop/feed",
+      ownership: "ui",
+      body: {
+        language: "typescript",
+        entry: entryFor("model", "shop/feed"),
+        source: {
+          language: "typescript",
+          code:
+            'import { z } from "@volvel/sdk";\n' +
+            "export const output = z.object({ order_no: z.int(), at: z.date(), note: z.string().nullable() });\n" +
+            "export default async function* () { yield { order_no: 1 }; yield { order_no: 2 }; }\n",
+        },
+      },
+    };
+    // A SQL model carries no code, and composes to nothing.
+    const sqlModel: BundleManifest = {
+      ...feed,
+      path: "shop/daily",
+      body: { sql: "select 1 as x" },
+    };
+    const bundle = await composeBundle(base, [feed, sqlModel], options);
+    const module = (await load(bundle.code)) as unknown as Record<
+      string,
+      { rows: (ctx: unknown) => AsyncIterable<unknown>; output: { safeParse: unknown } }
+    > & { __vx_describe: (entry: string) => Record<string, unknown> };
+    const entry = feed.body.entry as string;
+    const rows: unknown[] = [];
+    for await (const row of module[entry]?.rows({}) ?? []) rows.push(row);
+    expect(rows).toEqual([{ order_no: 1 }, { order_no: 2 }]);
+    expect(typeof module[entry]?.output.safeParse).toBe("function");
+    expect(module.__vx_describe(entry)).toEqual({
+      output: expect.objectContaining({
+        properties: {
+          order_no: expect.objectContaining({ type: "integer" }),
+          at: { type: "string", format: "date-time" },
+          note: { type: ["string", "null"] },
+        },
+      }),
+    });
+    expect(Object.keys(module)).not.toContain(entryFor("model", "shop/daily"));
+  });
+
   test("a console script's input and output are parsed, as defineScript does", async () => {
     const typed = script(
       "orders/parsed",

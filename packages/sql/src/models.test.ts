@@ -390,3 +390,169 @@ describe("an incremental model (#522)", () => {
     ]);
   });
 });
+
+describe("a code model, checked by the same check (decision 0017)", () => {
+  const output = (properties: Record<string, unknown>) => ({
+    type: "object",
+    properties,
+    "x-order": Object.keys(properties),
+  });
+  // What a body says, with `undefined` taking a field out.
+  type Said = { [K in keyof ModelInput["body"]]?: ModelInput["body"][K] | undefined };
+  const feed = (more: Said = {}, path = "shop/feed"): ModelInput => ({
+    path,
+    body: {
+      language: "typescript",
+      entry: "feed",
+      output: output({
+        order_no: { type: "integer" },
+        amount: { type: "number" },
+        ordered_at: { type: "string", format: "date-time" },
+      }),
+      reads: ["customers"],
+      ...more,
+    } as ModelInput["body"],
+  });
+
+  test("may not read incrementally in 0.11: the window narrows a SELECT", async () => {
+    const { problems } = await checkModels(
+      [feed({ writeMode: "merge", mergeKey: ["order_no"], incremental: { by: "ordered_at" } })],
+      tables,
+    );
+    expect(problems.map((one) => [one.field, one.message.slice(0, 44)])).toEqual([
+      ["/body/incremental", "Only a SQL model reads incrementally for now"],
+    ]);
+  });
+
+  test("its inputs are its `reads` and its columns its output's, so the graph orders it", async () => {
+    const { problems, graph } = await checkModels(
+      [
+        feed({ reads: ["customers", "sales/daily"], writeMode: "merge", mergeKey: ["order_no"] }),
+        model("sales/daily", "select region, sum(amount) as total from orders group by 1"),
+        model("shop/totals", 'select sum(amount) as total from "shop/feed"'),
+      ],
+      tables,
+    );
+    expect(problems).toEqual([]);
+    expect(graph.order).toEqual(["sales/daily", "shop/feed", "shop/totals"]);
+    const node = graph.models.find((one) => one.path === "shop/feed");
+    expect(node).toMatchObject({
+      language: "typescript",
+      writeMode: "merge",
+      columns: ["order_no", "amount", "ordered_at"],
+    });
+    expect(node?.inputs.map((one) => [one.name, one.kind])).toEqual([
+      ["customers", "table"],
+      ["sales/daily", "model"],
+    ]);
+  });
+
+  test("SQL beside code, a code model's field on a SQL model, or neither, is refused", async () => {
+    expect(
+      await messages([
+        feed({ sql: "select 1 as x" }),
+        model("b", "select 1 as x", { reads: ["orders"], timeoutSeconds: 60 }),
+        { path: "c", body: {} },
+      ]),
+    ).toEqual([
+      "shop/feed (model): /body/sql: A code model's rows come from its code, so it has no `sql`. Take `sql` out, or take `language: typescript` out to make it a SQL model.",
+      "b (model): /body/reads: `reads` is only a code model's (`language: typescript`). A SQL model's inputs and columns are its SELECT's: take `reads` out.",
+      "b (model): /body/timeoutSeconds: `timeoutSeconds` is only a code model's (`language: typescript`). A SQL model's inputs and columns are its SELECT's: take `timeoutSeconds` out.",
+      "c (model): /body/sql: A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, or code, as `language: typescript` with its code beside the file.",
+    ]);
+  });
+
+  test("its output is read, typed and named as a SELECT's columns are", async () => {
+    expect(
+      await messages([
+        feed({ output: undefined }),
+        feed({ output: output({}) }, "b"),
+        feed(
+          {
+            output: output({ id: { type: "string" }, Total: { type: "number" }, payload: {} }),
+            mergeKey: ["order_no"],
+            writeMode: "merge",
+            tests: [{ type: "not_null", column: "totl" }],
+          },
+          "c",
+        ),
+      ]),
+    ).toEqual([
+      "shop/feed (model): /body/output: The model's `output` has not been read from its code. Export `output`, a z.object of one row, from the code: it is read when the code is saved, once a worker is available.",
+      "b (model): /body/output: A code model's `output` is a z.object with a field for each column of its table, and it declares none.",
+      "c (model): /body/output/properties/payload: `payload` declares no type a column can hold. Declare it as a number, a string, a boolean, z.iso.datetime(), z.iso.date(), z.uuid(), an object or an array.",
+      "c (model): /body/output: `id` is a column every derived table has of its own. Give this field of its `output` another name.",
+      'c (model): /body/output: "Total" cannot be a column\'s name: a name is small letters, digits and `_`, from a letter, at most 55. Rename the field in its `output`.',
+      "c (model): /body/mergeKey/0: names `order_no`, which its output does not declare. It declares `id`, `Total`, `payload`.",
+      "c (model): /body/tests/0/column: names `totl`, which its output does not declare. Did you mean `Total`? It declares `id`, `Total`, `payload`.",
+    ]);
+  });
+
+  test("may keep history, and its output may not declare a column Volvel writes for each version", async () => {
+    expect(
+      await messages([
+        feed({ writeMode: "history", mergeKey: ["order_no"], history: { track: ["amount"] } }),
+        feed(
+          {
+            writeMode: "history",
+            mergeKey: ["order_no"],
+            output: output({ order_no: { type: "integer" }, valid_from: { type: "string" } }),
+          },
+          "b",
+        ),
+      ]),
+    ).toEqual([
+      "b (model): /body/output: `valid_from` is a column Volvel writes for each version of a history model's rows. Give this field of its `output` another name.",
+    ]);
+  });
+
+  test("what it reads is a table of the workspace, never its own, and never round in a circle", async () => {
+    expect(
+      await messages([
+        feed({ reads: ["custmers", "shop/feed"] }),
+        feed({ reads: ["c"] }, "a"),
+        model("c", "select order_no from a"),
+      ]),
+    ).toEqual([
+      'shop/feed (model): /body/reads/0: There is no table "custmers" in this workspace, and no model builds one. Did you mean "customers"?',
+      'shop/feed (model): /body/reads/1: A model may not read the table it builds, "shop/feed". Read the tables its rows come from.',
+      'a (model): /body/reads/0: Models may not read each other in a circle: "a" reads "c", which reads "a". One of them has to read what the others read, not their tables.',
+      'c (model): /body/sql line 1, column 22 of the SQL: Models may not read each other in a circle: "c" reads "a", which reads "c". One of them has to read what the others read, not their tables.',
+    ]);
+  });
+
+  test("kept as files, each problem is said on the line of the field it is about", async () => {
+    const content =
+      "schemaVersion: 1\nbody:\n  language: typescript\n  sql: |\n    select 1 as x\n  reads:\n    - ordrs\n";
+    const result = modelPlace("platform/shop/feed.model.yaml", content);
+    if (!result || !("place" in result)) throw new Error(JSON.stringify(result));
+    const yamlOnly = "schemaVersion: 1\nbody:\n  language: typescript\n  reads:\n    - ordrs\n";
+    const placed = modelPlace("platform/shop/feed.model.yaml", yamlOnly);
+    if (!placed || !("place" in placed)) throw new Error(JSON.stringify(placed));
+    expect(placed.place).toEqual({
+      file: "platform/shop/feed.model.yaml",
+      line: 0,
+      indent: 0,
+      fields: { "": 2, language: 3, reads: 4 },
+    });
+    const body = { language: "typescript" as const, sql: "select 1 as x", reads: ["ordrs"] };
+    const check = async (place: typeof placed.place, more: Said) =>
+      (
+        await checkModels(
+          [{ path: "shop/feed", body: { ...body, ...more } as ModelInput["body"], place }],
+          tables,
+        )
+      ).problems.map(modelProblemText);
+    expect(await check(result.place, {})).toEqual([
+      "platform/shop/feed.model.yaml:4: A code model's rows come from its code, so it has no `sql`. Take `sql` out, or take `language: typescript` out to make it a SQL model.",
+    ]);
+    expect(
+      await check(placed.place, {
+        sql: undefined,
+        output: output({ x: { type: "string" } }),
+      }),
+    ).toEqual([
+      'platform/shop/feed.model.yaml:4: There is no table "ordrs" in this workspace, and no model builds one. Did you mean "orders"?',
+    ]);
+  });
+});

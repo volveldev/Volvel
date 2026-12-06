@@ -100,6 +100,23 @@ export interface ResourceFile {
 const CODE_KINDS = new Set(["script", "connector", "trigger_source"]);
 
 /**
+ * The kinds that may have a `.ts` beside their YAML: those above, and a model, whose code form
+ * (`language: typescript`, decision 0017) is kept as a console script is. A SQL model is one file.
+ */
+const MAY_HAVE_CODE = new Set([...CODE_KINDS, "model"]);
+
+/** Whether a resource of this kind, with this body, carries code: a code kind, or a code model. */
+export function carriesCode(kind: string, body: unknown): boolean {
+  if (CODE_KINDS.has(kind)) return true;
+  return (
+    kind === "model" &&
+    typeof body === "object" &&
+    body !== null &&
+    (body as { language?: unknown }).language === "typescript"
+  );
+}
+
+/**
  * The export a console-managed resource has in the bundle. It is derived from
  * the path, never stored in a file, and no two paths give the same name.
  */
@@ -145,7 +162,7 @@ function modelFile(value: { body: unknown }): string {
 export interface ModelPlace {
   /** The file, as it is to be named in a problem. */
   file: string;
-  /** The line of the file (from 1) that holds the SQL's first line. */
+  /** The line of the file (from 1) that holds the SQL's first line. 0 for a code model, which has no SQL. */
   line: number;
   /** How many characters come before a line of the SQL on its line of the file: the block's indent. */
   indent: number;
@@ -175,9 +192,23 @@ export function modelPlace(
   if (document.errors.length > 0) return undefined;
   const body = document.get("body", true);
   if (!isMap(body)) return undefined;
+  const fields: Record<string, number> = {};
+  const top = isMap(document.contents)
+    ? document.contents.items.find((one) => isScalar(one.key) && one.key.value === "body")
+    : undefined;
+  if (top && isScalar(top.key) && top.key.range) {
+    fields[""] = lineCounter.linePos(top.key.range[0]).line;
+  }
+  for (const one of body.items) {
+    if (isScalar(one.key) && one.key.range) {
+      fields[String(one.key.value)] = lineCounter.linePos(one.key.range[0]).line;
+    }
+  }
   const pair = body.items.find((one) => isScalar(one.key) && one.key.value === "sql");
-  const sql = pair?.value;
-  if (!pair || !isScalar(sql) || typeof sql.value !== "string") return undefined;
+  // A code model has no SQL: its fields are placed, and there is no line of SQL to place.
+  if (!pair) return { place: { file, line: 0, indent: 0, fields } };
+  const sql = pair.value;
+  if (!isScalar(sql) || typeof sql.value !== "string") return undefined;
   if (sql.type !== Scalar.BLOCK_LITERAL) {
     const at = isScalar(pair.key) && pair.key.range ? pair.key.range[0] : (sql.range?.[0] ?? 0);
     return {
@@ -191,18 +222,6 @@ export function modelPlace(
   const first = sqlLines.findIndex((line) => line !== "");
   const indent =
     first === -1 ? 0 : (lines[header + first]?.length ?? 0) - (sqlLines[first]?.length ?? 0);
-  const fields: Record<string, number> = {};
-  const top = isMap(document.contents)
-    ? document.contents.items.find((one) => isScalar(one.key) && one.key.value === "body")
-    : undefined;
-  if (top && isScalar(top.key) && top.key.range) {
-    fields[""] = lineCounter.linePos(top.key.range[0]).line;
-  }
-  for (const one of body.items) {
-    if (isScalar(one.key) && one.key.range) {
-      fields[String(one.key.value)] = lineCounter.linePos(one.key.range[0]).line;
-    }
-  }
   return { place: { file, line: header + 1, indent: Math.max(0, indent), fields } };
 }
 
@@ -263,7 +282,8 @@ function renderOne(
     source?: { language: string; code: string };
     entry?: unknown;
   };
-  const body = CODE_KINDS.has(manifest.kind) ? rest : { ...rest, ...(source ? { source } : {}) };
+  const code = carriesCode(manifest.kind, manifest.body);
+  const body = code ? rest : { ...rest, ...(source ? { source } : {}) };
   const value = {
     // Said only when they say something: a file without them is written as it always was.
     ...(manifest.key !== undefined && manifest.key !== manifest.path ? { key: manifest.key } : {}),
@@ -279,7 +299,7 @@ function renderOne(
       content: manifest.kind === MODEL_KIND ? modelFile(value) : stringify(value, YAML_OPTIONS),
     },
   ];
-  if (CODE_KINDS.has(manifest.kind) && source) {
+  if (code && source) {
     const code = source.code.replace(/\r\n?/g, "\n");
     files.push({
       path: file.replace(/\.yaml$/, ".ts"),
@@ -615,6 +635,8 @@ function read(
   const manifests: BundleManifest[] = [];
   const seen = new Map<string, string>();
   const keys = new Map<string, string>();
+  /** The models read as SQL models: a `.ts` beside one is said to be in the wrong place. */
+  const sqlModels = new Set<string>();
   for (const [, file] of yaml) {
     let document: unknown;
     try {
@@ -696,7 +718,8 @@ function read(
     keys.set(identity, file.path);
 
     const source = sources.get(file.stem);
-    const code = CODE_KINDS.has(file.kind);
+    const code = carriesCode(file.kind, body);
+    if (file.kind === MODEL_KIND && !code) sqlModels.add(file.stem);
     if (code && !source) {
       problems.push(`${file.path}: needs its source beside it, as ${file.stem}.ts.`);
       continue;
@@ -736,7 +759,11 @@ function read(
   for (const [stem, file] of sources) {
     const kind = stem.split(".").at(-1) as string;
     if (!yaml.has(stem)) problems.push(`${file.path}: has no ${stem}.yaml beside it.`);
-    else if (!CODE_KINDS.has(kind)) problems.push(`${file.path}: a ${kind} has no source.`);
+    else if (kind === "model" && sqlModels.has(stem)) {
+      problems.push(
+        `${file.path}: is code beside a SQL model. A code model says \`language: typescript\` in ${yaml.get(stem)?.path}, and has no \`sql\`.`,
+      );
+    } else if (!MAY_HAVE_CODE.has(kind)) problems.push(`${file.path}: a ${kind} has no source.`);
   }
   for (const { file, path } of options.pages ?? []) {
     if (!pathPattern.test(path)) {
@@ -885,7 +912,7 @@ export function isResourceFile(
   const match = FILE_NAME.exec(path);
   if (!match) return false;
   const [, , kind = "", extension] = match;
-  return kinds.has(kind) && (extension === "yaml" || CODE_KINDS.has(kind));
+  return kinds.has(kind) && (extension === "yaml" || MAY_HAVE_CODE.has(kind));
 }
 
 /**

@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { SideSheet } from "@volvel/ui";
 import { afterEach, expect, test } from "vitest";
 import { PermissionTo, permissionTo } from "./kit/Can.tsx";
-import { inReadingOrder, readableView } from "./screens/CanvasFrame.tsx";
+import { inReadingOrder, readableView, roomToFit } from "./screens/CanvasFrame.tsx";
 import { pipelineCardName } from "./screens/FlowCanvasParts.tsx";
 
 /** What the runner's walk found (#491), each in its shared piece. */
@@ -93,4 +93,24 @@ test("a canvas's fit keeps text readable: a graph too wide opens on its first co
   const down = readableView({ x: 0, y: 0, width: 600, height: 1200 }, phone, "vertical");
   expect(down.y).toBe(16);
   expect(down.zoom).toBeCloseTo(0.74);
+});
+
+test("a fit under a half-open sheet looks into the room above it, and into the whole canvas otherwise (#549)", () => {
+  const holder = document.createElement("div");
+  const canvas = document.createElement("div");
+  holder.appendChild(canvas);
+  document.body.appendChild(holder);
+  holder.getBoundingClientRect = () => new DOMRect(0, 100, 390, 600);
+  canvas.getBoundingClientRect = () => new DOMRect(0, 120, 390, 580);
+  // No sheet: the whole canvas.
+  expect(roomToFit(canvas)?.height).toBe(580);
+  // A half sheet over the holder's foot: its top is at 400, so 280 is left above it.
+  holder.dataset.sheetOver = "half";
+  expect(roomToFit(canvas)?.height).toBe(280);
+  expect(roomToFit(canvas)?.width).toBe(390);
+  // A full sheet covers it all: the fit is for when it is put away.
+  holder.dataset.sheetOver = "full";
+  expect(roomToFit(canvas)?.height).toBe(580);
+  holder.remove();
+  expect(roomToFit(undefined)).toBeUndefined();
 });

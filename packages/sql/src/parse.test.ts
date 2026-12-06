@@ -64,6 +64,60 @@ describe("what a query may be", () => {
     expect((await refused("select * from pg_ls_dir('.') as f")).message).toMatch(/not one a query/);
   });
 
+  test("JSON landed as it comes is flattened with its operators and the functions that give rows (#518)", async () => {
+    const raw = { schema: "q_w1", tables: new Set(["raw/orders"]) };
+    // The issue's own example: a document's fields, cast, and one row for each of its items.
+    const flattened = await checkQuery(
+      `select p.payload->>'id' as id, (p.payload->>'amount')::numeric as amount,
+         i.value->>'sku' as sku
+       from "raw/orders" p cross join lateral jsonb_array_elements(p.payload->'items') as i`,
+      raw,
+    );
+    expect(flattened.tables).toEqual(["raw/orders"]);
+    expect(flattened.columns?.map((one) => one.name)).toEqual(["id", "amount", "sku"]);
+    expect(flat(flattened.sql)).toContain(
+      `FROM q_w1."raw/orders" AS p CROSS JOIN LATERAL jsonb_array_elements(p.payload -> 'items') AS i`,
+    );
+    // Every way of reaching into a document, and of typing what is found.
+    for (const sql of [
+      `select payload -> 'delivery' ->> 'clinic', payload #> '{delivery,eta}', payload #>> '{delivery,eta}'
+       from "raw/orders"`,
+      `select payload ? 'delivery', payload ?| array['a', 'b'], payload ?& array['a'],
+         payload @> '{"status": "delivered"}', '{}'::jsonb <@ payload, payload - 'lines',
+         payload || '{"x": 1}', (payload ->> 'placed_at')::timestamptz, (payload #>> '{delivery,eta}')::date
+       from "raw/orders" where payload @? '$.lines[*] ? (@.quantity > 50)' and payload @@ '$.total_cents > 0'`,
+      // A column definition list types each column as it comes out.
+      `select o.payload ->> 'id' as id, l.sku, l.quantity, l.unit_price_cents::numeric / 100 as price
+       from "raw/orders" o, jsonb_to_recordset(o.payload -> 'lines') as l(sku text, quantity int, unit_price_cents bigint)`,
+      `select d.* from "raw/orders" o
+       cross join lateral jsonb_to_record(o.payload -> 'delivery') as d(clinic text, eta date, carrier varchar(40) collate "C")`,
+      `select r.* from json_to_recordset('[{"a": 1}]'::json) as r(a int)`,
+      `select r.a from json_to_record('{"a": "x"}') as r(a text)`,
+      // With its place in the array, and beside another function, as ROWS FROM gives them.
+      `select o.id, i.line, i.n from "raw/orders" o,
+         lateral jsonb_array_elements(o.payload -> 'lines') with ordinality as i(line, n)`,
+      `select * from rows from (jsonb_to_recordset('[{"a": 1}]') as (a int), generate_series(1, 2))
+         with ordinality as x(a, s, n)`,
+      `select e.key, e.value from "raw/orders" o, jsonb_each(o.payload) e`,
+      `select t from "raw/orders" o, jsonb_array_elements_text(o.payload -> 'tags') as t`,
+      `select k from "raw/orders" o, jsonb_object_keys(o.payload) as k`,
+      `select q from "raw/orders" o, jsonb_path_query(o.payload, '$.lines[*].sku') as q`,
+      `select jsonb_path_match(payload, '$.total_cents > 100') from "raw/orders"`,
+      `select json_strip_nulls('{"a": null}'::json), jsonb_set_lax(payload, '{x}', null) from "raw/orders"`,
+    ]) {
+      expect((await checkQuery(sql, raw)).sql, sql).toMatch(/^SELECT/);
+    }
+  });
+
+  test("a function's column list is written again as it was read", async () => {
+    const checked = await check(
+      "select * from jsonb_to_recordset('[]') as t(a int, b text, c numeric(10, 2), d jsonb, e text[])",
+    );
+    expect(flat(checked.sql)).toBe(
+      "SELECT * FROM jsonb_to_recordset('[]') t (a int, b text, c numeric(10, 2), d jsonb, e text[])",
+    );
+  });
+
   test("what the text says is not what runs: it is written again from what was read", async () => {
     const checked = await check("select /* set_config('app.principal','x',true) */ 1 -- drop");
     expect(flat(checked.sql)).toBe("SELECT 1");
@@ -250,6 +304,65 @@ describe("what a query may not be", () => {
     );
     expect((await refused("select xmlelement(name a, 'b')")).message).toMatch(/not supported/);
     expect((await refused("select 1 operator(public.+) 2")).message).toMatch(/operator/);
+  });
+
+  test("a JSON function or a column list is no way past the list (#518)", async () => {
+    // A column list's type is checked as a cast's: none that reads the catalog, none of a schema's.
+    for (const [sql, reason] of [
+      [`select * from jsonb_to_record('{"a": "pg_authid"}') as t(a regclass)`, /cast to regclass/],
+      [`select * from jsonb_to_recordset('[]') as t(a int, b regproc)`, /cast to regproc/],
+      [`select * from jsonb_to_record('{"a": 1}') as t(a oid)`, /cast to oid/],
+      [
+        `select * from jsonb_to_record('{}') as t(a pg_catalog.regnamespace)`,
+        /cast to regnamespace/,
+      ],
+      [`select * from jsonb_to_record('{}') as t(a public.secret)`, /schema/],
+      [`select * from jsonb_to_record('{}') as t(a pg_class)`, /cast to pg_class/],
+      [`select * from jsonb_to_record('{}') as t(a record)`, /cast to record/],
+      [`select * from json_to_recordset('[]') as t(a xml)`, /cast to xml/],
+      [`select * from rows from (jsonb_to_record('{}') as (a regclass)) as x`, /cast to regclass/],
+      [
+        `select * from jsonb_to_record('{}') as t(a int collate "C", b int[], c pg_catalog.regrole)`,
+        /cast to regrole/,
+      ],
+      // A function that fills a row of a table's type, or a type the tenant names.
+      [
+        `select * from jsonb_populate_record(null::loans, '{}')`,
+        /jsonb_populate_record\(\) is not one/,
+      ],
+      [`select * from jsonb_populate_recordset(null::pg_class, '[]')`, /not one a query may call/],
+      [`select * from json_populate_record(null::record, '{}')`, /not one a query may call/],
+      // A function on the list is no way to one that is not, in FROM or in its arguments.
+      [
+        `select * from jsonb_to_record(query_to_xml('select 1', true, true, '')::text::jsonb) as t(a int)`,
+        /query_to_xml\(\) is not one/,
+      ],
+      [`select * from jsonb_array_elements(to_jsonb(pg_ls_dir('.')))`, /pg_ls_dir\(\) is not one/],
+      [
+        `select * from jsonb_to_recordset((select jsonb_agg(c) from pg_class c)) as t(relname text)`,
+        /no table "pg_class"/,
+      ],
+      [
+        `select * from jsonb_each(row_to_json((select s from pg_settings s limit 1))::jsonb)`,
+        /no table "pg_settings"/,
+      ],
+      [
+        `select * from loans, lateral jsonb_array_elements(to_jsonb(loans.ctid::text)) e`,
+        /system column/,
+      ],
+      [
+        `select * from pg_catalog.jsonb_to_record('{}') as t(a int), public.jsonb_each('{}')`,
+        /schema/,
+      ],
+      [
+        `select * from jsonb_path_query('{}', '$.a', current_setting('x')::jsonb)`,
+        /current_setting\(\) is not one/,
+      ],
+      [`select * from jsonb_path_query_tz('{}', '$.a.datetime()')`, /not one a query may call/],
+      [`select * from xmltable('/a' passing '<a/>' columns x int)`, /not supported/],
+    ] as const) {
+      expect((await refused(sql)).message, sql).toMatch(reason);
+    }
   });
 
   test("a refusal says where", async () => {

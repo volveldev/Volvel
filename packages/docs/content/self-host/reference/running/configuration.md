@@ -30,7 +30,7 @@ The Settings reference has a section for each group.
 | Telemetry | The `OTEL_` settings and `METRICS_WORKSPACE_LABELS`. |
 | Network | `TRUSTED_PROXIES` (default `1`) and `EGRESS_ALLOW`. The hosts of the assistant's providers: see [The assistant's provider hosts](#the-assistants-provider-hosts). |
 | Files of the image | `CONSOLE_DIR` and `SCREENS_DIR`. The image sets both. |
-| Worker host | `VOLVEL_URL`, `VOLVEL_WORKER_TOKEN` and `WORKER_EGRESS_ALLOW`. |
+| Worker host | `VOLVEL_URL`, `VOLVEL_WORKER_TOKEN`, `WORKER_EGRESS_ALLOW` and `WORKER_SOURCE_ALLOW`. |
 
 ## The assistant's provider hosts
 
@@ -60,7 +60,7 @@ These are read by Compose, not by the instance.
 
 The standalone worker (`node node_modules/@volvel/worker/dist/bin.js`) takes `--url`, `--token`, `--token-stdin`, `--token-file <path>`, `--concurrency` (4, or `VOLVEL_WORKER_CONCURRENCY`) and `--idle-exit` (`VOLVEL_WORKER_IDLE_EXIT`).
 
-The worker host (`volvel-worker-host`) takes `--url`, `--run-slots`, `--memory-floor` and `--max-workers`, each also a variable, and reads `WORKER_HOST_TOKEN`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX` and `WORKER_EGRESS_ALLOW`.
+The worker host (`volvel-worker-host`) takes `--url`, `--run-slots`, `--memory-floor` and `--max-workers`, each also a variable, and reads `WORKER_HOST_TOKEN`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX`, `WORKER_EGRESS_ALLOW` and `WORKER_SOURCE_ALLOW`.
 
 ## Where the settings are checked
 

@@ -340,7 +340,7 @@ export async function editAnswer(
       };
     }
   }
-  if (there && isCodeKind(there.kind)) {
+  if (there && isCodeKind(there.kind, there.body)) {
     if (!(await standing.holds("code:write"))) return { may: "no", why: "it needs `code:write`" };
     if (!standing.consoleCode) return { may: "no", why: CODE_OFF };
   }

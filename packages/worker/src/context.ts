@@ -56,6 +56,8 @@ export interface TaskJob {
     connection?: string;
     /** `deliver`: what is posted. */
     payload?: unknown;
+    /** `extract`, `describe-source`: the data source read, by path (decision 0018). */
+    source?: string;
     [field: string]: unknown;
   };
   timeoutSeconds: number;

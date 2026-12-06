@@ -280,9 +280,12 @@ export interface TableLineage {
     model: string;
     writeMode: ModelWriteMode;
     mergeKey?: string[];
-    sql: string;
+    /** A SQL model's SELECT. A code model has none. */
+    sql?: string;
+    /** `typescript` for a code model, whose rows come from its code and whose inputs are its `reads`. */
+    language?: "typescript";
   };
-  /** What the model's SQL reads: a custom table, another model's derived table, or neither. */
+  /** What the model's SQL, or a code model's `reads`, reads: a custom table, another model's derived table, or neither. */
   inputs?: { name: string; kind: "model" | "table" | "unknown" }[];
   /** What reads the table, models first. */
   readers: ReaderOfTable[];
@@ -318,7 +321,8 @@ export async function tableLineage(
       model: table,
       writeMode: body.writeMode ?? "replace",
       ...(body.mergeKey ? { mergeKey: [...body.mergeKey] } : {}),
-      sql: body.sql,
+      ...(body.sql !== undefined ? { sql: body.sql } : {}),
+      ...(body.language === "typescript" ? { language: "typescript" as const } : {}),
     },
     inputs: (node?.inputs ?? []).map((one) => ({ name: one.name, kind: one.kind })),
     readers,

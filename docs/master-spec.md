@@ -446,7 +446,7 @@ Derived data is kept by models, not flows ([decision 0012](adr/0012-a-models-wri
 
 Flows stay for processes: moving data between systems, waiting for people, calling out. Steps pass references to files or staging tables. Large datasets must never travel through flow state.
 
-Pipelines arrive over four releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), more data sources (0.12), and quality and operations (0.13). Whether an analytical store beside Postgres is used is decided in 0.11, against Postgres being the only required stateful service.
+Pipelines arrive over four releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), more data sources (0.12), and quality and operations (0.13). No analytical store sits beside Postgres: derived tables stay in Postgres, and the signs that would reopen it are in [decision 0022](adr/0022-the-lake-postgres-only-for-now.md).
 
 ### Engine
 
@@ -698,7 +698,7 @@ Each decision below is locked, provisional or open, and the rest of this spec sh
 | Resource file format | TypeScript authoring compiled to canonical JSON manifests | Provisional |
 | Custom table isolation | One schema per workspace, so dev and production data stay separate | Provisional |
 | Platform database | Postgres only. SQLite is a data source, never the platform database | Provisional |
-| Footprint | Containers, Postgres and S3-compatible file storage only | Provisional |
+| Footprint | Containers, Postgres and S3-compatible file storage only. No analytical store beside Postgres ([decision 0022](adr/0022-the-lake-postgres-only-for-now.md)) | Locked |
 | Identity pools | Platform members per instance, end users per tenant | Provisional |
 | Tenant portability | Data routing per tenant, plus export and import | Locked |
 | Dedicated database contents | A tenant's custom tables and their catalog. Platform records, the queue and sign-in stay in the instance database | Locked |
