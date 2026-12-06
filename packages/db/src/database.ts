@@ -29,6 +29,8 @@ export interface DatabaseOptions {
   modelConnections?: number;
   /** The most a model's statement may spill to temporary files, in megabytes (#401). */
   modelTempFileLimitMb?: number;
+  /** Owner connections for copying landed chunks on this database (decision 0016 §6). Default 2. */
+  landingConnections?: number;
   /** Overrides the built-in migrations. For tests. */
   migrationsDir?: string;
   /** Called when an idle connection fails. Without it such errors are dropped. */
@@ -117,6 +119,9 @@ export class Database {
         : {}),
       ...(this.#options.modelTempFileLimitMb
         ? { modelTempFileLimitMb: this.#options.modelTempFileLimitMb }
+        : {}),
+      ...(this.#options.landingConnections
+        ? { landingConnections: this.#options.landingConnections }
         : {}),
       ...(this.#options.onConnectionError
         ? { onConnectionError: this.#options.onConnectionError }

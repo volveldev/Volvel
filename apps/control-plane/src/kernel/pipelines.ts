@@ -38,7 +38,7 @@ const ENDED: readonly ModelRunStatus[] = [
 /** An input that ended in one of these blocks what reads it. */
 const BLOCKING: readonly ModelRunStatus[] = ["failed", "tests_failed", "blocked", "cancelled"];
 /** What a queued job may take, at most: a replica that stops is found by its heartbeats sooner. */
-const JOB_SECONDS = 12 * 60 * 60;
+export const JOB_SECONDS = 12 * 60 * 60;
 
 export interface PipelineStart {
   workspaceId: string;
@@ -254,7 +254,7 @@ export async function runModels(kernel: Kernel, start: PipelineStart) {
 }
 
 /** How many model runs a workspace runs at once (decision 0014 §4). */
-async function runsAtOnce(kernel: Kernel, trx: Trx, workspaceId: string): Promise<number> {
+export async function runsAtOnce(kernel: Kernel, trx: Trx, workspaceId: string): Promise<number> {
   const found = await trx
     .selectFrom("workspace")
     .select("model_runs_at_once")
@@ -440,6 +440,55 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
     for (const one of stopped) {
       if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
     }
+    // A run whose rows a worker is landing, or whose landed rows wait for their write: its write
+    // has not started, so nothing of it is in the table. Its session is dropped, and the
+    // worker's next chunk is refused (decision 0016 §1).
+    const landing = await trx
+      .updateTable("model_run")
+      .set({
+        status: "cancelled",
+        finished_at: new Date(),
+        error: JSON.stringify({
+          code: "cancelled",
+          message: "The run was canceled while its rows were landing. Nothing was written.",
+        }),
+      })
+      .where("pipeline_run_id", "=", id)
+      .where("status", "=", "running")
+      .where("backend_pid", "is", null)
+      .where(({ exists, selectFrom }) =>
+        exists(
+          selectFrom("landing_session as s")
+            .select("s.id")
+            .whereRef("s.model_run_id", "=", "model_run.id")
+            .where("s.status", "in", ["open", "committed"]),
+        ),
+      )
+      .returning(["id"])
+      .execute();
+    if (landing.length > 0) {
+      const sessions = await trx
+        .updateTable("landing_session")
+        .set({
+          status: "dropped",
+          ended_at: new Date(),
+          error: JSON.stringify({
+            code: "cancelled",
+            message: "The run was canceled while its rows were landing. Nothing was written.",
+          }),
+        })
+        .where(
+          "model_run_id",
+          "in",
+          landing.map((one) => one.id),
+        )
+        .where("status", "in", ["open", "committed"])
+        .returning(["job_id"])
+        .execute();
+      for (const one of sessions) {
+        if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
+      }
+    }
     const going = await trx
       .selectFrom("model_run")
       .select("backend_pid")
@@ -572,10 +621,10 @@ export async function runModelJobs(kernel: Kernel): Promise<number> {
   const mine = set;
   let started = 0;
   while (mine.size < kernel.config.limits.modelRunsPerReplica) {
-    const job = await kernel.queue.claim<{ modelRunId: string }>(MODELS_QUEUE);
+    const job = await kernel.queue.claim<{ modelRunId: string; session?: string }>(MODELS_QUEUE);
     if (!job) break;
     started += 1;
-    const work: Promise<void> = runJob(kernel, job.id, job.data.modelRunId)
+    const work: Promise<void> = runJob(kernel, job.id, job.data.modelRunId, job.data.session)
       .catch((error) => kernel.log.error({ err: error, job: job.id }, "a model job failed"))
       .finally(() => mine.delete(work));
     mine.add(work);
@@ -596,7 +645,7 @@ export async function settleModelJobs(kernel: Kernel): Promise<void> {
   await Promise.allSettled([...(running.get(kernel) ?? [])]);
 }
 
-async function runJob(kernel: Kernel, jobId: string, modelRunId: string) {
+async function runJob(kernel: Kernel, jobId: string, modelRunId: string, session?: string) {
   // The queue takes back a job it stops hearing of: a replica that dies loses its runs.
   const beat = setInterval(
     () => {
@@ -609,7 +658,8 @@ async function runJob(kernel: Kernel, jobId: string, modelRunId: string) {
   beat.unref?.();
   let finished: { id: string; tenant_id: string; pipeline_run_id: string | null } | undefined;
   try {
-    finished = await runModel(kernel, modelRunId);
+    // A landed run's write reads the rows its worker landed (decision 0016 §5).
+    finished = await runModel(kernel, modelRunId, session ? { session } : undefined);
   } finally {
     clearInterval(beat);
   }
@@ -618,6 +668,38 @@ async function runJob(kernel: Kernel, jobId: string, modelRunId: string) {
   await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
   await refreshFreshness(kernel, modelRunId).catch(() => undefined);
   await afterModelRun(kernel, finished);
+}
+
+/**
+ * Ends a model run whose rows were being landed, in the words of why (decision 0016): a session
+ * that failed, an attempt that ended without committing. A run whose write has started is not
+ * touched: the write ends it. Then moves its pipeline run on.
+ */
+export async function endLandedModelRun(
+  kernel: Kernel,
+  modelRunId: string,
+  status: "failed" | "cancelled",
+  error: { code: string; message: string },
+): Promise<void> {
+  const ended = await kernel.db
+    .updateTable("model_run")
+    .set({ status, finished_at: new Date(), error: JSON.stringify(error) })
+    .where("id", "=", modelRunId)
+    .where("status", "in", ["waiting", "queued", "running"])
+    .where("backend_pid", "is", null)
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom("landing_session as s")
+            .select("s.id")
+            .whereRef("s.model_run_id", "=", "model_run.id")
+            .where("s.status", "in", ["committed", "writing", "written"]),
+        ),
+      ),
+    )
+    .returning(["id", "pipeline_run_id"])
+    .executeTakeFirst();
+  if (ended) await afterModelRun(kernel, ended);
 }
 
 /**

@@ -32,7 +32,8 @@ export function useKeyboardInset(on: boolean): number {
 
 /**
  * A panel over the bottom of a working area that leaves the area above it in use: the flow
- * editor's step settings on a phone or a tablet (#159). It is not a dialog, so the canvas above
+ * editor's step settings on a phone or a tablet (#159), and what is chosen on a pipeline's graph
+ * on a phone (#506). It is not a dialog, so the canvas above
  * stays live. Half the frame's height when opened, all of it on a drag up or when something in it
  * asks for room (`data-wants-room`), and closed by its close button, Escape or a drag down. It
  * stays over the on-screen keyboard, and a field focused in it is scrolled clear of the keyboard.
@@ -48,6 +49,7 @@ export function BottomSheet({
   children,
   onClose,
   headingRef,
+  what = "the settings",
 }: {
   size: SheetSize;
   onSize: (size: SheetSize) => void;
@@ -60,6 +62,8 @@ export function BottomSheet({
   onClose?: () => void;
   /** The heading, where the focus goes when the sheet is opened by a tap. */
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
+  /** What it holds, as its buttons name it: "the settings" (a flow's step), "the details" (#506). */
+  what?: string;
 }) {
   const open = size !== "closed";
   const inset = useKeyboardInset(open);
@@ -131,7 +135,7 @@ export function BottomSheet({
         </h2>
         <button
           type="button"
-          aria-label={size === "full" ? "Make the settings shorter" : "Make the settings taller"}
+          aria-label={size === "full" ? `Make ${what} shorter` : `Make ${what} taller`}
           className="flex min-h-11 w-20 shrink-0 cursor-grab touch-none items-center justify-center gap-2 rounded-control text-ink-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
           onClick={() => onSize(size === "full" ? "half" : "full")}
           onPointerDown={(event) => {
@@ -175,7 +179,7 @@ export function BottomSheet({
         </button>
         <button
           type="button"
-          aria-label="Close the settings"
+          aria-label={`Close ${what}`}
           onClick={close}
           className="flex size-11 shrink-0 items-center justify-center rounded-control text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
         >

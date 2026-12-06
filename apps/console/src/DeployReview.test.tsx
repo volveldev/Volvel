@@ -8,7 +8,8 @@ import { show } from "./testing.tsx";
 
 /**
  * The deploy review for models (#407): what a deploy does to each model's derived table, with
- * what reads it, and the warning when its row rules are looser than an input's.
+ * what reads it, and the warning when its row rules are looser than an input's. Rules it cannot
+ * compare with an input's are a softer note (#505).
  */
 
 const link = "/t/acme/w/dev";
@@ -43,6 +44,9 @@ const weekly: ModelReview = {
   why: "A new derived table: it replaces all its rows at each run, and is empty until its first run.",
   table: [],
   warnings: [],
+  notes: [
+    "`sales/weekly`: its row rules differ from those of `sales/daily`, and the review cannot tell whether they are as strict. Check that they show no one what those of `sales/daily` would hide.",
+  ],
   readers: [],
 };
 const top: ModelReview = {
@@ -72,6 +76,13 @@ test("each model's table: what changed, whether it carries on or is rebuilt, its
   expect(check.textContent).toContain(
     "sales/daily: everyone with data:read sees every row of its table",
   );
+  expect(check.textContent).not.toContain("sales/weekly");
+  // Rules the review cannot compare are noted apart, never as a warning.
+  const note = within(section).getByText("Rules to check").closest("div") as HTMLElement;
+  expect(note.textContent).toContain(
+    "sales/weekly: its row rules differ from those of sales/daily, and the review cannot tell",
+  );
+  expect(note.textContent).not.toContain("everyone with data:read");
   expect(section.textContent).not.toContain("`");
 
   const one = section.querySelector('[data-model-review="sales/daily"]') as HTMLElement;

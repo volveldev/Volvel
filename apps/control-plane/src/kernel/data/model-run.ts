@@ -1,4 +1,11 @@
-import { CompiledQuery, type DataStore, type ModelRunStatus, newId, sql } from "@volvel/db";
+import {
+  CompiledQuery,
+  type DataStore,
+  type LandingColumn,
+  type ModelRunStatus,
+  newId,
+  sql,
+} from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelTest } from "@volvel/manifest";
 import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
 import type { Trx } from "../audit.js";
@@ -8,6 +15,7 @@ import type { Kernel } from "../kernel.js";
 import { resolveResource } from "../resolve.js";
 import { loadCatalog, workspaceSchema } from "./apply.js";
 import { rebuiltSelect } from "./derived.js";
+import { clearLanding, type LandedRows, stagingName } from "./landing.js";
 import type { CatalogTable } from "./plan.js";
 
 /**
@@ -44,7 +52,7 @@ export interface ModelTestResult {
 }
 
 /** Why a run stopped without keeping what it wrote, said for a person. */
-class RunStopped extends Error {
+export class RunStopped extends Error {
   constructor(
     readonly status: Extract<ModelRunStatus, "failed" | "tests_failed" | "cancelled">,
     readonly code: string,
@@ -115,21 +123,37 @@ export async function createModelRun(kernel: Kernel, run: NewModelRun): Promise<
 /**
  * Runs a model run that is waiting or queued, and records how it ended. Returns the record.
  * One that has already started or ended is returned as it is: a job delivered twice runs once.
+ *
+ * With `landed`, the run's rows are the ones a worker landed in that session (decision 0016 §5),
+ * not its SELECT's: the run is already running (its work was the worker's), and the session,
+ * committed, is taken for the write once. Its staged rows are dropped once the write has ended.
  */
-export async function runModel(kernel: Kernel, runId: string) {
+export async function runModel(kernel: Kernel, runId: string, landed?: { session: string }) {
+  const record = () =>
+    kernel.db.selectFrom("model_run").selectAll().where("id", "=", runId).executeTakeFirstOrThrow();
+  let session: LandedRows | undefined;
+  if (landed) {
+    session = (await kernel.db
+      .updateTable("landing_session")
+      .set({ status: "writing" })
+      .where("id", "=", landed.session)
+      .where("model_run_id", "=", runId)
+      .where("status", "=", "committed")
+      .returningAll()
+      .executeTakeFirst()) as LandedRows | undefined;
+    if (!session) return record();
+  }
   const started = await kernel.db
     .updateTable("model_run")
-    .set({ status: "running", started_at: new Date() })
+    .set({ status: "running", started_at: sql`coalesce(started_at, now())` })
     .where("id", "=", runId)
-    .where("status", "in", ["waiting", "queued"])
+    .where("status", "in", session ? ["waiting", "queued", "running"] : ["waiting", "queued"])
     .returningAll()
     .executeTakeFirst();
   if (!started) {
-    return kernel.db
-      .selectFrom("model_run")
-      .selectAll()
-      .where("id", "=", runId)
-      .executeTakeFirstOrThrow();
+    // Ended while its rows waited (a cancel): they are not written.
+    if (session) await clearLanding(kernel, session, "dropped").catch(() => undefined);
+    return record();
   }
   let outcome: {
     status: ModelRunStatus;
@@ -143,7 +167,7 @@ export async function runModel(kernel: Kernel, runId: string) {
   let prepared: Prepared | undefined;
   try {
     store = await kernel.data.forTenant(started.tenant_id);
-    prepared = await prepare(kernel, store, started);
+    prepared = await prepare(kernel, store, started, session);
     table = prepared.table;
     await kernel.db
       .updateTable("model_run")
@@ -180,6 +204,16 @@ export async function runModel(kernel: Kernel, runId: string) {
         },
       };
     }
+  }
+  if (session) {
+    // The staged rows are not needed whether the write was kept or not: a write that failed is
+    // not tried again from them (decision 0016, owner's decision 3).
+    await clearLanding(
+      kernel,
+      session,
+      outcome.status === "succeeded" ? "written" : "failed",
+      outcome.error,
+    ).catch((error) => kernel.log.warn({ err: error }, "a landing session could not be cleared"));
   }
   const written = outcome.written;
   // Rows read and given are what the plan counted. When tests failed, nothing was kept, so
@@ -286,15 +320,16 @@ interface Prepared {
   mode: "replace" | "append" | "merge";
   table: CatalogTable;
   catalog: CatalogTable[];
-  checked: CheckedQuery;
+  /** What the rows come from: the tenant's SELECT as checked, or a landing session's staging table. */
+  select: string;
+  /** The workspace tables it reads, by name. None for landed rows: the worker read them. */
+  inputs: string[];
   columns: WrittenColumn[];
   key: WrittenColumn[];
   tests: ModelTest[];
   /** The statement the platform built, without the plan that counts what it did. */
   statement: string;
   insert: string;
-  /** The SELECT as the write reads it, without the cap: a merge's repeated keys are looked for in it. */
-  select: string;
   marks: Record<string, number>;
   /** For an incremental model, unless the run is a full refresh. */
   incremental?: Incremental;
@@ -306,21 +341,24 @@ interface Prepared {
   ran?: Ran;
 }
 
+/** A model as deployed, its derived table, and the columns a run writes into it. */
+export interface ModelTarget {
+  path: string;
+  body: ModelBody;
+  catalog: CatalogTable[];
+  table: CatalogTable;
+  columns: WrittenColumn[];
+}
+
 /**
- * Everything a run needs before it writes: the model as deployed, its table, its SELECT checked
- * again against the workspace as it is now (decision 0012 §1), and the statement built from them.
+ * The model a run is of, as deployed now, and its derived table with each column's Postgres type.
+ * Refused, in words a run keeps, when the model or its table is gone.
  */
-async function prepare(
+export async function modelTarget(
   kernel: Kernel,
   store: DataStore,
-  run: {
-    id: string;
-    workspace_id: string;
-    model_path: string;
-    resource_id: string | null;
-    pipeline_run_id: string | null;
-  },
-): Promise<Prepared> {
+  run: { workspace_id: string; model_path: string; resource_id: string | null },
+): Promise<ModelTarget> {
   // By its ID, as a flow run finds its flow: a model renamed since the run was made is the same
   // model, and builds the same table at its new path.
   const resource = run.resource_id
@@ -351,22 +389,11 @@ async function prepare(
       `The model "${resource.path}" has no table: deploy it again to build one.`,
     );
   }
-  let checked: CheckedQuery;
-  try {
-    checked = await rebuiltSelect(
-      resource.path,
-      body,
-      catalog.filter((one) => one.id !== table.id),
-      run.workspace_id,
-    );
-  } catch (error) {
-    if (!(error instanceof HttpError)) throw error;
-    const said = error.issues?.map((issue) => issue.message).join(" ") || error.message;
-    throw new RunStopped("failed", "refused", said);
-  }
-
-  const schema = workspaceSchema(run.workspace_id);
-  const types = await columnTypes(store.owner, schema, table.physicalName);
+  const types = await columnTypes(
+    store.owner,
+    workspaceSchema(run.workspace_id),
+    table.physicalName,
+  );
   const columns = table.columns
     .filter((column) => column.status === "active")
     .map((column) => ({
@@ -374,6 +401,68 @@ async function prepare(
       physical: column.physicalName,
       type: types.get(column.physicalName) ?? "text",
     }));
+  return { path: resource.path, body, catalog, table, columns };
+}
+
+/** Whether two lists of columns are the same columns, in the same order, of the same types. */
+const sameColumns = (a: LandingColumn[], b: LandingColumn[]) =>
+  a.length === b.length &&
+  a.every(
+    (one, at) =>
+      one.name === b[at]?.name && one.physical === b[at]?.physical && one.type === b[at]?.type,
+  );
+
+/**
+ * Everything a run needs before it writes: the model as deployed, its table, its SELECT checked
+ * again against the workspace as it is now (decision 0012 §1), and the statement built from them.
+ * For rows a worker landed, the session's staging table in place of the SELECT (decision 0016 §5).
+ */
+async function prepare(
+  kernel: Kernel,
+  store: DataStore,
+  run: {
+    id: string;
+    workspace_id: string;
+    model_path: string;
+    resource_id: string | null;
+    pipeline_run_id: string | null;
+  },
+  landed?: LandedRows,
+): Promise<Prepared> {
+  const { path, body, catalog, table, columns } = await modelTarget(kernel, store, run);
+  let select: string;
+  let inputs: string[];
+  if (landed) {
+    // A deploy between the session's opening and its write changed the table: the rows were
+    // landed for columns it no longer has.
+    if (landed.table_id !== table.id || !sameColumns(landed.columns, columns)) {
+      throw new RunStopped(
+        "failed",
+        "columns_changed",
+        `The table "${path}" was deployed again with other columns while the rows were landing. Nothing was written. Run it again.`,
+      );
+    }
+    select = `select * from vx_landing.${q(stagingName(landed.id))}`;
+    inputs = [];
+  } else {
+    let checked: CheckedQuery;
+    try {
+      checked = await rebuiltSelect(
+        path,
+        body,
+        catalog.filter((one) => one.id !== table.id),
+        run.workspace_id,
+      );
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      const said = error.issues?.map((issue) => issue.message).join(" ") || error.message;
+      throw new RunStopped("failed", "refused", said);
+    }
+    select = checked.sql;
+    inputs = checked.tables;
+  }
+
+  const schema = workspaceSchema(run.workspace_id);
   // A full refresh is asked for with the pipeline run, and holds for each model it runs.
   const full = run.pipeline_run_id
     ? ((
@@ -409,10 +498,10 @@ async function prepare(
   // the cap, which counts the window's rows. One row past the most is read, to know there were
   // more, and nothing after it.
   const selectOf = (window?: { by: WrittenColumn; upper: boolean }) => {
-    if (!window) return `select * from (${checked.sql}) as vx_q`;
+    if (!window) return `select * from (${select}) as vx_q`;
     const by = `vx_q.${q(window.by.name)}`;
     const upper = window.upper ? ` and ${by} < $2::${window.by.type}` : "";
-    return `select * from (${checked.sql}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
+    return `select * from (${select}) as vx_q where ${by} >= $1::${window.by.type}${upper}`;
   };
   const insertOf = (select: string) => {
     let insert = `insert into ${target} as vx_t (id${columns.map((c) => `, ${q(c.physical)}`).join("")}) select vx.uuid7()${columns.map((c) => `, vx_m.${q(c.name)}::${c.type}`).join("")} from (${select} limit ${most + 1}) as vx_m`;
@@ -427,15 +516,14 @@ async function prepare(
     }
     return insert;
   };
-  const select = selectOf();
-  const insert = insertOf(select);
+  const insert = insertOf(selectOf());
   const statement = mode === "replace" ? `delete from ${target};\n${insert};` : `${insert};`;
 
   const by = body.incremental
     ? columns.find((column) => column.name === body.incremental?.by)
     : undefined;
   let incremental: Incremental | undefined;
-  if (body.incremental && !full) {
+  if (body.incremental && !full && !landed) {
     if (!by) {
       throw new RunStopped(
         "failed",
@@ -474,9 +562,9 @@ async function prepare(
   }
 
   // Each input's change mark as the run starts, for "inputs changed" (decision 0014 §5).
-  const inputs = catalog.filter((one) => checked.tables.includes(one.name));
+  const read = catalog.filter((one) => inputs.includes(one.name));
   const marked =
-    inputs.length === 0
+    read.length === 0
       ? []
       : await store.owner
           .selectFrom("data_mark")
@@ -484,11 +572,11 @@ async function prepare(
           .where(
             "table_id",
             "in",
-            inputs.map((one) => one.id),
+            read.map((one) => one.id),
           )
           .execute();
   const marks = Object.fromEntries(
-    inputs.map((one) => [
+    read.map((one) => [
       one.name,
       Number(marked.find((mark) => mark.table_id === one.id)?.sequence ?? 0),
     ]),
@@ -499,14 +587,14 @@ async function prepare(
     mode,
     table,
     catalog,
-    checked,
+    select,
+    inputs,
     columns,
     key,
     tests: body.tests ?? [],
     // Before the write, the statement it will most likely run: its window's, for an incremental model.
     statement: incremental?.statement ?? statement,
     insert,
-    select,
     marks,
     full,
     ...(by ? { by } : {}),
@@ -717,7 +805,7 @@ async function write(
       scanned(root, byPhysical);
       const read: Record<string, number> = {};
       for (const input of plan.catalog) {
-        if (input.id === plan.table.id || !plan.checked.tables.includes(input.name)) continue;
+        if (input.id === plan.table.id || !plan.inputs.includes(input.name)) continue;
         read[input.name] = byPhysical.get(input.physicalName) ?? 0;
       }
 

@@ -109,6 +109,10 @@ export const ModelReviews = Type.Array(
       description:
         "What to check before deploying: row rules looser than an input's (a model reads every row of what it reads), or rows a new write mode drops.",
     }),
+    notes: Type.Array(Type.String(), {
+      description:
+        "What to check that the review cannot decide, softer than a warning: row rules that differ from an input's in a way their shapes do not say is as strict.",
+    }),
     readers: Type.Array(
       Type.Object({ kind: Type.String(), path: Type.String(), how: Type.String() }),
       { description: "What reads its derived table once deployed: models first." },

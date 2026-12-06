@@ -76,6 +76,11 @@ body,
 .react-flow__panel.react-flow__controls {
   margin: calc(var(--vx-focus-width) + var(--vx-focus-offset));
 }
+/* A canvas with a sheet over the half of it at its foot (a phone's details on a pipeline's graph,
+ * #506) keeps its zoom controls above the sheet, where they can still be pressed. */
+[data-sheet-over="half"] .react-flow__panel.react-flow__controls.bottom {
+  bottom: 50%;
+}
 /* The attribution link keeps its corner (the minimap ends there) and draws its ring inside itself. */
 .react-flow__attribution a:focus-visible {
   outline-offset: calc(-1 * var(--vx-focus-width));

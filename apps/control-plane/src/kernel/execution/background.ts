@@ -1,6 +1,7 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
 import { checkDueSources } from "../data/health.js";
+import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
 import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
@@ -75,6 +76,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     fresh = Date.now();
     await checkFreshness(kernel);
   };
+  let landed = 0;
+  /** Each minute: what landing sessions that are over staged is dropped (decision 0016 §7). */
+  const landing = async () => {
+    if (Date.now() - landed < 60_000) return;
+    landed = Date.now();
+    await sweepLanding(kernel);
+  };
   let counted = 0;
   /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
   const figures = async () => {
@@ -95,6 +103,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["models", () => runModelJobs(kernel)],
     // Models whose inputs changed and have been quiet for their wait (decision 0014 §5).
     ["inputs changed", () => startChangedModels(kernel)],
+    // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).
+    ["landing", landing],
     ["freshness", freshness],
     ["expired sign-ins", sweep],
     ["health", health],
