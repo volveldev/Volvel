@@ -458,7 +458,7 @@ describe("a code model, checked by the same check (decision 0017)", () => {
       "shop/feed (model): /body/sql: A code model's rows come from its code, so it has no `sql`. Take `sql` out, or take `language: typescript` out to make it a SQL model.",
       "b (model): /body/reads: `reads` is only a code model's (`language: typescript`). A SQL model's inputs and columns are its SELECT's: take `reads` out.",
       "b (model): /body/timeoutSeconds: `timeoutSeconds` is only a code model's (`language: typescript`). A SQL model's inputs and columns are its SELECT's: take `timeoutSeconds` out.",
-      "c (model): /body/sql: A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, or code, as `language: typescript` with its code beside the file.",
+      "c (model): /body/sql: A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, code, as `language: typescript` with its code beside the file, or a data source's table, as `extract: { source, table }`.",
     ]);
   });
 

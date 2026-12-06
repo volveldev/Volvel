@@ -2,16 +2,18 @@ import { CompiledQuery, sql } from "@volvel/db";
 import {
   HISTORY_COLUMNS as HISTORY_NAMES,
   isCodeModel,
+  isExtractModel,
   type ModelBody,
   type ModelWriteMode,
   type TablePolicy,
 } from "@volvel/manifest";
-import { checkModels } from "@volvel/sql";
+import { checkModels, extractShape } from "@volvel/sql";
 import type { Trx } from "../audit.js";
 import { workspaceReferences } from "../references.js";
 import { loadCatalog, workspaceSchema } from "./apply.js";
 import { numericColumns, rebuiltSelect } from "./derived.js";
 import type { CatalogTable } from "./plan.js";
+import { lastDescriptions, refKey, unansweredReads } from "./source-descriptions.js";
 
 /**
  * The deploy review's part for models (#407): for each model a deploy changes, what changed in
@@ -116,6 +118,8 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["source", "code"],
   ["output", "declared output"],
   ["reads", "tables it reads"],
+  // An extract's (decision 0018): the source table it copies, and how.
+  ["extract", "source table"],
   ["writeMode", "write mode"],
   ["mergeKey", "merge key"],
   ["history", "how versions are kept"],
@@ -199,6 +203,14 @@ export function readLines(
   rows: number,
   sqlChanged: boolean,
 ): { table: string[]; warnings: string[]; fullRefresh: boolean } {
+  // What its rows are made by: an extract's are copied from its source table (decision 0018).
+  const made = isExtractModel(after)
+    ? {
+        changes: "what it copies changes",
+        old: "copied by the old extract",
+        next: "copied by the new one",
+      }
+    : { changes: "its SQL changes", old: "made by the old SQL", next: "made by the new one" };
   const table: string[] = [];
   const warnings: string[] = [];
   let fullRefresh = false;
@@ -213,7 +225,7 @@ export function readLines(
     if (rows > 0 && sqlChanged) {
       fullRefresh = true;
       warnings.push(
-        `${code(path)} now reads only new rows, and its SQL changes: ${held(rows)} were made by the old SQL, and only the rows of its next window are made by the new one. ${fullRefreshOf(path)}`,
+        `${code(path)} now reads only new rows, and ${made.changes}: ${held(rows)} were ${made.old}, and only the rows of its next window are ${made.next}. ${fullRefreshOf(path)}`,
       );
     }
   } else if (was && !now) {
@@ -239,7 +251,7 @@ export function readLines(
     if (sqlChanged && rows > 0 && was.by === now.by) {
       fullRefresh = true;
       warnings.push(
-        `${code(path)} reads only new rows, and its SQL changes: ${held(rows)} were made by the old SQL, and only the rows of its next window are made by the new one. ${fullRefreshOf(path)}`,
+        `${code(path)} reads only new rows, and ${made.changes}: ${held(rows)} were ${made.old}, and only the rows of its next window are ${made.next}. ${fullRefreshOf(path)}`,
       );
     }
   }
@@ -725,6 +737,49 @@ export async function reviewModels(
     return Number(count.rows[0]?.n ?? 0);
   };
 
+  // What a worker last read of the source tables the extracts name (decision 0018 §5).
+  const extracts = present.flatMap((one) =>
+    one.after?.extract
+      ? [{ source: one.after.extract.source, table: one.after.extract.table }]
+      : [],
+  );
+  const tenant =
+    extracts.length > 0
+      ? (
+          await trx
+            .selectFrom("workspace")
+            .select("tenant_id")
+            .where("id", "=", workspaceId)
+            .executeTakeFirstOrThrow()
+        ).tenant_id
+      : "";
+  const at = { tenantId: tenant, workspaceId };
+  const described = await lastDescriptions(trx, at, extracts);
+  const unanswered = await unansweredReads(trx, at, extracts);
+  const extractLines = async (body: ModelBody) => {
+    if (!isExtractModel(body)) return undefined;
+    const ref = { source: body.extract.source, table: body.extract.table };
+    const last = described.get(refKey(ref));
+    if (!last?.table) return undefined;
+    const notes: string[] = [];
+    const day = last.at.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "long",
+      timeZone: "UTC",
+    });
+    const missed = unanswered.get(refKey(ref));
+    if (missed) {
+      notes.push(
+        `Columns as last read from ${ref.source} on ${day}; ${missed.status === "failed" ? `a worker could not read them again: ${missed.error ?? "it failed"}` : "no worker answered to read them again"}.`,
+      );
+    } else if (!last.here) {
+      notes.push(
+        `Columns as read from ${ref.source} for another workspace on ${day}: a worker of this workspace has not read them.`,
+      );
+    }
+    return { table: extractShape(body.extract, last.table).lines, notes };
+  };
+
   const reviews: ModelReview[] = [];
   const seen = new Set<string>();
   const review = async (
@@ -775,14 +830,23 @@ export async function reviewModels(
     // A numeric is kept as a number: said where the column is new, or its SQL is.
     const sqlChanged =
       !one.before || (one.before.sql ?? "").trim() !== (one.after.sql ?? "").trim();
+    // An extract's rows change with what it copies, as a SQL model's change with its SQL.
+    const madeChanged = isExtractModel(one.after)
+      ? !one.before || !same(one.before.extract ?? null, one.after.extract)
+      : sqlChanged;
     const read =
       one.before && one.change !== "inputs" && rows !== null
-        ? readLines(one.path, one.before, one.after, rows, sqlChanged)
+        ? readLines(one.path, one.before, one.after, rows, madeChanged)
         : { table: [], warnings: [], fullRefresh: false };
     // Where its window is placed, when that may have changed (decision 0019 §3).
     const by = incrementalOf(one.after);
+    // An extract's window is read from its source by a worker, not placed in a SELECT here.
     const reach =
-      by && table && one.change !== "inputs" && (sqlChanged || !same(incrementalOf(one.before), by))
+      by &&
+      table &&
+      !isExtractModel(one.after) &&
+      one.change !== "inputs" &&
+      (sqlChanged || !same(incrementalOf(one.before), by))
         ? await windowReach(data, one.path, one.after, table, workspaceId)
         : undefined;
     const numbers =
@@ -808,6 +872,11 @@ export async function reviewModels(
         if (check && "note" in check) notes.push(check.note);
       }
     }
+    // An extract's lines: how its source's types are kept, and how old what it was made from is.
+    // Its input, the source, has no row rules: whoever may read the source reads every row of it,
+    // as its pages show it, so its table's rules are never looser than the source's (#505).
+    const extracted = one.change === "inputs" ? undefined : await extractLines(one.after);
+    if (extracted) notes.push(...extracted.notes);
     reviews.push({
       path: one.path,
       ...("from" in one && one.from !== undefined ? { from: one.from } : {}),
@@ -829,6 +898,7 @@ export async function reviewModels(
               `${numeric.length === 1 ? "Column" : "Columns"} ${codes(numeric)} ${numeric.length === 1 ? "is" : "are"} numeric in the SQL and kept as a number, which holds about 15 significant digits. Where every digit matters, round ${numeric.length === 1 ? "it" : "them"} in the SQL, or cast to text.`,
             ]
           : []),
+        ...(extracted?.table ?? []),
       ],
       warnings,
       notes,

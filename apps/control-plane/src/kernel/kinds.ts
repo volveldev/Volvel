@@ -1,6 +1,7 @@
 import { newId } from "@volvel/db";
 import {
   checkTable,
+  isExtractModel,
   type KindRegistry,
   MODEL_KIND,
   type ModelBody,
@@ -14,6 +15,7 @@ import { checkModels, checkQuery, QueryRefused } from "@volvel/sql";
 import type { Trx } from "./audit.js";
 import { applyTable, retireTable } from "./data/apply.js";
 import { applyDerivedTable } from "./data/derived.js";
+import { describedForDeploy } from "./data/source-descriptions.js";
 import type { DataStores } from "./data/stores.js";
 import { badRequest } from "./errors.js";
 import { modelIssue } from "./models.js";
@@ -254,8 +256,13 @@ function modelHook(data: DataStores): KindHook {
       if (problems.length > 0) {
         throw badRequest("The model is not valid.", problems.map(modelIssue));
       }
+      const body = resource.body as unknown as ModelBody;
+      // An extract's columns are what a worker last read of its source table (decision 0018 §5).
+      const source = isExtractModel(body)
+        ? await describedForDeploy(trx, resource, resource.path, body.extract)
+        : undefined;
       const { db, store } = await data.within(trx, resource.tenantId);
-      await applyDerivedTable(db, store.role, resource);
+      await applyDerivedTable(db, store.role, resource, source);
     },
     // As a table's: its rows are kept, and it stays its model's, read only, if it comes back.
     async remove(trx, resource) {

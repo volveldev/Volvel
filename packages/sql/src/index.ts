@@ -4,6 +4,7 @@ export {
   FUNCTION_GROUPS,
   type FunctionGroup,
 } from "./allowed.js";
+export { type ExtractColumn, type ExtractShape, extractShape, knownZone } from "./extract.js";
 export {
   checkModels,
   describedColumnProblems,

@@ -232,6 +232,37 @@ export async function f(ctx: ScriptContext) {
     expect(diagnose(wrong, ["src/wrong.ts", ENV_TYPES_FILE]).length).toBe(2);
   });
 
+  test("an extract's derived table is read like a table, and is read only (#520)", async () => {
+    const model = {
+      "platform/old-records.data_source.yaml": "schemaVersion: 1\nbody:\n  connector: postgres\n",
+      "platform/old-visits.model.yaml":
+        "schemaVersion: 1\nbody:\n  extract:\n    source: old-records\n    table: visit\n",
+    };
+    const dir = await fixture({
+      ...model,
+      "src/reads.ts": `import type { ScriptContext } from "@volvel/sdk";
+export async function f(ctx: ScriptContext) {
+  const rows = await ctx.table("old-visits").find();
+  const id: string = rows[0]!.id;
+  return [id, rows[0]!.seen_at];
+}
+`,
+    });
+    const built = await buildRepository({ directory: dir, withoutAppSources: true });
+    await writeEnvTypes(dir, built.bundle.manifests);
+    expect(diagnose(dir, ["src/reads.ts", ENV_TYPES_FILE])).toEqual([]);
+    expect(await readFile(join(dir, ENV_TYPES_FILE), "utf8")).toContain('builtBy: "old-visits"');
+    const wrong = await fixture({
+      ...model,
+      "src/wrong.ts": `import type { ScriptContext } from "@volvel/sdk";\nexport const f = (ctx: ScriptContext) => ctx.table("old-visits").insert({ seen_at: "x" });\n`,
+    });
+    await writeEnvTypes(
+      wrong,
+      (await buildRepository({ directory: wrong, withoutAppSources: true })).bundle.manifests,
+    );
+    expect(diagnose(wrong, ["src/wrong.ts", ENV_TYPES_FILE]).length).toBeGreaterThan(0);
+  });
+
   test("a defineTable export keeps its own types beside the generated ones", async () => {
     const dir = await fixture({
       "src/phantom.ts": `import type { ScriptContext } from "@volvel/sdk";

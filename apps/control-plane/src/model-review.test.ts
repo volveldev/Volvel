@@ -517,6 +517,22 @@ describe("how a model reads and keeps its rows (#528, decisions 0019 §5 and 002
     ).toEqual(["It looks back 6 hours in place of 1 day for rows that arrive late."]);
   });
 
+  test("an extract that reads only new rows, and copies another way, says its rows were copied by the old extract", () => {
+    const extract = { source: "clinic-db", table: "visit" };
+    const on = { ...base, extract, incremental: { by: "changed_at" } };
+    const said = readLines(
+      "ops/visits",
+      on,
+      { ...on, extract: { ...extract, columns: ["code", "changed_at"] } },
+      12,
+      true,
+    );
+    expect(said.fullRefresh).toBe(true);
+    expect(said.warnings[0]).toMatch(
+      /^`ops\/visits` reads only new rows, and what it copies changes: the 12 rows it holds were copied by the old extract, and only the rows of its next window are copied by the new one\./,
+    );
+  });
+
   test("a history's settings: versions already there were made with the old ones", () => {
     const history = { writeMode: "history" as const, mergeKey: ["code"], sql: sqlA };
     const said = readLines(

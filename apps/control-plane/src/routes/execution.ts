@@ -10,6 +10,7 @@ import type { FastifyReply } from "fastify";
 import { Type } from "typebox";
 import { flowContracts, keepConsoleManaged, namedResources } from "../kernel/authoring.js";
 import { forgetHealth } from "../kernel/data/health.js";
+import { describeBundleExtracts } from "../kernel/data/source-descriptions.js";
 import { badRequest, conflict, guestStart, HttpError, notFound } from "../kernel/errors.js";
 import { arrivingManifests } from "../kernel/execution/arriving.js";
 import { bindGroupMember } from "../kernel/execution/bindings.js";
@@ -674,15 +675,23 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           },
         },
       },
-      async ({ ctx, query }) =>
-        previewDeployment(
+      async ({ ctx, query }) => {
+        const workspace = ctx.workspace as WorkspaceRef;
+        // An extract's columns are read by a worker, before the deploy's transaction (decision 0018).
+        await describeBundleExtracts(
+          kernel,
+          { tenantId: workspace.tenantId, workspaceId: workspace.id },
+          query.bundleId,
+        );
+        return previewDeployment(
           kernel,
           ctx.actor,
-          ctx.workspace as WorkspaceRef,
+          workspace,
           query.bundleId,
           query.allowDelete?.split(",").filter(Boolean),
           query.force === true,
-        ),
+        );
+      },
     );
 
     app.post(
@@ -745,6 +754,12 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, body }, reply) => {
         const workspace = ctx.workspace as WorkspaceRef;
+        // An extract's columns are read by a worker, before the deploy's transaction (decision 0018).
+        await describeBundleExtracts(
+          kernel,
+          { tenantId: workspace.tenantId, workspaceId: workspace.id },
+          body.bundleId,
+        );
         const result = await ctx.mutate(async (trx, audit) =>
           deployBundle(
             kernel,
