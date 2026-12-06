@@ -217,7 +217,7 @@ export function makeDeleteTools(
         `A draft already deletes the ${word} \`${path}\`. It is removed when someone deploys it.`,
       );
     }
-    if (isCodeKind(kind)) await mayWriteCode(kernel, caller, workspace);
+    if (isCodeKind(kind, resource.body)) await mayWriteCode(kernel, caller, workspace);
     const body = resource.body as Record<string, unknown>;
     await requireStanding(kernel, caller, workspace, [{ kind, path, body, deleted: true }]);
     const renamed =

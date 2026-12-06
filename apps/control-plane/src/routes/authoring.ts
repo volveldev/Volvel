@@ -778,7 +778,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           ) {
             throw forbidden("resource:write");
           }
-          if (isCodeKind(kind)) await mayWriteCode(ctx, workspace);
+          if (isCodeKind(kind, change.body)) await mayWriteCode(ctx, workspace);
         }
         await requireStanding(
           kernel,
@@ -986,7 +986,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const { workspace, full, held } = await enter(ctx, params, "resource:write");
         if (!full && !(await screenAt(workspace, kept.path, held)))
           throw forbidden("resource:write");
-        if (isCodeKind(kept.kind)) await mayWriteCode(ctx, workspace);
+        if (isCodeKind(kept.kind, kept.body)) await mayWriteCode(ctx, workspace);
         await requireStanding(kernel, ctx, workspace, [
           { kind: kept.kind, path: kept.path, body: kept.body, deleted: kept.deleted },
         ]);
@@ -1147,7 +1147,7 @@ export function authoringRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("workspace_id", "=", workspace.id);
         if (body.paths) pending = pending.where("path", "in", body.paths);
         const drafts = await pending.execute();
-        if (drafts.some((draft) => isCodeKind(draft.kind))) {
+        if (drafts.some((draft) => isCodeKind(draft.kind, draft.body))) {
           await mayWriteCode(ctx, workspace);
         }
         await requireStanding(kernel, ctx, workspace, drafts, { deploying: true });

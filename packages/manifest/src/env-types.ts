@@ -1,3 +1,4 @@
+import { isCodeModel, outputColumns } from "./model-output.js";
 import { enumValues, type TableColumn } from "./table.js";
 
 /** What the generator reads of a manifest: the bundle's manifests carry these, and so do a workspace's. */
@@ -230,17 +231,37 @@ export function envDeclarations(manifests: readonly TypedManifest[]): string {
         tables.push(entry(manifest, `{ row: ${types.row}; insert: ${types.insert} }`));
         break;
       }
-      case "model":
+      case "model": {
         // A derived table (decision 0013): read like any table, written only by its model, so
-        // nothing may be given to insert or update. Its columns are its SELECT's, which only
-        // Postgres can describe, so a row's values are not typed here.
+        // nothing may be given to insert or update. A SQL model's columns are its SELECT's, which
+        // only Postgres can describe, so a row's values are not typed here. A code model's are its
+        // declared output's, typed by the one map (decision 0017), each of which may be empty.
+        const notes = (isObject(body.columns) ? body.columns : {}) as Record<
+          string,
+          { description?: unknown } | undefined
+        >;
+        const declared = isCodeModel(body)
+          ? Object.fromEntries(
+              outputColumns(body.output).flatMap((column) => {
+                if (!column.type) return [];
+                const description = notes[column.name]?.description;
+                const typed: TableColumn = {
+                  type: column.type,
+                  ...(typeof description === "string" ? { description } : {}),
+                };
+                return [[column.name, typed]];
+              }),
+            )
+          : undefined;
+        const row =
+          declared && Object.keys(declared).length > 0
+            ? tableTypes(declared).row
+            : "{ id: string; created_at: string; updated_at: string; [column: string]: unknown }";
         tables.push(
-          entry(
-            manifest,
-            `{ row: { id: string; created_at: string; updated_at: string; [column: string]: unknown }; insert: never; builtBy: ${literal(manifest.path)} }`,
-          ),
+          entry(manifest, `{ row: ${row}; insert: never; builtBy: ${literal(manifest.path)} }`),
         );
         break;
+      }
       case "event":
         events.push(entry(manifest, typeOfSchema(body.payload)));
         break;

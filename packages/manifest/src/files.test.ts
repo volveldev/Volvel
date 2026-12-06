@@ -207,6 +207,69 @@ describe("resources as files", () => {
   });
 });
 
+describe("a code model as files (decision 0017)", () => {
+  const output = {
+    type: "object",
+    properties: { order_no: { type: "integer" }, amount: { type: "number" } },
+    "x-order": ["order_no", "amount"],
+  };
+  const code = "export const output = z.object({});\nexport default async function* () {}\n";
+
+  test("is kept as <path>.model.yaml beside <path>.model.ts, as a console script is", () => {
+    const files = renderResourceFiles(
+      [
+        {
+          kind: "model",
+          schemaVersion: 1,
+          path: "shop/orders-feed",
+          ownership: "ui",
+          body: {
+            language: "typescript",
+            entry: entryFor("model", "shop/orders-feed"),
+            output,
+            schemaSource: "code",
+            reads: ["shop/customers"],
+            source: { language: "typescript", code },
+          },
+        },
+      ],
+      platformKinds,
+    );
+    expect(files.map((file) => file.path)).toEqual([
+      "shop/orders-feed.model.ts",
+      "shop/orders-feed.model.yaml",
+    ]);
+    expect(files[0]?.content).toBe(code);
+    expect(files[1]?.content).not.toMatch(/entry|source:|sql/);
+    expect(files[1]?.content).toMatch(/language: typescript/);
+
+    const { manifests, problems } = parseResourceFiles(files);
+    expect(problems).toEqual([]);
+    expect(manifests[0]?.body).toMatchObject({
+      language: "typescript",
+      entry: entryFor("model", "shop/orders-feed"),
+      reads: ["shop/customers"],
+      source: { language: "typescript", code },
+    });
+  });
+
+  test("a code model needs its code beside it, and a SQL model has none", () => {
+    expect(isResourceFile("platform/shop/feed.model.ts", new Set(["model"]))).toBe(true);
+    const { problems } = parseResourceFiles([
+      { path: "feed.model.yaml", content: "schemaVersion: 1\nbody:\n  language: typescript\n" },
+      {
+        path: "daily.model.yaml",
+        content: "schemaVersion: 1\nbody:\n  sql: |\n    select 1 as x\n",
+      },
+      { path: "daily.model.ts", content: code },
+    ]);
+    expect(problems).toEqual([
+      "feed.model.yaml: needs its source beside it, as feed.model.ts.",
+      "daily.model.ts: is code beside a SQL model. A code model says `language: typescript` in daily.model.yaml, and has no `sql`.",
+    ]);
+  });
+});
+
 describe("what a file says beside its body", () => {
   const kinds = new Set(platformKinds.map((kind) => kind.kind));
   const variable = (extra = "") => `${extra}schemaVersion: 1\nbody:\n  default: "5"\n`;

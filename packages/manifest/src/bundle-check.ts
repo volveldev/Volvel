@@ -243,11 +243,13 @@ export function checkBundleManifests(
     // `default` is what the queue of scripts that name no pool is shown as. A pool cannot be
     // made with that name, so a script naming it would wait where no pool is.
     if (
-      (manifest.kind === "script" || manifest.kind === "trigger_source") &&
+      (manifest.kind === "script" ||
+        manifest.kind === "trigger_source" ||
+        manifest.kind === "model") &&
       (manifest.body as { worker?: unknown } | undefined)?.worker === "default"
     ) {
       problems.push(
-        `${manifest.path} (${manifest.kind}): /body/worker names a pool called default. That is the queue of ${manifest.kind === "script" ? "scripts" : "sources"} that name no pool: leave worker out to use it, or name a pool you have made.`,
+        `${manifest.path} (${manifest.kind}): /body/worker names a pool called default. That is the queue of ${manifest.kind === "script" ? "scripts" : manifest.kind === "model" ? "code models" : "sources"} that name no pool: leave worker out to use it, or name a pool you have made.`,
       );
     }
     const result = registry.validateManifest(manifest);
@@ -386,6 +388,17 @@ export function checkBundleManifests(
     }
     if (manifest.kind === "trigger" && body.type === "event") {
       expect(manifest, "event", body.event, "event");
+    }
+    if (manifest.kind === "model") {
+      // A code model's code reads what it names as a script's does (decision 0017). What its
+      // `reads` names is checked with its other inputs by `checkModels`.
+      for (const path of body.uses?.connections ?? [])
+        expect(manifest, "connections", path, "connection");
+      for (const path of body.uses?.connectionGroups ?? [])
+        expect(manifest, "connectionGroups", path, "connection_group");
+      for (const path of body.uses?.variables ?? [])
+        expect(manifest, "variables", path, "variable");
+      for (const path of body.uses?.sources ?? []) expect(manifest, "sources", path, "data_source");
     }
     if (manifest.kind === "trigger_source") {
       // A source reads what it names as a script does, and fails on every request or tick without it.

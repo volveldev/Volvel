@@ -157,6 +157,25 @@ const examples: Record<string, ResourceDefinition[]> = {
       renamedFrom: "sales/old",
     }),
     defineModel({ path: "sales/manual", sql: "select 1 as one", triggers: [{ type: "manual" }] }),
+    defineModel({
+      path: "shop/feed",
+      language: "typescript",
+      output: z.object({ order_no: z.int(), amount: z.number() }),
+      reads: ["orders"],
+      connections: ["shop/api"],
+      connectionGroups: ["shop/stores"],
+      secrets: ["SHOP_TOKEN"],
+      variables: ["shop/base"],
+      sources: ["legacy"],
+      worker: "eu",
+      timeoutSeconds: 600,
+      memoryMb: 256,
+      retries: { limit: 2, delaySeconds: 10, backoff: false },
+      writeMode: "append",
+      async *run() {
+        yield { order_no: 1, amount: 2 };
+      },
+    }),
   ],
   query: [
     defineQuery({
@@ -306,6 +325,8 @@ describe("each define* makes what its kind's schema accepts", () => {
 const SAID_ELSEWHERE: Record<string, string[]> = {
   // The build reads these from the script's own `input` and `output` exports.
   script: ["schemaSource"],
+  // A code model's output is read from its zod; `source` is a model written in the console's.
+  model: ["schemaSource", "source"],
 };
 
 describe("every field of a kind's file reaches the manifest of its define*", () => {

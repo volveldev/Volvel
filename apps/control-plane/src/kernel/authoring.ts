@@ -5,6 +5,7 @@ import {
   type Bundle,
   type BundleManifest,
   CORE_PREFIX,
+  carriesCode,
   checkTable,
   type EnumValue,
   entryFor,
@@ -18,6 +19,7 @@ import {
   type TableColumn,
   tableRowSchema,
   validateJson,
+  withFieldOrder,
 } from "@volvel/manifest";
 import { CORE_NODES } from "@volvel/nodes";
 import { CORE_RANGE, SDK_VERSION } from "@volvel/sdk";
@@ -50,8 +52,13 @@ import { INSTANCE_ROLES } from "./kinds.js";
 /** The SDK that console-written code is compiled against: the control plane's own. */
 const sdkEntry = fileURLToPath(import.meta.resolve("@volvel/sdk"));
 
-/** Whether a kind's manifest carries source, and so needs the permission to write code. */
-export const isCodeKind = (kind: string) => SOURCE_KINDS.includes(kind);
+/**
+ * Whether a manifest carries source, and so needs the permission to write code: a script, a
+ * connector or a trigger source always, and a model when it is a code model (decision 0017),
+ * which its body says. Without the body, only the kinds that always carry it.
+ */
+export const isCodeKind = (kind: string, body?: unknown) =>
+  SOURCE_KINDS.includes(kind) || (body !== undefined && carriesCode(kind, body));
 
 export interface DraftInput {
   path: string;
@@ -470,11 +477,11 @@ export function checkedDraftBody(
 ): Record<string, unknown> {
   const path = input.path;
   // Code is named in the bundle by the key, so that a rename leaves it as it is.
-  const body = isCodeKind(input.kind)
+  const body = isCodeKind(input.kind, input.body)
     ? { ...input.body, entry: entryFor(input.kind, key) }
     : input.body;
   if (!input.deleted) {
-    if (isCodeKind(input.kind) && !body.source) {
+    if (isCodeKind(input.kind, input.body) && !body.source) {
       throw badRequest("The manifest is not valid.", [
         { path: "/body/source", message: "is required for a resource written in the console" },
       ]);
@@ -1160,16 +1167,24 @@ const MAX_DERIVED_SCHEMA_BYTES = 64 * 1024;
 
 /**
  * Has one of the workspace's workers read what a script draft declares as its
- * `input` and `output`. The control plane never loads the code itself
- * (decision 0001): it composes a preview bundle of the draft, and the worker
- * runs that bundle's `__vx_describe` in a process of its own. Code that does
- * not build is not described; saving it says nothing more.
+ * `input` and `output`, or a code model's draft its `output` (decision 0017,
+ * section 2). The control plane never loads the code itself (decision 0001): it
+ * composes a preview bundle of the draft, and the worker runs that bundle's
+ * `__vx_describe` in a process of its own. Code that does not build is not
+ * described; saving it says nothing more.
  */
 export async function deriveSchemas(
   kernel: Kernel,
   workspace: WorkspaceRef,
   principal: Principal,
-  draft: { path: string; key: string; revision: number; body?: Record<string, unknown> },
+  draft: {
+    path: string;
+    key: string;
+    revision: number;
+    /** `script`, or `model` for a code model. Left out, `script`. */
+    kind?: string;
+    body?: Record<string, unknown>;
+  },
 ): Promise<string | undefined> {
   // A draft that does not build, or names what the workspace does not have yet, is
   // saved all the same. It is read once it is whole.
@@ -1193,7 +1208,7 @@ async function describeIn(
   kernel: Kernel,
   workspace: WorkspaceRef,
   principal: Principal,
-  draft: { path: string; key: string; revision: number; pool?: string | null },
+  draft: { path: string; key: string; revision: number; kind?: string; pool?: string | null },
   bundle: Bundle,
 ): Promise<string> {
   return mutate(kernel.db, { principal }, async (trx, audit) => {
@@ -1208,7 +1223,7 @@ async function describeIn(
       request: {
         bundle: { id: stored.bundle.id, digest: stored.bundle.digest },
         // By the key: after a rename the path is not what the entry is made from.
-        entry: entryFor("script", draft.key),
+        entry: entryFor(draft.kind ?? "script", draft.key),
       },
     });
     return task.id;
@@ -1240,18 +1255,22 @@ onTaskEnded("describe", async (_kernel, task, outcome, db) => {
   const revision = Number((task.subject ?? "").slice(0, at));
   const path = (task.subject ?? "").slice(at + 1);
   const found = (outcome.result ?? {}) as { input?: unknown; output?: unknown };
-  const input = acceptable(found.input);
-  const output = acceptable(found.output);
   const draft = await db
     .selectFrom("resource_draft")
-    .select(["body"])
+    .select(["body", "kind"])
     .where("workspace_id", "=", task.workspace_id)
     .where("path", "=", path)
     .where("revision", "=", revision)
-    .where("kind", "=", "script")
+    .where("kind", "in", ["script", "model"])
     .where("deleted", "=", false)
     .executeTakeFirst();
   if (!draft) return;
+  // A code model declares only its output, whose fields' order is its columns' order: kept as
+  // `x-order`, since the draft's body is jsonb (decision 0017, section 2).
+  const model = draft.kind === "model";
+  const input = model ? undefined : acceptable(found.input);
+  const read = acceptable(found.output);
+  const output = model && read ? withFieldOrder(read) : read;
   const body = { ...(draft.body as Record<string, unknown>) };
   if (input || output) {
     if (input) body.input = input;

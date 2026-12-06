@@ -1706,6 +1706,31 @@ export function lookbackParts(
 /** The most SQL one model may hold, in characters: as much as a saved query. */
 export const MAX_MODEL_SQL_LENGTH = 20000;
 
+/** What a model is written in: one SELECT, or TypeScript that yields its rows (decision 0017). */
+export const MODEL_LANGUAGES = ["sql", "typescript"] as const;
+export type ModelLanguage = (typeof MODEL_LANGUAGES)[number];
+
+/** A code model's run, when the model does not say: as long, as large and as many tries (decision 0017, 7). */
+export const MODEL_CODE_DEFAULTS = {
+  timeoutSeconds: 900,
+  memoryMb: 512,
+  retries: { limit: 0, delaySeconds: 30, backoff: true },
+} as const;
+
+/** The fields only a code model has: a SQL model's inputs and columns are its SELECT's. */
+export const CODE_MODEL_FIELDS = [
+  "entry",
+  "output",
+  "schemaSource",
+  "reads",
+  "uses",
+  "worker",
+  "timeoutSeconds",
+  "memoryMb",
+  "retries",
+  "source",
+] as const;
+
 const modelColumn = { type: "string", pattern: columnName, maxLength: 55 };
 
 /**
@@ -1730,16 +1755,127 @@ export const modelKind: KindDefinition = {
   body: {
     type: "object",
     description:
-      "One SELECT over the workspace's tables, and how its result is written into the table the model builds: its derived table, at the model's path. Kept in a repository as `<path>.model.yaml`, with the SQL as a block under `sql: |`.",
+      "Where the rows of a table come from, and how they are written into it: its derived table, at the model's path. A SQL model is one SELECT over the workspace's tables, kept in a repository as `<path>.model.yaml` with the SQL as a block under `sql: |`. A code model is TypeScript that yields rows, run on the tenant's worker: `language: typescript` and its declared `output`, kept as `<path>.model.yaml` beside `<path>.model.ts`, or made with `defineModel` in code. A model has `sql` or code, never both.",
     properties: {
       description: aboutIt,
+      language: {
+        enum: [...MODEL_LANGUAGES],
+        description:
+          "What the model is written in. `sql`, the default, is one SELECT under `sql`. `typescript` is code that yields the rows, run on a worker, with the columns its `output` declares.",
+      },
       sql: {
         type: "string",
         minLength: 1,
         maxLength: MAX_MODEL_SQL_LENGTH,
         description:
-          "One SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line.",
+          "For a SQL model: one SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line.",
       },
+      entry: {
+        type: "string",
+        description:
+          "For a code model: the name its code is exported under in the bundle. The build writes it. A model kept as files has none written: its code is the `.ts` beside it.",
+      },
+      output: {
+        ...jsonSchema,
+        description:
+          "For a code model: the JSON Schema of one row its code yields, an object whose properties are the derived table's columns, in their order. Written by the build from the `output` zod declares, or read from the code when it is saved in the console. Each property is a column: an integer, a number, a boolean, a string (a date-time, a date or a uuid by its `format`, else text), or json for an object, an array or a mix of types. Every column may be empty.",
+      },
+      schemaSource: {
+        enum: ["code"],
+        description:
+          "Set when `output` was read from the code's own `output` export, which the console then shows and does not let be edited by hand.",
+      },
+      reads: {
+        type: "array",
+        items: path,
+        uniqueItems: true,
+        maxItems: 50,
+        description:
+          "For a code model: the tables and derived tables its code reads, by path. They are its inputs on the graph, so it runs after the models it reads, and an `inputs` trigger watches them. Its code may read only these.",
+      },
+      uses: {
+        type: "object",
+        description:
+          "For a code model: the connections, secrets, variables and data sources its code may read at run time, as a script's. It never writes a table: its rows are what it yields.",
+        properties: {
+          connections: {
+            type: "array",
+            items: path,
+            uniqueItems: true,
+            description: "Connections the code may use, by path.",
+          },
+          connectionGroups: {
+            type: "array",
+            items: path,
+            uniqueItems: true,
+            description: "Connection groups the code may pick a member of at run time.",
+          },
+          secrets: {
+            type: "array",
+            items: { type: "string", pattern: SECRET_NAME_PATTERN },
+            uniqueItems: true,
+            description: "Secrets of the workspace the code may read, by name.",
+          },
+          variables: {
+            type: "array",
+            items: path,
+            uniqueItems: true,
+            description: "Variables the code may read, by path.",
+          },
+          sources: {
+            type: "array",
+            items: path,
+            uniqueItems: true,
+            description: "External data sources the code reads.",
+          },
+        },
+        additionalProperties: false,
+      },
+      worker: {
+        type: "string",
+        pattern: "^[a-z0-9]+(-[a-z0-9]+)*$",
+        maxLength: 40,
+        description:
+          "For a code model: the worker pool its code runs on, for code that must run in a particular place, such as inside a client's network. Without it, any worker of the default pool runs it.",
+      },
+      timeoutSeconds: {
+        type: "integer",
+        minimum: 1,
+        maximum: 3600,
+        description: `For a code model: how long its code may take, in seconds, before it is stopped and the run fails. Default ${MODEL_CODE_DEFAULTS.timeoutSeconds}.`,
+      },
+      memoryMb: {
+        type: "integer",
+        minimum: 64,
+        maximum: 4096,
+        description: `For a code model: the most memory its code may use, in MB. Default ${MODEL_CODE_DEFAULTS.memoryMb}. Past it, the run fails.`,
+      },
+      retries: {
+        type: "object",
+        description:
+          "For a code model: how many more times its code is run when it fails, and how long between. A try runs the code again from nothing. Left out, a failure is not tried again.",
+        properties: {
+          limit: {
+            type: "integer",
+            minimum: 0,
+            maximum: 10,
+            description: "How many more times a failed run of the code is tried. 0 tries it once.",
+          },
+          delaySeconds: {
+            type: "integer",
+            minimum: 0,
+            maximum: 3600,
+            description: `How long to wait before a try, in seconds. Default ${MODEL_CODE_DEFAULTS.retries.delaySeconds}.`,
+          },
+          backoff: {
+            type: "boolean",
+            description: "Whether the wait doubles with each try. Default true.",
+          },
+        },
+        required: ["limit"],
+        additionalProperties: false,
+      },
+      source: sourceCode,
       writeMode: {
         enum: [...MODEL_WRITE_MODES],
         description:
@@ -1967,7 +2103,8 @@ export const modelKind: KindDefinition = {
           "The model's previous path. Its derived table and the rows it holds go with it.",
       },
     },
-    required: ["sql"],
+    // `sql`, or code: which one, and the words when it is neither or both, are `checkModels`'s,
+    // so that the problem is said on the line of the file it is on.
     additionalProperties: false,
   },
 };
@@ -1996,7 +2133,30 @@ export interface ModelIncremental {
 /** The body of a `model` manifest, version 1. */
 export interface ModelBody {
   description?: string;
-  sql: string;
+  /** Left out, `sql`. */
+  language?: ModelLanguage;
+  /** A SQL model's SELECT. A code model has none. */
+  sql?: string;
+  /** A code model's export in the bundle. */
+  entry?: string;
+  /** A code model's row, as JSON Schema: its properties are the derived table's columns. */
+  output?: Record<string, unknown>;
+  schemaSource?: "code";
+  /** The tables and derived tables a code model's code reads, by path. */
+  reads?: string[];
+  uses?: {
+    connections?: string[];
+    connectionGroups?: string[];
+    secrets?: string[];
+    variables?: string[];
+    sources?: string[];
+  };
+  worker?: string;
+  timeoutSeconds?: number;
+  memoryMb?: number;
+  retries?: { limit: number; delaySeconds?: number; backoff?: boolean };
+  /** A code model written in the console: its TypeScript. */
+  source?: { language: "typescript"; code: string };
   /** Left out, `replace`. */
   writeMode?: ModelWriteMode;
   /** For `merge` only. */

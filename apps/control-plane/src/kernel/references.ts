@@ -114,6 +114,16 @@ export async function workspaceReferences(
       add("connection", script.onFailure?.notify, by, "sends its failures through it");
       add("script", script.onFailure?.script, by, "starts it when it fails");
     }
+    if (resource.kind === "model") {
+      // A code model's code reads what it declares, as a script's does; it writes nothing.
+      const uses = (body as ModelBody).uses;
+      for (const name of uses?.connections ?? []) add("connection", name, by, "calls it");
+      for (const name of uses?.connectionGroups ?? [])
+        add("connection_group", name, by, "picks a member of it");
+      for (const name of uses?.secrets ?? []) add("secret", name, by, "reads it");
+      for (const name of uses?.variables ?? []) add("variable", name, by, "reads it");
+      for (const name of uses?.sources ?? []) add("data_source", name, by, "reads it");
+    }
     if (resource.kind === "flow") {
       const flow = body as unknown as FlowBody;
       for (const reference of flowReferences(flow)) {
@@ -190,7 +200,7 @@ export async function workspaceReferences(
         found.push({
           target: { kind: "table", name: input.name },
           by: { kind: "model", path: node.path },
-          how: "reads it in its SELECT",
+          how: node.language === "typescript" ? "reads it in its code" : "reads it in its SELECT",
           ...(drafted.has(node.path) ? { draft: true } : {}),
         });
       }

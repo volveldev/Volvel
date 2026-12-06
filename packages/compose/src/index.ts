@@ -7,12 +7,14 @@ import {
   bundleDigest,
   CORE_PREFIX,
   type ConsoleSources,
+  carriesCode,
   entryFor,
   type FlowBody,
   flowReferences,
   formatFor,
   keyOf,
   MAX_SOURCE_LENGTH,
+  MODEL_KIND,
   resolveKeyReferences,
   withFieldOrder,
 } from "@volvel/manifest";
@@ -47,8 +49,17 @@ const EXPORT_SHAPE: Record<string, string> = {
 /** Where a connector's own `test` is kept beside its `create` while the section is built. */
 const testKey = (entry: string) => `${entry}:test`;
 
-/** The kinds whose console-managed manifests carry source. */
+/**
+ * The kinds whose console-managed manifests carry source, always. A model carries it only when it
+ * is a code model (`language: typescript`): ask `carriesCode` of a manifest.
+ */
 export const SOURCE_KINDS: readonly string[] = Object.keys(EXPORT_SHAPE);
+
+/** Whether a console-managed source is a code model's: its default export yields the rows. */
+const isModel = (source: { kind: string }) => source.kind === MODEL_KIND;
+
+/** The sources whose `input` and `output` exports `describe` reads: a script's, and a code model's `output`. */
+const isDescribed = (source: { kind: string }) => source.kind === "script" || isModel(source);
 
 /** Something wrong with console-written source. Each problem names its file and line. */
 /** The map esbuild wrote, with its sources named as the console names them: `<path>.<kind>.ts`. */
@@ -86,7 +97,7 @@ function sourcesOf(manifests: readonly BundleManifest[]): Source[] {
   const problems: string[] = [];
   const sources: Source[] = [];
   for (const manifest of manifests) {
-    if (manifest.ownership !== "ui" || !(manifest.kind in EXPORT_SHAPE)) continue;
+    if (manifest.ownership !== "ui" || !carriesCode(manifest.kind, manifest.body)) continue;
     const file = `${manifest.path}.${manifest.kind}.ts`;
     const source = manifest.body.source as { language?: string; code?: unknown } | undefined;
     if (!source || typeof source.code !== "string") {
@@ -118,11 +129,21 @@ function sourcesOf(manifests: readonly BundleManifest[]): Source[] {
 function describer(sources: Source[]): string {
   const declared = sources
     .map((source, index) =>
-      source.kind === "script" ? `${JSON.stringify(source.entry)}: m${index}` : undefined,
+      isDescribed(source) ? `${JSON.stringify(source.entry)}: m${index}` : undefined,
     )
     .filter(Boolean)
     .join(", ");
-  return `import { z as __vx_z, SchemaError as __vx_SchemaError } from "@volvel/sdk";
+  return `import * as __vx_sdk from "@volvel/sdk";
+const { z: __vx_z, SchemaError: __vx_SchemaError } = __vx_sdk;
+// A code model's rows, whichever way its default export gives them, one at a time, as defineModel's.
+exports.__vx_rows = async function* (given) {
+  const rows = await given;
+  if (rows && typeof rows[Symbol.asyncIterator] === "function") { yield* rows; return; }
+  if (!rows || typeof rows !== "object" || typeof rows[Symbol.iterator] !== "function") {
+    throw new TypeError("A model's default export gives its rows: yield them from an async function*, or return a list of them.");
+  }
+  yield* rows;
+};
 // As defineScript does: the \`input\` and \`output\` exports are parsed, so defaults and transforms apply.
 exports.__vx_wrap = (run, declared) => {
   const parses = (value) => value && typeof value === "object" && typeof value.safeParse === "function";
@@ -143,9 +164,13 @@ exports.__vx_wrap = (run, declared) => {
 const __vx_declared = { ${declared} };
 exports.__vx_describe = (entry) => {
   const declared = Object.hasOwn(__vx_declared, entry) ? __vx_declared[entry] : undefined;
+  // The SDK's one JSON Schema writer, which writes a date and a bigint as a column holds them.
+  // An SDK from before it has none: zod's own, as it was.
   const schema = (value, io) =>
     value && typeof value === "object" && typeof value.safeParse === "function"
-      ? __vx_z.toJSONSchema(value, { io, unrepresentable: "any" })
+      ? typeof __vx_sdk.jsonSchemaOf === "function"
+        ? __vx_sdk.jsonSchemaOf(value, { io })
+        : __vx_z.toJSONSchema(value, { io, unrepresentable: "any" })
       : undefined;
   const found = {};
   const input = schema(declared?.input, "input");
@@ -159,7 +184,7 @@ exports.__vx_describe = (entry) => {
 /** Answers every import the compiler meets. Nothing reaches the disk unless this allows it. */
 function lockdown(sources: Source[], sdkEntry: string): Plugin {
   const byFile = new Map(sources.map((source) => [source.file, source]));
-  const scripts = sources.filter((source) => source.kind === "script");
+  const described = sources.filter(isDescribed);
   const entry =
     sources
       .map(
@@ -167,13 +192,16 @@ function lockdown(sources: Source[], sdkEntry: string): Plugin {
           `import s${index}, * as m${index} from ${JSON.stringify(`vx-source:${source.file}`)};\n` +
           (source.kind === "script"
             ? `exports[${JSON.stringify(source.entry)}] = (...args) => exports.__vx_wrap(s${index}, m${index})(...args);`
-            : `exports[${JSON.stringify(source.entry)}] = s${index};`) +
+            : isModel(source)
+              ? // As defineModel's: the rows one at a time, and the schema each is checked against.
+                `exports[${JSON.stringify(source.entry)}] = { rows: (ctx) => exports.__vx_rows(s${index}(ctx)), output: m${index}.output };`
+              : `exports[${JSON.stringify(source.entry)}] = s${index};`) +
           // A connector may also export `test`: what its connections' Test button runs.
           (source.kind === "connector"
             ? `\nexports[${JSON.stringify(testKey(source.entry))}] = typeof m${index}.test === "function" ? m${index}.test : undefined;`
             : ""),
       )
-      .join("\n") + (scripts.length > 0 ? `\n${describer(sources)}` : "");
+      .join("\n") + (described.length > 0 ? `\n${describer(sources)}` : "");
   // Files the SDK itself is made of, found by following its own imports.
   const trusted = new Set<string>();
   return {
@@ -300,18 +328,17 @@ export async function composeWithSources(
     "return module.exports;\n" +
     "})(__vx_createRequire(import.meta.url), { exports: {} });\n" +
     sources
-      .map(
-        (source) =>
-          `export const ${source.entry} = { ${EXPORT_SHAPE[source.kind]}: __vx_console[${JSON.stringify(source.entry)}]${
-            source.kind === "connector"
-              ? `, ...(__vx_console[${JSON.stringify(testKey(source.entry))}] ? { test: __vx_console[${JSON.stringify(testKey(source.entry))}] } : {})`
-              : ""
-          } };\n`,
+      .map((source) =>
+        isModel(source)
+          ? `export const ${source.entry} = __vx_console[${JSON.stringify(source.entry)}];\n`
+          : `export const ${source.entry} = { ${EXPORT_SHAPE[source.kind]}: __vx_console[${JSON.stringify(source.entry)}]${
+              source.kind === "connector"
+                ? `, ...(__vx_console[${JSON.stringify(testKey(source.entry))}] ? { test: __vx_console[${JSON.stringify(testKey(source.entry))}] } : {})`
+                : ""
+            } };\n`,
       )
       .join("") +
-    (sources.some((source) => source.kind === "script")
-      ? "export const __vx_describe = __vx_console.__vx_describe;\n"
-      : "");
+    (sources.some(isDescribed) ? "export const __vx_describe = __vx_console.__vx_describe;\n" : "");
   const code = base + CONSOLE_MARKER + section;
   const line = (base + CONSOLE_MARKER).split("\n").length - 1 + SECTION_HEAD_LINES;
   // The whole module must still parse: an export of the repository's own could clash with one of these.
