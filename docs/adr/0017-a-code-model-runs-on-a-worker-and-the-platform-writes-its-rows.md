@@ -1,8 +1,9 @@
 # Decision 0017: a code model is a model whose rows come from TypeScript run on the tenant's worker, and the platform writes them
 
-Status: **proposed**, 2026-12-05. For the owner to accept.
+Status: **accepted**, 2026-12-06, with a preview of a draft in 0.11 (section 8; the owner's decisions are at the end).
 Date: 2026-12-05.
 Prompted by: #509, part of 0.11.0 (#413). Built by #516 (the kind), #517 (the runs) and #526 (the console).
+Answers, for code models, decision 0001's `preview` ("later") row: a preview is a run of the draft, with its calls to outside services made (section 8).
 Builds on: decision 0001 (the execution boundary), 0012 (a model's write), 0013 (a derived table), 0014 (model runs), and decision 0016 (bulk landing, accepted), whose landing session this record uses and does not define. Decision 0018 (extracts on workers) shares its landing path and its type map.
 
 ## Summary
@@ -15,7 +16,7 @@ A SQL model can only read the workspace's tables. Rows that come from an API, a 
 4. **Its run is a script run of the model**: a `run` row bound to the model run, on the worker queue of its pool. The worker runs the code and lands the rows (decision 0016); the commit queues decision 0012's write on the control plane. Logs, time and memory caps, heartbeat, cancel and the dead-letter path are a run's.
 5. **A retried attempt starts again** from nothing, with a new landing session. Retries are off by default, as for scripts.
 6. **Rows are checked twice**: against the declared output in the runner, for words that name the row and the field; then by Postgres as each chunk is copied, which decides.
-7. **No preview of a draft in 0.11** (open for the owner).
+7. **A preview of a draft** runs it for real on a worker, up to 100 rows and 60 seconds. Its rows come back to the editor only: nothing is landed and no table is written. The editor says plainly that the code's calls to outside services are made.
 8. **Words.** "Model" stays the resource. "SQL model" and "code model" where the language matters.
 
 ## Context
@@ -171,7 +172,20 @@ A code model is a `model`. The graph, the run records, the routes, the permissio
 
 ### 8. Preview of a draft
 
-Not in 0.11 (open for the owner). A preview runs a draft's code on a worker (decision 0001's `preview` task, "later"), and a code model's code calls APIs: a preview would make those calls, or need stubs. What 0.11 gives instead: the columns read from the code as it is saved, and a run in a dev workspace, whose rows and logs the model run's page shows.
+The owner decided (2026-12-06) that the code model editor previews a draft in 0.11, running it for real.
+
+- **What it is.** A run of the draft's code, from a preview bundle of the draft (as `deriveSchemas` composes one, `kernel/authoring.ts:1168`), on a worker of the model's pool. It is a `run` like a model's (section 4), so it has the same calls, logs, masking, caps and cancel. It is bound to no model run: its trigger is `preview`, and it names the draft (path and revision).
+- **For real.** The code runs as it would in a run: its connections, secrets and variables are the workspace's, and its calls to outside services are made. The editor says so beside the button and in the confirmation the first time a person previews a model: *"Preview runs your code on a worker. Its calls to outside services are really made, as in a run. Nothing is written to any table."*
+- **Capped.** At most **100 rows**: the runner stops asking for rows at the hundred and first and ends the code's iterator (`return()`), so its `finally` blocks run. At most **60 seconds**, or the model's `timeoutSeconds` if lower, and the model's `memoryMb`. No retries. The rows come back as the run's output, at most 1 MB as JSON (inside `INLINE_PAYLOAD_BYTES`, `runs.ts:33`); a preview whose 100 rows are larger stops at the row that passes it, and says so.
+- **Lands nothing and writes nothing.** No landing session, no staging table, no write, no change mark, no event, no `model_run`. The rows go back to the editor only, and are kept as long as a run's output is.
+- **Checked as a run checks them.** Each row against the draft's output (section 6), so a row that does not match stops the preview with its number, its field and zod's words. Postgres's check (decision 0016 §3) is not run: a value zod lets through and Postgres would refuse is found by the first run. The editor shows the rows in the declared columns, typed by the one type map.
+- **Reads stay read-only.** `ctx.table` reads the tables in the draft's `reads`, as the workspace, with nothing written (section 3). A data source through `uses.sources`, as a run.
+- **Logs.** The run's logs, with what it was served masked, as every run's. The editor shows them beside the rows, with the script editor's log viewer.
+- **Who.** Whoever may edit the model: `resource:write` on its path, as saving its draft needs (`routes/authoring.ts:757`). Running it needs no `model_run:write`: it writes nothing.
+- **Audited.** Each preview is recorded, `model.previewed`: the model's path, the draft's revision, who, the run, and how it ended. Never the rows.
+- **One at a time.** One preview of a model per person: a new one cancels the one still running. A preview takes a slot of the worker as any run does. It is left out of the run log (as a model's run is) and shown on the model's editor; the operations views count it as a run.
+- **No worker.** The editor says *"No worker of the default pool is running, so the preview cannot run."* (or the pool's name) after 30 seconds without one, and the preview is cancelled. It does not wait 10 minutes: a person is watching.
+- **Shared with the run.** The runner's path is the model's run's (section 4) up to the rows: the same import, the same `rows(ctx)`, the same check. Where a run writes CSV and lands it, a preview collects at most 100 rows and returns them.
 
 ### 9. Words
 
@@ -186,6 +200,7 @@ Not in 0.11 (open for the owner). A preview runs a draft's code on a worker (dec
 - The run log, the run page, alerts and limits know one more binding of a `run` (`model_run_id`), as they know `flow_run_id`.
 - The SDK's JSON Schema writer changes for `z.date()` and `z.bigint()` everywhere: a script's `output` with a `z.date()` field is then described as a date-time string, which is what it is once stored as JSON.
 - The runner's IPC becomes `serialization: "advanced"`: every message between the worker and its runner may then carry bytes.
+- A preview makes the code's outside calls for real, every time a person presses it. The cap of 100 rows and 60 seconds bounds what one costs; the audit says who ran which.
 
 ## Rejected
 
@@ -200,11 +215,14 @@ Not in 0.11 (open for the owner). A preview runs a draft's code on a worker (dec
 | Writing rows through `POST /worker/runs/:id/data` | 1,000 rows a transaction, and a failure halfway leaves half a table (decision 0016) |
 | `ctx.table` writes from a code model | Derived tables are never editable, and the platform writes (decision 0012). A code model's only output is its rows |
 | Resuming a failed attempt from its staged rows | A code model's rows may differ between attempts (decision 0016 §4) |
+| A preview with stubbed outside calls (decision 0001's `preview` as first written) | The rows of a code model are what its outside calls answer: stubbed, the preview would show nothing true. The owner chose a preview that runs for real, said plainly |
+| A preview that lands its rows in a staging table | It would need a session, a sweep and a table for rows nobody writes. 100 rows fit in a run's output |
+| No preview in 0.11 (this record's first recommendation) | The owner decided otherwise (2026-12-06) |
 
-## Open for the owner
+## The owner's decisions (2026-12-06)
 
-1. **The manifest's shape.** Recommended: one kind, `language: typescript` with `entry` and `output` in place of `sql`; in the repository `defineModel({ output, run })`, in the console and `platform/` the YAML beside a `.ts`. The alternative is a kind of its own (rejected above).
-2. **Preview of a draft in 0.11.** Recommended: not in 0.11. The editor shows the columns read from the code and a run in a dev workspace shows rows and logs. A preview would run the code's API calls, or need stubs, and is decision 0001's `preview` task, not built.
-3. **Retries.** Recommended: off by default, as for scripts, settable per model up to 10.
-4. **Waiting for a worker.** Recommended: 10 minutes, then the model run fails in words, as decision 0018 recommends for extracts.
-5. **Defaults.** Recommended: `timeoutSeconds` 900 (a script's is 300; a model lands many rows) and `memoryMb` 512.
+1. **The manifest's shape:** one kind, `language: typescript` with `entry` and `output` in place of `sql`; in the repository `defineModel({ output, run })`, in the console and `platform/` the YAML beside a `.ts`. As recommended.
+2. **Preview of a draft:** in 0.11, running the draft for real on a worker, with a small row cap and a short time cap, landing nothing, saying plainly that outside calls are made, reads read-only, secrets masked in its logs, for whoever may edit the model, and audited. Section 8. The recommendation was not to preview in 0.11.
+3. **Retries:** off by default, settable per model up to 10. As recommended.
+4. **Waiting for a worker:** 10 minutes, then the model run fails in words. As recommended.
+5. **Defaults:** `timeoutSeconds` 900, at most 3,600; `memoryMb` 512. As recommended.
