@@ -154,7 +154,7 @@ test("--full-refresh asks for one, and an incremental model says which rows it r
   });
 });
 
-test("--from and --to backfill a range in slices, each said by its days, and the exit code says how it ended (#524)", async () => {
+test("--from and --until backfill a range in slices, each said by its days, and the exit code says how it ended (#524)", async () => {
   const range = { from: "2026-03-01", to: "2026-03-03", slice: "day" };
   const slice = (at: number) => ({ at, from: `2026-03-0${at + 1}`, to: `2026-03-0${at + 1}` });
   const runs = (third: string) => [
@@ -184,7 +184,7 @@ test("--from and --to backfill a range in slices, each said by its days, and the
     "daily",
     "--from",
     "2026-03-01",
-    "--to",
+    "--until",
     "2026-03-03",
     "--downstream",
   ]);
@@ -192,8 +192,7 @@ test("--from and --to backfill a range in slices, each said by its days, and the
   expect(start()?.body).toEqual({
     model: "daily",
     downstream: true,
-    from: "2026-03-01",
-    to: "2026-03-03",
+    range: { from: "2026-03-01", to: "2026-03-03" },
     slice: "day",
   });
   expect(result.out).toContain(
@@ -215,7 +214,7 @@ test("--from and --to backfill a range in slices, each said by its days, and the
     "daily",
     "--from",
     "2026-03-01",
-    "--to",
+    "--until",
     "2026-03-03",
     "--slice",
     "week",
@@ -236,18 +235,23 @@ test("a backfill's flags are checked before anything is sent", async () => {
     return result.err;
   };
   expect(await said(["--from", "2026-03-01"])).toContain("A backfill needs its last day too");
-  expect(await said(["--from", "March", "--to", "2026-03-31"])).toContain(
+  expect(await said(["--until", "2026-03-31"])).toContain("A backfill needs its first day too");
+  expect(await said(["--from", "2026-03-01", "--until", "31 March"])).toContain(
+    '--until takes a day, written YYYY-MM-DD: "31 March" is not.',
+  );
+  expect(await said(["--from", "March", "--until", "2026-03-31"])).toContain(
     '--from takes a day, written YYYY-MM-DD: "March" is not.',
   );
-  expect(await said(["--from", "2026-03-01", "--to", "2026-03-31", "--slice", "year"])).toContain(
-    '--slice is day, week or month: "year" is not.',
-  );
-  expect(await said(["--from", "2026-03-01", "--to", "2026-03-31", "--full-refresh"])).toContain(
+  expect(
+    await said(["--from", "2026-03-01", "--until", "2026-03-31", "--slice", "year"]),
+  ).toContain('--slice is day, week or month: "year" is not.');
+  expect(await said(["--from", "2026-03-01", "--until", "2026-03-31", "--full-refresh"])).toContain(
     "--full-refresh and --from cannot be used together",
   );
-  expect(await said(["--to", "2026-03-31"])).toContain(
-    "--to 2026-03-31 is a day: a backfill's range needs its first day too, with --from <day>.",
-  );
+  // `--to` names models, so a backfill cannot also run to some.
+  expect(
+    await said(["--from", "2026-03-01", "--until", "2026-03-31", "--to", "sales/summary"]),
+  ).toContain("--to and --from cannot be used together");
   expect(await said(["--slice", "day"])).toContain("--slice is for a backfill");
 });
 

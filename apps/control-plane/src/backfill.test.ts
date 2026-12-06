@@ -193,32 +193,32 @@ describe("what a backfill may be", () => {
       expect(answer.status, JSON.stringify(answer.body)).toBe(400);
       return String(answer.body.detail ?? answer.body.message ?? JSON.stringify(answer.body));
     };
-    expect(await said({ model: "bf/all", ...MARCH })).toContain(
+    expect(await said({ model: "bf/all", range: MARCH })).toContain(
       '"bf/all" is not incremental: each run reads every row, so it has no range to backfill.',
     );
-    expect(await said({ model: "bf/sequenced", ...MARCH })).toContain(
+    expect(await said({ model: "bf/sequenced", range: MARCH })).toContain(
       'reads new rows by "seq", an integer, which has no days to cut a range into',
     );
-    expect(await said({ model: "bf/daily", from: "2026-03-31", to: "2026-03-01" })).toContain(
-      "The range ends on 2026-03-01, before it starts on 2026-03-31.",
-    );
-    expect(await said({ model: "bf/daily", from: "2026-02-30", to: "2026-03-01" })).toContain(
-      `The range's from must be a day written YYYY-MM-DD: "2026-02-30" is not.`,
-    );
-    expect(await said({ model: "bf/daily", from: "2026-01-01", to: "2027-12-31" })).toBe(
+    expect(
+      await said({ model: "bf/daily", range: { from: "2026-03-31", to: "2026-03-01" } }),
+    ).toContain("The range ends on 2026-03-01, before it starts on 2026-03-31.");
+    expect(
+      await said({ model: "bf/daily", range: { from: "2026-02-30", to: "2026-03-01" } }),
+    ).toContain(`The range's from must be a day written YYYY-MM-DD: "2026-02-30" is not.`);
+    expect(await said({ model: "bf/daily", range: { from: "2026-01-01", to: "2027-12-31" } })).toBe(
       "From 2026-01-01 to 2027-12-31 by day is 730 slices, more than the 366 one backfill may have (BACKFILL_SLICES_MOST). Backfill a shorter range, or by week or month.",
     );
-    expect(await said({ model: "bf/daily", ...MARCH, full: true })).toContain(
+    expect(await said({ model: "bf/daily", range: MARCH, full: true })).toContain(
       "A backfill reads each slice of its range, and a full refresh reads every row",
     );
-    expect(await said({ model: "bf/daily", from: "2026-03-01" })).toContain(
-      "A backfill needs its last day too",
-    );
-    expect(await said({ model: "bf/daily", to: "2026-03-01" })).toContain(
-      "`to` is a day only in a backfill",
+    // A range needs both its days; `to` names models only, so a day there is a model not found.
+    expect((await start({ model: "bf/daily", range: { from: "2026-03-01" } })).status).toBe(400);
+    expect((await start({ model: "bf/daily", to: "2026-03-01" })).status).toBe(404);
+    expect(await said({ model: "bf/daily", range: MARCH, to: ["bf/doubled"] })).toContain(
+      "A backfill runs the model alone or with every model that reads it.",
     );
     expect(await said({ model: "bf/daily", slice: "week" })).toContain("`slice` is for a backfill");
-    expect((await start({ model: "bf/daily", ...MARCH, slice: "year" })).status).toBe(400);
+    expect((await start({ model: "bf/daily", range: MARCH, slice: "year" })).status).toBe(400);
     // Nothing was started by any of them.
     expect(
       await t.db.selectFrom("pipeline_run").select("id").where("workspace_id", "=", dev).execute(),
@@ -232,7 +232,7 @@ describe("a backfill of March by day", () => {
   test("runs 31 slices oldest first, the incremental model downstream in the same slices, and the other once after", async () => {
     const started = await alice.post(`${ws()}/models/run`, {
       model: "bf/daily",
-      ...MARCH,
+      range: MARCH,
       downstream: true,
     });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
@@ -294,7 +294,7 @@ describe("a backfill of March by day", () => {
     await alice.patch(`${ws()}/row/${rowIds.get("m10")}/events`, { amount: null });
     const started = await alice.post(`${ws()}/models/run`, {
       model: "bf/daily",
-      ...MARCH,
+      range: MARCH,
       downstream: true,
     });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
@@ -374,8 +374,7 @@ describe("a backfill of March by day", () => {
       expect(extra.status).toBe(201);
       const started = await alice.post(`${ws()}/models/run`, {
         model: "bf/stamped",
-        from: day(1),
-        to: day(3),
+        range: { from: day(1), to: day(3) },
       });
       expect(started.status, JSON.stringify(started.body)).toBe(201);
       await drain();
@@ -401,7 +400,7 @@ describe("cancel", () => {
   test("cancels the slices that wait, and the run ends canceled", async () => {
     const started = await alice.post(`${ws()}/models/run`, {
       model: "bf/stamped",
-      ...MARCH,
+      range: MARCH,
       slice: "week",
     });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
@@ -425,8 +424,7 @@ describe("a year by day", () => {
   test("starts 366 slices, and is moved on quickly enough; one more is refused", async () => {
     const refused = await alice.post(`${ws()}/models/run`, {
       model: "bf/stamped",
-      from: "2028-01-01",
-      to: "2029-01-01",
+      range: { from: "2028-01-01", to: "2029-01-01" },
     });
     expect(refused.status).toBe(400);
     expect(refused.body.detail).toContain("is 367 slices, more than the 366");
@@ -434,8 +432,7 @@ describe("a year by day", () => {
     const began = performance.now();
     const started = await alice.post(`${ws()}/models/run`, {
       model: "bf/daily",
-      from: "2028-01-01",
-      to: "2028-12-31",
+      range: { from: "2028-01-01", to: "2028-12-31" },
       downstream: true,
     });
     const startMs = performance.now() - began;

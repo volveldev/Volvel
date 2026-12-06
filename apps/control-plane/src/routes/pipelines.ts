@@ -344,7 +344,7 @@ export const pipelineRoutes =
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
             "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
-            "With `from`, a backfill: `from` and `to` are days, both included, and the range is " +
+            "With `range`, a backfill: `range.from` and `range.to` are days, both included, and the range is " +
             "cut into `slice`s (a day unless it says `week` or `month`). Only an incremental " +
             "model that reads by a timestamp or a date is backfilled. Each slice is a model run " +
             "whose window is the slice, with no lookback, oldest first, one after another; a " +
@@ -358,26 +358,20 @@ export const pipelineRoutes =
             model: Type.String({ pattern: PATH_PATTERN, maxLength: 255 }),
             downstream: Type.Optional(Type.Boolean()),
             to: Type.Optional(
-              Type.Union(
-                // A day first: the validator would make a lone string a list of one.
-                [
-                  Day,
-                  Type.Array(Type.String({ pattern: PATH_PATTERN, maxLength: 255 }), {
-                    minItems: 1,
-                    maxItems: 50,
-                  }),
-                ],
-                {
-                  description:
-                    "The models to run to, by path; or, with `from`, the last day of a backfill's range.",
-                },
-              ),
-            ),
-            from: Type.Optional(
-              Type.String({
-                ...Day,
-                description: "The first day of a backfill's range, `YYYY-MM-DD`: `to` is its last.",
+              Type.Array(Type.String({ pattern: PATH_PATTERN, maxLength: 255 }), {
+                minItems: 1,
+                maxItems: 50,
+                description: "The models to run to, by path.",
               }),
+            ),
+            range: Type.Optional(
+              Type.Object(
+                {
+                  from: { ...Day, description: "The range's first day, `YYYY-MM-DD`." },
+                  to: { ...Day, description: "The range's last day, `YYYY-MM-DD`, included." },
+                },
+                { description: "A backfill's range: its first and last days, both included." },
+              ),
             ),
             slice: Type.Optional(Grain),
             idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
@@ -394,23 +388,13 @@ export const pipelineRoutes =
       async ({ ctx, params, body, headers }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
         const from = fromOf(ctx, headers);
-        // A backfill says its range with `from`, and its last day in `to`.
-        if (body.from !== undefined && typeof body.to !== "string") {
-          throw badRequest("A backfill needs its last day too: `to`, written YYYY-MM-DD.");
+        if (!body.range && body.slice) {
+          throw badRequest("`slice` is for a backfill, which gives its days in `range`.");
         }
-        if (body.from === undefined && typeof body.to === "string") {
-          throw badRequest(
-            "`to` is a day only in a backfill, which gives its first day as `from`. To run to other models, give their paths as a list.",
-          );
-        }
-        if (body.from === undefined && body.slice) {
-          throw badRequest("`slice` is for a backfill, which gives `from` and `to`.");
-        }
-        const range =
-          body.from !== undefined && typeof body.to === "string"
-            ? { from: body.from, to: body.to, slice: body.slice ?? ("day" as const) }
-            : undefined;
-        const toModels = Array.isArray(body.to) ? body.to : undefined;
+        const range = body.range
+          ? { from: body.range.from, to: body.range.to, slice: body.slice ?? ("day" as const) }
+          : undefined;
+        const toModels = body.to;
         let id = "";
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {

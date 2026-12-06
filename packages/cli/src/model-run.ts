@@ -136,7 +136,7 @@ const SLICES = ["day", "week", "month"];
 
 /**
  * `run <model> --tenant <slug> --workspace <slug>`: starts a run of a deployed model, and of what
- * it asks for, then follows the pipeline run until it ends. With `--from` and `--to` days, a
+ * it asks for, then follows the pipeline run until it ends. With `--from` and `--until` days, a
  * backfill of that range in slices (decision 0019 §6). Exits 0 when it succeeded, 1 when it
  * failed, 3 when it was canceled.
  */
@@ -153,6 +153,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       json: { type: "boolean" },
       "full-refresh": { type: "boolean" },
       from: { type: "string" },
+      until: { type: "string" },
       slice: { type: "string" },
     },
   });
@@ -163,20 +164,21 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     );
   }
   if (extra.length > 0) throw new CliError("Run one model at a time: volvel run <model>.");
-  // A backfill: `--to` is the range's last day, not models to run to.
-  const range = values.from !== undefined ? backfillRange(values) : undefined;
+  // A backfill: `--from` and `--until` are its range's first and last days. `--to` names models.
+  const range =
+    values.from !== undefined || values.until !== undefined ? backfillRange(values) : undefined;
   if (!range && values.slice !== undefined) {
-    throw new CliError("--slice is for a backfill: give its range with --from <day> --to <day>.");
-  }
-  const to = range ? [] : toModels(values.to);
-  const day = to.find((one) => /^\d{4}-\d{2}-\d{2}$/.test(one));
-  if (day) {
     throw new CliError(
-      `--to ${day} is a day: a backfill's range needs its first day too, with --from <day>.`,
+      "--slice is for a backfill: give its range with --from <day> --until <day>.",
     );
   }
-  if (!range && values.to !== undefined && to.length === 0)
-    throw new CliError("--to needs a model.");
+  const to = toModels(values.to);
+  if (values.to !== undefined && to.length === 0) throw new CliError("--to needs a model.");
+  if (range && to.length > 0) {
+    throw new CliError(
+      "--to and --from cannot be used together. A backfill runs this model, and with --downstream what reads it, over its range.",
+    );
+  }
   if (values.downstream && to.length > 0) {
     throw new CliError(
       "--downstream and --to cannot be used together. --downstream runs every model that reads this one; --to runs from this model to the models named.",
@@ -190,7 +192,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       model,
       ...(values.downstream ? { downstream: true } : {}),
       ...(to.length > 0 ? { to } : {}),
-      ...(range ?? {}),
+      ...(range ? { range: { from: range.from, to: range.to }, slice: range.slice } : {}),
       ...(values["full-refresh"] ? { full: true } : {}),
     },
   });
@@ -323,21 +325,30 @@ export async function showPipelineRun(
   return true;
 }
 
-/** A backfill's range from `--from`, `--to` and `--slice`, checked before anything is sent. */
+/** A backfill's range from `--from`, `--until` and `--slice`, checked before anything is sent. */
 function backfillRange(values: {
   from?: string | undefined;
-  to?: string[] | undefined;
+  until?: string | undefined;
   slice?: string | undefined;
   "full-refresh"?: boolean | undefined;
 }): Range {
   const day = /^\d{4}-\d{2}-\d{2}$/;
-  const from = values.from ?? "";
+  if (values.from === undefined) {
+    throw new CliError(
+      "A backfill needs its first day too: --from <day>, written YYYY-MM-DD. Both days are included.",
+    );
+  }
+  const from = values.from;
   if (!day.test(from))
     throw new CliError(`--from takes a day, written YYYY-MM-DD: "${from}" is not.`);
-  if (values.to?.length !== 1 || !day.test(values.to[0] as string)) {
+  if (values.until === undefined) {
     throw new CliError(
-      "A backfill needs its last day too: --to <day>, written YYYY-MM-DD. Both days are included.",
+      "A backfill needs its last day too: --until <day>, written YYYY-MM-DD. Both days are included.",
     );
+  }
+  const until = values.until;
+  if (!day.test(until)) {
+    throw new CliError(`--until takes a day, written YYYY-MM-DD: "${until}" is not.`);
   }
   const slice = values.slice ?? "day";
   if (!SLICES.includes(slice)) {
@@ -348,12 +359,12 @@ function backfillRange(values: {
       "--full-refresh and --from cannot be used together. A backfill reads each slice of its range; a full refresh reads every row.",
     );
   }
-  return { from, to: values.to[0] as string, slice: slice as Range["slice"] };
+  return { from, to: until, slice: slice as Range["slice"] };
 }
 
 /** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */
 export function isModelRun(args: string[]): boolean {
   return args.some((arg) =>
-    /^--(tenant|workspace|downstream|to|from|slice|no-wait|full-refresh)(=|$)/.test(arg),
+    /^--(tenant|workspace|downstream|to|from|until|slice|no-wait|full-refresh)(=|$)/.test(arg),
   );
 }

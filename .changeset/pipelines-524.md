@@ -4,8 +4,8 @@
 
 ### For tenant developers
 
-- **Backfill a range of days.** `volvel run <model> --from 2026-03-01 --to 2026-03-31` (or `from`
-  and `to` on `POST …/models/run`) fills an incremental model's table over those days, both
+- **Backfill a range of days.** `volvel run <model> --from 2026-03-01 --until 2026-03-31` (or
+  `range: { from, to }` on `POST …/models/run`, with `slice` beside it) fills an incremental model's table over those days, both
   included, without reading the rest. The range is cut into slices, a day each unless
   `--slice week` (Monday to Sunday) or `--slice month` says otherwise. Each slice is a run of its
   own, with its own rows and tests, that reads and writes only its days: oldest first, one after
