@@ -6,7 +6,7 @@ import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
-import { lastDescriptions, refKey } from "./source-descriptions.js";
+import { lastDescriptions, poolOf, refKey } from "./source-descriptions.js";
 
 /**
  * An extract model's run (decision 0018 §1, #521). Its job on the `models` queue does not write:
@@ -184,7 +184,7 @@ export async function startExtract(
       ...(key.length > 0 ? { key } : {}),
       ...(window?.past ? { past: window.past } : {}),
     };
-    const pool = await poolOf(kernel, run.workspace_id, source);
+    const pool = await poolOf(kernel.db, run.workspace_id, source);
     await kernel.db.transaction().execute(async (trx) => {
       const marked = await trx
         .updateTable("model_run")
@@ -243,18 +243,6 @@ export async function startExtract(
   }
 }
 
-/** The pool of workers that reads a data source: its `worker:`, or the default pool. */
-async function poolOf(kernel: Kernel, workspaceId: string, source: string) {
-  const row = await kernel.db
-    .selectFrom("resource")
-    .select(sql<string | null>`body->>'worker'`.as("pool"))
-    .where("workspace_id", "=", workspaceId)
-    .where("kind", "=", "data_source")
-    .where("path", "=", source)
-    .executeTakeFirst();
-  return row?.pool ?? null;
-}
-
 /** A length of time, as a run's message says it. */
 const duration = (seconds: number) =>
   seconds % 60 === 0
@@ -270,7 +258,7 @@ async function failureOf(
   const label = `${String(task.request.source)}.${String(task.request.table)}`;
   if (task.started_at === null) {
     // No worker took it in its wait: the words a task, and a queued script run, use.
-    const pool = await poolOf(kernel, task.workspace_id, String(task.request.source));
+    const pool = await poolOf(kernel.db, task.workspace_id, String(task.request.source));
     return {
       code: "no_worker",
       message: `No worker took the read of ${label} in time. ${pool ? `Start a worker for the pool "${pool}"` : "Start a worker for this workspace, or let the instance start one"}, then run it again. ${KEPT}`,
