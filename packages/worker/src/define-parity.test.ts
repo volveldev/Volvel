@@ -171,6 +171,13 @@ const examples: Record<string, ResourceDefinition[]> = {
       triggers: [{ type: "schedule", cron: "0 * * * *" }],
     }),
     defineModel({
+      path: "sales/regions",
+      sql: "select region, manager, changed_at from regions",
+      writeMode: "history",
+      mergeKey: ["region"],
+      history: { at: "changed_at", track: ["manager"], gone: "keep" },
+    }),
+    defineModel({
       path: "shop/feed",
       language: "typescript",
       output: z.object({ order_no: z.int(), amount: z.number() }),

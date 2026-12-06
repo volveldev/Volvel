@@ -128,8 +128,46 @@ describe("what a model may be", () => {
     expect(
       await messages([model("a", "select 1 as x", { writeMode: "append", mergeKey: ["x"] })]),
     ).toEqual([
-      "a (model): /body/mergeKey: Only a merge takes a key. This model appends its rows: take `mergeKey` out, or make it `writeMode: merge`.",
+      "a (model): /body/mergeKey: Only a merge or a history takes a key. This model appends its rows: take `mergeKey` out, or make it `writeMode: merge`.",
     ]);
+  });
+
+  test("a history has a key, gives none of its own columns, and names what it tracks among what it gives (#523)", async () => {
+    expect(await messages([model("a", "select 1 as x", { writeMode: "history" })])).toEqual([
+      "a (model): /body/mergeKey: A history needs a key: the columns that say which row a row of the SELECT is, so that its versions are kept together, as `mergeKey: [code]`.",
+    ]);
+    expect(
+      await messages([
+        model("a", "select 1 as x, 2 as valid_from, now() as at_time", {
+          writeMode: "history",
+          mergeKey: ["x"],
+          history: { at: "at_time", track: ["x", "at_time", "is_current", "nope"] },
+        }),
+      ]),
+    ).toEqual([
+      "a (model): /body/history/track/0: `x` is part of the key, which says which row a row is: a change to it is another key, not a new version. Take it out of `track`.",
+      "a (model): /body/history/track/1: `at_time` dates a change (`at`), so tracking it would open a version every time a row is read again. Take it out of `track`.",
+      "a (model): /body/history/track/2: `is_current` is a column Volvel writes for each version. Take it out of `track`.",
+      "a (model): /body/sql line 1, column 16 of the SQL: `valid_from` is a column Volvel writes for each version of a history model's rows. Give this one another name with AS.",
+      "a (model): /body/history/track/3: names `nope`, which the SELECT does not give. It gives `x`, `valid_from`, `at_time`.",
+    ]);
+    // Other modes may give the names, and may not say how versions are kept.
+    expect(
+      await messages([model("a", "select 1 as valid_from", { history: { gone: "keep" } })]),
+    ).toEqual([
+      "a (model): /body/history: Only a history model keeps versions. Take `history` out, or make it `writeMode: history`.",
+    ]);
+    // Its indexes and tests may name the three.
+    expect(
+      await messages([
+        model("a", "select 1 as x", {
+          writeMode: "history",
+          mergeKey: ["x"],
+          indexes: [["x", "valid_from"]],
+          tests: [{ type: "not_null", column: "valid_from" }],
+        }),
+      ]),
+    ).toEqual([]);
   });
 
   test("the columns it gives are named, once, with names a column may have", async () => {
@@ -447,6 +485,24 @@ describe("a code model, checked by the same check (decision 0017)", () => {
       'c (model): /body/output: "Total" cannot be a column\'s name: a name is small letters, digits and `_`, from a letter, at most 55. Rename the field in its `output`.',
       "c (model): /body/mergeKey/0: names `order_no`, which its output does not declare. It declares `id`, `Total`, `payload`.",
       "c (model): /body/tests/0/column: names `totl`, which its output does not declare. Did you mean `Total`? It declares `id`, `Total`, `payload`.",
+    ]);
+  });
+
+  test("may keep history, and its output may not declare a column Volvel writes for each version", async () => {
+    expect(
+      await messages([
+        feed({ writeMode: "history", mergeKey: ["order_no"], history: { track: ["amount"] } }),
+        feed(
+          {
+            writeMode: "history",
+            mergeKey: ["order_no"],
+            output: output({ order_no: { type: "integer" }, valid_from: { type: "string" } }),
+          },
+          "b",
+        ),
+      ]),
+    ).toEqual([
+      "b (model): /body/output: `valid_from` is a column Volvel writes for each version of a history model's rows. Give this field of its `output` another name.",
     ]);
   });
 

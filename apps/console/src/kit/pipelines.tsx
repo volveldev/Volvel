@@ -254,14 +254,17 @@ export function leftOutHint(tables: readonly MaybeDerived[]): { hint?: string } 
 
 // ----- Write modes -----
 
-/** How a model writes its derived table (decision 0012). History arrives in 0.11. */
-export type WriteMode = "replace" | "append" | "merge";
+/** How a model writes its derived table (decision 0012), and `history` keeps each version (decision 0020). */
+export type WriteMode = "replace" | "append" | "merge" | "history";
 
 /** What the last run wrote, as the runner records it (decision 0012, "Counts"). */
 export interface WriteCounts {
   inserted: number;
   updated?: number | undefined;
   deleted?: number | undefined;
+  /** For a history: versions closed for a change, and for a key no longer given. */
+  closed?: number | undefined;
+  gone?: number | undefined;
 }
 
 /** The parts of the sentence: the mode, the merge key, and what the last run wrote. */
@@ -282,6 +285,14 @@ function writeModeParts(
       after: `.${last ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`) : never}`,
     };
   }
+  if (mode === "history") {
+    const closed = (last?.closed ?? 0) + (last?.gone ?? 0);
+    return {
+      lead: key.length > 0 ? "Keeps each version by" : "Keeps each version by its key",
+      keys: key,
+      after: `.${last ? lastRun(`${count(last.inserted)} opened, ${count(closed)} closed`) : never}`,
+    };
+  }
   if (mode === "append") {
     return {
       lead: "Adds rows.",
@@ -294,6 +305,47 @@ function writeModeParts(
     keys: [],
     after: last ? lastRun(counted(last.inserted, "row")) : never,
   };
+}
+
+/**
+ * What a history's run wrote (decision 0020 §8): "Opened 11,000 versions (1,000 new keys). Closed
+ * 10,000 that changed and 1,000 no longer given. 989,000 unchanged." Versions opened for a changed
+ * key are as many as it closed for a change; the rest are new keys. With `given`, the keys it read
+ * and left as they were are counted too. One place for the run page and the table's page.
+ */
+export function historyWritten(rows: {
+  given?: number | undefined;
+  inserted: number;
+  updated?: number | undefined;
+  closed?: number | undefined;
+  gone?: number | undefined;
+}): string {
+  const closed = rows.closed ?? 0;
+  const gone = rows.gone ?? 0;
+  const updated = rows.updated ?? 0;
+  const fresh = Math.max(rows.inserted - closed, 0);
+  const versions = (n: number) => (n === 1 ? "1 version" : `${count(n)} versions`);
+  const parts: string[] = [];
+  if (rows.inserted > 0) {
+    parts.push(
+      `Opened ${versions(rows.inserted)}${fresh > 0 ? ` (${fresh === 1 ? "1 new key" : `${count(fresh)} new keys`})` : ""}.`,
+    );
+  }
+  if (closed + gone > 0) {
+    const why = listOf(
+      [
+        closed > 0 ? `${count(closed)} that changed` : "",
+        gone > 0 ? `${count(gone)} no longer given` : "",
+      ].filter(Boolean),
+    );
+    parts.push(`Closed ${why}.`);
+  }
+  if (updated > 0) parts.push(`Changed ${count(updated)} in place.`);
+  if (rows.given !== undefined) {
+    const unchanged = Math.max(rows.given - rows.inserted - updated, 0);
+    if (unchanged > 0 || parts.length === 0) parts.push(`${count(unchanged)} unchanged.`);
+  }
+  return parts.length === 0 ? "No version changed." : parts.join(" ");
 }
 
 /**

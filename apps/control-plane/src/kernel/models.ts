@@ -1,4 +1,4 @@
-import { isExtractModel, MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { isExtractModel, MODEL_KIND, type ModelBody, type ModelWriteMode } from "@volvel/manifest";
 import {
   checkModels,
   type ExtractColumn,
@@ -367,7 +367,7 @@ export interface TableLineage {
   /** The model that builds it, when it is a derived table: how it writes, and its SQL. */
   builtBy?: {
     model: string;
-    writeMode: "replace" | "append" | "merge";
+    writeMode: ModelWriteMode;
     mergeKey?: string[];
     /** A SQL model's SELECT. A code model and an extract have none. */
     sql?: string;

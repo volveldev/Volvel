@@ -869,13 +869,17 @@ export interface ModelRunTable {
   waiting_for: string | null;
   /** The model runs of its pipeline run whose tables it reads: it waits for them (#401). */
   after: ColumnType<string[], string[] | undefined, string[]>;
-  write_mode: "replace" | "append" | "merge";
+  write_mode: "replace" | "append" | "merge" | "history";
   /** The statement the platform built and ran. */
   statement: string | null;
   rows_given: ColumnType<string | null, number | null | undefined, number | null>;
   rows_inserted: ColumnType<string | null, number | null | undefined, number | null>;
   rows_updated: ColumnType<string | null, number | null | undefined, number | null>;
   rows_deleted: ColumnType<string | null, number | null | undefined, number | null>;
+  /** A history run: versions closed because their tracked values changed (decision 0020 §8). */
+  rows_closed: ColumnType<string | null, number | null | undefined, number | null>;
+  /** A history run: versions closed because a full read no longer gave their key. */
+  rows_gone: ColumnType<string | null, number | null | undefined, number | null>;
   /** Rows read from each input, by its path. */
   rows_read: ColumnType<Record<string, number> | null, string | null | undefined, string | null>;
   /** Each input's change mark when the run started, by its path. */

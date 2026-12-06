@@ -13,6 +13,7 @@ import { count, duration, listOf } from "../kit/format.ts";
 import { ObjectLink, objectHref } from "../kit/objects.tsx";
 import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
+  historyWritten,
   type ModelStatus,
   ModelStatusPill,
   modelRunState,
@@ -44,7 +45,14 @@ export interface DerivedRun {
   trigger: string | null;
   from: string | null;
   writeMode: string;
-  rows: { inserted: number; updated: number; deleted: number } | null;
+  rows: {
+    inserted: number;
+    updated: number;
+    deleted: number;
+    /** A history's versions closed for a change, and for a key no longer given (decision 0020). */
+    closed?: number;
+    gone?: number;
+  } | null;
   tests: DerivedTestResult[];
   error: string | null;
   createdAt: string;
@@ -117,7 +125,13 @@ export function startedBy(run: Pick<DerivedRun, "trigger" | "from">): string {
 /** "1,204 new, 18 changed, 3 removed": what a run wrote, by kind, the kinds it wrote. */
 export function rowsWritten(
   rows:
-    | { inserted: number | null; updated: number | null; deleted: number | null }
+    | {
+        inserted: number | null;
+        updated: number | null;
+        deleted: number | null;
+        closed?: number | null | undefined;
+        gone?: number | null | undefined;
+      }
     | null
     | undefined,
 ): string {
@@ -125,6 +139,15 @@ export function rowsWritten(
   // Counted by the plan, then rolled back: its tests failed (#494).
   if (rows.inserted === null || rows.updated === null || rows.deleted === null) {
     return "Nothing was kept";
+  }
+  // A history's run opens and closes versions: said as its run page says it.
+  if (typeof rows.closed === "number" || typeof rows.gone === "number") {
+    return historyWritten({
+      inserted: rows.inserted,
+      updated: rows.updated,
+      closed: rows.closed ?? 0,
+      gone: rows.gone ?? 0,
+    });
   }
   const parts = [
     rows.inserted > 0 ? `${count(rows.inserted)} new` : "",
