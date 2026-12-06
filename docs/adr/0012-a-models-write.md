@@ -9,7 +9,7 @@ Amends: decision 0003, "Limits" and "Views" (see section 7).
 
 A model is one SELECT and a write mode. Decision 0003 lets a tenant's SELECT run, read only, and keeps every write behind the row API. A model needs the result of its SELECT written into its derived table. This record lets that happen without letting a tenant write SQL that writes:
 
-1. **The tenant writes only the SELECT.** It goes through the same parse, walk and rebuild as a query (`kernel/data/query/parse.ts`), on every run, not only at deploy.
+1. **The tenant writes only the SELECT.** It goes through the same parse, walk and rebuild as a query (`packages/sql/src/parse.ts`, first written at `kernel/data/query/parse.ts`), on every run, not only at deploy.
 2. **The platform writes the rest**: the `INSERT`, the `DELETE` of a replace, the `ON CONFLICT` of a merge, the ID and the timestamps. No text a tenant typed is spliced into that part.
 3. **It runs as the data role**, under a claim the platform signs, which says "every row" for reading and names the one table it may write. A derived table's write rules let in only that claim, so the database refuses anyone else, not only the route.
 4. **It runs on a pool of its own**, with its own timeout and a cap on the rows written, so a long run never holds a connection that a row request or a query needs.
@@ -52,7 +52,7 @@ On the dev Postgres (18), in a database of its own, with the platform's layout c
 
 ### 1. The tenant writes the SELECT, and it is checked every time
 
-A model's `sql:` is one SELECT, checked by `checkQuery` with the same list of functions and types as a query (`query/allowed.ts`). It is checked when the model is deployed (#398) and again at the start of every run, because the list belongs to the platform release and a run must never run what the release in place would refuse. Parsing is a millisecond.
+A model's `sql:` is one SELECT, checked by `checkQuery` with the same list of functions and types as a query (`packages/sql/src/allowed.ts`, first written at `query/allowed.ts`). It is checked when the model is deployed (#398) and again at the start of every run, because the list belongs to the platform release and a run must never run what the release in place would refuse. Parsing is a millisecond.
 
 The list is the same list, not a second one for models. It already has `date_trunc`, `date_bin`, `generate_series` and the aggregates a model needs. A function is added by a change to the platform, for queries and models at once. A name is never taken off the list without a note in the release, since a model that calls it then fails its next run with the refusal.
 

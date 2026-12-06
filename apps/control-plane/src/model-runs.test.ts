@@ -38,6 +38,8 @@ const ORDERS = manifest("table", "orders", {
   },
 });
 const CUSTOMERS = manifest("table", "customers", { columns: { name: { type: "text" } } });
+// Orders as a supplier's API gives them, each document in one json column (#518).
+const RAW = manifest("table", "raw/orders", { columns: { payload: { type: "json" } } });
 // Something listens for the table's event, so that it is kept and can be read back.
 const LISTENER = [
   manifest("script", "sink", {
@@ -64,7 +66,7 @@ async function deploy(given: BundleManifest[]) {
     formatVersion: 1 as const,
     sdkVersion: "0.5.0",
     core: { min: "0.0.0", below: "99.0.0" },
-    manifests: [ORDERS, CUSTOMERS, ...LISTENER, ...models.values()],
+    manifests: [ORDERS, CUSTOMERS, RAW, ...LISTENER, ...models.values()],
     code: "export const sink = { execute: async () => ({}) };\n",
   };
   const stored = await alice.post(`${ws()}/bundles`, {
@@ -472,6 +474,146 @@ describe("limits", () => {
     const first = await runModel(t.kernel, id);
     const second = await runModel(t.kernel, id);
     expect(second.finished_at).toEqual(first.finished_at);
+  });
+});
+
+describe("JSON landed as it comes (#518)", () => {
+  const order = (id: string, lines: unknown[], delivery: unknown = null) => ({
+    payload: {
+      id,
+      status: "delivered",
+      placed_at: "2026-09-01T15:00:00.000Z",
+      total_cents: 9840,
+      lines,
+      delivery,
+    },
+  });
+  const FLAT = manifest("model", "flat/order-lines", {
+    sql: `select o.payload ->> 'id' as order_id, o.payload #>> '{delivery,clinic}' as clinic,
+        (o.payload ->> 'placed_at')::timestamptz as placed_at,
+        (o.payload #>> '{delivery,eta}')::date as eta,
+        l.sku, l.quantity, l.unit_price_cents::numeric / 100 as unit_price,
+        o.payload -> 'delivery' as delivery
+      from "raw/orders" o
+      cross join lateral jsonb_to_recordset(o.payload -> 'lines')
+        as l(sku text, quantity int, unit_price_cents int)`,
+    writeMode: "merge",
+    mergeKey: ["order_id", "sku"],
+  });
+  // The issue's own example, over the same documents. Its `id` is named `order_id`: every derived
+  // table has an `id` of its own.
+  const ITEMS = manifest("model", "flat/items", {
+    sql: `select p.payload->>'id' as order_id, (p.payload->>'total_cents')::numeric as amount,
+        i.value->>'sku' as sku
+      from "raw/orders" p cross join lateral jsonb_array_elements(p.payload->'lines') as i`,
+  });
+
+  test("a SQL model flattens it: its columns are described typed at deploy, and its run writes typed rows", async () => {
+    const landed = await alice.post(`${ws()}/rows/raw/orders`, {
+      rows: [
+        order(
+          "VSD-800000",
+          [
+            { sku: "VAC-DHPP", quantity: 12, unit_price_cents: 820 },
+            { sku: "MED-AMOX", quantity: 60, unit_price_cents: 1332, note: "a field added later" },
+          ],
+          { clinic: "northside", eta: "2026-09-03", carrier: null },
+        ),
+        order("VSD-800001", [{ sku: "SUP-GLOVE", quantity: 6, unit_price_cents: 690 }]),
+      ],
+    });
+    expect(landed.status, JSON.stringify(landed.body)).toBe(201);
+
+    // Before it is deployed, the check passes it and the preview shows typed values.
+    const checked = await alice.post(`${ws()}/models/check`, {
+      path: "flat/order-lines",
+      body: FLAT.body,
+    });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    expect(checked.body.problems).toEqual([]);
+    expect(checked.body.inputs.map((one: Any) => one.name)).toEqual(["raw/orders"]);
+    const preview = await alice.post(`${ws()}/models/preview`, {
+      sql: (FLAT.body as { sql: string }).sql,
+    });
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.columns.map((one: Any) => [one.name, one.type])).toEqual([
+      ["order_id", "text"],
+      ["clinic", "text"],
+      ["placed_at", "timestamp"],
+      ["eta", "date"],
+      ["sku", "text"],
+      ["quantity", "number"],
+      ["unit_price", "number"],
+      ["delivery", "json"],
+    ]);
+    expect(preview.body.rows).toHaveLength(3);
+
+    await deploy([FLAT, ITEMS]);
+
+    const columns = await t.db
+      .selectFrom("data_column")
+      .select(["name", "type"])
+      .where("table_id", "=", (await tableOf("flat/order-lines")).id)
+      .where("status", "=", "active")
+      .orderBy("position")
+      .execute();
+    expect(columns.map((one) => [one.name, one.type])).toEqual([
+      ["order_id", "text"],
+      ["clinic", "text"],
+      ["placed_at", "timestamp"],
+      ["eta", "date"],
+      ["sku", "text"],
+      ["quantity", "integer"],
+      ["unit_price", "number"],
+      ["delivery", "json"],
+    ]);
+
+    const done = await run("flat/order-lines");
+    expect(done, JSON.stringify(done.error)).toMatchObject({
+      status: "succeeded",
+      rows_given: "3",
+      rows_inserted: "3",
+      rows_read: { "raw/orders": 2 },
+    });
+    const rows = await rowsOf("flat/order-lines", "sku");
+    expect(
+      rows.map((row) => [row.order_id, row.clinic, row.eta, row.sku, row.quantity, row.unit_price]),
+    ).toEqual([
+      ["VSD-800000", "northside", "2026-09-03", "MED-AMOX", 60, 13.32],
+      ["VSD-800001", null, null, "SUP-GLOVE", 6, 6.9],
+      ["VSD-800000", "northside", "2026-09-03", "VAC-DHPP", 12, 8.2],
+    ]);
+    expect(new Date(rows[0].placed_at).toISOString()).toBe("2026-09-01T15:00:00.000Z");
+    expect(rows[0].delivery).toEqual({ clinic: "northside", eta: "2026-09-03", carrier: null });
+    expect(rows[1].delivery).toBeNull();
+
+    const items = await run("flat/items");
+    expect(items, JSON.stringify(items.error)).toMatchObject({
+      status: "succeeded",
+      rows_given: "3",
+    });
+    expect(
+      (await rowsOf("flat/items", "sku")).map((row) => [row.order_id, row.amount, row.sku]),
+    ).toEqual([
+      ["VSD-800000", 9840, "MED-AMOX"],
+      ["VSD-800001", 9840, "SUP-GLOVE"],
+      ["VSD-800000", 9840, "VAC-DHPP"],
+    ]);
+  });
+
+  test("a value that will not cast fails the run, saying the value, and keeps the rows there were", async () => {
+    const before = await rowsOf("flat/order-lines", "sku");
+    expect(before).toHaveLength(3);
+    const bad = await alice.post(`${ws()}/rows/raw/orders`, {
+      rows: [order("VSD-800002", [{ sku: "VAC-FEL", quantity: "a dozen", unit_price_cents: 710 }])],
+    });
+    expect(bad.status, JSON.stringify(bad.body)).toBe(201);
+    const failed = await run("flat/order-lines");
+    expect(failed.status).toBe("failed");
+    expect(failed.error).toMatchObject({ code: "write_failed" });
+    expect((failed.error as Any).message).toContain('"a dozen"');
+    expect((failed.error as Any).message).toContain("Nothing was written");
+    expect(await rowsOf("flat/order-lines", "sku")).toEqual(before);
   });
 });
 

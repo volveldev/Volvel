@@ -72,6 +72,12 @@ const MODELS = [
     sql: SELECT,
     tests: [{ type: "not_null", column: "region" }],
   }),
+  // A document as an API gives it, in one json column, keyed by a field of it (#518).
+  manifest("model", "landed/raw", {
+    sql: "select region as key, jsonb_build_object('region', region) as payload from orders",
+    writeMode: "merge",
+    mergeKey: ["key"],
+  }),
 ];
 
 async function deploy() {
@@ -804,3 +810,62 @@ test.skipIf(!process.env.VX_LANDING_MEASURE)(
   },
   600_000,
 );
+
+// Last: its runs' events start runs of the listener, which the claims of the tests above count.
+describe("JSON landed as it comes (#518)", () => {
+  test("a document lands whatever its shape, and a merge keyed by a field of it changes only what changed", async () => {
+    const documents: Record<string, unknown> = {
+      nested: {
+        id: "VSD-800000",
+        lines: [{ sku: "VAC-DHPP", quantity: 12, unit_price_cents: 820 }],
+        delivery: { clinic: "northside", eta: "2026-09-03", carrier: null },
+      },
+      quoted: { note: 'a "quoted", comma, line\nbreak and a back\\slash', emoji: "é 🐾" },
+      array: [1, "two", { three: [3] }, null, true],
+      text: "a JSON string",
+      number: 12.5,
+      empty: {},
+    };
+    const first = await underWay("landed/raw");
+    const lander = await Lander.open(first.transport);
+    expect(lander.columns).toEqual([
+      { name: "key", type: "text" },
+      { name: "payload", type: "jsonb" },
+    ]);
+    await lander.writeMany([
+      ...Object.entries(documents).map(([key, payload]) => ({ key, payload })),
+      // No document at all is an empty value, not JSON's null.
+      { key: "none", payload: null },
+    ]);
+    await lander.commit();
+    expect(await ended(first.modelRunId)).toMatchObject({
+      status: "succeeded",
+      rows_inserted: String(Object.keys(documents).length + 1),
+    });
+    const landed = Object.fromEntries(
+      (await rowsOf("landed/raw")).map((row) => [row.key, row.payload]),
+    );
+    expect(landed).toEqual({ ...documents, none: null });
+
+    // The API answers again with one document changed and one new: the rest are not written.
+    const next = await underWay("landed/raw");
+    await landRows(next.transport, [
+      ...Object.entries(documents).map(([key, payload]) => ({
+        key,
+        payload: key === "nested" ? { ...(payload as object), status: "delivered" } : payload,
+      })),
+      { key: "none", payload: null },
+      { key: "new", payload: { id: "VSD-800001" } },
+    ]);
+    expect(await ended(next.modelRunId)).toMatchObject({
+      status: "succeeded",
+      rows_inserted: "1",
+      rows_updated: "1",
+    });
+    const merged = Object.fromEntries(
+      (await rowsOf("landed/raw")).map((row) => [row.key, row.payload]),
+    );
+    expect(merged.nested).toMatchObject({ id: "VSD-800000", status: "delivered" });
+    expect(merged.new).toEqual({ id: "VSD-800001" });
+  });
+});
