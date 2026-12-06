@@ -37,6 +37,10 @@ export interface ModelBody {
   history?: { at?: string; track?: string[]; gone?: "close" | "keep" };
   /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
   incremental?: { by: string; lookback?: string | number };
+  /** Partitions of the derived table on `incremental.by` (decision 0021). */
+  partition?: "day" | "week" | "month";
+  /** With `partition`: how much is kept, as `24 months`. */
+  keep?: string;
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   rules?: Rules;
@@ -86,6 +90,12 @@ export function tidyModel(body: ModelBody): ModelBody {
     if (Object.keys(kept).length > 0) out.history = kept;
   }
   if (body.incremental?.by) out.incremental = body.incremental;
+  // Partitions are cut on `incremental.by`, and `keep` counts partitions: each goes with what it
+  // needs, so a model made whole again is not refused for them (decision 0021 §1).
+  if (body.incremental?.by && body.partition) {
+    out.partition = body.partition;
+    if (body.keep?.trim()) out.keep = body.keep.trim();
+  }
   const columns = Object.fromEntries(
     Object.entries(body.columns ?? {})
       .map(([name, note]) => [

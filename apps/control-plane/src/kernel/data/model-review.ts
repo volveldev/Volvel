@@ -3,6 +3,7 @@ import {
   HISTORY_COLUMNS as HISTORY_NAMES,
   isCodeModel,
   isExtractModel,
+  keepParts,
   MODEL_CODE_DEFAULTS,
   type ModelBody,
   type ModelWriteMode,
@@ -10,6 +11,7 @@ import {
 } from "@volvel/manifest";
 import { checkModels, extractShape } from "@volvel/sql";
 import type { Trx } from "../audit.js";
+import { firstKeptDay } from "../backfill.js";
 import { workspaceReferences } from "../references.js";
 import { loadCatalog, workspaceSchema } from "./apply.js";
 import { numericColumns, rebuiltSelect } from "./derived.js";
@@ -130,6 +132,8 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["mergeKey", "merge key"],
   ["history", "how versions are kept"],
   ["incremental", "which rows it reads"],
+  ["partition", "partitions"],
+  ["keep", "partitions it keeps"],
   ["columns", "column notes"],
   ["rules", "row rules"],
   ["indexes", "indexes"],
@@ -307,6 +311,86 @@ export function readLines(
   }
   table.push(...codeLines(before, after));
   return { table, warnings, fullRefresh };
+}
+
+/** A partitioned model's grain, as a run writes it: "days", "weeks", "months". */
+const grains = (grain: string) => `${grain}s`;
+
+/** A day as the review says it: "1 December 2024". */
+const dayWords = (day: string) =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+/** How long a `keep` is, to compare two: in days, a month as 31. */
+const keepDays = (keep: string | undefined) => {
+  const parts = keep ? keepParts(keep) : undefined;
+  if (!parts) return Number.POSITIVE_INFINITY;
+  return parts.amount * (parts.unit === "month" ? 31 : parts.unit === "week" ? 7 : 1);
+};
+
+/**
+ * What the deploy review says of a model's partitions (decision 0021): how a partitioned model's
+ * runs write, what turning `partition` on, off or to another grain does to their records (it
+ * changes no row), and what `keep` deletes. `firstKept` is the first day `keep` keeps today, and
+ * `deletes` the rows before it the next run deletes, counted from the table: said when `keep` is
+ * added or shortened.
+ */
+export function partitionLines(
+  path: string,
+  before: ModelBody | undefined,
+  after: ModelBody,
+  firstKept: string | undefined,
+  deletes: number,
+): { table: string[]; warnings: string[] } {
+  const table: string[] = [];
+  const warnings: string[] = [];
+  const was = before?.partition;
+  const now = after.partition;
+  const by = after.incremental?.by ?? before?.incremental?.by ?? "";
+  const how = (grain: string) =>
+    `each run rewrites whole ${grains(grain)}, from the start of the ${grain} that holds its highest ${code(by)} less ${lookbackWords(after.incremental?.lookback)}, and a backfill runs a ${grain} at a time${grain === "day" ? "" : `. With that lookback, a run early in a ${grain} rewrites the ${grain} before it too`}.`;
+  if (now && !was) {
+    table.push(
+      before
+        ? `It is now partitioned by ${now}: ${how(now)} No row of its table changes; its partitions with rows show as built, with no record, until a run writes them.`
+        : `It is partitioned by ${now}: ${how(now)}`,
+    );
+  } else if (was && !now) {
+    table.push(
+      "It is no longer partitioned: the records of its partitions are removed. No row of its table changes.",
+    );
+  } else if (was && now && was !== now) {
+    table.push(
+      `It is partitioned by ${now} in place of ${was}: ${how(now)} The records of its partitions start again, from the rows there are. No row of its table changes.`,
+    );
+  }
+  if (now && after.keep && firstKept) {
+    const shorter = keepDays(after.keep) < keepDays(before?.keep);
+    if (before?.keep !== after.keep) {
+      table.push(
+        `It keeps ${after.keep}: each run first deletes the rows whose ${code(by)} is before the oldest ${now} kept, ${dayWords(firstKept)} today.`,
+      );
+    }
+    if (shorter && deletes > 0) {
+      warnings.push(
+        `${code(path)} keeps ${after.keep}: its next run deletes the rows before ${dayWords(firstKept)}, about ${counted(deletes, "row")}. The deploy itself deletes none.`,
+      );
+    }
+  } else if (before?.keep && !after.keep && now) {
+    table.push(
+      "It no longer deletes old partitions: what its runs deleted stays deleted, and nothing more is.",
+    );
+  }
+  if (now && before?.keep && after.keep && keepDays(after.keep) > keepDays(before.keep)) {
+    table.push(
+      "Rows its runs already deleted are not brought back: a backfill of their range writes them again.",
+    );
+  }
+  return { table, warnings };
 }
 
 const USES: [key: keyof NonNullable<ModelBody["uses"]>, one: string, many: string][] = [
@@ -828,6 +912,33 @@ export async function reviewModels(
     return Number(count.rows[0]?.n ?? 0);
   };
 
+  /** A partitioned model's lines, with the rows its next run deletes for a `keep` added or shortened. */
+  const partitionsSaid = async (
+    path: string,
+    previous: ModelBody | undefined,
+    body: ModelBody,
+    table: CatalogTable | undefined,
+    rows: number | null,
+  ) => {
+    const kept = body.partition && body.keep ? keepParts(body.keep) : undefined;
+    const firstKept =
+      kept && body.partition ? firstKeptDay(kept, body.partition, new Date()) : undefined;
+    let deletes = 0;
+    const by = table?.columns.find(
+      (column) => column.name === body.incremental?.by && column.status === "active",
+    );
+    const type =
+      by?.type === "date" ? "date" : by?.type === "timestamp" ? "timestamptz" : undefined;
+    if (firstKept && by && type && rows && previous?.keep !== body.keep) {
+      const count = await sql<{ n: string }>`
+        select count(*) as n from ${sql.id(schema, (table as CatalogTable).physicalName)}
+        where ${sql.id(by.physicalName)} < ${firstKept}::date::${sql.raw(type)}
+      `.execute(data);
+      deletes = Number(count.rows[0]?.n ?? 0);
+    }
+    return partitionLines(path, previous, body, firstKept, deletes);
+  };
+
   // What a worker last read of the source tables the extracts name (decision 0018 §5).
   const extracts = present.flatMap((one) =>
     one.after?.extract
@@ -929,6 +1040,11 @@ export async function reviewModels(
       one.before && one.change !== "inputs" && rows !== null
         ? readLines(one.path, one.before, one.after, rows, madeChanged)
         : { table: [], warnings: [], fullRefresh: false };
+    // Its partitions, and what `keep` deletes at its next run (decision 0021 §2, §7).
+    const parted =
+      one.change === "inputs"
+        ? { table: [], warnings: [] }
+        : await partitionsSaid(one.path, one.before, one.after, table, rows);
     // Where its window is placed, when that may have changed (decision 0019 §3).
     const by = incrementalOf(one.after);
     // An extract's window is read from its source by a worker, not placed in a SELECT here.
@@ -952,7 +1068,7 @@ export async function reviewModels(
         : (table?.columns.map((column) => column.name) ?? []),
     );
     const numeric = numbers.filter((name) => fresh.has(name) || sqlChanged);
-    const warnings = [...said.warnings.filter(Boolean), ...read.warnings];
+    const warnings = [...said.warnings.filter(Boolean), ...read.warnings, ...parted.warnings];
     const notes: string[] = [];
     if (table) {
       for (const input of inputsOf.get(one.path) ?? []) {
@@ -982,6 +1098,7 @@ export async function reviewModels(
       table: [
         ...said.table,
         ...read.table,
+        ...parted.table,
         ...(reach ? [reach] : []),
         ...columns,
         ...(numeric.length > 0

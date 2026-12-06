@@ -1713,6 +1713,28 @@ export function lookbackParts(
   };
 }
 
+/**
+ * The grains a model's derived table is cut into (decision 0021 §1): a day, a week from Monday to
+ * Sunday, or a calendar month, at midnight UTC, on the column its `incremental.by` names.
+ */
+export const MODEL_PARTITION_GRAINS = ["day", "week", "month"] as const;
+export type ModelPartitionGrain = (typeof MODEL_PARTITION_GRAINS)[number];
+
+/** How much of a partitioned model's table is kept (decision 0021 §7): `24 months`, `8 weeks`, `90 days`. */
+export const MODEL_KEEP_PATTERN = "^([1-9][0-9]{0,3}) (day|days|week|weeks|month|months)$";
+
+/** A `keep` in its parts: `24 months` is 24 and `month`. */
+export function keepParts(
+  keep: string,
+): { amount: number; unit: "day" | "week" | "month" } | undefined {
+  const found = new RegExp(MODEL_KEEP_PATTERN).exec(keep);
+  if (!found) return undefined;
+  return {
+    amount: Number(found[1]),
+    unit: (found[2] as string).replace(/s$/, "") as "day" | "week" | "month",
+  };
+}
+
 /** The most SQL one model may hold, in characters: as much as a saved query. */
 export const MAX_MODEL_SQL_LENGTH = 20000;
 
@@ -1950,6 +1972,17 @@ export const modelKind: KindDefinition = {
         },
         required: ["by"],
         additionalProperties: false,
+      },
+      partition: {
+        enum: [...MODEL_PARTITION_GRAINS],
+        description:
+          "Cut the derived table into partitions by `incremental.by`, which must be a date or a timestamp: a `day`, a `week` (Monday to Sunday) or a `month`, at midnight UTC. A run rewrites whole partitions, from the start of the one that holds the highest `by` less `lookback`, and a backfill runs one partition at a time. Volvel records each partition's last run. The table stays one table. Needs `incremental`, and `writeMode` `replace` or `merge`.",
+      },
+      keep: {
+        type: "string",
+        pattern: MODEL_KEEP_PATTERN,
+        description:
+          "With `partition`: keep only recent partitions, as `24 months`, `8 weeks` or `90 days`. Each run deletes the rows before the first day of the oldest partition kept. Taking it out deletes nothing more.",
       },
       columns: {
         type: "object",
@@ -2257,6 +2290,10 @@ export interface ModelBody {
   history?: ModelHistory;
   /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
   incremental?: ModelIncremental;
+  /** Partitions of the derived table, on `incremental.by` (decision 0021). */
+  partition?: ModelPartitionGrain;
+  /** With `partition`: how much is kept, as `24 months` (decision 0021 §7). */
+  keep?: string;
   columns?: Record<string, { description?: string; references?: string }>;
   display?: string;
   /** The derived table's row rules, in the shapes of a table's `policy`. */

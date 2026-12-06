@@ -192,7 +192,9 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       model,
       ...(values.downstream ? { downstream: true } : {}),
       ...(to.length > 0 ? { to } : {}),
-      ...(range ? { range: { from: range.from, to: range.to }, slice: range.slice } : {}),
+      // Left out, the instance cuts a partitioned model by its partitions, any other by day.
+      ...(range ? { range: { from: range.from, to: range.to } } : {}),
+      ...(range && values.slice !== undefined ? { slice: range.slice } : {}),
       ...(values["full-refresh"] ? { full: true } : {}),
     },
   });

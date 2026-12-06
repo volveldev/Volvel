@@ -129,5 +129,6 @@
   "0128_history_write_mode.sql": "25394dc66a79b0e7bf3e7e63a0cd9161aa11b5816d37f6ac539421b102ac0e1a",
   "0129_data_source_description.sql": "671b9d52f1f51df2b18a4398a0ac3ce1ce7da3ecf228be2e05eb4e125c58aab2",
   "0130_model_run_worker_run.sql": "9100068c1add44b522d4046aff04fbba2ba4021c4a22db0c2d3c186a0384cf27",
-  "0131_backfill.sql": "8752aac1740c36e8aaac3594f4a134e81b289a495f03b761c8de94389d283c17"
+  "0131_backfill.sql": "8752aac1740c36e8aaac3594f4a134e81b289a495f03b761c8de94389d283c17",
+  "0132_model_partition.sql": "a2642de4d8aada74e8f07ed90086dba3d1535b5a3c78087c47c47c449bab34bb"
 }

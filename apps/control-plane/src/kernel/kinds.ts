@@ -263,6 +263,15 @@ function modelHook(data: DataStores): KindHook {
         : undefined;
       const { db, store } = await data.within(trx, resource.tenantId);
       await applyDerivedTable(db, store.role, resource, source);
+      // Its partitions' records hold for one grain: another, or none, starts them again from
+      // the rows there are (decision 0021 §2, §5). No row of its table changes.
+      await trx
+        .deleteFrom("model_partition")
+        .where("resource_id", "=", resource.id)
+        .$if(body.partition !== undefined, (query) =>
+          query.where("grain", "!=", body.partition as NonNullable<ModelBody["partition"]>),
+        )
+        .execute();
     },
     // As a table's: its rows are kept, and it stays its model's, read only, if it comes back.
     async remove(trx, resource) {

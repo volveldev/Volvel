@@ -853,6 +853,28 @@ export interface ModelFreshnessTable {
   created_at: Generated<Date>;
 }
 
+/**
+ * A partition of a model's derived table, and the last run that wrote it (decision 0021 §5,
+ * #525). One row per partition, kept while the model is deployed with the same grain.
+ */
+export interface ModelPartitionTable {
+  tenant_id: string;
+  workspace_id: string;
+  /** The model, by its resource, so a rename keeps its record. */
+  resource_id: string;
+  grain: "day" | "week" | "month";
+  /** The partition's first day. */
+  starts: ColumnType<Date | string, string, string>;
+  /** The last run that wrote it, or `running` while one does. */
+  status: "succeeded" | "failed" | "tests_failed" | "cancelled" | "running";
+  model_run_id: string | null;
+  pipeline_run_id: string | null;
+  /** Its rows after its last successful write. */
+  rows: ColumnType<string | null, number | null | undefined, number | null>;
+  succeeded_at: Date | null;
+  finished_at: Date | null;
+}
+
 /** Which model run wrote a table, beside the catalog in the database that holds it (decision 0014 §3). */
 export interface DataModelWriteTable {
   model_run_id: string;
@@ -1854,6 +1876,7 @@ export interface PlatformSchema {
   event: EventTable;
   flow_run: FlowRunTable;
   model_run: ModelRunTable;
+  model_partition: ModelPartitionTable;
   landing_session: LandingSessionTable;
   data_source_description: DataSourceDescriptionTable;
   pipeline_run: PipelineRunTable;

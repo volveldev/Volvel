@@ -1,5 +1,20 @@
 import { describe, expect, test } from "vitest";
-import { dayOf, parseDay, rangeOf, sliceOf, slicesOf, sliceWords } from "./backfill.js";
+import {
+  dayOf,
+  firstKeptDay,
+  parseDay,
+  partitionEnd,
+  partitionLast,
+  partitionOf,
+  partitionsBetween,
+  partitionWords,
+  rangeOf,
+  sliceOf,
+  slicesOf,
+  sliceWords,
+  wholePartitions,
+  wholeSlice,
+} from "./backfill.js";
 
 /** A backfill's slices (decision 0019 §6): cut at midnight UTC, the first and last cut to the range. */
 describe("slices of a range", () => {
@@ -69,5 +84,58 @@ describe("days", () => {
     expect(sliceWords(slices[1])).toBe("2026-03-02 to 2026-03-08");
     expect(sliceOf(slices, 1)).toEqual({ at: 1, from: "2026-03-02", to: "2026-03-08" });
     expect(sliceOf(slices, null)).toBeNull();
+  });
+});
+
+/** A partitioned model's partitions (decision 0021): its grain's slices, whole. */
+describe("partitions", () => {
+  test("a day's partition, its last day, and the one after", () => {
+    // 2026-03-04 is a Wednesday: its week starts on Monday the 2nd.
+    expect(partitionOf("2026-03-04", "week")).toBe("2026-03-02");
+    expect(partitionLast("2026-03-04", "week")).toBe("2026-03-08");
+    expect(partitionOf("2026-03-17", "month")).toBe("2026-03-01");
+    expect(partitionLast("2028-02-10", "month")).toBe("2028-02-29");
+    expect(partitionEnd("2026-12-01", "month")).toBe("2027-01-01");
+    expect(partitionOf("2026-03-17", "day")).toBe("2026-03-17");
+  });
+
+  test("a range or a slice widened to whole partitions", () => {
+    expect(
+      wholePartitions({ from: "2026-02-20", to: "2026-03-05", slice: "day" }, "month"),
+    ).toEqual({ from: "2026-02-01", to: "2026-03-31", slice: "month" });
+    expect(wholeSlice({ from: "2026-03-04", to: "2026-03-06" }, "week")).toEqual({
+      from: "2026-03-02",
+      to: "2026-03-09",
+    });
+    expect(partitionsBetween("2026-02-20", "2026-04-02", "month")).toEqual([
+      "2026-02-01",
+      "2026-03-01",
+      "2026-04-01",
+    ]);
+    expect(partitionsBetween("2026-03-01", "2026-03-15", "week")).toEqual([
+      "2026-02-23",
+      "2026-03-02",
+      "2026-03-09",
+    ]);
+  });
+
+  test("the first day kept, at the start of a partition", () => {
+    const today = new Date("2026-12-06T15:00:00Z");
+    // Decision 0021 §7's example: 24 months by month, on 6 December 2026.
+    expect(firstKeptDay({ amount: 24, unit: "month" }, "month", today)).toBe("2024-12-01");
+    expect(firstKeptDay({ amount: 24, unit: "month" }, "day", today)).toBe("2024-12-06");
+    expect(firstKeptDay({ amount: 10, unit: "day" }, "day", today)).toBe("2026-11-26");
+    // Four weeks before is Sunday 8 November: its week starts on Monday the 2nd.
+    expect(firstKeptDay({ amount: 4, unit: "week" }, "week", today)).toBe("2026-11-02");
+    // The 31st less a month is the last day of a shorter month.
+    expect(
+      firstKeptDay({ amount: 1, unit: "month" }, "day", new Date("2026-03-31T00:00:00Z")),
+    ).toBe("2026-02-28");
+  });
+
+  test("said in words", () => {
+    expect(partitionWords("2026-03-01", "month")).toBe("March 2026");
+    expect(partitionWords("2026-03-02", "week")).toBe("the week of 2026-03-02");
+    expect(partitionWords("2026-03-02", "day")).toBe("2026-03-02");
   });
 });

@@ -9,6 +9,7 @@ import { findRun, runLogLines } from "../kernel/execution/run-view.js";
 import { access, findWorkspace, type RequestContext } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { workspaceModelGraph } from "../kernel/models.js";
+import { modelPartitions, PARTITIONS_MOST } from "../kernel/partitions.js";
 import {
   cancelPipelineRun,
   coveredBy,
@@ -435,7 +436,10 @@ export const pipelineRoutes =
             "slice that does not succeed blocks the slices after it. With `downstream`, an " +
             "incremental model that reads it runs the same slices, and one that is not runs once " +
             "after the last. A range with more slices than `BACKFILL_SLICES_MOST` (366 unless " +
-            "the instance says otherwise) is refused.",
+            "the instance says otherwise) is refused.\n\n" +
+            "A partitioned model is backfilled by its partitions (decision 0021): its slice is " +
+            "its grain, which `slice` may leave out and may not change, and the range is widened " +
+            "to whole partitions. A range before what its `keep` keeps is refused.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -475,8 +479,13 @@ export const pipelineRoutes =
         if (!body.range && body.slice) {
           throw badRequest("`slice` is for a backfill, which gives its days in `range`.");
         }
+        // Left out, the slice is a partitioned model's grain, or a day (decision 0021 §3).
         const range = body.range
-          ? { from: body.range.from, to: body.range.to, slice: body.slice ?? ("day" as const) }
+          ? {
+              from: body.range.from,
+              to: body.range.to,
+              ...(body.slice ? { slice: body.slice } : {}),
+            }
           : undefined;
         const toModels = body.to;
         let id = "";
@@ -1036,6 +1045,99 @@ export const pipelineRoutes =
               triggers,
             };
           }),
+        };
+      },
+    );
+
+    const PartitionCell = Type.Object({
+      starts: { ...Day, description: "The partition's first day." },
+      last: { ...Day, description: "Its last day, included." },
+      state: Type.Union(
+        [
+          Type.Literal("succeeded"),
+          Type.Literal("failed"),
+          Type.Literal("tests_failed"),
+          Type.Literal("cancelled"),
+          Type.Literal("waiting"),
+          Type.Literal("running"),
+          Type.Literal("built_no_record"),
+          Type.Literal("never_run"),
+        ],
+        {
+          description:
+            "How the last run that wrote it ended; `waiting` or `running` while a run goes over " +
+            'it; `built_no_record` ("Built, no record") for rows no run recorded, written before ' +
+            "`partition` was set, by a full refresh, or copied by a clone or an import; " +
+            "`never_run` for neither rows nor a record.",
+        },
+      ),
+      rows: Type.Union([Type.Integer(), Type.Null()], {
+        description:
+          "Its rows after its last successful write; for `built_no_record`, counted from the table now.",
+      }),
+      modelRunId: Type.Union([Type.String(), Type.Null()], {
+        description: "The last run that wrote it, or the run going over it. Null once pruned.",
+      }),
+      pipelineRunId: Type.Union([Type.String(), Type.Null()]),
+      succeededAt: NullableTime,
+      finishedAt: NullableTime,
+    });
+
+    app.get(
+      `${base}/models/*`,
+      {
+        config: { access: access.workspace("model_run:read") },
+        schema: {
+          summary: "The partitions of a partitioned model, and the last run that wrote each",
+          description:
+            "`…/models/<path>/partitions`. For the partition grid (decision 0021). `from` and " +
+            "`to` are days, each widened to its partition; left out, `to` is today and `from` " +
+            "the first day of its month for a model partitioned by day, two years before for one " +
+            `by week or month. At most ${PARTITIONS_MOST} partitions a request, newest first. A ` +
+            "partition is never stale: `inputsChanged` lists the inputs that changed after the " +
+            "model's last run read them. Refused, 409, for a model that is not partitioned.",
+          tags: ["pipelines"],
+          params: Type.Object({ t: Id, w: Id, "*": Type.String({ minLength: 1 }) }),
+          querystring: Type.Object({
+            from: Type.Optional(Day),
+            to: Type.Optional(Day),
+          }),
+          response: {
+            200: Type.Object({
+              model: Type.String(),
+              grain: Grain,
+              keep: Type.Union([Type.String(), Type.Null()]),
+              firstKept: Type.Union([Day, Type.Null()], {
+                description: "With `keep`: the first day kept. A backfill before it is refused.",
+              }),
+              from: { ...Day, description: "The first day of the oldest partition read." },
+              to: { ...Day, description: "The last day of the newest partition read." },
+              inputsChanged: Type.Array(Type.String(), {
+                description: "The inputs that changed after the model's last run read them.",
+              }),
+              partitions: Type.Array(PartitionCell),
+            }),
+          },
+        },
+      },
+      async ({ params, query }) => {
+        const workspace = await findWorkspace(kernel, params.t, params.w);
+        const rest = params["*"];
+        if (!rest.endsWith("/partitions")) throw notFound(`"models/${rest}"`);
+        const path = rest.slice(0, -"/partitions".length);
+        const found = await modelPartitions(
+          kernel,
+          { id: params.w, tenantId: workspace.tenantId },
+          path,
+          query,
+        );
+        return {
+          ...found,
+          partitions: found.partitions.map((one) => ({
+            ...one,
+            succeededAt: isoOrNull(one.succeededAt),
+            finishedAt: isoOrNull(one.finishedAt),
+          })),
         };
       },
     );

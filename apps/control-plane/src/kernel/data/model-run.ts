@@ -8,14 +8,26 @@ import {
 } from "@volvel/db";
 import {
   HISTORY_COLUMNS,
+  keepParts,
   MODEL_KIND,
   type ModelBody,
+  type ModelPartitionGrain,
   type ModelTest,
   type ModelWriteMode,
 } from "@volvel/manifest";
 import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
 import type { Trx } from "../audit.js";
-import { rangeOf, type Slice, slicesOf, sliceWords } from "../backfill.js";
+import {
+  firstKeptDay,
+  partitionEnd,
+  partitionsBetween,
+  partitionWords,
+  rangeOf,
+  type Slice,
+  slicesOf,
+  sliceWords,
+  wholeSlice,
+} from "../backfill.js";
 import { HttpError } from "../errors.js";
 import { publishPlatformEvent } from "../flows/events.js";
 import type { Kernel } from "../kernel.js";
@@ -242,35 +254,41 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       ),
     };
   }
-  const finished = await kernel.db
-    .updateTable("model_run")
-    .set({
-      status: outcome.status,
-      finished_at: new Date(),
-      backend_pid: null,
-      rows_given: counted?.given ?? null,
-      rows_inserted: written?.inserted ?? null,
-      rows_updated: written?.updated ?? null,
-      rows_deleted: written?.deleted ?? null,
-      rows_closed: written?.closed ?? null,
-      rows_gone: written?.gone ?? null,
-      rows_read: counted ? JSON.stringify(counted.read) : null,
-      tests: outcome.tests ? JSON.stringify(outcome.tests) : null,
-      error: outcome.error ? JSON.stringify(outcome.error) : null,
-      ...(ran
-        ? {
-            statement: ran.statement,
-            write_mode: ran.mode,
-            window_by: ran.by,
-            window_from: ran.from,
-            window_to: ran.to,
-            watermark: ran.watermark,
-          }
-        : {}),
-    })
-    .where("id", "=", runId)
-    .returningAll()
-    .executeTakeFirstOrThrow();
+  const finishedAt = new Date();
+  // The run's end and, for a partitioned model, each partition it covered, in one transaction.
+  const finished = await kernel.db.transaction().execute(async (trx) => {
+    const ended = await trx
+      .updateTable("model_run")
+      .set({
+        status: outcome.status,
+        finished_at: finishedAt,
+        backend_pid: null,
+        rows_given: counted?.given ?? null,
+        rows_inserted: written?.inserted ?? null,
+        rows_updated: written?.updated ?? null,
+        rows_deleted: written?.deleted ?? null,
+        rows_closed: written?.closed ?? null,
+        rows_gone: written?.gone ?? null,
+        rows_read: counted ? JSON.stringify(counted.read) : null,
+        tests: outcome.tests ? JSON.stringify(outcome.tests) : null,
+        error: outcome.error ? JSON.stringify(outcome.error) : null,
+        ...(ran
+          ? {
+              statement: ran.statement,
+              write_mode: ran.mode,
+              window_by: ran.by,
+              window_from: ran.from,
+              window_to: ran.to,
+              watermark: ran.watermark,
+            }
+          : {}),
+      })
+      .where("id", "=", runId)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    if (prepared) await recordPartitions(trx, prepared, outcome.status, finishedAt);
+    return ended;
+  });
   const changed =
     written &&
     written.inserted +
@@ -363,6 +381,22 @@ interface Ran {
   to: string | null;
   /** The highest value of `by` the table held after the write. */
   watermark: string | null;
+  /**
+   * A partitioned model's (decision 0021 §5): the partitions its window covers, by their first
+   * days, known once the window is; for a read of every row, those it wrote, known after.
+   */
+  partitions?: string[];
+  /** The rows of each partition it covers after the write, counted in its transaction. */
+  counts?: Map<string, number>;
+  /** It replaced the whole table: a partition it did not write has no rows now. */
+  whole?: boolean;
+}
+
+/** How a partitioned model's run cuts its table (decision 0021). */
+interface Partitioned {
+  grain: ModelPartitionGrain;
+  /** With `keep`: the first day kept. The rows before it are deleted at each run. */
+  firstKept?: string;
 }
 
 interface Prepared {
@@ -397,6 +431,12 @@ interface Prepared {
   full: boolean;
   /** An incremental model's `by`, under a full refresh too: its highest value is recorded after the write. */
   by?: WrittenColumn;
+  /** A partitioned model's grain, and what it keeps (decision 0021). */
+  partition?: Partitioned;
+  /** Where its partitions are recorded: the model's resource, and the run's pipeline run. */
+  tenantId: string;
+  resourceId: string;
+  pipelineRunId: string | null;
   /** Set by the write's transaction: what the run read. */
   ran?: Ran;
 }
@@ -488,6 +528,7 @@ async function prepare(
   store: DataStore,
   run: {
     id: string;
+    tenant_id: string;
     workspace_id: string;
     model_path: string;
     resource_id: string | null;
@@ -614,6 +655,23 @@ async function prepare(
     ? columns.find((column) => column.name === body.incremental?.by)
     : undefined;
   let incremental: Incremental | undefined;
+  // A partitioned model cuts its table by `by`, a date or a timestamp (decision 0021 §1): its
+  // window, a full read's records and what it keeps all go by partition.
+  let partition: Partitioned | undefined;
+  if (body.partition && body.incremental && by && !landed) {
+    if (by.type !== "date" && by.type !== "timestamp with time zone") {
+      throw new RunStopped(
+        "failed",
+        "not_partitioned",
+        `The model "${path}" is partitioned by "${by.name}", which is ${by.type}: a partition is a range of a date or a timestamp. Deploy the model again once it is changed.`,
+      );
+    }
+    const kept = body.keep ? keepParts(body.keep) : undefined;
+    partition = {
+      grain: body.partition,
+      ...(kept ? { firstKept: firstKeptDay(kept, body.partition, new Date()) } : {}),
+    };
+  }
   if (slice && (!body.incremental || landed)) {
     throw new RunStopped(
       "failed",
@@ -665,7 +723,8 @@ async function prepare(
       ...(remove ? { remove } : {}),
       ...(windowHistory ? { history: windowHistory } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
-      ...(slice ? { slice } : {}),
+      // A partitioned model's slice is whole partitions, as its backfill was cut (decision 0021 §3).
+      ...(slice ? { slice: partition ? wholeSlice(slice, partition.grain) : slice } : {}),
     };
   }
 
@@ -709,6 +768,10 @@ async function prepare(
     full,
     ...(by ? { by } : {}),
     ...(incremental ? { incremental } : {}),
+    ...(partition ? { partition } : {}),
+    tenantId: run.tenant_id,
+    resourceId: run.resource_id as string,
+    pipelineRunId: run.pipeline_run_id,
   };
 }
 
@@ -849,31 +912,166 @@ async function windowOf(
   incremental: Incremental,
 ): Promise<{ from: string; to: string | null } | undefined> {
   const { by, lookback } = incremental;
+  // A partitioned model keeps nothing before its first day kept: no window starts before it.
+  const firstKept = plan.partition?.firstKept;
   if (incremental.slice) {
     // A slice's bounds are its days, at midnight UTC (runs set the zone), as the column's type
     // writes them, whatever the table holds already.
     // Only a date or a timestamp column is cut into slices.
     const type = sql.raw(by.type === "date" ? "date" : "timestamptz");
+    const from =
+      firstKept && firstKept > incremental.slice.from ? firstKept : incremental.slice.from;
     const bounds = await sql<{ from: string; to: string }>`
-      select ${incremental.slice.from}::date::${type}::text as "from",
+      select ${from}::date::${type}::text as "from",
         ${incremental.slice.to}::date::${type}::text as "to"
     `.execute(trx);
     return bounds.rows[0];
   }
   const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
   const column = sql.ref(`vx_t.${by.physical}`);
+  // A partitioned model's window starts at the start of the partition that holds its lower bound,
+  // so that each partition it touches is written whole (decision 0021 §3). Weeks start on Monday,
+  // as `date_trunc` has them; the zone is UTC.
+  const grain = plan.partition?.grain;
+  const lower = (value: ReturnType<typeof sql>, type: "timestamptz" | "date") => {
+    const cut = grain
+      ? type === "date"
+        ? sql`date_trunc(${grain}, ${value})::date`
+        : sql`date_trunc(${grain}, ${value})`
+      : value;
+    return firstKept
+      ? sql`greatest(${cut}, ${firstKept}::date::${sql.raw(type)})::text`
+      : sql`(${cut})::text`;
+  };
   const bounds =
     lookback.type === "timestamp"
-      ? sql`(max(${column}) - ${lookback.interval}::interval)::text as "from", now()::text as "to"`
+      ? sql`${lower(sql`max(${column}) - ${lookback.interval}::interval`, "timestamptz")} as "from", now()::text as "to"`
       : lookback.type === "date"
-        ? sql`(max(${column}) - ${lookback.days}::integer)::text as "from", (current_date + 1)::text as "to"`
+        ? sql`${lower(sql`max(${column}) - ${lookback.days}::integer`, "date")} as "from", (current_date + 1)::text as "to"`
         : sql`(max(${column}) - ${lookback.by}::bigint)::text as "from", null::text as "to"`;
-  const found = await sql<{ from: string | null; to: string | null }>`
-    select ${bounds} from ${target} as vx_t
+  const found = await sql<{ from: string | null; to: string | null; empty: boolean }>`
+    select ${bounds}, max(${column}) is null as "empty" from ${target} as vx_t
   `.execute(trx);
   const row = found.rows[0];
-  if (!row?.from) return undefined;
+  if (!row?.from || row.empty) return undefined;
   return { from: row.from, to: row.to };
+}
+
+/** Each partition record, in batches: a full read of years by day is a thousand rows or more. */
+const PARTITION_BATCH = 500;
+
+const partitionRow = (plan: Prepared, starts: string) => ({
+  tenant_id: plan.tenantId,
+  workspace_id: plan.workspaceId,
+  resource_id: plan.resourceId,
+  grain: plan.partition?.grain as ModelPartitionGrain,
+  starts,
+  model_run_id: plan.runId,
+  pipeline_run_id: plan.pipelineRunId,
+});
+
+/**
+ * Sets the partitions a run's window covers running, with the run, once its window is known
+ * (decision 0021 §5). What they held, and when they last succeeded, stay until it ends.
+ */
+async function markPartitions(kernel: Kernel, plan: Prepared, partitions: string[]) {
+  for (let at = 0; at < partitions.length; at += PARTITION_BATCH) {
+    await kernel.db
+      .insertInto("model_partition")
+      .values(
+        partitions.slice(at, at + PARTITION_BATCH).map((starts) => ({
+          ...partitionRow(plan, starts),
+          status: "running" as const,
+          rows: null,
+          succeeded_at: null,
+          finished_at: null,
+        })),
+      )
+      .onConflict((oc) =>
+        oc.columns(["resource_id", "starts"]).doUpdateSet((eb) => ({
+          grain: eb.ref("excluded.grain"),
+          status: eb.ref("excluded.status"),
+          model_run_id: eb.ref("excluded.model_run_id"),
+          pipeline_run_id: eb.ref("excluded.pipeline_run_id"),
+        })),
+      )
+      .execute();
+  }
+}
+
+/**
+ * Records how a partitioned model's run ended for each partition it covered, in the transaction
+ * that records the run's end (decision 0021 §5). One that succeeded sets each partition's rows, as
+ * counted in its write's transaction; a replace of the whole table empties the partitions it did
+ * not write. One that did not keeps their rows and when they last succeeded. The records below
+ * `keep`, and of another grain, go.
+ */
+async function recordPartitions(
+  trx: Trx,
+  plan: Prepared,
+  status: ModelRunStatus,
+  finishedAt: Date,
+) {
+  const partition = plan.partition;
+  const ran = plan.ran;
+  if (!partition || !ran?.partitions) return;
+  const succeeded = status === "succeeded";
+  if (!succeeded && status !== "failed" && status !== "tests_failed" && status !== "cancelled") {
+    return;
+  }
+  const covered = ran.partitions;
+  for (let at = 0; at < covered.length; at += PARTITION_BATCH) {
+    const rows = covered.slice(at, at + PARTITION_BATCH).map((starts) => ({
+      ...partitionRow(plan, starts),
+      status,
+      rows: succeeded ? (ran.counts?.get(starts) ?? 0) : null,
+      succeeded_at: succeeded ? finishedAt : null,
+      finished_at: finishedAt,
+    }));
+    await trx
+      .insertInto("model_partition")
+      .values(rows)
+      .onConflict((oc) =>
+        oc.columns(["resource_id", "starts"]).doUpdateSet((eb) => ({
+          grain: eb.ref("excluded.grain"),
+          status: eb.ref("excluded.status"),
+          model_run_id: eb.ref("excluded.model_run_id"),
+          pipeline_run_id: eb.ref("excluded.pipeline_run_id"),
+          finished_at: eb.ref("excluded.finished_at"),
+          ...(succeeded
+            ? { rows: eb.ref("excluded.rows"), succeeded_at: eb.ref("excluded.succeeded_at") }
+            : {}),
+        })),
+      )
+      .execute();
+  }
+  if (!succeeded) return;
+  if (ran.whole) {
+    // Replaced whole: a partition it did not write holds nothing now.
+    await trx
+      .updateTable("model_partition")
+      .set({
+        status: "succeeded",
+        rows: 0,
+        model_run_id: plan.runId,
+        pipeline_run_id: plan.pipelineRunId,
+        succeeded_at: finishedAt,
+        finished_at: finishedAt,
+      })
+      .where("resource_id", "=", plan.resourceId)
+      .$if(covered.length > 0, (query) => query.where("starts", "not in", covered))
+      .execute();
+  }
+  await trx
+    .deleteFrom("model_partition")
+    .where("resource_id", "=", plan.resourceId)
+    .where((eb) =>
+      eb.or([
+        eb("grain", "!=", partition.grain),
+        ...(partition.firstKept ? [eb("starts", "<", partition.firstKept)] : []),
+      ]),
+    )
+    .execute();
 }
 
 /** The highest value of `by` the table holds, read after the write: what the next run starts from. */
@@ -1097,6 +1295,19 @@ async function write(
         watermark: null,
       };
       plan.ran = ran;
+      const partition = plan.partition;
+      const byType = plan.by ? sql.raw(plan.by.type) : undefined;
+      if (partition && window && window.to !== null && byType) {
+        // The partitions its window covers, from its first day to the day before its end, set
+        // running while it goes (decision 0021 §5).
+        const days = await sql<{ first: string; last: string }>`
+          select to_char(${window.from}::${byType}::timestamp, 'YYYY-MM-DD') as "first",
+            to_char(${window.to}::${byType}::timestamp - interval '1 microsecond', 'YYYY-MM-DD') as "last"
+        `.execute(trx);
+        const { first, last } = days.rows[0] as { first: string; last: string };
+        ran.partitions = last < first ? [] : partitionsBetween(first, last, partition.grain);
+        await markPartitions(kernel, plan, ran.partitions);
+      }
       let deleted = 0;
       if (windowed?.remove) {
         // A replace by window: the rows of the window go, and the window's rows are written.
@@ -1141,6 +1352,25 @@ async function write(
       const given = history
         ? history.given
         : actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer"));
+      if (given > most && partition && ran.partitions?.length) {
+        // `MODEL_ROWS_MOST` holds per run, so per partition (decision 0021 §3).
+        const [first, last] = [ran.partitions[0] as string, ran.partitions.at(-1) as string];
+        const which =
+          first === last
+            ? `Its partition, ${partitionWords(first, partition.grain)},`
+            : `Its window, the ${partition.grain}s from ${partitionWords(first, partition.grain)} to ${partitionWords(last, partition.grain)},`;
+        const smaller =
+          partition.grain === "month"
+            ? "Partition the model by week or day, so that each run writes fewer rows."
+            : partition.grain === "week"
+              ? "Partition the model by day, so that each run writes fewer rows."
+              : "A day is the smallest partition: narrow the SELECT, or write fewer rows a day.";
+        throw new RunStopped(
+          "failed",
+          "too_many_rows",
+          `${which} gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. ${smaller}`,
+        );
+      }
       if (given > most && incremental?.slice) {
         throw new RunStopped(
           "failed",
@@ -1178,6 +1408,17 @@ async function write(
         read[input.name] = byPhysical.get(input.physicalName) ?? 0;
       }
 
+      if (partition?.firstKept && plan.by && byType) {
+        // `keep`: the rows before the oldest partition kept go, in this transaction and under
+        // its lock (decision 0021 §7). A window never starts before it, so only a read of every
+        // row writes any of them again, and they go with the rest.
+        await signed();
+        const gone = await sql`
+          delete from ${target} where ${sql.id(plan.by.physical)} < ${partition.firstKept}::date::${byType}
+        `.execute(trx);
+        deleted += Number(gone.numAffectedRows ?? 0);
+      }
+
       const tests: ModelTestResult[] = [];
       // A replace by window wrote the rows of its window, not the whole table.
       const whole = plan.mode === "replace" && !windowed;
@@ -1201,6 +1442,26 @@ async function write(
         trx,
       );
       if (plan.by) ran.watermark = await watermarkOf(trx, plan, plan.by);
+      if (partition && plan.by && byType) {
+        // Each partition's rows after the write, through the index on `by` (decision 0021 §5): of
+        // the partitions its window covers, or of every one for a read of every row.
+        const covered = windowed ? (ran.partitions ?? []) : undefined;
+        if (!covered || covered.length > 0) {
+          const column = sql.id(plan.by.physical);
+          const within = covered
+            ? sql`${column} >= ${covered[0]}::date::${byType} and ${column} < ${partitionEnd(covered.at(-1) as string, partition.grain)}::date::${byType}`
+            : sql`${column} is not null`;
+          await signed();
+          const found = await sql<{ starts: string; n: string }>`
+            select to_char(date_trunc(${partition.grain}, ${column}::timestamp), 'YYYY-MM-DD') as starts,
+              count(*) as n
+            from ${target} where ${within} group by 1 order by 1
+          `.execute(trx);
+          ran.counts = new Map(found.rows.map((row) => [row.starts, Number(row.n)]));
+          if (!covered) ran.partitions = [...ran.counts.keys()];
+        }
+        ran.whole = !windowed && plan.mode === "replace";
+      }
       return {
         given,
         inserted,
