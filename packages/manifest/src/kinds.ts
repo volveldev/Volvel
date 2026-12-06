@@ -1671,8 +1671,18 @@ export const tableKind: KindDefinition = {
 };
 
 /** How a model writes the rows its SELECT gives into its derived table. */
-export const MODEL_WRITE_MODES = ["replace", "append", "merge"] as const;
+export const MODEL_WRITE_MODES = ["replace", "append", "merge", "history"] as const;
 export type ModelWriteMode = (typeof MODEL_WRITE_MODES)[number];
+
+/**
+ * The columns the platform adds to a history model's derived table (decision 0020 §2): when a
+ * version began and stopped being true, and whether it is the key's current one. A history model's
+ * SELECT may not give them.
+ */
+export const HISTORY_COLUMNS = ["valid_from", "valid_to", "is_current"] as const;
+
+/** What a full read of a history model does with a key it no longer gives (decision 0020 §6). */
+export const HISTORY_GONE = ["close", "keep"] as const;
 
 /** What starts a model's run, beside a person, the CLI or the API asking for one. */
 export const MODEL_TRIGGER_TYPES = ["schedule", "manual", "inputs"] as const;
@@ -1732,6 +1742,8 @@ export const CODE_MODEL_FIELDS = [
 ] as const;
 
 const modelColumn = { type: "string", pattern: columnName, maxLength: 55 };
+/** A name in a data source, as Postgres takes it without quotes: a table's or a column's. */
+const sourceName = { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_$]*$", maxLength: 63 };
 
 /**
  * A model: one SELECT over the workspace's tables, and how its result is
@@ -1755,7 +1767,7 @@ export const modelKind: KindDefinition = {
   body: {
     type: "object",
     description:
-      "Where the rows of a table come from, and how they are written into it: its derived table, at the model's path. A SQL model is one SELECT over the workspace's tables, kept in a repository as `<path>.model.yaml` with the SQL as a block under `sql: |`. A code model is TypeScript that yields rows, run on the tenant's worker: `language: typescript` and its declared `output`, kept as `<path>.model.yaml` beside `<path>.model.ts`, or made with `defineModel` in code. A model has `sql` or code, never both.",
+      "Where the rows of a table come from, and how they are written into it: its derived table, at the model's path. A SQL model is one SELECT over the workspace's tables, kept in a repository as `<path>.model.yaml` with the SQL as a block under `sql: |`. A code model is TypeScript that yields rows, run on the tenant's worker: `language: typescript` and its declared `output`, kept as `<path>.model.yaml` beside `<path>.model.ts`, or made with `defineModel` in code. An extract copies a data source's table, read by the tenant's worker: `extract: { source, table }`. A model has one of `sql`, code or `extract`.",
     properties: {
       description: aboutIt,
       language: {
@@ -1879,7 +1891,7 @@ export const modelKind: KindDefinition = {
       writeMode: {
         enum: [...MODEL_WRITE_MODES],
         description:
-          "How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`.",
+          "How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, `merge` adds a row whose `mergeKey` is new and changes the row that has it, and `history` keeps each version of a key's row: when its values change, its current row is closed and a new one opened. Default `replace`.",
       },
       mergeKey: {
         type: "array",
@@ -1888,7 +1900,34 @@ export const modelKind: KindDefinition = {
         uniqueItems: true,
         items: modelColumn,
         description:
-          "For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key.",
+          "For `merge` and `history`: the columns that say which row a row of the SELECT is. With `merge`, a row with the same values in them is changed, not added; with `history`, its current version is closed and a new one opened. Only `merge` and `history` take a key.",
+      },
+      history: {
+        type: "object",
+        description:
+          "For `history`: how versions are kept. Volvel adds three columns to the table: `valid_from`, `valid_to` (empty while the version is current) and `is_current`. A reader that wants only what is true now adds `where is_current`.",
+        properties: {
+          at: {
+            ...modelColumn,
+            description:
+              "A timestamp or date column the SELECT gives that says when a row's values changed: a new version is valid from it, and the version it closes is valid to it. Left out, the time of the run.",
+          },
+          track: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: modelColumn,
+            description:
+              "The columns whose change opens a new version. A change to another column is made in place on the current version. Left out, every column but the key, `at` and an incremental model's `by`.",
+          },
+          gone: {
+            enum: [...HISTORY_GONE],
+            description:
+              "What a run that reads every row does with a key the SELECT no longer gives: `close` its current version (the default), or `keep` it current. A run that reads a window never closes a key for being absent.",
+          },
+        },
+        additionalProperties: false,
       },
       incremental: {
         type: "object",
@@ -2102,9 +2141,52 @@ export const modelKind: KindDefinition = {
         description:
           "The model's previous path. Its derived table and the rows it holds go with it.",
       },
+      extract: {
+        type: "object",
+        description:
+          "For an extract model: a table of a data source, copied into the derived table, so that SQL models can join it. A worker reads the source (decision 0018), and the deploy makes the derived table's columns from what a worker last read of the source table. An extract has no `sql`.",
+        properties: {
+          source: {
+            ...path,
+            description: "The data source, by path. It must be bound in the workspace.",
+          },
+          table: {
+            ...sourceName,
+            description:
+              "The table of the source to copy, by its name in the schema the source is bound to: `visit`.",
+          },
+          columns: {
+            type: "array",
+            minItems: 1,
+            maxItems: 200,
+            uniqueItems: true,
+            items: sourceName,
+            description:
+              "The source table's columns to copy, by their names there. Left out, every column a table's column can hold: a column of a type none can (`bytea`) is left out, and the deploy review says so.",
+          },
+          rename: {
+            type: "object",
+            propertyNames: sourceName,
+            additionalProperties: modelColumn,
+            maxProperties: 200,
+            description:
+              "A name in the derived table for a source column, by the source's name: `updated_at: changed_at`. `id`, `created_at` and `updated_at` are the derived table's own columns, so a source column with one of those names is given another here. Every other name of the model (`mergeKey`, `incremental.by`, tests, notes) is the derived table's.",
+          },
+          zones: {
+            type: "object",
+            propertyNames: sourceName,
+            additionalProperties: { type: "string", minLength: 1, maxLength: 64 },
+            maxProperties: 200,
+            description:
+              "The time zone a source column of times without a time zone (`timestamp`) is in, by the source's name: `seen_at: America/Los_Angeles`. Left out, such a column is read as UTC, and the deploy review says so.",
+          },
+        },
+        required: ["source", "table"],
+        additionalProperties: false,
+      },
     },
-    // `sql`, or code: which one, and the words when it is neither or both, are `checkModels`'s,
-    // so that the problem is said on the line of the file it is on.
+    // `sql`, code or `extract`: which one, and the words when it is none or more than one, are
+    // `checkModels`'s, so that the problem is said on the line of the file it is on.
     additionalProperties: false,
   },
 };
@@ -2122,6 +2204,16 @@ export type ModelTest =
   | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
   | { type: "references"; column: string; table: string; to?: string };
 
+/** How a history model keeps versions (decision 0020 §1). */
+export interface ModelHistory {
+  /** A timestamp or date column of the SELECT that dates a change. Left out, the run's time. */
+  at?: string;
+  /** The columns whose change opens a version. Left out, every column but the key, `at` and `by`. */
+  track?: string[];
+  /** What a full read does with a key no longer given. Left out, `close`. */
+  gone?: (typeof HISTORY_GONE)[number];
+}
+
 /** How an incremental model reads (decision 0019 §1). */
 export interface ModelIncremental {
   /** A column the SELECT gives: a timestamp, a date or an integer. */
@@ -2135,7 +2227,7 @@ export interface ModelBody {
   description?: string;
   /** Left out, `sql`. */
   language?: ModelLanguage;
-  /** A SQL model's SELECT. A code model has none. */
+  /** A SQL model's SELECT. A code model and an extract have none. */
   sql?: string;
   /** A code model's export in the bundle. */
   entry?: string;
@@ -2159,8 +2251,10 @@ export interface ModelBody {
   source?: { language: "typescript"; code: string };
   /** Left out, `replace`. */
   writeMode?: ModelWriteMode;
-  /** For `merge` only. */
+  /** For `merge` and `history` only. */
   mergeKey?: string[];
+  /** For `history` only: how versions are kept (decision 0020). */
+  history?: ModelHistory;
   /** Read only new rows: past the highest `by`, less `lookback` (decision 0019). */
   incremental?: ModelIncremental;
   columns?: Record<string, { description?: string; references?: string }>;
@@ -2172,7 +2266,28 @@ export interface ModelBody {
   freshness?: { withinSeconds: number };
   tests?: ModelTest[];
   renamedFrom?: string;
+  /** An extract model's source table (decision 0018). An extract has no `sql`. */
+  extract?: ModelExtract;
 }
+
+/** An extract model's source table, and how its columns are copied (decision 0018). */
+export interface ModelExtract {
+  /** The data source, by path. */
+  source: string;
+  /** The table, in the schema the source is bound to. */
+  table: string;
+  /** The source columns copied, by their names there. Left out, all a column can hold. */
+  columns?: string[];
+  /** A derived table's name for a source column, by the source's name. */
+  rename?: Record<string, string>;
+  /** The time zone of a source column of times without a zone, by the source's name. UTC by default. */
+  zones?: Record<string, string>;
+}
+
+/** Whether a model is an extract: its rows are a data source's table, read by a worker. */
+export const isExtractModel = <T extends Pick<ModelBody, "extract">>(
+  body: T,
+): body is T & { extract: ModelExtract } => body.extract !== undefined;
 
 export const dataSourceKind: KindDefinition = {
   kind: "data_source",

@@ -29,6 +29,7 @@ import {
   flowProblems,
   inWords,
   type ModelBody,
+  type ModelWriteMode,
   PATH_PATTERN,
   type ProblemEdge,
   type ProblemNode,
@@ -118,7 +119,7 @@ export interface DraftProposal {
 
 /** What a model's card says besides its diff (#409). */
 export interface ModelCard {
-  writeMode: "replace" | "append" | "merge";
+  writeMode: ModelWriteMode;
   mergeKey?: string[];
   /** The tables its SQL reads. */
   inputs: string[];
@@ -664,7 +665,7 @@ export function makeDraftTools(
     ]);
     const mode = body.writeMode;
     return {
-      writeMode: mode === "append" || mode === "merge" ? mode : "replace",
+      writeMode: mode === "append" || mode === "merge" || mode === "history" ? mode : "replace",
       ...(Array.isArray(body.mergeKey) ? { mergeKey: body.mergeKey.map(String) } : {}),
       inputs: checked.inputs.map((one) => one.name),
       readers,

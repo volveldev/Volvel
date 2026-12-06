@@ -51,6 +51,9 @@ export interface ModelRun {
     inserted: number | null;
     updated: number | null;
     deleted: number | null;
+    /** A history's versions closed for a change, and for a key no longer given (decision 0020). */
+    closed?: number | null;
+    gone?: number | null;
     /** Rows read from each input, by its path. */
     read: Record<string, number>;
   } | null;

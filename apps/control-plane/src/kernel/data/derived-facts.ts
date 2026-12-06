@@ -32,7 +32,14 @@ export interface DerivedRun {
   from: string | null;
   writeMode: ModelWriteMode;
   /** What it wrote, by kind. Null for a run that wrote nothing. */
-  rows: { inserted: number; updated: number; deleted: number } | null;
+  rows: {
+    inserted: number;
+    updated: number;
+    deleted: number;
+    /** A history's versions closed for a change, and for a key no longer given (decision 0020 §8). */
+    closed?: number;
+    gone?: number;
+  } | null;
   tests: DerivedTestResult[];
   error: string | null;
   createdAt: string;
@@ -76,6 +83,8 @@ export async function modelRunsOf(
       "model_run.rows_inserted",
       "model_run.rows_updated",
       "model_run.rows_deleted",
+      "model_run.rows_closed",
+      "model_run.rows_gone",
       "model_run.tests",
       "model_run.error",
       "model_run.created_at",
@@ -106,6 +115,9 @@ export async function modelRunsOf(
             inserted: Number(row.rows_inserted ?? 0),
             updated: Number(row.rows_updated ?? 0),
             deleted: Number(row.rows_deleted ?? 0),
+            ...(row.write_mode === "history"
+              ? { closed: Number(row.rows_closed ?? 0), gone: Number(row.rows_gone ?? 0) }
+              : {}),
           }
         : null,
       tests: (Array.isArray(row.tests) ? row.tests : []) as DerivedTestResult[],
@@ -128,7 +140,7 @@ export async function derivedTableFacts(
   const writeMode = defined.writeMode ?? "replace";
   return {
     writeMode,
-    mergeKey: writeMode === "merge" ? (defined.mergeKey ?? []) : [],
+    mergeKey: writeMode === "merge" || writeMode === "history" ? (defined.mergeKey ?? []) : [],
     tests: defined.tests ?? [],
     // Where the model is kept: where it was last deployed from (#489).
     keptIn: resource

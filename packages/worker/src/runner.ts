@@ -25,7 +25,7 @@ import {
   type LandingTransport,
 } from "./landing.js";
 import { codeModelOf, landModel, previewModel } from "./model.js";
-import type { ServedSource, SourceAllowance } from "./source.js";
+import type { ServedSource, SourceAllowance, SourceTable } from "./source.js";
 
 /** What the worker sends. */
 export type ToRunner =
@@ -208,7 +208,9 @@ async function task(message: Extract<ToRunner, { t: "task" }>) {
         }
       : undefined;
     let result: unknown;
-    if (job.kind === "describe") {
+    if (job.kind === "describe-source") {
+      result = await describeSource(message);
+    } else if (job.kind === "describe") {
       // The bundle's own helper turns the script's `input` and `output` into JSON Schema,
       // with the zod it was built with.
       const describe = loaded?.exports.__vx_describe;
@@ -263,6 +265,42 @@ async function task(message: Extract<ToRunner, { t: "task" }>) {
     });
   } catch (error) {
     await finish({ t: "failed", error: failure(error) });
+  }
+}
+
+/** What a `describe-source` task finds: the tables it named, as the source has them now. */
+export interface SourceDescription {
+  tables: SourceTable[];
+  /** When they were read. */
+  at: string;
+}
+
+/** The most tables one description holds. */
+const MOST_TABLES = 500;
+
+/**
+ * Reads the columns of a source's tables (decision 0018 §5): the ones the task names, or all of
+ * the source's schema. The one type map is the control plane's to apply: what is sent is what the
+ * source's catalog says.
+ */
+async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
+  const { job, source } = message;
+  const path = job.request.source;
+  if (!source || typeof path !== "string") throw new Error("The task names no data source.");
+  const named = Array.isArray(job.request.tables)
+    ? job.request.tables.filter((table): table is string => typeof table === "string")
+    : undefined;
+  // Loaded only here: every run starts a runner, and only this task reads a source.
+  const { openSourceReader } = await import("./source.js");
+  const reader = openSourceReader(path, source, { allowance: message.sourceAllowance });
+  try {
+    const tables = await reader.describe(named);
+    return {
+      tables: tables.slice(0, MOST_TABLES),
+      at: new Date().toISOString(),
+    } satisfies SourceDescription;
+  } finally {
+    await reader.close();
   }
 }
 

@@ -16,6 +16,13 @@ export const Name = Type.String({ minLength: 1, maxLength: 200 });
 export const TenantParams = Type.Object({ t: Id });
 export const WorkspaceParams = Type.Object({ t: Id, w: Id });
 export const NoContent = Type.Null({ description: "Done." });
+/** How a model writes its rows: `replace`, `append`, `merge` or `history`. */
+export const WriteMode = Type.Union([
+  Type.Literal("replace"),
+  Type.Literal("append"),
+  Type.Literal("merge"),
+  Type.Literal("history"),
+]);
 
 export const iso = (date: Date) => date.toISOString();
 export const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
@@ -89,7 +96,7 @@ export const ModelReviews = Type.Array(
       ],
       { description: "`inputs`: the model did not change, but a table it reads did." },
     ),
-    writeMode: Type.Union([Type.Literal("replace"), Type.Literal("append"), Type.Literal("merge")]),
+    writeMode: WriteMode,
     mergeKey: Type.Optional(Type.Array(Type.String())),
     changed: Type.Array(Type.String(), {
       description: 'What changed in the model, in words: "SQL", "write mode", "merge key".',

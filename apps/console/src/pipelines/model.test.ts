@@ -24,6 +24,25 @@ describe("a model's body as it is saved", () => {
     });
   });
 
+  test("keeps a history's key and its settings, less the default (#523)", () => {
+    expect(
+      tidyModel({
+        sql: "s",
+        writeMode: "history",
+        mergeKey: ["code"],
+        history: { at: "changed", track: ["region"], gone: "close" },
+      }),
+    ).toEqual({
+      sql: "s",
+      writeMode: "history",
+      mergeKey: ["code"],
+      history: { at: "changed", track: ["region"] },
+    });
+    expect(tidyModel({ sql: "s", writeMode: "replace", history: { gone: "keep" } })).toEqual({
+      sql: "s",
+    });
+  });
+
   test("a new model names its columns, and a merge has its key", () => {
     const reads = {
       name: "sales/orders",

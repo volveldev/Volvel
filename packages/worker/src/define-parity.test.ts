@@ -158,6 +158,26 @@ const examples: Record<string, ResourceDefinition[]> = {
     }),
     defineModel({ path: "sales/manual", sql: "select 1 as one", triggers: [{ type: "manual" }] }),
     defineModel({
+      path: "old/visits",
+      extract: {
+        source: "legacy",
+        table: "visit",
+        columns: ["visit_no", "seen_at", "updated_at"],
+        rename: { updated_at: "changed_at" },
+        zones: { seen_at: "Europe/Madrid" },
+      },
+      writeMode: "merge",
+      mergeKey: ["visit_no"],
+      triggers: [{ type: "schedule", cron: "0 * * * *" }],
+    }),
+    defineModel({
+      path: "sales/regions",
+      sql: "select region, manager, changed_at from regions",
+      writeMode: "history",
+      mergeKey: ["region"],
+      history: { at: "changed_at", track: ["manager"], gone: "keep" },
+    }),
+    defineModel({
       path: "shop/feed",
       language: "typescript",
       output: z.object({ order_no: z.int(), amount: z.number() }),

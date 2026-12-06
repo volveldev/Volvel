@@ -9,7 +9,8 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
 /**
  * What carries a derived table (ADR 0013, section 8): a clone with data, an export and its import,
  * and a tenant's own database. The rows are put there by hand, since what writes them is a later
- * issue; the derived table's catalog row, its rows and its merge key's index have to arrive.
+ * issue; the derived table's catalog row, its rows and its merge key's index have to arrive, and
+ * a history model's every version with its partial key index (#523, decision 0020 §12).
  */
 
 const PASSWORD = "a-good-long-password";
@@ -46,12 +47,24 @@ const byRegion: BundleManifest = {
     mergeKey: ["region"],
   },
 };
+// A history model's table holds every version of a key, unique only among current ones (#523).
+const regionHistory: BundleManifest = {
+  kind: "model",
+  schemaVersion: 1,
+  path: "sales/region_history",
+  ownership: "code",
+  body: {
+    sql: "select region, sum(amount) as total from orders group by region",
+    writeMode: "history",
+    mergeKey: ["region"],
+  },
+};
 const bundle = (): Bundle => {
   const unsigned = {
     formatVersion: 1 as const,
     sdkVersion: "0.5.0",
     core: { min: "0.0.0", below: "99.0.0" },
-    manifests: [orders, byRegion],
+    manifests: [orders, byRegion, regionHistory],
     code: "export {};\n",
   };
   return { ...unsigned, digest: bundleDigest(unsigned) };
@@ -102,13 +115,18 @@ const dataOf = async (app: TestApp, tenantId: string): Promise<Kysely<PlatformSc
   (await app.kernel.data.forTenant(tenantId)).owner;
 
 /** The catalog row of the derived table, and the name of its physical table. */
-async function derivedRow(app: TestApp, tenantId: string, workspace: string) {
+async function derivedRow(
+  app: TestApp,
+  tenantId: string,
+  workspace: string,
+  name = "sales/by_region",
+) {
   const data = await dataOf(app, tenantId);
   return data
     .selectFrom("data_table")
     .selectAll()
     .where("workspace_id", "=", workspace)
-    .where("name", "=", "sales/by_region")
+    .where("name", "=", name)
     .where("status", "=", "active")
     .executeTakeFirstOrThrow();
 }
@@ -121,7 +139,42 @@ async function fill(app: TestApp, tenantId: string, workspace: string) {
   await sql`insert into ${table} (id, region, total) values (gen_random_uuid(), 'north', 10), (gen_random_uuid(), 'south', 20)`.execute(
     data,
   );
+  // Two versions of north, one closed, and one of south.
+  const history = await derivedRow(app, tenantId, workspace, "sales/region_history");
+  const versions = sql.table(`${workspaceSchema(workspace)}.${history.physical_name}`);
+  await sql`insert into ${versions} (id, region, total, valid_from, valid_to, is_current) values
+    (gen_random_uuid(), 'north', 5, '2026-12-01', '2026-12-02', false),
+    (gen_random_uuid(), 'north', 10, '2026-12-02', null, true),
+    (gen_random_uuid(), 'south', 20, '2026-12-01', null, true)`.execute(data);
 }
+
+/** The versions of the history model's table, and its key's index. */
+async function historyOf(app: TestApp, tenantId: string, workspace: string) {
+  const data = await dataOf(app, tenantId);
+  const row = await derivedRow(app, tenantId, workspace, "sales/region_history");
+  const table = sql.table(`${workspaceSchema(workspace)}.${row.physical_name}`);
+  const versions = await sql<{ region: string; is_current: boolean }>`
+    select region, is_current from ${table} order by region, valid_from`.execute(data);
+  const index = await sql<{ indexdef: string }>`
+    select indexdef from pg_indexes
+    where schemaname = ${workspaceSchema(workspace)} and tablename = ${row.physical_name}
+      and indexname like 'ux\_%'`.execute(data);
+  return {
+    built: row.built_by,
+    versions: versions.rows.map((one) => [one.region, one.is_current]),
+    index: index.rows.map((one) => one.indexdef.replace(/^.* USING btree /, "")),
+  };
+}
+
+const HISTORY_CARRIED = {
+  built: "sales/region_history",
+  versions: [
+    ["north", false],
+    ["north", true],
+    ["south", true],
+  ],
+  index: ["(region) NULLS NOT DISTINCT WHERE is_current"],
+};
 
 async function rowsOf(app: TestApp, tenantId: string, workspace: string) {
   const data = await dataOf(app, tenantId);
@@ -196,6 +249,7 @@ describe("a clone with data", () => {
     const indexes = await uniqueIndexes(a, tenant, copy);
     expect(indexes.length).toBe(1);
     expect(indexes[0]?.indexdef).toMatch(/UNIQUE/i);
+    expect(await historyOf(a, tenant, copy)).toEqual(HISTORY_CARRIED);
     // The copy is read-only like the original.
     const refused = await alice.post(`${ws(tenant, copy)}/rows/sales/by_region`, {
       region: "east",
@@ -235,6 +289,8 @@ describe("an export and its import", () => {
       { region: "south", total: "20" },
     ]);
     expect((await uniqueIndexes(b, back, workspace)).length).toBe(1);
+    // Every version comes back, and the history's key index is partial again.
+    expect(await historyOf(b, back, workspace)).toEqual(HISTORY_CARRIED);
 
     // Passwords do not travel in an export, so the operator is let in to try a write.
     const role = await b.db
@@ -262,6 +318,7 @@ describe("a tenant's database of its own", () => {
     const row = await derivedRow(a, ownTenant, ownDev);
     expect(row.built_by).toBe("sales/by_region");
     expect((await uniqueIndexes(a, ownTenant, ownDev)).length).toBe(1);
+    expect((await historyOf(a, ownTenant, ownDev)).index).toEqual(HISTORY_CARRIED.index);
     const described = await ownAlice.get(`${ws(ownTenant, ownDev)}/tables/sales/by_region`);
     expect(described.status, JSON.stringify(described.body)).toBe(200);
     expect(described.body.builtBy).toBe("sales/by_region");

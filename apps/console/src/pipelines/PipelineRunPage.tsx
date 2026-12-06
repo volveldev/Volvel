@@ -24,7 +24,7 @@ import { between, count, counted, listOf } from "../kit/format.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { KeyValues, Panel } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
-import { modelRunState, WriteModeSentence } from "../kit/pipelines.tsx";
+import { historyWritten, modelRunState, WriteModeSentence } from "../kit/pipelines.tsx";
 import { Code, type RunState, type State, StatePill } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Breakable } from "../kit/Truncate.tsx";
@@ -839,6 +839,17 @@ function ModelRunPanel({
                     // rolled back (#494).
                     <span className="text-ink-muted">
                       Nothing was kept: its tests failed, and its table holds the rows it had.
+                    </span>
+                  ) : one.writeMode === "history" ? (
+                    // Versions opened and closed (decision 0020 §8), as the table's page says them.
+                    <span>
+                      {historyWritten({
+                        given: one.rows.given,
+                        inserted: one.rows.inserted,
+                        updated: one.rows.updated ?? 0,
+                        closed: one.rows.closed ?? 0,
+                        gone: one.rows.gone ?? 0,
+                      })}
                     </span>
                   ) : (
                     <span>

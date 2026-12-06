@@ -1,9 +1,17 @@
 import { CompiledQuery, sql } from "@volvel/db";
 import {
   type ColumnType,
+  conversionSql,
+  type DescribedSourceTable,
+  type HISTORY_COLUMNS,
   isCodeModel,
+  isExtractModel,
   type ModelBody,
+  type ModelExtract,
   outputColumns,
+  type SourceConversion,
+  type SourceTypeAnswer,
+  sourceColumnType,
   type TableBody,
   type TableColumn,
   untypedOutputField,
@@ -14,6 +22,7 @@ import {
   checkQuery,
   type DirectTable,
   describedColumnProblems,
+  extractShape,
   incrementalLookback,
   QueryRefused,
 } from "@volvel/sql";
@@ -22,7 +31,13 @@ import type { Trx } from "../audit.js";
 import { badRequest } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { modelIssue } from "../models.js";
-import { applyTable, loadCatalog, workspaceSchema } from "./apply.js";
+import {
+  applyTable,
+  type DerivedTable,
+  loadCatalog,
+  type TableKey,
+  workspaceSchema,
+} from "./apply.js";
 import type { CatalogTable, Step } from "./plan.js";
 import { querySchema } from "./query/view-name.js";
 
@@ -44,34 +59,17 @@ const DESCRIBED = "vx_model_described";
 /** A column of the SELECT, as Postgres describes it. */
 interface DescribedColumn {
   name: string;
-  /** `pg_type.typname`: `int8`, `_text` for an array of text. */
+  /** `pg_type.typname` of its base type: `int8`, `_text` for an array of text. */
   type: string;
   /** As Postgres writes the type for a person: `bigint`, `text[]`. */
   shown: string;
-  /** `pg_type.typcategory`: `A` for an array. */
+  /** `pg_type.typtype` of its base type: `e` for an enum. */
+  typtype: string;
+  /** `pg_type.typcategory` of its base type: `A` for an array. */
   category: string;
+  /** The domain's own name, for a column whose type is a domain. */
+  domain?: string;
 }
-
-/** Postgres's types, by `typname`, and the column type each becomes. Anything else is refused. */
-const COLUMN_TYPE: Record<string, ColumnType> = {
-  int2: "integer",
-  int4: "integer",
-  int8: "integer",
-  float4: "number",
-  float8: "number",
-  // What `sum`, `avg` and a literal `1.5` give. The platform has no exact decimal (owner, 0.10).
-  numeric: "number",
-  text: "text",
-  varchar: "text",
-  bpchar: "text",
-  name: "text",
-  bool: "boolean",
-  timestamptz: "timestamp",
-  date: "date",
-  json: "json",
-  jsonb: "json",
-  uuid: "uuid",
-};
 
 /**
  * A column of a derived table to be, from either form of model: a SQL model's as Postgres
@@ -89,14 +87,20 @@ export interface TypedColumn {
   field: string;
 }
 
-/** A SQL model's column, as Postgres described it, typed as a table types it. */
+/**
+ * A SQL model's column, as Postgres described it, typed by the one type map (decision 0018 §6):
+ * a type the map takes as it is becomes its column; one it converts is refused, with the
+ * conversion to write in the SELECT, which an extract applies itself.
+ */
 const fromSelect = (column: DescribedColumn): TypedColumn => {
-  const type = COLUMN_TYPE[column.type];
+  const answer = sourceColumnType(column);
   return {
     name: column.name,
     shown: column.shown,
     field: "/body/sql",
-    ...(type ? { type } : { unheld: unheld(column) }),
+    ...(answer.type && !answer.conversion
+      ? { type: answer.type }
+      : { unheld: unheld(column, answer) }),
   };
 };
 
@@ -115,15 +119,43 @@ export function outputTyped(body: ModelBody): TypedColumn[] {
   }));
 }
 
+/**
+ * An extract's columns: its source table's, as a worker last read them, through the one type map
+ * (decision 0018 §6). Refused, every problem at once, when what it names is not there.
+ */
+export function extractTyped(
+  path: string,
+  body: ModelBody & { extract: ModelExtract },
+  source: DescribedSourceTable,
+): TypedColumn[] {
+  const shape = extractShape(body.extract, source);
+  if (shape.problems.length > 0) {
+    throw badRequest(
+      `The model "${path}" cannot build its table.`,
+      shape.problems.map((problem) => issue(path, problem.field, problem.message)),
+    );
+  }
+  return shape.columns.map((column) => ({
+    name: column.name,
+    type: column.type,
+    shown: column.sourceType,
+    field: "/body/extract",
+  }));
+}
+
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
-function unheld(column: DescribedColumn): string {
-  if (column.type === "timestamp") {
-    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: \`${column.name} at time zone 'UTC'\`.`;
+function unheld(column: DescribedColumn, answer: SourceTypeAnswer): string {
+  const write = (conversion: SourceConversion) => `\`${conversionSql(column.name, conversion)}\``;
+  if (answer.conversion === "zone") {
+    return `\`${column.name}\` is a time without a time zone. Say which time zone it is in: ${write("zone")}.`;
+  }
+  if (!answer.conversion) {
+    return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Leave it out of the SELECT, or cast it, as \`encode(${column.name}, 'hex')\` for text.`;
   }
   const cast =
-    column.category === "A"
-      ? `\`to_jsonb(${column.name})\` for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
-      : `\`${column.name}::text\``;
+    answer.conversion === "json"
+      ? `${write("json")} for a json column, or \`array_to_string(${column.name}, ', ')\` for text`
+      : write(answer.conversion);
   return `\`${column.name}\` is ${column.shown}, which a table's column cannot hold. Cast it, as ${cast}.`;
 }
 
@@ -175,7 +207,9 @@ export async function rebuiltSelect(
       modelIssue({
         model: path,
         field: "/body/sql",
-        message: "A code model's rows come from its code, run on a worker: it has no SELECT.",
+        message: isExtractModel(body)
+          ? "An extract's rows are its data source's table, read by a worker: it has no SELECT."
+          : "A code model's rows come from its code, run on a worker: it has no SELECT.",
       }),
     ]);
   }
@@ -235,9 +269,14 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
     ]);
   }
   const described = await sql<DescribedColumn>`
-    select a.attname::text as name, t.typname::text as type,
-      format_type(a.atttypid, a.atttypmod) as shown, t.typcategory::text as category
+    select a.attname::text as name, coalesce(bt.typname, t.typname)::text as type,
+      format_type(a.atttypid, a.atttypmod) as shown,
+      coalesce(bt.typtype, t.typtype)::text as typtype,
+      coalesce(bt.typcategory, t.typcategory)::text as category,
+      case when t.typtype = 'd' then t.typname::text end as domain
     from pg_attribute a join pg_type t on t.oid = a.atttypid
+    -- A domain is read as its base type, as the one type map reads a source's column.
+    left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
     where a.attrelid = ${`pg_temp.${DESCRIBED}`}::regclass and a.attnum > 0 and not a.attisdropped
     order by a.attnum
   `.execute(trx);
@@ -287,6 +326,22 @@ export function derivedBody(
         : {}),
     };
   }
+  if (body.writeMode === "history") {
+    const at = body.history?.at;
+    const dated = at === undefined ? undefined : described.find((column) => column.name === at);
+    if (dated?.type && dated.type !== "timestamp" && dated.type !== "date") {
+      issues.push(
+        issue(
+          path,
+          "/body/history/at",
+          `\`${at}\` is ${dated.shown}: a change is dated by a timestamp or a date column.`,
+        ),
+      );
+    }
+    // Written by the platform, after the SELECT's columns: catalog columns, so every reader of
+    // the table's columns has them with nothing new (decision 0020 §2).
+    Object.assign(columns, historyColumns());
+  }
   if (body.incremental) {
     // Its type is known only now: a timestamp, a date or an integer, with a lookback that fits it.
     const by = described.find((column) => column.name === body.incremental?.by);
@@ -311,6 +366,38 @@ export function derivedBody(
   };
 }
 
+/** The three columns of a history model's table, as the table defines them (decision 0020 §2). */
+export function historyColumns(): Record<HistoryColumn, TableColumn> {
+  return {
+    valid_from: {
+      type: "timestamp",
+      description: "When this version began to be true. Set by Volvel.",
+    },
+    valid_to: {
+      type: "timestamp",
+      description:
+        "When this version stopped being true; empty while it is current. Set by Volvel.",
+    },
+    is_current: {
+      type: "boolean",
+      required: true,
+      description: "Whether this is the key's current version. Set by Volvel.",
+    },
+  };
+}
+
+type HistoryColumn = (typeof HISTORY_COLUMNS)[number];
+
+/**
+ * What a history model's table holds in the rows already there when its three columns are added:
+ * a merge or another mode becoming a history (decision 0020 §10). Each is a constant default, so
+ * Postgres adds the column without writing a row; the default is dropped again at once.
+ */
+export const HISTORY_FILL: NonNullable<DerivedTable["fill"]> = {
+  valid_from: "now",
+  is_current: "true",
+};
+
 /**
  * The indexes a model's derived table keeps: the ones it lists, and for an incremental model one
  * on its `by`, which serves the `max` each run reads, a replace's delete of its window, and the
@@ -332,10 +419,17 @@ export async function applyDerivedTable(
   trx: Trx,
   role: string,
   resource: AppliedResource,
+  /** For an extract: its source table as a worker last read it (decision 0018 §5). */
+  source?: DescribedSourceTable,
 ): Promise<Step[]> {
   const body = resource.body as unknown as ModelBody;
   let typed: TypedColumn[];
-  if (isCodeModel(body)) {
+  if (isExtractModel(body)) {
+    // An extract's columns are its source table's, as a worker last read them: the control plane
+    // never reads the source itself (decision 0018).
+    if (!source) throw new Error(`No description of the source table of ${resource.path}.`);
+    typed = extractTyped(resource.path, body, source);
+  } else if (isCodeModel(body)) {
     // A code model's columns are on its manifest: the deploy waits on no worker (decision 0017).
     typed = outputTyped(body);
   } else {
@@ -348,8 +442,24 @@ export async function applyDerivedTable(
     typed = (await describe(trx, resource.path, select.sql)).map(fromSelect);
   }
   const table = derivedBody(resource.path, body, typed);
-  const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
-  return applyTable(trx, role, resource, { body: table, key });
+  return applyTable(trx, role, resource, {
+    body: table,
+    key: modelKey(body),
+    ...(body.writeMode === "history" ? { fill: HISTORY_FILL } : {}),
+  });
+}
+
+/**
+ * A model's key as its table's unique index holds it: a merge's on every row, a history's among
+ * its current versions (decision 0020 §2). Read at deploy and at an import's restore.
+ */
+export function modelKey(body: Pick<ModelBody, "writeMode" | "mergeKey">): TableKey | null {
+  const mode = body.writeMode ?? "replace";
+  if ((mode !== "merge" && mode !== "history") || !body.mergeKey) return null;
+  return {
+    columns: body.mergeKey,
+    ...(mode === "history" ? { current: "is_current" satisfies HistoryColumn } : {}),
+  };
 }
 
 /**
@@ -364,8 +474,9 @@ export async function numericColumns(
   body: ModelBody,
   workspaceId: string,
 ): Promise<string[]> {
-  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric.
-  if (isCodeModel(body)) return [];
+  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric. An
+  // extract's are said with its other columns' lines (`extractShape`).
+  if (isCodeModel(body) || isExtractModel(body)) return [];
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);
