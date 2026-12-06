@@ -38,7 +38,7 @@
     },
     "incremental": {
       "type": "object",
-      "description": "Read only new rows (decision 0019). A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`.",
+      "description": "Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`.",
       "properties": {
         "by": {
           "type": "string",

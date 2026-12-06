@@ -58,8 +58,11 @@ async function deployed(given: BundleManifest[]) {
     ...unsigned,
     digest: bundleDigest(unsigned),
   });
-  expect(stored.status, JSON.stringify(stored.body)).toBe(201);
-  const answer = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+  // What the one check refuses is refused as the bundle is stored; the rest as it is deployed.
+  const answer =
+    stored.status === 201
+      ? await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id })
+      : stored;
   // A refused deploy leaves the models as they were.
   if (answer.status !== 201) {
     models.clear();
@@ -228,7 +231,7 @@ describe("a merge by a timestamp", () => {
     const indexes = await sql<{ indexdef: string }>`
       select indexdef from pg_indexes where schemaname = ${workspaceSchema(dev)} and tablename = ${table.physical_name}
     `.execute(t.db);
-    expect(indexes.rows.some((one) => /\(c_[0-9a-z_]*happened[^,)]*\)$/.test(one.indexdef))).toBe(
+    expect(indexes.rows.some((one) => /^CREATE INDEX ix_.*\(happened\)$/.test(one.indexdef))).toBe(
       true,
     );
 
@@ -258,8 +261,8 @@ describe("a merge by a timestamp", () => {
     expect(second).toMatchObject({ rows_given: "3", rows_inserted: "1", rows_updated: "1" });
     expect(second.window_from).not.toBeNull();
     expect(second.window_to).not.toBeNull();
-    expect(new Date(`${second.window_from.replace(" ", "T")}:00`).getTime()).toBeLessThan(
-      new Date(`${first.watermark.replace(" ", "T")}:00`).getTime(),
+    expect(new Date(`${String(second.window_from).replace(" ", "T")}:00`).getTime()).toBeLessThan(
+      new Date(`${String(first.watermark).replace(" ", "T")}:00`).getTime(),
     );
     // The bounds are bound values: the statement says `$1` and `$2`, never the times.
     expect(second.statement).toContain(`vx_q."happened" >= $1::timestamp with time zone`);
@@ -333,7 +336,7 @@ describe("a replace by a date", () => {
       rows_inserted: "2",
     });
     expect(second.statement).toMatch(
-      /^delete from "ws_[0-9a-f]+"\."[^"]+" where "c_[^"]+" >= \$1::date and "c_[^"]+" < \$2::date;\ninsert into/,
+      /^delete from "ws_[0-9a-f]+"\."[^"]+" where "day" >= \$1::date and "day" < \$2::date;\ninsert into/,
     );
     const after = await rowsOf("inc/daily", "day");
     expect(after.map((one) => [one.day, one.total])).toEqual([

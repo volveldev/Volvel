@@ -77,6 +77,29 @@ A run writes at most `MODEL_ROWS_MOST` rows (1,000,000 by default). A run that r
 
 The settings are in [the settings reference](../../../self-host/reference/settings). A merge whose SELECT gives one key twice writes nothing, and says which key, how many repeat and in how many rows, with a few examples. A run stops with `Postgres refused the write: …` when a value does not fit its column.
 
+## Incremental models
+
+An incremental model reads only new rows: those whose `by` is from the highest value its table holds, less `lookback`, up to when the run starts.
+
+```yaml
+sql: |
+  select o.id as order_id, o.updated_at as changed_at, o.amount
+  from orders o
+writeMode: merge
+mergeKey: [order_id]
+incremental:
+  by: changed_at
+  lookback: 1 day
+```
+
+- `by` is a column the SELECT gives: a timestamp, a date or an integer. `updated_at` is a name every table has of its own, so an input's `updated_at` is given another name.
+- `lookback` is how far below the highest value a run reads again, for rows that arrive late: a duration for a timestamp (`6 hours`, `2 days`), days for a date, a number for an integer. Left out, it is `1 day`; an integer must say one. Make it longer than the longest transaction that writes the input.
+- The window's lower bound is included and its upper bound is not. For a timestamp the upper bound is the run's start; for a date, tomorrow (UTC); an integer has none. A row whose `by` is in the future waits for its time. A row whose `by` is empty is read only by a full refresh.
+- A merge merges the window's rows: a late row is added or counted as updated, never repeated. A replace deletes the rows of the window and writes them again. An append is refused.
+- The first run, while the table holds no value of `by`, reads every row. A full refresh (`volvel run <model> --full-refresh`, or `full: true` on `POST …/models/run`) reads every row and replaces the whole table, whatever the write mode. Past `MODEL_ROWS_MOST` it fails: `A full read gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill the model in slices from its first day instead.`
+- The platform keeps an index on `by` in the derived table. Put an index on the input's column that `by` passes through (`indexes` of the table): with one, a run reads only the window's rows. When `by` is worked out (`date_trunc`, a cast), every row of the input is still read to find the window.
+- Each model run records the window it read and the highest value kept after it: on the run's page, and as `window` in `GET …/pipeline-runs/{id}` and `volvel run --json`.
+
 ## Tests
 
 `tests` is a list of at most 50. They run in the run's transaction, after the rows are written and before they are kept. When one fails, nothing the run wrote is kept, the table keeps the rows it had, and the run ends as `tests failed`. The run keeps what it counted: the rows read from each input and the rows the SELECT gave, while `rows.inserted`, `rows.updated` and `rows.deleted` are `null`.

@@ -1267,7 +1267,7 @@ export type ModelBody = {
   writeMode?: "replace" | "append" | "merge";
   /** For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key. */
   mergeKey?: string[];
-  /** Read only new rows (decision 0019). A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`. */
+  /** Read only new rows. A run reads the rows whose `by` is from the highest value the table holds, less `lookback`, up to when the run starts, and merges them, or with `replace` replaces the rows of that window. The first run, and a full refresh, read every row. Not with `append`. */
   incremental?: {
     /** The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. The platform keeps an index on it. */
     by: string;
