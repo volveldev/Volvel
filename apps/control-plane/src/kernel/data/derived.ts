@@ -1,5 +1,13 @@
 import { CompiledQuery, sql } from "@volvel/db";
-import type { ColumnType, ModelBody, TableBody, TableColumn } from "@volvel/manifest";
+import {
+  type ColumnType,
+  isCodeModel,
+  type ModelBody,
+  outputColumns,
+  type TableBody,
+  type TableColumn,
+  untypedOutputField,
+} from "@volvel/manifest";
 import {
   type CheckedQuery,
   checkModels,
@@ -64,6 +72,48 @@ const COLUMN_TYPE: Record<string, ColumnType> = {
   uuid: "uuid",
 };
 
+/**
+ * A column of a derived table to be, from either form of model: a SQL model's as Postgres
+ * describes its SELECT, a code model's as its declared output gives it through the one map.
+ */
+export interface TypedColumn {
+  name: string;
+  /** The column type it becomes. None when no column can hold it: `unheld` says why. */
+  type?: ColumnType;
+  /** Its type as a person reads it: `bigint`, `text[]`, `integer`. */
+  shown: string;
+  /** Why no column can hold it, with what to write instead. */
+  unheld?: string;
+  /** Where a problem with it is said: `/body/sql`, or the output's property. */
+  field: string;
+}
+
+/** A SQL model's column, as Postgres described it, typed as a table types it. */
+const fromSelect = (column: DescribedColumn): TypedColumn => {
+  const type = COLUMN_TYPE[column.type];
+  return {
+    name: column.name,
+    shown: column.shown,
+    field: "/body/sql",
+    ...(type ? { type } : { unheld: unheld(column) }),
+  };
+};
+
+/**
+ * A code model's columns: its declared output's properties, in their order, through the one map
+ * (decision 0017, section 2). Read from the manifest: no worker and no SELECT.
+ */
+export function outputTyped(body: ModelBody): TypedColumn[] {
+  return outputColumns(body.output).map((column) => ({
+    name: column.name,
+    shown: column.type ?? "no type",
+    field: `/body/output/properties/${column.name}`,
+    ...(column.type
+      ? { type: column.type }
+      : { unheld: column.problem ?? untypedOutputField(column.name) }),
+  }));
+}
+
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
 function unheld(column: DescribedColumn): string {
   if (column.type === "timestamp") {
@@ -118,6 +168,16 @@ export async function rebuiltSelect(
   catalog: readonly CatalogTable[],
   workspaceId: string,
 ): Promise<CheckedQuery> {
+  if (body.sql === undefined) {
+    // A code model's rows come from its code, run on a worker (#517), never from a SELECT here.
+    throw badRequest("The model is not valid.", [
+      modelIssue({
+        model: path,
+        field: "/body/sql",
+        message: "A code model's rows come from its code, run on a worker: it has no SELECT.",
+      }),
+    ]);
+  }
   const direct = directTables(catalog, workspaceId);
   try {
     const checked = await checkQuery(body.sql, {
@@ -192,7 +252,7 @@ async function describe(trx: Trx, path: string, select: string): Promise<Describ
 export function derivedBody(
   path: string,
   body: ModelBody,
-  described: readonly DescribedColumn[],
+  described: readonly TypedColumn[],
 ): TableBody {
   const issues: ProblemIssue[] = describedColumnProblems(
     { path, body },
@@ -201,9 +261,9 @@ export function derivedBody(
   const columns: Record<string, TableColumn> = {};
   for (const column of described) {
     if (columns[column.name] || SYSTEM.includes(column.name)) continue;
-    const type = COLUMN_TYPE[column.type];
+    const type = column.type;
     if (!type) {
-      issues.push(issue(path, "/body/sql", unheld(column)));
+      issues.push(issue(path, column.field, column.unheld ?? `\`${column.name}\` has no type.`));
       continue;
     }
     const note = body.columns?.[column.name];
@@ -250,14 +310,20 @@ export async function applyDerivedTable(
   resource: AppliedResource,
 ): Promise<Step[]> {
   const body = resource.body as unknown as ModelBody;
-  const catalog = await loadCatalog(trx, resource.workspaceId);
-  // Its own table is not one it reads: `checkModels` refuses a model that reads itself.
-  const inputs = catalog.filter(
-    (table) => table.name !== resource.path && table.resourceId !== resource.id,
-  );
-  const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
-  const described = await describe(trx, resource.path, select.sql);
-  const table = derivedBody(resource.path, body, described);
+  let typed: TypedColumn[];
+  if (isCodeModel(body)) {
+    // A code model's columns are on its manifest: the deploy waits on no worker (decision 0017).
+    typed = outputTyped(body);
+  } else {
+    const catalog = await loadCatalog(trx, resource.workspaceId);
+    // Its own table is not one it reads: `checkModels` refuses a model that reads itself.
+    const inputs = catalog.filter(
+      (table) => table.name !== resource.path && table.resourceId !== resource.id,
+    );
+    const select = await rebuiltSelect(resource.path, body, inputs, resource.workspaceId);
+    typed = (await describe(trx, resource.path, select.sql)).map(fromSelect);
+  }
+  const table = derivedBody(resource.path, body, typed);
   const key = (body.writeMode ?? "replace") === "merge" ? (body.mergeKey ?? null) : null;
   return applyTable(trx, role, resource, { body: table, key });
 }
@@ -274,6 +340,8 @@ export async function numericColumns(
   body: ModelBody,
   workspaceId: string,
 ): Promise<string[]> {
+  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric.
+  if (isCodeModel(body)) return [];
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);

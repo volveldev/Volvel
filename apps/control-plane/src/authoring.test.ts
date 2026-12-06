@@ -461,6 +461,60 @@ describe("trying a draft out", () => {
     }
   });
 
+  test("a code model's draft has its output read by a worker, and deploys only once it has (decision 0017)", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: task bodies are inspected freely
+    const ended = async (id: string): Promise<any> => {
+      for (let i = 0; i < 150; i++) {
+        const task = (await alice.get(`${ws()}/tasks/${id}`)).body;
+        if (task.status === "succeeded" || task.status === "failed") return task;
+        await sleep(100);
+      }
+      throw new Error(`Task ${id} did not end.`);
+    };
+    const code =
+      'import { z } from "@volvel/sdk";\n' +
+      "export const output = z.object({ order_no: z.int(), placed: z.date(), amount: z.number() });\n" +
+      "export default async function* () { yield { order_no: 1, placed: new Date(), amount: 2 }; }\n";
+    const body = { language: "typescript", source: { language: "typescript", code } };
+    const saved = await draft("shop/feed", body, "model");
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    // Before its output is read, the deploy says why it cannot go.
+    const early = await alice.get(`${ws()}/changes/preview?paths=shop/feed`);
+    expect(JSON.stringify(early.body.refusal)).toContain(
+      "The model's `output` has not been read from its code.",
+    );
+    expect(saved.body.schemaTaskId).toEqual(expect.any(String));
+    expect((await ended(saved.body.schemaTaskId)).status).toBe("succeeded");
+    const read = (await alice.get(`${ws()}/drafts/shop/feed`)).body;
+    expect(read.body).toMatchObject({
+      language: "typescript",
+      entry: "ui_model_shop_sfeed",
+      schemaSource: "code",
+      output: {
+        "x-order": ["order_no", "placed", "amount"],
+        properties: { placed: { type: "string", format: "date-time" } },
+      },
+    });
+    const deployed = await alice.post(`${ws()}/changes/deploy`, { paths: ["shop/feed"] });
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const columns = (await alice.get(`${ws()}/tables/shop/feed`)).body.columns;
+    expect(columns.map((one: { name: string; type: string }) => [one.name, one.type])).toEqual([
+      ["order_no", "integer"],
+      ["placed", "timestamp"],
+      ["amount", "number"],
+    ]);
+    // Taken away again, so that the deploys after this one find what they expect.
+    const removal = await alice.put(`${ws()}/drafts/shop/feed`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: {},
+      deleted: true,
+    });
+    expect(removal.status, JSON.stringify(removal.body)).toBe(200);
+    const removed = await alice.post(`${ws()}/changes/deploy`, { paths: ["shop/feed"] });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(201);
+  });
+
   test("code that does not build says where", async () => {
     await draft("orders/broken", scriptBody("export default async () => {\n  return (;\n};\n"));
     const preview = await alice.get(`${ws()}/changes/preview`);
