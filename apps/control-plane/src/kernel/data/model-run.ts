@@ -638,7 +638,6 @@ const INCREMENTAL_KIND: Record<string, string> = {
   integer: "integer",
   smallint: "integer",
 };
-
 /**
  * The bounds of an incremental run's window, read in its transaction after the lock: the highest
  * value of `by` the table holds, less the lookback, included; and the run's start, excluded. For a
@@ -654,9 +653,11 @@ async function windowOf(
   if (incremental.slice) {
     // A slice's bounds are its days, at midnight UTC (runs set the zone), as the column's type
     // writes them, whatever the table holds already.
+    // Only a date or a timestamp column is cut into slices.
+    const type = sql.raw(by.type === "date" ? "date" : "timestamptz");
     const bounds = await sql<{ from: string; to: string }>`
-      select ${incremental.slice.from}::date::${sql.raw(by.type)}::text as "from",
-        ${incremental.slice.to}::date::${sql.raw(by.type)}::text as "to"
+      select ${incremental.slice.from}::date::${type}::text as "from",
+        ${incremental.slice.to}::date::${type}::text as "to"
     `.execute(trx);
     return bounds.rows[0];
   }
