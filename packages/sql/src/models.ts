@@ -1,9 +1,12 @@
 import {
   type BundleManifest,
+  CODE_MODEL_FIELDS,
   fileAt,
+  isCodeModel,
   MODEL_KIND,
   type ModelBody,
   type ModelPlace,
+  outputColumns,
   SYSTEM_COLUMNS,
 } from "@volvel/manifest";
 import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./parse.js";
@@ -30,6 +33,10 @@ import { type CheckedQuery, checkQuery, QueryRefused, type TableRead } from "./p
  *   is one the SELECT gives;
  * - a column refers to a table, never to a derived table; the rules of a
  *   derived table only let people read; its triggers can all hold at once.
+ *
+ * A code model (`language: typescript`, decision 0017) is checked the same way, with its inputs
+ * taken from `reads` and its columns from its declared `output`, typed by the one map of
+ * `@volvel/manifest` (`outputColumns`): it has SQL or code, never both, and no field of the other.
  *
  * What it cannot know without the database is left to the deploy, which asks
  * Postgres to describe the SELECT (decision 0013, #399): the columns a `*`
@@ -64,6 +71,11 @@ export interface ModelScope {
    */
   anyTable?: boolean;
   /**
+   * A code model's output may not have been read from its code yet: the bundle is one made to
+   * read it (a preview), so it is not refused for that. Its columns are then unknown.
+   */
+  unread?: boolean;
+  /**
    * The tables and models are a repository's, as `volvel build` reads them, not a workspace's:
    * a table missing from it is said to be missing there.
    */
@@ -96,10 +108,15 @@ export interface ModelNode {
   /** The folder it is in, which is its pipeline: `sales` for `sales/daily`, and `""` at the top. */
   folder: string;
   writeMode: "replace" | "append" | "merge";
-  /** The tables its SQL reads, each where it names it first. None when the SQL could not be read. */
+  /**
+   * The tables its SQL reads, each where it names it first. None when the SQL could not be read.
+   * A code model's are the tables it declares in `reads`, with no place in any SQL (line 0).
+   */
   inputs: ModelRead[];
-  /** The columns its SELECT gives, in order. Only set when known without the database. */
+  /** The columns its SELECT gives, or its code's output declares, in order. Only set when known without the database. */
   columns?: string[];
+  /** `typescript` for a code model (decision 0017). Left out for a SQL model. */
+  language?: "typescript";
 }
 
 /**
@@ -186,12 +203,35 @@ export async function checkModels(
     const body = model.body;
     const writeMode = body.writeMode ?? "replace";
     checkBody(model, scope, modelPaths, say);
+    if (!checkShape(model, say)) {
+      reads.set(model.path, []);
+      nodes.push({ path: model.path, folder: folderOf(model.path), writeMode, inputs: [] });
+      continue;
+    }
+    if (isCodeModel(body)) {
+      // A code model (decision 0017): its inputs are what it declares it reads, and its columns
+      // are its declared output's, typed by the one map.
+      const inputs = codeReads(model, scope, modelPaths, known, say);
+      const columns =
+        scope.unread && model.body.output === undefined ? undefined : checkOutput(model, say);
+      reads.set(model.path, inputs);
+      nodes.push({
+        path: model.path,
+        folder: folderOf(model.path),
+        writeMode,
+        inputs,
+        language: "typescript",
+        ...(columns ? { columns } : {}),
+      });
+      continue;
+    }
+    const sql = body.sql as string;
 
     let checked: CheckedQuery | undefined;
     try {
       // Every name is taken here, so that each unknown one is said on its own line, with names to
       // suggest, and not only the first.
-      checked = await checkQuery(body.sql, { schema: "q", tables: known, anyTable: true });
+      checked = await checkQuery(sql, { schema: "q", tables: known, anyTable: true });
     } catch (error) {
       if (!(error instanceof QueryRefused)) throw error;
       say(
@@ -266,10 +306,13 @@ export async function checkModels(
         (_, step) => circle[(index - step + circle.length) % circle.length] as string,
       );
       const read = reads.get(path)?.find((one) => one.name === round[1]);
+      // A code model is told on the line of `reads` that names it, a SQL model in its SQL.
+      const code = isCodeModel(model.body);
+      const at = code ? (model.body.reads ?? []).indexOf(round[1] as string) : -1;
       problems.push(
         located(
           model,
-          "/body/sql",
+          code ? (at === -1 ? "/body/reads" : `/body/reads/${at}`) : "/body/sql",
           `Models may not read each other in a circle: ${[...round, path]
             .map((one) => `"${one}"`)
             .join(", which reads ")
@@ -277,7 +320,7 @@ export async function checkModels(
               ", which reads ",
               " reads ",
             )}. One of them has to read what the others read, not their tables.`,
-          read ? { line: read.line, column: read.column } : undefined,
+          read && !code ? { line: read.line, column: read.column } : undefined,
         ),
       );
     }
@@ -374,7 +417,7 @@ function checkBody(
   if (writeMode === "merge" && (body.mergeKey?.length ?? 0) === 0) {
     say(
       "/body/mergeKey",
-      "A merge needs a key: the columns that say which row a row of the SELECT is, as `mergeKey: [day, region]`.",
+      `A merge needs a key: the columns that say which row a row ${isCodeModel(body) ? "its code gives" : "of the SELECT"} is, as \`mergeKey: [day, region]\`.`,
     );
   }
   if (writeMode !== "merge" && body.mergeKey !== undefined) {
@@ -447,6 +490,115 @@ function checkBody(
 }
 
 /**
+ * Whether a model is a SQL model or a code model, and only one: `sql`, or `language: typescript`
+ * with its code. A field only the other has is refused on its line. False when the model is
+ * neither, or both, so that nothing more is said of what it reads.
+ */
+function checkShape(model: ModelInput, say: (field: string, message: string) => void): boolean {
+  const body = model.body;
+  const hasSql = typeof body.sql === "string";
+  if (isCodeModel(body)) {
+    if (hasSql) {
+      say(
+        "/body/sql",
+        "A code model's rows come from its code, so it has no `sql`. Take `sql` out, or take `language: typescript` out to make it a SQL model.",
+      );
+      return false;
+    }
+    return true;
+  }
+  if (!hasSql) {
+    say(
+      "/body/sql",
+      "A model needs where its rows come from: one SELECT, as `sql: |` with the SQL on the lines below it, or code, as `language: typescript` with its code beside the file.",
+    );
+    return false;
+  }
+  let fine = true;
+  for (const field of CODE_MODEL_FIELDS) {
+    if (body[field] === undefined) continue;
+    fine = false;
+    say(
+      `/body/${field}`,
+      field === "entry" || field === "source"
+        ? `\`${field}\` is a code model's, and this model has \`sql\`. A model has SQL or code, never both: take one out, and say \`language: typescript\` for code.`
+        : `\`${field}\` is only a code model's (\`language: typescript\`). A SQL model's inputs and columns are its SELECT's: take \`${field}\` out.`,
+    );
+  }
+  return fine;
+}
+
+/**
+ * A code model's inputs: the tables and derived tables it declares in `reads`, each checked as a
+ * SQL model's table names are, on the line of `reads`.
+ */
+function codeReads(
+  model: ModelInput,
+  scope: ModelScope,
+  modelPaths: ReadonlySet<string>,
+  known: ReadonlySet<string>,
+  say: (field: string, message: string) => void,
+): ModelRead[] {
+  const inputs: ModelRead[] = [];
+  (model.body.reads ?? []).forEach((name, index) => {
+    const kind = modelPaths.has(name) ? "model" : scope.tables.has(name) ? "table" : "unknown";
+    inputs.push({ name, line: 0, column: 0, kind });
+    if (name === model.path) {
+      say(
+        `/body/reads/${index}`,
+        `A model may not read the table it builds, "${name}". Read the tables its rows come from.`,
+      );
+    } else if (kind === "unknown" && !scope.anyTable) {
+      say(`/body/reads/${index}`, noTable(name, scope, nearestNames(name, known)));
+    }
+  });
+  return inputs;
+}
+
+/**
+ * A code model's declared output: an object schema whose properties are its columns, each of a
+ * type the one map gives a column. Its columns' names, and the body's names of them, are checked
+ * as a SQL model's are. The names, in order, when there is an output to read them from.
+ */
+function checkOutput(
+  model: ModelInput,
+  say: (field: string, message: string, sql?: { line: number; column: number }) => void,
+): string[] | undefined {
+  const output = model.body.output;
+  if (output === undefined) {
+    say(
+      "/body/output",
+      "The model's `output` has not been read from its code. Export `output`, a z.object of one row, from the code: it is read when the code is saved, once a worker is available.",
+    );
+    return undefined;
+  }
+  const columns = outputColumns(output);
+  if (columns.length === 0) {
+    say(
+      "/body/output",
+      "A code model's `output` is a z.object with a field for each column of its table, and it declares none.",
+    );
+    return undefined;
+  }
+  for (const column of columns) {
+    if (column.problem) say(`/body/output/properties/${column.name}`, column.problem);
+  }
+  const names = columns.map((column) => column.name);
+  checkColumns(
+    model,
+    {
+      sql: "",
+      tables: [],
+      reads: [],
+      parameters: 0,
+      columns: names.map((name) => ({ name, named: true })),
+    },
+    say,
+  );
+  return names;
+}
+
+/**
  * The same checks of a model's columns as `checkModels` makes, on the names Postgres gives
  * them when the model is deployed (#399): for a SELECT with a `*`, whose columns are known only
  * then, and for any other, as the last word.
@@ -483,30 +635,33 @@ function checkColumns(
       : undefined;
   const reserved = new Set<string>(SYSTEM_COLUMNS);
   const counted = new Map<string, number>();
+  // A code model's columns are its output's fields, renamed in its code; a SQL model's, with AS.
+  const code = isCodeModel(model.body);
+  const inBody = code ? "/body/output" : "/body/sql";
   for (const column of columns) {
     const count = (counted.get(column.name) ?? 0) + 1;
     counted.set(column.name, count);
     if (column.name === "?column?") {
       say(
-        "/body/sql",
+        inBody,
         "This column has no name. Name it with AS, as the derived table's column is to be called: `… as total`.",
         where(column),
       );
     } else if (reserved.has(column.name)) {
       say(
-        "/body/sql",
-        `\`${column.name}\` is a column every derived table has of its own. Give this one another name with AS.`,
+        inBody,
+        `\`${column.name}\` is a column every derived table has of its own. ${code ? "Give this field of its `output` another name." : "Give this one another name with AS."}`,
         where(column),
       );
     } else if (!COLUMN_NAME.test(column.name) || column.name.length > COLUMN_NAME_MAX) {
       say(
-        "/body/sql",
-        `"${column.name}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. Name it with AS.`,
+        inBody,
+        `"${column.name}" cannot be a column's name: a name is small letters, digits and \`_\`, from a letter, at most ${COLUMN_NAME_MAX}. ${code ? "Rename the field in its `output`." : "Name it with AS."}`,
         where(column),
       );
     } else if (count === 2) {
       say(
-        "/body/sql",
+        inBody,
         `The SELECT gives \`${column.name}\` twice. Name one of them otherwise with AS.`,
         where(column),
       );
@@ -519,7 +674,7 @@ function checkColumns(
     const near = nearestNames(name, names, 1);
     say(
       field,
-      `names \`${name}\`, which the SELECT does not give.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} It gives ${quoted(names)}.`,
+      `names \`${name}\`, which ${code ? "its output does not declare" : "the SELECT does not give"}.${near.length > 0 ? ` Did you mean \`${near[0]}\`?` : ""} ${code ? "It declares" : "It gives"} ${quoted(names)}.`,
     );
   };
   const body = model.body;

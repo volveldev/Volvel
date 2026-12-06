@@ -681,6 +681,92 @@ describe("models", () => {
       'platform/sales/weekly.model.yaml:8:10: There is no table "sales_by_region" in this repository, and no model builds one. Did you mean "sales/by-region"? A table made in the console is in the repository once `volvel pull` has written it. A table is named by its path, in double quotes when it has a "/" or a "-".',
     ]);
   });
+
+  test("a code model in code and one kept as files build with the output their code declares (decision 0017)", async () => {
+    const code = `${source}
+    import { z } from "@volvel/sdk";
+    export const feed = defineModel({
+      path: "shop/feed",
+      output: z.object({ order_no: z.int(), amount: z.number(), placed: z.date() }),
+      reads: [orders],
+      writeMode: "merge",
+      mergeKey: ["order_no"],
+      async *run() { yield { order_no: 1, amount: 2, placed: new Date() }; },
+    });
+  `;
+    const { bundle, problems } = await build(
+      {
+        "platform/shop/returns.model.yaml":
+          "schemaVersion: 1\nbody:\n  language: typescript\n  reads:\n    - shop/feed\n  tests:\n    - type: not_null\n      column: order_no\n",
+        "platform/shop/returns.model.ts":
+          'import { z } from "@volvel/sdk";\nexport const output = z.object({ order_no: z.int(), reason: z.string() });\nexport default async function* () {}\n',
+      },
+      code,
+    );
+    expect(problems).toEqual([]);
+    const feed = bundle?.manifests.find((one) => one.path === "shop/feed");
+    expect(feed?.body).toMatchObject({
+      language: "typescript",
+      entry: "feed",
+      reads: ["orders"],
+      output: {
+        "x-order": ["order_no", "amount", "placed"],
+        properties: { placed: { type: "string", format: "date-time" } },
+      },
+    });
+    const returns = bundle?.manifests.find((one) => one.path === "shop/returns");
+    expect(returns?.body).toMatchObject({
+      language: "typescript",
+      schemaSource: "code",
+      output: { "x-order": ["order_no", "reason"] },
+    });
+    // Each is a node of the graph that reads what it declares.
+    expect(bundle?.code).toContain("ui_model_shop_sreturns");
+  });
+
+  test("a code model's problems are said on their lines, in code and in its file", async () => {
+    const code = `${source}
+    import { z } from "@volvel/sdk";
+    export const feed = defineModel({
+      path: "shop/feed",
+      output: z.object({ order_no: z.int(), payload: z.unknown() }),
+      reads: [orders],
+      run: () => [],
+    });
+  `;
+    const { problems } = await build(
+      {
+        "platform/shop/returns.model.yaml":
+          "schemaVersion: 1\nbody:\n  language: typescript\n  sql: |\n    select 1 as x\n",
+        "platform/shop/returns.model.ts":
+          'import { z } from "@volvel/sdk";\nexport const output = z.object({ x: z.int() });\nexport default () => [];\n',
+        "platform/shop/plain.model.yaml":
+          "schemaVersion: 1\nbody:\n  reads:\n    - orders\n  sql: |\n    select 1 as x\n",
+        "platform/shop/bare.model.yaml": "schemaVersion: 1\nbody:\n  language: typescript\n",
+        "platform/shop/bare.model.ts": "export default () => [];\n",
+      },
+      code,
+    );
+    expect(problems).toEqual([
+      "platform/shop/bare.model.ts:1: exports no `output`. A code model's code exports `output`, a z.object of one row: its fields are the table's columns.",
+    ]);
+    const second = await build(
+      {
+        "platform/shop/returns.model.yaml":
+          "schemaVersion: 1\nbody:\n  language: typescript\n  sql: |\n    select 1 as x\n",
+        "platform/shop/returns.model.ts":
+          'import { z } from "@volvel/sdk";\nexport const output = z.object({ x: z.int() });\nexport default () => [];\n',
+        "platform/shop/plain.model.yaml":
+          "schemaVersion: 1\nbody:\n  reads:\n    - orders\n  sql: |\n    select 1 as x\n",
+      },
+      code,
+    );
+    expect(second.problems).toEqual([
+      "shop/feed (model): /body/output/properties/payload: `payload` declares no type a column can hold. Declare it as a number, a string, a boolean, z.iso.datetime(), z.iso.date(), z.uuid(), an object or an array.",
+      "platform/shop/plain.model.yaml:3: `reads` is only a code model's (`language: typescript`). A SQL model's inputs and columns are its SELECT's: take `reads` out.",
+      "platform/shop/returns.model.yaml:4: A code model's rows come from its code, so it has no `sql`. Take `sql` out, or take `language: typescript` out to make it a SQL model.",
+    ]);
+  });
 });
 
 describe("a repository with documentation", () => {

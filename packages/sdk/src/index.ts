@@ -21,11 +21,37 @@ import type { DashboardBody, InterfaceBody } from "@volvel/widgets/page";
 import { withFieldOrder } from "@volvel/widgets/schema-order";
 
 /**
+ * The SDK's one JSON Schema writer, used by `defineScript`, `defineModel`, `defineEvent` and the
+ * console's `describe` (decision 0017, section 2). zod writes `z.date()`, `z.bigint()` and
+ * `z.unknown()` alike as `{}`, so they could not be told apart: here a date is a date-time string
+ * and a bigint an integer, which is what each is once it is stored as JSON or in a column. Anything
+ * else zod cannot represent stays `{}`, and a model's check refuses it as a column, in words.
+ */
+export function jsonSchemaOf(
+  schema: z.ZodType,
+  options: { io: "input" | "output" },
+): Record<string, unknown> {
+  return z.toJSONSchema(schema, {
+    io: options.io,
+    unrepresentable: "any",
+    override: (context) => {
+      const type = (context.zodSchema as { _zod?: { def?: { type?: string } } })._zod?.def?.type;
+      if (type === "date") {
+        context.jsonSchema.type = "string";
+        context.jsonSchema.format = "date-time";
+      } else if (type === "bigint") {
+        context.jsonSchema.type = "integer";
+      }
+    },
+  }) as Record<string, unknown>;
+}
+
+/**
  * A zod type as JSON Schema, with each object's fields in the order of its keys written down as
  * `x-order`: a deployed body is stored as jsonb, which does not keep the order of keys.
  */
 const orderedJsonSchema = (schema: z.ZodType, options: { io: "input" | "output" }) =>
-  withFieldOrder(z.toJSONSchema(schema, options) as Record<string, unknown>);
+  withFieldOrder(jsonSchemaOf(schema, options));
 
 export type {
   Insert,
@@ -699,19 +725,157 @@ export function defineQuery(options: QueryOptions): ResourceDefinition {
  * how its rows are written; and its notes, rules, triggers and tests. The SELECT names a table,
  * or another model's derived table, by its path, in double quotes when it has a `/` or a `-`.
  */
-export type ModelOptions = ResourceNames & {
+export type SqlModelOptions = ResourceNames & {
   /** The model's path, and its derived table's: for example `sales/daily`. */
   path: string;
-} & Take<Kinds.ModelBody>;
+} & Take<
+    Kinds.ModelBody,
+    {
+      /** Left out: a SQL model is the default. */
+      language?: "sql";
+      sql: string;
+    },
+    (typeof CODE_MODEL_ONLY)[number] | "source"
+  >;
+
+/** The fields only a code model takes. A SQL model's inputs and columns are its SELECT's. */
+const CODE_MODEL_ONLY = [
+  "entry",
+  "output",
+  "schemaSource",
+  "reads",
+  "uses",
+  "worker",
+  "timeoutSeconds",
+  "memoryMb",
+  "retries",
+] as const;
+
+/** What a code model's `uses` takes, written flat beside the other options, as a script's. */
+type CodeModelUses = FlatUses<Kinds.ModelBody["uses"]>;
+const CODE_MODEL_USES = [
+  "connections",
+  "connectionGroups",
+  "secrets",
+  "variables",
+  "sources",
+] as const satisfies readonly (keyof CodeModelUses)[];
+const _everyModelUse: Exclude<keyof CodeModelUses, (typeof CODE_MODEL_USES)[number]> extends never
+  ? true
+  : never = true;
+void _everyModelUse;
+
+/** What a code model's `run` may give: rows one at a time (the way to give many), a list, or a promise of one. */
+export type ModelRows<Row> = AsyncIterable<Row> | Iterable<Row> | Promise<Iterable<Row>>;
 
 /**
- * Declares a model: one SELECT over the workspace's tables, and how its result is written
- * into the table it builds, its derived table. Only the model writes that table; apps,
- * dashboards, queries and scripts read it as any table. Models in one folder are a pipeline,
- * and run in the order they read each other. The same checks as `<path>.model.yaml` hold.
+ * What `defineModel` takes for a code model (decision 0017): its path, the schema of one row
+ * (`output`, a `z.object`), what it reads, and `run`, which yields the rows. Its columns are the
+ * output's fields, in their order.
  */
-export function defineModel(options: ModelOptions): ResourceDefinition {
-  return resource("model", options, () => compact(bodyOf(options)));
+export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
+  /** The model's path, and its derived table's: for example `shop/orders-feed`. */
+  path: string;
+} & Take<
+    Kinds.ModelBody,
+    {
+      /** Left out, it is said by `output` and `run`. */
+      language?: "typescript";
+      /** One row, as a `z.object`. Its fields are the derived table's columns, in their order. */
+      output: Output;
+      /** The tables and derived tables the code reads through `ctx.table`, by path or by definition. */
+      reads?: Ref[];
+      /** How long the code may run, in seconds. Default 900, at most 3600. */
+      timeoutSeconds?: number;
+      /** The most memory the code may use, in MB. Default 512. */
+      memoryMb?: number;
+      /**
+       * Retries after a failed run of the code, up to 10. Left out, none. A retry runs the code
+       * again from nothing, and only one try's rows are ever written.
+       */
+      retries?: { limit: number; delaySeconds?: number; backoff?: boolean };
+      /**
+       * The rows. Yield them one at a time (an `async *run`) to give many; a list, or a promise of
+       * one, is held whole in memory. The code only reads: it writes no table.
+       */
+      run(ctx: ScriptContext): ModelRows<z.input<Output>>;
+    } & CodeModelUses,
+    "sql" | "entry" | "schemaSource" | "source" | "uses"
+  >;
+
+/** What `defineModel` takes: a SQL model's options, or a code model's. */
+export type ModelOptions = SqlModelOptions | CodeModelOptions<z.ZodObject>;
+
+/** A code model made with `defineModel`. The build finds it among a repository's exports; a worker runs its `rows`. */
+export interface CodeModelDefinition extends ResourceDefinition {
+  readonly kind: "model";
+  /** The schema of one row, which each row the code gives is checked against. */
+  readonly output: z.ZodObject;
+  /** The code's rows, one at a time, whichever way `run` gives them. */
+  rows(ctx: ScriptContext): AsyncIterable<unknown>;
+}
+
+/** Rows given any of the ways `run` may give them, as one sequence read one at a time. */
+async function* oneAtATime<Row>(given: ModelRows<Row>): AsyncGenerator<Row> {
+  const rows = await given;
+  if (Symbol.asyncIterator in Object(rows)) {
+    yield* rows as AsyncIterable<Row>;
+    return;
+  }
+  if (rows === null || typeof rows !== "object" || !(Symbol.iterator in rows)) {
+    throw new TypeError(
+      "A model's run gives its rows: yield them from an async *run(ctx), or return a list of them.",
+    );
+  }
+  yield* rows as Iterable<Row>;
+}
+
+/**
+ * Declares a model: where the rows of the table it builds, its derived table, come from, and how
+ * they are written into it. Only the model writes that table; apps, dashboards, queries and
+ * scripts read it as any table. Models in one folder are a pipeline, and run in the order they
+ * read each other. The same checks as `<path>.model.yaml` hold.
+ *
+ * A SQL model is one SELECT over the workspace's tables (`sql`). A code model is TypeScript run on
+ * a worker (`output` and `run`): its rows come from what the code yields, and its columns from
+ * `output`.
+ */
+export function defineModel(options: SqlModelOptions): ResourceDefinition;
+export function defineModel<Output extends z.ZodObject>(
+  options: CodeModelOptions<Output>,
+): CodeModelDefinition;
+export function defineModel(
+  options: SqlModelOptions | CodeModelOptions<z.ZodObject>,
+): ResourceDefinition | CodeModelDefinition {
+  if (!("run" in options) && !("output" in options)) {
+    return resource("model", options, () => compact(bodyOf(options)));
+  }
+  const code = options as CodeModelOptions<z.ZodObject>;
+  const definition = resource("model", code, (entry) =>
+    compact({
+      // What the kind adds is passed on as it is written.
+      ...bodyOf(code, { omit: ["run", "output", "reads", "language", ...CODE_MODEL_USES] }),
+      language: "typescript",
+      entry,
+      output: orderedJsonSchema(code.output, { io: "output" }),
+      reads: code.reads?.map(pathOf),
+      uses: CODE_MODEL_USES.some((name) => code[name] !== undefined)
+        ? compact({
+            connections: code.connections?.map(pathOf),
+            connectionGroups: code.connectionGroups?.map(pathOf),
+            secrets: code.secrets,
+            variables: code.variables?.map(pathOf),
+            sources: code.sources?.map(pathOf),
+          })
+        : undefined,
+    }),
+  );
+  return {
+    ...definition,
+    kind: "model",
+    output: code.output,
+    rows: (ctx: ScriptContext) => oneAtATime(code.run(ctx)),
+  };
 }
 
 /** What `defineEvent` takes: the event's name and the schema of its payload. */

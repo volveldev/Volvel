@@ -476,3 +476,115 @@ from orders group by region`,
     expect((await alice.get(`${ws()}/rows/sales/by-day`)).body.items).toHaveLength(3);
   });
 });
+
+describe("deploying a code model (decision 0017)", () => {
+  // What the tests before left, deployed again so that nothing is taken away.
+  const KEPT = model("sales/by-day", {
+    sql: "select region, max(amount) as total from orders group by region",
+  });
+  const inputs = table("orders", {
+    amount: { type: "number" },
+    region: { type: "text" },
+    placed: { type: "timestamp" },
+    customer: { type: "uuid" },
+  });
+  const output = (properties: Record<string, unknown>) => ({
+    type: "object",
+    properties,
+    "x-order": Object.keys(properties),
+  });
+  const feed = (properties: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+    model("shop/feed", {
+      language: "typescript",
+      entry: "feed",
+      output: output(properties),
+      reads: ["orders"],
+      ...more,
+    });
+
+  test("makes its table from its declared output, with no worker, in the graph's order", async () => {
+    // No worker runs in the tests: the columns are on the manifest.
+    const deployed = await deploy([
+      KEPT,
+      inputs,
+      model("shop/totals", {
+        sql: 'select region, sum(amount) as total from "shop/feed" group by 1',
+      }),
+      feed(
+        {
+          order_no: { type: "integer", minimum: -9007199254740991 },
+          region: { type: "string" },
+          amount: { type: "number" },
+          placed: { anyOf: [{ type: "string", format: "date-time" }, { type: "null" }] },
+          day: { type: ["string", "null"], format: "date" },
+          paid: { type: "boolean" },
+          customer: { type: "string", format: "uuid" },
+          lines: { type: "array", items: { type: "object" } },
+        },
+        {
+          writeMode: "merge",
+          mergeKey: ["order_no"],
+          columns: { customer: { references: "orders" }, amount: { description: "In cents." } },
+        },
+      ),
+    ]);
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+    const { row, columns } = await catalogOf("shop/feed");
+    expect(row.built_by).toBe("shop/feed");
+    expect(columns.map((one) => [one.name, one.type])).toEqual([
+      ["order_no", "integer"],
+      ["region", "text"],
+      ["amount", "number"],
+      ["placed", "timestamp"],
+      ["day", "date"],
+      ["paid", "boolean"],
+      ["customer", "reference"],
+      ["lines", "json"],
+    ]);
+    // The SQL model that reads it is described from the table its output made.
+    expect((await catalogOf("shop/totals")).columns.map((one) => [one.name, one.type])).toEqual([
+      ["region", "text"],
+      ["total", "number"],
+    ]);
+    const lineage = await alice.get(`${ws()}/tables/shop/feed`);
+    expect(lineage.status, JSON.stringify(lineage.body)).toBe(200);
+    expect(lineage.body.builtBy).toBe("shop/feed");
+  });
+
+  test("a change of output adds, widens and retires columns as a SELECT's change does", async () => {
+    const changed = await deploy([
+      KEPT,
+      inputs,
+      feed({
+        order_no: { type: "number" },
+        region: { type: "string" },
+        note: { type: "string" },
+      }),
+    ]);
+    expect(changed.status, JSON.stringify(changed.body)).toBe(201);
+    const { columns } = await catalogOf("shop/feed");
+    const active = columns.filter((one) => one.status === "active");
+    expect(active.map((one) => [one.name, one.type])).toEqual([
+      ["order_no", "number"],
+      ["region", "text"],
+      ["note", "text"],
+    ]);
+    expect(columns.filter((one) => one.status === "retired").map((one) => one.name)).toEqual(
+      expect.arrayContaining(["amount", "placed", "paid"]),
+    );
+  });
+
+  test("an output a column cannot hold, or code beside SQL, is refused in the check's words", async () => {
+    const untyped = await deploy([inputs, feed({ order_no: { type: "integer" }, payload: {} })]);
+    expect(untyped.status, JSON.stringify(untyped.body)).toBe(400);
+    expect(JSON.stringify(untyped.body)).toContain(
+      "`payload` declares no type a column can hold. Declare it as a number, a string, a boolean, z.iso.datetime(), z.iso.date(), z.uuid(), an object or an array.",
+    );
+    const both = await deploy([
+      inputs,
+      feed({ order_no: { type: "integer" } }, { sql: "select 1 as order_no" }),
+    ]);
+    expect(both.status, JSON.stringify(both.body)).toBe(400);
+    expect(JSON.stringify(both.body)).toContain("A code model's rows come from its code");
+  });
+});

@@ -6,7 +6,7 @@
  * deploy code.
  */
 import { isFeedbackTable } from "@volvel/docs-engine";
-import type { DashboardBody, InterfaceBody } from "@volvel/manifest";
+import { type DashboardBody, type InterfaceBody, isCodeModel, MODEL_KIND } from "@volvel/manifest";
 import { deployDrafts, deriveSchemas, isCodeKind, saveDraft } from "./authoring.js";
 import { forbidden, HttpError } from "./errors.js";
 import type { RequestContext, WorkspaceRef } from "./http.js";
@@ -154,12 +154,12 @@ export async function mayDraft(
  * Saves a draft as `caller`, with every check the editor's save makes, in its order:
  *
  * 1. `resource:write`, or `interface:write` or `doc:write` alone for those kinds;
- * 2. `code:write` and the tenant's switch for a script, connector or trigger source;
+ * 2. `code:write` and the tenant's switch for a script, connector, trigger source or code model;
  * 3. the standing check: no SQL, data source or access the caller does not hold;
  * 4. `saveDraft`, through the caller's write path: a dev workspace, not `core/`, `path_taken`,
  *    the kind's schema, and the revision;
- * 5. for a script, a worker reads its input and output (`schemaTaskId`); for an interface or a
- *    dashboard, what is wrong with it is returned.
+ * 5. for a script, a worker reads its input and output, and for a code model its output
+ *    (`schemaTaskId`); for an interface or a dashboard, what is wrong with it is returned.
  */
 export async function saveDraftAs(
   kernel: Kernel,
@@ -168,7 +168,7 @@ export async function saveDraftAs(
   input: DraftSave,
 ) {
   const { full } = await mayDraft(kernel, caller, workspace, input);
-  if (isCodeKind(input.kind)) await mayWriteCode(kernel, caller, workspace);
+  if (isCodeKind(input.kind, input.body)) await mayWriteCode(kernel, caller, workspace);
   await requireStanding(kernel, caller, workspace, [
     { kind: input.kind, path: input.path, body: input.body, deleted: input.deleted },
   ]);
@@ -187,7 +187,8 @@ export async function saveDraftAs(
     }),
   );
   const schemaTaskId =
-    input.kind === "script" && !input.deleted
+    (input.kind === "script" || (input.kind === MODEL_KIND && isCodeModel(input.body))) &&
+    !input.deleted
       ? await deriveSchemas(kernel, workspace, caller.principal, saved.draft)
       : undefined;
   const problems = input.deleted

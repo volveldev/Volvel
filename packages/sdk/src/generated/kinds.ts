@@ -1261,8 +1261,53 @@ export type InterfaceBody = {
 export type ModelBody = {
   /** What it is for, in plain text. */
   description?: string;
-  /** One SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line. */
-  sql: string;
+  /** What the model is written in. `sql`, the default, is one SELECT under `sql`. `typescript` is code that yields the rows, run on a worker, with the columns its `output` declares. */
+  language?: "sql" | "typescript";
+  /** For a SQL model: one SELECT. Its columns are the derived table's, each named as it is to be called (`sum(amount) as total`). A table, or another model's derived table, is named by its path, in double quotes when it has a `/` or a `-`. It reads every row of what it names. In a file it is written as a block, `sql: |`, so that a problem is reported on its line. */
+  sql?: string;
+  /** For a code model: the name its code is exported under in the bundle. The build writes it. A model kept as files has none written: its code is the `.ts` beside it. */
+  entry?: string;
+  /** For a code model: the JSON Schema of one row its code yields, an object whose properties are the derived table's columns, in their order. Written by the build from the `output` zod declares, or read from the code when it is saved in the console. Each property is a column: an integer, a number, a boolean, a string (a date-time, a date or a uuid by its `format`, else text), or json for an object, an array or a mix of types. Every column may be empty. */
+  output?: Record<string, unknown>;
+  /** Set when `output` was read from the code's own `output` export, which the console then shows and does not let be edited by hand. */
+  schemaSource?: "code";
+  /** For a code model: the tables and derived tables its code reads, by path. They are its inputs on the graph, so it runs after the models it reads, and an `inputs` trigger watches them. Its code may read only these. */
+  reads?: string[];
+  /** For a code model: the connections, secrets, variables and data sources its code may read at run time, as a script's. It never writes a table: its rows are what it yields. */
+  uses?: {
+    /** Connections the code may use, by path. */
+    connections?: string[];
+    /** Connection groups the code may pick a member of at run time. */
+    connectionGroups?: string[];
+    /** Secrets of the workspace the code may read, by name. */
+    secrets?: string[];
+    /** Variables the code may read, by path. */
+    variables?: string[];
+    /** External data sources the code reads. */
+    sources?: string[];
+  };
+  /** For a code model: the worker pool its code runs on, for code that must run in a particular place, such as inside a client's network. Without it, any worker of the default pool runs it. */
+  worker?: string;
+  /** For a code model: how long its code may take, in seconds, before it is stopped and the run fails. Default 900. */
+  timeoutSeconds?: number;
+  /** For a code model: the most memory its code may use, in MB. Default 512. Past it, the run fails. */
+  memoryMb?: number;
+  /** For a code model: how many more times its code is run when it fails, and how long between. A try runs the code again from nothing. Left out, a failure is not tried again. */
+  retries?: {
+    /** How many more times a failed run of the code is tried. 0 tries it once. */
+    limit: number;
+    /** How long to wait before a try, in seconds. Default 30. */
+    delaySeconds?: number;
+    /** Whether the wait doubles with each try. Default true. */
+    backoff?: boolean;
+  };
+  /** The TypeScript the resource was written as, for a resource managed in the console. Its default export is what runs. */
+  source?: {
+    /** The language it is written in. Only `typescript`. */
+    language: "typescript";
+    /** The code itself. It may import the SDK and `node:` modules only. */
+    code: string;
+  };
   /** How a run writes. `replace` puts the SELECT's rows in place of all the rows there were, `append` adds them to the rows there are, and `merge` adds a row whose `mergeKey` is new and changes the row that has it. Default `replace`. */
   writeMode?: "replace" | "append" | "merge";
   /** For `merge`: the columns that say which row a row of the SELECT is. A row with the same values in them is changed, not added. Only `merge` takes a key. */
