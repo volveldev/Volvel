@@ -1,0 +1,38 @@
+schemaVersion: 1
+body:
+  description: "Each line of each VetSupply order, flattened from the orders as the API gave them: what was ordered, by which clinic, and what it cost, in cents."
+  sql: |
+    select o.order_id,
+        lower(replace(o.payload ->> 'account', 'FERNHILL-', '')) as clinic,
+        o.payload ->> 'status' as status,
+        (o.payload ->> 'placed_at')::timestamptz as placed_at,
+        (o.payload #>> '{delivery,eta}')::date as eta,
+        l.sku,
+        l.quantity,
+        l.unit_price_cents,
+        l.quantity * l.unit_price_cents as line_cents
+      from "supplies/vetsupply_orders" o
+      cross join lateral jsonb_to_recordset(o.payload -> 'lines')
+        as l(sku text, quantity integer, unit_price_cents integer)
+  columns:
+    order_id:
+      description: "VetSupply's ID for the order."
+    clinic:
+      description: "The clinic that ordered: northside, riverside or hilltop."
+    status:
+      description: "The order's status at VetSupply: placed, shipped, delivered or cancelled."
+    eta:
+      description: When VetSupply expects to deliver it. Empty for a cancelled order, and for one not yet given a date.
+    line_cents:
+      description: The line's quantity times its unit price, in cents.
+  tests:
+    - type: not_null
+      column: order_id
+    - type: not_null
+      column: sku
+    - type: accepted_values
+      column: clinic
+      values:
+        - northside
+        - riverside
+        - hilltop

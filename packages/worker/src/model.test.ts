@@ -1,5 +1,5 @@
 import type { ScriptContext } from "@volvel/sdk";
-import { z } from "@volvel/sdk";
+import { raw, z } from "@volvel/sdk";
 import { describe, expect, test } from "vitest";
 import { allowedCall, type Job } from "./context.js";
 import { checkedRows, codeModelOf, modelContext, previewModel } from "./model.js";
@@ -46,6 +46,44 @@ describe("a code model's rows", () => {
     });
     await expect(all(checkedRows(bad, ctx))).rejects.toThrow(
       "Row 2 does not match the model's output: `amount` Invalid input: expected number, received string.",
+    );
+  });
+
+  test("of a raw landing are each item as it came, with the key its code names, and an item with no key is named (#518)", async () => {
+    const landed = codeModelOf(
+      {
+        feed: {
+          output: raw({ key: "order_id", from: "id" }),
+          rows: async function* () {
+            yield { id: "VSD-1", lines: [{ sku: "A", quantity: 2 }], delivery: null };
+            yield { id: 7, status: "placed" };
+          },
+        },
+      },
+      "feed",
+    );
+    expect(await all(checkedRows(landed, ctx))).toEqual([
+      {
+        order_id: "VSD-1",
+        payload: { id: "VSD-1", lines: [{ sku: "A", quantity: 2 }], delivery: null },
+        received_at: expect.any(String),
+      },
+      { order_id: "7", payload: { id: 7, status: "placed" }, received_at: expect.any(String) },
+    ]);
+    const keyless = codeModelOf(
+      {
+        feed: {
+          output: raw({ key: "order_id", from: "id" }),
+          rows: async function* () {
+            yield { id: "VSD-1" };
+            yield { status: "placed" };
+          },
+        },
+      },
+      "feed",
+    );
+    await expect(all(checkedRows(keyless, ctx))).rejects.toThrow(
+      "Row 2 does not match the model's output: `id` is missing: the key `order_id` is read from it.",
     );
   });
 

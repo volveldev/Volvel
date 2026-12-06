@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import type { ScriptContext } from "./context.js";
-import { defineModel, defineScript, defineTable, jsonSchemaOf, z } from "./index.js";
+import { defineModel, defineScript, defineTable, jsonSchemaOf, raw, z } from "./index.js";
+
+// biome-ignore lint/suspicious/noExplicitAny: schemas are inspected freely
+type Any = any;
 
 const ctx = {} as ScriptContext;
 
@@ -77,6 +80,68 @@ describe("a code model (decision 0017)", () => {
   test("a SQL model is built as before", () => {
     const daily = defineModel({ path: "sales/daily", sql: "select 1 as x\n" });
     expect(daily.toManifest("daily").body).toEqual({ sql: "select 1 as x\n" });
+  });
+});
+
+describe("a raw landing (#518): each item as it comes, in a json column", () => {
+  const order = {
+    id: "VSD-800001",
+    status: "delivered",
+    lines: [{ sku: "VAC-DHPP", quantity: 6 }],
+    delivery: null,
+  };
+
+  test("is one row per item: its key read from the field the code names, the item, and when it came", () => {
+    const keyed = raw({ key: "order_id", from: "id" });
+    const parsed = keyed.safeParse(order);
+    expect(parsed.success).toBe(true);
+    expect(parsed.data).toEqual({
+      order_id: "VSD-800001",
+      payload: order,
+      received_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+    });
+    // A number is kept as its digits; the key's own name is the field when `from` is left out.
+    expect(raw({ key: "n" }).safeParse({ n: 42, a: [1] }).data).toMatchObject({
+      n: "42",
+      payload: { n: 42, a: [1] },
+    });
+    // With no key, the item and the time only.
+    expect(Object.keys(raw().safeParse({ a: 1 }).data ?? {})).toEqual(["payload", "received_at"]);
+  });
+
+  test("declares its columns as the one type map reads them: text, json and a time", () => {
+    const feed = defineModel({
+      path: "supplies/orders",
+      output: raw({ key: "order_id", from: "id" }),
+      writeMode: "merge",
+      mergeKey: ["order_id"],
+      run: () => [order],
+    });
+    const output = feed.toManifest("orders").body.output as Record<string, Any>;
+    expect(output["x-order"]).toEqual(["order_id", "payload", "received_at"]);
+    expect(output.properties.order_id).toEqual({ type: "string" });
+    expect(output.properties.payload).toMatchObject({ type: "object" });
+    expect(output.properties.received_at).toMatchObject({ type: "string", format: "date-time" });
+    expect(Object.keys(raw().toJSONSchema().properties as object)).toEqual([
+      "payload",
+      "received_at",
+    ]);
+  });
+
+  test("says which item has no key, and which is not an object", () => {
+    const keyed = raw({ key: "order_id", from: "id" });
+    const missing = keyed.safeParse({ status: "placed" });
+    expect(missing.error?.issues[0]).toMatchObject({
+      path: ["id"],
+      message: "is missing: the key `order_id` is read from it",
+    });
+    expect(keyed.safeParse({ id: null }).success).toBe(false);
+    expect(keyed.safeParse([order]).error?.issues[0]?.message).toBe(
+      "is a list: a raw model's code gives each item as an object",
+    );
+    expect(raw().safeParse("text").error?.issues[0]?.message).toBe(
+      "is a string: a raw model's code gives each item as an object",
+    );
   });
 });
 
