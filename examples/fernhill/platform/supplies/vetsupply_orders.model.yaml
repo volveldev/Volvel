@@ -1,0 +1,20 @@
+schemaVersion: 1
+body:
+  language: typescript
+  description: "VetSupply's orders as its API gives them, one order a row: the whole order in payload, merged on the order's ID."
+  uses:
+    connections:
+      - supplier
+  writeMode: merge
+  mergeKey:
+    - order_id
+  columns:
+    order_id:
+      description: "VetSupply's ID for the order: VSD- and six digits."
+    payload:
+      description: "The order as the API gave it, with its lines and its delivery. supplies/order_lines flattens it."
+    received_at:
+      description: When the model last read the order from VetSupply.
+  tests:
+    - type: not_null
+      column: order_id
