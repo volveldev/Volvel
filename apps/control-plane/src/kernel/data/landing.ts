@@ -735,7 +735,16 @@ export async function sweepLanding(kernel: Kernel): Promise<number> {
     .orderBy("id")
     .limit(500)
     .execute()) as LandedRows[];
-  let done = await settle(kernel, open);
+  // And the last session of each model run still under way that ended without its rows being
+  // written (an abort, a lapse): once its job is over for good, the run fails in its words.
+  const stopped = (await sql<LandedRows>`
+    select distinct on (s.model_run_id) s.* from landing_session s
+    join model_run m on m.id = s.model_run_id and m.status in ('queued', 'running')
+    where s.created_at > now() - interval '2 days'
+    order by s.model_run_id, s.id desc
+    limit 500
+  `.execute(kernel.db)).rows.filter((one) => one.status === "failed" || one.status === "dropped");
+  let done = await settle(kernel, [...open, ...stopped]);
   // Ended, or committed for a run that ended without writing them (a write lost with its replica).
   const over = await sql<{ id: string; location: string | null }>`
     select s.id, s.location from landing_session s
