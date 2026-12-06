@@ -23,7 +23,13 @@ import type { Trx } from "../audit.js";
 import { badRequest } from "../errors.js";
 import type { AppliedResource } from "../kinds.js";
 import { modelIssue } from "../models.js";
-import { applyTable, loadCatalog, type TableKey, workspaceSchema } from "./apply.js";
+import {
+  applyTable,
+  type DerivedTable,
+  loadCatalog,
+  type TableKey,
+  workspaceSchema,
+} from "./apply.js";
 import type { CatalogTable, Step } from "./plan.js";
 import { querySchema } from "./query/view-name.js";
 
@@ -355,9 +361,9 @@ type HistoryColumn = (typeof HISTORY_COLUMNS)[number];
  * a merge or another mode becoming a history (decision 0020 §10). Each is a constant default, so
  * Postgres adds the column without writing a row; the default is dropped again at once.
  */
-export const HISTORY_FILL: Partial<Record<string, "now" | true>> = {
+export const HISTORY_FILL: NonNullable<DerivedTable["fill"]> = {
   valid_from: "now",
-  is_current: true,
+  is_current: "true",
 };
 
 /**

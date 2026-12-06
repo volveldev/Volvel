@@ -168,8 +168,11 @@ export interface DerivedTable {
    * What the rows already there hold in a column the change adds or brings back, by the column's
    * name: the deploy's time, or a value. A history model's columns, when a table becomes one.
    */
-  fill?: Partial<Record<string, "now" | true>>;
+  fill?: Partial<Record<string, keyof typeof FILLS>>;
 }
+
+/** What a column the change adds or brings back is filled with, as SQL: a fixed few. */
+const FILLS = { now: "now()", true: "true" } as const;
 
 /** A model's key, as its table's unique index holds it (decision 0013 §5, decision 0020 §2). */
 export interface TableKey {
@@ -410,7 +413,7 @@ async function applyStep(
       // A constant default: Postgres keeps it beside the table and writes no row, so readers
       // wait only for the moment the column is added (decision 0020 §10). Dropped at once: the
       // rows written from now on are given their value by whoever writes them.
-      const value = filled === "now" ? sql`now()` : sql`${sql.lit(filled)}`;
+      const value = sql.raw(FILLS[filled]);
       await sql`alter table ${target} add column ${columnDefinition(column)} default ${value}`.execute(
         trx,
       );
@@ -483,11 +486,11 @@ async function applyStep(
         .set({ status: "active", retired_at: null })
         .where("id", "=", column.id)
         .execute();
-      if (fill?.[step.name] !== undefined) {
+      const filled = fill?.[step.name];
+      if (filled !== undefined) {
         // Rows written while it was retired hold nothing in it: a history model that was
         // another mode for a while. Only those rows are written.
-        const filled = fill[step.name];
-        const value = filled === "now" ? sql`now()` : sql`${sql.lit(filled)}`;
+        const value = sql.raw(FILLS[filled]);
         await sql`update ${target} set ${physical} = ${value} where ${physical} is null`.execute(
           trx,
         );
