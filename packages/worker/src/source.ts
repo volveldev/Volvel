@@ -90,6 +90,8 @@ export interface Watermark {
    * the lookback, and includes it (decision 0019 §2).
    */
   included?: boolean;
+  /** Read only the rows before this value, excluded: a backfill's slice ends at its last day's end (decision 0019 §6). */
+  before?: string;
   /**
    * For a time without a time zone read in a zone: `after` and the high mark are moments
    * (`timestamptz`), and the column's own values are compared as the moment they are in it.
@@ -435,14 +437,20 @@ export function openSourceReader(
           }
           // The bound is turned into the column's own time, not the column into a moment, so an
           // index on the column still serves the read.
-          const bound = past?.zone ? `($1::timestamptz at time zone ${literal(past.zone)})` : "$1";
-          const where =
-            past?.after != null
-              ? ` where ${ident(past.column)} ${past.included ? ">=" : ">"} ${bound}`
-              : "";
+          const bound = (n: number) =>
+            past?.zone ? `($${n}::timestamptz at time zone ${literal(past.zone)})` : `$${n}`;
+          const params = past?.after != null ? [past.after] : [];
+          const where: string[] = [];
+          if (past?.after != null) {
+            where.push(`${ident(past.column)} ${past.included ? ">=" : ">"} ${bound(1)}`);
+          }
+          if (past?.before != null) {
+            params.push(past.before);
+            where.push(`${ident(past.column)} < ${bound(params.length)}`);
+          }
           await db.query(
-            `declare vx_read no scroll cursor for select ${columns.map(selected).join(", ")} from ${from(table)}${where}`,
-            past?.after != null ? [past.after] : [],
+            `declare vx_read no scroll cursor for select ${columns.map(selected).join(", ")} from ${from(table)}${where.length > 0 ? ` where ${where.join(" and ")}` : ""}`,
+            params,
           );
           let rows = 0;
           for (;;) {

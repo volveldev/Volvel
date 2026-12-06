@@ -152,7 +152,7 @@ The platform builds the window between the SELECT and the cap (`model-run.ts:338
 
 ### 6. Backfill
 
-- **A backfill is one pipeline run** with a range and a slice: `from` and `to` (dates, both included), and `slice` of `day`, `week` (Monday to Sunday) or `month`. `volvel run <model> --from 2026-03-01 --to 2026-03-31 [--slice day] [--downstream]`, and the same fields on `POST …/models/run`. Slices start at midnight UTC; the first and last slices are cut to the range.
+- **A backfill is one pipeline run** with a range and a slice: `from` and `to` (dates, both included), and `slice` of `day`, `week` (Monday to Sunday) or `month`. `volvel run <model> --from 2026-03-01 --until 2026-03-31 [--slice day] [--downstream]`, and `range: { from, to }` with `slice` beside it on `POST …/models/run`. The range has a field of its own, and the CLI's last day is `--until`, because `to` and `--to` already name the models a run goes to (#524). Slices start at midnight UTC; the first and last slices are cut to the range.
 - **Only an incremental model with a timestamp or date `by`** can be backfilled. Others are refused with words: a full model reads everything anyway, and an integer has no days.
 - **Each slice is a model run** whose window is the slice: `[slice start, slice end)`, with no lookback. Its rows, tests, cap and write are those of any run: `MODEL_ROWS_MOST` holds per slice.
 - **Order:** oldest first. Slice *k* of a model waits for slice *k − 1* of the same model (its `after`). So one run of a model at a time (decision 0014 §4) holds without a new rule, and the queue's lock per model is kept as it is.

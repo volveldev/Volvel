@@ -2,7 +2,7 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PipelineRunPage } from "./pipelines/PipelineRunPage.tsx";
-import { askedFor } from "./pipelines/runs.ts";
+import { askedFor, rangeWords } from "./pipelines/runs.ts";
 import { answer, show } from "./testing.tsx";
 
 /**
@@ -149,6 +149,82 @@ test("what a run asked for, in words", () => {
   expect(askedFor({ ...run, to: ["c"] })).toBe("a, to c");
   expect(askedFor({ ...run, models: ["a", "b"] })).toBe("a and b");
   expect(askedFor({ ...run, fullRefresh: true })).toBe("a, as a full refresh");
+  // A backfill says its range as the run log does (decision 0019 §7).
+  expect(askedFor({ ...run, range: { from: "2026-03-01", to: "2026-03-31", slice: "day" } })).toBe(
+    "a, as a backfill, 1 to 31 March 2026, by day",
+  );
+  expect(rangeWords({ from: "2026-01-05", to: "2026-03-31", slice: "week" })).toBe(
+    "5 January to 31 March 2026, by week",
+  );
+  expect(rangeWords({ from: "2025-12-01", to: "2026-01-31", slice: "month" })).toBe(
+    "1 December 2025 to 31 January 2026, by month",
+  );
+  expect(rangeWords({ from: "2026-03-04", to: "2026-03-04", slice: "day" })).toBe(
+    "4 March 2026, by day",
+  );
+});
+
+test("a backfill lists each slice by its days, draws a model once, and retries one slice", async () => {
+  const slice = (at: number) => ({
+    at,
+    from: `2026-03-0${at + 1}`,
+    to: `2026-03-0${at + 1}`,
+  });
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: {
+        ...pipelineRun,
+        model: "sales/daily",
+        models: ["sales/daily"],
+        downstream: false,
+        range: { from: "2026-03-01", to: "2026-03-03", slice: "day" },
+        error: '2 model runs did not succeed. "sales/daily", 2026-03-02: It failed.',
+      },
+      modelRuns: [
+        modelRun({ id: "s0", path: "sales/daily", slice: slice(0) }),
+        modelRun({
+          id: "s1",
+          path: "sales/daily",
+          position: 1,
+          slice: slice(1),
+          status: "failed",
+          after: ["s0"],
+          error: { code: "internal", message: "It failed." },
+        }),
+        modelRun({
+          id: "s2",
+          path: "sales/daily",
+          position: 2,
+          slice: slice(2),
+          status: "blocked",
+          after: ["s1"],
+          startedAt: null,
+          error: {
+            code: "blocked",
+            message:
+              "The slice before it, 2026-03-02, did not succeed, so it was not run. Its rows are as they were. A retry of what failed runs it.",
+          },
+        }),
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" />);
+  expect(
+    await screen.findByText("Asked for sales/daily, as a backfill, 1 to 3 March 2026, by day"),
+  ).toBeTruthy();
+  const list = screen.getByRole("grid", { name: "Model runs in run order" });
+  expect(within(list).getByText("sales/daily 2026-03-01")).toBeTruthy();
+  expect(within(list).getByText("After sales/daily 2026-03-02")).toBeTruthy();
+  // The failed slice is shown, named by its days.
+  const panel = screen.getByRole("region", { name: /sales\/daily 2026-03-02/ });
+  expect(within(panel).getByText("2026-03-02: it reads and writes these days alone")).toBeTruthy();
+  fireEvent.click(within(panel).getByRole("button", { name: /Retry this slice/ }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Retry sales/daily 2026-03-02?")).toBeTruthy();
+  await answer("Retry");
+  await waitFor(() => expect(posted()).toHaveLength(1));
+  expect(posted()[0]?.body).toEqual({ model: "sales/daily", slice: 1 });
 });
 
 test("an incremental model's run says which rows it read and the highest value it kept (#522)", async () => {

@@ -1,10 +1,11 @@
 import { isId, sql } from "@volvel/db";
 import { isExtractModel, MODEL_KIND, type ModelBody, type ModelExtract } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
+import { rangeOf, slicesOf } from "../backfill.js";
 import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
-import { boundsOf, lookbackOf, modelTarget, RunStopped } from "./model-run.js";
+import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
 import { lastDescriptions, refKey } from "./source-descriptions.js";
 
 /**
@@ -85,16 +86,32 @@ export async function startExtract(
     }
     const sourceOf = new Map(shape.columns.map((column) => [column.name, column]));
     // A full refresh reads every row (decision 0019 §5); so does the first run of an empty table.
-    const full = run.pipeline_run_id
-      ? ((
-          await kernel.db
-            .selectFrom("pipeline_run")
-            .select("full_refresh")
-            .where("id", "=", run.pipeline_run_id)
-            .executeTakeFirst()
-        )?.full_refresh ?? false)
-      : false;
-    let window: { by: string; from: string | null; past?: Record<string, string> } | undefined;
+    // A backfill's slice reads its days alone (§6).
+    const pipeline = run.pipeline_run_id
+      ? await kernel.db
+          .selectFrom("pipeline_run")
+          .select(["full_refresh", "range_from", "range_to", "slice"])
+          .where("id", "=", run.pipeline_run_id)
+          .executeTakeFirst()
+      : undefined;
+    const full = pipeline?.full_refresh ?? false;
+    const range = pipeline && run.slice !== null ? rangeOf(pipeline) : undefined;
+    const slice = range ? slicesOf(range)[run.slice as number] : undefined;
+    if (run.slice !== null && !slice) {
+      throw new RunStopped(
+        "failed",
+        "no_slice",
+        `Its pipeline run has no range for the slice it was to read. Start the backfill again. ${KEPT}`,
+      );
+    }
+    let window:
+      | {
+          by: string;
+          from: string | null;
+          to: string | null;
+          past?: { column: string; after: string; before?: string; zone?: string };
+        }
+      | undefined;
     if (body.incremental) {
       const { by, lookback } = lookbackOf(body, target.columns);
       const read = sourceOf.get(by.name);
@@ -105,22 +122,40 @@ export async function startExtract(
           `The extract no longer copies a column "${by.name}" to read new rows by: deploy the model again. ${KEPT}`,
         );
       }
-      const bounds = full
-        ? undefined
-        : await boundsOf(store.owner, run.workspace_id, target.table.physicalName, by, lookback);
+      if (slice && lookback.type === "integer") {
+        throw new RunStopped(
+          "failed",
+          "not_sliced",
+          `The model "${target.path}" reads new rows by "${by.name}", an integer, which has no days to cut a range into. Run it whole instead. ${KEPT}`,
+        );
+      }
+      const bounds = slice
+        ? await sliceBounds(store.owner, slice, by)
+        : full
+          ? undefined
+          : await boundsOf(store.owner, run.workspace_id, target.table.physicalName, by, lookback);
       window = {
         by: by.name,
         from: bounds?.from ?? null,
+        // A slice's end is known now; a watermark's is the snapshot's highest value, once read.
+        to: slice && bounds ? bounds.to : null,
         ...(bounds
           ? {
               past: {
                 column: read.source,
                 after: bounds.from,
+                ...(slice && bounds.to ? { before: bounds.to } : {}),
                 ...(read.conversion === "zone" ? { zone: read.zone ?? "UTC" } : {}),
               },
             }
           : {}),
       };
+    } else if (slice) {
+      throw new RunStopped(
+        "failed",
+        "not_incremental",
+        `The model "${target.path}" is no longer incremental, so it has no slice of a range to read. Run it whole instead. ${KEPT}`,
+      );
     }
     // The key a refused value's row is named by: the merge key, else the source's own key.
     const keyed = (body.mergeKey ?? [])
@@ -156,7 +191,12 @@ export async function startExtract(
         .set({
           snapshot: JSON.stringify({ source, table, at: null, rows: null }),
           ...(window
-            ? { window_by: window.by, window_from: window.from, window_to: null, watermark: null }
+            ? {
+                window_by: window.by,
+                window_from: window.from,
+                window_to: window.to,
+                watermark: null,
+              }
             : {}),
         })
         .where("id", "=", run.id)
@@ -272,7 +312,7 @@ onTaskEnded("extract", async (kernel, task, outcome, db) => {
       .updateTable("model_run")
       .set({
         snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows })}::jsonb`,
-        window_to: sql`case when window_from is not null then ${high}::text else window_to end`,
+        window_to: sql`case when window_from is not null and slice is null then ${high}::text else window_to end`,
       })
       .where("id", "=", runId)
       .execute();

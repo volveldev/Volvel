@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
-import { HEARTBEAT_SECONDS } from "@volvel/db";
+import { HEARTBEAT_SECONDS, sql } from "@volvel/db";
 import { Type } from "typebox";
 import { type Principal, SYSTEM, writeAudit } from "../kernel/audit.js";
 import {
@@ -38,7 +38,10 @@ import {
   claimRun,
   completeRun,
   failRun,
+  isModelWork,
   MAX_TAGS,
+  PREVIEW_CAPS,
+  PREVIEW_TRIGGER,
   queueName,
   readPayload,
   runnable,
@@ -76,6 +79,24 @@ const Job = Type.Object({
   attempt: Attempt,
   workspaceId: Id,
   script: Type.Object({ path: Type.String(), entry: Type.String() }),
+  model: Type.Optional(
+    Type.Literal(true, {
+      description:
+        "A code model's run (decision 0017): `script.entry` exports the model's `rows(ctx)` and " +
+        "`output`. Check each row against `output`, and land the rows under the run's attempt " +
+        "(`/worker/runs/:id/landing`), or with `preview`, return them as the run's output.",
+    }),
+  ),
+  preview: Type.Optional(
+    Type.Object(
+      { rows: Type.Integer(), bytes: Type.Integer() },
+      {
+        description:
+          "A preview of a code model's draft (decision 0017 §8): land nothing, and return at " +
+          "most `rows` rows, at most `bytes` as JSON, as `{ rows, stopped }`.",
+      },
+    ),
+  ),
   input: Type.Unknown(),
   bundle: Type.Object({ id: Id, digest: Type.String() }),
   timeoutSeconds: Type.Integer(),
@@ -239,6 +260,26 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       return user ? "end_user" : undefined;
     }
 
+    /** Adds what one read of a code model's code returned to its model run's rows read. */
+    async function countRead(modelRunId: string, table: string, op: string, result: unknown) {
+      const rows =
+        op === "get"
+          ? result
+            ? 1
+            : 0
+          : Array.isArray((result as { items?: unknown[] } | null)?.items)
+            ? (result as { items: unknown[] }).items.length
+            : Array.isArray((result as { rows?: unknown[] } | null)?.rows)
+              ? (result as { rows: unknown[] }).rows.length
+              : 0;
+      if (rows === 0) return;
+      await sql`
+        update model_run set rows_read = coalesce(rows_read, '{}'::jsonb)
+          || jsonb_build_object(${table}::text, coalesce((rows_read ->> ${table})::bigint, 0) + ${rows})
+        where id = ${modelRunId}
+      `.execute(db);
+    }
+
     async function pinned(scope: Parameters<typeof activeRun>[1], runId: string, attempt: number) {
       const run = await activeRun(db, scope, runId, attempt);
       const bundle = await db
@@ -246,8 +287,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         .select(["id", "storage_key"])
         .where("id", "=", run.bundle_id)
         .executeTakeFirstOrThrow();
-      const body = await runnable(kernel, bundle, run.script_path);
-      if (!body) throw notFound("The script");
+      const body = await runnable(kernel, bundle, run.script_path, isModelWork(run));
+      if (!body) throw notFound(isModelWork(run) ? "The model" : "The script");
       // A step of a flow may hand its script things the script does not name itself.
       const handed = (run.trigger_type === "flow" ? run.trigger_detail.grants : undefined) as
         | { connections?: string[]; tables?: string[]; events?: string[] }
@@ -374,7 +415,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               .select(["id", "digest", "storage_key"])
               .where("id", "=", run.bundle_id)
               .executeTakeFirstOrThrow();
-            const manifest = await runnable(kernel, bundle, run.script_path);
+            const model = isModelWork(run);
+            const manifest = await runnable(kernel, bundle, run.script_path, model);
             return {
               job: {
                 kind: "run" as const,
@@ -385,6 +427,8 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   path: run.script_path,
                   entry: manifest?.entry ?? "",
                 },
+                ...(model ? { model: true as const } : {}),
+                ...(run.trigger_type === PREVIEW_TRIGGER ? { preview: PREVIEW_CAPS } : {}),
                 input: await readPayload(kernel, run.input, run.input_ref),
                 bundle: { id: bundle.id, digest: bundle.digest },
                 timeoutSeconds: claimed.timeoutSeconds,
@@ -955,7 +999,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, params, body }) => {
         const { run, may } = await pinned(worker, params.id, body.attempt);
-        if (run.model_run_id) {
+        if (isModelWork(run)) {
           throw forbiddenBecause("A model's code publishes no events: a script or a flow does.");
         }
         if (!may.event(body.event)) {
@@ -1056,7 +1100,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ worker, params, body }) => {
         const { run, body: script, may } = await pinned(worker, params.id, body.attempt);
         // A model's run reads; its rows reach a table only by being landed (decision 0017).
-        if (run.model_run_id && (!["find", "get", "aggregate"].includes(body.op) || body.as)) {
+        if (isModelWork(run) && (!["find", "get", "aggregate"].includes(body.op) || body.as)) {
           throw forbiddenBecause(
             "A model's code reads tables and never writes them: its rows reach its table by being returned.",
           );
@@ -1158,7 +1202,11 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         }
 
         if (!may.table(body.table)) {
-          throw forbiddenBecause(`This needs a declared use of the table "${body.table}".`);
+          throw forbiddenBecause(
+            isModelWork(run)
+              ? `A model's code reads only the tables in its \`reads\`: declare "${body.table}" in \`reads\` to read it.`
+              : `This needs a declared use of the table "${body.table}".`,
+          );
         }
         // The table's path now: the name a script was built with may be from before a rename.
         const tablePath = await pathNow(db, run.workspace_id, body.table, "table");
@@ -1187,7 +1235,10 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         const result = await withData(kernel, run.tenant_id, scope, (data) =>
           perform(data, target, scope, true),
         );
-        await announceScriptRows(kernel, run, tablePath, body.op, result, args.id);
+        // What a model's code read is its run's "rows read", per input (decision 0017 §3).
+        if (run.model_run_id) await countRead(run.model_run_id, body.table, body.op, result);
+        else if (!isModelWork(run))
+          await announceScriptRows(kernel, run, tablePath, body.op, result, args.id);
         return { result };
       },
     );
@@ -1213,7 +1264,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, params, body }) => {
         const { run } = await pinned(worker, params.id, body.attempt);
-        if (run.model_run_id) {
+        if (isModelWork(run)) {
           throw forbiddenBecause("A model's code stores no files: a script or a flow does.");
         }
         const stored = await storeFile(

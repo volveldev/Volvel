@@ -16,6 +16,7 @@ import {
 } from "@volvel/manifest";
 import { type CheckedQuery, incrementalLookback, type Lookback } from "@volvel/sql";
 import type { Trx } from "../audit.js";
+import { rangeOf, type Slice, slicesOf, sliceWords } from "../backfill.js";
 import { HttpError } from "../errors.js";
 import { publishPlatformEvent } from "../flows/events.js";
 import type { Kernel } from "../kernel.js";
@@ -183,7 +184,8 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
       .updateTable("model_run")
       .set({
         statement: prepared.statement,
-        input_marks: JSON.stringify(prepared.marks),
+        // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
+        ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
         write_mode: prepared.mode,
       })
       .where("id", "=", runId)
@@ -228,9 +230,19 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
   const written = outcome.written;
   // Rows read and given are what the plan counted. When tests failed, nothing was kept, so
   // nothing is counted as written.
-  const counted = written ?? outcome.counted;
+  let counted = written ?? outcome.counted;
   // What it read, once the write's transaction knew: kept for a run that stopped after too.
   const ran = prepared?.ran;
+  // Landed rows were read by the worker's code: what it read is what its table calls returned,
+  // counted as they were made (decision 0017 §3).
+  if (session && counted) {
+    counted = {
+      ...counted,
+      read: Object.fromEntries(
+        Object.entries(started.rows_read ?? {}).map(([path, rows]) => [path, Number(rows)]),
+      ),
+    };
+  }
   const finished = await kernel.db
     .updateTable("model_run")
     .set({
@@ -335,6 +347,8 @@ interface Incremental {
   remove?: string;
   /** The SELECT with its window, as a merge's repeated keys are looked for in it. */
   select: string;
+  /** A backfill's slice: the window is the slice, with no lookback (decision 0019 §6). */
+  slice?: Slice;
   /** A history's versions as a window keeps them: it never closes a key it does not read. */
   history?: History;
   /**
@@ -342,7 +356,7 @@ interface Incremental {
    * read was asked for, and its rows are the landed ones, so its insert and SELECT take no bound
    * and only the delete of a replace takes `$1`.
    */
-  fixed?: { from: string };
+  fixed?: { from: string; to?: string };
 }
 
 /** What a run did read, known once its transaction has read the table's highest value. */
@@ -488,8 +502,10 @@ async function prepare(
     model_path: string;
     resource_id: string | null;
     pipeline_run_id: string | null;
-    /** For an extract: the lower bound of the window its worker read, set when it was asked. */
+    slice: number | null;
+    /** For an extract: the bounds of the window its worker read, set when it was asked. */
     window_from?: string | null;
+    window_to?: string | null;
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
@@ -527,16 +543,25 @@ async function prepare(
   }
 
   const schema = workspaceSchema(run.workspace_id);
-  // A full refresh is asked for with the pipeline run, and holds for each model it runs.
-  const full = run.pipeline_run_id
-    ? ((
-        await kernel.db
-          .selectFrom("pipeline_run")
-          .select("full_refresh")
-          .where("id", "=", run.pipeline_run_id)
-          .executeTakeFirst()
-      )?.full_refresh ?? false)
-    : false;
+  // A full refresh is asked for with the pipeline run, and holds for each model it runs. So is a
+  // backfill's range, which says the slice this run reads (decision 0019 §6).
+  const pipeline = run.pipeline_run_id
+    ? await kernel.db
+        .selectFrom("pipeline_run")
+        .select(["full_refresh", "range_from", "range_to", "slice"])
+        .where("id", "=", run.pipeline_run_id)
+        .executeTakeFirst()
+    : undefined;
+  const full = pipeline?.full_refresh ?? false;
+  const range = pipeline && run.slice !== null ? rangeOf(pipeline) : undefined;
+  const slice = range ? slicesOf(range)[run.slice as number] : undefined;
+  if (run.slice !== null && !slice) {
+    throw new RunStopped(
+      "failed",
+      "no_slice",
+      "Its pipeline run has no range for the slice it was to read. Start the backfill again.",
+    );
+  }
   // A history's full refresh is a full read written as history: replacing it would lose every
   // closed version (decision 0020 §6).
   const declared = body.writeMode ?? "replace";
@@ -602,15 +627,25 @@ async function prepare(
     ? columns.find((column) => column.name === body.incremental?.by)
     : undefined;
   let incremental: Incremental | undefined;
-  if (body.incremental && !full && landed && isExtractModel(body) && run.window_from) {
+  // An extract's slice is read by its worker, its days given as the window's bounds; a code
+  // model's rows are its code's, which reads no window.
+  const extractWindow = Boolean(landed && isExtractModel(body) && run.window_from);
+  if (slice && (!body.incremental || (landed && !extractWindow))) {
+    throw new RunStopped(
+      "failed",
+      "not_incremental",
+      `The model "${path}" is no longer incremental, so it has no slice of a range to read. Run it whole instead.`,
+    );
+  }
+  if (body.incremental && !full && extractWindow && run.window_from) {
     // An extract's worker read its window (decision 0019 §9): from the bound it was given, to the
-    // highest value in its snapshot. Its landed rows are the window's, so a merge merges them, a
-    // history keeps them as a window does, and a replace deletes what the table holds from the
-    // lower bound on, which is every row of the source's window.
+    // highest value in its snapshot, or for a backfill's slice, to the slice's end, excluded
+    // (§6). Its landed rows are the window's, so a merge merges them, a history keeps them as a
+    // window does, and a replace deletes what the table holds of the window.
     const { by: column, lookback } = lookbackOf(body, columns);
     const remove =
       mode === "replace"
-        ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}`
+        ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}${slice ? ` and ${q(column.physical)} < $2::${column.type}` : ""}`
         : undefined;
     const windowInsert = insertOf(selectOf(), true);
     const windowHistory = historyFor(selectOf(), true)?.history;
@@ -622,10 +657,18 @@ async function prepare(
       ...(remove ? { remove } : {}),
       ...(windowHistory ? { history: windowHistory } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
-      fixed: { from: run.window_from },
+      fixed: { from: run.window_from, ...(slice && run.window_to ? { to: run.window_to } : {}) },
+      ...(slice ? { slice } : {}),
     };
   } else if (body.incremental && !full && !landed) {
     const { by: column, lookback } = lookbackOf(body, columns);
+    if (slice && lookback.type === "integer") {
+      throw new RunStopped(
+        "failed",
+        "not_sliced",
+        `The model "${path}" reads new rows by "${column.name}", an integer, which has no days to cut a range into. Run it whole instead.`,
+      );
+    }
     // An integer has no upper bound: the statement's snapshot is one (decision 0019 §2).
     const upper = lookback.type !== "integer";
     const windowed = selectOf({ by: column, upper });
@@ -643,6 +686,7 @@ async function prepare(
       ...(remove ? { remove } : {}),
       ...(windowHistory ? { history: windowHistory } : {}),
       statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
+      ...(slice ? { slice } : {}),
     };
   }
 
@@ -843,7 +887,6 @@ const INCREMENTAL_KIND: Record<string, string> = {
   integer: "integer",
   smallint: "integer",
 };
-
 /**
  * The bounds of an incremental run's window, read in its transaction after the lock: the highest
  * value of `by` the table holds, less the lookback, included; and the run's start, excluded. For a
@@ -855,7 +898,10 @@ async function windowOf(
   plan: Prepared,
   incremental: Incremental,
 ): Promise<{ from: string; to: string | null } | undefined> {
-  if (incremental.fixed) return { from: incremental.fixed.from, to: null };
+  if (incremental.fixed) {
+    return { from: incremental.fixed.from, to: incremental.fixed.to ?? null };
+  }
+  if (incremental.slice) return sliceBounds(trx, incremental.slice, incremental.by);
   return boundsOf(
     trx,
     plan.workspaceId,
@@ -890,6 +936,24 @@ export async function boundsOf(
   const row = found.rows[0];
   if (!row?.from) return undefined;
   return { from: row.from, to: row.to };
+}
+
+/**
+ * A backfill's slice as bounds: its days, at midnight UTC (runs set the zone), as the column's
+ * type writes them, whatever the table holds already. The first is included, the last excluded.
+ * Only a date or a timestamp column is cut into slices.
+ */
+export async function sliceBounds(
+  trx: Trx | DataStore["owner"],
+  slice: Slice,
+  by: WrittenColumn,
+): Promise<{ from: string; to: string }> {
+  const type = sql.raw(by.type === "date" ? "date" : "timestamptz");
+  const bounds = await sql<{ from: string; to: string }>`
+    select ${slice.from}::date::${type}::text as "from",
+      ${slice.to}::date::${type}::text as "to"
+  `.execute(trx);
+  return bounds.rows[0] as { from: string; to: string };
 }
 
 /** The highest value of `by` the table holds, read after the write: what the next run starts from. */
@@ -1160,6 +1224,13 @@ async function write(
       const given = history
         ? history.given
         : actual(root.Plans?.find((one) => one["Parent Relationship"] === "Outer"));
+      if (given > most && incremental?.slice) {
+        throw new RunStopped(
+          "failed",
+          "too_many_rows",
+          `Its slice, ${sliceWords(incremental.slice)}, gives more than ${most.toLocaleString("en-US")} rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill by a shorter slice.`,
+        );
+      }
       if (given > most) {
         // A full read of an incremental model by a time or a day is backfilled in slices instead.
         const backfill = Boolean(

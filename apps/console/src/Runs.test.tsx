@@ -510,7 +510,7 @@ test("the bulk cancels count and are offered for what they cancel, never model r
 });
 
 /** The list holds one pipeline run, a model's, and the pipeline run's page answers. */
-function serveModelRun(state = "failed") {
+function serveModelRun(state = "failed", range: unknown = null) {
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     asked.push(address);
     const path = address.split("?")[0] as string;
@@ -572,6 +572,7 @@ function serveModelRun(state = "failed") {
                 createdAt: new Date().toISOString(),
                 startedAt: new Date().toISOString(),
                 finishedAt: state === "running" ? null : new Date().toISOString(),
+                range,
               },
             ],
             nextCursor: null,
@@ -593,6 +594,13 @@ test("a model's run is a row with the model icon, linked to its pipeline run, an
   fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "model" } });
   await waitFor(() => expect(lists().at(-1)).toContain("kind=model"));
   expect(location.search).toContain("kind=model");
+});
+
+test("a backfill is one row, with its range (#524)", async () => {
+  serveModelRun("succeeded", { from: "2026-03-01", to: "2026-03-31", slice: "day" });
+  show(<RunsWorkbench root={root} link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText("Backfill, 1 to 31 March 2026, by day")).toBeTruthy();
+  expect(screen.getAllByRole("link", { name: "sales/daily" })).toHaveLength(1);
 });
 
 test("the pipeline and the table in the address narrow the runs, and can be taken off", async () => {

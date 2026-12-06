@@ -28,6 +28,13 @@ export interface Job {
   memoryMb?: number;
   /** The trace the run is part of, as a W3C `traceparent`. Absent from an older control plane. */
   traceparent?: string;
+  /**
+   * A code model's run (decision 0017): `script.entry` exports the model's `rows(ctx)` and
+   * `output`. Its rows are checked and landed under the run's attempt.
+   */
+  model?: true;
+  /** A preview of a code model's draft: its rows are returned, at most these, and nothing is landed. */
+  preview?: { rows: number; bytes: number };
 }
 
 /** The kinds of task this worker does for the control plane (decision 0001). */
@@ -317,6 +324,8 @@ export function allowedCall(job: Job, method: string, path: string): boolean {
     if (decoded === "." || decoded === "..") return false;
   }
   const [first] = rest.split("/");
+  // A model's code reads: it stores no files and publishes no events (decision 0017 §3).
+  if (job.model && (first === "files" || first === "events")) return false;
   if (method === "GET") {
     return [
       "connections",

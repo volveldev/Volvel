@@ -1,12 +1,15 @@
 import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
-import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { isCodeModel, MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
+import { type BackfillRange, parseDay, rangeOf, slicesOf, sliceWords } from "./backfill.js";
+import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
 import { runModel } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
+import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
 import type { Kernel } from "./kernel.js";
 import { workspaceModelGraph } from "./models.js";
 
@@ -57,6 +60,93 @@ export interface PipelineStart {
   tags?: string[];
   /** Read every row, and replace each table whole, whatever its model's mode (decision 0019 §5). */
   fullRefresh?: boolean | undefined;
+  /**
+   * A backfill (decision 0019 §6): each incremental model by a time or a day runs once for each
+   * slice of the range, oldest first; the others run once, after the last slice of what they read.
+   */
+  range?: BackfillRange | undefined;
+  /**
+   * For a retry of a backfill: the slices of each model to run again. A model not named runs
+   * once, with no slice. Left out, every slice of every model that can be sliced.
+   */
+  slices?: Record<string, number[]> | undefined;
+}
+
+/** Each type of a derived table's column a backfill can cut into days. */
+const SLICED_TYPES = new Set(["timestamp", "date"]);
+
+/**
+ * Which of the models a backfill runs can be run in slices: an incremental SQL model whose `by` is
+ * a time or a day. Refused, in words, for a model asked for that cannot: the rest run once.
+ */
+async function slicedModels(
+  kernel: Kernel,
+  tenantId: string,
+  workspaceId: string,
+  paths: string[],
+  asked: string[],
+  bodies: Map<string, ModelBody>,
+): Promise<Set<string>> {
+  const store = await kernel.data.forTenant(tenantId);
+  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
+    (one) => one.status === "active",
+  );
+  const sliced = new Set<string>();
+  for (const path of paths) {
+    const by = bodies.get(path)?.incremental?.by;
+    const type = by
+      ? catalog
+          .find((one) => one.name === path && one.builtBy)
+          ?.columns.find((column) => column.name === by && column.status === "active")?.type
+      : undefined;
+    if (by && type && SLICED_TYPES.has(type)) {
+      sliced.add(path);
+      continue;
+    }
+    if (!asked.includes(path)) continue;
+    if (!by) {
+      throw badRequest(
+        `"${path}" is not incremental: each run reads every row, so it has no range to backfill. Run it as it is, or make it incremental, reading by a time or a day.`,
+      );
+    }
+    if (!type) {
+      throw badRequest(
+        `"${path}" has no column "${by}" in its table to backfill by: deploy the model again.`,
+      );
+    }
+    throw badRequest(
+      `"${path}" reads new rows by "${by}", ${type === "integer" ? "an integer" : `a ${type}`}, which has no days to cut a range into. A backfill needs a model that reads by a timestamp or a date.`,
+    );
+  }
+  return sliced;
+}
+
+/**
+ * A range a backfill may have: a real first and last day, in order, with no more slices than the
+ * most (`BACKFILL_SLICES_MOST`). Returns how many slices it has.
+ */
+export function checkRange(range: BackfillRange, most: number): number {
+  for (const [name, value] of [
+    ["from", range.from],
+    ["to", range.to],
+  ] as const) {
+    if (!parseDay(value)) {
+      throw badRequest(`The range's ${name} must be a day written YYYY-MM-DD: "${value}" is not.`);
+    }
+  }
+  if (range.to < range.from) {
+    throw badRequest(
+      `The range ends on ${range.to}, before it starts on ${range.from}. Give its first day as from and its last as to.`,
+    );
+  }
+  const count = slicesOf(range, most).length;
+  if (count > most) {
+    const all = slicesOf(range).length;
+    throw badRequest(
+      `From ${range.from} to ${range.to} by ${range.slice} is ${all.toLocaleString("en-US")} slices, more than the ${most.toLocaleString("en-US")} one backfill may have (BACKFILL_SLICES_MOST). Backfill a shorter range, or by ${range.slice === "day" ? "week or month" : "month"}.`,
+    );
+  }
+  return count;
 }
 
 /** A model, and whether a pause holds what starts it by itself. */
@@ -175,6 +265,38 @@ export async function startPipelineRun(
     start.workspaceId,
     paths.filter((path) => automatic || !start.models.includes(path)),
   );
+  // A backfill: the range checked, and which models run in its slices (decision 0019 §6).
+  const range = start.range;
+  let count = 0;
+  let sliced = new Set<string>();
+  if (range) {
+    if (start.fullRefresh) {
+      throw badRequest(
+        "A backfill reads each slice of its range, and a full refresh reads every row: ask for one or the other.",
+      );
+    }
+    if (start.to?.length) {
+      throw badRequest("A backfill runs the model alone or with every model that reads it.");
+    }
+    count = checkRange(range, kernel.config.limits.backfillSlicesMost);
+    const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
+    sliced = start.slices
+      ? new Set(Object.keys(start.slices).filter((path) => paths.includes(path)))
+      : await slicedModels(
+          kernel,
+          workspace.tenant_id,
+          start.workspaceId,
+          paths,
+          start.models,
+          bodies,
+        );
+  }
+  /** The slices of a model this run makes, oldest first: one, with none, for a model run whole. */
+  const slicesFor = (path: string): (number | null)[] => {
+    if (!sliced.has(path)) return [null];
+    const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
+    return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
+  };
   const id = newId();
   await trx
     .insertInto("pipeline_run")
@@ -197,21 +319,44 @@ export async function startPipelineRun(
       retry_of: start.retryOf ?? null,
       tags: start.tags ?? [],
       full_refresh: start.fullRefresh ?? false,
+      range_from: range?.from ?? null,
+      range_to: range?.to ?? null,
+      slice: range?.slice ?? null,
       trace_id: null,
     })
     .execute();
-  const ids = new Map(paths.map((path) => [path, newId()]));
-  for (const [position, path] of paths.entries()) {
+  // Each model's runs, by slice: a model run whole has one, under `null`.
+  const ids = new Map(
+    paths.map((path) => [path, new Map(slicesFor(path).map((slice) => [slice, newId()]))]),
+  );
+  const rows = [];
+  let position = 0;
+  // A backfill's slices of a model are listed together, in the graph's order: each after the
+  // runs it waits for, so that a block passes on in one pass.
+  for (const path of paths) {
     const resource = resources.find((one) => one.path === path);
     if (!resource) throw notFound(`The model "${path}"`);
+    const mine = ids.get(path) as Map<number | null, string>;
     const reads = graph.edges
       .filter((edge) => edge.to === path && ids.has(edge.from))
-      .map((edge) => ids.get(edge.from) as string);
+      .map((edge) => ids.get(edge.from) as Map<number | null, string>)
+      .filter((runs) => runs.size > 0);
     const paused = held.has(path);
-    await trx
-      .insertInto("model_run")
-      .values({
-        id: ids.get(path) as string,
+    let previous: string | undefined;
+    for (const [slice, runId] of mine) {
+      // A slice waits for the same slice of each sliced model it reads, when this run makes it,
+      // and for its own slice before. A model run whole waits for the last run of each it reads:
+      // a backfill's slices run one after another, so the last ends after the rest.
+      const after = reads.flatMap((runs) => {
+        const same = slice === null ? undefined : runs.get(slice);
+        if (same) return [same];
+        if (slice !== null && !runs.has(null)) return [];
+        return [[...runs.values()].at(-1) as string];
+      });
+      if (previous) after.push(previous);
+      previous = runId;
+      rows.push({
+        id: runId,
         tenant_id: workspace.tenant_id,
         workspace_id: start.workspaceId,
         pipeline_run_id: id,
@@ -219,9 +364,10 @@ export async function startPipelineRun(
         model_path: path,
         model_key: resource.key,
         table_path: path,
-        position,
-        status: paused ? "skipped" : "waiting",
-        after: reads,
+        position: position++,
+        slice,
+        status: paused ? ("skipped" as const) : ("waiting" as const),
+        after,
         job_id: null,
         waiting_for: null,
         // A full refresh writes as a replace of the whole table (decision 0019 §5), but a
@@ -242,7 +388,14 @@ export async function startPipelineRun(
               }),
             }
           : {}),
-      })
+      });
+    }
+  }
+  // In batches: a year's backfill by day of a few models is a thousand rows or more.
+  for (let at = 0; at < rows.length; at += 500) {
+    await trx
+      .insertInto("model_run")
+      .values(rows.slice(at, at + 500))
       .execute();
   }
   return { id };
@@ -285,12 +438,14 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
     if (!run || run.finished_at) return undefined;
     const models = await trx
       .selectFrom("model_run")
-      .select(["id", "model_path", "status", "after", "error"])
+      .select(["id", "model_path", "slice", "status", "after", "error", "resource_id"])
       .where("pipeline_run_id", "=", id)
       .orderBy("position")
       .execute();
     const status = new Map(models.map((one) => [one.id, one.status]));
-    const pathOf = new Map(models.map((one) => [one.id, one.model_path]));
+    const byId = new Map(models.map((one) => [one.id, one]));
+    const range = rangeOf(run);
+    const slices = range ? slicesOf(range) : [];
     if (run.status === "running") {
       const limit = await runsAtOnce(kernel, trx, run.workspace_id);
       // In the graph's order, so that a block passes on in one pass.
@@ -300,7 +455,15 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
           BLOCKING.includes(status.get(one) as ModelRunStatus),
         );
         if (blocker) {
-          const message = `"${pathOf.get(blocker)}", which it reads, did not succeed, so it was not run. Its table keeps the rows it had.`;
+          const before = byId.get(blocker);
+          // A slice after one of its own model that did not succeed waits for a retry: a model's
+          // slices are written in order (decision 0019 §6).
+          const message =
+            before?.model_path === model.model_path && before.slice !== null
+              ? `The slice before it, ${sliceWords(slices[before.slice])}, did not succeed, so it was not run. Its rows are as they were. A retry of what failed runs it.`
+              : before?.slice !== null && before?.slice !== undefined
+                ? `"${before.model_path}", which it reads, did not succeed for ${sliceWords(slices[before.slice])}, so it was not run. Its table keeps the rows it had.`
+                : `"${before?.model_path}", which it reads, did not succeed, so it was not run. Its table keeps the rows it had.`;
           await trx
             .updateTable("model_run")
             .set({
@@ -341,6 +504,26 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
             .execute();
           continue;
         }
+        // A code model's work goes to a worker of its pool, not to the `models` queue
+        // (decision 0017 §4): its rows come back through landing, whose commit queues the write.
+        const resource = model.resource_id
+          ? await trx
+              .selectFrom("resource")
+              .select(["id", "body"])
+              .where("id", "=", model.resource_id)
+              .executeTakeFirst()
+          : undefined;
+        if (resource && isCodeModel(resource.body)) {
+          await queueCodeModelRun(kernel, trx, {
+            pipelineRun: run,
+            modelRun: model,
+            resourceId: resource.id,
+            body: resource.body as unknown as ModelBody,
+            limit,
+          });
+          status.set(model.id, "queued");
+          continue;
+        }
         const job = await kernel.queue.enqueue(
           MODELS_QUEUE,
           { modelRunId: model.id },
@@ -366,9 +549,9 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
     const first = bad.find((one) => status.get(one.id) !== "blocked") ?? bad[0];
     const error =
       final === "failed" && first
-        ? `${bad.length === 1 ? "" : `${bad.length} models did not succeed. `}"${first.model_path}": ${
-            first.error?.message ?? "it did not succeed."
-          }`
+        ? `${bad.length === 1 ? "" : `${bad.length} ${range ? "model runs" : "models"} did not succeed. `}"${first.model_path}"${
+            first.slice !== null ? `, ${sliceWords(slices[first.slice])}` : ""
+          }: ${first.error?.message ?? "it did not succeed."}`
         : null;
     const finished = await trx
       .updateTable("pipeline_run")
@@ -441,10 +624,70 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       })
       .where("pipeline_run_id", "=", id)
       .where("status", "in", ["waiting", "queued"])
-      .returning(["id", "job_id"])
+      .returning(["id", "job_id", "run_id"])
       .execute();
     for (const one of stopped) {
       if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
+    }
+    // A code model whose code is on a worker, and has not committed its rows: the worker's run
+    // is canceled as any run is (the worker ends the process), and its session dropped below.
+    const coding = await trx
+      .updateTable("model_run")
+      .set({
+        status: "cancelled",
+        finished_at: new Date(),
+        error: JSON.stringify({
+          code: "cancelled",
+          message: "The run was canceled while its code was running. Nothing was written.",
+        }),
+      })
+      .where("pipeline_run_id", "=", id)
+      .where("status", "=", "running")
+      .where("backend_pid", "is", null)
+      .where("run_id", "is not", null)
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom("landing_session as s")
+              .select("s.id")
+              .whereRef("s.model_run_id", "=", "model_run.id")
+              .where("s.status", "in", ["committed", "writing", "written"]),
+          ),
+        ),
+      )
+      .returning(["id", "run_id"])
+      .execute();
+    const workRuns = [...stopped, ...coding]
+      .map((one) => one.run_id)
+      .filter((one): one is string => !!one);
+    for (const runId of workRuns) {
+      const work = await trx
+        .selectFrom("run")
+        .select(["status", "workspace_id"])
+        .where("id", "=", runId)
+        .executeTakeFirst();
+      if (work && (work.status === "queued" || work.status === "running")) {
+        await cancelRun(kernel, trx, work.workspace_id, runId);
+      }
+    }
+    if (coding.length > 0) {
+      await trx
+        .updateTable("landing_session")
+        .set({
+          status: "dropped",
+          ended_at: new Date(),
+          error: JSON.stringify({
+            code: "cancelled",
+            message: "The run was canceled while its rows were landing. Nothing was written.",
+          }),
+        })
+        .where(
+          "model_run_id",
+          "in",
+          coding.map((one) => one.id),
+        )
+        .where("status", "=", "open")
+        .execute();
     }
     // A run whose rows a worker is landing, or whose landed rows wait for their write: its write
     // has not started, so nothing of it is in the table. Its session is dropped, and the
@@ -517,9 +760,15 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       .where("pipeline_run_id", "=", id)
       .where("status", "=", "running")
       .execute();
-    return { tenantId: run.tenant_id, pids: going.map((one) => one.backend_pid) };
+    return {
+      tenantId: run.tenant_id,
+      pids: going.map((one) => one.backend_pid),
+      canceled: takeCanceled(trx),
+    };
   });
   if (!running) return false;
+  // The workers' runs canceled with it: each's landing is settled once the cancel has committed.
+  await announceCanceled(kernel, running.canceled);
   if (running.pids.some((pid) => pid !== null)) {
     const store = await kernel.data.forTenant(running.tenantId);
     for (const pid of running.pids) {
@@ -537,18 +786,22 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
 
 /**
  * What a retry runs again (#406). Nothing is copied from the run it retries, as a flow's retry
- * copies its steps: each model reads its inputs again (decision 0014).
+ * copies its steps: each model reads its inputs again (decision 0014). A backfill's retry keeps its
+ * range and slice (decision 0019 §8).
  *
- * - Nothing chosen: the models asked for, as they were asked.
- * - `only: "failed"`: the models of the run that did not succeed: failed, tests failed, blocked
- *   or canceled. One that a pause skipped is left to its pause.
+ * - Nothing chosen: the models asked for, as they were asked, over the whole range.
+ * - `only: "failed"`: the model runs of the run that did not succeed: failed, tests failed,
+ *   blocked or canceled, with their slices. One that a pause skipped is left to its pause.
  * - `model`: one model of the run, alone, or with `downstream` every model of the run that reads
  *   it, directly or not. Only the run's models: a run that went to chosen models stays within them.
+ *   With `slice`, that slice of the model alone, and with `downstream` the same slice of the
+ *   models that read it, and those that run whole after it.
  */
 export interface RetryChoice {
   only?: "failed" | undefined;
   model?: string | undefined;
   downstream?: boolean | undefined;
+  slice?: number | undefined;
 }
 
 /** The model runs' statuses a retry of what failed runs again. */
@@ -570,6 +823,10 @@ export async function retryPipelineRun(
   if (choice.only && choice.model) {
     throw badRequest("A retry runs what failed, or one model of the run, not both.");
   }
+  if (choice.slice !== undefined && !choice.model) {
+    throw badRequest("A retry of one slice names its model too.");
+  }
+  const range = rangeOf(run);
   if (!choice.only && !choice.model) {
     return runModels(kernel, {
       workspaceId: run.workspace_id,
@@ -580,32 +837,63 @@ export async function retryPipelineRun(
       retryOf: run.id,
       tags: run.tags,
       fullRefresh: run.full_refresh,
+      range,
       ...by,
     });
   }
   const models = await kernel.db
     .selectFrom("model_run")
-    .select(["id", "model_path", "status", "after"])
+    .select(["id", "model_path", "slice", "status", "after"])
     .where("pipeline_run_id", "=", id)
     .orderBy("position")
     .execute();
-  let chosen: string[];
+  let picked: typeof models;
   if (choice.only === "failed") {
-    chosen = models.filter((one) => RETRIED.includes(one.status)).map((one) => one.model_path);
-    if (chosen.length === 0) {
+    picked = models.filter((one) => RETRIED.includes(one.status));
+    if (picked.length === 0) {
       throw conflict("Every model of the run succeeded or was paused: none failed.");
     }
   } else {
-    const from = models.find((one) => one.model_path === choice.model);
-    if (!from) throw notFound(`The model "${choice.model}" in this pipeline run`);
-    const picked = new Set([from.id]);
+    const roots = models.filter(
+      (one) =>
+        one.model_path === choice.model &&
+        (choice.slice === undefined || one.slice === choice.slice),
+    );
+    if (roots.length === 0) {
+      throw notFound(
+        choice.slice === undefined
+          ? `The model "${choice.model}" in this pipeline run`
+          : `Slice ${choice.slice} of the model "${choice.model}" in this pipeline run`,
+      );
+    }
+    const ids = new Set(roots.map((one) => one.id));
     if (choice.downstream) {
-      // In the graph's order, each after what it reads: one pass finds every reader.
+      // In the order of the run, each after what it waits for: one pass finds every reader. For
+      // one slice, the same slice of the models that read it, not the slices after it; and a model
+      // run whole, which waits for the last slice of what it reads, runs again for any of them.
+      const pathOf = new Map(models.map((one) => [one.id, one.model_path]));
+      const paths = new Set(roots.map((one) => one.model_path));
       for (const one of models) {
-        if (one.after.some((read) => picked.has(read))) picked.add(one.id);
+        if (choice.slice !== undefined && one.slice !== null && one.slice !== choice.slice) {
+          continue;
+        }
+        const reads =
+          one.slice === null
+            ? one.after.some((read) => paths.has(pathOf.get(read) as string))
+            : one.after.some((read) => ids.has(read));
+        if (reads && !ids.has(one.id)) {
+          ids.add(one.id);
+          paths.add(one.model_path);
+        }
       }
     }
-    chosen = models.filter((one) => picked.has(one.id)).map((one) => one.model_path);
+    picked = models.filter((one) => ids.has(one.id));
+  }
+  const chosen = [...new Set(picked.map((one) => one.model_path))];
+  // The slices of each model to run again; a model that ran whole is not named, and runs whole.
+  const slices: Record<string, number[]> = {};
+  for (const one of picked) {
+    if (one.slice !== null) slices[one.model_path] = [...(slices[one.model_path] ?? []), one.slice];
   }
   return runModels(kernel, {
     workspaceId: run.workspace_id,
@@ -616,12 +904,14 @@ export async function retryPipelineRun(
         retryOf: run.id,
         ...(choice.only ? { only: choice.only } : {}),
         ...(choice.model ? { model: choice.model, downstream: Boolean(choice.downstream) } : {}),
+        ...(choice.slice !== undefined ? { slice: choice.slice } : {}),
       },
     },
     retryOf: run.id,
     tags: run.tags,
     // A retry reads as the run it retries did (decision 0019 §8).
     fullRefresh: run.full_refresh,
+    ...(range ? { range, slices } : {}),
     ...by,
   });
 }

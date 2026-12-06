@@ -24,11 +24,20 @@ export interface PipelineRun {
   retryOf: string | null;
   /** It read every row, and replaced each table whole (decision 0019 §5). */
   fullRefresh?: boolean;
+  /** A backfill's range: its first and last days, both included, and its slice (decision 0019 §6). */
+  range?: BackfillRange | null;
   error: string | null;
   bundleVersion: number | null;
   counts?: Record<string, number>;
   createdAt: string;
   finishedAt: string | null;
+}
+
+/** A backfill's range, both days included, cut into day, week or month slices. */
+export interface BackfillRange {
+  from: string;
+  to: string;
+  slice: "day" | "week" | "month";
 }
 
 /** One model's run in a pipeline run. */
@@ -38,6 +47,8 @@ export interface ModelRun {
   path: string;
   table: string;
   position: number;
+  /** In a backfill, the slice it read: its place, its first day and its last, both included. */
+  slice?: { at: number; from: string; to: string } | null;
   status: string;
   /** The model runs of the same pipeline run whose tables it reads. */
   after: string[];
@@ -69,7 +80,22 @@ export interface ModelRun {
    * rows it gave. `at` and `rows` are null until the worker has read them.
    */
   snapshot?: { source: string; table: string; at: string | null; rows: number | null } | null;
-  error: { code: string; message: string } | null;
+  /** With a code model's stack, and where in its file it failed. */
+  error: {
+    code: string;
+    message: string;
+    stack?: string;
+    /** Where in its own file a code model's failure was thrown. */
+    location?: { file: string; line: number; column: number };
+  } | null;
+  /** A code model's: the run its code runs in on a worker of `pool` (decision 0017). */
+  work: {
+    runId: string;
+    status: string;
+    pool: string | null;
+    attempt: number;
+    maxAttempts: number;
+  } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -78,14 +104,68 @@ export interface ModelRun {
 // The window's shape and words are the kit's: a run's page and a derived table's page show it.
 export { type ModelRunWindow, windowValue } from "../kit/pipelines.tsx";
 
+/** The pool a code model's work goes to, in words. */
+export const poolWords = (pool: string | null) =>
+  pool ? `the "${pool}" pool` : "the default pool";
+
 export interface PipelineRunDetail {
   pipelineRun: PipelineRun;
   modelRuns: ModelRun[];
 }
 
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
+];
+
+/** A day for a person, "1 March 2026": a day is the same day in every zone. */
+const dayWords = (value: string) => {
+  const [year, month, day] = value.split("-").map(Number);
+  return `${day} ${MONTHS[(month as number) - 1]} ${year}`;
+};
+
+/**
+ * A backfill's range as every place says it (decision 0019 §7): "1 to 31 March 2026, by day". The
+ * run log's row, its inspector, and the run's page.
+ */
+export function rangeWords(range: BackfillRange): string {
+  const [fromYear, fromMonth] = range.from.split("-");
+  const [toYear, toMonth] = range.to.split("-");
+  const days =
+    range.from === range.to
+      ? dayWords(range.to)
+      : fromYear === toYear && fromMonth === toMonth
+        ? `${Number(range.from.slice(8))} to ${dayWords(range.to)}`
+        : fromYear === toYear
+          ? `${dayWords(range.from).replace(` ${fromYear}`, "")} to ${dayWords(range.to)}`
+          : `${dayWords(range.from)} to ${dayWords(range.to)}`;
+  return `${days}, by ${range.slice}`;
+}
+
+/** A slice's days, as Postgres and a person both read them: "2026-03-04", or "2026-03-02 to 2026-03-08". */
+export const sliceDays = (slice: { from: string; to: string }) =>
+  slice.from === slice.to ? slice.from : `${slice.from} to ${slice.to}`;
+
+/**
+ * A model run's name wherever it is listed or named: its model's path, and in a backfill the days of
+ * its slice, since a backfill has a run of a model for each slice.
+ */
+export const modelRunName = (one: Pick<ModelRun, "path" | "slice">) =>
+  one.slice ? `${one.path} ${sliceDays(one.slice)}` : one.path;
+
 /** What the run asked for, in words. */
 export function askedFor(
-  run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh">,
+  run: Pick<PipelineRun, "model" | "models" | "downstream" | "to" | "fullRefresh" | "range">,
 ): string {
   const asked =
     run.to.length > 0
@@ -95,7 +175,8 @@ export function askedFor(
         : run.models.length > 1
           ? listOf(run.models)
           : run.model;
-  // Every row read, and each table replaced whole (decision 0019 §5).
+  // Every row read, and each table replaced whole (decision 0019 §5); or a backfill's slices (§6).
+  if (run.range) return `${asked}, as a backfill, ${rangeWords(run.range)}`;
   return run.fullRefresh ? `${asked}, as a full refresh` : asked;
 }
 
@@ -121,6 +202,20 @@ export const MODEL_RUN_RETRIED: readonly string[] = [
   "cancelled",
 ];
 
-/** The models a retry of what failed runs again, in the order they ran: every place names these. */
-export const retriedModels = (modelRuns: Pick<ModelRun, "path" | "status">[]): string[] =>
-  modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status)).map((one) => one.path);
+/**
+ * The models a retry of what failed runs again, in the order they ran: every place names these. In
+ * a backfill, a model once, with its slices: "daily (22 slices)".
+ */
+export const retriedModels = (modelRuns: Pick<ModelRun, "path" | "status" | "slice">[]): string[] =>
+  modelRunsNamed(modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status)));
+
+/** Model runs as a list of models: each once, with how many of its slices, or which one. */
+export function modelRunsNamed(modelRuns: Pick<ModelRun, "path" | "slice">[]): string[] {
+  const byPath = new Map<string, Pick<ModelRun, "path" | "slice">[]>();
+  for (const one of modelRuns) byPath.set(one.path, [...(byPath.get(one.path) ?? []), one]);
+  return [...byPath.values()].map((runs) => {
+    const [first] = runs as [Pick<ModelRun, "path" | "slice">];
+    if (!first.slice) return first.path;
+    return runs.length === 1 ? modelRunName(first) : `${first.path} (${runs.length} slices)`;
+  });
+}

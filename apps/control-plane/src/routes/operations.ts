@@ -5,8 +5,8 @@ import { badRequest, forbidden, notFound } from "../kernel/errors.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { diagnose } from "../kernel/execution/diagnose.js";
 import { runIdMatch } from "../kernel/execution/run-id.js";
-import { runnable } from "../kernel/execution/runs.js";
-import { bundleFrames, originalPosition } from "../kernel/execution/sourcemap.js";
+import { isModelWork, runnable } from "../kernel/execution/runs.js";
+import { failureLocation } from "../kernel/execution/sourcemap.js";
 import {
   flowStateSql,
   type RunState,
@@ -70,6 +70,20 @@ const Activity = Type.Object({
   }),
   startedAt: NullableTime,
   finishedAt: NullableTime,
+  range: Type.Union(
+    [
+      Type.Object({
+        from: Type.String(),
+        to: Type.String(),
+        slice: Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")]),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "For a model run that is a backfill: its first and last days, both included, and its slice. Null otherwise.",
+    },
+  ),
 });
 
 const Diagnosis = Type.Object({
@@ -99,6 +113,9 @@ interface ActivityRow {
   started_at: Date | null;
   finished_at: Date | null;
   sort_value: number | null;
+  range_from: string | null;
+  range_to: string | null;
+  range_slice: "day" | "week" | "month" | null;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -183,9 +200,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             b.version, r.created_at, r.scheduled_for,
             case when r.status = 'queued' and r.scheduled_for > now() then r.scheduled_for end as wake_at,
             r.started_at,
-            r.finished_at
+            r.finished_at, null::text as range_from, null::text as range_to, null::text as range_slice
           from run r join bundle b on b.id = r.bundle_id
-          where r.workspace_id = ${w} and r.flow_run_id is null and ${window("r.created_at")}
+          where r.workspace_id = ${w} and r.flow_run_id is null and r.model_run_id is null
+            and r.trigger_type <> 'preview' and ${window("r.created_at")}
             ${filters.target ? sql`and r.script_path = ${filters.target}` : sql``}
             ${matching("r", "script_path")}
         `);
@@ -200,7 +218,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             b.version, f.created_at, null::timestamptz as scheduled_for,
             (select min(s.wake_at) from step_run s
               where s.flow_run_id = f.id and s.status = 'waiting') as wake_at,
-            f.created_at as started_at, f.finished_at
+            f.created_at as started_at, f.finished_at, null::text as range_from, null::text as range_to, null::text as range_slice
           from flow_run f join bundle b on b.id = f.bundle_id
           where f.workspace_id = ${w} and f.parent_flow_run_id is null and ${window("f.created_at")}
             ${filters.target ? sql`and f.flow_path = ${filters.target}` : sql``}
@@ -212,7 +230,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             ${runStateSql("p.status")} as state, p.trigger_type, false as source, 1 as attempt, 1 as max_attempts,
             p.error->>'message' as error, p.error_summary, null::text as output_summary, p.tags,
             coalesce(b.version, 0) as version, p.created_at, null::timestamptz as scheduled_for,
-            null::timestamptz as wake_at, p.created_at as started_at, p.finished_at
+            null::timestamptz as wake_at, p.created_at as started_at, p.finished_at,
+            p.range_from::text as range_from, p.range_to::text as range_to, p.slice as range_slice
           from pipeline_run p left join bundle b on b.id = p.bundle_id
           where p.workspace_id = ${w} and ${window("p.created_at")}
             ${filters.target ? sql`and p.model_path = ${filters.target}` : sql``}
@@ -439,6 +458,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               wakeAt: row.wake_at ? iso(row.wake_at) : null,
               startedAt: row.started_at ? iso(row.started_at) : null,
               finishedAt: row.finished_at ? iso(row.finished_at) : null,
+              range:
+                row.range_from && row.range_to && row.range_slice
+                  ? { from: row.range_from, to: row.range_to, slice: row.range_slice }
+                  : null,
             }),
           ),
           counts: Object.fromEntries(counted.rows.map((row) => [row.status, Number(row.n)])),
@@ -596,6 +619,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "bundle_id",
             "script_path",
             "trigger_detail",
+            "trigger_type",
+            "model_run_id",
           ])
           .where("id", "=", params.id)
           .where("workspace_id", "=", params.w)
@@ -630,7 +655,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("id", "=", run.bundle_id)
           .executeTakeFirst();
         const ran = ranOn
-          ? await runnable(kernel, ranOn, run.script_path).catch(() => undefined)
+          ? await runnable(kernel, ranOn, run.script_path, isModelWork(run)).catch(() => undefined)
           : undefined;
         // A step's run was held to the limit it was queued with, which its step may have set.
         const queued = (run.trigger_detail as { limits?: { timeoutSeconds?: number } } | null)
@@ -666,36 +691,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 unbound: uses.filter((one) => !one.bound).map((one) => one.connection),
               })
             : undefined;
-        let location: { file: string; line: number; column: number } | null = null;
-        if (run.status === "failed" && run.error?.stack) {
-          const bundle = await db
-            .selectFrom("bundle")
-            .select(["id", "storage_key", "digest"])
-            .where("id", "=", run.bundle_id)
-            .executeTakeFirst();
-          const loaded = bundle
-            ? await loadBundle(kernel, bundle).catch(() => undefined)
-            : undefined;
-          const sources = loaded?.sources;
-          const written = loaded?.consoleSources;
-          if (bundle && (sources || written)) {
-            const own = new Set(sources?.files.map((file) => file.path) ?? []);
-            const console = new Set(written?.files.map((file) => file.path) ?? []);
-            for (const frame of bundleFrames(run.error.stack, bundle.digest)) {
-              // Code written in the console sits after the repository's, with its own map.
-              const at =
-                written && frame.line > written.line
-                  ? originalPosition(written.map, frame.line - written.line, frame.column)
-                  : sources
-                    ? originalPosition(sources.map, frame.line, frame.column)
-                    : undefined;
-              if (at && (own.has(at.source) || console.has(at.source))) {
-                location = { file: at.source, line: at.line, column: at.column };
-                break;
-              }
-            }
-          }
-        }
+        const location =
+          run.status === "failed" && run.error?.stack
+            ? ((await failureLocation(kernel, run.bundle_id, run.error.stack)) ?? null)
+            : null;
         return {
           location,
           // Every attempt the run made, from 1 to the one it is on, with times where the log has

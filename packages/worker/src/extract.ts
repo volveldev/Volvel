@@ -37,8 +37,11 @@ export interface ExtractRequest {
   expect?: { name: string; type: string }[];
   /** The columns, by their name in the source, that say which row a value is of when one is refused. */
   key?: string[];
-  /** For an incremental run: the rows from its window's lower bound on (decision 0019). */
-  past?: { column: string; after: string; zone?: string };
+  /**
+   * For an incremental run: the rows from its window's lower bound on (decision 0019), and for a
+   * backfill's slice, before its end, excluded (§6).
+   */
+  past?: { column: string; after: string; before?: string; zone?: string };
 }
 
 /** What an extract reports when its rows are committed. */
@@ -102,6 +105,7 @@ export async function runExtract(
             past: {
               column: request.past.column,
               after: request.past.after,
+              ...(request.past.before ? { before: request.past.before } : {}),
               included: true,
               ...(request.past.zone ? { zone: request.past.zone } : {}),
             },

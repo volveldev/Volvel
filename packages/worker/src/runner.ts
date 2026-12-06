@@ -24,6 +24,7 @@ import {
   type LandingReply,
   type LandingTransport,
 } from "./landing.js";
+import { codeModelOf, landModel, previewModel } from "./model.js";
 import type { ServedSource, SourceAllowance, SourceTable } from "./source.js";
 
 /** What the worker sends. */
@@ -139,27 +140,17 @@ async function run(job: Job, bundleFile: string, manifests: BundleManifest[]) {
       void send({ t: "log", entry });
     });
     const exports = (await import(pathToFileURL(bundleFile).href)) as Record<string, unknown>;
+    if (job.model) {
+      await runModel(job, exports, manifests);
+      return;
+    }
     const script = exports[job.script.entry] as
       | { execute?: (input: unknown, ctx: ScriptContext) => Promise<unknown> }
       | undefined;
     if (typeof script?.execute !== "function") {
       throw new Error(`The bundle does not export a script named "${job.script.entry}".`);
     }
-    const context = buildContext({
-      job,
-      loaded: { exports, manifests },
-      signal: abort.signal,
-      write: (entry) => {
-        void send({ t: "log", entry });
-      },
-      call: <T>(method: "GET" | "POST", path: string, body?: unknown) =>
-        new Promise<T>((resolve, reject) => {
-          next += 1;
-          waiting.set(next, { resolve: resolve as (value: unknown) => void, reject });
-          void send({ t: "call", id: next, method, path, ...(body === undefined ? {} : { body }) });
-        }),
-    });
-    const output = await script.execute(job.input, context);
+    const output = await script.execute(job.input, contextOf(job, exports, manifests));
     // What crosses back is what the control plane would store: JSON.
     await finish({
       t: "done",
@@ -168,6 +159,37 @@ async function run(job: Job, bundleFile: string, manifests: BundleManifest[]) {
   } catch (error) {
     await finish({ t: "failed", error: failure(error) });
   }
+}
+
+/** The context a run's code is handed: every reach outside goes through its worker. */
+function contextOf(job: Job, exports: Record<string, unknown>, manifests: BundleManifest[]) {
+  return buildContext({
+    job,
+    loaded: { exports, manifests },
+    signal: abort.signal,
+    write: (entry) => {
+      void send({ t: "log", entry });
+    },
+    call: <T>(method: "GET" | "POST", path: string, body?: unknown) =>
+      new Promise<T>((resolve, reject) => {
+        next += 1;
+        waiting.set(next, { resolve: resolve as (value: unknown) => void, reject });
+        void send({ t: "call", id: next, method, path, ...(body === undefined ? {} : { body }) });
+      }),
+  });
+}
+
+/**
+ * A code model's run, or a preview of its draft (decision 0017 §4, §8): the same import, the same
+ * `rows(ctx)` and the same check of each row; a run lands the rows, a preview returns them.
+ */
+async function runModel(job: Job, exports: Record<string, unknown>, manifests: BundleManifest[]) {
+  const model = codeModelOf(exports, job.script.entry);
+  const ctx = contextOf(job, exports, manifests);
+  const output = job.preview
+    ? await previewModel(model, ctx, job.preview)
+    : await landModel(model, ctx, runnerLanding(), abort.signal);
+  await finish({ t: "done", output: JSON.parse(JSON.stringify(output)) });
 }
 
 /** What `describe` finds in code that declares nothing. */

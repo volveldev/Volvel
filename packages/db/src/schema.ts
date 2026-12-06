@@ -822,6 +822,17 @@ export interface PipelineRunTable {
   tags: ColumnType<string[], string[] | undefined, string[]>;
   /** It read every row, and replaced each table it wrote whole (decision 0019 §5). */
   full_refresh: Generated<boolean>;
+  /**
+   * A backfill's range, both days included, and its slice (decision 0019 §6). Null for a run that
+   * is not a backfill. A `date` is read as a Date at local midnight: `dayOf` gives it back.
+   */
+  range_from: ColumnType<Date | null, string | null | undefined, string | null>;
+  range_to: ColumnType<Date | null, string | null | undefined, string | null>;
+  slice: ColumnType<
+    "day" | "week" | "month" | null,
+    "day" | "week" | "month" | null | undefined,
+    "day" | "week" | "month" | null
+  >;
   error: ErrorColumn;
   error_summary: Generated<string | null>;
   alert: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
@@ -909,13 +920,22 @@ export interface ModelRunTable {
   window_to: Generated<string | null>;
   /** The highest value of `by` its table held after the write. Never read to start a run. */
   watermark: Generated<string | null>;
+  /** Its slice of a backfill's range, from 0. Null for a run that is not a slice. */
+  slice: Generated<number | null>;
+  /** A code model's: the `run` a worker runs its code in (decision 0017 §4), whose logs it shows. */
+  run_id: Generated<string | null>;
   /**
    * An extract's read (decision 0018): the source and table, and once its worker has read them, the
    * source's clock at the snapshot and the rows it gave. Null for a model that is not an extract.
    */
   snapshot: ColumnType<ExtractSnapshot | null, string | null | undefined, string | null>;
   error: ColumnType<
-    { code: string; message: string } | null,
+    {
+      code: string;
+      message: string;
+      stack?: string;
+      location?: { file: string; line: number; column: number };
+    } | null,
     string | null | undefined,
     string | null
   >;

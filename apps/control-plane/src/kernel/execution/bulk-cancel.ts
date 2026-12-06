@@ -62,7 +62,12 @@ export async function cancelRuns(kernel: Kernel, request: BulkCancel): Promise<B
     }
     const filters = request.filters;
     if (filters) {
-      query = query.where("flow_run_id", "is", null);
+      // As the runs list shows them: a flow's steps go with their flow, and a model's work with
+      // its model run (decision 0017).
+      query = query
+        .where("flow_run_id", "is", null)
+        .where("model_run_id", "is", null)
+        .where("trigger_type", "<>", "preview");
       if (filters.target) query = query.where("script_path", "=", filters.target);
       if (filters.from) query = query.where("created_at", ">=", filters.from);
       if (filters.to) query = query.where("created_at", "<", filters.to);

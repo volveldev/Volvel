@@ -350,6 +350,63 @@ describe("an extract's run on the worker", () => {
     }
   }, 60_000);
 
+  test("a backfill reads each slice's days alone from the source, and replaces only them", async () => {
+    await deploy([SOURCE, extract({ writeMode: "replace", mergeKey: undefined }), READER]);
+    try {
+      // What the source holds of each day, by its updated_at.
+      const count = async (from: string, to: string) =>
+        Number(
+          (
+            await sql<{
+              n: string;
+            }>`select count(*)::text as n from visit where updated_at >= ${from}::timestamptz and updated_at < ${to}::timestamptz`.execute(
+              there(),
+            )
+          ).rows[0]?.n,
+        );
+      const firstDay = await count("2026-01-01", "2026-01-02");
+      const secondDay = await count("2026-01-02", "2026-01-03");
+      expect(firstDay).toBeGreaterThan(0);
+      expect(secondDay).toBeGreaterThan(0);
+      const before = (await rowsOf("old_records_reader")).length;
+      const started = await alice.post(`${ws()}/models/run`, {
+        model: "old_records_reader",
+        range: { from: "2026-01-01", to: "2026-01-02", slice: "day" },
+      });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      const id = started.body.pipelineRun.id as string;
+      let done: { pipelineRun: Any; modelRuns: Any[] } | undefined;
+      for (let i = 0; i < 400 && !done; i += 1) {
+        await runModelJobs(t.kernel);
+        await settleModelJobs(t.kernel);
+        const now = await alice.get(`${ws()}/pipeline-runs/${id}`);
+        if (now.body.pipelineRun.finishedAt) done = now.body;
+        else await sleep(100);
+      }
+      const slices = (done?.modelRuns ?? []).filter((one) => one.path === "old_records_reader");
+      expect(slices).toHaveLength(2);
+      const [first, second] = slices.sort((a, b) => a.window.from.localeCompare(b.window.from));
+      expect(first.status, JSON.stringify(first.error)).toBe("succeeded");
+      expect(second.status, JSON.stringify(second.error)).toBe("succeeded");
+      // Each slice read its own day of the source, the day after its last excluded.
+      expect(first.window).toMatchObject({
+        from: "2026-01-01 00:00:00+00",
+        to: "2026-01-02 00:00:00+00",
+      });
+      expect(first.snapshot.rows).toBe(firstDay);
+      expect(second.window).toMatchObject({
+        from: "2026-01-02 00:00:00+00",
+        to: "2026-01-03 00:00:00+00",
+      });
+      expect(second.snapshot.rows).toBe(secondDay);
+      expect(second.statement).toContain("< $2::timestamp with time zone");
+      // Each day replaced by the same day: what the table held of them, and nothing else.
+      expect((await rowsOf("old_records_reader")).length).toBe(before);
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+    }
+  }, 90_000);
+
   test("with no worker to take it, it waits, then fails in the words a task uses", async () => {
     await stopWorker();
     try {

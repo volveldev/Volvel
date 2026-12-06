@@ -1,0 +1,488 @@
+import { newId, sql } from "@volvel/db";
+import type { ModelBody } from "@volvel/manifest";
+import { type Principal, type Trx, writeAudit } from "./audit.js";
+import { loadCatalog } from "./data/apply.js";
+import { afterLandingAttempt } from "./data/landing.js";
+import { changeMarks } from "./data/marks.js";
+import {
+  announceCanceled,
+  cancelRun,
+  type EndedRun,
+  LIMIT_GRACE_SECONDS,
+  modelAsScript,
+  PREVIEW_TRIGGER,
+  queueName,
+  type RunFailure,
+  takeCanceled,
+} from "./execution/runs.js";
+import { failureLocation } from "./execution/sourcemap.js";
+import type { Kernel } from "./kernel.js";
+import { traceFor } from "./trace.js";
+
+/**
+ * A code model's run (decision 0017 §4, #517): the model's code runs on the tenant's worker as a
+ * `run` bound to the model run (`run.model_run_id`, `model_run.run_id`), on its pool's queue. The
+ * worker checks each row against the declared output and lands the rows (decision 0016); the
+ * landing's commit queues the platform's write on `models`, as a SQL model's run is queued. The
+ * run's logs, served values masked, caps, heartbeat, cancel, retries and dead-letter path are a
+ * run's. When the run ends without its rows being committed, the model run ends with it, in the
+ * run's words.
+ */
+
+/** How long a code model's run waits for a worker before its model run fails (decision 0017 §4). */
+export const NO_WORKER_MS = 10 * 60_000;
+
+/** The queue group that holds a workspace's code models to its model limit, beside its SQL writes. */
+export const codeModelGroup = (workspaceId: string) => `models:${workspaceId}`;
+
+/** The trigger a code model's run is recorded with. */
+export const MODEL_TRIGGER = "model";
+
+/** Each input's change mark now, by its path: what "inputs changed" compares with (decision 0014 §5). */
+async function inputMarks(
+  kernel: Kernel,
+  tenantId: string,
+  workspaceId: string,
+  reads: string[],
+): Promise<Record<string, number>> {
+  if (reads.length === 0) return {};
+  const store = await kernel.data.forTenant(tenantId);
+  const catalog = (await loadCatalog(store.owner, workspaceId)).filter(
+    (one) => one.status === "active",
+  );
+  const read = catalog.filter((one) => reads.includes(one.name));
+  const marks = await changeMarks(
+    store.owner,
+    read.map((one) => one.id),
+  );
+  return Object.fromEntries(read.map((one) => [one.name, marks.get(one.id)?.sequence ?? 0]));
+}
+
+/**
+ * Puts a code model's run on its pool's worker queue, in the caller's transaction (the pipeline
+ * run's, under the model's queue lock), and marks the model run queued: "Waiting for a worker"
+ * until one takes it. Counted in a group per workspace at the workspace's model limit.
+ */
+export async function queueCodeModelRun(
+  kernel: Kernel,
+  trx: Trx,
+  start: {
+    pipelineRun: {
+      id: string;
+      tenant_id: string;
+      workspace_id: string;
+      started_by_type: string;
+      started_by_id: string | null;
+      tags: string[];
+    };
+    modelRun: { id: string; model_path: string };
+    resourceId: string;
+    body: ModelBody;
+    limit: number;
+  },
+): Promise<string> {
+  const { pipelineRun, modelRun, body } = start;
+  const workspace = await trx
+    .selectFrom("workspace")
+    .select("active_bundle_id")
+    .where("id", "=", pipelineRun.workspace_id)
+    .executeTakeFirstOrThrow();
+  const bundleId = workspace.active_bundle_id;
+  if (!bundleId) throw new Error("The workspace has nothing deployed.");
+  const script = modelAsScript(body);
+  const marks = await inputMarks(
+    kernel,
+    pipelineRun.tenant_id,
+    pipelineRun.workspace_id,
+    body.reads ?? [],
+  );
+  const id = newId();
+  const jobId = await kernel.queue.enqueue(
+    queueName(pipelineRun.workspace_id, script.worker),
+    { runId: id, limitSeconds: script.timeoutSeconds },
+    {
+      retryLimit: script.retries.limit,
+      retryDelaySeconds: script.retries.delaySeconds,
+      backoff: script.retries.backoff,
+      // As a script's: the worker ends the code at its limit and says so; the queue gives up later.
+      timeoutSeconds: script.timeoutSeconds + LIMIT_GRACE_SECONDS,
+      group: { id: codeModelGroup(pipelineRun.workspace_id), limit: start.limit },
+    },
+    trx,
+  );
+  await trx
+    .insertInto("run")
+    .values({
+      id,
+      tenant_id: pipelineRun.tenant_id,
+      workspace_id: pipelineRun.workspace_id,
+      resource_id: start.resourceId,
+      pool: script.worker ?? null,
+      script_path: modelRun.model_path,
+      bundle_id: bundleId,
+      flow_run_id: null,
+      model_run_id: modelRun.id,
+      step_node: null,
+      step_item: null,
+      status: "queued",
+      max_attempts: script.retries.limit + 1,
+      queue_job_id: jobId,
+      priority: 0,
+      trigger_type: MODEL_TRIGGER,
+      trigger_detail: JSON.stringify({ pipelineRun: pipelineRun.id, modelRun: modelRun.id }),
+      started_by_type: pipelineRun.started_by_type,
+      started_by_id: pipelineRun.started_by_id,
+      idempotency_key: id,
+      input: JSON.stringify({}),
+      input_ref: null,
+      scheduled_for: null,
+      tags: pipelineRun.tags,
+      ...traceFor(undefined),
+    })
+    .execute();
+  await trx
+    .updateTable("model_run")
+    .set({
+      status: "queued",
+      run_id: id,
+      job_id: null,
+      waiting_for: null,
+      input_marks: JSON.stringify(marks),
+    })
+    .where("id", "=", modelRun.id)
+    .where("status", "=", "waiting")
+    .execute();
+  return id;
+}
+
+/** The worker's words for how a run ended, said of a model's code. */
+export function codeFailure(
+  error: RunFailure,
+  lost = false,
+): { code: string; message: string; stack?: string } {
+  const message = error.message.trim();
+  const stack = trimmedStack(error.stack, message);
+  const limit = /^The run took longer than its limit of (\d+) seconds\.$/.exec(message);
+  if (limit) {
+    return {
+      code: "timed_out",
+      message: `The code took longer than its limit of ${limit[1]} seconds (\`timeoutSeconds\`). Nothing was written.`,
+    };
+  }
+  const memory = /^The script ran out of memory \((\d+) MB\)\.$/.exec(message);
+  if (memory) {
+    return {
+      code: "out_of_memory",
+      message: `The code ran out of memory (${memory[1]} MB, \`memoryMb\`). Nothing was written.`,
+    };
+  }
+  if (/^The script was stopped: the machine ran low on memory\.$/.test(message)) {
+    return {
+      code: "out_of_memory",
+      message: "The code was stopped: its worker's machine ran low on memory. Nothing was written.",
+    };
+  }
+  if (lost) {
+    return {
+      code: "lost",
+      message:
+        "The code's worker stopped responding, or the code ran past its time limit, and it had no retries left. Nothing was written.",
+    };
+  }
+  const ended = /^The script's process ended unexpectedly (\(.+\))\.$/.exec(message);
+  if (ended) {
+    return {
+      code: "code_failed",
+      message: `The code's process ended unexpectedly ${ended[1]}. Nothing was written.`,
+      ...(stack ? { stack } : {}),
+    };
+  }
+  // The runner's check of a row against the declared output (decision 0017 §6).
+  if (/^Row \d+ does not match the model's output/.test(message)) {
+    return { code: "output", message };
+  }
+  return {
+    code: "code_failed",
+    message: `The code failed: ${message}`,
+    ...(stack ? { stack } : {}),
+  };
+}
+
+/** The first lines of a stack, without its first line when that is the message again. */
+function trimmedStack(stack: string | undefined, message: string): string | undefined {
+  if (!stack) return undefined;
+  const lines = stack.split("\n");
+  if (lines[0]?.includes(message)) lines.shift();
+  const kept = lines
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() !== "")
+    .slice(0, 8)
+    .join("\n");
+  return kept ? kept.slice(0, 2000) : undefined;
+}
+
+/**
+ * What follows a code model's work reaching its end (completed, failed for good, canceled, or
+ * failed by the dead-letter path). A model run's: unless its rows were committed, its model run
+ * ends now, in the run's words, and the attempt's landing session is dropped; a model run whose
+ * rows were committed is left to its write. A preview's: it is audited, with how it ended.
+ */
+export async function afterModelWork(
+  kernel: Kernel,
+  run: Pick<EndedRun, "id"> & {
+    model_run_id?: string | null;
+    attempt?: number;
+    trigger_type?: string;
+  },
+  ended: "succeeded" | "failed" | "cancelled",
+  error?: RunFailure,
+  lost = false,
+): Promise<void> {
+  if (run.trigger_type === PREVIEW_TRIGGER) {
+    await auditPreview(kernel, run.id, ended).catch((failure) =>
+      kernel.log.error({ err: failure, run: run.id }, "a preview could not be audited"),
+    );
+    return;
+  }
+  if (!run.model_run_id) return;
+  const { endLandedModelRun } = await import("./pipelines.js");
+  if (ended === "cancelled") {
+    await endLandedModelRun(kernel, run.model_run_id, "cancelled", {
+      code: "cancelled",
+      message: "The run was canceled while its code was running. Nothing was written.",
+    });
+  } else if (ended === "failed") {
+    const failure = codeFailure(error ?? { message: "The code failed without saying why." }, lost);
+    // Where in the model's own file, as a script's failure is placed (`runs/:id/insight`).
+    const location =
+      failure.stack && error?.stack
+        ? await kernel.db
+            .selectFrom("run")
+            .select("bundle_id")
+            .where("id", "=", run.id)
+            .executeTakeFirst()
+            .then((found) =>
+              found ? failureLocation(kernel, found.bundle_id, error.stack as string) : undefined,
+            )
+            .catch(() => undefined)
+        : undefined;
+    await endLandedModelRun(kernel, run.model_run_id, "failed", {
+      ...failure,
+      ...(location ? { location } : {}),
+    });
+  }
+  const attempt =
+    run.attempt ??
+    (
+      await kernel.db
+        .selectFrom("run")
+        .select("attempt")
+        .where("id", "=", run.id)
+        .executeTakeFirst()
+    )?.attempt;
+  if (attempt !== undefined) {
+    await afterLandingAttempt(kernel, { kind: "run", id: run.id, attempt }).catch((failure) =>
+      kernel.log.warn({ err: failure, run: run.id }, "a model run's landing could not be settled"),
+    );
+  }
+  if (ended === "succeeded") {
+    // The code ended without committing its rows: a runner older than this, or one that never
+    // opened a session. Nothing of it will be written.
+    await endLandedModelRun(kernel, run.model_run_id, "failed", {
+      code: "not_landed",
+      message: "The code ended without handing its rows to Volvel. Nothing was written.",
+    });
+  }
+}
+
+/** How long a preview waits for a worker before it is canceled: a person is watching (§8). */
+export const PREVIEW_NO_WORKER_MS = 30_000;
+/** A preview's time limit, or the model's own if that is lower (decision 0017 §8). */
+export const PREVIEW_SECONDS = 60;
+
+/**
+ * The background step `waiting for workers`: a code model's run that no worker has taken in ten
+ * minutes is canceled, and its model run fails, saying so (decision 0017 §4); its downstream
+ * models are then Blocked, as for any failure. A preview no worker took in thirty seconds is
+ * canceled, saying so (§8).
+ */
+export async function failUntakenModelRuns(kernel: Kernel, now = new Date()): Promise<number> {
+  const due = await kernel.db
+    .selectFrom("run")
+    .select(["id", "workspace_id", "pool", "model_run_id", "trigger_type"])
+    .where("status", "=", "queued")
+    .where("started_at", "is", null)
+    .where((eb) =>
+      eb.or([
+        eb.and([
+          eb("model_run_id", "is not", null),
+          eb("created_at", "<", new Date(now.getTime() - NO_WORKER_MS)),
+        ]),
+        eb.and([
+          eb("trigger_type", "=", PREVIEW_TRIGGER),
+          eb("created_at", "<", new Date(now.getTime() - PREVIEW_NO_WORKER_MS)),
+        ]),
+      ]),
+    )
+    .orderBy("id")
+    .limit(100)
+    .execute();
+  let ended = 0;
+  for (const one of due) {
+    const preview = one.trigger_type === PREVIEW_TRIGGER;
+    const said = preview ? previewNoWorkerWords(one.pool) : noWorkerWords(one.pool);
+    // `cancelRun` takes the job, then the run, as a claim does; one taken meanwhile is left be.
+    const canceled = await kernel.db
+      .transaction()
+      .execute(async (trx) => {
+        const run = await cancelRun(kernel, trx, one.workspace_id, one.id);
+        if (run.started_at) throw new Error("taken meanwhile");
+        await trx
+          .updateTable("run")
+          .set({ error: JSON.stringify({ message: said }) })
+          .where("id", "=", one.id)
+          .execute();
+        return takeCanceled(trx);
+      })
+      .catch(() => undefined);
+    if (!canceled) continue;
+    ended += 1;
+    if (preview) {
+      await announceCanceled(kernel, canceled);
+      continue;
+    }
+    const { endLandedModelRun } = await import("./pipelines.js");
+    await endLandedModelRun(kernel, one.model_run_id as string, "failed", {
+      code: "no_worker",
+      message: said,
+    });
+  }
+  return ended;
+}
+
+/** What a code model's run says when no worker took it (decision 0017 §4). */
+export const noWorkerWords = (pool: string | null) =>
+  `No worker of the ${pool ? `"${pool}"` : "default"} pool took this run in 10 minutes. Start a worker, or check the pool's name.`;
+
+/** What a preview says when no worker is there to run it (decision 0017 §8). */
+export const previewNoWorkerWords = (pool: string | null) =>
+  `No worker of the ${pool ? `"${pool}"` : "default"} pool is running, so the preview cannot run.`;
+
+/**
+ * Starts a preview of a code model's draft (decision 0017 §8), in the caller's transaction: a run
+ * of the draft's code from a preview bundle, bound to no model run, on a worker of the model's
+ * pool. Its rows come back as its output; nothing is landed or written. No retries, and at most
+ * sixty seconds, or the model's own limit if lower. The person's last preview of the model, if
+ * it is still going, is canceled: one at a time per person per model.
+ */
+export async function startModelPreview(
+  kernel: Kernel,
+  trx: Trx,
+  preview: {
+    workspace: { id: string; tenantId: string };
+    startedBy: { type: string; id: string | null };
+    path: string;
+    revision: number;
+    bundleId: string;
+    body: ModelBody;
+  },
+): Promise<{ runId: string; replaced: string[] }> {
+  const { workspace, startedBy, path } = preview;
+  const earlier = await trx
+    .selectFrom("run")
+    .select("id")
+    .where("workspace_id", "=", workspace.id)
+    .where("trigger_type", "=", PREVIEW_TRIGGER)
+    .where("script_path", "=", path)
+    .where("started_by_type", "=", startedBy.type)
+    .where(sql<boolean>`started_by_id is not distinct from ${startedBy.id}`)
+    .where("status", "in", ["queued", "running"])
+    .execute();
+  for (const one of earlier) await cancelRun(kernel, trx, workspace.id, one.id);
+  const script = modelAsScript(preview.body);
+  const limitSeconds = Math.min(PREVIEW_SECONDS, script.timeoutSeconds);
+  const id = newId();
+  const jobId = await kernel.queue.enqueue(
+    queueName(workspace.id, script.worker),
+    { runId: id, limitSeconds },
+    { retryLimit: 0, timeoutSeconds: limitSeconds + LIMIT_GRACE_SECONDS },
+    trx,
+  );
+  await trx
+    .insertInto("run")
+    .values({
+      id,
+      tenant_id: workspace.tenantId,
+      workspace_id: workspace.id,
+      resource_id: null,
+      pool: script.worker ?? null,
+      script_path: path,
+      bundle_id: preview.bundleId,
+      flow_run_id: null,
+      step_node: null,
+      step_item: null,
+      status: "queued",
+      max_attempts: 1,
+      queue_job_id: jobId,
+      priority: 0,
+      trigger_type: PREVIEW_TRIGGER,
+      trigger_detail: JSON.stringify({ draft: { path, revision: preview.revision } }),
+      started_by_type: startedBy.type,
+      started_by_id: startedBy.id,
+      idempotency_key: id,
+      input: JSON.stringify({}),
+      input_ref: null,
+      scheduled_for: null,
+      tags: [],
+      ...traceFor(undefined),
+    })
+    .execute();
+  return { runId: id, replaced: earlier.map((one) => one.id) };
+}
+
+/** `model.previewed`: the model's path, the draft's revision, who, the run, and how it ended. */
+async function auditPreview(kernel: Kernel, runId: string, ended: string) {
+  const run = await kernel.db
+    .selectFrom("run")
+    .select([
+      "tenant_id",
+      "workspace_id",
+      "script_path",
+      "trigger_detail",
+      "started_by_type",
+      "started_by_id",
+      "error",
+      "started_at",
+    ])
+    .where("id", "=", runId)
+    .executeTakeFirst();
+  if (!run) return;
+  const draft = (run.trigger_detail as { draft?: { revision?: number } }).draft;
+  const output = await kernel.db
+    .selectFrom("run")
+    .select(sql<number | null>`jsonb_array_length(output -> 'rows')`.as("rows"))
+    .where("id", "=", runId)
+    .executeTakeFirst();
+  await writeAudit(
+    kernel.db,
+    { principal: { type: run.started_by_type, id: run.started_by_id } as Principal },
+    {
+      action: "model.previewed",
+      targetType: "model",
+      targetId: run.script_path,
+      tenantId: run.tenant_id,
+      workspaceId: run.workspace_id,
+      details: {
+        model: run.script_path,
+        revision: draft?.revision ?? null,
+        runId,
+        ended,
+        // How many rows came back: never the rows.
+        ...(ended === "succeeded" && output?.rows !== null && output?.rows !== undefined
+          ? { rows: Number(output.rows) }
+          : {}),
+        ...(ended !== "succeeded" && run.error?.message ? { error: run.error.message } : {}),
+      },
+    },
+  );
+}

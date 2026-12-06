@@ -1,5 +1,6 @@
 import { sweepDueAppFiles } from "../apps/assets.js";
 import { removeExpiredAppSessions } from "../apps/sessions.js";
+import { failUntakenModelRuns } from "../code-models.js";
 import { checkDueSources } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
@@ -83,6 +84,13 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     landed = Date.now();
     await sweepLanding(kernel);
   };
+  let untaken = 0;
+  /** Every 15 seconds: code models no worker took in time fail, saying so (decision 0017 §4). */
+  const waitingForWorkers = async () => {
+    if (Date.now() - untaken < 15_000) return;
+    untaken = Date.now();
+    await failUntakenModelRuns(kernel);
+  };
   let counted = 0;
   /** Each minute: what is waiting is looked at, and what this replica counted is written (#30). */
   const figures = async () => {
@@ -105,6 +113,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     ["inputs changed", () => startChangedModels(kernel)],
     // Landing sessions whose attempt is over, and the rows they staged (decision 0016 §7).
     ["landing", landing],
+    // Code models no worker took (decision 0017 §4).
+    ["waiting for workers", waitingForWorkers],
     ["freshness", freshness],
     ["expired sign-ins", sweep],
     ["health", health],

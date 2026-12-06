@@ -140,7 +140,7 @@ keep: 24 months
 
 - **An ordinary run** reads decision 0019's window, with its lower bound moved down to the start of the partition that holds it: `[start of the partition of (highest − lookback), run start)`. With replace, the run deletes the rows of those whole partitions and inserts the window's rows, so a partition is never left half written. The deploy review and the docs say that a lookback of 2 days with `partition: month` rewrites the whole month on the 1st and 2nd.
 - **A backfill** of a partitioned model is cut into its partitions: the slice is the grain, and asking for another slice is refused, with the grain named. Everything else is decision 0019 §6: oldest first, a failed slice blocks the ones after it, `BACKFILL_SLICES_MOST` holds.
-- **Running some partitions** is a backfill of their range: `volvel run <model> --from 2026-03-01 --to 2026-03-03`, and "Run" on a cell or a range of cells in the grid (#529, #530).
+- **Running some partitions** is a backfill of their range: `volvel run <model> --from 2026-03-01 --until 2026-03-03`, and "Run" on a cell or a range of cells in the grid (#529, #530).
 - `MODEL_ROWS_MOST` holds per partition. A partition larger than it fails with words that say so and suggest a smaller grain (here a month was 2,123,000 rows, a day 68,500).
 
 ### 4. One partition at a time

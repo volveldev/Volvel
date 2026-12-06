@@ -13,6 +13,8 @@
   source's snapshot, and merges them (or replaces that window, or keeps them as history). Its first
   run, and a full refresh (`volvel run <model> --full-refresh`), read every row. Rows deleted at the
   source are not seen by an incremental read: a full refresh now and then takes them out.
+- **An extract is backfilled in slices**, as an incremental SQL model is: each slice reads only
+  its own days from the source. A table too big to copy in one run is loaded a slice at a time.
 - **What went wrong at the source is said on the run**, and the table keeps the rows it had: a
   source that cannot be reached (with its host and port), a refused password, a table or column
   gone since the last deploy, a source too slow to answer, a read longer than a model's run may

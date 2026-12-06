@@ -3,6 +3,7 @@ import {
   HISTORY_COLUMNS as HISTORY_NAMES,
   isCodeModel,
   isExtractModel,
+  MODEL_CODE_DEFAULTS,
   type ModelBody,
   type ModelWriteMode,
   type TablePolicy,
@@ -118,6 +119,11 @@ const FIELDS: [field: keyof ModelBody, words: string][] = [
   ["source", "code"],
   ["output", "declared output"],
   ["reads", "tables it reads"],
+  ["uses", "what its code uses"],
+  ["worker", "worker pool"],
+  ["timeoutSeconds", "time limit"],
+  ["memoryMb", "memory"],
+  ["retries", "retries"],
   // An extract's (decision 0018): the source table it copies, and how.
   ["extract", "source table"],
   ["writeMode", "write mode"],
@@ -299,7 +305,92 @@ export function readLines(
         : "Its code declares a new output, and its table's columns follow it.",
     );
   }
+  table.push(...codeLines(before, after));
   return { table, warnings, fullRefresh };
+}
+
+const USES: [key: keyof NonNullable<ModelBody["uses"]>, one: string, many: string][] = [
+  ["connections", "connection", "connections"],
+  ["connectionGroups", "connection group", "connection groups"],
+  ["secrets", "secret", "secrets"],
+  ["variables", "variable", "variables"],
+  ["sources", "data source", "data sources"],
+];
+
+const poolOf = (body: ModelBody) =>
+  body.worker ? `the ${code(body.worker)} pool` : "the default pool";
+
+const retriesOf = (body: ModelBody) => body.retries?.limit ?? MODEL_CODE_DEFAULTS.retries.limit;
+
+/**
+ * What the deploy review says of a change to a code model's code settings (decision 0017, #517):
+ * it becomes code or SQL, the tables its code may read, what it uses, the pool it runs on, and its
+ * limits. Its output is said in `readLines`; its code itself is the bundle's.
+ */
+export function codeLines(before: ModelBody, after: ModelBody): string[] {
+  const wasCode = isCodeModel(before);
+  const isCode = isCodeModel(after);
+  if (!wasCode && !isCode) return [];
+  if (!wasCode) {
+    return [
+      `Its rows now come from its TypeScript, run on a worker of ${poolOf(after)}, in place of ${isExtractModel(before) ? "an extract" : "a SELECT"}.`,
+    ];
+  }
+  if (!isCode) {
+    return [
+      `Its rows now come from ${isExtractModel(after) ? "an extract" : "a SELECT"}, in place of its TypeScript run on a worker.`,
+    ];
+  }
+  const lines: string[] = [];
+  const was = new Set(before.reads ?? []);
+  const now = new Set(after.reads ?? []);
+  const added = [...now].filter((one) => !was.has(one));
+  const gone = [...was].filter((one) => !now.has(one));
+  if (added.length > 0) {
+    lines.push(`Its code may now read ${codes(added)}.`);
+  }
+  if (gone.length > 0) {
+    lines.push(
+      `Its code no longer reads ${codes(gone)}: a call to ${gone.length === 1 ? "it" : "one of them"} fails its run.`,
+    );
+  }
+  for (const [key, one, many] of USES) {
+    const had = new Set(before.uses?.[key] ?? []);
+    const has = new Set(after.uses?.[key] ?? []);
+    const more = [...has].filter((name) => !had.has(name));
+    const less = [...had].filter((name) => !has.has(name));
+    if (more.length > 0) {
+      lines.push(
+        `Its code now uses the ${more.length === 1 ? one : many} ${codes(more)}: in a production workspace, the deploy is refused until ${more.length === 1 ? "it is" : "they are"} set there.`,
+      );
+    }
+    if (less.length > 0) {
+      lines.push(`Its code no longer uses the ${less.length === 1 ? one : many} ${codes(less)}.`);
+    }
+  }
+  if ((before.worker ?? null) !== (after.worker ?? null)) {
+    lines.push(
+      `Its code runs on a worker of ${poolOf(after)} in place of ${poolOf(before)}. With no worker of it, a run fails after 10 minutes.`,
+    );
+  }
+  const limit = (body: ModelBody) => body.timeoutSeconds ?? MODEL_CODE_DEFAULTS.timeoutSeconds;
+  if (limit(before) !== limit(after)) {
+    lines.push(
+      `Its code may run for ${counted(limit(after), "second")} in place of ${counted(limit(before), "second")}.`,
+    );
+  }
+  const memory = (body: ModelBody) => body.memoryMb ?? MODEL_CODE_DEFAULTS.memoryMb;
+  if (memory(before) !== memory(after)) {
+    lines.push(`Its code may use ${memory(after)} MB of memory in place of ${memory(before)} MB.`);
+  }
+  if (retriesOf(before) !== retriesOf(after)) {
+    lines.push(
+      retriesOf(after) === 0
+        ? "A run whose code fails is no longer tried again."
+        : `A run whose code fails is tried again up to ${counted(retriesOf(after), "time")}, each time from nothing.`,
+    );
+  }
+  return lines;
 }
 
 /** A node of `explain (format json)`, as far as where a window lands needs it. */
