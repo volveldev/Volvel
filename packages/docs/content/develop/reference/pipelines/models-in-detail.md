@@ -97,7 +97,7 @@ incremental:
 - The window's lower bound is included and its upper bound is not. For a timestamp the upper bound is the run's start; for a date, tomorrow (UTC); an integer has none. A row whose `by` is in the future waits for its time. A row whose `by` is empty is read only by a full refresh.
 - A merge merges the window's rows: a late row is added or counted as updated, never repeated. A replace deletes the rows of the window and writes them again. An append is refused.
 - The first run, while the table holds no value of `by`, reads every row. A full refresh (`volvel run <model> --full-refresh`, or `full: true` on `POST …/models/run`) reads every row and replaces the whole table, whatever the write mode. Past `MODEL_ROWS_MOST` it fails: `A full read gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Backfill the model in slices from its first day instead.`
-- The platform keeps an index on `by` in the derived table. Put an index on the input's column that `by` passes through (`indexes` of the table): with one, a run reads only the window's rows. When `by` is worked out (`date_trunc`, a cast), every row of the input is still read to find the window.
+- Volvel keeps an index on `by` in the derived table. Put an index on the input's column that `by` passes through (`indexes` of the table): with one, a run reads only the window's rows. When `by` is worked out (`date_trunc`, a cast), every row of the input is still read to find the window.
 - Each model run records the window it read and the highest value kept after it: on the run's page, and as `window` in `GET …/pipeline-runs/{id}` and `volvel run --json`.
 
 ## Tests

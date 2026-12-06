@@ -1762,7 +1762,7 @@ export const modelKind: KindDefinition = {
           by: {
             ...modelColumn,
             description:
-              "The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. The platform keeps an index on it.",
+              "The column the SELECT gives that says how new a row is: a timestamp, a date or an integer. An input's `updated_at` is given another name, as `o.updated_at as changed_at`. Volvel keeps an index on it.",
           },
           lookback: {
             oneOf: [
