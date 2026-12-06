@@ -22,8 +22,6 @@
 - **The run's page, `volvel run` and `GET …/pipeline-runs/{id}` show the snapshot**: the source
   table, the moment of the source it read, and the rows it gave, beside the window an incremental
   read covered.
-- **An extract model opens in the console's model editor** instead of the editor saying the page
-  could not be shown. The editor for an extract's own settings is still to come.
 
 ### For operators
 
