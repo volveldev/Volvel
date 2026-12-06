@@ -374,7 +374,7 @@ function OpenModel({
     changeSql(next);
   };
 
-  // An extract has no SQL to show or preview (#521): it reads as empty, and Preview stays off.
+  // An extract has no SQL to show or preview (#527): it reads as empty, and Preview stays off.
   const sql = body.sql ?? "";
   const runPreview = () => {
     // As many rows as the preview's own field asks for (#494): none while it says what is wrong.

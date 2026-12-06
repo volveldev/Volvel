@@ -126,7 +126,7 @@ test("a deployed model shows its path, the check's answer and a chip for each ta
   expect(unknown.textContent).toContain("not found");
 });
 
-test("an extract, which has no SQL, opens in the editor (#521)", async () => {
+test("an extract, which has no SQL, opens in the editor instead of failing (#527)", async () => {
   resource = {
     ...resource,
     path: "old_records_reader",
