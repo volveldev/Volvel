@@ -154,6 +154,7 @@ export const AUDIT_ACTIONS = [
   "member.signed_in",
   "member.signed_out",
   "model.paused",
+  "model.previewed",
   "model.resumed",
   "operator.access",
   "operator.recovered",

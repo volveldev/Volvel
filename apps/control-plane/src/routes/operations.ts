@@ -5,8 +5,8 @@ import { badRequest, forbidden, notFound } from "../kernel/errors.js";
 import { loadBundle } from "../kernel/execution/bundles.js";
 import { diagnose } from "../kernel/execution/diagnose.js";
 import { runIdMatch } from "../kernel/execution/run-id.js";
-import { runnable } from "../kernel/execution/runs.js";
-import { bundleFrames, originalPosition } from "../kernel/execution/sourcemap.js";
+import { isModelWork, runnable } from "../kernel/execution/runs.js";
+import { failureLocation } from "../kernel/execution/sourcemap.js";
 import {
   flowStateSql,
   type RunState,
@@ -185,7 +185,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             r.started_at,
             r.finished_at
           from run r join bundle b on b.id = r.bundle_id
-          where r.workspace_id = ${w} and r.flow_run_id is null and ${window("r.created_at")}
+          where r.workspace_id = ${w} and r.flow_run_id is null and r.model_run_id is null
+            and r.trigger_type <> 'preview' and ${window("r.created_at")}
             ${filters.target ? sql`and r.script_path = ${filters.target}` : sql``}
             ${matching("r", "script_path")}
         `);
@@ -596,6 +597,8 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             "bundle_id",
             "script_path",
             "trigger_detail",
+            "trigger_type",
+            "model_run_id",
           ])
           .where("id", "=", params.id)
           .where("workspace_id", "=", params.w)
@@ -630,7 +633,7 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("id", "=", run.bundle_id)
           .executeTakeFirst();
         const ran = ranOn
-          ? await runnable(kernel, ranOn, run.script_path).catch(() => undefined)
+          ? await runnable(kernel, ranOn, run.script_path, isModelWork(run)).catch(() => undefined)
           : undefined;
         // A step's run was held to the limit it was queued with, which its step may have set.
         const queued = (run.trigger_detail as { limits?: { timeoutSeconds?: number } } | null)
@@ -666,36 +669,10 @@ export function operationsRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 unbound: uses.filter((one) => !one.bound).map((one) => one.connection),
               })
             : undefined;
-        let location: { file: string; line: number; column: number } | null = null;
-        if (run.status === "failed" && run.error?.stack) {
-          const bundle = await db
-            .selectFrom("bundle")
-            .select(["id", "storage_key", "digest"])
-            .where("id", "=", run.bundle_id)
-            .executeTakeFirst();
-          const loaded = bundle
-            ? await loadBundle(kernel, bundle).catch(() => undefined)
-            : undefined;
-          const sources = loaded?.sources;
-          const written = loaded?.consoleSources;
-          if (bundle && (sources || written)) {
-            const own = new Set(sources?.files.map((file) => file.path) ?? []);
-            const console = new Set(written?.files.map((file) => file.path) ?? []);
-            for (const frame of bundleFrames(run.error.stack, bundle.digest)) {
-              // Code written in the console sits after the repository's, with its own map.
-              const at =
-                written && frame.line > written.line
-                  ? originalPosition(written.map, frame.line - written.line, frame.column)
-                  : sources
-                    ? originalPosition(sources.map, frame.line, frame.column)
-                    : undefined;
-              if (at && (own.has(at.source) || console.has(at.source))) {
-                location = { file: at.source, line: at.line, column: at.column };
-                break;
-              }
-            }
-          }
-        }
+        const location =
+          run.status === "failed" && run.error?.stack
+            ? ((await failureLocation(kernel, run.bundle_id, run.error.stack)) ?? null)
+            : null;
         return {
           location,
           // Every attempt the run made, from 1 to the one it is on, with times where the log has

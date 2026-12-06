@@ -64,7 +64,22 @@ export interface ModelRun {
    * included; both null when it read every row), and the highest value its table held after.
    */
   window?: ModelRunWindow | null;
-  error: { code: string; message: string } | null;
+  /** With a code model's stack, and where in its file it failed. */
+  error: {
+    code: string;
+    message: string;
+    stack?: string;
+    /** Where in its own file a code model's failure was thrown. */
+    location?: { file: string; line: number; column: number };
+  } | null;
+  /** A code model's: the run its code runs in on a worker of `pool` (decision 0017). */
+  work: {
+    runId: string;
+    status: string;
+    pool: string | null;
+    attempt: number;
+    maxAttempts: number;
+  } | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -72,6 +87,10 @@ export interface ModelRun {
 
 // The window's shape and words are the kit's: a run's page and a derived table's page show it.
 export { type ModelRunWindow, windowValue } from "../kit/pipelines.tsx";
+
+/** The pool a code model's work goes to, in words. */
+export const poolWords = (pool: string | null) =>
+  pool ? `the "${pool}" pool` : "the default pool";
 
 export interface PipelineRunDetail {
   pipelineRun: PipelineRun;

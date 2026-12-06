@@ -3,7 +3,7 @@ import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { checkModels, modelProblemText } from "@volvel/sql";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { workspaceSchema } from "./kernel/data/apply.js";
-import { readLines, rulesCheck, windowPlace } from "./kernel/data/model-review.js";
+import { codeLines, readLines, rulesCheck, windowPlace } from "./kernel/data/model-review.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -631,5 +631,55 @@ describe("how a model reads and keeps its rows (#528, decisions 0019 §5 and 002
       "The rows already there become current versions, valid from this deploy. Their history before it is not known.",
     );
     expect(kept.table.join(" ")).not.toMatch(/Column `valid_from`/);
+  });
+});
+
+describe("what the deploy review says of a code model's settings (decision 0017, #517)", () => {
+  const code = {
+    language: "typescript" as const,
+    entry: "feed",
+    output: { type: "object", properties: { n: { type: "integer" } } },
+    reads: ["orders"],
+    uses: { connections: ["erp"] },
+  };
+
+  test("its reads, what it uses, its pool and its limits are each said, and nothing when none changed", () => {
+    expect(codeLines(code, code)).toEqual([]);
+    expect(
+      codeLines(code, {
+        ...code,
+        reads: ["clients"],
+        uses: { connections: ["erp", "crm"], secrets: ["key"] },
+        worker: "nightly",
+        timeoutSeconds: 60,
+        memoryMb: 1024,
+        retries: { limit: 2 },
+      }),
+    ).toEqual([
+      "Its code may now read `clients`.",
+      "Its code no longer reads `orders`: a call to it fails its run.",
+      "Its code now uses the connection `crm`: in a production workspace, the deploy is refused until it is set there.",
+      "Its code now uses the secret `key`: in a production workspace, the deploy is refused until it is set there.",
+      "Its code runs on a worker of the `nightly` pool in place of the default pool. With no worker of it, a run fails after 10 minutes.",
+      "Its code may run for 60 seconds in place of 900 seconds.",
+      "Its code may use 1024 MB of memory in place of 512 MB.",
+      "A run whose code fails is tried again up to 2 times, each time from nothing.",
+    ]);
+  });
+
+  test("a model that becomes code, or stops being code, says where its rows come from", () => {
+    const select = { sql: "select 1 as n" };
+    expect(codeLines(select, code)).toEqual([
+      "Its rows now come from its TypeScript, run on a worker of the default pool, in place of a SELECT.",
+    ]);
+    expect(codeLines(code, select)).toEqual([
+      "Its rows now come from a SELECT, in place of its TypeScript run on a worker.",
+    ]);
+    expect(codeLines(select, { sql: "select 2 as n" })).toEqual([]);
+  });
+
+  test("the lines are part of what is said of how it reads and keeps its rows", () => {
+    const said = readLines("shop/feed", code, { ...code, reads: ["orders", "clients"] }, 3, false);
+    expect(said.table).toEqual(["Its code may now read `clients`."]);
   });
 });

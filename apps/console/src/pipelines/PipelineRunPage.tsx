@@ -9,7 +9,7 @@
  * steps with a way to show the step; a list and a graph of the steps in tabs kept in the address;
  * and the step chosen beside them from 1920 px, below them under it.
  */
-import { Button, Menu, Notice, Tabs } from "@volvel/ui";
+import { Button, type LogLine, LogViewer, Menu, Notice, Tabs } from "@volvel/ui";
 import type { Edge } from "@xyflow/react";
 import { ChevronDown, CircleX, Copy, Network, RotateCcw } from "lucide-react";
 import { useMemo } from "react";
@@ -58,6 +58,7 @@ import {
   type ModelRun,
   type PipelineRun,
   type PipelineRunDetail,
+  poolWords,
   retriedModels,
 } from "./runs.ts";
 
@@ -615,6 +616,26 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
           <p className="m-0 break-words whitespace-pre-wrap">
             {message ?? "It stopped without saying why."}
           </p>
+          {one.error?.location ? (
+            <span className="text-meta">
+              Thrown at{" "}
+              <Code wrap>
+                {one.error.location.file}:{one.error.location.line}
+              </Code>
+            </span>
+          ) : null}
+          {one.error?.stack ? (
+            <details>
+              <summary className="cursor-pointer text-meta">Where in its code</summary>
+              <pre
+                // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls is reached by the keyboard to scroll it
+                tabIndex={0}
+                className="m-0 mt-2 max-h-60 overflow-auto rounded-control border border-line bg-sunken p-3 font-mono text-code whitespace-pre"
+              >
+                {one.error.stack}
+              </pre>
+            </details>
+          ) : null}
         </div>
       );
     case "blocked":
@@ -648,11 +669,27 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
       );
     }
     case "queued":
+      if (one.work?.status === "queued")
+        return (
+          <Notice tone="info">
+            Waiting for a worker of {poolWords(one.work.pool)} to take its code. With none in 10
+            minutes, it fails and says so.
+          </Notice>
+        );
       return (
         <Notice tone="info">
           Queued: it starts when the workspace runs fewer models than it may at once.
         </Notice>
       );
+    case "running":
+      if (one.work && one.work.attempt > 1)
+        return (
+          <Notice tone="info">
+            Attempt {one.work.attempt} of {one.work.maxAttempts}: the last one failed, so its code
+            runs again from the start. Nothing of the last attempt is written.
+          </Notice>
+        );
+      return null;
     default:
       return null;
   }
@@ -794,7 +831,10 @@ function ModelRunPanel({
                     </ul>
                   ),
               },
-              { label: "Its SELECT gave", value: counted(one.rows.given, "row") },
+              {
+                label: one.work ? "Its code gave" : "Its SELECT gave",
+                value: counted(one.rows.given, "row"),
+              },
               {
                 label: "Written",
                 value:
@@ -858,6 +898,14 @@ function ModelRunPanel({
           </p>
         )}
       </section>
+      {one.work ? (
+        <section aria-labelledby={`${heading}-log`} className="flex min-w-0 flex-col gap-2">
+          <h3 id={`${heading}-log`} className="m-0 text-label text-ink-subtle uppercase">
+            What its code logged
+          </h3>
+          <ModelRunLog root={root} run={run} one={one} />
+        </section>
+      ) : null}
       <section aria-labelledby={`${heading}-sql`} className="flex min-w-0 flex-col gap-2">
         <div className="flex items-center justify-between gap-2">
           <h3 id={`${heading}-sql`} className="m-0 text-label text-ink-subtle uppercase">
@@ -883,5 +931,32 @@ function ModelRunPanel({
         )}
       </section>
     </Panel>
+  );
+}
+
+/** What a code model's code logged on its worker, asked again while it is still going. */
+function ModelRunLog({ root, run, one }: { root: string; run: PipelineRun; one: ModelRun }) {
+  const going = !MODEL_RUN_ENDED.includes(one.status);
+  const log = useLoad<{ items: LogLine[]; done: boolean }>(
+    `${root}/pipeline-runs/${run.id}/models/${one.id}/logs?limit=1000`,
+    { every: going ? 2000 : undefined },
+  );
+  if (log.error && !log.data) return <Notice tone="danger">{log.error.message}</Notice>;
+  return (
+    <LogViewer
+      lines={log.data?.items ?? []}
+      live={going}
+      maxHeight="24rem"
+      fileName={`${one.path.replace(/\//g, "-")}-${one.id.slice(-12)}.log`}
+      empty={
+        !log.data
+          ? "Loading…"
+          : one.work?.status === "queued"
+            ? "Nothing yet: no worker has taken its code."
+            : going
+              ? "Waiting for the first line…"
+              : "Its code logged nothing."
+      }
+    />
   );
 }
