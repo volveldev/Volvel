@@ -98,7 +98,7 @@ You can ask the assistant to set up a data source, an outside Postgres database,
 
 The done card says "Bound, and the check passed." or "Bound, but the check failed:" and the reason, and "Its draft waits to be deployed." when it saved a draft. It links to "Open the data source" or "Open the connection". A data source is checked at once. A connection is tested by a worker: if that takes more than 20 seconds, the card says the test goes on, and the connection's page shows what it finds. An oauth2 connection is not tested: a person authorizes it on its page.
 
-::screenshot{name=console/assistant-binding alt="The Data sources screen with the assistant docked: the message Connect the old records database, and a card to save a draft of the data source old-records and bind it, with a Password field that goes to this instance and never to the assistant, and the buttons Do it and Don't."}
+::screenshot{name=console/assistant-binding alt="The Data sources screen with the assistant docked: the message Connect the old records database, and a card to change the binding of the data source old-records, saying a password goes to this instance and never to the assistant, the Password Stored with Replace, and Do it and Don't."}
 
 Once a data source is bound, ask about it, such as "What is in the old records?". The line under the reply names the data source: "Listed the tables of the data source `old-records`".
 

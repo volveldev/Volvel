@@ -1,0 +1,4 @@
+schemaVersion: 1
+body:
+  connector: postgres
+  description: "VetBase, the practice system Fernhill used before: clients, pets, visits and payments from 2019 to mid-2023, read only."
