@@ -1,6 +1,6 @@
 # Decision 0021: a model's partitions are slices of one table, and the platform records each one
 
-Status: **proposed**, 2026-12-06. For the owner to accept.
+Status: **accepted**, 2026-12-06. The owner accepts it, with the five recommendations of "Decided by the owner".
 Date: 2026-12-06.
 Prompted by: #513, part of 0.11.0 (#413).
 Builds on: decision 0013 (a derived table is a custom table), 0014 (model runs), 0019 (incremental runs and backfill). Keeps 0014 §4: one run of a model at a time.
@@ -217,10 +217,10 @@ When a single model's table is past a few hundred million rows, or `keep` delete
 | A partition column apart from `incremental.by` | A run's window and its partitions would be on two columns, and a cell would be partly written by a run |
 | The grid read from `model_run` alone | Runs are pruned (`retention.ts:253`), and the grid would forget what was built |
 
-## Open for the owner
+## Decided by the owner (2026-12-06)
 
-1. **Physical partitions or slices.** Recommended: slices only, as above. The alternative is Postgres partitions for models with `partition`, about a week more of work (#525), for faster retention.
-2. **Parallel partition runs.** Recommended: no, one after another.
-3. **"Stale" in the grid.** Recommended: no per-partition stale state. Cells show succeeded, failed, tests failed, cancelled, waiting, running, "Built, no record" and never run; the model's row shows "Inputs changed since its last run". The alternative is a per-input column named by the tenant and transition-table triggers, which can only ever hint.
-4. **`keep` on a model.** Recommended: allowed with `partition`, deleting at each run, said in the deploy review. The alternative leaves retention to 0.13 (#415).
-5. **Grains offered.** Recommended: day, week and month, as decision 0019's slices.
+1. **Slices only.** A derived table is never a Postgres partitioned table. A partition is a slice of one table that the platform records.
+2. **Partitions of one model run one after another**, as section 4 says. No lock per partition.
+3. **No stale state per partition.** Cells show succeeded, failed, tests failed, cancelled, waiting, running, "Built, no record" and never run. The model's row shows "Inputs changed since its last run".
+4. **`keep` is allowed on a model with `partition`.** Each run deletes the rows before the oldest kept partition, and the deploy review says so (section 7).
+5. **Grains are day, week and month**, as decision 0019's slices.
