@@ -8,7 +8,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import { type ReactNode, useMemo, useRef, useState } from "react";
-import { fitAcross } from "../flowCanvas.ts";
+import { fitAcross, TOUCH_ZOOM } from "../flowCanvas.ts";
 import { glide } from "../kit/motion.ts";
 import { useLook } from "../theme.ts";
 import { CANVAS_COLORS, type CanvasNode, edgeTypes, nodeTypes } from "./FlowCanvasParts.tsx";
@@ -20,7 +20,8 @@ import "@xyflow/react/dist/style.css";
  * light and dark, the fit rules and the zoom controls. A flow's page and graph tab
  * (`FlowCanvas.tsx`) and a pipeline's graph (`pipelines/PipelineGraph.tsx`) are both built on
  * it, so the two graphs cannot drift apart (POLISH-013). The editor's canvas has its own, as it
- * makes connections.
+ * makes connections, but its zoom controls and its fit are these (`CanvasControls`,
+ * `readableView`, #549).
  */
 
 /** Whole graph in view, never smaller than text can be read at: a long one is panned, not shrunk. */
@@ -30,14 +31,27 @@ export const FIT = { maxZoom: 1, minZoom: 0.7, padding: "10%" } as const;
  * Where the canvas looks to show a graph whole: its whole drawing in view, at a zoom between
  * `FIT`'s, centred. A graph wider than the frame at the least zoom text can be read at (a long
  * one on a phone) is not shrunk past reading: drawn left to right it opens on its first column,
- * where what runs first is; drawn downwards it is as wide as the screen, from its top (#159). The
- * fit button of every read-only canvas and a pipeline graph's opening both look by it (#506).
+ * where what runs first is; drawn downwards and longer or wider than the frame it is as wide as the
+ * screen, from its top (#159). The fit button of every canvas (`CanvasControls`), a pipeline
+ * graph's opening and a flow editor's opening all look by it (#506, #549).
  */
 export function readableView(
   bounds: { x: number; y: number; width: number; height: number },
   frame: { width: number; height: number },
   direction: "horizontal" | "vertical" = "horizontal",
   margin = 16,
+  {
+    top = margin,
+    start,
+  }: {
+    /** Room kept above a graph drawn downwards: the editor's Add step button sits there. */
+    top?: number;
+    /**
+     * The card a graph drawn left to right starts from. One too wide opens on it, at a zoom that
+     * keeps it a touch target (`TOUCH_ZOOM`), as an editor's step is tapped to be changed.
+     */
+    start?: { x: number; y: number; height: number };
+  } = {},
 ): { x: number; y: number; zoom: number } {
   const room = 1 - (2 * Number.parseFloat(FIT.padding)) / 100;
   const zoom = Math.min(
@@ -55,9 +69,20 @@ export function readableView(
     x: frame.width / 2 - (bounds.x + bounds.width / 2) * zoom,
     y: frame.height / 2 - (bounds.y + bounds.height / 2) * zoom,
   };
+  // Drawn downwards it is read downwards: one longer than the frame opens from its top.
+  if (direction === "vertical")
+    return bounds.width * zoom <= frame.width - 2 * margin &&
+      bounds.height * zoom <= frame.height - 2 * margin
+      ? centred
+      : fitAcross(bounds, frame, margin, top);
   if (bounds.width * zoom <= frame.width - 2 * margin) return centred;
-  if (direction === "vertical") return fitAcross(bounds, frame, margin);
-  return { ...centred, x: margin - bounds.x * zoom };
+  if (!start) return { ...centred, x: margin - bounds.x * zoom };
+  const touch = Math.max(zoom, TOUCH_ZOOM);
+  return {
+    zoom: touch,
+    x: margin - start.x * touch,
+    y: frame.height / 2 - (start.y + start.height / 2) * touch,
+  };
 }
 
 /**
@@ -205,32 +230,71 @@ export function CanvasFrame({
       >
         {children}
         <Background />
-        {/* xyflow's own fit button fits as well as calling back, and its fit, queued for the next
-            render, lands last: so the fit is this button, which only looks by `readableView`. */}
-        <Controls showInteractive={false} showFitView={false}>
-          <ControlButton
-            className="react-flow__controls-fitview"
-            onClick={() => {
-              if (!canvas) return;
-              const frame = box.current?.getBoundingClientRect();
-              const drawn = canvas.getNodes();
-              if (!frame || frame.width === 0 || drawn.length === 0)
-                return void canvas.fitView({ ...FIT, duration: glide(200) });
-              void canvas.setViewport(
-                readableView(canvas.getNodesBounds(drawn), frame, direction),
-                { duration: glide(200) },
-              );
-            }}
-            aria-label="Fit View"
-            title="Fit View"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 30" aria-hidden="true">
-              <path d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z" />
-            </svg>
-          </ControlButton>
+        <CanvasControls
+          interactive={false}
+          onFit={() => {
+            if (!canvas) return;
+            const frame = roomToFit(box.current);
+            const drawn = canvas.getNodes();
+            if (!frame || frame.width === 0 || drawn.length === 0)
+              return void canvas.fitView({ ...FIT, duration: glide(200) });
+            void canvas.setViewport(readableView(canvas.getNodesBounds(drawn), frame, direction), {
+              duration: glide(200),
+            });
+          }}
+        >
           {controls}
-        </Controls>
+        </CanvasControls>
       </ReactFlow>
     </div>
+  );
+}
+
+/**
+ * The part of a canvas a fit looks into: all of it, or, under a half-open sheet over its foot
+ * (`data-sheet-over="half"` on the box the sheet is in, a pipeline's graph or the flow editor on a
+ * phone or a tablet), the room above the sheet, so a fit does not put the graph under it (#549).
+ */
+export function roomToFit(canvas: Element | null | undefined): DOMRect | undefined {
+  const frame = canvas?.getBoundingClientRect();
+  const holder = canvas?.closest('[data-sheet-over="half"]')?.getBoundingClientRect();
+  if (!frame || !holder) return frame;
+  const sheetTop = holder.top + holder.height / 2;
+  if (sheetTop <= frame.top || sheetTop >= frame.bottom) return frame;
+  return new DOMRect(frame.x, frame.y, frame.width, sheetTop - frame.top);
+}
+
+/**
+ * A canvas's zoom controls: zoom in and out, and the fit, with more buttons after them (the map's).
+ * xyflow's own fit button fits as well as calling back, and its fit, queued for the next render,
+ * lands last, overriding a fit that keeps text readable (after a pinch it went to 0.37, #506): so
+ * the fit is this button, which only calls `onFit`. Every canvas uses it, the read-only ones
+ * through `CanvasFrame` and the flow editor's directly (#549), so none falls back on xyflow's.
+ */
+export function CanvasControls({
+  onFit,
+  interactive = true,
+  children,
+}: {
+  /** Puts the graph in view, as `readableView` looks. */
+  onFit: () => void;
+  /** xyflow's lock button, which stops cards being moved: only where they can be. */
+  interactive?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <Controls showInteractive={interactive} showFitView={false}>
+      <ControlButton
+        className="react-flow__controls-fitview"
+        onClick={onFit}
+        aria-label="Fit View"
+        title="Fit View"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 30" aria-hidden="true">
+          <path d="M3.692 4.63c0-.53.4-.938.939-.938h5.215V0H4.708C2.13 0 0 2.054 0 4.63v5.216h3.692V4.631zM27.354 0h-5.2v3.692h5.17c.53 0 .984.4.984.939v5.215H32V4.631A4.624 4.624 0 0027.354 0zm.954 24.83c0 .532-.4.94-.939.94h-5.215v3.768h5.215c2.577 0 4.631-2.13 4.631-4.707v-5.139h-3.692v5.139zm-23.677.94c-.531 0-.939-.4-.939-.94v-5.138H0v5.139c0 2.577 2.13 4.707 4.708 4.707h5.138V25.77H4.631z" />
+        </svg>
+      </ControlButton>
+      {children}
+    </Controls>
   );
 }

@@ -1,11 +1,10 @@
 import type { Edge } from "@xyflow/react";
 import { describe, expect, test } from "vitest";
 import { fitAcross, TOUCH_ZOOM } from "./flowCanvas.ts";
+import { FIT, readableView } from "./screens/CanvasFrame.tsx";
 import {
   carryName,
-  FIT,
   firstStepOf,
-  fitsWhole,
   followCases,
   insertAfter,
   insertBetween,
@@ -441,14 +440,34 @@ test("NARROW-5: fitting the flow never shrinks it below a size its text can be r
   expect(FIT.minZoom).toBeGreaterThanOrEqual(0.7);
 });
 
-test("POLISH-005: a flow too wide to read whole at 0.7 is not fitted whole; one that fits is", () => {
-  // Fernhill's billing/chase-unpaid, about 980 by 150 flow units.
-  const flow = { width: 980, height: 150 };
-  expect(fitsWhole(flow, { width: 963, height: 600 })).toBe(true); // 1440 px: unchanged
-  expect(fitsWhole(flow, { width: 704, height: 600 })).toBe(false); // 768 px
-  expect(fitsWhole(flow, { width: 390, height: 450 })).toBe(false); // 390 px
-  // A canvas not measured (no layout) is not a reason to move the view.
-  expect(fitsWhole(flow, { width: 0, height: 0 })).toBe(true);
+test("POLISH-005: a flow too wide to read whole at 0.7 opens on its first step, a touch target; one that fits is fitted whole (#549)", () => {
+  // Fernhill's billing/chase-unpaid, about 980 by 150 flow units, its first step at the left.
+  const flow = { x: 0, y: 0, width: 980, height: 150 };
+  const start = { x: 0, y: 40, height: 60 };
+  // 1440 px: whole and centred, as the canvas fits it.
+  const laptop = readableView(flow, { width: 963, height: 600 }, "horizontal", 16, { start });
+  expect(laptop.zoom).toBeGreaterThanOrEqual(FIT.minZoom);
+  expect(laptop.x).toBeCloseTo(963 / 2 - 490 * laptop.zoom);
+  // 768 and 390 px: on the first step at the left, centred on it, at a zoom it can be tapped at.
+  for (const frame of [
+    { width: 704, height: 600 },
+    { width: 390, height: 450 },
+  ]) {
+    const view = readableView(flow, frame, "horizontal", 16, { start });
+    expect(view.zoom).toBe(TOUCH_ZOOM);
+    expect(view.x).toBe(16);
+    expect(view.y).toBeCloseTo(frame.height / 2 - 70 * TOUCH_ZOOM);
+  }
+  // Drawn downwards and longer than the canvas: from its top, clear of the Add step button.
+  const down = readableView(
+    { x: 0, y: 0, width: 300, height: 1400 },
+    { width: 963, height: 600 },
+    "vertical",
+    16,
+    { top: 56 },
+  );
+  expect(down.y).toBe(56);
+  expect(down.zoom).toBe(1);
 });
 
 test("POLISH-005: a wide flow opens on its first step: nothing leads to it, furthest left, then highest", () => {
