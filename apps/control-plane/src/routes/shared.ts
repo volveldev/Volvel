@@ -120,6 +120,12 @@ export const ModelReviews = Type.Array(
       description:
         "What to check that the review cannot decide, softer than a warning: row rules that differ from an input's in a way their shapes do not say is as strict.",
     }),
+    fullRefresh: Type.Optional(
+      Type.Boolean({
+        description:
+          "A full refresh is offered after the deploy: the model reads only new rows, and the rows already there were made by other SQL or read by another column.",
+      }),
+    ),
     readers: Type.Array(
       Type.Object({ kind: Type.String(), path: Type.String(), how: Type.String() }),
       { description: "What reads its derived table once deployed: models first." },

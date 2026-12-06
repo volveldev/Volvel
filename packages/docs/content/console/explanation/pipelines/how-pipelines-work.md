@@ -37,15 +37,16 @@ A model is written in a dev workspace and promoted to a production workspace. A 
 
 ## How a run writes
 
-A run reads every row its inputs hold, runs the `SELECT`, and writes the result into the derived table in one transaction. The model's write mode says how.
+A run reads every row its inputs hold (a model set to read only new rows reads a window of them), runs the `SELECT`, and writes the result into the derived table in one transaction. The model's write mode says how.
 
 | Write mode | What the run does with the rows |
 | --- | --- |
 | `replace` (the default) | Puts the `SELECT`'s rows in place of all the rows there were. |
 | `append` | Adds the `SELECT`'s rows to the rows there are. |
 | `merge` | Adds a row whose `mergeKey` is new, and changes the row that has it, only where a value changed. The row keeps its ID. The key is one to five columns. |
+| `history` | Keeps each version of a row: when the values of a key change, its current row is closed and a new one opened. Volvel adds `valid_from`, `valid_to` and `is_current`. The key is `mergeKey`. |
 
-In the console the modes are **Replace all rows**, **Add rows** and **Merge on a key**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again.
+In the console the modes are **Replace all rows**, **Add rows**, **Merge on a key** and **Keep each version**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again.
 
 A merge needs a key that the `SELECT` gives once for each row. A `SELECT` that repeats a key writes nothing: the run fails, and says which key repeats and in how many rows.
 

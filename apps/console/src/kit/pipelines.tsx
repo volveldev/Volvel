@@ -23,6 +23,7 @@ import { count, counted, listOf, roughlyCounted } from "./format.ts";
 import { Loading } from "./LoadState.tsx";
 import { objectHref } from "./objects.tsx";
 import { Code, type State, StatePill, Tag } from "./status.tsx";
+import { Time } from "./Time.tsx";
 
 // ----- Status -----
 
@@ -267,22 +268,52 @@ export interface WriteCounts {
   gone?: number | undefined;
 }
 
-/** The parts of the sentence: the mode, the merge key, and what the last run wrote. */
+/** How an incremental model reads (decision 0019): past the highest `by`, less `lookback`. */
+export interface IncrementalReads {
+  by: string;
+  lookback?: string | number | undefined;
+}
+
+/** "1 day", "6 hours", "1,000": a lookback as a model says it, or its default for a time or a day. */
+export function lookbackWords(lookback: string | number | undefined): string {
+  if (lookback === undefined) return "1 day";
+  return typeof lookback === "number" ? count(lookback) : lookback;
+}
+
+/** The parts of the sentence: the mode, the merge key, how it reads, and what the last run wrote. */
 function writeModeParts(
   mode: WriteMode,
   key: readonly string[],
   last: WriteCounts | null | undefined,
   ran: boolean | undefined,
-): { lead: string; keys: readonly string[]; after: string } {
+  reads: IncrementalReads | null | undefined,
+): {
+  lead: string;
+  keys: readonly string[];
+  /** What ends the first sentence, after the keys. */
+  close: string;
+  /** " Reads only new rows by", then `by` as code, then `rest`: said only of an incremental model. */
+  reads?: { by: string; rest: string } | undefined;
+  after: string;
+} {
   const lastRun = (said: string) => ` Last run: ${said}.`;
   // Only a model known not to have run says so. One that ran without a row count (a run that
   // failed), and one whose runs the caller does not know, say nothing of its runs (#494).
   const never = ran === false ? " Not run yet." : "";
+  // Append is never incremental (decision 0019, owner): the check refuses it, so it says none.
+  const read =
+    reads?.by && mode !== "append"
+      ? { by: reads.by, rest: `, looking back ${lookbackWords(reads.lookback)}.` }
+      : undefined;
   if (mode === "merge") {
     return {
       lead: key.length > 0 ? "Merges on" : "Merges on its key",
       keys: key,
-      after: `.${last ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`) : never}`,
+      close: ".",
+      reads: read,
+      after: last
+        ? lastRun(`${count(last.inserted)} new, ${count(last.updated ?? 0)} changed`)
+        : never,
     };
   }
   if (mode === "history") {
@@ -290,19 +321,25 @@ function writeModeParts(
     return {
       lead: key.length > 0 ? "Keeps each version by" : "Keeps each version by its key",
       keys: key,
-      after: `.${last ? lastRun(`${count(last.inserted)} opened, ${count(closed)} closed`) : never}`,
+      close: ".",
+      reads: read,
+      after: last ? lastRun(`${count(last.inserted)} opened, ${count(closed)} closed`) : never,
     };
   }
   if (mode === "append") {
     return {
       lead: "Adds rows.",
       keys: [],
+      close: "",
       after: last ? lastRun(`${count(last.inserted)} added`) : never,
     };
   }
+  // A replace that reads only new rows replaces the rows of its window (decision 0019 §4).
   return {
-    lead: "Replaces all rows.",
+    lead: read ? "Replaces the rows of its window." : "Replaces all rows.",
     keys: [],
+    close: "",
+    reads: read,
     after: last ? lastRun(counted(last.inserted, "row")) : never,
   };
 }
@@ -350,22 +387,31 @@ export function historyWritten(rows: {
 
 /**
  * "Replaces all rows. Last run: 1,204 rows.", "Merges on day. Last run: 32 new, 118 changed.",
- * "Adds rows. Last run: 40 added.": how a model writes, and what its last run wrote, as text.
+ * "Adds rows. Last run: 40 added.", "Keeps each version by code. Reads only new rows by
+ * changed_at, looking back 1 day.": how a model writes and reads, and what its last run wrote, as
+ * text. The one sentence the editor, the graph's drawer, a derived table's page, a run's page and
+ * the deploy review say (POLISH-002).
  */
 export function writeModeSentence(
   mode: WriteMode,
-  options: { key?: readonly string[]; last?: WriteCounts | null; ran?: boolean } = {},
+  options: {
+    key?: readonly string[];
+    last?: WriteCounts | null;
+    ran?: boolean;
+    reads?: IncrementalReads | null | undefined;
+  } = {},
 ): string {
-  const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran);
-  return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.after}`;
+  const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran, options.reads);
+  return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.close}${parts.reads ? ` Reads only new rows by ${parts.reads.by}${parts.reads.rest}` : ""}${parts.after}`;
 }
 
-/** The same sentence, with the merge key's columns set as code. */
+/** The same sentence, with the merge key's columns and the column it reads by set as code. */
 export function WriteModeSentence({
   mode,
   keys = [],
   last,
   ran,
+  reads,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
@@ -375,10 +421,12 @@ export function WriteModeSentence({
    * nothing is said of its runs unless `last` is given.
    */
   ran?: boolean | undefined;
+  /** How it reads only new rows, for an incremental model (decision 0019). */
+  reads?: IncrementalReads | null | undefined;
 }) {
-  const parts = writeModeParts(mode, keys, last, ran);
+  const parts = writeModeParts(mode, keys, last, ran, reads);
   return (
-    <span data-write-mode={mode}>
+    <span data-write-mode={mode} {...(parts.reads ? { "data-reads-by": parts.reads.by } : {})}>
       {parts.lead}
       {parts.keys.map((one, index) => (
         <span key={one}>
@@ -386,7 +434,118 @@ export function WriteModeSentence({
           <Code>{one}</Code>
         </span>
       ))}
+      {parts.close}
+      {parts.reads ? (
+        <>
+          {" "}
+          Reads only new rows by <Code>{parts.reads.by}</Code>
+          {parts.reads.rest}
+        </>
+      ) : null}
       {parts.after}
+    </span>
+  );
+}
+
+// ----- Windows (decision 0019) -----
+
+/** The rows an incremental model's run read, as Postgres writes its column's type. */
+export interface ModelRunWindow {
+  by: string;
+  from: string | null;
+  to: string | null;
+  watermark: string | null;
+}
+
+/**
+ * A bound or a watermark as Postgres wrote it, for a person: a time (`2026-12-05 19:58:00+00`) as
+ * an instant to show in the reader's zone; a day (`2026-12-05`) or a number as it is.
+ */
+export function windowValue(value: string): { time: string } | { text: string } {
+  const found = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)([+-]\d{2})(?::?(\d{2}))?$/.exec(
+    value,
+  );
+  if (!found) return { text: value };
+  const [, date, time, hours, minutes] = found;
+  return { time: `${date}T${time}${hours}:${minutes ?? "00"}` };
+}
+
+/** A bound or a watermark: a time in the reader's zone, a day or a number as Postgres wrote it. */
+export function WindowAt({ value }: { value: string }) {
+  const shown = windowValue(value);
+  return "time" in shown ? (
+    <Time value={shown.time} mode="stamp" />
+  ) : (
+    <span className="font-mono text-code tabular-nums">{shown.text}</span>
+  );
+}
+
+/**
+ * Which rows an incremental model's run read: its window, or every row and why. A run's page and
+ * a derived table's page say it alike.
+ */
+export function WindowRead({ window, full }: { window: ModelRunWindow; full: boolean }) {
+  if (window.from === null) {
+    return (
+      <span>
+        Every row:{" "}
+        {full ? "a full refresh" : `its table held no value of ${window.by} to start from`}
+      </span>
+    );
+  }
+  // Inline, with its spaces in the text: a screen reader and a copy read it as a sentence.
+  return (
+    <span>
+      By <Code>{window.by}</Code>, from <WindowAt value={window.from} />
+      {window.to === null ? (
+        " on"
+      ) : (
+        <>
+          {" "}
+          to <WindowAt value={window.to} />
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * What the next run of a model will read, said before it starts (decision 0019 §3, §5): every row
+ * for a first run, else the window from the highest value its table keeps, less the lookback, to
+ * when the run starts. A full refresh says its own reason (`rebuiltFromScratch`), not this. `kept` is the highest value after its last good run that
+ * read by `by`, when the runner knows one.
+ */
+export function NextRead({
+  reads,
+  rows,
+  kept,
+}: {
+  reads: IncrementalReads;
+  /** The rows its table holds, when known. */
+  rows: number | null | undefined;
+  kept?: { by: string; watermark: string | null } | null | undefined;
+}) {
+  const lookback = lookbackWords(reads.lookback);
+  if (rows === 0) {
+    return (
+      <span data-next-read="first">
+        Its table holds no rows, so this run reads every row. Each run after it reads only new rows
+        by <Code>{reads.by}</Code>.
+      </span>
+    );
+  }
+  const known = kept && kept.by === reads.by && kept.watermark !== null ? kept.watermark : null;
+  return (
+    <span data-next-read="window">
+      Reads only new rows by <Code>{reads.by}</Code>: from{" "}
+      {known ? (
+        <>
+          <WindowAt value={known} /> (the highest kept) less {lookback},
+        </>
+      ) : (
+        <>the highest value its table holds, less {lookback},</>
+      )}{" "}
+      to when it starts.
     </span>
   );
 }
@@ -426,7 +585,37 @@ export function RunsUnknown({ error, onRetry }: { error: Error; onRetry: () => v
 // ----- Impact -----
 
 /** What is about to happen, and so what the preview's first sentence says. */
-export type ImpactAction = "save" | "write" | "run" | "run_downstream" | "deploy" | "rename";
+export type ImpactAction =
+  | "save"
+  | "write"
+  | "run"
+  | "run_downstream"
+  | "full_refresh"
+  | "deploy"
+  | "rename";
+
+/**
+ * Whether a run writes a model's table again from nothing, and why: a replace that reads every
+ * row does, a replace that reads only new rows replaces its window's rows and keeps the rest
+ * (decision 0019 §4), and a full refresh replaces the table whole, except a history's, which
+ * keeps every version (decision 0020 §11). The editor, the graph and the run's preview say it so.
+ */
+export function rebuiltFromScratch(
+  mode: WriteMode,
+  reads: IncrementalReads | null | undefined,
+  full = false,
+): { fromScratch: boolean; why?: string } {
+  if (full && mode !== "history") {
+    return {
+      fromScratch: true,
+      why: "A full refresh reads every row and replaces the table whole, whatever its write mode.",
+    };
+  }
+  if (mode === "replace" && !reads?.by) {
+    return { fromScratch: true, why: "A replace model writes every row again at each run." };
+  }
+  return { fromScratch: false };
+}
 
 /** Something that reads a table that changes: a model, an app, a dashboard, a query, a script. */
 export interface ImpactReader {
@@ -459,6 +648,7 @@ const LEAD: Record<ImpactAction, string> = {
   write: "Each run of this model writes",
   run: "This run changes",
   run_downstream: "This run and the models after it change",
+  full_refresh: "This full refresh changes",
   deploy: "This deploy changes",
   rename: "This rename moves",
 };

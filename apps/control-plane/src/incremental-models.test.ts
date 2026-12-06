@@ -368,6 +368,19 @@ describe("a full refresh", () => {
     expect(one.rows).toMatchObject({ inserted: 5, deleted: 4 });
     expect(one.statement).not.toContain("$1");
 
+    // What the console says before the next run, and on the table's page (#528).
+    const status = (await alice.get(`${ws()}/models/status?model=inc/merged`)).body;
+    expect(status.models[0].kept).toMatchObject({
+      by: "happened",
+      watermark: one.window.watermark,
+    });
+    const table = (await alice.get(`${ws()}/tables/inc/merged`)).body;
+    expect(table.model.incremental).toMatchObject({ by: "happened" });
+    expect(table.model.runs[0]).toMatchObject({
+      fullRefresh: true,
+      window: { by: "happened", from: null, to: null, watermark: one.window.watermark },
+    });
+
     const retried = await alice.post(
       `${ws()}/pipeline-runs/${started.body.pipelineRun.id}/retry`,
       {},

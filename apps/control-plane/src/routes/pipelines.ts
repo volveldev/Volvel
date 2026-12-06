@@ -570,12 +570,34 @@ export const pipelineRoutes =
               inserted: Type.Integer(),
               updated: Type.Integer(),
               deleted: Type.Integer(),
+              closed: Type.Optional(
+                Type.Integer({ description: "For a history: versions closed for a change." }),
+              ),
+              gone: Type.Optional(
+                Type.Integer({
+                  description: "For a history: versions closed for a key no longer given.",
+                }),
+              ),
             }),
             Type.Null(),
           ]),
         }),
         Type.Null(),
       ]),
+      kept: Type.Union(
+        [
+          Type.Object({
+            by: Type.String({ description: "The column it read by." }),
+            watermark: NullableString,
+            at: Time,
+          }),
+          Type.Null(),
+        ],
+        {
+          description:
+            "For a model that read by a column (decision 0019): the highest value of `by` its table held after its last run that succeeded, as Postgres writes the column's type, and when that run ended. A run reads from it, less the lookback. Null when no run that read by a column has succeeded.",
+        },
+      ),
       lastSucceededAt: NullableTime,
       inputsChanged: Type.Boolean({
         description: "An input changed after its last successful run read it.",
@@ -683,9 +705,13 @@ export const pipelineRoutes =
           rows_inserted: string | null;
           rows_updated: string | null;
           rows_deleted: string | null;
+          write_mode: string;
+          rows_closed: string | null;
+          rows_gone: string | null;
         }>`
           select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at,
-            finished_at, error, rows_inserted, rows_updated, rows_deleted
+            finished_at, error, rows_inserted, rows_updated, rows_deleted, write_mode, rows_closed,
+            rows_gone
           from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
             and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
           order by model_path, id desc
@@ -694,6 +720,18 @@ export const pipelineRoutes =
           select model_path, max(finished_at) as at from model_run
           where workspace_id = ${params.w} and model_path in (${sql.join(paths)}) and status = 'succeeded'
           group by model_path
+        `.execute(db);
+        // The highest value each model's table held after its last good run that read by a column.
+        const kept = await sql<{
+          model_path: string;
+          window_by: string;
+          watermark: string | null;
+          finished_at: Date;
+        }>`
+          select distinct on (model_path) model_path, window_by, watermark, finished_at
+          from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
+            and status = 'succeeded' and window_by is not null and finished_at is not null
+          order by model_path, id desc
         `.execute(db);
         const schedules = await db
           .selectFrom("trigger_state")
@@ -767,9 +805,22 @@ export const pipelineRoutes =
                             inserted: Number(ended.rows_inserted),
                             updated: Number(ended.rows_updated ?? 0),
                             deleted: Number(ended.rows_deleted ?? 0),
+                            // A history's closes (decision 0020 §8), for its sentence.
+                            ...(ended.write_mode === "history"
+                              ? {
+                                  closed: Number(ended.rows_closed ?? 0),
+                                  gone: Number(ended.rows_gone ?? 0),
+                                }
+                              : {}),
                           },
                   }
                 : null,
+              kept: (() => {
+                const one = kept.rows.find((row) => row.model_path === node.path);
+                return one
+                  ? { by: one.window_by, watermark: one.watermark, at: iso(one.finished_at) }
+                  : null;
+              })(),
               lastSucceededAt: good ? iso(new Date(good)) : null,
               inputsChanged: (changed.get(node.path)?.changed.length ?? 0) > 0,
               stale: !!good && within !== null && now - new Date(good).getTime() > within * 1000,

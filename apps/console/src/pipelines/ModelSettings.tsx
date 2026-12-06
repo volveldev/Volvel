@@ -22,8 +22,11 @@ import { objectHref } from "../kit/objects.tsx";
 import {
   ImpactPreview,
   type ImpactReader,
+  type IncrementalReads,
+  lookbackWords,
   ModelStatusPill,
   modelStatusOf,
+  rebuiltFromScratch,
   type WriteCounts,
   type WriteMode,
   WriteModeSentence,
@@ -58,7 +61,41 @@ const WRITE_MODES: { value: WriteMode; label: string }[] = [
   { value: "replace", label: "Replace all rows" },
   { value: "append", label: "Add rows" },
   { value: "merge", label: "Merge on a key" },
+  { value: "history", label: "Keep each version" },
 ];
+
+/** What a column's type is, as the preview or the derived table's catalog said it. */
+const TIMES = new Set(["timestamp", "date"]);
+/** Types a column's type may be when it is not known yet: the check says if it does not fit. */
+const UNKNOWN = new Set([undefined, "unknown"]);
+/**
+ * The columns an incremental model may read by (decision 0019 §1): a timestamp, a date or an
+ * integer. A preview says only "number" for a whole number, so a number is listed, and the check
+ * refuses one with a fraction.
+ */
+const fitsBy = (column: KnownColumn) =>
+  UNKNOWN.has(column.type) ||
+  TIMES.has(column.type as string) ||
+  column.type === "integer" ||
+  column.type === "number";
+/** The columns a history's versions may be dated by (decision 0020 §5): a timestamp or a date. */
+const fitsAt = (column: KnownColumn) =>
+  UNKNOWN.has(column.type) || TIMES.has(column.type as string);
+/** The columns a key may be made of: not a JSON value or a list. */
+const fitsKey = (column: KnownColumn) =>
+  column.type !== "json" && column.type !== "list" && column.type !== "file";
+
+/** The lookback's units, for a timestamp; a date takes days and weeks. */
+const LOOKBACK_UNITS = [
+  { value: "minute", label: "minutes" },
+  { value: "hour", label: "hours" },
+  { value: "day", label: "days" },
+  { value: "week", label: "weeks" },
+];
+const LOOKBACK = /^(0|[1-9][0-9]{0,5}) (minute|hour|day|week)s?$/;
+
+/** A lookback, as the YAML writes it: `2 days`, `1 hour`. */
+const lookbackOf = (amount: number, unit: string) => `${amount} ${unit}${amount === 1 ? "" : "s"}`;
 
 const TEST_KINDS: { value: ModelTest["type"]; label: string }[] = [
   { value: "not_null", label: "Never empty" },
@@ -270,10 +307,20 @@ export function ModelSettings({
   const readers = useLoad<{ items: Reference[] }>(
     isNew ? null : `${root}/references?kind=table&name=${encodeURIComponent(path)}&drafts=true`,
   );
+  const keyed = mode === "merge" || mode === "history";
   const keyChanged =
-    mode === "merge" &&
-    deployed?.writeMode === "merge" &&
+    keyed &&
+    deployed?.writeMode === mode &&
     JSON.stringify(deployed.mergeKey ?? []) !== JSON.stringify(body.mergeKey ?? []);
+  // How it reads only new rows: append never does (decision 0019, owner).
+  const reads: IncrementalReads | undefined = body.incremental?.by ? body.incremental : undefined;
+  const known = columns ?? [];
+  const typeOf = (name: string) => known.find((column) => column.name === name)?.type;
+  const optionsOf = (fits: (column: KnownColumn) => boolean, current: readonly string[] = []) =>
+    columnOptions(current).filter((option) => {
+      const column = known.find((one) => one.name === option.value);
+      return !column || fits(column) || current.includes(option.value);
+    });
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -283,12 +330,14 @@ export function ModelSettings({
           link={link}
           path={path}
           deployed={deployed !== undefined}
-          mode={mode}
-          keys={body.mergeKey ?? []}
+          // Its last run ran what is deployed: said in the deployed settings, not the draft's.
+          mode={deployed ? (deployed.writeMode ?? "replace") : mode}
+          keys={(deployed ?? body).mergeKey ?? []}
+          reads={deployed ? (deployed.incremental?.by ? deployed.incremental : undefined) : reads}
         />
       </Part>
 
-      <Part label="Reads">
+      <Part label="Reads" problems={of("incremental")}>
         {inputs === undefined ? (
           <p className="m-0 text-body-sm text-ink-muted">Reading the SQL…</p>
         ) : inputs.length === 0 ? (
@@ -305,6 +354,16 @@ export function ModelSettings({
             ))}
           </ul>
         )}
+        <ReadsFields
+          key={`reads-${version}`}
+          mode={mode}
+          reads={body.incremental}
+          readOnly={readOnly}
+          columns={columns}
+          options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
+          typeOf={typeOf}
+          change={change}
+        />
       </Part>
 
       <Part label="Read by">
@@ -315,18 +374,27 @@ export function ModelSettings({
           onRetry={() => void readers.reload()}
           tables={
             isNew
-              ? [{ path, builtBy: path, fromScratch: mode === "replace", readers: [] }]
+              ? [
+                  {
+                    path,
+                    builtBy: path,
+                    fromScratch: rebuiltFromScratch(mode, reads).fromScratch,
+                    readers: [],
+                  },
+                ]
               : readers.data
                 ? [
                     {
                       path,
                       builtBy: path,
-                      fromScratch: mode === "replace",
+                      fromScratch: rebuiltFromScratch(mode, reads).fromScratch,
                       // A new key keeps the rows; one they repeat is refused at deploy (owner, 2026-12-04).
                       ...(keyChanged
                         ? {
                             about:
-                              "Its merge key changes. The rows it holds are kept, and its next run merges on the new key. A key those rows repeat is refused at deploy, which names the repeated values.",
+                              mode === "history"
+                                ? "Its key changes. The versions it holds are kept as they were made, and its next run keeps versions by the new key. A key the current versions repeat is refused at deploy, which names the repeated values."
+                                : "Its merge key changes. The rows it holds are kept, and its next run merges on the new key. A key those rows repeat is refused at deploy, which names the repeated values.",
                           }
                         : {}),
                       readers: readers.data.items.map(
@@ -344,37 +412,60 @@ export function ModelSettings({
         />
       </Part>
 
-      <Part label="How it writes" problems={of("writeMode", "mergeKey")}>
+      <Part label="How it writes" problems={of("writeMode", "mergeKey", "history")}>
         <SelectField
           name="writeMode"
           label="Write mode"
           value={mode}
           options={WRITE_MODES}
           disabled={readOnly}
-          hint={writeModeSentence(mode, { key: body.mergeKey ?? [] })}
-          onChange={(next) =>
+          hint={writeModeSentence(mode, { key: body.mergeKey ?? [], reads })}
+          onChange={(next) => {
+            const firstKey = known.find(fitsKey)?.name ?? names[0];
             change(
               {
                 writeMode: next as WriteMode,
-                // A merge needs a key: the first column is offered until one is chosen.
-                ...(next === "merge" && !(body.mergeKey?.length ?? 0) && names[0]
-                  ? { mergeKey: [names[0]] }
+                // A merge or a history needs a key: the first column is offered until one is chosen.
+                ...((next === "merge" || next === "history") &&
+                !(body.mergeKey?.length ?? 0) &&
+                firstKey
+                  ? { mergeKey: [firstKey] }
                   : {}),
               },
               "the change to how it writes",
-            )
-          }
+            );
+          }}
         />
-        {mode === "merge" ? (
+        {keyed ? (
           <MultiSelectField
             label="Key"
-            hint="The columns that say which row a row is: a row with the same values is changed, not added."
+            hint={
+              mode === "history"
+                ? "The columns that say which row a row is: when its other values change, its current version is closed and a new one opened."
+                : "The columns that say which row a row is: a row with the same values is changed, not added."
+            }
             value={body.mergeKey ?? []}
-            options={columnOptions(body.mergeKey)}
+            options={optionsOf(fitsKey, body.mergeKey)}
             disabled={readOnly}
             required
             empty={columns ? "Nothing matches." : "Preview the SQL to list its columns."}
             onChange={(next) => change({ mergeKey: next.slice(0, 5) }, "the change to the key")}
+          />
+        ) : null}
+        {mode === "history" ? (
+          <HistoryFields
+            history={body.history ?? {}}
+            readOnly={readOnly}
+            columns={columns}
+            track={optionsOf(() => true, body.history?.track).filter(
+              (option) =>
+                !(body.mergeKey ?? []).includes(option.value) &&
+                option.value !== reads?.by &&
+                option.value !== body.history?.at,
+            )}
+            at={optionsOf(fitsAt, body.history?.at ? [body.history.at] : [])}
+            incremental={reads !== undefined}
+            change={(history, label) => change({ history }, label)}
           />
         ) : null}
       </Part>
@@ -717,6 +808,265 @@ export function ModelSettings({
   );
 }
 
+/**
+ * Which rows each run reads (decision 0019, #528): all of them, or only new rows by a column of
+ * the SELECT, looking back a while for rows that arrive late. The YAML's `incremental: { by,
+ * lookback }`, field for field. A lookback left as it is stays out of the file: 1 day for a
+ * timestamp or a date; a whole number must be given one.
+ */
+function ReadsFields({
+  mode,
+  reads,
+  readOnly,
+  columns,
+  options,
+  typeOf,
+  change,
+}: {
+  mode: WriteMode;
+  reads: ModelBody["incremental"];
+  readOnly: boolean;
+  columns: KnownColumn[] | undefined;
+  /** The columns it may read by: timestamps, dates and whole numbers, or all while types are unknown. */
+  options: { value: string; label: string }[];
+  typeOf: (name: string) => string | undefined;
+  change: (next: ModelChange, label: string, key?: string) => void;
+}) {
+  const on = reads !== undefined;
+  const by = reads?.by ?? "";
+  const type = by ? typeOf(by) : undefined;
+  // A whole number looks back by a number; a time or a day by a duration.
+  const counts = typeof reads?.lookback === "number" || type === "integer" || type === "number";
+  const days = type === "date";
+  const parts = typeof reads?.lookback === "string" ? LOOKBACK.exec(reads.lookback) : null;
+  const amount = parts ? Number(parts[1]) : reads?.lookback === undefined && !counts ? 1 : 0;
+  const unit = parts ? (parts[2] as string) : "day";
+  const [chosenUnit, setChosenUnit] = useState(unit);
+  // Why "Only new rows" cannot be chosen, said beside it (POLISH-001).
+  const held =
+    mode === "append"
+      ? "Adding rows reads every row at each run: a lookback would add the same rows again. Merge, keep versions or replace to read only new rows."
+      : columns === undefined
+        ? "Preview the SQL to list its columns, then choose the one that says how new a row is."
+        : options.length === 0
+          ? "Its SELECT gives no timestamp, date or whole-number column to read new rows by."
+          : undefined;
+  const set = (next: ModelBody["incremental"], label: string, key?: string) =>
+    change({ incremental: next }, label, key);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <SelectField
+        name="reads"
+        label="Each run reads"
+        value={on ? "new" : "all"}
+        options={[
+          { value: "all", label: "All rows each run" },
+          { value: "new", label: "Only new rows" },
+        ]}
+        disabled={readOnly || (!on && held !== undefined)}
+        hint={
+          !on && held
+            ? held
+            : on
+              ? "The first run, and a full refresh, read every row. Each run after reads the rows from the highest value its table holds, less the lookback, to when it starts."
+              : "Every run reads every row of what it reads."
+        }
+        onChange={(next) =>
+          next === "new"
+            ? set({ by: options[0]?.value ?? "" }, "reading only new rows")
+            : set(undefined, "reading all rows")
+        }
+      />
+      {on ? (
+        <div className="flex min-w-0 flex-col gap-2 ps-6">
+          <SelectField
+            name="incrementalBy"
+            label="By"
+            value={by}
+            options={[...(by ? [] : [{ value: "", label: "Choose" }]), ...options]}
+            disabled={readOnly}
+            hint={
+              mode === "replace"
+                ? "A column that says where a row belongs and never changes for it, such as an order's day: each run replaces the rows of its window. A time a row changed goes with Merge. Rows where it is empty are read only by a full refresh."
+                : "A column that says when a row changed, such as an input's updated_at given a name of its own. A column that says where a row belongs goes with Replace. Rows where it is empty are read only by a full refresh."
+            }
+            onChange={(next) =>
+              set(
+                {
+                  by: next,
+                  ...(reads?.lookback !== undefined ? { lookback: reads.lookback } : {}),
+                },
+                "the change to the column it reads by",
+              )
+            }
+          />
+          {counts ? (
+            <NumberField
+              name="lookback"
+              label="Looking back"
+              value={typeof reads?.lookback === "number" ? reads.lookback : undefined}
+              min={0}
+              disabled={readOnly}
+              required
+              hint={`How far below the highest ${by || "value"} a run reads again, for rows that arrive late. A whole number has no default.`}
+              onChange={(next) =>
+                set(
+                  {
+                    by,
+                    ...(next === undefined ? {} : { lookback: Math.max(0, Math.round(next)) }),
+                  },
+                  "the change to how far it looks back",
+                  "lookback",
+                )
+              }
+            />
+          ) : (
+            <div className="flex min-w-0 flex-col gap-1">
+              {/* The hint goes under both, so the unit sits beside the number, not beside its hint. */}
+              <div className="flex min-w-0 flex-wrap items-end gap-2">
+                <div className="min-w-0 flex-[1_1_6rem]">
+                  <NumberField
+                    name="lookback"
+                    label="Looking back"
+                    value={amount}
+                    min={0}
+                    max={999999}
+                    disabled={readOnly}
+                    onChange={(next) =>
+                      set(
+                        {
+                          by,
+                          lookback: lookbackOf(
+                            Math.min(999999, Math.max(0, Math.round(next ?? 0))),
+                            days && !["day", "week"].includes(chosenUnit) ? "day" : chosenUnit,
+                          ),
+                        },
+                        "the change to how far it looks back",
+                        "lookback",
+                      )
+                    }
+                  />
+                </div>
+                <div className="min-w-0 flex-[1_1_6rem]">
+                  <SelectField
+                    name="lookback-unit"
+                    label="Looking back, in"
+                    labelHidden
+                    value={days && !["day", "week"].includes(unit) ? "day" : unit}
+                    options={days ? LOOKBACK_UNITS.slice(2) : LOOKBACK_UNITS}
+                    disabled={readOnly}
+                    onChange={(next) => {
+                      setChosenUnit(next);
+                      set(
+                        { by, lookback: lookbackOf(amount, next) },
+                        "the change to how far it looks back",
+                      );
+                    }}
+                  />
+                </div>
+              </div>
+              <p className="m-0 text-body-sm text-ink-muted">
+                For rows that arrive late: a run reads again this far below the highest{" "}
+                {by || "value"}. Longer than the longest transaction that writes what it reads. Left
+                as it is, {lookbackWords(undefined)}.
+              </p>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * How a history keeps versions (decision 0020, #528): what opens a version, what dates it, and
+ * what a full read does with a key it no longer gives. The YAML's `history: { track, at, gone }`;
+ * each left out says its default.
+ */
+function HistoryFields({
+  history,
+  readOnly,
+  columns,
+  track,
+  at,
+  incremental,
+  change,
+}: {
+  history: NonNullable<ModelBody["history"]>;
+  readOnly: boolean;
+  columns: KnownColumn[] | undefined;
+  /** The columns a change to which may open a version: not the key, `by` or `at`. */
+  track: { value: string; label: string }[];
+  /** The timestamp and date columns it may be dated by. */
+  at: { value: string; label: string }[];
+  incremental: boolean;
+  change: (next: NonNullable<ModelBody["history"]>, label: string) => void;
+}) {
+  const without = <K extends keyof typeof history>(key: K) => {
+    const { [key]: _gone, ...rest } = history;
+    return rest;
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p className="m-0 text-body-sm text-ink-muted">
+        Keeps each version from its first run. Volvel adds{" "}
+        <code className="font-mono">valid_from</code>, <code className="font-mono">valid_to</code>{" "}
+        and <code className="font-mono">is_current</code> to every row; a reader that wants only
+        what is true now adds <code className="font-mono">where is_current</code>.
+      </p>
+      <MultiSelectField
+        label="Opens a version when these change"
+        hint="Left empty: any column but the key, the column it reads by and the one it is dated by. A change to another column is made in place on the current version."
+        value={history.track ?? []}
+        options={track}
+        disabled={readOnly}
+        empty={columns ? "Nothing matches." : "Preview the SQL to list its columns."}
+        onChange={(next) =>
+          change(
+            next.length > 0 ? { ...history, track: next } : without("track"),
+            "the change to what opens a version",
+          )
+        }
+      />
+      <SelectField
+        name="historyAt"
+        label="Dated by"
+        value={history.at ?? ""}
+        options={[{ value: "", label: "The time of each run" }, ...at]}
+        disabled={readOnly}
+        hint="A timestamp or date column that says when a row's values changed. A change dated before its current version fails the run, naming the keys."
+        onChange={(next) =>
+          change(
+            next ? { ...history, at: next } : without("at"),
+            "the change to how versions are dated",
+          )
+        }
+      />
+      <SelectField
+        name="historyGone"
+        label="When a key is no longer given"
+        value={history.gone ?? "close"}
+        options={[
+          { value: "close", label: "Close its current version" },
+          { value: "keep", label: "Keep it current" },
+        ]}
+        disabled={readOnly}
+        hint={
+          incremental
+            ? "Seen only by a run that reads every row: its first, and a full refresh. A run that reads only new rows never closes a key for being absent."
+            : "Seen by each run, since each reads every row."
+        }
+        onChange={(next) =>
+          change(
+            next === "keep" ? { ...history, gone: "keep" } : without("gone"),
+            "the change to what happens to a key no longer given",
+          )
+        }
+      />
+    </div>
+  );
+}
+
 function TestFields({
   index,
   test,
@@ -870,6 +1220,7 @@ function ModelStatusLine({
   deployed,
   mode,
   keys,
+  reads,
 }: {
   root: string;
   link: string;
@@ -877,10 +1228,11 @@ function ModelStatusLine({
   deployed: boolean;
   mode: WriteMode;
   keys: readonly string[];
+  reads?: IncrementalReads | undefined;
 }) {
   const sentence = (last?: WriteCounts | null, ran = false) => (
     <p className="m-0 text-body-sm text-ink-muted">
-      <WriteModeSentence mode={mode} keys={keys} last={last ?? null} ran={ran} />
+      <WriteModeSentence mode={mode} keys={keys} reads={reads} last={last ?? null} ran={ran} />
     </p>
   );
   const streaming = useStreamConnected();
