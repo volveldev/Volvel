@@ -4,6 +4,7 @@ import { CodeWords } from "../kit/CodeWords.tsx";
 import { listOf } from "../kit/format.ts";
 import { ImpactPreview, type ImpactTable } from "../kit/pipelines.tsx";
 import { Mono, Tag, type TagTone } from "../kit/status.tsx";
+import { Link } from "../router.tsx";
 
 /**
  * What a deploy does to a model's derived table, as the server's review says it (#407). The same
@@ -25,6 +26,11 @@ export interface ModelReview {
   warnings: string[];
   /** What to check that the review cannot decide: rules it cannot compare (#505). Softer than a warning. */
   notes?: string[];
+  /**
+   * A full refresh is offered after the deploy: it reads only new rows, and the rows already
+   * there were made by other SQL or read by another column (decision 0019 §5).
+   */
+  fullRefresh?: boolean;
   readers: { kind: string; path: string; how: string }[];
 }
 
@@ -44,7 +50,7 @@ export function changedSentence(model: ModelReview): string | undefined {
 }
 
 /** One model's lines under its table in the impact preview. */
-function ModelAbout({ model }: { model: ModelReview }) {
+function ModelAbout({ model, link }: { model: ModelReview; link?: string | undefined }) {
   const changed = changedSentence(model);
   return (
     <div data-model-review={model.path} className="flex min-w-0 flex-col gap-1">
@@ -74,6 +80,26 @@ function ModelAbout({ model }: { model: ModelReview }) {
             </li>
           ))}
         </ul>
+      ) : null}
+      {/* The full refresh the review offers: run from the model's Run menu once it is deployed. */}
+      {model.fullRefresh ? (
+        <span data-full-refresh-offered="" className="text-body-sm">
+          After the deploy, run a full refresh to make every row again
+          {link ? (
+            <>
+              :{" "}
+              <Link
+                to={`${link}/pipelines/graph?model=${encodeURIComponent(model.path)}`}
+                className="text-action underline"
+              >
+                open {model.path} in the pipeline graph
+              </Link>{" "}
+              and choose Run a full refresh.
+            </>
+          ) : (
+            "."
+          )}
+        </span>
       ) : null}
     </div>
   );
@@ -107,7 +133,7 @@ export function ModelReviewList({
     fromScratch: model.fromScratch,
     why: model.why,
     readers: model.readers,
-    about: <ModelAbout model={model} />,
+    about: <ModelAbout model={model} link={link} />,
   }));
   return (
     <section aria-label="Models and their tables" className="flex min-w-0 flex-col gap-3">

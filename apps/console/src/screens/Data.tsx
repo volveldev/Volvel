@@ -195,6 +195,12 @@ interface RowsBrowserProps {
   tableId?: string | undefined;
   /** Where the table's indexes are changed, when the person may: a read stopped for taking too long points there. */
   indexesAt?: string | undefined;
+  /**
+   * A narrowing the page offers beside the filters, on until it is taken off: a history's "Current
+   * versions only" (decision 0020 §9). While on, only rows whose `column` is `value` are read and
+   * counted, with the filters typed as well. Whether it is off is kept in the address.
+   */
+  scope?: { label: string; column: string; value: unknown } | undefined;
 }
 
 type DataRow = Record<string, unknown>;
@@ -236,6 +242,8 @@ const ROWS_URL = {
   match: { type: "string" },
   /** "1" when the first column scrolls away with the rest. It stays in view otherwise. */
   unlock: { type: "string" },
+  /** "1" when the page's narrowing (a history's current versions) is taken off. */
+  every: { type: "string" },
   density: { type: "string", default: "standard" },
   row: { type: "string", push: true },
   /** The cursors of the pages before this one, nearest last (`-` for the first page), so Previous survives a reload. */
@@ -365,8 +373,16 @@ function RowsBrowser(
   // While a box cannot be read nothing is asked for: showing every row as if it were filtered,
   // or exporting them, would say something the filter does not.
   const any = url.match === "any";
-  const filter: object | undefined =
+  const typedFilter: object | undefined =
     parts.length > 0 && !filterBroken ? (any ? { or: parts } : { and: parts }) : undefined;
+  // The page's narrowing holds whatever the filters match on: it is and-ed with them.
+  const scopeOn = props.scope !== undefined && url.every !== "1";
+  const scoped =
+    props.scope && scopeOn
+      ? filterNode(props.scope.column, { op: "eq", value: props.scope.value })
+      : undefined;
+  const filter: object | undefined =
+    scoped && typedFilter ? { and: [scoped, typedFilter] } : (scoped ?? typedFilter);
   const query = new URLSearchParams({ limit: String(PAGE) });
   if (filter) query.set("filter", JSON.stringify(filter));
   if (url.sort) query.set("sort", url.sort);
@@ -499,6 +515,19 @@ function RowsBrowser(
           </p>
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2">
+          {props.scope ? (
+            <label className="flex min-h-8 items-center gap-2 text-body-sm">
+              <input
+                type="checkbox"
+                checked={scopeOn}
+                onChange={(event) =>
+                  setUrl({ every: event.currentTarget.checked ? undefined : "1", ...toFirst })
+                }
+                className="size-4 accent-[var(--color-action)]"
+              />
+              {props.scope.label}
+            </label>
+          ) : null}
           {props.readOnlyNote ? null : (
             <Popover
               title="Keys in the table"
@@ -2223,6 +2252,11 @@ export function TableView({ root, name, link }: { root: string; name: string; li
           tableId={data.id}
           {...(data.managedIn === "ui"
             ? { indexesAt: `${link}/tables/${data.name}?view=definition&at=indexes` }
+            : {})}
+          // A history's table opens on its current versions, which a person can take off (decision 0020 §9).
+          {...(data.model?.writeMode === "history" &&
+          active.some((column) => column.name === "is_current")
+            ? { scope: { label: "Current versions only", column: "is_current", value: true } }
             : {})}
           // A derived table's rows are its model's to write: they are read here, never changed.
           {...(data.builtBy

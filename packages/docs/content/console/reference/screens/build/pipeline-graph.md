@@ -69,7 +69,7 @@ For a model:
 | **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |
 | **Collapse the folder** *folder* | Folds the model's folder into one card. On the graph only. |
 | **Schedule** | **Pause** or **Resume** for this model and, for a model in a folder, **Pause the folder** or **Resume the folder**. A pause holds the model's schedule and its "inputs changed" starts. A person's Run still runs it. When the folder is paused the model says so, and when the workspace or the instance holds every model it says "Every model in this workspace is paused." or "Every model on this instance is paused." and "It is resumed where it was paused." Pausing takes `trigger:write`. |
-| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**. Each first shows what the run would change. A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide. On a phone the graph shows status only, and the drawer says "On a phone the graph shows status only. A run is started from a wider screen, where what it would change can be read first." |
+| **Run** | **Run…**, **Run with what reads it…** and **Run from here to…**, and for a model that reads only new rows **Run a full refresh…**. Each first shows what the run would change: for a model that reads only new rows, the window it will read, or that a full refresh reads every row and replaces the table whole (a history keeps every version). A model that nothing reads says "No model reads it, so it runs alone." A model only a draft makes says "Only a draft makes this model: it can be run once it is deployed." Shown from 768 px wide. On a phone the graph shows status only, and the drawer says "On a phone the graph shows status only. A run is started from a wider screen, where what it would change can be read first." |
 | Footer | **Open editor**, which opens [the model editor](model-editor), and **Open its table**, which opens its [derived table](../data/derived-table). |
 
 For a table, the drawer shows where it is kept when that is known, **Rows**, **Read by**, and the footer button **Open the table**. A table a model names that the workspace does not have says "A model reads it, but the workspace has no table at this path" (and ", deployed or in a draft" in **With drafts**).
@@ -107,7 +107,7 @@ In **With drafts**, the sheet says "A run runs what is deployed. A model in a dr
 | --- | --- |
 | See the graph | `resource:read` |
 | See statuses, last runs and next runs | `model_run:read` |
-| **Run…**, **Run with what reads it…**, **Run from here to…** | `model_run:write` |
+| **Run…**, **Run with what reads it…**, **Run from here to…**, **Run a full refresh…** | `model_run:write` |
 | **Pause**, **Resume**, **Pause the folder**, **Resume the folder** | `trigger:write` |
 | **Open editor** | The editor opens for `resource:read`; changing the model there takes `resource:write` |
 

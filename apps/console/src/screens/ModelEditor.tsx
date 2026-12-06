@@ -322,14 +322,24 @@ function OpenModel({
   // An extract has no SQL: with no check either, undefined equals undefined, and its editor fell.
   const checkedColumns = check && check.sql === body.sql ? check.columns : undefined;
   const previewedColumns = preview.state.sql === body.sql ? previewColumns : undefined;
+  // A column's type: the preview's, else its derived table's as deployed, so the pickers that take
+  // only some types (a key, the column it reads new rows by, what dates a version) list those.
+  const builtColumns = schema.data?.tables.find((table) => table.name === path)?.columns;
   const columns: KnownColumn[] | undefined = useMemo(() => {
     const names = checkedColumns ?? previewedColumns?.map((one) => one.name);
     if (!names) return undefined;
-    return names.map((name) => ({
-      name,
-      type: previewedColumns?.find((one) => one.name === name)?.type,
-    }));
-  }, [checkedColumns, previewedColumns]);
+    return names.map((name) => {
+      // A preview says "unknown" of a column whose sample values are all empty.
+      const previewed = previewedColumns?.find((one) => one.name === name)?.type;
+      return {
+        name,
+        type:
+          previewed && previewed !== "unknown"
+            ? previewed
+            : (builtColumns?.find((one) => one.name === name)?.type ?? previewed),
+      };
+    });
+  }, [checkedColumns, previewedColumns, builtColumns]);
 
   // ----- The Source view: the file, written by the manifest's writer, loaded when first shown. -----
   const [source, setSource] = useState<{ name: string; text: string; markers: Marker[] }>();

@@ -26,7 +26,9 @@ import {
   ImpactPreview,
   type ImpactTable,
   ModelStatusPill,
+  NextRead,
   RunsUnknown,
+  rebuiltFromScratch,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -89,6 +91,8 @@ interface RunRequest {
   model: string;
   downstream?: boolean;
   to?: string[];
+  /** A full refresh: every row read, the table replaced whole (decision 0019 §5). */
+  full?: boolean;
 }
 
 /** What a person without the permission is told, where a control is held back. */
@@ -631,6 +635,15 @@ export function PipelineGraph({
                   if (!showGraph) setView(undefined);
                   return;
                 }
+                if (action === "full") {
+                  setPreview({
+                    action: "full_refresh",
+                    title: "Run a full refresh",
+                    paths: [selected.id],
+                    request: { model: selected.id, full: true },
+                  });
+                  return;
+                }
                 setPreview({
                   action,
                   title: action === "run" ? "Run this model" : "Run with what reads it",
@@ -957,9 +970,11 @@ export function PipelineGraph({
                 <Play size={14} aria-hidden />
                 {starting
                   ? "Starting…"
-                  : preview && preview.paths.length > 1
-                    ? `Run ${counted(preview.paths.length, "model")}`
-                    : "Run"}
+                  : preview?.request.full
+                    ? "Run a full refresh"
+                    : preview && preview.paths.length > 1
+                      ? `Run ${counted(preview.paths.length, "model")}`
+                      : "Run"}
               </Button>
               <Button onClick={() => setPreview(undefined)}>Close</Button>
             </span>
@@ -969,7 +984,7 @@ export function PipelineGraph({
         {preview ? (
           <ImpactPreview
             action={preview.action}
-            tables={impactOf(pipeline, preview.paths, readers)}
+            tables={impactOf(pipeline, preview.paths, readers, preview.request.full === true)}
             link={link}
           />
         ) : null}
@@ -1008,14 +1023,37 @@ function impactOf(
   pipeline: Pipeline,
   paths: readonly string[],
   readers: ReturnType<typeof useReferences>,
+  full = false,
 ): ImpactTable[] {
   return paths.map((path) => {
     const node = pipeline.nodes.get(path) as PipelineNode;
+    const mode = node.writeMode ?? "replace";
+    const rebuilt = rebuiltFromScratch(mode, node.incremental, full);
     return {
       path,
       builtBy: path,
       rows: node.rows,
-      fromScratch: node.writeMode === "replace",
+      ...rebuilt,
+      // What an incremental model's run reads, said before it starts (decision 0019 §5), and what
+      // a history's full refresh keeps (decision 0020 §11).
+      ...((node.incremental && !full) || (full && mode === "history")
+        ? {
+            about: (
+              <span className="flex flex-col gap-1">
+                {node.incremental && !full ? (
+                  <NextRead reads={node.incremental} rows={node.rows} kept={node.facts?.kept} />
+                ) : null}
+                {full && mode === "history" ? (
+                  <span>
+                    A history's full refresh reads every row and writes as history: every version is
+                    kept, a key that changed is closed and opened again, and a key no longer given
+                    is closed unless the model keeps it current.
+                  </span>
+                ) : null}
+              </span>
+            ),
+          }
+        : {}),
       readers: [
         ...node.readBy.map((by) => ({ kind: "model", path: by, how: "reads it in its SELECT" })),
         ...readers(path)
@@ -1218,7 +1256,7 @@ function NodeDrawer({
   running: boolean;
   onPick: (id: string) => void;
   onFocus: (levels: { up: Level; down: Level }) => void;
-  onRun: (action: "run" | "run_downstream" | "choose") => void;
+  onRun: (action: "run" | "run_downstream" | "choose" | "full") => void;
 }) {
   const [up, setUp] = useState<Level>("1");
   const [down, setDown] = useState<Level>("1");
@@ -1282,6 +1320,7 @@ function NodeDrawer({
                   <WriteModeSentence
                     mode={node.writeMode ?? "replace"}
                     keys={node.mergeKey ?? []}
+                    reads={node.incremental}
                     last={node.facts?.lastRows ?? null}
                     // No facts: a model only a draft makes has not run; otherwise its runs could
                     // not be read, and nothing is said of them (#494).
@@ -1406,6 +1445,12 @@ function NodeDrawer({
             >
               Run from here to…
             </Button>
+            {/* Only a model that reads new rows has a window to set aside (decision 0019 §5). */}
+            {node.incremental ? (
+              <Button size="small" onClick={() => onRun("full")} disabled={!mayRun}>
+                Run a full refresh…
+              </Button>
+            ) : null}
           </span>
           {reaches === 0 ? (
             <p className="m-0 text-meta text-ink-subtle">No model reads it, so it runs alone.</p>
