@@ -126,8 +126,7 @@ describe("an extract's columns, through the one type map (decision 0018 §6)", (
       },
       {
         field: "/body/extract/columns/1",
-        message:
-          "`photo` is bytea, which a table's column cannot hold. Take it out of `columns`.",
+        message: "`photo` is bytea, which a table's column cannot hold. Take it out of `columns`.",
       },
       {
         field: "/body/extract/columns/3",
@@ -188,10 +187,11 @@ describe("an extract, checked by the one model check (#520)", () => {
 
   test("a repository knows only the declared sources: its tables are the deploy's to check", async () => {
     expect(
-      await said(
-        [extract({ writeMode: "merge", mergeKey: ["nope"] })],
-        { tables: new Set(), sources: new Set(["old-records"]), repository: true },
-      ),
+      await said([extract({ writeMode: "merge", mergeKey: ["nope"] })], {
+        tables: new Set(),
+        sources: new Set(["old-records"]),
+        repository: true,
+      }),
     ).toEqual([]);
     expect(
       await said([extract()], { tables: new Set(), sources: new Set(), repository: true }),

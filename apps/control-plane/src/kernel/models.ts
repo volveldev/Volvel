@@ -289,11 +289,7 @@ async function extractScope(
         .execute()
     ).map((row) => row.path),
   );
-  const last = await lastDescriptions(
-    db,
-    { tenantId: workspace.tenant_id, workspaceId },
-    refs,
-  );
+  const last = await lastDescriptions(db, { tenantId: workspace.tenant_id, workspaceId }, refs);
   return {
     scope: {
       sources: declared,

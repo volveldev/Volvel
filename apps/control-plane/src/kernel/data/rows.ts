@@ -508,8 +508,7 @@ function selected(column: ColumnMeta) {
   if (column.conversion === "zone")
     return sql`${physical} at time zone 'UTC' as ${sql.id(column.name)}`;
   if (column.conversion === "json") return sql`to_jsonb(${physical}) as ${sql.id(column.name)}`;
-  if (column.conversion === "numeric")
-    return sql`${physical}::numeric as ${sql.id(column.name)}`;
+  if (column.conversion === "numeric") return sql`${physical}::numeric as ${sql.id(column.name)}`;
   if (column.type === "date" || column.conversion === "text" || !KNOWN.has(column.type))
     return sql`${physical}::text as ${sql.id(column.name)}`;
   return sql`${physical} as ${sql.id(column.name)}`;

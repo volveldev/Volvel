@@ -25,7 +25,7 @@
     },
     "body": {
       "type": "object",
-      "description": "Where the rows of a table come from, and how they are written into it: its derived table, at the model's path. A SQL model is one SELECT over the workspace's tables, kept in a repository as `<path>.model.yaml` with the SQL as a block under `sql: |`. A code model is TypeScript that yields rows, run on the tenant's worker: `language: typescript` and its declared `output`, kept as `<path>.model.yaml` beside `<path>.model.ts`, or made with `defineModel` in code. A model has `sql` or code, never both.",
+      "description": "Where the rows of a table come from, and how they are written into it: its derived table, at the model's path. A SQL model is one SELECT over the workspace's tables, kept in a repository as `<path>.model.yaml` with the SQL as a block under `sql: |`. A code model is TypeScript that yields rows, run on the tenant's worker: `language: typescript` and its declared `output`, kept as `<path>.model.yaml` beside `<path>.model.ts`, or made with `defineModel` in code. An extract copies a data source's table, read by the tenant's worker: `extract: { source, table }`. A model has one of `sql`, code or `extract`.",
       "properties": {
         "description": {
           "type": "string",

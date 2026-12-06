@@ -2,9 +2,11 @@ import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Database, newId, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
-import { type Bundle, type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { type Bundle, type BundleManifest, bundleDigest, type ModelBody } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { DESCRIBE_WAIT_MS, describeWait } from "./kernel/data/source-descriptions.js";
+import { checkWorkspaceModel } from "./kernel/models.js";
 import { pruneOnce } from "./kernel/retention.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -24,6 +26,7 @@ let externalDb: TestDatabase;
 let external: Database;
 let sourceConfig: Record<string, unknown>;
 let sourcePassword: string;
+let workerToken: string;
 
 // biome-ignore lint/suspicious/noExplicitAny: bodies are inspected freely
 type Any = any;
@@ -241,7 +244,8 @@ beforeAll(async () => {
   sourcePassword = decodeURIComponent(parsed.password);
 
   const credential = await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "data" });
-  worker = new Worker({ url, token: credential.body.token, claimWaitSeconds: 1 });
+  workerToken = credential.body.token;
+  worker = new Worker({ url, token: workerToken, claimWaitSeconds: 1 });
   working = worker.run();
 }, 60_000);
 
@@ -389,7 +393,11 @@ describe("an external Postgres database as a data source", () => {
         .where("workspace_id", "=", dev)
         .execute();
       expect(kept).toEqual([
-        expect.objectContaining({ source: "erp", table_name: "visit", task_id: expect.any(String) }),
+        expect.objectContaining({
+          source: "erp",
+          table_name: "visit",
+          task_id: expect.any(String),
+        }),
       ]);
       const table = await t.db
         .selectFrom("data_table")
@@ -413,17 +421,48 @@ describe("an external Postgres database as a data source", () => {
         ["changed_at", "timestamp"],
       ]);
       // The editor's check says the same, from what the worker read.
-      const checked = await alice.post(`${ws()}/models/check`, {
+      // (The route is `checkWorkspaceModel`; a POST here would be a write the guards below count.)
+      const checked = await checkWorkspaceModel(t.db, dev, {
         path: "old/visits",
-        body: extract().body,
+        body: extract().body as ModelBody,
       });
-      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
-      expect(checked.body.problems).toEqual([]);
-      expect(checked.body.extract.lines).toEqual([
+      expect(checked.problems).toEqual([]);
+      expect(checked.extract?.describedAt).toEqual(expect.any(String));
+      expect(checked.extract?.lines).toEqual([
         "`seen_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another.",
         "`fee_amt` is numeric, kept as a number: about 15 significant digits are kept.",
         "`photo` is bytea, which a table's column cannot hold: it is left out.",
       ]);
+      // A deploy's review says how the source's types are kept.
+      const store = async (content: Bundle) =>
+        (await alice.post(`${ws()}/bundles`, content)).body.id as string;
+      const reviewOf = async (content: Bundle) =>
+        (
+          (await alice.get(`${ws()}/deployment-preview?bundleId=${await store(content)}`)).body
+            .summary.models as Any[]
+        ).find((one) => one.path === "old/visits");
+      const narrower = bundle([extract({ columns: ["visit_no", "seen_at", "updated_at"] })]);
+      expect((await reviewOf(narrower)).table).toContain(
+        "`seen_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another.",
+      );
+      // With no worker to answer, the deploy keeps what was last read, and the review says so.
+      worker.stop();
+      await working;
+      describeWait.ms = 300;
+      try {
+        const columns = bundle([extract({ columns: ["visit_no", "fee_amt", "updated_at"] })]);
+        const said = await reviewOf(columns);
+        expect(said.notes).toEqual([
+          expect.stringMatching(
+            /^Columns as last read from erp on .*; no worker answered to read them again\.$/,
+          ),
+        ]);
+        expect((await deploy(columns)).status).toBe(201);
+      } finally {
+        describeWait.ms = DESCRIBE_WAIT_MS;
+        worker = new Worker({ url, token: workerToken, claimWaitSeconds: 1 });
+        working = worker.run();
+      }
       // A table the source does not have is refused at deploy, as the worker read it.
       const missing = await deploy(bundle([extract({ table: "visits" })]));
       expect(missing.status).toBe(400);

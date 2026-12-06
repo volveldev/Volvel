@@ -414,7 +414,9 @@ export async function reviewModels(
 
   // What a worker last read of the source tables the extracts name (decision 0018 §5).
   const extracts = present.flatMap((one) =>
-    one.after?.extract ? [{ source: one.after.extract.source, table: one.after.extract.table }] : [],
+    one.after?.extract
+      ? [{ source: one.after.extract.source, table: one.after.extract.table }]
+      : [],
   );
   const tenant =
     extracts.length > 0
