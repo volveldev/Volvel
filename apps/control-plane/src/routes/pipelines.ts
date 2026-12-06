@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
 import { MODEL_KIND, type ModelBody, type ModelWriteMode, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
+import { dayOf, type Slice, type SliceGrain, sliceOf, slicesOf } from "../kernel/backfill.js";
 import { badRequest, notFound } from "../kernel/errors.js";
 import { instanceTriggersPaused } from "../kernel/execution/control.js";
 import { findRun, runLogLines } from "../kernel/execution/run-view.js";
@@ -75,6 +76,15 @@ const RunError = Type.Union([
   Type.Null(),
 ]);
 
+const Day = Type.String({
+  pattern: "^\\d{4}-\\d{2}-\\d{2}$",
+  description: "A day, `YYYY-MM-DD`.",
+});
+const Grain = Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")], {
+  description: "`day`, `week` (Monday to Sunday) or `month`, cut at midnight UTC.",
+});
+const Range = Type.Object({ from: Day, to: Day, slice: Grain });
+
 export const PipelineRunSchema = Type.Object({
   id: Id,
   status: PipelineStatus,
@@ -104,6 +114,10 @@ export const PipelineRunSchema = Type.Object({
   fullRefresh: Type.Boolean({
     description:
       "It read every row of what each model reads, and replaced each table whole, whatever the model's write mode.",
+  }),
+  range: Type.Union([Range, Type.Null()], {
+    description:
+      "A backfill's range: its first and last days, both included, and the slice it was cut into. Each slice of an incremental model is a model run of its own. Null for a run that is not a backfill.",
   }),
   error: NullableString,
   bundleVersion: Type.Union([Type.Integer(), Type.Null()]),
@@ -142,6 +156,20 @@ export const ModelRunSchema = Type.Object({
   path: Type.String({ description: "The model's path when it ran." }),
   table: Type.String({ description: "Its derived table's path." }),
   position: Type.Integer(),
+  slice: Type.Union(
+    [
+      Type.Object({
+        at: Type.Integer({ description: "Its place in the range, from 0, oldest first." }),
+        from: Day,
+        to: { ...Day, description: "Its last day, included." },
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "In a backfill, the slice of the range it read: its window is these days, with no lookback. Null for a run of the whole model.",
+    },
+  ),
   status: ModelRunStatus,
   after: Type.Array(Id, {
     description: "The model runs of its pipeline run whose tables it reads.",
@@ -215,6 +243,9 @@ interface PipelineRow {
   started_from: string;
   retry_of: string | null;
   full_refresh: boolean;
+  range_from: Date | string | null;
+  range_to: Date | string | null;
+  slice: SliceGrain | null;
   error: { message: string } | null;
   version: number | null;
   counts: Record<string, number> | null;
@@ -235,6 +266,10 @@ const toPipelineRun = (row: PipelineRow) => ({
   from: row.started_from as StartedFrom,
   retryOf: row.retry_of,
   fullRefresh: row.full_refresh,
+  range:
+    row.range_from && row.range_to && row.slice
+      ? { from: dayOf(row.range_from), to: dayOf(row.range_to), slice: row.slice }
+      : null,
   error: row.error?.message ?? null,
   bundleVersion: row.version === null ? null : Number(row.version),
   counts: Object.fromEntries(
@@ -244,96 +279,100 @@ const toPipelineRun = (row: PipelineRow) => ({
   finishedAt: isoOrNull(row.finished_at),
 });
 
-const toModelRun = (row: {
-  id: string;
-  pipeline_run_id: string | null;
-  model_path: string;
-  table_path: string;
-  position: number;
-  status: string;
-  after: string[];
-  waiting_for: string | null;
-  write_mode: string;
-  statement: string | null;
-  rows_given: string | null;
-  rows_inserted: string | null;
-  rows_updated: string | null;
-  rows_deleted: string | null;
-  rows_closed: string | null;
-  rows_gone: string | null;
-  rows_read: Record<string, number> | null;
-  tests: unknown;
-  input_marks: Record<string, number> | null;
-  window_from: string | null;
-  window_to: string | null;
-  watermark: string | null;
-  window_by: string | null;
-  error: {
-    code: string;
-    message: string;
-    stack?: string;
-    location?: { file: string; line: number; column: number };
-  } | null;
-  run_id: string | null;
-  work_status: string | null;
-  work_pool: string | null;
-  work_attempt: number | null;
-  work_max_attempts: number | null;
-  created_at: Date;
-  started_at: Date | null;
-  finished_at: Date | null;
-}) => ({
-  id: row.id,
-  pipelineRunId: row.pipeline_run_id,
-  path: row.model_path,
-  table: row.table_path,
-  position: Number(row.position),
-  status: row.status as "waiting",
-  after: row.after,
-  waitingFor: row.waiting_for,
-  writeMode: row.write_mode as ModelWriteMode,
-  statement: row.statement,
-  rows:
-    row.rows_given === null
-      ? null
-      : {
-          given: Number(row.rows_given),
-          ...(row.rows_inserted === null && row.rows_updated === null && row.rows_deleted === null
-            ? { inserted: null, updated: null, deleted: null }
-            : {
-                inserted: Number(row.rows_inserted ?? 0),
-                updated: Number(row.rows_updated ?? 0),
-                deleted: Number(row.rows_deleted ?? 0),
-              }),
-          // A history's closes (decision 0020 §8): opened is `inserted`, changed in place `updated`.
-          ...(row.write_mode === "history"
-            ? {
-                closed: row.rows_closed === null ? null : Number(row.rows_closed),
-                gone: row.rows_gone === null ? null : Number(row.rows_gone),
-              }
-            : {}),
-          read: row.rows_read ?? {},
-        },
-  tests: Array.isArray(row.tests) ? row.tests : null,
-  inputMarks: row.input_marks,
-  window: row.window_by
-    ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
-    : null,
-  error: row.error,
-  work:
-    row.run_id && row.work_status
-      ? {
-          runId: row.run_id,
-          status: row.work_status,
-          pool: row.work_pool,
-          attempt: Number(row.work_attempt ?? 0),
-          maxAttempts: Number(row.work_max_attempts ?? 1),
-        }
+const toModelRun =
+  (slices: Slice[]) =>
+  (row: {
+    id: string;
+    pipeline_run_id: string | null;
+    model_path: string;
+    table_path: string;
+    position: number;
+    slice: number | null;
+    status: string;
+    after: string[];
+    waiting_for: string | null;
+    write_mode: string;
+    statement: string | null;
+    rows_given: string | null;
+    rows_inserted: string | null;
+    rows_updated: string | null;
+    rows_deleted: string | null;
+    rows_closed: string | null;
+    rows_gone: string | null;
+    rows_read: Record<string, number> | null;
+    tests: unknown;
+    input_marks: Record<string, number> | null;
+    window_from: string | null;
+    window_to: string | null;
+    watermark: string | null;
+    window_by: string | null;
+    error: {
+      code: string;
+      message: string;
+      stack?: string;
+      location?: { file: string; line: number; column: number };
+    } | null;
+    run_id: string | null;
+    work_status: string | null;
+    work_pool: string | null;
+    work_attempt: number | null;
+    work_max_attempts: number | null;
+    created_at: Date;
+    started_at: Date | null;
+    finished_at: Date | null;
+  }) => ({
+    id: row.id,
+    pipelineRunId: row.pipeline_run_id,
+    path: row.model_path,
+    table: row.table_path,
+    position: Number(row.position),
+    slice: sliceOf(slices, row.slice),
+    status: row.status as "waiting",
+    after: row.after,
+    waitingFor: row.waiting_for,
+    writeMode: row.write_mode as ModelWriteMode,
+    statement: row.statement,
+    rows:
+      row.rows_given === null
+        ? null
+        : {
+            given: Number(row.rows_given),
+            ...(row.rows_inserted === null && row.rows_updated === null && row.rows_deleted === null
+              ? { inserted: null, updated: null, deleted: null }
+              : {
+                  inserted: Number(row.rows_inserted ?? 0),
+                  updated: Number(row.rows_updated ?? 0),
+                  deleted: Number(row.rows_deleted ?? 0),
+                }),
+            // A history's closes (decision 0020 §8): opened is `inserted`, changed in place `updated`.
+            ...(row.write_mode === "history"
+              ? {
+                  closed: row.rows_closed === null ? null : Number(row.rows_closed),
+                  gone: row.rows_gone === null ? null : Number(row.rows_gone),
+                }
+              : {}),
+            read: row.rows_read ?? {},
+          },
+    tests: Array.isArray(row.tests) ? row.tests : null,
+    inputMarks: row.input_marks,
+    window: row.window_by
+      ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
       : null,
-  createdAt: iso(row.created_at),
-  startedAt: isoOrNull(row.started_at),
-  finishedAt: isoOrNull(row.finished_at),
-});
+    error: row.error,
+    work:
+      row.run_id && row.work_status
+        ? {
+            runId: row.run_id,
+            status: row.work_status,
+            pool: row.work_pool,
+            attempt: Number(row.work_attempt ?? 0),
+            maxAttempts: Number(row.work_max_attempts ?? 1),
+          }
+        : null,
+    createdAt: iso(row.created_at),
+    startedAt: isoOrNull(row.started_at),
+    finishedAt: isoOrNull(row.finished_at),
+  });
 
 /** Model runs, each with the worker run a code model's code runs in (decision 0017 §4). */
 const modelRunRows = (db: Kernel["db"]) =>
@@ -381,14 +420,22 @@ export const pipelineRoutes =
       {
         config: { access: access.workspace("model_run:write") },
         schema: {
-          summary: "Run a model, with what reads it, or to chosen models",
+          summary: "Run a model, with what reads it, or to chosen models, or backfill a range",
           description:
             "Starts a pipeline run of a deployed model. With `downstream`, every model that reads " +
             "it, directly or not, runs after it. With `to`, only the models on a path from it to " +
             "those named. Each model runs once the models it reads in the same run have " +
             "succeeded; one that reads a model that did not is Blocked. A run started by a " +
             "person always runs, even when one is waiting or the model is paused. The CLI says " +
-            "it is the CLI in the `x-volvel-client` header, and the run records it.",
+            "it is the CLI in the `x-volvel-client` header, and the run records it.\n\n" +
+            "With `range`, a backfill: `range.from` and `range.to` are days, both included, and the range is " +
+            "cut into `slice`s (a day unless it says `week` or `month`). Only an incremental " +
+            "model that reads by a timestamp or a date is backfilled. Each slice is a model run " +
+            "whose window is the slice, with no lookback, oldest first, one after another; a " +
+            "slice that does not succeed blocks the slices after it. With `downstream`, an " +
+            "incremental model that reads it runs the same slices, and one that is not runs once " +
+            "after the last. A range with more slices than `BACKFILL_SLICES_MOST` (366 unless " +
+            "the instance says otherwise) is refused.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -398,8 +445,19 @@ export const pipelineRoutes =
               Type.Array(Type.String({ pattern: PATH_PATTERN, maxLength: 255 }), {
                 minItems: 1,
                 maxItems: 50,
+                description: "The models to run to, by path.",
               }),
             ),
+            range: Type.Optional(
+              Type.Object(
+                {
+                  from: { ...Day, description: "The range's first day, `YYYY-MM-DD`." },
+                  to: { ...Day, description: "The range's last day, `YYYY-MM-DD`, included." },
+                },
+                { description: "A backfill's range: its first and last days, both included." },
+              ),
+            ),
+            slice: Type.Optional(Grain),
             idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
             full: Type.Optional(
               Type.Boolean({
@@ -414,13 +472,21 @@ export const pipelineRoutes =
       async ({ ctx, params, body, headers }, reply) => {
         await findWorkspace(kernel, params.t, params.w);
         const from = fromOf(ctx, headers);
+        if (!body.range && body.slice) {
+          throw badRequest("`slice` is for a backfill, which gives its days in `range`.");
+        }
+        const range = body.range
+          ? { from: body.range.from, to: body.range.to, slice: body.slice ?? ("day" as const) }
+          : undefined;
+        const toModels = body.to;
         let id = "";
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {
             workspaceId: params.w,
             models: [body.model],
             ...(body.downstream ? { downstream: true } : {}),
-            ...(body.to ? { to: body.to } : {}),
+            ...(toModels ? { to: toModels } : {}),
+            ...(range ? { range } : {}),
             trigger: { type: "manual" },
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             from,
@@ -436,7 +502,8 @@ export const pipelineRoutes =
             details: {
               model: body.model,
               ...(body.downstream ? { downstream: true } : {}),
-              ...(body.to ? { to: body.to } : {}),
+              ...(toModels ? { to: toModels } : {}),
+              ...(range ? { range } : {}),
               ...(body.full ? { full: true } : {}),
               from,
             },
@@ -513,7 +580,9 @@ export const pipelineRoutes =
           .where("model_run.pipeline_run_id", "=", params.id)
           .orderBy("model_run.position")
           .execute();
-        return { pipelineRun, modelRuns: models.map(toModelRun) };
+        const range = pipelineRun.range;
+        const slices = range ? slicesOf(range) : [];
+        return { pipelineRun, modelRuns: models.map(toModelRun(slices)) };
       },
     );
 
@@ -623,7 +692,10 @@ export const pipelineRoutes =
             'models, asked for the same way. With `only: "failed"`, the models of the run that ' +
             "failed, failed their tests, were blocked or were canceled. With `model`, that model " +
             "of the run alone, or with `downstream` every model of the run that reads it, " +
-            "directly or not. Nothing is copied from the run: each model reads its inputs again. " +
+            "directly or not; with `slice` too, that slice of a backfill alone, or with " +
+            "`downstream` the same slice of the models that read it. A backfill's retry keeps " +
+            'its range and slice: with `only: "failed"` it runs only the slices that did not ' +
+            "succeed. Nothing is copied from the run: each model reads its inputs again. " +
             "Refused for one that has not ended.",
           tags: ["pipelines"],
           params: Type.Object({ t: Id, w: Id, id: Id }),
@@ -632,6 +704,12 @@ export const pipelineRoutes =
               only: Type.Optional(Type.Literal("failed")),
               model: Type.Optional(Type.String({ pattern: PATH_PATTERN, maxLength: 255 })),
               downstream: Type.Optional(Type.Boolean()),
+              slice: Type.Optional(
+                Type.Integer({
+                  minimum: 0,
+                  description: "With `model`: one slice of a backfill, as its model run says it.",
+                }),
+              ),
             }),
           ),
           response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },

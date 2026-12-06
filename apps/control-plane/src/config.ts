@@ -115,6 +115,8 @@ export interface Limits {
   modelStatementTimeoutMs: number;
   /** The most rows one model run may write. Past it the run fails and keeps the rows there were. */
   modelRowsMost: number;
+  /** The most slices one backfill may have (decision 0019 §6): a year by day. */
+  backfillSlicesMost: number;
   /** The most a model's statement may spill to temporary files, in megabytes. 0 for no limit. */
   modelTempFileLimitMb: number;
   /** Model runs a workspace runs at once, unless its settings say otherwise (decision 0014 §4). */
@@ -389,6 +391,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelPoolSize: whole("MODEL_POOL_SIZE", 1, 100) ?? 2,
     modelStatementTimeoutMs: whole("MODEL_STATEMENT_TIMEOUT_MS", 1000, 3_600_000) ?? 300_000,
     modelRowsMost: whole("MODEL_ROWS_MOST", 1, 100_000_000) ?? 1_000_000,
+    backfillSlicesMost: whole("BACKFILL_SLICES_MOST", 1, 100_000) ?? 366,
     modelTempFileLimitMb: whole("MODEL_TEMP_FILE_LIMIT_MB", 0, 10_000_000) ?? 1024,
     modelRunsAtOnce: whole("MODEL_RUNS_AT_ONCE", 1, 64) ?? 2,
     modelRunsPerReplica: whole("MODEL_RUNS_PER_REPLICA", 1, 64) ?? 2,

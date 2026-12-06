@@ -1,0 +1,115 @@
+/**
+ * A backfill's range and its slices (decision 0019 §6, #524). A range is two days, both included.
+ * Slices are cut at midnight UTC: a day, a week from Monday to Sunday, or a calendar month. The
+ * first and last slices are cut to the range. Each slice is `[from, to)`: `to` is the day after
+ * its last, so a slice's window is the same statement an incremental run reads, with no lookback.
+ */
+
+export type SliceGrain = "day" | "week" | "month";
+export const SLICE_GRAINS: readonly SliceGrain[] = ["day", "week", "month"];
+
+export interface BackfillRange {
+  /** The first day, `YYYY-MM-DD`. */
+  from: string;
+  /** The last day, included, `YYYY-MM-DD`. */
+  to: string;
+  slice: SliceGrain;
+}
+
+/** One slice: its first day, and the day after its last. */
+export interface Slice {
+  from: string;
+  to: string;
+}
+
+const DAY_MS = 86_400_000;
+
+/** A day written `YYYY-MM-DD` that is a day of the calendar, as midnight UTC; undefined if not. */
+export function parseDay(value: string): Date | undefined {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
+  const at = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== value) return undefined;
+  return at;
+}
+
+const written = (at: Date) => at.toISOString().slice(0, 10);
+
+/**
+ * A `date` column as the driver reads it, a Date at local midnight, or text: as `YYYY-MM-DD`. Its
+ * local parts are the day's, whatever the process's time zone.
+ */
+export function dayOf(value: Date | string): string {
+  if (typeof value === "string") return value.slice(0, 10);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+}
+
+/** A pipeline run's range, as its record holds it; undefined for a run that is not a backfill. */
+export function rangeOf(run: {
+  range_from: Date | string | null;
+  range_to: Date | string | null;
+  slice: SliceGrain | null;
+}): BackfillRange | undefined {
+  if (!run.range_from || !run.range_to || !run.slice) return undefined;
+  return { from: dayOf(run.range_from), to: dayOf(run.range_to), slice: run.slice };
+}
+
+/** The first day of the slice that holds `at`. */
+function sliceStart(at: Date, grain: SliceGrain): Date {
+  if (grain === "day") return at;
+  if (grain === "month") return new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1));
+  // Monday is the first day of a week: getUTCDay is 0 for Sunday.
+  const back = (at.getUTCDay() + 6) % 7;
+  return new Date(at.getTime() - back * DAY_MS);
+}
+
+/** The first day of the slice after the one that starts at `start`. */
+function nextStart(start: Date, grain: SliceGrain): Date {
+  if (grain === "day") return new Date(start.getTime() + DAY_MS);
+  if (grain === "week") return new Date(start.getTime() + 7 * DAY_MS);
+  return new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+}
+
+/**
+ * The slices of a range, oldest first. Counting stops past `most`, so a range of a century by day
+ * is not cut whole to be refused: the answer then has `most + 1` slices.
+ */
+export function slicesOf(range: BackfillRange, most = Number.POSITIVE_INFINITY): Slice[] {
+  const first = parseDay(range.from);
+  const last = parseDay(range.to);
+  if (!first || !last || last < first) return [];
+  const end = new Date(last.getTime() + DAY_MS);
+  const slices: Slice[] = [];
+  let at = first;
+  while (at < end && slices.length <= most) {
+    const next = nextStart(sliceStart(at, range.slice), range.slice);
+    const to = next < end ? next : end;
+    slices.push({ from: written(at), to: written(to) });
+    at = to;
+  }
+  return slices;
+}
+
+/** The last day of a slice, included: the day before its `to`. */
+const lastDay = (slice: Slice) => {
+  const end = parseDay(slice.to);
+  return end ? written(new Date(end.getTime() - DAY_MS)) : slice.to;
+};
+
+/** A slice's days: "2026-03-04", or "2026-03-02 to 2026-03-08" for more than one. */
+export function sliceWords(slice: Slice | undefined): string {
+  if (!slice) return "its slice";
+  const last = lastDay(slice);
+  return slice.from === last ? slice.from : `${slice.from} to ${last}`;
+}
+
+/** A model run's slice for the API: its place, its first day and its last, both included. */
+export function sliceOf(
+  slices: Slice[],
+  at: number | null,
+): { at: number; from: string; to: string } | null {
+  if (at === null) return null;
+  const slice = slices[at];
+  if (!slice) return null;
+  return { at, from: slice.from, to: lastDay(slice) };
+}

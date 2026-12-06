@@ -56,10 +56,15 @@ import {
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
   type ModelRun,
+  type ModelRunWindow,
+  modelRunName,
+  modelRunsNamed,
   type PipelineRun,
   type PipelineRunDetail,
   poolWords,
   retriedModels,
+  sliceDays,
+  windowValue,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -142,7 +147,7 @@ function PipelineRunView({
       {modelRunId && !asked ? (
         <Notice tone="attention">
           The model run in the address is not part of this run.{" "}
-          {chosen ? `Showing ${chosen.path} instead.` : null}
+          {chosen ? `Showing ${modelRunName(chosen)} instead.` : null}
         </Notice>
       ) : null}
       {run.status === "failed" && failed ? (
@@ -151,7 +156,7 @@ function PipelineRunView({
           action={
             failed.id !== chosen?.id ? (
               <Button size="small" onClick={() => pick(failed)}>
-                Show {failed.path}
+                Show {modelRunName(failed)}
               </Button>
             ) : undefined
           }
@@ -159,7 +164,7 @@ function PipelineRunView({
           <strong>
             Failed at{" "}
             <Link to={`${link}/pipeline-runs/${id}/models/${failed.id}`} className="font-mono">
-              {failed.path}
+              {modelRunName(failed)}
             </Link>
             :
           </strong>{" "}
@@ -289,11 +294,7 @@ function PipelineRunHeader({
                     key: "rerun",
                     label: "Run again as asked",
                     icon: RotateCcw,
-                    run: () =>
-                      again(
-                        {},
-                        modelRuns.map((one) => one.path),
-                      ),
+                    run: () => again({}, modelRunsNamed(modelRuns)),
                   },
                 ]),
             {
@@ -373,11 +374,7 @@ function PipelineRunHeader({
                       : []),
                     {
                       label: "Again, as asked…",
-                      onSelect: () =>
-                        void again(
-                          {},
-                          modelRuns.map((one) => one.path),
-                        ),
+                      onSelect: () => void again({}, modelRunsNamed(modelRuns)),
                     },
                   ]}
                 />
@@ -426,7 +423,7 @@ function CascadeList({
   chosen: string | undefined;
   onPick: (one: ModelRun) => void;
 }) {
-  const pathOf = new Map(runs.map((one) => [one.id, one.path]));
+  const pathOf = new Map(runs.map((one) => [one.id, modelRunName(one)]));
   return (
     <DataTable<ModelRun>
       label="Model runs in run order"
@@ -443,7 +440,7 @@ function CascadeList({
           cell: (one) => (
             <span className="flex min-w-0 flex-col gap-0.5">
               <span className="font-mono text-code break-words">
-                <Breakable>{one.path}</Breakable>
+                <Breakable>{modelRunName(one)}</Breakable>
               </span>
               {one.after.length > 0 ? (
                 <span className="text-meta text-ink-muted break-words">
@@ -490,9 +487,22 @@ function CascadeList({
   );
 }
 
+/**
+ * Each model's run that the graph shows: in a backfill, which has a run of a model for each slice,
+ * the one that matters (as the page chooses one), with every slice of the model beside it.
+ */
+function perModel(runs: ModelRun[]): { one: ModelRun; slices: ModelRun[] }[] {
+  const byPath = new Map<string, ModelRun[]>();
+  for (const one of runs) byPath.set(one.path, [...(byPath.get(one.path) ?? []), one]);
+  return [...byPath.values()].map((mine) => ({
+    one: firstToShow(mine) as ModelRun,
+    slices: mine.filter((each) => each.slice),
+  }));
+}
+
 /** The cascade on the flow canvas (decision 0015): each model's card with its run's result. */
 function CascadeGraph({
-  runs,
+  runs: all,
   chosen,
   onPick,
 }: {
@@ -500,12 +510,50 @@ function CascadeGraph({
   chosen: string | undefined;
   onPick: (one: ModelRun) => void;
 }) {
+  // A model is one card, however many slices of it a backfill runs.
+  const models = useMemo(() => perModel(all), [all]);
+  const runs = useMemo(() => models.map((model) => model.one), [models]);
   const byPath = useMemo(() => new Map(runs.map((one) => [one.path, one])), [runs]);
+  /** Where a model's slices are: "12 of 31 slices done". */
+  const sliceWords = useMemo(
+    () =>
+      new Map(
+        models.map(({ one, slices }) => {
+          const done = slices.filter((each) => each.status === "succeeded").length;
+          const word =
+            slices.length === 0
+              ? undefined
+              : `${count(done)} of ${counted(slices.length, "slice")} done`;
+          return [one.path, word] as const;
+        }),
+      ),
+    [models],
+  );
   // The shape only: what is drawn is laid out again only when the models or their order change.
-  const shape = runs.map((one) => `${one.path}<${one.after.join(",")}`).join("|");
+  // A model's runs are the same model: its shape is what its models read.
+  const pathOf = new Map(all.map((one) => [one.id, one.path]));
+  const shape = [
+    ...new Set(
+      all.map(
+        (one) =>
+          `${one.path}<${one.after
+            .map((after) => pathOf.get(after))
+            .filter((from) => from !== one.path)
+            .join(",")}`,
+      ),
+    ),
+  ].join("|");
   // biome-ignore lint/correctness/useExhaustiveDependencies: laid out by its shape, not its statuses
   const graph = useMemo<DrawnGraph>(() => {
-    const pathOf = new Map(runs.map((one) => [one.id, one.path]));
+    // What each model reads in this run, by any of its runs: a slice's own slice before it is not.
+    const reads = new Map<string, Set<string>>();
+    for (const one of all) {
+      for (const after of one.after) {
+        const from = pathOf.get(after);
+        if (from && from !== one.path)
+          reads.set(one.path, (reads.get(one.path) ?? new Set()).add(from));
+      }
+    }
     return {
       nodes: runs.map((one) => ({
         id: one.path,
@@ -522,10 +570,7 @@ function CascadeGraph({
         },
       })),
       edges: runs.flatMap((one) =>
-        one.after.flatMap((after) => {
-          const from = pathOf.get(after);
-          return from ? [{ from, to: one.path, draft: false }] : [];
-        }),
+        [...(reads.get(one.path) ?? [])].map((from) => ({ from, to: one.path, draft: false })),
       ),
     };
   }, [shape]);
@@ -542,7 +587,7 @@ function CascadeGraph({
       const card: PipelineCardData = {
         type: "model",
         name: one.path,
-        starts: [timingWord(one)],
+        starts: [sliceWords.get(one.path) ?? timingWord(one)],
         writeMode: one.writeMode,
         built: true,
         ran: { rows: wroteWords(one) || "Nothing written yet", tests: testWords(one) },
@@ -559,7 +604,7 @@ function CascadeGraph({
         },
       ];
     });
-  }, [runs, positions, chosen, statuses]);
+  }, [runs, positions, chosen, statuses, sliceWords]);
   const edges = useMemo<Edge[]>(
     () =>
       graph.edges.map((edge) => ({
@@ -710,19 +755,36 @@ function ModelRunPanel({
   modelRuns: ModelRun[];
 }) {
   const may = useNeeds({ base: root, permission: "model_run:write", what: "this run" });
-  const pathOf = new Map(modelRuns.map((each) => [each.id, each.path]));
-  // What reads it in this run, directly or not: what "Retry from here" runs with it.
+  const pathOf = new Map(modelRuns.map((each) => [each.id, modelRunName(each)]));
+  const slice = one.slice ?? undefined;
+  // What reads it in this run, directly or not: what "Retry from here" runs with it. A slice's
+  // are the same slice of the models that read it, as the server picks them, not its slices after.
   const below = useMemo(() => {
-    const picked = new Set([one.id]);
+    const picked = new Set(
+      modelRuns
+        .filter((each) => each.path === one.path && (!slice || each.slice?.at === slice.at))
+        .map((each) => each.id),
+    );
+    // A model run whole waits for the last slice of what it reads: it runs again for any of them.
+    const paths = new Set([one.path]);
+    const runPath = new Map(modelRuns.map((each) => [each.id, each.path]));
     for (const each of modelRuns) {
-      if (each.after.some((read) => picked.has(read))) picked.add(each.id);
+      if (slice && each.slice && each.slice.at !== slice.at) continue;
+      const reads = each.slice
+        ? each.after.some((read) => picked.has(read))
+        : each.after.some((read) => paths.has(runPath.get(read) ?? ""));
+      if (reads) {
+        picked.add(each.id);
+        paths.add(each.path);
+      }
     }
-    return modelRuns.filter((each) => picked.has(each.id)).map((each) => each.path);
-  }, [one.id, modelRuns]);
+    return modelRunsNamed(modelRuns.filter((each) => picked.has(each.id)));
+  }, [one.path, slice, modelRuns]);
+  const name = modelRunName(one);
   const ended = run.finishedAt !== null;
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
-  const again = (choice: PipelineRetry, models: string[]) =>
-    pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
+  const again = (choice: PipelineRetry, models: string[], named?: string) =>
+    pipelineAgain({ root, id: run.id, target: run.model, models, name: named, started }, choice);
   const reads = Object.entries(one.rows?.read ?? {});
   const heading = `model-run-${one.id}`;
 
@@ -730,7 +792,7 @@ function ModelRunPanel({
     <Panel aria-labelledby={heading} className="flex min-w-0 flex-col gap-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h2 id={heading} className="m-0 flex flex-wrap items-center gap-2 text-title font-semibold">
-          <Code wrap>{one.path}</Code> <StatePill state={modelRunState(one.status)} />
+          <Code wrap>{name}</Code> <StatePill state={modelRunState(one.status)} />
         </h2>
         <span className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
           <Link to={objectHref(link, "model", one.path)}>Open the model</Link>
@@ -742,13 +804,31 @@ function ModelRunPanel({
         <div className="flex flex-col gap-1.5">
           {may.can ? null : <span className="text-meta text-ink-muted">{may.reason}</span>}
           <fieldset disabled={!may.can} className="m-0 flex flex-wrap gap-2 border-0 p-0">
-            <Button size="small" onClick={() => void again({ model: one.path }, [one.path])}>
-              <RotateCcw aria-hidden="true" size={14} /> Retry this model
+            <Button
+              size="small"
+              onClick={() =>
+                void again(
+                  { model: one.path, ...(slice ? { slice: slice.at } : {}) },
+                  slice
+                    ? [name]
+                    : modelRunsNamed(modelRuns.filter((each) => each.path === one.path)),
+                  name,
+                )
+              }
+            >
+              <RotateCcw aria-hidden="true" size={14} />{" "}
+              {slice ? "Retry this slice" : "Retry this model"}
             </Button>
             {below.length > 1 ? (
               <Button
                 size="small"
-                onClick={() => void again({ model: one.path, downstream: true }, below)}
+                onClick={() =>
+                  void again(
+                    { model: one.path, downstream: true, ...(slice ? { slice: slice.at } : {}) },
+                    below,
+                    name,
+                  )
+                }
               >
                 <RotateCcw aria-hidden="true" size={14} /> Retry from here (
                 {counted(below.length, "model")})
@@ -778,6 +858,15 @@ function ModelRunPanel({
             label: "Writes",
             value: <WriteModeSentence mode={one.writeMode} ran />,
           },
+          // A backfill's slice: its window is its days, with no lookback (decision 0019 §6).
+          ...(slice
+            ? [
+                {
+                  label: "Slice",
+                  value: `${sliceDays(slice)}: it reads and writes these days alone`,
+                },
+              ]
+            : []),
           // An incremental model's window, and the highest value it kept (decision 0019 §7).
           ...(one.window
             ? [
