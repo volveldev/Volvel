@@ -3,6 +3,10 @@
 //   TextLine   the SMS gateway           /textline/messages
 //   VetSupply  the stock supplier        /vetsupply/catalog/:sku, /vetsupply/orders
 //
+// GET /vetsupply/orders lists the orders as JSON pages, for a model to land: the history below
+// (the same on every start), then the orders placed since. ?page=1&per_page=50 (at most 200),
+// and ?updated_since=<ISO time> for those changed after it. Oldest change first.
+//
 // Open http://127.0.0.1:4020/ to see every text and order the platform sent.
 // POST /control/outage {"on": true} makes TextLine answer 503, to see a run fail.
 import { createServer } from "node:http";
@@ -30,6 +34,53 @@ const PRICES = {
   "FOOD-RENAL": 3150,
   "FOOD-GI": 5620,
 };
+
+const CLINICS = ["northside", "riverside", "hilltop"];
+const SKUS = Object.keys(PRICES);
+
+/** Fernhill's orders from September to November 2026, the same each time: nested, as the API gives them. */
+function history() {
+  let state = 518;
+  const random = () => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return state / 0x80000000;
+  };
+  const list = [];
+  const start = Date.UTC(2026, 8, 1, 15);
+  for (let n = 0; n < 180; n += 1) {
+    const placed = start + n * 12 * 3_600_000 + Math.floor(random() * 6) * 3_600_000;
+    const clinic = CLINICS[Math.floor(random() * CLINICS.length)];
+    const lines = Array.from({ length: 1 + Math.floor(random() * 3) }, () => {
+      const sku = SKUS[Math.floor(random() * SKUS.length)];
+      const quantity = [6, 12, 24, 60][Math.floor(random() * 4)];
+      return {
+        sku,
+        quantity,
+        unit_price_cents: quantity > 50 ? Math.round(PRICES[sku] * 0.9) : PRICES[sku],
+      };
+    });
+    const roll = random();
+    const status = roll < 0.06 ? "cancelled" : n > 170 ? "shipped" : "delivered";
+    const eta = new Date(placed + 2 * 86_400_000).toISOString().slice(0, 10);
+    const changed = placed + (status === "cancelled" ? 3_600_000 : 2 * 86_400_000 + 3_600_000);
+    list.push({
+      id: `VSD-${800000 + n}`,
+      account: `FERNHILL-${clinic.toUpperCase()}`,
+      status,
+      placed_at: new Date(placed).toISOString(),
+      updated_at: new Date(changed).toISOString(),
+      currency: "USD",
+      lines,
+      total_cents: lines.reduce((sum, line) => sum + line.quantity * line.unit_price_cents, 0),
+      delivery:
+        status === "cancelled"
+          ? null
+          : { clinic, eta, carrier: random() < 0.5 ? "Cascade Freight" : null },
+    });
+  }
+  return list;
+}
+const HISTORY = history();
 
 const messages = [];
 const orders = [];
@@ -138,9 +189,53 @@ createServer((request, response) => {
       if (key && placed.has(key)) return done(200, placed.get(key));
       if (!PRICES[body.sku]) return done(422, { error: `No product ${body.sku}.` });
       const order = { reference: `VSD-${900000 + orders.length}` };
-      orders.push({ at, ...order, account: body.account, sku: body.sku, quantity: body.quantity });
+      orders.push({
+        at,
+        when: new Date().toISOString(),
+        ...order,
+        account: body.account,
+        sku: body.sku,
+        quantity: body.quantity,
+      });
       if (key) placed.set(key, order);
       return done(201, order);
+    }
+    if (url.pathname === "/vetsupply/orders" && request.method === "GET") {
+      if (!authorized(request, TOKENS.vetsupply)) return done(401, { error: "Unknown API token." });
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const perPage = Number(url.searchParams.get("per_page") ?? 50);
+      const since = url.searchParams.get("updated_since");
+      if (!Number.isInteger(page) || page < 1) return done(400, { error: "page is 1 or more." });
+      if (!Number.isInteger(perPage) || perPage < 1 || perPage > 200)
+        return done(400, { error: "per_page is from 1 to 200." });
+      if (since !== null && Number.isNaN(Date.parse(since)))
+        return done(400, { error: "updated_since is an ISO time." });
+      const placedHere = orders.map((one) => {
+        const unit = PRICES[one.sku];
+        const price = one.quantity > 50 ? Math.round(unit * 0.9) : unit;
+        return {
+          id: one.reference,
+          account: one.account,
+          status: "placed",
+          placed_at: one.when,
+          updated_at: one.when,
+          currency: "USD",
+          lines: [{ sku: one.sku, quantity: one.quantity, unit_price_cents: price }],
+          total_cents: one.quantity * price,
+          delivery: null,
+        };
+      });
+      const all = [...HISTORY, ...placedHere]
+        .filter((one) => since === null || Date.parse(one.updated_at) > Date.parse(since))
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id.localeCompare(b.id));
+      const from = (page - 1) * perPage;
+      return done(200, {
+        data: all.slice(from, from + perPage),
+        page,
+        per_page: perPage,
+        total: all.length,
+        next_page: from + perPage < all.length ? page + 1 : null,
+      });
     }
     return done(404, { error: "Not found." });
   });

@@ -692,30 +692,35 @@ test("#379 and #378: a data source is set up with its password typed on the card
 }) => {
   const { page, where } = await as(browser, "maya");
   const path = "old-records";
-  // A run before this one may have left it: the card is then a change of the binding.
-  const clear = async () => {
-    await remove(page, `${where.api}/drafts/${path}`);
-    await remove(page, `${where.api}/data-source-bindings/${path}`);
-  };
+  // Fernhill's seed binds old-records in the sandbox, to its old records database with that
+  // database's own read-only role (examples/fernhill/setup/old-records.mjs, whose password this
+  // is). The card is then a change of the binding to the same address, and the binding is left as
+  // the seed made it, for the specs that read the source. A draft a run before left is discarded.
+  const oldRecordsPassword = "vetbase-read-2019";
+  const clear = () => remove(page, `${where.api}/drafts/${path}`);
   await clear();
   const panel = await newChat(page, `${where.console}/sources`);
   await ask(panel, "Connect the old records database");
   const card = cardOf(panel);
   await expect(card).toContainText(
-    /^Save a draft of the data source old-records, and bind it in sandbox to localhost:54329\/platform as platform\./,
+    /^Change the binding of the data source old-records in sandbox to localhost:54329\/old_records as old_records_reader\./,
   );
   await expect(card).toContainText("never to the assistant");
+  await expect(card).toContainText("Leave the password empty to keep the stored one.");
+  // The stored one is kept unless replaced: Replace opens the field.
+  await card.getByRole("button", { name: "Replace the password" }).click();
   const password = card.getByLabel("Password");
   await expect(password).toHaveAttribute("type", "password");
   // Enter in the field presses nothing: only Do it sends what was typed.
-  await password.fill("platform");
+  await password.fill(oldRecordsPassword);
   await password.press("Enter");
   await expect(panel.getByRole("button", { name: "Do it" })).toBeVisible();
-  await expect(password).toHaveValue("platform");
+  await expect(password).toHaveValue(oldRecordsPassword);
   await expectNoAxeViolations(page, "the assistant asking to set up a data source");
   await panel.getByRole("button", { name: "Do it" }).click();
   await expect(card).toContainText("Bound, and the check passed.", { timeout: 60_000 });
-  await expect(card).toContainText("Its draft waits to be deployed.");
+  // Declared by the repository, it is bound only: no draft is saved.
+  await expect(card).not.toContainText("Its draft waits to be deployed.");
   await expect(logOf(panel).getByText(/The old records database is set up/)).toBeVisible();
   // The card forgets what was typed (that the provider and the chat never hold it is tested in
   // assistant-tools-bindings.test.ts, where the password is one only the test knows).

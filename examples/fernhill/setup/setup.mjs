@@ -8,10 +8,13 @@
 // operator in VOLVEL_ADMIN_EMAIL and VOLVEL_ADMIN_PASSWORD. The stand-ins
 // must be running: node stand-ins/server.mjs. --reset deletes an existing
 // fernhill tenant first. What to sign in with is written to .platform/demo.json.
+// It also makes the old records database for the data source old-records (old-records.mjs):
+// OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(HERE, "../../packages/cli/dist/bin.js");
@@ -28,6 +31,16 @@ const STAND_INS_FOR_INSTANCE = (process.env.STAND_INS_FOR_INSTANCE ?? STAND_INS)
   /\/+$/,
   "",
 );
+// The old records database (old-records.mjs) is made on a Postgres the instance reaches. On this
+// machine's instance that is the dev stack's own server, made through its superuser, as a person
+// would with psql. An instance elsewhere (Fly) cannot reach a Postgres here, so the database is
+// made only where OLD_RECORDS_ADMIN_URL says; without it the binding is skipped, and said so.
+// OLD_RECORDS_FOR_INSTANCE is that server's `host:port` as the instance reaches it, when not the
+// same (a Compose install, where 127.0.0.1 is the container itself).
+const LOCAL_INSTANCE = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(URL_).hostname);
+const OLD_RECORDS_ADMIN_URL =
+  process.env.OLD_RECORDS_ADMIN_URL ??
+  (LOCAL_INSTANCE ? "postgres://platform:platform@localhost:54329/postgres" : undefined);
 const PASSWORD = "fernhill-demo-2026";
 // FERNHILL_SLUG makes a copy of Fernhill beside the first (the browser suite runs on several, one
 // per worker). People are instance-wide accounts: a copy adds the existing Maya, Rowan... to
@@ -361,6 +374,52 @@ for (const ws of [prod, dev]) {
   await admin.put(`${W}/secrets/PAYFERN_SIGNING_SECRET`, { value: PAYFERN_SECRET });
 }
 
+// VetBase's records, for extracts to read: the repository declares `old-records`
+// (platform/old-records.data_source.yaml), and each workspace binds it here with the database's own
+// read-only role, not the platform's.
+step("Making the old records database, and binding it as the data source old-records");
+let oldRecords = null;
+if (!OLD_RECORDS_ADMIN_URL) {
+  console.log(
+    `   Skipped: ${URL_} is not on this machine, so it may not reach a Postgres here. Set OLD_RECORDS_ADMIN_URL to a Postgres the instance reaches (and OLD_RECORDS_FOR_INSTANCE to its host:port as the instance sees it) to make and bind it. old-records stays "Not set up here".`,
+  );
+} else {
+  try {
+    const { made, counts } = await makeOldRecords(OLD_RECORDS_ADMIN_URL);
+    const server = new URL(OLD_RECORDS_ADMIN_URL);
+    const [host, port] = (
+      process.env.OLD_RECORDS_FOR_INSTANCE ?? `${server.hostname}:${server.port || 5432}`
+    ).split(":");
+    oldRecords = {
+      host,
+      port: Number(port || 5432),
+      database: OLD_RECORDS.database,
+      user: OLD_RECORDS.user,
+      rows: counts,
+    };
+    console.log(
+      `   ${made ? "Made" : "Already there, left as it was:"} ${OLD_RECORDS.database} (${Object.entries(
+        counts,
+      )
+        .map(([table, n]) => `${table} ${n}`)
+        .join(", ")})`,
+    );
+  } catch (error) {
+    console.log(
+      `   Skipped: the old records database could not be made at ${new URL(OLD_RECORDS_ADMIN_URL).host} (${error.message}). old-records stays "Not set up here".`,
+    );
+  }
+  if (oldRecords) {
+    const { rows: _rows, ...config } = oldRecords;
+    for (const ws of [prod, dev]) {
+      await admin.put(`${T}/workspaces/${ws.id}/data-source-bindings/old-records`, {
+        config,
+        password: OLD_RECORDS.password,
+      });
+    }
+  }
+}
+
 // ----- The code, as the practice ships it -----
 
 // The repository carries roles and bindings, and a deploy that changes who holds what needs the
@@ -392,6 +451,18 @@ console.log(
     .slice(-3)
     .join("\n"),
 );
+if (oldRecords) {
+  // Declared now in both, so it is checked as the Data sources screen's Check does.
+  for (const [where, ws] of [
+    ["Clinics", prod],
+    ["sandbox", dev],
+  ]) {
+    const check = await admin.post(`${T}/workspaces/${ws.id}/data-source-checks/old-records`);
+    console.log(
+      `   old-records in ${where}: ${check.ok ? "the check passed" : `the check failed: ${check.problem}`}`,
+    );
+  }
+}
 
 // ----- Data -----
 
@@ -1032,6 +1103,8 @@ const demo = {
     key: assistantKey.token,
   },
   standIns: `${STAND_INS}/`,
+  // The data source old-records, bound in both workspaces; null when the seed skipped it.
+  oldRecords,
   assistant: {
     on: assistantOn,
     provider: assistantOn ? "scripted" : null,
