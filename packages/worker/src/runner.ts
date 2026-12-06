@@ -24,12 +24,7 @@ import {
   type LandingReply,
   type LandingTransport,
 } from "./landing.js";
-import {
-  openSourceReader,
-  type ServedSource,
-  type SourceAllowance,
-  type SourceTable,
-} from "./source.js";
+import type { ServedSource, SourceAllowance, SourceTable } from "./source.js";
 
 /** What the worker sends. */
 export type ToRunner =
@@ -273,6 +268,8 @@ async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
   const named = Array.isArray(job.request.tables)
     ? job.request.tables.filter((table): table is string => typeof table === "string")
     : undefined;
+  // Loaded only here: every run starts a runner, and only this task reads a source.
+  const { openSourceReader } = await import("./source.js");
   const reader = openSourceReader(path, source, { allowance: message.sourceAllowance });
   try {
     const tables = await reader.describe(named);
