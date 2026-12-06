@@ -50,9 +50,11 @@ import {
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
   type ModelRun,
+  type ModelRunWindow,
   type PipelineRun,
   type PipelineRunDetail,
   retriedModels,
+  windowValue,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -735,6 +737,29 @@ function ModelRunPanel({
             label: "Writes",
             value: <WriteModeSentence mode={one.writeMode} ran />,
           },
+          // An incremental model's window, and the highest value it kept (decision 0019 §7).
+          ...(one.window
+            ? [
+                {
+                  label: "Rows read",
+                  value: <WindowRead window={one.window} full={run.fullRefresh === true} />,
+                },
+                {
+                  label: "Highest kept",
+                  value: one.window.watermark ? (
+                    <WindowAt value={one.window.watermark} />
+                  ) : (
+                    <span className="text-ink-muted">
+                      {one.status === "succeeded"
+                        ? `None: no row has a value of ${one.window.by}`
+                        : MODEL_RUN_ENDED.includes(one.status)
+                          ? "Unchanged: the run kept nothing"
+                          : "—"}
+                    </span>
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
       <section aria-labelledby={`${heading}-rows`} className="flex flex-col gap-2">
@@ -843,5 +868,43 @@ function ModelRunPanel({
         )}
       </section>
     </Panel>
+  );
+}
+
+/** A bound or a watermark: a time in the reader's zone, a day or a number as Postgres wrote it. */
+function WindowAt({ value }: { value: string }) {
+  const shown = windowValue(value);
+  return "time" in shown ? (
+    <Time value={shown.time} mode="stamp" />
+  ) : (
+    <span className="font-mono text-code tabular-nums">{shown.text}</span>
+  );
+}
+
+/** Which rows an incremental model's run read: its window, or every row and why. */
+function WindowRead({ window, full }: { window: ModelRunWindow; full: boolean }) {
+  if (window.from === null) {
+    return (
+      <span>
+        Every row:{" "}
+        {full ? "a full refresh" : `its table held no value of ${window.by} to start from`}
+      </span>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1">
+      <span>
+        By <Code>{window.by}</Code>, from
+      </span>
+      <WindowAt value={window.from} />
+      {window.to === null ? (
+        <span>on</span>
+      ) : (
+        <>
+          <span>to</span>
+          <WindowAt value={window.to} />
+        </>
+      )}
+    </span>
   );
 }

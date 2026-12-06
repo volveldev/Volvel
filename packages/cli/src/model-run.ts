@@ -17,12 +17,15 @@ interface ModelRun {
   status: string;
   /** Null counts when nothing was kept: its tests failed and the write was rolled back. */
   rows: { inserted: number | null; updated: number | null; deleted: number | null } | null;
+  /** For an incremental model: the column it read by, its window, and the highest value kept. */
+  window?: { by: string; from: string | null; to: string | null; watermark: string | null } | null;
   error: { code: string; message: string } | null;
 }
 
 interface PipelineRun {
   id: string;
   status: string;
+  fullRefresh?: boolean;
   model: string;
   models: string[];
   error: string | null;
@@ -40,16 +43,30 @@ const ENDED_MODEL = new Set([
 /** Say "canceled" in what is printed: the instance's status word is "cancelled". */
 const said = (status: string) => (status === "cancelled" ? "canceled" : status.replace("_", " "));
 
-function modelRunLine(run: ModelRun): string {
+/** What an incremental model's run read, as Postgres wrote its bounds: "Read changed_at from … to …." */
+export function windowLine(window: NonNullable<ModelRun["window"]>, full: boolean): string {
+  const read =
+    window.from === null
+      ? full
+        ? "Read every row: a full refresh."
+        : `Read every row: its table held no ${window.by} to start from.`
+      : window.to === null
+        ? `Read ${window.by} from ${window.from} on.`
+        : `Read ${window.by} from ${window.from} to ${window.to}.`;
+  return window.watermark === null ? read : `${read} Highest kept: ${window.watermark}.`;
+}
+
+function modelRunLine(run: ModelRun, full: boolean): string {
   const status = said(run.status);
   if (!ENDED_MODEL.has(run.status)) return `${run.path}: ${status}`;
-  if (run.error) return `${run.path}: ${status}. ${run.error.message}`;
+  const window = run.window ? ` ${windowLine(run.window, full)}` : "";
+  if (run.error) return `${run.path}: ${status}. ${run.error.message}${window}`;
   if (run.rows) {
     const { inserted, updated, deleted } = run.rows;
-    if (inserted === null) return `${run.path}: ${status}. Nothing was kept.`;
-    return `${run.path}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.`;
+    if (inserted === null) return `${run.path}: ${status}. Nothing was kept.${window}`;
+    return `${run.path}: ${status}. ${inserted} inserted, ${updated} updated, ${deleted} deleted.${window}`;
   }
-  return `${run.path}: ${status}.`;
+  return `${run.path}: ${status}.${window}`;
 }
 
 /** The names `--to` carries: repeated, or separated by commas. */
@@ -76,6 +93,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       to: { type: "string", multiple: true },
       "no-wait": { type: "boolean" },
       json: { type: "boolean" },
+      "full-refresh": { type: "boolean" },
     },
   });
   const [model, ...extra] = positionals;
@@ -100,6 +118,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       model,
       ...(values.downstream ? { downstream: true } : {}),
       ...(to.length > 0 ? { to } : {}),
+      ...(values["full-refresh"] ? { full: true } : {}),
     },
   });
   if (started.status === 404 && started.body?.code === "not_found") {
@@ -167,7 +186,7 @@ async function follow(
           said_.set(one.id, one.status);
           // Waiting and queued are not news: the run is listed when it starts or ends.
           if (one.status === "waiting" || one.status === "queued") continue;
-          io.out(modelRunLine(one));
+          io.out(modelRunLine(one, pipelineRun.fullRefresh === true));
         }
       }
       if (pipelineRun.status !== "running") {
@@ -216,13 +235,15 @@ export async function showPipelineRun(
     return true;
   }
   io.out(
-    `Pipeline run of ${pipelineRun.model}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
+    `Pipeline run of ${pipelineRun.model}${pipelineRun.fullRefresh ? ", a full refresh" : ""}: ${said(pipelineRun.status)}${pipelineRun.error ? `. ${pipelineRun.error}` : ""}`,
   );
-  for (const one of modelRuns) io.out(`  ${modelRunLine(one)}`);
+  for (const one of modelRuns) io.out(`  ${modelRunLine(one, pipelineRun.fullRefresh === true)}`);
   return true;
 }
 
 /** Whether `run`'s flags are those of a model run on the instance, not of a script run on this machine. */
 export function isModelRun(args: string[]): boolean {
-  return args.some((arg) => /^--(tenant|workspace|downstream|to|no-wait)(=|$)/.test(arg));
+  return args.some((arg) =>
+    /^--(tenant|workspace|downstream|to|no-wait|full-refresh)(=|$)/.test(arg),
+  );
 }

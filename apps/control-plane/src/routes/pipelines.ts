@@ -84,6 +84,10 @@ export const PipelineRunSchema = Type.Object({
     { description: "Where it was asked from." },
   ),
   retryOf: Type.Union([Id, Type.Null()]),
+  fullRefresh: Type.Boolean({
+    description:
+      "It read every row of what each model reads, and replaced each table whole, whatever the model's write mode.",
+  }),
   error: NullableString,
   bundleVersion: Type.Union([Type.Integer(), Type.Null()]),
   counts: Type.Record(Type.String(), Type.Integer(), {
@@ -127,6 +131,21 @@ export const ModelRunSchema = Type.Object({
   rows: Type.Union([Rows, Type.Null()]),
   tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
   inputMarks: Type.Union([Type.Record(Type.String(), Type.Integer()), Type.Null()]),
+  window: Type.Union(
+    [
+      Type.Object({
+        by: Type.String({ description: "The column it read by." }),
+        from: NullableString,
+        to: NullableString,
+        watermark: NullableString,
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
+    },
+  ),
   error: RunError,
   createdAt: Time,
   startedAt: NullableTime,
@@ -153,6 +172,7 @@ interface PipelineRow {
   started_by_id: string | null;
   started_from: string;
   retry_of: string | null;
+  full_refresh: boolean;
   error: { message: string } | null;
   version: number | null;
   counts: Record<string, number> | null;
@@ -172,6 +192,7 @@ const toPipelineRun = (row: PipelineRow) => ({
   startedBy: { type: row.started_by_type, id: row.started_by_id },
   from: row.started_from as StartedFrom,
   retryOf: row.retry_of,
+  fullRefresh: row.full_refresh,
   error: row.error?.message ?? null,
   bundleVersion: row.version === null ? null : Number(row.version),
   counts: Object.fromEntries(
@@ -199,6 +220,10 @@ const toModelRun = (row: {
   rows_read: Record<string, number> | null;
   tests: unknown;
   input_marks: Record<string, number> | null;
+  window_from: string | null;
+  window_to: string | null;
+  watermark: string | null;
+  window_by: string | null;
   error: { code: string; message: string } | null;
   created_at: Date;
   started_at: Date | null;
@@ -230,6 +255,9 @@ const toModelRun = (row: {
         },
   tests: Array.isArray(row.tests) ? row.tests : null,
   inputMarks: row.input_marks,
+  window: row.window_by
+    ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
+    : null,
   error: row.error,
   createdAt: iso(row.created_at),
   startedAt: isoOrNull(row.started_at),
@@ -289,6 +317,12 @@ export const pipelineRoutes =
               }),
             ),
             idempotencyKey: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+            full: Type.Optional(
+              Type.Boolean({
+                description:
+                  "A full refresh: each model reads every row, and its table is replaced whole, whatever its write mode. For an incremental model after a change to its SQL; past `MODEL_ROWS_MOST` rows it fails, and the model is backfilled instead.",
+              }),
+            ),
           }),
           response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },
         },
@@ -307,6 +341,7 @@ export const pipelineRoutes =
             startedBy: { type: ctx.principal.type, id: ctx.principal.id },
             from,
             idempotencyKey: body.idempotencyKey,
+            ...(body.full ? { fullRefresh: true } : {}),
           });
           await audit({
             action: "pipeline_run.started",
@@ -318,6 +353,7 @@ export const pipelineRoutes =
               model: body.model,
               ...(body.downstream ? { downstream: true } : {}),
               ...(body.to ? { to: body.to } : {}),
+              ...(body.full ? { full: true } : {}),
               from,
             },
           });

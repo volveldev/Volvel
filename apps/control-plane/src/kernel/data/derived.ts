@@ -6,6 +6,7 @@ import {
   checkQuery,
   type DirectTable,
   describedColumnProblems,
+  incrementalLookback,
   QueryRefused,
 } from "@volvel/sql";
 import type { ProblemIssue } from "../../problem.js";
@@ -226,17 +227,40 @@ export function derivedBody(
         : {}),
     };
   }
+  if (body.incremental) {
+    // Its type is known only now: a timestamp, a date or an integer, with a lookback that fits it.
+    const by = described.find((column) => column.name === body.incremental?.by);
+    const type = by ? COLUMN_TYPE[by.type] : undefined;
+    if (by && type) {
+      const found = incrementalLookback(body.incremental, type, by.shown);
+      for (const problem of found.problems)
+        issues.push(issue(path, problem.field, problem.message));
+    }
+  }
   if (issues.length > 0) {
     throw badRequest(`The model "${path}" cannot build its table.`, issues);
   }
+  const indexes = modelIndexes(body);
   return {
     columns,
     ...(body.description ? { description: body.description } : {}),
     ...(body.rules ? { policy: body.rules } : {}),
-    ...(body.indexes ? { indexes: body.indexes } : {}),
+    ...(indexes.length > 0 ? { indexes } : {}),
     ...(body.display ? { display: body.display } : {}),
     ...(body.renamedFrom ? { renamedFrom: body.renamedFrom } : {}),
   };
+}
+
+/**
+ * The indexes a model's derived table keeps: the ones it lists, and for an incremental model one
+ * on its `by`, which serves the `max` each run reads, a replace's delete of its window, and the
+ * models that read the table by it (decision 0019 §3). Read at deploy and at an import's restore.
+ */
+export function modelIndexes(body: Pick<ModelBody, "indexes" | "incremental">): string[][] {
+  const listed = body.indexes ?? [];
+  const by = body.incremental?.by;
+  if (!by || listed.some((one) => one.length === 1 && one[0] === by)) return listed;
+  return [...listed, [by]];
 }
 
 /**
