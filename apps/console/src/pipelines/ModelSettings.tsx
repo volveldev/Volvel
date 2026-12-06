@@ -254,6 +254,7 @@ export function ModelSettings({
   version,
   isNew,
   drafted,
+  code,
 }: {
   root: string;
   link: string;
@@ -277,9 +278,18 @@ export function ModelSettings({
   isNew: boolean;
   /** A draft, saved or not, changes the deployed model: what the table becomes waits for its deploy. */
   drafted: boolean;
+  /**
+   * A code model's own settings (decision 0017; #526): what it declares it reads, in place of the
+   * tables its SQL names, and what it runs on a worker with.
+   */
+  code?: { reads: ReactNode; runsOn: ReactNode } | undefined;
 }) {
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
+  // What a list of the columns says while they are not known: a code model's come from its output.
+  const noColumns = code
+    ? "Save the code to read its output's columns."
+    : "Preview the SQL to list its columns.";
   const mode = body.writeMode ?? "replace";
   const names = (columns ?? []).map((column) => column.name);
   const columnOptions = (current: readonly string[] = []) => [
@@ -337,8 +347,10 @@ export function ModelSettings({
         />
       </Part>
 
-      <Part label="Reads" problems={of("incremental")}>
-        {inputs === undefined ? (
+      <Part label="Reads" problems={of(code ? "reads" : "incremental")}>
+        {code ? (
+          code.reads
+        ) : inputs === undefined ? (
           <p className="m-0 text-body-sm text-ink-muted">Reading the SQL…</p>
         ) : inputs.length === 0 ? (
           <p className="m-0 text-body-sm text-ink-muted">
@@ -354,17 +366,29 @@ export function ModelSettings({
             ))}
           </ul>
         )}
-        <ReadsFields
-          key={`reads-${version}`}
-          mode={mode}
-          reads={body.incremental}
-          readOnly={readOnly}
-          columns={columns}
-          options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
-          typeOf={typeOf}
-          change={change}
-        />
+        {/* Only a SQL model reads only new rows: a code model reads what its code asks for. */}
+        {code ? null : (
+          <ReadsFields
+            key={`reads-${version}`}
+            mode={mode}
+            reads={body.incremental}
+            readOnly={readOnly}
+            columns={columns}
+            options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
+            typeOf={typeOf}
+            change={change}
+          />
+        )}
       </Part>
+
+      {code ? (
+        <Part
+          label="Runs on a worker"
+          problems={of("uses", "worker", "timeoutSeconds", "memoryMb", "retries")}
+        >
+          {code.runsOn}
+        </Part>
+      ) : null}
 
       <Part label="Read by">
         <ImpactPreview
@@ -448,7 +472,7 @@ export function ModelSettings({
             options={optionsOf(fitsKey, body.mergeKey)}
             disabled={readOnly}
             required
-            empty={columns ? "Nothing matches." : "Preview the SQL to list its columns."}
+            empty={columns ? "Nothing matches." : noColumns}
             onChange={(next) => change({ mergeKey: next.slice(0, 5) }, "the change to the key")}
           />
         ) : null}
@@ -465,6 +489,7 @@ export function ModelSettings({
             )}
             at={optionsOf(fitsAt, body.history?.at ? [body.history.at] : [])}
             incremental={reads !== undefined}
+            noColumns={noColumns}
             change={(history, label) => change({ history }, label)}
           />
         ) : null}
@@ -680,10 +705,17 @@ export function ModelSettings({
 
       <Part label="Columns" problems={of("columns", "display", "indexes")}>
         {columns === undefined ? (
-          <p className="m-0 text-body-sm text-ink-muted">
-            Its columns are the SELECT's. They are listed once the SQL names them, or once it is
-            previewed when it selects <code className="font-mono">*</code>.
-          </p>
+          code ? (
+            <p className="m-0 text-body-sm text-ink-muted">
+              Its columns are the fields of its code's <code className="font-mono">output</code>, in
+              their order. They are listed once a worker has read the output from the saved code.
+            </p>
+          ) : (
+            <p className="m-0 text-body-sm text-ink-muted">
+              Its columns are the SELECT's. They are listed once the SQL names them, or once it is
+              previewed when it selects <code className="font-mono">*</code>.
+            </p>
+          )
         ) : (
           <>
             <ul aria-label="Its columns" className="m-0 flex list-none flex-col gap-2 p-0">
@@ -747,7 +779,7 @@ export function ModelSettings({
           value={body.indexes?.[0] ?? []}
           options={columnOptions(body.indexes?.[0])}
           disabled={readOnly}
-          empty={columns ? "Nothing matches." : "Preview the SQL to list its columns."}
+          empty={columns ? "Nothing matches." : noColumns}
           onChange={(next) =>
             change(
               {
@@ -990,6 +1022,7 @@ function HistoryFields({
   track,
   at,
   incremental,
+  noColumns,
   change,
 }: {
   history: NonNullable<ModelBody["history"]>;
@@ -1000,6 +1033,8 @@ function HistoryFields({
   /** The timestamp and date columns it may be dated by. */
   at: { value: string; label: string }[];
   incremental: boolean;
+  /** What the lists say while the columns are not known. */
+  noColumns: string;
   change: (next: NonNullable<ModelBody["history"]>, label: string) => void;
 }) {
   const without = <K extends keyof typeof history>(key: K) => {
@@ -1020,7 +1055,7 @@ function HistoryFields({
         value={history.track ?? []}
         options={track}
         disabled={readOnly}
-        empty={columns ? "Nothing matches." : "Preview the SQL to list its columns."}
+        empty={columns ? "Nothing matches." : noColumns}
         onChange={(next) =>
           change(
             next.length > 0 ? { ...history, track: next } : without("track"),

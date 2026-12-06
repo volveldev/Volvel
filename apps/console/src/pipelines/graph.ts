@@ -27,6 +27,8 @@ export interface ModelGraphAnswer {
     folder: string;
     writeMode: WriteMode;
     inputs: { name: string; line: number; column: number; kind: "model" | "table" | "unknown" }[];
+    /** `typescript` for a code model, whose inputs are its declared `reads` (decision 0017). */
+    language?: "typescript";
     draft?: boolean;
   }[];
   edges: { from: string; to: string; draft?: boolean }[];
@@ -177,6 +179,8 @@ export interface PipelineNode {
   /** The models that read it. */
   readBy: string[];
   // A model's.
+  /** A code model (decision 0017): its rows come from code run on a worker. */
+  code?: boolean;
   writeMode?: WriteMode;
   mergeKey?: string[];
   /** How it reads only new rows, when it does (decision 0019). */
@@ -304,6 +308,7 @@ export function buildPipeline({
       reads: [],
       readBy: [],
       writeMode: model.writeMode,
+      ...(model.language === "typescript" ? { code: true } : {}),
       ...(body.mergeKey ? { mergeKey: body.mergeKey } : {}),
       ...(body.incremental?.by ? { incremental: body.incremental } : {}),
       triggers: body.triggers ?? [],
