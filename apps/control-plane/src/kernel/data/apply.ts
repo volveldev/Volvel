@@ -475,7 +475,7 @@ async function applyStep(
         .where("id", "=", column.id)
         .execute();
       break;
-    case "restore_column":
+    case "restore_column": {
       if (column.default_value !== null && column.default_value !== undefined) {
         await sql`alter table ${target} alter column ${physical} set default ${literal(column.type as ColumnType, column.default_value)}`.execute(
           trx,
@@ -486,16 +486,17 @@ async function applyStep(
         .set({ status: "active", retired_at: null })
         .where("id", "=", column.id)
         .execute();
-      const filled = fill?.[step.name];
-      if (filled !== undefined) {
+      const restored = fill?.[step.name];
+      if (restored !== undefined) {
         // Rows written while it was retired hold nothing in it: a history model that was
         // another mode for a while. Only those rows are written.
-        const value = sql.raw(FILLS[filled]);
+        const value = sql.raw(FILLS[restored]);
         await sql`update ${target} set ${physical} = ${value} where ${physical} is null`.execute(
           trx,
         );
       }
       break;
+    }
     case "retire_column":
       // The data stays. The rules go, so that rows can still be written without it.
       await dropRequired(trx, target, table.physical_name, column.physical_name);
