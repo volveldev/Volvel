@@ -2,8 +2,11 @@ import { CompiledQuery, sql } from "@volvel/db";
 import {
   type ColumnType,
   conversionSql,
+  type DescribedSourceTable,
   isCodeModel,
+  isExtractModel,
   type ModelBody,
+  type ModelExtract,
   outputColumns,
   type SourceConversion,
   type SourceTypeAnswer,
@@ -18,6 +21,7 @@ import {
   checkQuery,
   type DirectTable,
   describedColumnProblems,
+  extractShape,
   incrementalLookback,
   QueryRefused,
 } from "@volvel/sql";
@@ -108,6 +112,30 @@ export function outputTyped(body: ModelBody): TypedColumn[] {
   }));
 }
 
+/**
+ * An extract's columns: its source table's, as a worker last read them, through the one type map
+ * (decision 0018 §6). Refused, every problem at once, when what it names is not there.
+ */
+export function extractTyped(
+  path: string,
+  body: ModelBody & { extract: ModelExtract },
+  source: DescribedSourceTable,
+): TypedColumn[] {
+  const shape = extractShape(body.extract, source);
+  if (shape.problems.length > 0) {
+    throw badRequest(
+      `The model "${path}" cannot build its table.`,
+      shape.problems.map((problem) => issue(path, problem.field, problem.message)),
+    );
+  }
+  return shape.columns.map((column) => ({
+    name: column.name,
+    type: column.type,
+    shown: column.sourceType,
+    field: "/body/extract",
+  }));
+}
+
 /** Why a column of a type the table cannot hold is refused, with what to write instead. */
 function unheld(column: DescribedColumn, answer: SourceTypeAnswer): string {
   const write = (conversion: SourceConversion) => `\`${conversionSql(column.name, conversion)}\``;
@@ -172,7 +200,9 @@ export async function rebuiltSelect(
       modelIssue({
         model: path,
         field: "/body/sql",
-        message: "A code model's rows come from its code, run on a worker: it has no SELECT.",
+        message: isExtractModel(body)
+          ? "An extract's rows are its data source's table, read by a worker: it has no SELECT."
+          : "A code model's rows come from its code, run on a worker: it has no SELECT.",
       }),
     ]);
   }
@@ -334,10 +364,17 @@ export async function applyDerivedTable(
   trx: Trx,
   role: string,
   resource: AppliedResource,
+  /** For an extract: its source table as a worker last read it (decision 0018 §5). */
+  source?: DescribedSourceTable,
 ): Promise<Step[]> {
   const body = resource.body as unknown as ModelBody;
   let typed: TypedColumn[];
-  if (isCodeModel(body)) {
+  if (isExtractModel(body)) {
+    // An extract's columns are its source table's, as a worker last read them: the control plane
+    // never reads the source itself (decision 0018).
+    if (!source) throw new Error(`No description of the source table of ${resource.path}.`);
+    typed = extractTyped(resource.path, body, source);
+  } else if (isCodeModel(body)) {
     // A code model's columns are on its manifest: the deploy waits on no worker (decision 0017).
     typed = outputTyped(body);
   } else {
@@ -366,8 +403,9 @@ export async function numericColumns(
   body: ModelBody,
   workspaceId: string,
 ): Promise<string[]> {
-  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric.
-  if (isCodeModel(body)) return [];
+  // A code model's numbers are declared as numbers: nothing is narrowed from a numeric. An
+  // extract's are said with its other columns' lines (`extractShape`).
+  if (isCodeModel(body) || isExtractModel(body)) return [];
   const catalog = await loadCatalog(trx, workspaceId);
   const inputs = catalog.filter((table) => table.name !== path);
   const select = await rebuiltSelect(path, body, inputs, workspaceId);

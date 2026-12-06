@@ -44,9 +44,9 @@ describe("the one type map", () => {
       "seen_at at time zone 'America/Los_Angeles'",
     );
     expect(sourceTypeLine("seen_at", { type: "timestamp" }, answer)).toMatch(/read as UTC/);
-    expect(
-      sourceTypeLine("seen_at", { type: "timestamp" }, answer, "America/Los_Angeles"),
-    ).toMatch(/read as America\/Los_Angeles\.$/);
+    expect(sourceTypeLine("seen_at", { type: "timestamp" }, answer, "America/Los_Angeles")).toMatch(
+      /read as America\/Los_Angeles\.$/,
+    );
   });
 
   test("citext is text, converted, and its comparisons are no longer blind to case", () => {
@@ -70,9 +70,9 @@ describe("the one type map", () => {
       domain: "positive_int",
     });
     expect(answer).toEqual({ type: "integer", note: "domain" });
-    expect(
-      sourceTypeLine("tries", { type: "int4", domain: "positive_int" }, answer),
-    ).toMatch(/domain positive_int, kept as integer/);
+    expect(sourceTypeLine("tries", { type: "int4", domain: "positive_int" }, answer)).toMatch(
+      /domain positive_int, kept as integer/,
+    );
     // A domain over a type that is converted is converted as that type is.
     expect(sourceColumnType({ type: "citext", typtype: "b", domain: "email" })).toMatchObject({
       type: "text",
@@ -88,21 +88,14 @@ describe("the one type map", () => {
     expect(conversionSql("tags", "json")).toBe("to_jsonb(tags)");
   });
 
-  test.each([
-    "interval",
-    "time",
-    "timetz",
-    "inet",
-    "cidr",
-    "macaddr",
-    "xml",
-    "bit",
-    "int4range",
-  ])("%s is kept as its text, with the review's line", (type) => {
-    const answer = sourceColumnType({ type, typtype: type.endsWith("range") ? "r" : "b" });
-    expect(answer).toEqual({ type: "text", conversion: "text", note: "as-text" });
-    expect(sourceTypeLine("x", { type }, answer)).toMatch(/kept as its text/);
-  });
+  test.each(["interval", "time", "timetz", "inet", "cidr", "macaddr", "xml", "bit", "int4range"])(
+    "%s is kept as its text, with the review's line",
+    (type) => {
+      const answer = sourceColumnType({ type, typtype: type.endsWith("range") ? "r" : "b" });
+      expect(answer).toEqual({ type: "text", conversion: "text", note: "as-text" });
+      expect(sourceTypeLine("x", { type }, answer)).toMatch(/kept as its text/);
+    },
+  );
 
   test("bytea has no column: it is left out", () => {
     const answer = sourceColumnType({ type: "bytea", typtype: "b", category: "U" });

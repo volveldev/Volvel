@@ -735,7 +735,34 @@ export type SqlModelOptions = ResourceNames & {
       language?: "sql";
       sql: string;
     },
-    (typeof CODE_MODEL_ONLY)[number] | "source"
+    (typeof CODE_MODEL_ONLY)[number] | "source" | "extract"
+  >;
+
+/**
+ * What `defineModel` takes for an extract (decision 0018): a data source's table, copied into the
+ * derived table by the tenant's worker, so that SQL models can join it. Its columns are the source
+ * table's, as a worker reads them at deploy.
+ */
+export type ExtractModelOptions = ResourceNames & {
+  /** The model's path, and its derived table's: for example `old/visits`. */
+  path: string;
+} & Take<
+    Kinds.ModelBody,
+    {
+      extract: {
+        /** The data source, by path or by its `defineDataSource` definition. */
+        source: Ref;
+        /** The table, by its name in the schema the source is bound to. */
+        table: string;
+        /** The source columns to copy. Left out, every one a table's column can hold. */
+        columns?: string[];
+        /** A name in the derived table for a source column: `{ updated_at: "changed_at" }`. */
+        rename?: Record<string, string>;
+        /** The zone of a column of times without a time zone. Left out, UTC. */
+        zones?: Record<string, string>;
+      };
+    },
+    (typeof CODE_MODEL_ONLY)[number] | "source" | "sql" | "language"
   >;
 
 /** The fields only a code model takes. A SQL model's inputs and columns are its SELECT's. */
@@ -804,7 +831,7 @@ export type CodeModelOptions<Output extends z.ZodObject> = ResourceNames & {
   >;
 
 /** What `defineModel` takes: a SQL model's options, or a code model's. */
-export type ModelOptions = SqlModelOptions | CodeModelOptions<z.ZodObject>;
+export type ModelOptions = SqlModelOptions | ExtractModelOptions | CodeModelOptions<z.ZodObject>;
 
 /** A code model made with `defineModel`. The build finds it among a repository's exports; a worker runs its `rows`. */
 export interface CodeModelDefinition extends ResourceDefinition {
@@ -841,12 +868,22 @@ async function* oneAtATime<Row>(given: ModelRows<Row>): AsyncGenerator<Row> {
  * `output`.
  */
 export function defineModel(options: SqlModelOptions): ResourceDefinition;
+export function defineModel(options: ExtractModelOptions): ResourceDefinition;
 export function defineModel<Output extends z.ZodObject>(
   options: CodeModelOptions<Output>,
 ): CodeModelDefinition;
 export function defineModel(
-  options: SqlModelOptions | CodeModelOptions<z.ZodObject>,
+  options: SqlModelOptions | ExtractModelOptions | CodeModelOptions<z.ZodObject>,
 ): ResourceDefinition | CodeModelDefinition {
+  if ("extract" in options && options.extract) {
+    const extract = options.extract;
+    return resource("model", options, () =>
+      compact({
+        ...bodyOf(options, { omit: ["extract"] }),
+        extract: compact({ ...extract, source: pathOf(extract.source) }),
+      }),
+    );
+  }
   if (!("run" in options) && !("output" in options)) {
     return resource("model", options, () => compact(bodyOf(options)));
   }

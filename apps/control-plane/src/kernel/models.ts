@@ -1,14 +1,18 @@
-import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { isExtractModel, MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import {
   checkModels,
+  type ExtractColumn,
+  extractShape,
   type ModelCheck,
   type ModelInput,
   type ModelProblem,
   type ModelRead,
+  type ModelScope,
   modelProblemText,
 } from "@volvel/sql";
 import type { ProblemIssue } from "../problem.js";
 import type { Db, Trx } from "./audit.js";
+import { type LastDescription, lastDescriptions, refKey } from "./data/source-descriptions.js";
 import { badRequest } from "./errors.js";
 import type { KindHook } from "./kinds.js";
 import { workspaceReferences } from "./references.js";
@@ -199,18 +203,107 @@ export async function checkWorkspaceModel(
   db: Db | Trx,
   workspaceId: string,
   model: { path: string; body: ModelBody; renamedFrom?: string },
-): Promise<{ problems: ProblemIssue[]; inputs: ModelRead[]; columns: string[] | null }> {
+): Promise<{
+  problems: ProblemIssue[];
+  inputs: ModelRead[];
+  columns: string[] | null;
+  extract?: ExtractCheck;
+}> {
   const { tables, models } = await workspaceModels(db, workspaceId, true);
   const others = models.filter((one) => one.path !== model.path && one.path !== model.renamedFrom);
-  const { problems, graph } = await checkModels(
-    [...others, { path: model.path, body: model.body }],
-    { tables },
-  );
+  const all = [...others, { path: model.path, body: model.body }];
+  const sources = await extractScope(db, workspaceId, all);
+  const { problems, graph } = await checkModels(all, { tables, ...sources.scope });
   const node = graph.models.find((one) => one.path === model.path);
+  let extract: ExtractCheck | undefined;
+  if (isExtractModel(model.body)) {
+    const last = sources.last.get(refKey(model.body.extract));
+    const shape = last?.table ? extractShape(model.body.extract, last.table) : undefined;
+    extract = {
+      describedAt: last ? last.at.toISOString() : null,
+      columns: shape?.columns ?? [],
+      lines: shape?.lines ?? [],
+    };
+  }
   return {
     problems: problems.filter((problem) => problem.model === model.path).map(modelIssue),
     inputs: node?.inputs ?? [],
     columns: node?.columns ?? null,
+    ...(extract ? { extract } : {}),
+  };
+}
+
+/** What the check says of an extract's source table (decision 0018), for its editor. */
+export interface ExtractCheck {
+  describedAt: string | null;
+  columns: ExtractColumn[];
+  lines: string[];
+}
+
+/**
+ * What the check knows of the data sources the extracts among `models` name, with the drafts in
+ * place: the sources declared, the ones bound, and what a worker last read of each table.
+ */
+async function extractScope(
+  db: Db | Trx,
+  workspaceId: string,
+  models: readonly ModelInput[],
+): Promise<{
+  scope: Pick<ModelScope, "sources" | "bound" | "described">;
+  last: Map<string, LastDescription>;
+}> {
+  const refs = models.flatMap((one) =>
+    one.body.extract ? [{ source: one.body.extract.source, table: one.body.extract.table }] : [],
+  );
+  if (refs.length === 0) return { scope: {}, last: new Map() };
+  const workspace = await db
+    .selectFrom("workspace")
+    .select("tenant_id")
+    .where("id", "=", workspaceId)
+    .executeTakeFirstOrThrow();
+  const declared = new Set(
+    (
+      await db
+        .selectFrom("resource")
+        .select("path")
+        .where("workspace_id", "=", workspaceId)
+        .where("kind", "=", "data_source")
+        .execute()
+    ).map((row) => row.path),
+  );
+  for (const draft of await db
+    .selectFrom("resource_draft")
+    .select(["path", "deleted"])
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", "data_source")
+    .execute()) {
+    if (draft.deleted) declared.delete(draft.path);
+    else declared.add(draft.path);
+  }
+  const bound = new Set(
+    (
+      await db
+        .selectFrom("data_source_binding")
+        .select("path")
+        .where("workspace_id", "=", workspaceId)
+        .execute()
+    ).map((row) => row.path),
+  );
+  const last = await lastDescriptions(
+    db,
+    { tenantId: workspace.tenant_id, workspaceId },
+    refs,
+  );
+  return {
+    scope: {
+      sources: declared,
+      bound,
+      described: (source, table) => {
+        const found = last.get(refKey({ source, table }));
+        return found ? found.table : undefined;
+      },
+    },
+    last,
   };
 }
 

@@ -13,8 +13,11 @@ import {
   type ModelBody,
 } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
-import type { Kernel } from "../kernel.js";
+import { badRequest } from "../errors.js";
+import { loadUpgradedBundle } from "../execution/bundles.js";
 import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
+import type { Kernel } from "../kernel.js";
+import { modelIssue } from "../models.js";
 
 /** How long a deploy waits for a worker to read the source tables its extracts name. */
 export const DESCRIBE_WAIT_MS = 30_000;
@@ -147,6 +150,49 @@ export async function lastDescriptions(
   return found;
 }
 
+/**
+ * An extract's source table for its deploy: what a worker last read of it. Refused, in the words
+ * of the model check, when the source has no such table, when the source is not bound here, or
+ * when no worker has ever answered for it.
+ */
+export async function describedForDeploy(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  path: string,
+  extract: SourceTableRef,
+): Promise<DescribedSourceTable> {
+  const last = (await lastDescriptions(db, at, [extract])).get(refKey(extract));
+  const refuse = (field: string, message: string) =>
+    badRequest(`The model "${path}" cannot build its table.`, [
+      modelIssue({ model: path, field, message }),
+    ]);
+  if (last?.table) return last.table;
+  if (last) {
+    throw refuse(
+      "/body/extract/table",
+      `There is no table "${extract.table}" in the data source "${extract.source}", as a worker last read it.`,
+    );
+  }
+  const bound = await db
+    .selectFrom("data_source_binding")
+    .select("id")
+    .where("workspace_id", "=", at.workspaceId)
+    .where("tenant_id", "=", at.tenantId)
+    .where("path", "=", extract.source)
+    .executeTakeFirst();
+  if (!bound) {
+    throw refuse(
+      "/body/extract/source",
+      `The data source "${extract.source}" is not set up in this workspace: a worker has nothing to read. Set up its connection under Data, Data sources, then deploy again.`,
+    );
+  }
+  const pool = await poolOf(db, at.workspaceId, extract.source);
+  throw refuse(
+    "/body/extract",
+    `No worker answered to read the columns of ${extract.source}.${extract.table}. ${pool ? `Start a worker for the pool "${pool}"` : "Start a worker for this workspace"}, or deploy again when one is running.`,
+  );
+}
+
 /** The pool of workers that reads a data source: its `worker:`, or the default pool. */
 async function poolOf(db: Db | Trx, workspaceId: string, source: string) {
   const row = await db
@@ -267,6 +313,27 @@ export async function describeExtracts(
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return queued;
+}
+
+/**
+ * Asks for the source tables a stored bundle's extracts name, before it is deployed: see
+ * `describeExtracts`. A bundle that is not there is left for the deploy to refuse.
+ */
+export async function describeBundleExtracts(
+  kernel: Kernel,
+  at: { tenantId: string; workspaceId: string },
+  bundleId: string,
+  options: { waitMs?: number } = {},
+): Promise<TaskRow[]> {
+  const bundle = await kernel.db
+    .selectFrom("bundle")
+    .select(["id", "storage_key"])
+    .where("id", "=", bundleId)
+    .where("workspace_id", "=", at.workspaceId)
+    .executeTakeFirst();
+  if (!bundle) return [];
+  const { manifests } = await loadUpgradedBundle(kernel, bundle);
+  return describeExtracts(kernel, at, manifests, options);
 }
 
 /**

@@ -38,6 +38,35 @@ const Read = Type.Object({
   }),
 });
 
+/** What the check knows of an extract's source table, from what a worker last read of it. */
+const ExtractCheck = Type.Object(
+  {
+    describedAt: Type.Union([Type.String({ format: "date-time" }), Type.Null()], {
+      description: "When a worker last read the table. Null when none has.",
+    }),
+    columns: Type.Array(
+      Type.Object({
+        name: Type.String({ description: "The derived table's column." }),
+        source: Type.String({ description: "The source's column it copies." }),
+        type: Type.String({ description: "The column type it becomes." }),
+        sourceType: Type.String({ description: "Its type in the source, as Postgres names it." }),
+        conversion: Type.Optional(
+          Type.String({ description: "How its value is converted: text, numeric, json or zone." }),
+        ),
+        zone: Type.Optional(
+          Type.String({ description: "For a time without a time zone: the zone it is read in." }),
+        ),
+      }),
+      { description: "The columns it copies, in order, through the one type map." },
+    ),
+    lines: Type.Array(Type.String(), {
+      description:
+        "What the deploy review will say of its types: a numeric's digits, a zone, a type kept as text, a column left out.",
+    }),
+  },
+  { description: "For an extract (decision 0018): its source table as a worker last read it." },
+);
+
 export const ModelGraphSchema = Type.Object({
   models: Type.Array(
     Type.Object({
@@ -51,6 +80,18 @@ export const ModelGraphSchema = Type.Object({
         Type.Literal("merge"),
       ]),
       inputs: Type.Array(Read, { description: "The tables its SQL reads." }),
+      source: Type.Optional(
+        Type.Object(
+          {
+            path: Type.String({ description: "The data source, by path." }),
+            table: Type.String({ description: "Its table, by its name there." }),
+          },
+          {
+            description:
+              "For an extract: the data source's table it copies, its one input, drawn beside it.",
+          },
+        ),
+      ),
       draft: Type.Boolean({ description: "Whether a draft changes it. Only with `drafts`." }),
     }),
   ),
@@ -127,6 +168,7 @@ export const modelRoutes =
                   "The columns its SELECT gives, in order. Null when they cannot be known without " +
                   "the database (a `*`), or the SQL could not be read.",
               }),
+              extract: Type.Optional(ExtractCheck),
               preview: Type.Object(
                 {
                   timeoutSeconds: Type.Integer({
