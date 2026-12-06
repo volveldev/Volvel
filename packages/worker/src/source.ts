@@ -85,6 +85,16 @@ export interface Watermark {
   column: string;
   /** The highest value the last extract read, as text, or null for the first. */
   after: string | null;
+  /**
+   * Read the rows at `after` too: an extract's window starts at its table's highest value less
+   * the lookback, and includes it (decision 0019 §2).
+   */
+  included?: boolean;
+  /**
+   * For a time without a time zone read in a zone: `after` and the high mark are moments
+   * (`timestamptz`), and the column's own values are compared as the moment they are in it.
+   */
+  zone?: string;
 }
 
 /** A row, as text in the order of the columns asked for. `null` is SQL's null. */
@@ -252,7 +262,7 @@ export function openSourceReader(
         ),
       );
     }
-    const problem = sourceProblem(path, error);
+    const problem = sourceProblem(path, error, { host: source.host, port: source.port });
     return problem ? new SourceError(problem) : (error as Error);
   };
 
@@ -412,14 +422,24 @@ export function openSourceReader(
           const past = readOptions.past;
           let highMark: string | null = null;
           if (past) {
+            // In the snapshot, so the high mark is the highest value the rows read can hold.
+            const top = past.zone
+              ? `max(${ident(past.column)}) at time zone ${literal(past.zone)}`
+              : `max(${ident(past.column)})`;
             highMark =
               (
                 await db.query<{ high: string | null }>(
-                  `select max(${ident(past.column)})::text as high from ${from(table)}`,
+                  `select (${top})::text as high from ${from(table)}`,
                 )
               ).rows[0]?.high ?? null;
           }
-          const where = past?.after != null ? ` where ${ident(past.column)} > $1` : "";
+          // The bound is turned into the column's own time, not the column into a moment, so an
+          // index on the column still serves the read.
+          const bound = past?.zone ? `($1::timestamptz at time zone ${literal(past.zone)})` : "$1";
+          const where =
+            past?.after != null
+              ? ` where ${ident(past.column)} ${past.included ? ">=" : ">"} ${bound}`
+              : "";
           await db.query(
             `declare vx_read no scroll cursor for select ${columns.map(selected).join(", ")} from ${from(table)}${where}`,
             past?.after != null ? [past.after] : [],

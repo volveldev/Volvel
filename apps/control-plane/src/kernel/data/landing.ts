@@ -157,6 +157,13 @@ export async function openLanding(
     .executeTakeFirst();
   // Asked twice at once: the first made it.
   if (!made) return (await sessionOf(kernel, holder)) as LandedRows;
+  // A model run waits, queued, until its worker starts landing: an extract's read is under way.
+  await kernel.db
+    .updateTable("model_run")
+    .set({ status: "running", started_at: sql`coalesce(started_at, now())` })
+    .where("id", "=", run.id)
+    .where("status", "=", "queued")
+    .execute();
   try {
     const table = sql.id("vx_landing", stagingName(id));
     const role = sql.id(store.role);

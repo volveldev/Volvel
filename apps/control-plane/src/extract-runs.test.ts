@@ -1,0 +1,470 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { Database, sql } from "@volvel/db";
+import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
+import { type BundleManifest, bundleDigest } from "@volvel/manifest";
+import { Worker } from "@volvel/worker";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { sweepTasks } from "./kernel/execution/tasks.js";
+import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
+import { type Client, startTestApp, type TestApp } from "./testing.js";
+
+/**
+ * An extract's run (#521, decisions 0016, 0018, 0019): the tenant's worker reads one table of a
+ * data source in one snapshot and lands its rows; the platform writes them as a model's write.
+ * The source is a Postgres of its own, as a client's would be.
+ */
+
+const PASSWORD = "a-good-long-password";
+let t: TestApp;
+let url: string;
+let alice: Client;
+let tenant: string;
+let dev: string;
+let workerToken: string;
+let worker: Worker | undefined;
+let working: Promise<unknown> | undefined;
+let sourceDb: TestDatabase;
+let source: Database;
+
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+type Any = any;
+const ws = () => `/tenants/${tenant}/workspaces/${dev}`;
+const there = () => source.router.platform();
+
+const manifest = (kind: string, path: string, body: Record<string, unknown>): BundleManifest => ({
+  kind,
+  schemaVersion: 1,
+  path,
+  ownership: "code",
+  body,
+});
+
+const SOURCE = manifest("data_source", "old-records", { connector: "postgres" });
+const extract = (more: Record<string, unknown> = {}) =>
+  manifest("model", "old_records_reader", {
+    extract: {
+      source: "old-records",
+      table: "visit",
+      rename: { updated_at: "changed_at" },
+      zones: { seen_at: "America/Los_Angeles" },
+    },
+    writeMode: "merge",
+    mergeKey: ["visit_no"],
+    incremental: { by: "changed_at", lookback: "1 hour" },
+    tests: [{ type: "not_null", column: "visit_no" }],
+    ...more,
+  });
+// A SQL model that reads the extract's table runs after it (decision 0014).
+const READER = manifest("model", "visit_fees", {
+  sql: "select visit_no, fee_amt from old_records_reader where fee_amt > 0",
+});
+
+async function deploy(manifests: BundleManifest[]) {
+  const unsigned = {
+    formatVersion: 1 as const,
+    sdkVersion: "0.5.0",
+    core: { min: "0.0.0", below: "99.0.0" },
+    manifests,
+    code: "",
+  };
+  const stored = await alice.post(`${ws()}/bundles`, {
+    ...unsigned,
+    digest: bundleDigest(unsigned),
+  });
+  // A bundle stored before is answered as it was.
+  expect([200, 201], JSON.stringify(stored.body)).toContain(stored.status);
+  const answer = await alice.post(`${ws()}/deployments`, { bundleId: stored.body.id });
+  expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+}
+
+function startWorker() {
+  worker = new Worker({ url, token: workerToken, claimWaitSeconds: 1 });
+  working = worker.run();
+}
+async function stopWorker() {
+  worker?.stop();
+  await working;
+  worker = undefined;
+}
+
+/** Runs the models step, as the background loop would, until the pipeline run has ended. */
+async function ran(body: Record<string, unknown>): Promise<{ pipelineRun: Any; modelRuns: Any[] }> {
+  const started = await alice.post(`${ws()}/models/run`, body);
+  expect(started.status, JSON.stringify(started.body)).toBe(201);
+  const id = started.body.pipelineRun.id as string;
+  for (let i = 0; i < 400; i += 1) {
+    await runModelJobs(t.kernel);
+    await settleModelJobs(t.kernel);
+    const now = await alice.get(`${ws()}/pipeline-runs/${id}`);
+    if (now.body.pipelineRun.finishedAt) return now.body;
+    await sleep(100);
+  }
+  throw new Error("the pipeline run did not end");
+}
+
+const runOf = (detail: { modelRuns: Any[] }, path: string) =>
+  detail.modelRuns.find((one) => one.path === path);
+
+async function rowsOf(path: string): Promise<Any[]> {
+  const page = await alice.get(`${ws()}/rows/${path}?limit=1000`);
+  expect(page.status, JSON.stringify(page.body)).toBe(200);
+  return (page.body.items as Any[]).sort((a, b) => a.visit_no - b.visit_no);
+}
+
+beforeAll(async () => {
+  t = await startTestApp();
+  url = await t.app.listen({ host: "127.0.0.1", port: 0 });
+  const roles = Object.fromEntries(
+    (
+      await t.db.selectFrom("role").select(["id", "name"]).where("builtin", "=", true).execute()
+    ).map((role) => [role.name, role.id]),
+  );
+  tenant = (await t.admin.post("/tenants", { slug: "acme", name: "acme" })).body.id;
+  const grant = await t.admin.post(`/tenants/${tenant}/access-grants`, {
+    reason: "Setup",
+    roleId: roles.tenant_admin,
+  });
+  const member = await t.admin.post(`/tenants/${tenant}/members`, {
+    email: "alice@acme.example",
+    name: "alice",
+    password: PASSWORD,
+  });
+  await t.admin.post(`/tenants/${tenant}/bindings`, {
+    principalType: "member",
+    principalId: member.body.id,
+    roleId: roles.tenant_admin,
+  });
+  await t.admin.delete(`/tenants/${tenant}/access-grants/${grant.body.id}`);
+  alice = await t.signIn("alice@acme.example", PASSWORD);
+  dev = (
+    await alice.post(`/tenants/${tenant}/workspaces`, {
+      slug: "main-dev",
+      name: "Dev",
+      type: "dev",
+      triggersPaused: false,
+    })
+  ).body.id;
+
+  // The client's own database, with a clinic's visits as an old system kept them.
+  sourceDb = await createTestDatabase();
+  source = new Database({ connectionString: sourceDb.connectionString });
+  await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea, updated_at timestamptz not null)`.execute(
+    there(),
+  );
+  await sql`insert into visit (visit_no, seen_at, fee_amt, updated_at)
+    select n, timestamp '2019-03-01 10:45:00' + make_interval(days => n), n * 1.5, timestamptz '2026-01-01 00:00:00+00' + make_interval(mins => n)
+    from generate_series(1, 300) as n`.execute(there());
+
+  await deploy([SOURCE]);
+  const parsed = new URL(sourceDb.connectionString);
+  const bound = await alice.put(`${ws()}/data-source-bindings/old-records`, {
+    config: {
+      host: parsed.hostname,
+      port: Number(parsed.port),
+      database: parsed.pathname.slice(1),
+      user: decodeURIComponent(parsed.username),
+    },
+    password: decodeURIComponent(parsed.password),
+  });
+  expect(bound.status, JSON.stringify(bound.body)).toBe(204);
+  workerToken = (await alice.post(`/tenants/${tenant}/worker-credentials`, { name: "reader" })).body
+    .token;
+  startWorker();
+  await deploy([SOURCE, extract(), READER]);
+}, 90_000);
+
+afterAll(async () => {
+  await stopWorker();
+  await t.stop();
+  await source.close();
+  await sourceDb.drop();
+});
+
+describe("an extract's run on the worker", () => {
+  test("its first run reads every row in one snapshot, then the rows past its watermark", async () => {
+    const first = await ran({ model: "old_records_reader", downstream: true });
+    expect(first.pipelineRun.status, JSON.stringify(first.modelRuns)).toBe("succeeded");
+    const read = runOf(first, "old_records_reader");
+    expect(read.rows).toMatchObject({ given: 300, inserted: 300, updated: 0, deleted: 0 });
+    expect(read.snapshot).toEqual({
+      source: "old-records",
+      table: "visit",
+      at: expect.stringMatching(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/),
+      rows: 300,
+    });
+    // An empty table has no watermark: its first run reads every row.
+    expect(read.window).toEqual({
+      by: "changed_at",
+      from: null,
+      to: null,
+      watermark: "2026-01-01 05:00:00+00",
+    });
+    expect(read.tests).toEqual([expect.objectContaining({ passed: true })]);
+    // The SQL model that reads its table ran after it.
+    expect(runOf(first, "visit_fees").status).toBe("succeeded");
+    expect(runOf(first, "visit_fees").rows.given).toBe(300);
+
+    const rows = await rowsOf("old_records_reader");
+    expect(rows).toHaveLength(300);
+    // VetBase's wall time in Los Angeles, as the instant it was (decision 0018 §6).
+    expect(rows[0]).toMatchObject({
+      visit_no: 1,
+      seen_at: "2019-03-02T18:45:00.000Z",
+      fee_amt: 1.5,
+      changed_at: "2026-01-01T00:01:00.000Z",
+    });
+    expect(rows[0]).not.toHaveProperty("photo");
+
+    // A change, a new row, and a delete at the source.
+    await sql`update visit set fee_amt = 99, updated_at = timestamptz '2026-01-02 00:00:00+00' where visit_no = 7`.execute(
+      there(),
+    );
+    await sql`insert into visit (visit_no, seen_at, fee_amt, updated_at) values (301, '2026-01-01 08:00:00', 3, '2026-01-02 00:30:00+00')`.execute(
+      there(),
+    );
+    await sql`delete from visit where visit_no = 2`.execute(there());
+
+    const second = await ran({ model: "old_records_reader" });
+    expect(second.pipelineRun.status, JSON.stringify(second.modelRuns)).toBe("succeeded");
+    const next = runOf(second, "old_records_reader");
+    // From the highest kept less the lookback, included, to the snapshot's highest, included:
+    // the rows of the hour before 05:00 (240 to 300), the change and the new row.
+    expect(next.window).toEqual({
+      by: "changed_at",
+      from: "2026-01-01 04:00:00+00",
+      to: "2026-01-02 00:30:00+00",
+      watermark: "2026-01-02 00:30:00+00",
+    });
+    expect(next.snapshot.rows).toBe(63);
+    expect(next.rows).toMatchObject({ given: 63, inserted: 1, updated: 1, deleted: 0 });
+    const after = await rowsOf("old_records_reader");
+    expect(after.find((row) => row.visit_no === 7)?.fee_amt).toBe(99);
+    expect(after.find((row) => row.visit_no === 301)).toBeTruthy();
+    // A delete at the source is not seen by an incremental read.
+    expect(after.find((row) => row.visit_no === 2)).toBeTruthy();
+
+    // A full refresh reads every row and replaces the table: the delete is seen.
+    const full = await ran({ model: "old_records_reader", full: true });
+    expect(full.pipelineRun.status, JSON.stringify(full.modelRuns)).toBe("succeeded");
+    const fresh = runOf(full, "old_records_reader");
+    expect(fresh.writeMode).toBe("replace");
+    expect(fresh.window.from).toBeNull();
+    expect(fresh.rows).toMatchObject({ given: 300, inserted: 300, deleted: 301 });
+    expect((await rowsOf("old_records_reader")).some((row) => row.visit_no === 2)).toBe(false);
+  }, 60_000);
+
+  test("a replace reads its window and replaces only that window", async () => {
+    await deploy([SOURCE, extract({ writeMode: "replace", mergeKey: undefined }), READER]);
+    const before = (await rowsOf("old_records_reader")).length;
+    await sql`update visit set fee_amt = 5 where visit_no = 7`.execute(there());
+    await sql`insert into visit (visit_no, seen_at, fee_amt, updated_at) values (302, '2026-01-01 09:00:00', 4, '2026-01-02 00:10:00+00')`.execute(
+      there(),
+    );
+    const done = await ran({ model: "old_records_reader" });
+    const one = runOf(done, "old_records_reader");
+    expect(one.status, JSON.stringify(one.error)).toBe("succeeded");
+    // From 2026-01-02 00:30 less an hour: visits 7, 301 and the new 302.
+    expect(one.window.from).toBe("2026-01-01 23:30:00+00");
+    expect(one.statement).toContain(">= $1::timestamp with time zone");
+    expect(one.rows).toMatchObject({ given: 3, inserted: 3, deleted: 2 });
+    const rows = await rowsOf("old_records_reader");
+    expect(rows).toHaveLength(before + 1);
+    expect(rows.filter((row) => row.visit_no === 7)).toEqual([
+      expect.objectContaining({ fee_amt: 5 }),
+    ]);
+    await deploy([SOURCE, extract(), READER]);
+  }, 60_000);
+
+  test("the source's faults are said in its words, and the table keeps its rows", async () => {
+    const before = (await rowsOf("old_records_reader")).length;
+    await sql`alter table visit rename column fee_amt to fee`.execute(there());
+    try {
+      const gone = await ran({ model: "old_records_reader", downstream: true });
+      const one = runOf(gone, "old_records_reader");
+      expect(one.status).toBe("failed");
+      expect(one.error.message).toBe(
+        'The table visit of the data source "old-records", or one of its columns, is gone or changed since the last deploy. Deploy again to read its columns. Nothing was written: the table keeps the rows it had.',
+      );
+      expect(runOf(gone, "visit_fees").status).toBe("blocked");
+    } finally {
+      await sql`alter table visit rename column fee to fee_amt`.execute(there());
+    }
+    expect((await rowsOf("old_records_reader")).length).toBe(before);
+  }, 60_000);
+
+  test("a value its column cannot hold fails the run, naming the column and the row's key", async () => {
+    await sql`create table reading (reading_no int primary key, level numeric)`.execute(there());
+    await sql`insert into reading values (1, 2.5), (2, 1e400), (3, 4)`.execute(there());
+    const READING = manifest("model", "readings", {
+      extract: { source: "old-records", table: "reading" },
+      writeMode: "merge",
+      mergeKey: ["reading_no"],
+    });
+    try {
+      await deploy([SOURCE, extract(), READER, READING]);
+      const done = await ran({ model: "readings" });
+      expect(runOf(done, "readings").status).toBe("failed");
+      // The landing fails the run at once, in its words; the worker's task ends a moment later,
+      // and names the row by its key.
+      const id = done.pipelineRun.id as string;
+      let one: Any;
+      for (let i = 0; i < 100; i += 1) {
+        one = runOf((await alice.get(`${ws()}/pipeline-runs/${id}`)).body, "readings");
+        if (/whose/.test(one.error.message)) break;
+        await sleep(100);
+      }
+      expect(one.error.code).toBe("bad_value");
+      expect(one.error.message).toMatch(
+        /^A value the run gave does not fit its column \(row 2, column "level", chunk 1, line 3\): .*out of range.* It is the row of old-records\.reading whose reading_no 2\. Nothing was written\.$/,
+      );
+      expect((await alice.get(`${ws()}/rows/readings`)).body.items).toEqual([]);
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+      await sql`drop table reading`.execute(there());
+    }
+  }, 60_000);
+
+  test("a history keeps each version of a row it reads, in its window", async () => {
+    const HISTORY = { ...extract({ writeMode: "history", history: { track: ["fee_amt"] } }) };
+    HISTORY.path = "old_records_history";
+    await deploy([SOURCE, extract(), READER, HISTORY]);
+    try {
+      const first = runOf(await ran({ model: HISTORY.path }), HISTORY.path);
+      expect(first.status, JSON.stringify(first.error)).toBe("succeeded");
+      await sql`update visit set fee_amt = 6, updated_at = timestamptz '2026-01-02 00:40:00+00' where visit_no = 301`.execute(
+        there(),
+      );
+      const next = runOf(await ran({ model: HISTORY.path }), HISTORY.path);
+      expect(next.status, JSON.stringify(next.error)).toBe("succeeded");
+      expect(next.window.from).not.toBeNull();
+      expect(next.rows).toMatchObject({ inserted: 1, closed: 1, gone: 0 });
+      const versions = (
+        await alice.get(`${ws()}/rows/${HISTORY.path}?limit=1000`)
+      ).body.items.filter((row: Any) => row.visit_no === 301);
+      expect(versions.map((row: Any) => [row.fee_amt, row.is_current]).sort()).toEqual([
+        [3, false],
+        [6, true],
+      ]);
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+    }
+  }, 60_000);
+
+  test("with no worker to take it, it waits, then fails in the words a task uses", async () => {
+    await stopWorker();
+    try {
+      const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+      const id = started.body.pipelineRun.id as string;
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const waiting = runOf(
+        (await alice.get(`${ws()}/pipeline-runs/${id}`)).body,
+        "old_records_reader",
+      );
+      expect(waiting.status).toBe("queued");
+      expect(waiting.snapshot).toEqual({
+        source: "old-records",
+        table: "visit",
+        at: null,
+        rows: null,
+      });
+      // Its wait runs out.
+      await t.db
+        .updateTable("task")
+        .set({ expires_at: new Date(Date.now() - 1000) })
+        .where("subject", "=", waiting.id)
+        .execute();
+      await sweepTasks(t.kernel);
+      await runModelJobs(t.kernel);
+      const ended = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
+      expect(ended.pipelineRun.status).toBe("failed");
+      expect(runOf(ended, "old_records_reader").error).toEqual({
+        code: "no_worker",
+        message:
+          "No worker took the read of old-records.visit in time. Start a worker for this workspace, or let the instance start one, then run it again. Nothing was written: the table keeps the rows it had.",
+      });
+    } finally {
+      startWorker();
+    }
+  }, 60_000);
+
+  test("a canceled run takes back the read it asked of a worker", async () => {
+    await stopWorker();
+    try {
+      const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+      const id = started.body.pipelineRun.id as string;
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      expect((await alice.post(`${ws()}/pipeline-runs/${id}/cancel`, {})).status).toBeLessThan(300);
+      const tasks = await t.db
+        .selectFrom("task")
+        .select(["status"])
+        .where("kind", "=", "extract")
+        .where(
+          "subject",
+          "in",
+          (await alice.get(`${ws()}/pipeline-runs/${id}`)).body.modelRuns.map((one: Any) => one.id),
+        )
+        .execute();
+      expect(tasks).toEqual([{ status: "failed" }]);
+    } finally {
+      startWorker();
+    }
+  }, 60_000);
+});
+
+// Measured for the pull request, not in CI:
+// `VX_EXTRACT_MEASURE=1 npx vitest run src/extract-runs.test.ts -t "measures"`.
+describe.skipIf(!process.env.VX_EXTRACT_MEASURE)("measured", () => {
+  test("measures a million rows of 12 columns, in full and then by watermark", async () => {
+    await sql`create table orders (order_no bigint primary key, customer text, region text, amount numeric(12,2), qty int, placed timestamp, shipped date, state text, tags text[], doc jsonb, ref uuid, updated_at timestamptz not null)`.execute(
+      there(),
+    );
+    await sql`insert into orders select n, 'customer ' || (n % 5000), 'region ' || (n % 12), (n % 100000) / 100.0, n % 17, timestamp '2025-01-01' + make_interval(mins => n), date '2025-01-01' + (n % 365), 'open', array['a', 'b'], jsonb_build_object('n', n), gen_random_uuid(), timestamptz '2025-01-01 00:00:00+00' + make_interval(secs => n)
+      from generate_series(1, 1000000) as n`.execute(there());
+    await sql`create index on orders (updated_at)`.execute(there());
+    await sql`analyze orders`.execute(there());
+    const ORDERS = manifest("model", "orders_copy", {
+      extract: { source: "old-records", table: "orders", rename: { updated_at: "changed_at" } },
+      writeMode: "merge",
+      mergeKey: ["order_no"],
+      incremental: { by: "changed_at", lookback: "1 hour" },
+    });
+    try {
+      await deploy([SOURCE, extract(), READER, ORDERS]);
+      const timed = async (body: Record<string, unknown>) => {
+        const started = Date.now();
+        const detail = await ran(body);
+        const one = runOf(detail, "orders_copy");
+        expect(one.status, JSON.stringify(one.error)).toBe("succeeded");
+        const landed = await t.db
+          .selectFrom("landing_session")
+          .select(["created_at", "ended_at", "rows"])
+          .where("model_run_id", "=", one.id)
+          .executeTakeFirstOrThrow();
+        const ended = new Date(landed.ended_at as Date).getTime();
+        return {
+          rows: one.snapshot.rows,
+          given: one.rows.given,
+          inserted: one.rows.inserted,
+          updated: one.rows.updated,
+          window: one.window,
+          // From the session's opening to the end of the write that took its rows.
+          readLandWriteMs: ended - new Date(landed.created_at).getTime(),
+          writeMs: new Date(one.finishedAt).getTime() - new Date(one.startedAt).getTime(),
+          totalMs: Date.now() - started,
+        };
+      };
+      const full = await timed({ model: "orders_copy" });
+      await sql`update orders set amount = amount + 1, updated_at = timestamptz '2025-01-12 13:46:40+00' + make_interval(secs => order_no) where order_no > 990000`.execute(
+        there(),
+      );
+      const incremental = await timed({ model: "orders_copy" });
+      console.log(JSON.stringify({ full, incremental }, null, 2));
+      expect(full.given).toBe(1_000_000);
+    } finally {
+      await deploy([SOURCE, extract(), READER]);
+      await sql`drop table orders`.execute(there());
+    }
+  }, 600_000);
+});

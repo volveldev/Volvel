@@ -188,6 +188,14 @@ async function task(message: Extract<ToRunner, { t: "task" }>) {
     let result: unknown;
     if (job.kind === "describe-source") {
       result = await describeSource(message);
+    } else if (job.kind === "extract") {
+      if (!message.source) throw new Error("The task names no data source.");
+      // Loaded only here, as the reader is: every run starts a runner.
+      const { extractRequest, runExtract } = await import("./extract.js");
+      result = await runExtract(extractRequest(job.request), message.source, runnerLanding(), {
+        allowance: message.sourceAllowance,
+        signal: abort.signal,
+      });
     } else if (job.kind === "describe") {
       // The bundle's own helper turns the script's `input` and `output` into JSON Schema,
       // with the zod it was built with.

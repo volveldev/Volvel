@@ -1,0 +1,314 @@
+import { isId, sql } from "@volvel/db";
+import { isExtractModel, MODEL_KIND, type ModelBody, type ModelExtract } from "@volvel/manifest";
+import { extractShape } from "@volvel/sql";
+import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
+import type { Kernel } from "../kernel.js";
+import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
+import { boundsOf, lookbackOf, modelTarget, RunStopped } from "./model-run.js";
+import { lastDescriptions, refKey } from "./source-descriptions.js";
+
+/**
+ * An extract model's run (decision 0018 §1, #521). Its job on the `models` queue does not write:
+ * it asks the tenant's worker to read the source table, as an `extract` task whose subject is the
+ * model run, on the pool the data source names. The model run stays queued, waiting for a worker,
+ * until one takes the task. The worker reads the table in one snapshot and lands its rows in the
+ * run's session (decision 0016); the commit queues the write, which is a model's write like any
+ * other (decision 0012). An incremental extract is given the lower bound of its window, its
+ * table's highest value of `by` less the lookback, and reads to the highest value in its snapshot
+ * (decision 0019 §9).
+ */
+
+/** What the worker reports when its rows are committed. */
+interface ExtractSummary {
+  rows: number;
+  at: string;
+  highMark: string | null;
+}
+
+/** Why it stopped, in words that end the same way: the derived table was not touched. */
+const KEPT = "Nothing was written: the table keeps the rows it had.";
+
+/** The model run an extract's job is for, if its model is an extract and it has not started. */
+async function extractRun(kernel: Kernel, modelRunId: string) {
+  const run = await kernel.db
+    .selectFrom("model_run")
+    .selectAll()
+    .where("id", "=", modelRunId)
+    .executeTakeFirst();
+  if (!run?.resource_id) return undefined;
+  const resource = await kernel.db
+    .selectFrom("resource")
+    .select("body")
+    .where("id", "=", run.resource_id)
+    .where("kind", "=", MODEL_KIND)
+    .executeTakeFirst();
+  const body = resource?.body as unknown as ModelBody | undefined;
+  return body && isExtractModel(body) ? run : undefined;
+}
+
+/**
+ * Asks a worker to read an extract's source table, for a model run its job has taken. Returns
+ * nothing for a model run that is not an extract's. For one that is, the model run has been
+ * handed to a worker, or has ended (it was canceled, or could not be asked for): the latter is
+ * returned, to move its pipeline run on.
+ */
+export async function startExtract(
+  kernel: Kernel,
+  modelRunId: string,
+): Promise<{ ended?: { id: string; pipeline_run_id: string | null } } | undefined> {
+  const run = await extractRun(kernel, modelRunId);
+  if (!run) return undefined;
+  if (!["waiting", "queued"].includes(run.status)) return {};
+  try {
+    const store = await kernel.data.forTenant(run.tenant_id);
+    const target = await modelTarget(kernel, store, run);
+    const body = target.body as ModelBody & { extract: ModelExtract };
+    const { source, table } = body.extract;
+    const at = { tenantId: run.tenant_id, workspaceId: run.workspace_id };
+    const described = (await lastDescriptions(kernel.db, at, [{ source, table }])).get(
+      refKey({ source, table }),
+    )?.table;
+    if (!described) {
+      throw new RunStopped(
+        "failed",
+        "not_described",
+        `No worker has read the columns of ${source}.${table}, or the source no longer has that table. Deploy the model again while a worker is running. ${KEPT}`,
+      );
+    }
+    const shape = extractShape(body.extract, described);
+    if (shape.problems.length > 0) {
+      throw new RunStopped(
+        "failed",
+        "source_changed",
+        `The table ${table} of the data source "${source}" changed since the last deploy: ${shape.problems.map((one) => one.message).join(" ")} Deploy again to read its columns. ${KEPT}`,
+      );
+    }
+    const sourceOf = new Map(shape.columns.map((column) => [column.name, column]));
+    // A full refresh reads every row (decision 0019 §5); so does the first run of an empty table.
+    const full = run.pipeline_run_id
+      ? ((
+          await kernel.db
+            .selectFrom("pipeline_run")
+            .select("full_refresh")
+            .where("id", "=", run.pipeline_run_id)
+            .executeTakeFirst()
+        )?.full_refresh ?? false)
+      : false;
+    let window: { by: string; from: string | null; past?: Record<string, string> } | undefined;
+    if (body.incremental) {
+      const { by, lookback } = lookbackOf(body, target.columns);
+      const read = sourceOf.get(by.name);
+      if (!read) {
+        throw new RunStopped(
+          "failed",
+          "no_by",
+          `The extract no longer copies a column "${by.name}" to read new rows by: deploy the model again. ${KEPT}`,
+        );
+      }
+      const bounds = full
+        ? undefined
+        : await boundsOf(store.owner, run.workspace_id, target.table.physicalName, by, lookback);
+      window = {
+        by: by.name,
+        from: bounds?.from ?? null,
+        ...(bounds
+          ? {
+              past: {
+                column: read.source,
+                after: bounds.from,
+                ...(read.conversion === "zone" ? { zone: read.zone ?? "UTC" } : {}),
+              },
+            }
+          : {}),
+      };
+    }
+    // The key a refused value's row is named by: the merge key, else the source's own key.
+    const keyed = (body.mergeKey ?? [])
+      .map((name) => sourceOf.get(name)?.source)
+      .filter((name): name is string => !!name);
+    const key =
+      keyed.length > 0
+        ? keyed
+        : shape.columns.some((column) => column.source === described.key)
+          ? [described.key as string]
+          : [];
+    const request = {
+      source,
+      model: target.path,
+      table,
+      columns: shape.columns.map((column) => ({
+        name: column.source,
+        as: column.name,
+        ...(column.conversion === "zone"
+          ? { conversion: { zone: column.zone ?? "UTC" } }
+          : column.conversion
+            ? { conversion: column.conversion }
+            : {}),
+      })),
+      expect: shape.columns.map((column) => ({ name: column.source, type: column.sourceType })),
+      ...(key.length > 0 ? { key } : {}),
+      ...(window?.past ? { past: window.past } : {}),
+    };
+    const pool = await poolOf(kernel, run.workspace_id, source);
+    await kernel.db.transaction().execute(async (trx) => {
+      const marked = await trx
+        .updateTable("model_run")
+        .set({
+          snapshot: JSON.stringify({ source, table, at: null, rows: null }),
+          ...(window
+            ? { window_by: window.by, window_from: window.from, window_to: null, watermark: null }
+            : {}),
+        })
+        .where("id", "=", run.id)
+        .where("status", "in", ["waiting", "queued"])
+        .returning("id")
+        .executeTakeFirst();
+      // Canceled meanwhile: nothing is asked.
+      if (!marked) return;
+      await queueTask(trx, {
+        tenantId: run.tenant_id,
+        workspaceId: run.workspace_id,
+        pool,
+        kind: "extract",
+        subject: run.id,
+        request,
+      });
+    });
+    return {};
+  } catch (error) {
+    const stopped =
+      error instanceof RunStopped
+        ? error
+        : new RunStopped(
+            "failed",
+            "internal",
+            `The read could not be asked of a worker, on an error of Volvel's own: ${(error as Error).message}`,
+          );
+    if (!(error instanceof RunStopped)) {
+      kernel.log.error({ err: error, modelRun: run.id }, "an extract could not be started");
+    }
+    const ended = await kernel.db
+      .updateTable("model_run")
+      .set({
+        status: stopped.status,
+        started_at: sql`coalesce(started_at, now())`,
+        finished_at: new Date(),
+        error: JSON.stringify({ code: stopped.code, message: stopped.message }),
+      })
+      .where("id", "=", run.id)
+      .where("status", "in", ["waiting", "queued"])
+      .returning(["id", "pipeline_run_id"])
+      .executeTakeFirst();
+    return ended ? { ended } : {};
+  }
+}
+
+/** The pool of workers that reads a data source: its `worker:`, or the default pool. */
+async function poolOf(kernel: Kernel, workspaceId: string, source: string) {
+  const row = await kernel.db
+    .selectFrom("resource")
+    .select(sql<string | null>`body->>'worker'`.as("pool"))
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", "data_source")
+    .where("path", "=", source)
+    .executeTakeFirst();
+  return row?.pool ?? null;
+}
+
+/** A length of time, as a run's message says it. */
+const duration = (seconds: number) =>
+  seconds % 60 === 0
+    ? `${seconds / 60} minute${seconds === 60 ? "" : "s"}`
+    : `${seconds} second${seconds === 1 ? "" : "s"}`;
+
+/** Why an extract's task ended without its rows, in words for the model run. */
+async function failureOf(
+  kernel: Kernel,
+  task: TaskRow,
+  message: string,
+): Promise<{ code: string; message: string }> {
+  const label = `${String(task.request.source)}.${String(task.request.table)}`;
+  if (task.started_at === null) {
+    // No worker took it in its wait: the words a task, and a queued script run, use.
+    const pool = await poolOf(kernel, task.workspace_id, String(task.request.source));
+    return {
+      code: "no_worker",
+      message: `No worker took the read of ${label} in time. ${pool ? `Start a worker for the pool "${pool}"` : "Start a worker for this workspace, or let the instance start one"}, then run it again. ${KEPT}`,
+    };
+  }
+  if (message === "Its worker stopped responding.") {
+    return {
+      code: "worker_lost",
+      message: `The worker reading ${label} stopped responding, and a read is not resumed. ${KEPT} Run it again.`,
+    };
+  }
+  const limit = /^The task took longer than its limit of (\d+) seconds/.exec(message);
+  if (limit) {
+    return {
+      code: "timeout",
+      message: `Reading ${label} took longer than ${duration(Number(limit[1]))}, the most one run may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped. ${KEPT}`,
+    };
+  }
+  const said = message.trim().replace(/\.?$/, ".");
+  return {
+    code: "source",
+    message: /Nothing was written/.test(said) ? said : `${said} ${KEPT}`,
+  };
+}
+
+// The task's end ends what it started: its rows' session, and its model run when its rows never
+// reached their write, in the source's words.
+onTaskEnded("extract", async (kernel, task, outcome, db) => {
+  const runId = task.subject;
+  if (!runId || !isId(runId)) return;
+  const holder = { kind: "task" as const, id: task.id, attempt: task.attempt };
+  if ("result" in outcome) {
+    const found = (outcome.result ?? {}) as Partial<ExtractSummary>;
+    const rows = typeof found.rows === "number" ? found.rows : null;
+    const at = typeof found.at === "string" ? found.at : null;
+    const high = typeof found.highMark === "string" ? found.highMark : null;
+    // The snapshot, and an incremental read's upper bound: the highest value in it, included.
+    await db
+      .updateTable("model_run")
+      .set({
+        snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows })}::jsonb`,
+        window_to: sql`case when window_from is not null then ${high}::text else window_to end`,
+      })
+      .where("id", "=", runId)
+      .execute();
+    // A task that ended without committing its rows: its session lapses, and its run fails.
+    return () => afterLandingAttempt(kernel, holder);
+  }
+  const failure = await failureOf(kernel, task, outcome.error.message);
+  return async () => {
+    const session = (await kernel.db
+      .selectFrom("landing_session")
+      .selectAll()
+      .where("holder_kind", "=", "task")
+      .where("holder_id", "=", task.id)
+      .where("attempt", "=", task.attempt)
+      .executeTakeFirst()) as LandedRows | undefined;
+    // Rows committed are the write's: it ends the run.
+    if (session && session.status !== "open" && session.status !== "failed") return;
+    if (session?.status === "failed") {
+      // A value the platform refused failed the run already, in the landing's words; the worker
+      // says them again with the row's key.
+      if (/whose .+\. Nothing was written\.$/.test(failure.message)) {
+        await kernel.db
+          .updateTable("model_run")
+          .set({ error: JSON.stringify({ code: "bad_value", message: failure.message }) })
+          .where("id", "=", runId)
+          .where("status", "=", "failed")
+          .where(sql<boolean>`error->>'code' = 'bad_value'`)
+          .execute();
+      }
+      return;
+    }
+    if (session) {
+      await failLanding(kernel, session, failure);
+      return;
+    }
+    const { endLandedModelRun } = await import("../pipelines.js");
+    await endLandedModelRun(kernel, runId, "failed", failure);
+  };
+});

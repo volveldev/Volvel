@@ -52,6 +52,7 @@ import {
   heldTask,
   MAX_RESULT_BYTES,
   SOURCE_TASK_KINDS,
+  taskLimits,
 } from "../kernel/execution/tasks.js";
 import { kickStarted } from "../kernel/execution/triggers.js";
 import { machineOf, mustHold, noteScriptsSeen, seeWorker } from "../kernel/execution/workers.js";
@@ -116,9 +117,6 @@ const TaskJob = Type.Object({
   memoryMb: Type.Integer(),
   heartbeatSeconds: Type.Integer(),
 });
-/** How long a task may take, and the memory it may use. */
-const TASK_TIMEOUT_SECONDS = 30;
-const TASK_MEMORY_MB = 256;
 
 const MAX_WAIT_SECONDS = 25;
 /** How long a waiting claim goes without looking, when nothing it hears of wakes it. */
@@ -359,8 +357,9 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 taskId: task.id,
                 workspaceId: task.workspace_id,
                 request: task.request,
-                timeoutSeconds: TASK_TIMEOUT_SECONDS,
-                memoryMb: TASK_MEMORY_MB,
+                // An extract reads a whole table: it has the time of a model's run (decision 0018 §1).
+                timeoutSeconds: taskLimits(kernel, task.kind).seconds,
+                memoryMb: taskLimits(kernel, task.kind).memoryMb,
                 heartbeatSeconds: Math.floor(HEARTBEAT_SECONDS / 3),
               },
             };

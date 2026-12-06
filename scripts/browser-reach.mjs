@@ -116,7 +116,7 @@ export const TAGS = {
     `${ROUTE}(models|pipelines|pipeline-runs|model-runs)\\.ts$`,
     "^apps/control-plane/src/kernel/(models|pipelines)(\\.ts$|/)",
     // A derived table's build at deploy, and a model's run.
-    "^apps/control-plane/src/kernel/data/(derived|model-run|landing)\\.ts$",
+    "^apps/control-plane/src/kernel/data/(derived|model-run|landing|extract-run)\\.ts$",
     // Rows a worker lands for a model run, and the routes that take them (decision 0016).
     `${ROUTE}landing\\.ts$`,
   ),

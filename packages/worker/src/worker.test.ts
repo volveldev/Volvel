@@ -506,7 +506,7 @@ describe("tasks", () => {
     await running;
     // The claim said which kinds this worker takes.
     expect(control.bodies[0]).toMatchObject({
-      kinds: ["run", "describe", "deliver", "test-connection", "describe-source"],
+      kinds: ["run", "describe", "deliver", "test-connection", "describe-source", "extract"],
     });
     const done = control.requests.findIndex((request) => request.endsWith("/complete"));
     expect(control.requests[done]).toBe(`POST /tasks/${control.runIds[0]}/complete`);

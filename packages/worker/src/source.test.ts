@@ -201,6 +201,28 @@ describe("a worker's reader of a Postgres data source", () => {
     }
   });
 
+  test("an extract's window includes its lower bound, and a time without a zone is compared as the moment it is in its zone", async () => {
+    const read = openSourceReader("old-records", source);
+    try {
+      const atBound = read.read("visits", [{ name: "id" }], {
+        past: { column: "id", after: "118", included: true },
+      });
+      expect((await all(atBound.chunks)).rows).toEqual([["118"], ["119"], ["120"]]);
+      // 08:30:00.5 in Los Angeles is 16:30:00.5 UTC: the bound is that moment, included.
+      const zoned = (after: string) =>
+        read.read("visits", [{ name: "id" }], {
+          past: { column: "local", after, included: true, zone: "America/Los_Angeles" },
+        });
+      const at = zoned("2026-01-01 16:30:00.5+00");
+      expect((await all(at.chunks)).rows.length).toBeGreaterThan(100);
+      expect(at.summary().highMark).toBe("2026-01-01 16:30:00.5+00");
+      const past = zoned("2026-01-01 16:30:00.6+00");
+      expect((await all(past.chunks)).rows).toEqual([]);
+    } finally {
+      await read.close();
+    }
+  });
+
   test("a column gone or changed since the deploy ends the read before any row, with words to deploy again", async () => {
     const read = openSourceReader("old-records", source);
     try {
@@ -233,7 +255,7 @@ describe("a worker's reader of a Postgres data source", () => {
     );
     const closed = openSourceReader("old-records", { ...source, host: "127.0.0.1", port: 1 });
     await expect(closed.describe()).rejects.toThrow(
-      'The data source "old-records" could not be reached. Check its address.',
+      'The data source "old-records" could not be reached at 127.0.0.1, port 1. Check its address.',
     );
   });
 

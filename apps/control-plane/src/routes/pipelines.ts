@@ -150,7 +150,22 @@ export const ModelRunSchema = Type.Object({
     ],
     {
       description:
-        "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
+        "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. For an extract, `to` is the highest value in the source's snapshot, included, and null until its worker has read it. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
+    },
+  ),
+  snapshot: Type.Union(
+    [
+      Type.Object({
+        source: Type.String({ description: "The data source's path." }),
+        table: Type.String({ description: "The table read, by its name in the source's schema." }),
+        at: NullableString,
+        rows: Type.Union([Type.Integer(), Type.Null()]),
+      }),
+      Type.Null(),
+    ],
+    {
+      description:
+        "For an extract: the source table its worker read, the source's clock when the snapshot was taken (`at`, as Postgres wrote it) and the rows it gave. `at` and `rows` are null until the worker has read them. Null for a model that is not an extract.",
     },
   ),
   error: RunError,
@@ -233,6 +248,7 @@ const toModelRun = (row: {
   window_to: string | null;
   watermark: string | null;
   window_by: string | null;
+  snapshot: { source: string; table: string; at: string | null; rows: number | null } | null;
   error: { code: string; message: string } | null;
   created_at: Date;
   started_at: Date | null;
@@ -273,6 +289,14 @@ const toModelRun = (row: {
   inputMarks: row.input_marks,
   window: row.window_by
     ? { by: row.window_by, from: row.window_from, to: row.window_to, watermark: row.watermark }
+    : null,
+  snapshot: row.snapshot
+    ? {
+        source: row.snapshot.source,
+        table: row.snapshot.table,
+        at: row.snapshot.at ?? null,
+        rows: row.snapshot.rows ?? null,
+      }
     : null,
   error: row.error,
   createdAt: iso(row.created_at),

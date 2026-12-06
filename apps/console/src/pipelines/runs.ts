@@ -64,6 +64,11 @@ export interface ModelRun {
    * included; both null when it read every row), and the highest value its table held after.
    */
   window?: ModelRunWindow | null;
+  /**
+   * For an extract: the source table its worker read, the source's clock at the snapshot, and the
+   * rows it gave. `at` and `rows` are null until the worker has read them.
+   */
+  snapshot?: { source: string; table: string; at: string | null; rows: number | null } | null;
   error: { code: string; message: string } | null;
   createdAt: string;
   startedAt: string | null;

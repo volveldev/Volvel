@@ -202,6 +202,58 @@ test("an incremental model's run says which rows it read and the highest value i
   expect(within(daily).getByText("2026-12-05")).toBeTruthy();
 });
 
+test("an extract's run says the source table it read and the moment of its snapshot, or that it waits for a worker (#521)", async () => {
+  const snapshot = { source: "old-records", table: "visit", at: null, rows: null };
+  routes[`GET ${root}/pipeline-runs/p1`] = () => [
+    200,
+    {
+      pipelineRun: { ...pipelineRun, status: "running", finishedAt: null },
+      modelRuns: [
+        modelRun({
+          id: "m1",
+          path: "old_records_reader",
+          table: "old_records_reader",
+          writeMode: "merge",
+          rows: { given: 63, inserted: 1, updated: 1, deleted: 0, read: {} },
+          snapshot: { ...snapshot, at: "2026-12-06 10:00:00.123456+00", rows: 63 },
+          window: {
+            by: "changed_at",
+            from: "2026-01-01 04:00:00+00",
+            to: "2026-01-02 00:30:00+00",
+            watermark: "2026-01-02 00:30:00+00",
+          },
+        }),
+        modelRun({
+          id: "m2",
+          path: "old_records_copy",
+          table: "old_records_copy",
+          position: 1,
+          status: "queued",
+          startedAt: null,
+          finishedAt: null,
+          snapshot,
+        }),
+      ],
+    },
+  ];
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m1" />);
+  const panel = await screen.findByRole("region", { name: /old_records_reader/ });
+  expect(within(panel).getByText("Snapshot")).toBeTruthy();
+  expect(within(panel).getAllByText("old-records.visit")).toHaveLength(2);
+  expect(within(panel).getAllByText("63 rows")).toHaveLength(2);
+  expect(within(panel).getByText("Its worker landed")).toBeTruthy();
+  const times = within(panel)
+    .getAllByRole("time")
+    .map((one) => one.getAttribute("datetime"));
+  expect(times).toContain("2026-12-06T10:00:00.123Z");
+  cleanup();
+
+  show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m2" />);
+  const waiting = await screen.findByRole("region", { name: /old_records_copy/ });
+  expect(within(waiting).getByText(/Waiting for a worker to read/)).toBeTruthy();
+  expect(within(waiting).getByText(/, not read yet/)).toBeTruthy();
+});
+
 test("a failed cascade opens on the model that failed: its tests, failing rows and statement", async () => {
   show(<PipelineRunPage root={root} link={link} id="p1" />);
   // Said above the cascade, as a flow run's failed step is.

@@ -126,6 +126,21 @@ test("a deployed model shows its path, the check's answer and a chip for each ta
   expect(unknown.textContent).toContain("not found");
 });
 
+test("an extract, which has no SQL, opens in the editor (#521)", async () => {
+  resource = {
+    ...resource,
+    path: "old_records_reader",
+    body: {
+      extract: { source: "old-records", table: "visit" },
+      writeMode: "merge",
+      mergeKey: ["visit_no"],
+    },
+  };
+  open("old_records_reader");
+  expect(await screen.findByRole("heading", { name: "old_records_reader" })).toBeTruthy();
+  expect(screen.queryByText("This page could not be shown.")).toBeNull();
+});
+
 test("a problem that suggests a name offers it, and Use puts it in the SQL", async () => {
   resource = { ...resource, body: { sql: "select day from ordrs" } };
   check = {

@@ -2,6 +2,7 @@ import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel
 import { MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
 import { loadCatalog } from "./data/apply.js";
+import { startExtract } from "./data/extract-run.js";
 import { changeMarks } from "./data/marks.js";
 import { runModel } from "./data/model-run.js";
 import { badRequest, conflict, HttpError, notFound } from "./errors.js";
@@ -391,7 +392,10 @@ export async function advancePipelineRun(kernel: Kernel, id: string): Promise<vo
  * Moves on the pipeline runs a model run's end lets go on: its own, and those with a run of the
  * same model waiting behind it.
  */
-async function afterModelRun(kernel: Kernel, run: { id: string; pipeline_run_id: string | null }) {
+export async function afterModelRun(
+  kernel: Kernel,
+  run: { id: string; pipeline_run_id: string | null },
+) {
   const behind = await kernel.db
     .selectFrom("model_run")
     .select("pipeline_run_id")
@@ -435,7 +439,7 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       })
       .where("pipeline_run_id", "=", id)
       .where("status", "in", ["waiting", "queued"])
-      .returning(["job_id"])
+      .returning(["id", "job_id"])
       .execute();
     for (const one of stopped) {
       if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
@@ -488,6 +492,22 @@ export async function cancelPipelineRun(kernel: Kernel, id: string): Promise<boo
       for (const one of sessions) {
         if (one.job_id) await kernel.queue.cancel(MODELS_QUEUE, one.job_id, trx);
       }
+    }
+    // An extract's read asked of a worker is taken back: one queued is never taken, and one
+    // running is told it is over at its next heartbeat or chunk.
+    const asked = [...stopped, ...landing].map((one) => one.id);
+    if (asked.length > 0) {
+      await trx
+        .updateTable("task")
+        .set({
+          status: "failed",
+          finished_at: new Date(),
+          error: JSON.stringify({ message: "The model run was canceled." }),
+        })
+        .where("kind", "=", "extract")
+        .where("subject", "in", asked)
+        .where("status", "in", ["queued", "running"])
+        .execute();
     }
     const going = await trx
       .selectFrom("model_run")
@@ -646,6 +666,16 @@ export async function settleModelJobs(kernel: Kernel): Promise<void> {
 }
 
 async function runJob(kernel: Kernel, jobId: string, modelRunId: string, session?: string) {
+  if (!session) {
+    // An extract's job asks a worker to read its source; its rows' write comes back as a job of
+    // its own when they are landed (decision 0018 §1).
+    const asked = await startExtract(kernel, modelRunId);
+    if (asked) {
+      await kernel.queue.complete(MODELS_QUEUE, jobId).catch(() => false);
+      if (asked.ended) await afterModelRun(kernel, asked.ended);
+      return;
+    }
+  }
   // The queue takes back a job it stops hearing of: a replica that dies loses its runs.
   const beat = setInterval(
     () => {

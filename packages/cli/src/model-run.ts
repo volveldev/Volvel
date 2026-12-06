@@ -19,6 +19,8 @@ interface ModelRun {
   rows: { inserted: number | null; updated: number | null; deleted: number | null } | null;
   /** For an incremental model: the column it read by, its window, and the highest value kept. */
   window?: { by: string; from: string | null; to: string | null; watermark: string | null } | null;
+  /** For an extract: the source table its worker read, and the snapshot it read it in. */
+  snapshot?: { source: string; table: string; at: string | null; rows: number | null } | null;
   error: { code: string; message: string } | null;
 }
 
@@ -56,10 +58,16 @@ export function windowLine(window: NonNullable<ModelRun["window"]>, full: boolea
   return window.watermark === null ? read : `${read} Highest kept: ${window.watermark}.`;
 }
 
+/** What an extract's run read of its source: "Read 1,204 rows of old-records.visit at …." */
+export function snapshotLine(snapshot: NonNullable<ModelRun["snapshot"]>): string {
+  const rows = snapshot.rows ?? 0;
+  return `Read ${rows.toLocaleString("en-US")} ${rows === 1 ? "row" : "rows"} of ${snapshot.source}.${snapshot.table} as it was at ${snapshot.at}.`;
+}
+
 function modelRunLine(run: ModelRun, full: boolean): string {
   const status = said(run.status);
   if (!ENDED_MODEL.has(run.status)) return `${run.path}: ${status}`;
-  const window = run.window ? ` ${windowLine(run.window, full)}` : "";
+  const window = `${run.snapshot?.at ? ` ${snapshotLine(run.snapshot)}` : ""}${run.window ? ` ${windowLine(run.window, full)}` : ""}`;
   if (run.error) return `${run.path}: ${status}. ${run.error.message}${window}`;
   if (run.rows) {
     const { inserted, updated, deleted } = run.rows;
