@@ -6,11 +6,12 @@
 import { MODEL_KIND } from "@volvel/manifest";
 import type { Tool } from "../../routes/mcp-server.js";
 import type { Needs } from "../assistant/may.js";
+import { type BackfillRange, backfillWords, SLICE_GRAINS, type SliceGrain } from "../backfill.js";
 import { HttpError } from "../errors.js";
 import type { WorkspaceRef } from "../http.js";
 import type { Kernel } from "../kernel.js";
 import { workspaceModelGraph } from "../models.js";
-import { runModels, selection } from "../pipelines.js";
+import { type BackfillPlan, backfillPlan, runModels, selection } from "../pipelines.js";
 import type { Caller } from "./workspace-tools.js";
 
 /** A pipeline run that ended so: the card says it failed. */
@@ -23,6 +24,58 @@ const listed = (names: readonly string[]) => {
   return coded.length > 1 ? `${coded.slice(0, -1).join(", ")} and ${coded.at(-1)}` : coded[0];
 };
 
+/**
+ * A backfill's range as `run` is given it (#531): its first and last days, and a slice of a day
+ * unless it says a week or a month. Undefined when the call asks for no backfill.
+ */
+function rangeOfCall(path: string, call: Record<string, unknown>): BackfillRange | undefined {
+  if (call.range === undefined) return undefined;
+  const given = (call.range ?? {}) as { from?: unknown; to?: unknown; slice?: unknown };
+  const slice = (given.slice ?? "day") as SliceGrain;
+  if (
+    typeof given.from !== "string" ||
+    typeof given.to !== "string" ||
+    !SLICE_GRAINS.includes(slice)
+  ) {
+    throw new HttpError(
+      400,
+      "validation_failed",
+      `A backfill of \`${path}\` gives range.from and range.to, days written YYYY-MM-DD, and range.slice: day, week or month.`,
+    );
+  }
+  if (Array.isArray(call.to)) {
+    throw new HttpError(
+      400,
+      "validation_failed",
+      "A backfill runs the model alone or with every model that reads it: give downstream, not to.",
+    );
+  }
+  return { from: given.from, to: given.to, slice };
+}
+
+/**
+ * A backfill's model runs as its answer gives them: one line for each model, with how many slices
+ * it runs, so that a year by day is not hundreds of lines. Its status is the one its slices
+ * share; otherwise running while any is, then waiting, then the first that did not succeed.
+ */
+export function byModel(runs: readonly { model_path: string; status: string }[]) {
+  const grouped = new Map<string, string[]>();
+  for (const one of runs) {
+    grouped.set(one.model_path, [...(grouped.get(one.model_path) ?? []), one.status]);
+  }
+  return [...grouped].map(([model, statuses]) => ({
+    model,
+    status: statuses.every((one) => one === statuses[0])
+      ? (statuses[0] as string)
+      : statuses.some((one) => one === "running" || one === "queued")
+        ? "running"
+        : statuses.includes("waiting")
+          ? "waiting"
+          : (statuses.find((one) => one !== "succeeded") as string),
+    slices: statuses.length,
+  }));
+}
+
 /** What a model run answers: its pipeline run, and each model's run in it, in their order. */
 const MODEL_ANSWER_SCHEMA: Record<string, unknown> = {
   type: "object",
@@ -33,8 +86,17 @@ const MODEL_ANSWER_SCHEMA: Record<string, unknown> = {
       type: "array",
       items: {
         type: "object",
-        properties: { model: { type: "string" }, status: { type: "string" } },
+        properties: {
+          model: { type: "string" },
+          status: { type: "string" },
+          // In a backfill, how many slices of the range it runs.
+          slices: { type: "integer" },
+        },
       },
+    },
+    range: {
+      type: "object",
+      properties: { from: { type: "string" }, to: { type: "string" }, slice: { type: "string" } },
     },
     link: { type: "string" },
     note: { type: "string" },
@@ -79,16 +141,22 @@ export async function modelRunner(
         throw new HttpError(400, "validation_failed", `\`${path}\` is a model: it takes no input.`);
       }
       const downstream = call.downstream === true;
+      const range = rangeOfCall(path, call);
       const to = Array.isArray(call.to) ? (call.to as string[]) : undefined;
+      // A backfill (#531): its slices and the models run in them, checked as a start checks them
+      // and refused in the route's words, before a card.
+      const plan: BackfillPlan | undefined = range
+        ? await backfillPlan(kernel, workspace, { models: [path], downstream, range })
+        : undefined;
       // What it runs, in order: refused here, before a card, for a model not deployed or one no
       // run from it reaches, in the route's words.
-      const order = selection(await workspaceModelGraph(kernel.db, workspace.id), [path], {
-        downstream,
-        to,
-      });
+      const order =
+        plan?.order ??
+        selection(await workspaceModelGraph(kernel.db, workspace.id), [path], { downstream, to });
       const input: Record<string, unknown> = {
         ...(downstream ? { downstream: true } : {}),
         ...(to ? { to } : {}),
+        ...(range ? { range } : {}),
       };
       const after = order.filter((one) => one !== path);
       const tool: Tool = {
@@ -103,8 +171,9 @@ export async function modelRunner(
         runs: order.map((one) => ({ resourceId: byPath.get(one)?.id ?? "", path: one })),
         permission: "model_run:write",
         describe: () => ({
-          summary:
-            after.length === 0
+          summary: plan
+            ? backfillWords(path, range as BackfillRange, plan)
+            : after.length === 0
               ? `Run the model \`${path}\`: it writes its table again.`
               : `Run the model \`${path}\`, then ${after.length === 1 ? "the model" : `the ${after.length} models`} ${downstream ? (after.length === 1 ? "that reads it" : "that read it") : "on the way to the models named"}: ${listed(after)}. Each writes its table again.`,
         }),
@@ -118,6 +187,7 @@ export async function modelRunner(
               models: [path],
               ...(downstream ? { downstream: true } : {}),
               ...(to ? { to } : {}),
+              ...(range ? { range } : {}),
               trigger: { type: "manual", detail: { via: "assistant", ...contextNow() } },
               startedBy: { type: ctx.principal.type, id: ctx.principal.id },
               from: "assistant",
@@ -133,6 +203,7 @@ export async function modelRunner(
                 model: path,
                 ...(downstream ? { downstream: true } : {}),
                 ...(to ? { to } : {}),
+                ...(range ? { range } : {}),
                 from: "assistant",
               },
             });
@@ -153,7 +224,10 @@ export async function modelRunner(
           return {
             pipelineRunId: id,
             status: run.status,
-            models: runs.map((one) => ({ model: one.model_path, status: one.status })),
+            models: range
+              ? byModel(runs)
+              : runs.map((one) => ({ model: one.model_path, status: one.status })),
+            ...(range ? { range } : {}),
             link: link(id),
             ...(run.status === "running"
               ? {
@@ -174,7 +248,7 @@ export async function modelRunner(
           scripts
             ? "Runs a script or a model of this workspace by its path. A script's run is waited for a short while; call describe first unless you know what it takes."
             : "Runs a model of this workspace by its path."
-        } A model runs in the background and writes its table; with downstream, the models that read it run after it, or with to, only those on the way to the models named.`,
+        } A model runs in the background and writes its table; with downstream, the models that read it run after it, or with to, only those on the way to the models named. With range, it backfills those days in slices.`,
         inputSchema: {
           ...run.inputSchema,
           properties: {
@@ -183,6 +257,15 @@ export async function modelRunner(
             input: { type: "object", description: "What a script takes. A model takes none." },
             downstream: { type: "boolean" },
             to: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 50 },
+            range: {
+              type: "object",
+              properties: {
+                from: { type: "string" },
+                to: { type: "string" },
+                slice: { enum: [...SLICE_GRAINS] },
+              },
+              required: ["from", "to"],
+            },
           },
         },
       };

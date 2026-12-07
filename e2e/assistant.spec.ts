@@ -687,6 +687,115 @@ test("#497: a tenant admin lists a model folder on the AI assistant screen, and 
   await page.context().close();
 });
 
+test("#531: an extract of the old records is drafted on a card that says the source's table it copies and the column it reads new rows by, and nothing is deployed @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const path = "assistant/old_visits";
+  await remove(page, `${where.api}/drafts/${path}`);
+  const panel = await newChat(page, `${where.console}/pipelines`);
+  await ask(panel, "Copy the visits table from the old records database, nightly, by updated_at");
+  const card = cardOf(panel);
+  await expect(card).toContainText(`Save a draft of the model ${path} (new).`);
+  // Where its rows come from, then how they are written, before the diff (POLISH-010).
+  const model = card.getByTestId("draft-model");
+  await expect(model).toContainText(
+    "Copies the table visit of the data source old-records, read by a worker.",
+  );
+  await expect(model).toContainText(
+    "Merges on visit_no. Reads only new rows by changed_at, looking back 1 day. Not run yet.",
+  );
+  // The schedule it starts once deployed is said before Do it.
+  await expect(card.getByTestId("draft-reaches")).toBeVisible();
+  await expect(card).toContainText("extract:");
+  await expectNoAxeViolations(page, "the assistant asking to draft an extract");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  await expect(logOf(panel).getByText(/The extract is saved as a draft/)).toBeVisible({
+    timeout: 60_000,
+  });
+  const draft = (await get(page, `${where.api}/drafts/${path}`)).body;
+  expect(draft.body.extract).toMatchObject({ source: "old-records", table: "visit" });
+  expect((await get(page, `${where.api}/resources/${path}`)).status).toBe(404);
+  // A reload keeps the card as its record, with the link to the draft in its editor.
+  await page.reload();
+  await expect(cardOf(panel)).toContainText(
+    "Copies the table visit of the data source old-records",
+  );
+  await remove(page, `${where.api}/drafts/${path}`);
+  await page.context().close();
+});
+
+/** An incremental model of the invoices issued each day, deployed once and kept, for a backfill. */
+const DAILY_ISSUED = "assistant/daily_issued";
+
+async function deployDailyIssued(page: Page, where: Where) {
+  if ((await get(page, `${where.api}/resources/${DAILY_ISSUED}`)).status === 200) return;
+  const status = await page.evaluate(
+    async ([drafts, deploy, path]) => {
+      await fetch(drafts as string, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          kind: "model",
+          schemaVersion: 1,
+          body: {
+            sql: "select issued_on as day, count(*) as invoices, sum(total) as billed_cents\nfrom invoices\nwhere status <> 'void'\ngroup by issued_on\n",
+            writeMode: "merge",
+            mergeKey: ["day"],
+            incremental: { by: "day" },
+          },
+          create: true,
+        }),
+      });
+      return (
+        await fetch(deploy as string, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ paths: [path] }),
+        })
+      ).status;
+    },
+    [
+      `/api/v1${where.api}/drafts/${DAILY_ISSUED}`,
+      `/api/v1${where.api}/changes/deploy`,
+      DAILY_ISSUED,
+    ] as const,
+  );
+  expect(status).toBe(201);
+}
+
+test("#531: March is backfilled from a card that says its slices and models first, and links to its run, started from the assistant @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  await deployDailyIssued(page, where);
+  const panel = await newChat(page, `${where.console}/pipelines`);
+  await ask(panel, "Rerun March for the daily issued model");
+  const card = cardOf(panel);
+  await expect(card).toContainText(
+    `Backfill the model ${DAILY_ISSUED} from 2026-03-01 to 2026-03-31: 6 slices of a week, each a run of its own, oldest first, that writes the rows of its days again. 6 model runs in all.`,
+  );
+  await expectNoAxeViolations(page, "the assistant asking to backfill a model");
+  await panel.getByRole("button", { name: "Do it" }).click();
+  const link = card.getByRole("link", { name: /Open the run/ });
+  await expect(link).toHaveAttribute("href", /\/pipeline-runs\/[0-9a-f-]{36}$/, {
+    timeout: 60_000,
+  });
+  await expect(card.getByText("Succeeded", { exact: true })).toBeVisible({ timeout: 120_000 });
+  const id = ((await link.getAttribute("href")) ?? "").split("/").at(-1);
+  const run = (await get(page, `${where.api}/pipeline-runs/${id}`)).body;
+  expect(run.pipelineRun).toMatchObject({
+    from: "assistant",
+    models: [DAILY_ISSUED],
+    range: { from: "2026-03-01", to: "2026-03-31", slice: "week" },
+  });
+  expect(run.modelRuns).toHaveLength(6);
+  // The link opens the run's page, which lists the backfill's slices.
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/pipeline-runs/${id}([?&]|$)`));
+  await page.context().close();
+});
+
 test("#379 and #378: a data source is set up with its password typed on the card, never in the chat, and then read @fernhill @builder @assistant", async ({
   browser,
 }) => {
