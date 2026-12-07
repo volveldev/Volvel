@@ -50,8 +50,9 @@ export async function expectNoAxeViolations(page: Page, where: string) {
 
 /**
  * The lists whose description is shown on a first visit and kept behind help
- * after (phase 16, P4-1), by their help key. A picture is taken with each one
- * read, so it does not depend on which spec opened the list first.
+ * after (phase 16, P4-1), by their help key: the screen's `helpKey`, or its title as `keyOf`
+ * makes it (kit/CollectionView.tsx), so the Apps list's is `apps`. A picture is taken with each
+ * one read, so it does not depend on which spec opened the list first.
  */
 const LISTS = [
   "approvals",
@@ -59,7 +60,7 @@ const LISTS = [
   "end-user-groups",
   "events",
   "flows",
-  "published-apps",
+  "apps",
   "scripts",
   "service-accounts",
   "triggers",
