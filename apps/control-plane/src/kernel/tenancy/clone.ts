@@ -7,7 +7,7 @@ import {
   reconcileReferences,
   workspaceSchema,
 } from "../data/apply.js";
-import { bindSource, readSourcePassword } from "../data/sources.js";
+import { bindSource, boundConnector, readSourcePassword } from "../data/sources.js";
 import {
   bindConnection,
   bindGroupMember,
@@ -132,7 +132,7 @@ async function copyBindings(
 
   const sources = await trx
     .selectFrom("data_source_binding")
-    .select(["id", "path", "config", "credential"])
+    .select(["id", "path", "config", "credential", "connector"])
     .where("workspace_id", "=", source.id)
     .execute();
   for (const bound of sources) {
@@ -148,6 +148,7 @@ async function copyBindings(
       { tenantId: target.tenantId, workspaceId: target.id, path: bound.path },
       bound.config as never,
       password,
+      boundConnector(bound),
     );
   }
   report.dataSources = sources.length;

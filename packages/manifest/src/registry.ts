@@ -43,6 +43,9 @@ const FORMATS: Record<string, string> = {
   ipv6: "must be an IPv6 address, such as 2001:db8::1",
 };
 
+/** The most choices an enum's refusal names; a longer list is described, not read out. */
+const ENUM_NAMED = 12;
+
 function messageOf(error: ErrorObject): string {
   // A pattern that only restates a format is described by the format. Needs `verbose`.
   const format = (error.parentSchema as { format?: unknown } | undefined)?.format;
@@ -52,6 +55,17 @@ function messageOf(error: ErrorObject): string {
   // A field left empty is said to be empty, not to fail the grammar of what it was to hold.
   if (error.keyword === "pattern" && (error as { data?: unknown }).data === "") {
     return "is empty: it needs a value";
+  }
+  // A short list of choices is named, so the one meant can be read off the refusal.
+  const allowed = (error.params as { allowedValues?: unknown }).allowedValues;
+  if (
+    error.keyword === "enum" &&
+    Array.isArray(allowed) &&
+    allowed.length > 0 &&
+    allowed.length <= ENUM_NAMED &&
+    allowed.every((one) => typeof one === "string")
+  ) {
+    return `must be one of ${allowed.map((one) => `"${one}"`).join(", ")}`;
   }
   const extra =
     error.keyword === "additionalProperties" ? ` (${String(error.params.additionalProperty)})` : "";

@@ -3,8 +3,8 @@ import type {
   TypeBoxTypeProvider,
 } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { validateJson } from "@volvel/manifest";
-import { Type } from "typebox";
+import type { SourceConnectorName } from "@volvel/manifest";
+import { type Static, Type } from "typebox";
 import { CredentialSet, credentialSetters } from "../kernel/credentials.js";
 import {
   MAX_FILE_BYTES,
@@ -19,11 +19,14 @@ import { forgetHealth } from "../kernel/data/health.js";
 import { deleteRow, findRows, getRow, insertRows, updateRow } from "../kernel/data/rows.js";
 import { bindSourceAs, checkSourceAs } from "../kernel/data/source-binding.js";
 import {
+  boundConnector,
   checkSourceConfig,
   closeSource,
+  declaredConnector,
   onSource as runOnSource,
   type SourceConfig,
-  sourceConfigSchema,
+  setUpAgainWords,
+  sourceConfigIssues,
   sourceTable,
   sourceTables,
 } from "../kernel/data/sources.js";
@@ -45,6 +48,20 @@ import {
   toPage,
   WorkspaceParams,
 } from "./shared.js";
+
+/** The kinds of database a data source can be: `SOURCE_CONNECTOR_NAMES` (@volvel/manifest). */
+const SourceConnectorType = Type.Union([
+  Type.Literal("postgres"),
+  Type.Literal("mysql"),
+  Type.Literal("sqlserver"),
+]);
+// The list above is the manifest's, word for word: a fourth kind fails to compile here.
+const sameKinds: [SourceConnectorName] extends [Static<typeof SourceConnectorType>]
+  ? [Static<typeof SourceConnectorType>] extends [SourceConnectorName]
+    ? true
+    : never
+  : never = true;
+void sameKinds;
 
 /** A table of the source as the source names it: it is looked up in the source's own list before it is used. */
 const TableName = Type.String({ minLength: 1, maxLength: 63 });
@@ -91,6 +108,24 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       path: string,
       run: Parameters<typeof runOnSource<T>>[4],
     ) => runOnSource(kernel, db, { tenantId: params.t, workspaceId: params.w }, path, run);
+
+    /** What the definition at `path` declares: deployed, else arriving with the next promotion. */
+    const connectorDeclared = async (workspaceId: string, path: string) => {
+      // The definition at the binding's own exact path: a binding is kept by its path, and is
+      // checked against what is declared at that path now, never a former one.
+      const deployed = await db
+        .selectFrom("resource")
+        .select("body")
+        .where("workspace_id", "=", workspaceId)
+        .where("kind", "=", "data_source")
+        .where("path", "=", path)
+        .executeTakeFirst();
+      if (deployed) return declaredConnector(deployed.body);
+      const coming = (await arrivingManifests(kernel, db, workspaceId)).find(
+        (one) => one.kind === "data_source" && one.path === path,
+      );
+      return coming ? declaredConnector(coming.body) : undefined;
+    };
 
     // ----- Bindings -----
 
@@ -155,6 +190,18 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                       "arrives with the next promotion, and can be set up here before.",
                   }),
                   bound: Type.Boolean(),
+                  connector: Type.Union([SourceConnectorType, Type.Null()], {
+                    description:
+                      "The kind of database its binding here was set up for. Null when it is not bound.",
+                  }),
+                  declaredConnector: Type.Union([SourceConnectorType, Type.Null()], {
+                    description:
+                      "The kind of database its definition declares, deployed or arriving. Null when nothing declares it.",
+                  }),
+                  setUpAgain: Type.Union([Type.String(), Type.Null()], {
+                    description:
+                      "Why its binding is not used until it is set up again: it was made for another kind of database than the definition now declares. Null when it is usable.",
+                  }),
                   config: Type.Union([AnyObject, Type.Null()]),
                   hasPassword: Type.Boolean(),
                   ...CredentialSet,
@@ -206,16 +253,27 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         return {
           items: paths.map((path) => {
             const coming = arrives.find((row) => row.path === path);
-            const definition = (definitions.find((row) => row.path === path)?.body ??
-              coming?.body) as { description?: string } | undefined;
+            const deployed = definitions.find((row) => row.path === path);
+            const definition = (deployed?.body ?? coming?.body) as
+              | { description?: string }
+              | undefined;
             const binding = bindings.find((row) => row.path === path);
             const check = binding ? checks.find((row) => row.path === path) : undefined;
+            const declared = definition ? declaredConnector(definition) : null;
+            const bound = binding ? boundConnector(binding) : null;
             return {
               path,
               description: definition?.description ?? "",
-              defined: definitions.some((row) => row.path === path),
+              defined: deployed !== undefined,
               arrives: coming !== undefined,
               bound: binding !== undefined,
+              connector: bound,
+              declaredConnector: declared,
+              // Only the deployed definition refuses a binding; an arriving one is said on promotion.
+              setUpAgain:
+                bound && deployed && declared && bound !== declared
+                  ? setUpAgainWords(path, bound, declared)
+                  : null,
               config: binding?.config ?? null,
               hasPassword: Boolean(binding?.credential),
               ...setBy(binding),
@@ -239,12 +297,18 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       {
         config: { access: access.workspace("data_source:write") },
         schema: {
-          summary: "Bind an external Postgres database in this workspace",
+          summary: "Bind an external database in this workspace",
           description:
-            "Leave `password` out to keep the stored one, when the host, port and user are the same and encryption is not turned off; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it.",
+            "`config` is checked against the settings of the kind of database it is for: `connector`, else what the data source's definition declares, else `postgres`. A `postgres` binding takes host, port, database, user, schema and ssl; `mysql` host, port, database, user and tls; `sqlserver` host, port, database, schema, signIn and tls. The port is stored written out. Leave `password` out to keep the stored one, when the kind of database, host, port and user are the same and encryption is not weakened; otherwise the stored one is dropped, and `hasPassword` is then false. Send null to remove it.",
           tags: ["data sources"],
           params: WildParams,
           body: Type.Object({
+            connector: Type.Optional(
+              Type.Union(SourceConnectorType.anyOf, {
+                description:
+                  "The kind of database it is. Left out: what the definition declares, deployed or arriving with the next promotion.",
+              }),
+            ),
             config: AnyObject,
             password: Type.Optional(
               Type.Union([Type.String({ minLength: 1, maxLength: 1000 }), Type.Null()]),
@@ -255,7 +319,9 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ ctx, params, body }, reply) => {
         const path = wildPath(params);
-        checkSourceConfig(validateJson(sourceConfigSchema, body.config, "/body/config", true));
+        const connector: SourceConnectorName =
+          body.connector ?? (await connectorDeclared(params.w, path)) ?? "postgres";
+        checkSourceConfig(sourceConfigIssues(connector, body.config, "/body/config"));
         const config = body.config as unknown as SourceConfig;
         await bindSourceAs(
           kernel,
@@ -263,6 +329,7 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           { tenantId: params.t, workspaceId: params.w, path },
           config,
           body.password,
+          connector,
         );
         return reply.code(204).send(null);
       },

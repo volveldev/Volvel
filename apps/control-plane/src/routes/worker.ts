@@ -573,20 +573,45 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         schema: {
           summary: "Read the data source a task reads",
           description:
-            "For an `extract` or `describe-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018). Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
+            "For an `extract` or `describe-source` task, while this worker holds it: the one data source its request names, and no other, with its password (decision 0018), in the shape of its kind of database (`connector`). A binding made for another kind than its definition now declares is refused with 409. Keep it in the task's process for the task's life, and never write it down. Each answer is written to the audit log as `data_source.served`, without the password.",
           tags: ["worker protocol"],
           params: TaskParams,
           response: {
-            200: Type.Object({
-              connector: Type.Literal("postgres"),
-              host: Type.String(),
-              port: Type.Integer(),
-              database: Type.String(),
-              user: Type.String(),
-              schema: Type.String(),
-              ssl: Type.Boolean(),
-              password: Type.Optional(Type.String()),
-            }),
+            // One shape per kind of database (decision 0023 §1); SQL Server's sign-in is decision 0025's.
+            200: Type.Union([
+              Type.Object({
+                connector: Type.Literal("postgres"),
+                host: Type.String(),
+                port: Type.Integer(),
+                database: Type.String(),
+                user: Type.String(),
+                schema: Type.String(),
+                ssl: Type.Boolean(),
+                password: Type.Optional(Type.String()),
+              }),
+              Type.Object({
+                connector: Type.Literal("mysql"),
+                host: Type.String(),
+                port: Type.Integer(),
+                database: Type.String({ description: "Also the schema whose tables are read." }),
+                user: Type.String(),
+                tls: Type.Union([Type.Literal("verify"), Type.Literal("encrypt")]),
+                password: Type.Optional(Type.String()),
+              }),
+              Type.Object({
+                connector: Type.Literal("sqlserver"),
+                host: Type.String(),
+                port: Type.Integer(),
+                database: Type.String(),
+                schema: Type.String(),
+                tls: Type.Union([Type.Literal("verify"), Type.Literal("encrypt")]),
+                signIn: Type.Object({
+                  kind: Type.Literal("sql-login"),
+                  user: Type.String(),
+                  password: Type.Optional(Type.String()),
+                }),
+              }),
+            ]),
           },
         },
       },

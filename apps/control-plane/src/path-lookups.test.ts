@@ -25,6 +25,8 @@ const ALLOWED: Record<string, number> = {
   // path that holds another kind is refused, never followed.
   "kernel/assistant/binding-tools.ts": 1,
   "kernel/authoring.ts": 2,
+  // The connector declared at a binding's own path, to check the binding against it (#587).
+  "kernel/data/sources.ts": 1,
   // The table's definition by the name already followed through renames (moved from routes/data.ts).
   "kernel/data/enter.ts": 1,
   // The pool of the data source an extract names, as deployed now, to say which worker to start:
@@ -47,6 +49,8 @@ const ALLOWED: Record<string, number> = {
   "routes/flows.ts": 3,
   "routes/interfaces.ts": 1,
   "routes/search.ts": 1,
+  // The connector declared at a binding's own path, for the list and the binding form (#587).
+  "routes/sources.ts": 1,
   // The widget of this exact path that the repository defines now: a version it defines is not removed.
   "routes/widgets.ts": 1,
   "routes/worker.ts": 3,

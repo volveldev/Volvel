@@ -10,6 +10,7 @@ import {
   type ModelBody,
   platformKinds,
   renderResourceFiles,
+  sourceConnectorTitle,
   toolNameOf,
 } from "@volvel/manifest";
 import { appFilesDue } from "../apps/assets.js";
@@ -24,6 +25,7 @@ import {
 import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
 import { describeChanges } from "../data/plan.js";
 import { unsetSourceWords } from "../data/source-descriptions.js";
+import { boundConnector, declaredConnector } from "../data/sources.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
@@ -187,6 +189,35 @@ async function missingBindings(trx: Trx, workspace: WorkspaceRef, manifests: Bun
           : `the data source "${path}" is not set up in this workspace`,
       })),
   ];
+}
+
+/** The data sources the bundle declares as one kind of database and this workspace bound as another. */
+async function sourcesOfAnotherKind(
+  trx: Trx,
+  workspace: WorkspaceRef,
+  manifests: BundleManifest[],
+): Promise<{ path: string; message: string }[]> {
+  const declared = manifests.filter((manifest) => manifest.kind === "data_source");
+  if (declared.length === 0) return [];
+  const bound = await trx
+    .selectFrom("data_source_binding")
+    .select(["path", "connector"])
+    .where("workspace_id", "=", workspace.id)
+    .execute();
+  return declared.flatMap((manifest) => {
+    const binding = bound.find((row) => row.path === manifest.path);
+    if (!binding) return [];
+    const was = boundConnector(binding);
+    const now = declaredConnector(manifest.body);
+    return was === now
+      ? []
+      : [
+          {
+            path: `/sources/${manifest.path}`,
+            message: `the data source "${manifest.path}" is set up here for ${sourceConnectorTitle(was)}, and this bundle declares it as ${sourceConnectorTitle(now)}: set it up again, for ${sourceConnectorTitle(now)}`,
+          },
+        ];
+  });
 }
 
 const same = (a: unknown, b: unknown) =>
@@ -926,6 +957,19 @@ export async function deployBundle(
       "bindings_missing",
       `The workspace is missing something this bundle needs. Set up each one, then ${again}.`,
       missing,
+    );
+  }
+
+  // A data source bound here for another kind of database than the bundle declares (decision 0023):
+  // its binding is not used until it is set up again. Said in dev, refused where `missing` is.
+  const otherKind = await sourcesOfAnotherKind(trx, workspace, content.manifests);
+  if (warnOnly) summary.warnings.push(...otherKind);
+  else if (otherKind.length > 0) {
+    throw new HttpError(
+      409,
+      "bindings_invalid",
+      `A data source is set up in this workspace for another kind of database than this bundle declares. Set it up again, then ${again}.`,
+      otherKind,
     );
   }
 

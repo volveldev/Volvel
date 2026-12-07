@@ -14,10 +14,23 @@
  * person can type the password, and Auto never binds by itself. A host is reached only through
  * the egress guard, as from the console.
  */
-import { PATH_PATTERN, validateJson } from "@volvel/manifest";
+import {
+  isSourceConnectorName,
+  PATH_PATTERN,
+  type SourceConnectorName,
+  sourceConnector,
+  sourceConnectorTitle,
+  sourceUser,
+  validateJson,
+} from "@volvel/manifest";
 import type { Db } from "../audit.js";
 import { bindSourceAs, checkSourceAs } from "../data/source-binding.js";
-import { pointsElsewhere, type SourceConfig, sourceConfigSchema } from "../data/sources.js";
+import {
+  boundConnector,
+  declaredConnector,
+  pointsElsewhere,
+  type SourceConfig,
+} from "../data/sources.js";
 import { saveDraftAs } from "../drafts.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
 import { addressChanged } from "../execution/bindings.js";
@@ -106,13 +119,13 @@ function setUpBinding(
     const [deployed, drafted] = await Promise.all([
       db
         .selectFrom("resource")
-        .select(["kind"])
+        .select(["kind", "body"])
         .where("workspace_id", "=", workspace.id)
         .where("path", "=", path)
         .executeTakeFirst(),
       db
         .selectFrom("resource_draft")
-        .select(["kind", "deleted"])
+        .select(["kind", "deleted", "body"])
         .where("workspace_id", "=", workspace.id)
         .where("path", "=", path)
         .executeTakeFirst(),
@@ -123,36 +136,54 @@ function setUpBinding(
     }
 
     if (kind === "data_source") {
-      const issues = validateJson(sourceConfigSchema, config);
+      // The kind of database: what declares it here, drafted or deployed, else what was asked.
+      const declaration = drafted && !drafted.deleted ? drafted : deployed;
+      const connector: SourceConnectorName =
+        there === kind
+          ? declaredConnector(declaration?.body)
+          : isSourceConnectorName(input.connector)
+            ? input.connector
+            : "postgres";
+      const described = sourceConnector(connector);
+      const issues = validateJson(described.configSchema, config);
       if (issues.length > 0) {
+        const takes = Object.keys(
+          (described.configSchema as { properties: Record<string, unknown> }).properties,
+        );
         throw badRequest(
-          `The data source's config does not fit: ${issues
+          `The data source's config does not fit a ${described.title} database: ${issues
             .slice(0, 5)
             .map((issue) => `${issue.path || "config"} ${issue.message}`)
-            .join("; ")}. It takes host, database and user, and may take port, schema and ssl.`,
+            .join("; ")}. It takes ${takes.join(", ")}.`,
         );
       }
       const existing = await db
         .selectFrom("data_source_binding")
-        .select(["config", "credential"])
+        .select(["config", "credential", "connector"])
         .where("workspace_id", "=", workspace.id)
         .where("path", "=", path)
         .executeTakeFirst();
       const now = config as unknown as SourceConfig;
       const stored = Boolean(existing?.credential);
       const keepsStored =
-        stored && !pointsElsewhere(existing?.config as unknown as SourceConfig, now);
+        stored &&
+        existing !== undefined &&
+        !pointsElsewhere(existing.config as unknown as SourceConfig, now, {
+          was: boundConnector(existing),
+          now: connector,
+        });
+      const encrypted = connector === "postgres" ? (now as { ssl?: boolean }).ssl === true : true;
       return {
         kind,
         path,
         config,
-        connector: "postgres",
+        connector,
         declared: there === kind,
         dev: workspaceRow.type === "dev",
         existing: existing !== undefined,
         stored,
         keepsStored,
-        where: `${now.host}:${now.port ?? 5432}/${now.database} as \`${now.user}\`${now.ssl ? ", encrypted" : ""}`,
+        where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${now.host}:${now.port ?? described.defaultPort}/${now.database} as \`${sourceUser(now)}\`${encrypted ? ", encrypted" : ""}`,
       };
     }
 
@@ -235,7 +266,7 @@ function setUpBinding(
     // draft of a new one needs `resource:write` there, not to be offered the tool.
     needs: { any: ["data_source:write", "connection:write"] },
     description:
-      "Sets up a data source (an outside Postgres database) or a connection here: drafts it if nothing declares it, and binds it. A data source's config is {host, port, database, user, schema, ssl}; a connection's is its connector's settings. Never pass or ask for a password, token or key: the person types it on the card, and you learn only what the check found. It always asks first.",
+      'Sets up a data source (an outside PostgreSQL, MySQL or SQL Server database) or a connection here: drafts it if nothing declares it, and binds it. A data source\'s config is {host, port, database, user, schema, ssl}; MySQL: no schema; SQL Server: signIn {kind: "sql-login", user} for user; both: tls "verify"|"encrypt" for ssl. A connection\'s is its connector\'s settings. Never pass or ask for a password, token or key: the person types it on the card, and you learn only what the check found. It always asks first.',
     inputSchema: {
       type: "object",
       properties: {
@@ -246,7 +277,7 @@ function setUpBinding(
           type: "string",
           maxLength: 255,
           description:
-            "A new connection's connector: http (default), smtp, oauth2 or a connector's path.",
+            "A new connection's connector: http (default), smtp, oauth2 or a connector's path; a new data source's: postgres (default), mysql or sqlserver.",
         },
         description: { type: "string", maxLength: 500 },
       },
@@ -327,6 +358,7 @@ function setUpBinding(
           at,
           prepared.config as unknown as SourceConfig,
           secret ?? undefined,
+          prepared.connector as SourceConnectorName,
         );
         const result = await checkSourceAs(kernel, mutate, at);
         return {

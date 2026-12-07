@@ -551,6 +551,28 @@ describe("resources managed in the console, as files in the repository", () => {
     expect((await buildBundle({ directory: await repository(source) })).formatVersion).toBe(1);
   });
 
+  test("a data source says which database it is: mysql and sqlserver are taken, another is refused naming the three (#587)", async () => {
+    const dir = await withFiles({
+      "platform/vetsupply.data_source.yaml": "schemaVersion: 1\nbody:\n  connector: mysql\n",
+      "platform/ledger.data_source.yaml": "schemaVersion: 1\nbody:\n  connector: sqlserver\n",
+    });
+    const bundle = await buildBundle({ directory: dir });
+    expect(
+      bundle.manifests
+        .filter((m) => m.kind === "data_source")
+        .map((m) => [m.path, m.body.connector]),
+    ).toEqual([
+      ["ledger", "sqlserver"],
+      ["vetsupply", "mysql"],
+    ]);
+    const refused = await failing({
+      "platform/vetsupply.data_source.yaml": "schemaVersion: 1\nbody:\n  connector: oracle\n",
+    });
+    expect(JSON.stringify(refused)).toContain(
+      'must be one of \\"postgres\\", \\"mysql\\", \\"sqlserver\\"',
+    );
+  });
+
   test("files are read wherever the repository keeps them, and say where each is when that is not the console's folder", async () => {
     const dir = await withFiles({
       "volvel.yaml": "roots: [src]\n",

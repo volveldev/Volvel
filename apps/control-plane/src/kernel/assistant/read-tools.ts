@@ -14,7 +14,12 @@
  * Approvals, health and figures come from the shared list of #265, as MCP has them.
  */
 import { type JSONValue, leanSchema } from "@volvel/assistant";
-import { type BundleManifest, platformKinds, renderResourceFiles } from "@volvel/manifest";
+import {
+  type BundleManifest,
+  platformKinds,
+  renderResourceFiles,
+  sourceUser,
+} from "@volvel/manifest";
 import { resourceManifest } from "../authoring.js";
 import { modelRunsOf } from "../data/derived-facts.js";
 import { enterTable, pointedFor, type TableReader, tableDetail, tableList } from "../data/enter.js";
@@ -750,7 +755,7 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
    * where it is or who it signs in as. Anything else is not said word for word.
    */
   const sourceRefusal = (path: string, config: SourceConfig, error: unknown) => {
-    const said = (text: string) => unsaid(unsaid(text, config.host), config.user);
+    const said = (text: string) => unsaid(unsaid(text, config.host), sourceUser(config));
     if (error instanceof HttpError) {
       return new HttpError(
         error.statusCode < 500 ? error.statusCode : 422,

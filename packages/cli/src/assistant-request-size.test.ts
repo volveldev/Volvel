@@ -58,7 +58,11 @@ import { buildRepository } from "./build.js";
 // lineage line naming where a trail stops, an extract's source or a code model's connections
 // (+74), which saves reading a source's rows to find out. With #562's partitions in that same
 // sentence (`partition` and `keep`, +57), 25,213.
-const BUDGET = 25_250;
+// #587 took it to 25,414 (+201) with no new tool: set_up_binding's sentence of each kind of
+// database's config (MySQL has no schema, SQL Server signs in by `signIn`, both say `tls`) and
+// `connector` naming the three, so a MySQL or SQL Server source is set up without a refused card
+// first.
+const BUDGET = 25_450;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 // Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no

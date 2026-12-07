@@ -1,4 +1,5 @@
 import type { Kysely, sql } from "@volvel/db";
+import { SOURCE_CONNECTORS, type SourceConnectorName } from "@volvel/manifest";
 import { HttpError } from "../errors.js";
 import { postgresDialect } from "./dialects/postgres.js";
 import type { Bucket, ColumnMeta, Row, RowTarget } from "./rows.js";
@@ -10,16 +11,15 @@ export type Sql = ReturnType<typeof sql>;
 
 /**
  * The databases the row layer can speak to (decision 0023): a workspace's own tables are Postgres,
- * and a source's are the database its connector names. The platform's set, closed.
+ * and a source's are the database its connector names. One list, `@volvel/manifest`'s source
+ * connectors: the platform's set, closed.
  */
-export type RowConnector = "postgres" | "mysql" | "sqlserver";
+export type RowConnector = SourceConnectorName;
 
-/** How each is named to people (decision 0023 §1). */
-export const CONNECTOR_TITLES: Record<RowConnector, string> = {
-  postgres: "PostgreSQL",
-  mysql: "MySQL",
-  sqlserver: "SQL Server",
-};
+/** How each is named to people (decision 0023 §1), from the same list. */
+export const CONNECTOR_TITLES: Record<RowConnector, string> = Object.fromEntries(
+  Object.values(SOURCE_CONNECTORS).map((c) => [c.name, c.title]),
+) as Record<RowConnector, string>;
 
 /**
  * An engine's refusal, as the row layer answers it (`translate`, and the names `naming` gives a

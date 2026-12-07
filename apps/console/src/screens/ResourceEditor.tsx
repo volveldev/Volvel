@@ -1,3 +1,4 @@
+import { SOURCE_CONNECTOR_NAMES, SOURCE_CONNECTORS, sourceConnector } from "@volvel/manifest";
 import {
   Button,
   CheckboxField,
@@ -109,7 +110,7 @@ const ABOUT: Record<EditedKind, { noun: string; example: string; says: string; f
   data_source: {
     noun: "data source",
     example: "erp/orders",
-    says: "A Postgres database outside Volvel that scripts, queries and pages in this workspace read and write. This declares its name and what it is for. Its address and password are set under Data sources, in each workspace, so that dev and production can point at different databases.",
+    says: "A database outside Volvel, PostgreSQL, MySQL or SQL Server, that scripts, queries and pages in this workspace read, and write when it is PostgreSQL. This declares its name, what kind of database it is and what it is for. Its address and password are set under Data sources, in each workspace, so that dev and production can point at different databases.",
     fresh: { connector: "postgres" },
   },
   trigger: {
@@ -119,6 +120,14 @@ const ABOUT: Record<EditedKind, { noun: string; example: string; says: string; f
     fresh: { type: "webhook", script: "" },
   },
 };
+
+/** What the editor says of a data source of `connector`: true for each kind (POLISH-009). */
+export function sourceSentence(connector: unknown): string {
+  const described = sourceConnector(connector);
+  return described.name === "postgres"
+    ? "It is a PostgreSQL database, which Volvel reads and writes."
+    : `It is a ${described.title} database (${described.versions}), which Volvel reads and never writes to.`;
+}
 
 /** What a trigger of each type begins as: a body its editor can draw. */
 export const freshStart = (type: string): StartSettings =>
@@ -678,9 +687,26 @@ export function ResourceEditor({
         ) : null}
         {kind === "data_source" ? (
           <>
+            <SelectField
+              name="connector"
+              label="What kind of database it is"
+              // The kind's own list (`connector` in the data_source kind's schema).
+              value={sourceConnector(body.connector).name}
+              disabled={readOnly}
+              options={SOURCE_CONNECTOR_NAMES.map((name) => ({
+                value: name,
+                label: SOURCE_CONNECTORS[name].title,
+              }))}
+              {...(state === "new"
+                ? {}
+                : {
+                    hint: "Changed, it is set up again under Data sources in each workspace before it is used.",
+                  })}
+              onChange={(value) => change({ connector: value })}
+            />
             {description}
             <p className="m-0 text-body-sm text-ink-muted">
-              It is a Postgres database. After it is deployed, connect it under{" "}
+              {sourceSentence(body.connector)} After it is deployed, connect it under{" "}
               <Link to={`${link}/sources`} className="text-action">
                 Data sources
               </Link>
