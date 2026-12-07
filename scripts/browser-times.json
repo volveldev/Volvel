@@ -47,6 +47,7 @@
   "pipeline-run.spec.ts": 14,
   "pipelines-fernhill.spec.ts": 24,
   "pipelines-incremental.spec.ts": 30,
+  "pipelines-partitions.spec.ts": 45,
   "pipelines-json.spec.ts": 12,
   "pipelines-list.spec.ts": 10,
   "polish-behaviour.spec.ts": 26,
