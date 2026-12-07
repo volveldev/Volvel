@@ -48,6 +48,8 @@ export interface ModelResource {
     mergeKey?: string[];
     /** How it reads only new rows (decision 0019). */
     incremental?: IncrementalReads;
+    /** Its table's partitions on `incremental.by` (decision 0021): a backfill's slice is its grain. */
+    partition?: "day" | "week" | "month";
     triggers?: ModelTrigger[];
     tests?: ModelTest[];
   };
@@ -192,6 +194,8 @@ export interface PipelineNode {
   mergeKey?: string[];
   /** How it reads only new rows, when it does (decision 0019). */
   incremental?: IncrementalReads;
+  /** Its table's partitions, when it has them (decision 0021). */
+  partition?: "day" | "week" | "month";
   triggers?: ModelTrigger[];
   tests?: number;
   description?: string;
@@ -328,6 +332,7 @@ export function buildPipeline({
       ...(model.source ? { dataSource: model.source } : {}),
       ...(body.mergeKey ? { mergeKey: body.mergeKey } : {}),
       ...(body.incremental?.by ? { incremental: body.incremental } : {}),
+      ...(body.incremental?.by && body.partition ? { partition: body.partition } : {}),
       triggers: body.triggers ?? [],
       tests: body.tests?.length ?? 0,
       ...(body.description ? { description: body.description } : {}),

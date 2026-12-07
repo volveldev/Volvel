@@ -13,6 +13,7 @@ import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Code } from "../kit/status.tsx";
 import { useUrlParam } from "../router.tsx";
 import { useStreamConnected } from "../stream.ts";
+import { usePartitionRuns } from "./ModelBackfill.tsx";
 import { PartitionGrid } from "./PartitionGrid.tsx";
 import {
   type Grain,
@@ -55,6 +56,8 @@ export function DerivedPartitions({
     `${root}/models/${builtBy}/partitions?${new URLSearchParams(page)}`,
     { every: streaming ? undefined : 5000 },
   );
+  // A range of cells is a backfill of it, in the backfill's sheet (#530).
+  const runs = usePartitionRuns(root, link, builtBy);
   const step = PAGE_MONTHS[grain];
   const newer = monthsAfter(through, step);
   const older = monthsAfter(through, -step);
@@ -136,7 +139,9 @@ export function DerivedPartitions({
           root={root}
           link={link}
           heading={pager}
+          onRun={runs.onRun}
         />
+        {runs.sheets}
       </div>
     );
   }

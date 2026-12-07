@@ -24,11 +24,8 @@ import {
   DerivedTag,
   type ImpactAction,
   ImpactPreview,
-  type ImpactTable,
   ModelStatusPill,
-  NextRead,
   RunsUnknown,
-  rebuiltFromScratch,
   WriteModeSentence,
 } from "../kit/pipelines.tsx";
 import { useReferences } from "../kit/references.tsx";
@@ -53,6 +50,7 @@ import {
   useMiniMapShown,
 } from "../screens/flow/FlowMiniMap.tsx";
 import { useStreamConnected } from "../stream.ts";
+import { BackfillSheet } from "./Backfill.tsx";
 import {
   buildPipeline,
   type DrawnGraph,
@@ -77,6 +75,7 @@ import {
   type TableAnswer,
   within,
 } from "./graph.ts";
+import { impactOf } from "./impact.tsx";
 
 /**
  * The pipeline graph (#404, decision 0015): each model and the table it builds as one card, the
@@ -273,6 +272,8 @@ export function PipelineGraph({
   }>();
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string>();
+  // The model a backfill is being chosen for (#530): kept while its sheet slides shut.
+  const [backfill, setBackfill] = useState<{ model: string; open: boolean; opening: number }>();
   const [mapShown, setMapShown] = useMiniMapShown();
   // A phone has the graph too, as the flow builder has (#506): the list is a view beside it.
   const showGraph = view === "graph";
@@ -649,6 +650,14 @@ export function PipelineGraph({
                   if (!showGraph) setView(undefined);
                   return;
                 }
+                if (action === "backfill") {
+                  setBackfill({
+                    model: selected.id,
+                    open: true,
+                    opening: (backfill?.opening ?? 0) + 1,
+                  });
+                  return;
+                }
                 if (action === "full") {
                   setPreview({
                     action: "full_refresh",
@@ -1003,6 +1012,18 @@ export function PipelineGraph({
           />
         ) : null}
       </SideSheet>
+      <BackfillSheet
+        root={root}
+        link={link}
+        pipeline={pipeline}
+        model={backfill?.model}
+        opening={backfill?.opening ?? 0}
+        open={backfill?.open === true}
+        onClose={() => setBackfill((was) => (was ? { ...was, open: false } : was))}
+        impactOf={(paths) => impactOf(pipeline, paths, readers)}
+        drafts={drafts}
+        mayRun={mayRun}
+      />
     </Page>
   );
 }
@@ -1030,57 +1051,6 @@ function useDraftBodies(root: string, paths: string[]): ReadonlyMap<string, Mode
     };
   }, [root, key]);
   return bodies;
-}
-
-/** What a run of these models changes, for the impact preview: the same set the graph highlights. */
-function impactOf(
-  pipeline: Pipeline,
-  paths: readonly string[],
-  readers: ReturnType<typeof useReferences>,
-  full = false,
-): ImpactTable[] {
-  return paths.map((path) => {
-    const node = pipeline.nodes.get(path) as PipelineNode;
-    const mode = node.writeMode ?? "replace";
-    const rebuilt = rebuiltFromScratch(mode, node.incremental, full);
-    return {
-      path,
-      builtBy: path,
-      rows: node.rows,
-      ...rebuilt,
-      // What an incremental model's run reads, said before it starts (decision 0019 §5), and what
-      // a history's full refresh keeps (decision 0020 §11).
-      ...((node.incremental && !full) || (full && mode === "history")
-        ? {
-            about: (
-              <span className="flex flex-col gap-1">
-                {node.incremental && !full ? (
-                  <NextRead reads={node.incremental} rows={node.rows} kept={node.facts?.kept} />
-                ) : null}
-                {full && mode === "history" ? (
-                  <span>
-                    A history's full refresh reads every row and writes as history: every version is
-                    kept, a key that changed is closed and opened again, and a key no longer given
-                    is closed unless the model keeps it current.
-                  </span>
-                ) : null}
-              </span>
-            ),
-          }
-        : {}),
-      readers: [
-        ...node.readBy.map((by) => ({ kind: "model", path: by, how: "reads it in its SELECT" })),
-        ...readers(path)
-          .filter((one) => one.by.kind !== "model")
-          .map((one) => ({
-            kind: one.by.kind,
-            path: one.by.path,
-            how: one.how,
-            ...(one.draft ? { draft: true } : {}),
-          })),
-      ],
-    };
-  });
 }
 
 /** What the lines and the cards mean (decision 0015, section 4). */
@@ -1280,7 +1250,7 @@ function NodeDrawer({
   running: boolean;
   onPick: (id: string) => void;
   onFocus: (levels: { up: Level; down: Level }) => void;
-  onRun: (action: "run" | "run_downstream" | "choose" | "full") => void;
+  onRun: (action: "run" | "run_downstream" | "choose" | "full" | "backfill") => void;
 }) {
   const [up, setUp] = useState<Level>("1");
   const [down, setDown] = useState<Level>("1");
@@ -1512,6 +1482,12 @@ function NodeDrawer({
                 Run a full refresh…
               </Button>
             ) : null}
+            {/* Only a model that reads new rows has days to backfill (decision 0019 §6). */}
+            {node.incremental ? (
+              <Button size="small" onClick={() => onRun("backfill")} disabled={!mayRun}>
+                Backfill…
+              </Button>
+            ) : null}
           </span>
           {reaches === 0 ? (
             <p className="m-0 text-meta text-ink-subtle">No model reads it, so it runs alone.</p>
@@ -1520,8 +1496,8 @@ function NodeDrawer({
       ) : node.kind === "model" && !running ? (
         // #404 kept a phone to status on purpose, and #506 kept it so: say it, not leave it missing.
         <p className="m-0 text-meta text-ink-muted" data-status-only="">
-          On a phone the graph shows status only. A run is started from a wider screen, where what
-          it would change can be read first.
+          On a phone the graph shows status only. A run or a backfill is started from a wider
+          screen, where what it would change can be read first.
         </p>
       ) : null}
     </div>

@@ -219,6 +219,29 @@ describe("what a backfill may be", () => {
     );
     expect(await said({ model: "bf/daily", slice: "week" })).toContain("`slice` is for a backfill");
     expect((await start({ model: "bf/daily", range: MARCH, slice: "year" })).status).toBe(400);
+    // A check is refused in the same words as the start (#530).
+    expect(await said({ model: "bf/sequenced", range: MARCH, check: true })).toContain(
+      'reads new rows by "seq", an integer, which has no days to cut a range into',
+    );
+    expect(
+      await said({
+        model: "bf/daily",
+        range: { from: "2026-01-01", to: "2027-12-31" },
+        check: true,
+      }),
+    ).toContain("730 slices, more than the 366 one backfill may have");
+    // A check of a backfill before any run: what it would run, and no guide yet.
+    const checked = await start({ model: "bf/daily", range: MARCH, check: true });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    expect(checked.body.plan).toEqual({
+      range: { ...MARCH, slice: "day" },
+      slices: 31,
+      most: 366,
+      modelRuns: 31,
+      words:
+        "Backfill the model `bf/daily` from 2026-03-01 to 2026-03-31: 31 slices of a day, each a run of its own, oldest first, that writes the rows of its days again. 31 model runs in all.",
+      models: [{ path: "bf/daily", slices: 31, paused: false, last: null }],
+    });
     // Nothing was started by any of them.
     expect(
       await t.db.selectFrom("pipeline_run").select("id").where("workspace_id", "=", dev).execute(),
@@ -286,6 +309,55 @@ describe("a backfill of March by day", () => {
     const rows = (log.body.items as Any[]).filter((one) => one.id === first);
     expect(rows).toHaveLength(1);
     expect(rows[0].range).toEqual({ ...MARCH, slice: "day" });
+  });
+
+  test("a check says the slices, the models downstream and what a slice of the same grain wrote", async () => {
+    const checked = await alice.post(`${ws()}/models/run`, {
+      model: "bf/daily",
+      range: { from: "2026-03-01", to: "2026-03-14" },
+      slice: "week",
+      downstream: true,
+      check: true,
+    });
+    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+    const plan = checked.body.plan;
+    // 1 March 2026 is a Sunday: its week is cut to it, then two whole weeks.
+    expect(plan.range).toEqual({ from: "2026-03-01", to: "2026-03-14", slice: "week" });
+    expect(plan.slices).toBe(3);
+    expect(plan.modelRuns).toBe(7);
+    // In the order they run: each after what it reads.
+    expect(plan.models.map((one: Any) => [one.path, one.slices])).toEqual([
+      ["bf/daily", 3],
+      ["bf/all", null],
+      ["bf/doubled", 3],
+    ]);
+    // No week was cut before: the guide is the last run that succeeded, March's last day.
+    expect(plan.models[0].last).toMatchObject({
+      written: 1,
+      given: 1,
+      slice: { from: day(31), to: day(31) },
+      grain: "day",
+    });
+    // A model run whole: its last run.
+    expect(plan.models[1].last).toMatchObject({ slice: null, grain: null });
+    // By day, the last slice by day.
+    const byDay = await alice.post(`${ws()}/models/run`, {
+      model: "bf/daily",
+      range: MARCH,
+      check: true,
+    });
+    expect(byDay.body.plan.models[0].last).toMatchObject({
+      written: 1,
+      slice: { from: day(31), to: day(31) },
+      grain: "day",
+    });
+    // Still the one run.
+    const runs = await t.db
+      .selectFrom("pipeline_run")
+      .select("id")
+      .where("workspace_id", "=", dev)
+      .execute();
+    expect(runs.map((one) => one.id)).toEqual([first]);
   });
 
   test("a failed slice keeps its day's rows and blocks the slices after it; a retry runs only those", async () => {

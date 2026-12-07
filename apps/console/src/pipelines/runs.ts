@@ -3,7 +3,7 @@
  * and the words every place that shows one says the same: the run log's inspector and row menu
  * (`Runs.tsx`) and the run's own page (`PipelineRunPage.tsx`, #406).
  */
-import { listOf } from "../kit/format.ts";
+import { count, listOf } from "../kit/format.ts";
 import type { ModelRunWindow, WriteMode } from "../kit/pipelines.tsx";
 import type { DerivedTestResult } from "./DerivedTable.tsx";
 
@@ -208,6 +208,46 @@ export const MODEL_RUN_RETRIED: readonly string[] = [
  */
 export const retriedModels = (modelRuns: Pick<ModelRun, "path" | "status" | "slice">[]): string[] =>
   modelRunsNamed(modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status)));
+
+/** Where a backfill's slices stand, counted: what its page says above its strip (#530). */
+export interface SliceCounts {
+  total: number;
+  done: number;
+  failed: number;
+  running: number;
+  waiting: number;
+  /** Blocked by a slice before that did not succeed, canceled, or skipped for a pause. */
+  notRun: number;
+}
+
+/** A backfill's slices counted by where they stand. Model runs of no slice are not counted. */
+export function sliceCounts(modelRuns: Pick<ModelRun, "status" | "slice">[]): SliceCounts {
+  const counts: SliceCounts = { total: 0, done: 0, failed: 0, running: 0, waiting: 0, notRun: 0 };
+  for (const one of modelRuns) {
+    if (!one.slice) continue;
+    counts.total += 1;
+    if (one.status === "succeeded") counts.done += 1;
+    else if (one.status === "failed" || one.status === "tests_failed") counts.failed += 1;
+    else if (one.status === "running") counts.running += 1;
+    else if (one.status === "waiting" || one.status === "queued") counts.waiting += 1;
+    else counts.notRun += 1;
+  }
+  return counts;
+}
+
+/** "12 of 31 slices done, 1 failed, 1 running, 17 waiting": each count that is not 0. */
+export function sliceCountWords(counts: SliceCounts): string {
+  const n = count;
+  return [
+    `${n(counts.done)} of ${n(counts.total)} ${counts.total === 1 ? "slice" : "slices"} done`,
+    counts.failed > 0 ? `${n(counts.failed)} failed` : "",
+    counts.running > 0 ? `${n(counts.running)} running` : "",
+    counts.waiting > 0 ? `${n(counts.waiting)} waiting` : "",
+    counts.notRun > 0 ? `${n(counts.notRun)} not run` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
 
 /** Model runs as a list of models: each once, with how many of its slices, or which one. */
 export function modelRunsNamed(modelRuns: Pick<ModelRun, "path" | "slice">[]): string[] {
