@@ -28,6 +28,8 @@ A model is written in a dev workspace and promoted to a production one. A produc
 | **Make the model** | Saves the draft and opens it. The console says "*path* is made as a draft." |
 | **Cancel** | Goes back. |
 
+**Written in** chooses **SQL**, **Code** or **Extract from a data source** (`?language=extract`). An extract has no **Reads**: it asks for **Data source**, one bound in this workspace, and its table, from the list a worker last read (`?source=` and `?table=` keep them in the address, so a data source's page can link here with its own chosen). The name starts as the table's. Its **Key**, for a merge, is one of the table's columns. See [An extract](#an-extract).
+
 A path already in use is refused with the server's words, shown above the buttons. Without `resource:write` the form is disabled and says what is needed. In a production workspace it says "Models are written in a dev workspace and promoted to this one."
 
 ## Controls
@@ -86,6 +88,22 @@ Each part is a heading with its settings. A problem with a setting is written un
 
 The panel sits beside the SQL from 1024 px wide and under it on a narrower window.
 
+## An extract
+
+An extract copies a table of a [data source](../data/data-sources) into its derived table. It has no SQL: in its place the editor shows **Extract**, with its source, its table and its columns. The instance never reads the source itself. A worker of the pool the source names reads it, for the list of tables and for the preview as for a run.
+
+| Control | What it does |
+| --- | --- |
+| **Data source** | The workspace's data sources. One declared but not set up here, or not reached when it was last checked, says so, with a link to its page. |
+| **Read the tables**, **Read the tables again** | Asks a worker to read the source's tables and their columns. "As a worker read them" and when; after a day it adds that they may have changed. While a worker has not taken it, it says which pool it waits on. After 30 seconds with no worker it says **No worker answered**, with a link to the tenant's workers; a source the worker could not read gives its reason, a refused password among them, with a link to the source. |
+| The list of tables | The source's tables, as a worker read them, each with its count of columns. A search field shows from 8 tables. A table that is gone since says "The table … is gone from …, as a worker last read it." |
+| **Its columns from the source** | A box for each column: each one ticked is copied. Each has its name in the table: `id`, `created_at` and `updated_at` start as *table*`_id`, `made_at` and `changed_at`, since Volvel adds columns of those names. A timestamp without a zone has **Time zone of** it (UTC when left empty). A column of a type a table cannot hold, such as `bytea`, is left out and says so. Under them, what the deploy review says of the types. |
+| **Preview** | A worker reads the first 20 rows, as the extract reads them, with its names and its types. Nothing is written. While it waits it says which pool it asks and for how long. A change since says so. |
+
+In the panel, **Reads** shows the source's table as a chip that links to it, and **Only new rows** takes one of the columns it copies, by its name in the table. Under it, what a row deleted at the source becomes: "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table." **What starts it** has no **When a table it reads changes**: a data source does not say when its tables change. The sentence of **How it writes** says what it copies: "Copies the whole table each run, in place of the rows it had."
+
+On [the pipeline graph](pipeline-graph) the source's table is a card of its own before the extract, marked as a data source, with **Open the data source**.
+
 ## States
 
 | State | What you see |
@@ -109,6 +127,7 @@ The panel sits beside the SQL from 1024 px wide and under it on a narrower windo
 | Open a model, and the checks | `resource:read` |
 | Save, Rename, Discard draft, Remove, Take it over, Make the model | `resource:write`, in a dev workspace |
 | Preview | `sql:read` |
+| An extract's tables and its preview | `data_source:read` |
 | Status, **Last run**, **Next run** | `model_run:read` |
 | **Run from the graph…** | `model_run:write` |
 

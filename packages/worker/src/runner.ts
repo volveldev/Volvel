@@ -25,7 +25,13 @@ import {
   type LandingTransport,
 } from "./landing.js";
 import { codeModelOf, landModel, previewModel } from "./model.js";
-import type { ServedSource, SourceAllowance, SourceTable } from "./source.js";
+import type {
+  ReadColumn,
+  ServedSource,
+  SourceAllowance,
+  SourceRow,
+  SourceTable,
+} from "./source.js";
 
 /** What the worker sends. */
 export type ToRunner =
@@ -281,6 +287,37 @@ export interface SourceDescription {
   tables: SourceTable[];
   /** When they were read. */
   at: string;
+  /**
+   * For the extract editor's preview (#527): a few rows of one table, read with the columns and
+   * conversions the task names, or why they could not be. A sample that fails leaves the
+   * description good, so a column gone since is said and the table's columns are read anew.
+   */
+  sample?: { table: string; rows: SourceRow[] } | { table: string; error: string };
+}
+
+/** The most rows a preview's sample holds. */
+const MOST_SAMPLE_ROWS = 100;
+
+/** The sample a `describe-source` task is asked for, checked: the control plane wrote it, not this process. */
+export function sampleAsked(
+  request: Record<string, unknown>,
+): { table: string; columns: ReadColumn[]; rows: number } | undefined {
+  const sample = request.sample as Record<string, unknown> | undefined;
+  if (!sample || typeof sample.table !== "string" || !Array.isArray(sample.columns))
+    return undefined;
+  const columns = sample.columns.flatMap((column): ReadColumn[] => {
+    const one = (column ?? {}) as Record<string, unknown>;
+    if (typeof one.name !== "string") return [];
+    const conversion = one.conversion as ReadColumn["conversion"] | undefined;
+    return [{ name: one.name, ...(conversion ? { conversion } : {}) }];
+  });
+  if (columns.length === 0) return undefined;
+  const rows = Number(sample.rows);
+  return {
+    table: sample.table,
+    columns,
+    rows: Number.isInteger(rows) && rows > 0 ? Math.min(rows, MOST_SAMPLE_ROWS) : 20,
+  };
 }
 
 /** The most tables one description holds. */
@@ -303,9 +340,23 @@ async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
   const reader = openSourceReader(path, source, { allowance: message.sourceAllowance });
   try {
     const tables = await reader.describe(named);
+    const asked = sampleAsked(job.request);
+    let sample: SourceDescription["sample"];
+    if (asked) {
+      try {
+        sample = {
+          table: asked.table,
+          rows: await reader.sample(asked.table, asked.columns, asked.rows),
+        };
+      } catch (error) {
+        // In the source's words: a column gone since, a table its user may not read.
+        sample = { table: asked.table, error: (error as Error).message ?? String(error) };
+      }
+    }
     return {
       tables: tables.slice(0, MOST_TABLES),
       at: new Date().toISOString(),
+      ...(sample ? { sample } : {}),
     } satisfies SourceDescription;
   } finally {
     await reader.close();

@@ -77,6 +77,8 @@ export interface DerivedModelFacts {
   incremental?: IncrementalReads | undefined;
   /** For a history: its current versions and its closed ones (decision 0020 §9). */
   versions?: { current: number; closed: number } | undefined;
+  /** For an extract: the data source's table it copies (decision 0018; #527). */
+  extract?: { source: string; table: string } | undefined;
   tests: ModelTest[];
   /** Where the model is kept (#489). */
   keptIn?: OwnedIn | undefined;
@@ -283,6 +285,7 @@ export function DerivedHistory({
               reads={model.incremental}
               last={runs.find((run) => run.finishedAt)?.rows ?? null}
               ran={runs.some((run) => run.finishedAt)}
+              copies={model.extract !== undefined}
             />
           ) : null}{" "}
           Each run of the model writes its rows in one step: readers see the rows of the last good

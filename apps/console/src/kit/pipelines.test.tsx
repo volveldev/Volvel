@@ -18,6 +18,7 @@ import {
   NextRead,
   readersCounted,
   rebuiltFromScratch,
+  sourceDeletesSentence,
   WriteModeSentence,
   writableTables,
   writeModeSentence,
@@ -395,5 +396,47 @@ describe("the draft mark and where a thing is kept", () => {
     rerender(<OwnershipTag place="console" />);
     expect(container.textContent).toBe("In the console");
     expect(lookUp("repository")[0]).toBe("In the repository");
+  });
+});
+
+describe("an extract's sentence (#527)", () => {
+  test("says what it copies, and how, in text and with its names as code", () => {
+    expect(writeModeSentence("replace", { copies: true })).toBe(
+      "Copies the whole table each run, in place of the rows it had.",
+    );
+    expect(writeModeSentence("merge", { copies: true, key: ["id"] })).toBe(
+      "Copies the whole table each run, merged on id.",
+    );
+    expect(
+      writeModeSentence("merge", {
+        copies: true,
+        key: ["id"],
+        reads: { by: "updated_at", lookback: "2 days" },
+        last: { inserted: 3, updated: 1 },
+      }),
+    ).toBe(
+      "Copies the rows whose updated_at is past the last copy, looking back 2 days, merged on id. Last run: 3 new, 1 changed.",
+    );
+    expect(writeModeSentence("append", { copies: true, ran: false })).toBe(
+      "Copies the whole table each run, added to the rows it has. Not run yet.",
+    );
+    const { container } = render(
+      <WriteModeSentence mode="history" keys={["code"]} reads={{ by: "changed_at" }} copies />,
+    );
+    expect(container.textContent).toBe(
+      "Copies the rows whose changed_at is past the last copy, looking back 1 day, keeping each version by code.",
+    );
+    expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
+      "changed_at",
+      "code",
+    ]);
+  });
+
+  test("says what becomes of a row deleted at the source", () => {
+    expect(sourceDeletesSentence("replace", undefined)).toBeUndefined();
+    expect(sourceDeletesSentence("merge", { by: "updated_at" })).toBe(
+      "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.",
+    );
+    expect(sourceDeletesSentence("merge", undefined)).toMatch(/removes none/);
   });
 });
