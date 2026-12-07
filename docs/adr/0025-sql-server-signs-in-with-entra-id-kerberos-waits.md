@@ -1,6 +1,6 @@
-# Decision 0025: SQL Server signs in with Microsoft Entra ID through a token the control plane fetches; Windows accounts wait for 0.13
+# Decision 0025: SQL Server signs in with Microsoft Entra ID through a token the control plane fetches; NTLM is not supported, Kerberos waits for 0.13
 
-Status: **proposed**, 2026-12-07. For the owner to accept.
+Status: **accepted** by the owner, 2026-12-07, without NTLM. See "Owner's decision" at the end.
 Date: 2026-12-07.
 Prompted by: #584, part of 0.12.0 (#414). Built by #592; the console's fields by #598.
 Builds on: decision 0001 as amended by 0018 (a worker is given one source for one task, never kept on disk, audited as `data_source.served`), and the OAuth connections' rule that a worker is handed the current access token and never what made it (`apps/control-plane/src/kernel/execution/oauth.ts:1-10`).
@@ -9,9 +9,9 @@ Written with: decision 0023 (#582), which chooses the SQL Server driver. This re
 ## Summary
 
 1. **Built in 0.12:** SQL logins (#591), and **Microsoft Entra ID with a service principal**, by a client secret or by a certificate. The control plane keeps the secret or certificate sealed, fetches a token for the database, and serves the worker **the token only**.
-2. **Also built in 0.12, for workers only:** **the worker's own Azure identity** (a managed identity or AKS workload identity), on a binding that only workers of a pool read (#583). Nothing is stored. The control plane and managed workers on the worker host cannot use it.
+2. **Also built in 0.12, for workers only (decided by the owner):** **the worker's own Azure identity** (a managed identity or AKS workload identity), on a binding that only workers of a pool read (#583). Nothing is stored. The control plane and managed workers on the worker host cannot use it.
 3. **Not built:** an access token pasted by a person, and Entra's user-and-password sign-in.
-4. **Windows accounts move to 0.13**, NTLM and Kerberos together. NTLM would be cheap to write but could not be tried, and Microsoft is retiring it. Kerberos needs a native driver or a Windows worker.
+4. **NTLM is not supported**: dropped by the owner, not deferred. It could not be tried, and Microsoft is retiring it. **Kerberos is a 0.13 item**: it needs a native driver or a Windows worker.
 5. **One secret per binding, as today.** The binding's config says which sign-in it uses and its settings that are not secret. The one sealed `credential` holds that sign-in's secret: a password, a client secret, or a certificate with its key. Changing the sign-in, the Entra tenant or the client drops the secret, as a changed host does (decision D10).
 
 ## Context
@@ -67,8 +67,8 @@ Locally, with `tedious` 20.4.3 and `@azure/identity` 4.14.1 on Node 24, against 
 | Entra service principal, secret (`entra-secret`) | control plane and worker, by a token | tenant ID, client ID; sealed: the client secret | yes (#592) |
 | Entra service principal, certificate (`entra-certificate`) | control plane and worker, by a token | tenant ID, client ID, the certificate's thumbprint and expiry; sealed: the certificate and its private key, as PEM | yes (#592) |
 | The worker's Azure identity (`azure-identity`) | worker only, on a workers-only binding (#583) | the client ID of a user-assigned identity, or nothing | yes (#592) |
-| Windows, NTLM (`windows`) | worker; control plane if it reaches the server | domain, user; sealed: the password | **0.13** |
-| Windows, Kerberos | worker | a keytab, or nothing on a Windows worker | **0.13 or later** |
+| Windows, NTLM | | | **never** (owner, 2026-12-07) |
+| Windows, Kerberos | worker | a keytab, or nothing on a Windows worker | **0.13** |
 | An access token given by a person | | | never |
 | Entra user and password | | | never |
 
@@ -79,7 +79,7 @@ Only the `sqlserver` connector takes a sign-in other than its own login. Postgre
 - The config (decision 0023's SQL Server schema) gains `signIn`: `{ kind: "sql-login", user }`, `{ kind: "entra-secret", tenantId, clientId }`, `{ kind: "entra-certificate", tenantId, clientId, thumbprint, notAfter }` or `{ kind: "azure-identity", clientId? }`. None of it is secret. `user` moves into it for SQL Server; Postgres and MySQL keep `user` where it is.
 - **The one sealed `credential`** holds the secret of that kind, as a string, with the same name and the same trigger. No migration: `config` is JSON, and "set by … on …" keeps working for every kind.
 - **A certificate** is given as PEM: the certificate and an unencrypted private key, at most 16 KB. When it is bound, the control plane parses both (`X509Certificate`, `createPrivateKey`), refuses a key that does not match, and keeps the thumbprint (SHA-256) and the end date in the config, so the console can say when it runs out without opening it. A password-protected key or a `.pfx` is refused with how to convert it.
-- **`pointsElsewhere`** drops the secret when the sign-in's kind changes, when the tenant ID, client ID or (later) domain changes, and in the cases it has today (host, port, user, encryption turned off). A secret is never offered to a sign-in it was not given for.
+- **`pointsElsewhere`** drops the secret when the sign-in's kind changes, when the tenant ID or client ID changes, and in the cases it has today (host, port, user, encryption turned off). A secret is never offered to a sign-in it was not given for.
 - **Entra needs encryption.** A binding with an Entra sign-in has `encrypt` on, and the form does not offer turning it off: a token is never sent unencrypted. Azure SQL refuses unencrypted connections anyway.
 
 ### 3. Where the token is fetched: on the control plane
@@ -123,9 +123,9 @@ Never served: a client secret, a certificate, a private key, a refresh token.
 - **Workers:** nothing new for a service principal. For the worker's Azure identity, the standalone worker reaches what its Azure host gives it.
 - **Clouds:** the public Azure cloud only in 0.12. Government and China clouds have other token addresses (`login.microsoftonline.us`, `login.chinacloudapi.cn`) and database scopes. A `cloud` setting can be added later without changing the stored kinds.
 
-### 8. Windows accounts, in 0.13
+### 8. Windows accounts: no NTLM, Kerberos in 0.13
 
-- **NTLM** is `tedious`'s `ntlm` with a domain, a user and a password, from a Linux worker with no domain join. Writing it is about a day: the secret is a password. But it was not tried end to end, because SQL Server on Linux refuses NTLM from another machine. It needs a SQL Server on Windows in a domain, which this spike could not reach. Its weaknesses would ship untried:
+- **NTLM is not supported.** The owner dropped it (2026-12-07). The reasons, as the spike found them: it is `tedious`'s `ntlm` with a domain, a user and a password, from a Linux worker with no domain join. Writing it is about a day: the secret is a password. But it was not tried end to end, because SQL Server on Linux refuses NTLM from another machine. It needs a SQL Server on Windows in a domain, which this spike could not reach. Its weaknesses would have shipped untried:
   - no channel binding, so a server whose Extended Protection is "Required" refuses it;
   - a client nonce from `Math.random`;
   - a protocol Microsoft is turning off by default.
@@ -133,12 +133,13 @@ Never served: a client secret, a certificate, a private key, a refresh token.
   - `msnodesqlv8` with Microsoft's ODBC driver 18, unixODBC and MIT Kerberos in a second worker image, with a keytab mounted and `kinit` renewed by the worker. Native code, a second image, and the ODBC driver's licence to clear with `scripts/check-licenses.mjs`;
   - a worker on Windows, signed in as a domain service account with nothing stored. The worker is not built or tested on Windows today;
   - Kerberos added to `tedious` upstream.
-- Both are planned together in 0.13 (#415), starting with a day on a Windows SQL Server in a domain: an Azure VM, a few dollars.
+- **Kerberos is a 0.13 item** (#415). It starts with a day on a Windows SQL Server in a domain: an Azure VM, a few dollars.
+- The binding and the form offer no Windows choice in 0.12. A server that `tedious` answers with `18452` (Windows accounts only) is told, in words, that Volvel signs in to it with a SQL login or, if it is in Azure or joined to Azure Arc, with Entra ID.
 
 ## Consequences
 
 - An Azure SQL Database, a Managed Instance or an Arc-joined SQL Server whose administrator gives Volvel an app registration can be read in 0.12, from the instance or from a worker, and the app's secret never reaches a worker.
-- A client who signs in to SQL Server only with Windows accounts can use Volvel in 0.12 only if a SQL login is made for it, or through Entra if the server is Azure or Arc-joined. The docs say this.
+- A client who signs in to SQL Server only with Windows accounts can use Volvel in 0.12 only if a SQL login is made for it, or through Entra if the server is Azure or Arc-joined; from 0.13 also with Kerberos. NTLM never. The docs say this.
 - #591's binding has `signIn` from the start (SQL login only), so #592 adds kinds without reshaping the binding or the form.
 - The served source changes shape (`signIn`), so the worker and the control plane change together. A worker of an older release reading a SQL Server would fail anyway: decision 0023's connector advertising keeps tasks off it.
 - One more thing is fetched from outside on the control plane, and an instance with filtered outbound traffic needs `login.microsoftonline.com` opened for Entra sources.
@@ -152,11 +153,25 @@ Never served: a client secret, a certificate, a private key, a refresh token.
 - **`DefaultAzureCredential` on a worker.** It takes the first identity it finds, environment variables and Azure CLI among them, so a binding would not say who signs in.
 - **The control plane's own managed identity.** It is the operator's, shared across tenants.
 - **Several sealed columns, or a sealed JSON of every secret.** One secret per kind fits the one column, its trigger and "set by … on …", with no migration.
-- **NTLM in 0.12.** Cheap to write, but it could not be tried, and it would ship a protocol on its way out with no channel binding.
+- **NTLM, in any release.** Cheap to write, but it could not be tried, and it would ship a protocol on its way out with no channel binding. Dropped by the owner.
 
-## Open for the owner
+## Owner's decision (2026-12-07)
 
-1. **Is the worker's Azure identity in 0.12?** It needs #593's workers-only binding, and an Azure VM or AKS for #592's test by hand (a few dollars). Recommended: yes. It is the sign-in Azure teams prefer, and nothing is stored. If not, it moves to 0.13 without changing the rest.
-2. **Windows (NTLM and Kerberos) in 0.13**, together, after a day on a Windows SQL Server in a domain. Recommended: yes. The alternative is NTLM alone in 0.12 at about a day of code plus that same Windows test, shipping the weaknesses in section 8.
-3. **Public Azure cloud only in 0.12.** Recommended: yes, and a `cloud` setting when a client in a government cloud asks.
-4. **A certificate as unencrypted PEM only.** Recommended: yes. `.pfx` can be converted with one `openssl` command, which the form gives.
+> "Accept, except skip the NTLM support, SQL Auth and OAuth based authentication should exist for 0.12.0 Kerberos can be a 0.13.0 item."
+
+On the questions this record put to the owner, as recommended, except NTLM:
+
+1. **The worker's Azure identity is in 0.12.** The owner runs #592's test by hand on the owner's own Azure account.
+2. **NTLM is not supported**: dropped, not deferred. **Kerberos is a 0.13 item** (#415).
+3. **The public Azure cloud only** in 0.12.
+4. **A certificate as unencrypted PEM only**, with the `openssl` line for `.pfx` in the form.
+
+So 0.12 has:
+- SQL logins (#591);
+- the Entra service principal, by a secret or a certificate (#592);
+- the worker's own Azure identity (#592).
+
+Never:
+- NTLM;
+- an access token pasted by a person;
+- Entra user and password.
