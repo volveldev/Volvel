@@ -13,10 +13,10 @@ import { queueTask, type TaskOutcome, type TaskRow } from "../execution/tasks.js
 /** The most tables one part's description asks for. */
 export const PART_TABLES = 200;
 /**
- * The most columns one part's description asks for: a column is about 80 bytes of a description,
- * so a part of this many is well under a result's 256 KB, whatever its tables' widths.
+ * The most bytes one part's description is, by the worker's measure of each table's: a quarter
+ * under the 256 KB a result may be, for what the measure does not count (#607).
  */
-export const PART_COLUMNS = 2_400;
+export const PART_BYTES = 192 * 1024;
 
 /** The request that starts a whole schema's read. */
 export const schemaReadRequest = (source: string) => ({ source, list: {} });
@@ -26,36 +26,35 @@ export const isSchemaList = (task: Pick<TaskRow, "request">) =>
   typeof task.request.list === "object" && task.request.list !== null;
 
 /** A list's answer, checked: a worker that does not know lists describes the schema instead. */
-function listed(
-  result: unknown,
-): { names: string[]; columns: number[]; more: boolean } | undefined {
+function listed(result: unknown): { names: string[]; sizes: number[]; more: boolean } | undefined {
   const found = (result ?? {}) as Record<string, unknown>;
-  if (!Array.isArray(found.names) || !Array.isArray(found.columns)) return undefined;
+  if (!Array.isArray(found.names) || !Array.isArray(found.sizes)) return undefined;
   const names: string[] = [];
-  const columns: number[] = [];
+  const sizes: number[] = [];
   found.names.forEach((name, at) => {
     if (typeof name !== "string" || name.length === 0 || name.length > 63) return;
-    const count = Number((found.columns as unknown[])[at]);
+    const size = Number((found.sizes as unknown[])[at]);
     names.push(name);
-    columns.push(Number.isFinite(count) && count > 0 ? count : 1);
+    // A table measured as nothing is counted as large: a part is never sized by a guess too small.
+    sizes.push(Number.isFinite(size) && size > 0 ? size : PART_BYTES / PART_TABLES);
   });
-  return { names, columns, more: found.more === true };
+  return { names, sizes, more: found.more === true };
 }
 
-/** Tables in parts of at most `PART_TABLES` tables and `PART_COLUMNS` columns; a wider table alone. */
-export function partsOf(names: readonly string[], columns: readonly number[]): string[][] {
+/** Tables in parts of at most `PART_TABLES` tables and `PART_BYTES` bytes; a larger table alone. */
+export function partsOf(names: readonly string[], sizes: readonly number[]): string[][] {
   const parts: string[][] = [];
   let part: string[] = [];
-  let width = 0;
+  let bytes = 0;
   names.forEach((name, at) => {
-    const count = columns[at] ?? 1;
-    if (part.length > 0 && (part.length >= PART_TABLES || width + count > PART_COLUMNS)) {
+    const size = sizes[at] ?? PART_BYTES / PART_TABLES;
+    if (part.length > 0 && (part.length >= PART_TABLES || bytes + size > PART_BYTES)) {
       parts.push(part);
       part = [];
-      width = 0;
+      bytes = 0;
     }
     part.push(name);
-    width += count;
+    bytes += size;
   });
   if (part.length > 0) parts.push(part);
   return parts;
@@ -85,7 +84,7 @@ export async function schemaListEnded(
       subject: task.subject ?? source,
       request: { source, ...request, part: head },
     });
-  for (const tables of partsOf(found.names, found.columns)) await queue({ tables });
+  for (const tables of partsOf(found.names, found.sizes)) await queue({ tables });
   const last = found.names.at(-1);
   if (found.more && last !== undefined) {
     await queue({ list: { after: last } });

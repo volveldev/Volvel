@@ -333,8 +333,8 @@ const MOST_LISTED = 3_000;
 export interface SourceList {
   /** The tables' names, in order, past the one the task named. */
   names: string[];
-  /** How many columns each has, in the same order. */
-  columns: number[];
+  /** About how many bytes each one's description is, in the same order. */
+  sizes: number[];
   /** Whether the schema has more tables past the last one listed. */
   more: boolean;
   at: string;
@@ -370,7 +370,7 @@ async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
       const part = found.slice(0, MOST_LISTED);
       return {
         names: part.map((table) => table.name),
-        columns: part.map((table) => table.columns),
+        sizes: part.map((table) => table.size),
         more: found.length > MOST_LISTED,
         at: new Date().toISOString(),
       } satisfies SourceList;

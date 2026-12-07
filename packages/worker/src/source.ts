@@ -130,10 +130,11 @@ export interface SourceRead {
   summary(): ReadSummary;
 }
 
-/** A table of the schema by name, with how many columns it has: a whole schema's read is planned from it. */
+/** A table of the schema by name, with the size of its description: a whole schema's read is planned from it. */
 export interface ListedTable {
   name: string;
-  columns: number;
+  /** About how many bytes its description is, as JSON: its columns' names and types, and its own. */
+  size: number;
 }
 
 export interface SourceReader {
@@ -398,10 +399,16 @@ export function openSourceReader(
     list: ({ after, most }) =>
       hold(async (db) => {
         // A name compares as a Postgres `name` does, byte by byte, so the next part starts where this one ends.
-        const found = await db.query<{ name: string; columns: string }>(
+        // A column's JSON is about 64 bytes, its names apart; a table's, 40 and its name twice.
+        const found = await db.query<{ name: string; size: string }>(
           `select c.relname as name,
-             (select count(*) from pg_attribute a
-               where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped)::text as columns
+             (40 + 2 * octet_length(c.relname) + coalesce((
+               select sum(64 + octet_length(a.attname) + octet_length(coalesce(bt.typname, t.typname))
+                 + case when t.typtype = 'd' then 12 + octet_length(t.typname) else 0 end)
+               from pg_attribute a
+               join pg_type t on t.oid = a.atttypid
+               left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+               where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), 0))::text as size
            from pg_class c
            join pg_namespace n on n.oid = c.relnamespace
            where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
@@ -410,7 +417,7 @@ export function openSourceReader(
            limit $3`,
           [schema, after ?? null, Math.max(1, Math.floor(most))],
         );
-        return found.rows.map((row) => ({ name: row.name, columns: Number(row.columns) }));
+        return found.rows.map((row) => ({ name: row.name, size: Number(row.size) }));
       }),
 
     sample: (table, columns, rows) =>

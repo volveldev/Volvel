@@ -684,7 +684,7 @@ describe("an external Postgres database as a data source", () => {
       const head = (await alice.post(`${ws()}/data-source-reads/erp`)).body.taskId as string;
       // The first part of the list says there are more: its tables are asked for, and the rest.
       await endTask(t.kernel, undefined, head, {
-        result: { names: ["a", "b"], columns: [2000, 1000], more: true, at: "" },
+        result: { names: ["a", "b"], sizes: [150_000, 100_000], more: true, at: "" },
       });
       const after = async () =>
         (await t.db
@@ -705,7 +705,7 @@ describe("an external Postgres database as a data source", () => {
       // The last part of the list: a table read before and in no part of it is gone.
       const next = parts.find((one) => one.request.list) as Any;
       await endTask(t.kernel, undefined, next.id, {
-        result: { names: ["c"], columns: [3], more: false, at: "" },
+        result: { names: ["c"], sizes: [300], more: false, at: "" },
       });
       parts = await after();
       expect(parts).toHaveLength(4);
