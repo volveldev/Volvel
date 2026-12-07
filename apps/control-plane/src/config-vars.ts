@@ -105,6 +105,12 @@ export const CONFIG_VARS = {
     description:
       "The most rows one model run may write. A run whose SELECT gives more fails, and the table keeps the rows it had.",
   },
+  SOURCE_SCHEMA_READ_HOURS: {
+    group: "Database",
+    default: "6",
+    description:
+      "How often, in hours, a worker reads again the data source tables that extracts copy, from 1 to 168. A change that breaks an extract or a model downstream is said, and alerted, before the next run fails. Each read is one task per data source and two catalog statements on it.",
+  },
   BACKFILL_SLICES_MOST: {
     group: "Database",
     default: "366",

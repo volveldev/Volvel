@@ -25,6 +25,7 @@ import {
 import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
 import { describeChanges } from "../data/plan.js";
 import { unsetSourceWords } from "../data/source-descriptions.js";
+import { settleFindings } from "../data/source-versions.js";
 import { boundConnector, declaredConnector } from "../data/sources.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
@@ -1014,6 +1015,8 @@ export async function deployBundle(
     dataBefore,
     dataAfter,
   );
+  // A change in a source this deploy took, or an extract it removed, closes its finding (#597).
+  await settleFindings(trx, workspace.id);
 
   // What a repository deployed is in step with the repository, the console's changes it forced included.
   if (options.repository) {

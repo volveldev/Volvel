@@ -102,6 +102,8 @@ export interface SourceColumn {
   category: string;
   /** The domain's own name, for a column whose type is a domain. */
   domain?: string;
+  /** The type as written, `varchar(40)`, `numeric(9,2)` (decision 0026 §4). */
+  shown?: string;
   nullable: boolean;
 }
 
@@ -193,6 +195,11 @@ export interface ReadSummary {
   at: string;
   /** For a read past a watermark: the highest value in the snapshot, as text, or null if none. */
   highMark: string | null;
+  /**
+   * The table as the snapshot's check read it, for the source's schema history (decision 0026
+   * §3): null when the table was not there. Absent when nothing was checked.
+   */
+  described?: SourceTable | null;
 }
 
 export interface SourceRead {
@@ -228,10 +235,13 @@ export interface SourceReader {
 /** A fault reading a source, in the words `sourceProblem` gives it, with its code. */
 export class SourceError extends Error {
   readonly code: SourceProblem["code"];
-  constructor(problem: SourceProblem) {
+  /** The table as the check read it, when the check found it changed (decision 0026 §3). */
+  described?: SourceTable | null;
+  constructor(problem: SourceProblem, described?: SourceTable | null) {
     super(problem.message);
     this.name = "SourceError";
     this.code = problem.code;
+    if (described !== undefined) this.described = described;
   }
 }
 
@@ -417,10 +427,12 @@ export function openSourceReader(
       typtype: string;
       category: string;
       domain: string | null;
+      shown: string;
       nullable: string;
     }>(
       `select c.relname as "table", a.attname as name,
          coalesce(bt.typname, t.typname) as type,
+         format_type(a.atttypid, a.atttypmod) as shown,
          coalesce(bt.typtype, t.typtype) as typtype,
          coalesce(bt.typcategory, t.typcategory) as category,
          case when t.typtype = 'd' then t.typname end as domain,
@@ -464,6 +476,7 @@ export function openSourceReader(
         typtype: row.typtype,
         category: row.category,
         ...(row.domain ? { domain: row.domain } : {}),
+        shown: row.shown,
         nullable: row.nullable === "true",
       });
     }
@@ -482,7 +495,8 @@ export function openSourceReader(
         const found = await db.query<{ name: string; size: string }>(
           `select c.relname as name,
              (40 + 2 * octet_length(c.relname) + coalesce((
-               select sum(64 + octet_length(a.attname) + octet_length(coalesce(bt.typname, t.typname))
+               select sum(76 + octet_length(a.attname) + octet_length(coalesce(bt.typname, t.typname))
+                 + octet_length(format_type(a.atttypid, a.atttypmod))
                  + case when t.typtype = 'd' then 12 + octet_length(t.typname) else 0 end)
                from pg_attribute a
                join pg_type t on t.oid = a.atttypid
@@ -529,15 +543,17 @@ export function openSourceReader(
           await db.query("begin isolation level repeatable read read only");
           // The first statement takes the snapshot: the columns are checked in it.
           const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
+          let described: SourceTable | null | undefined;
           if (readOptions.expect) {
             const [now] = await describeIn(db, [table]);
+            described = now ?? null;
             const gone = readOptions.expect.some((column) =>
               columnChanged(
                 column,
                 now?.columns.find((one) => one.name === column.name),
               ),
             );
-            if (!now || gone) throw new SourceError(sourceChanged(path, table));
+            if (!now || gone) throw new SourceError(sourceChanged(path, table), described);
           }
           const past = readOptions.past;
           let highMark: string | null = null;
@@ -582,7 +598,7 @@ export function openSourceReader(
           }
           await db.query("commit");
           ended = true;
-          summary = { rows, at, highMark };
+          summary = { rows, at, highMark, ...(described !== undefined ? { described } : {}) };
         } catch (error) {
           throw changedOr(error, path, table, words);
         } finally {

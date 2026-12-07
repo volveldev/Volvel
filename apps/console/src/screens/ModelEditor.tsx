@@ -15,6 +15,7 @@ import type { CodeEditorHandle, Marker } from "../editor/CodeEditor.tsx";
 import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { PermissionTo } from "../kit/Can.tsx";
+import { CodeWords } from "../kit/CodeWords.tsx";
 import { DraftClash } from "../kit/DraftClash.tsx";
 import { type DraftRead, putDraft, readDraft } from "../kit/draftApi.ts";
 import { useDraftSave } from "../kit/draftSave.ts";
@@ -62,13 +63,14 @@ import {
   type ModelExtract,
   type ModelIssue,
   replaceTableAt,
+  type SourceFindingMark,
   starterCodeModel,
   starterExtract,
   starterModel,
   suggestedNames,
   tidyModel,
 } from "../pipelines/model.ts";
-import { navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
+import { Link, navigate, useNavigationGuard, useQueryValue, useUrlParam } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
 import { type LimitsBody, LimitsFields, useCodeChoices } from "./CodeSettings.tsx";
 import { RepositorySource } from "./RepositorySource.tsx";
@@ -681,6 +683,7 @@ function OpenModel({
       {keep.clashed ? (
         <DraftClash what="model" mine={() => body.sql} onTake={() => load()} />
       ) : null}
+      {check?.finding ? <FindingNotice finding={check.finding} link={link} /> : null}
 
       <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start">
         <ApplyingNotice applying={applying} />
@@ -985,6 +988,31 @@ function CodeRunsOn({
       }}
       choices={choices}
     />
+  );
+}
+
+/**
+ * A change in a data source that breaks this extract, or this model downstream of one (decision
+ * 0026 §6), in the words the source page, the graph and the alert say it, with the way to the
+ * source's table.
+ */
+function FindingNotice({ finding, link }: { finding: SourceFindingMark; link: string }) {
+  return (
+    <Notice
+      tone="danger"
+      action={
+        <Link
+          to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
+          className="shrink-0 text-body-sm text-action underline"
+        >
+          Open {finding.source}.{finding.table}
+        </Link>
+      }
+    >
+      <span className="[overflow-wrap:anywhere]" data-finding={finding.is}>
+        <CodeWords>{finding.text}</CodeWords>
+      </span>
+    </Notice>
   );
 }
 

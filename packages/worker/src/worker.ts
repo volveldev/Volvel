@@ -881,7 +881,12 @@ export class Worker {
           } else if (message.t === "done") {
             resolve(message.output);
           } else if (message.t === "failed") {
-            reject(new Error(message.error.message));
+            reject(
+              Object.assign(
+                new Error(message.error.message),
+                message.error.described !== undefined ? { described: message.error.described } : {},
+              ),
+            );
           }
         });
         started.once("exit", (code, signal) => reject(watched.ended(code, signal)));
@@ -912,8 +917,13 @@ export class Worker {
         throw ended ?? error;
       }
       if (ended || error instanceof AttemptOver) return;
+      const described = (error as { described?: unknown }).described;
       await this.#call("POST", `${taskPath}/fail`, {
-        error: { message: ((error as Error).message ?? String(error)).slice(0, 8000) },
+        error: {
+          message: ((error as Error).message ?? String(error)).slice(0, 8000),
+          // What an extract's check read of its table, for the source's history (decision 0026 §3).
+          ...(described !== undefined ? { described } : {}),
+        },
       }).catch((reportError) => {
         if (reportError instanceof CredentialRefused) throw reportError;
         if (!(reportError instanceof AttemptOver)) {

@@ -26,8 +26,23 @@ onTaskEnded("deliver", async (kernel, task, outcome, db) => {
 });
 
 /** The records an alert is kept on: each says, in its `alert`, what was sent. */
-const ALERTED = ["run", "flow_run", "pipeline_run", "model_freshness"] as const;
+const ALERTED = [
+  "run",
+  "flow_run",
+  "pipeline_run",
+  "model_freshness",
+  "data_source_finding",
+] as const;
 type Alerted = (typeof ALERTED)[number];
+
+/** How a notification names what it is about. */
+const ALERT_TITLE: Record<Alerted, string> = {
+  run: "Run failed",
+  flow_run: "Run failed",
+  pipeline_run: "Model run failed",
+  model_freshness: "Table stale",
+  data_source_finding: "Data source changed",
+};
 
 interface FailedRun {
   id: string;
@@ -170,6 +185,35 @@ export async function alertModelStale(
   );
 }
 
+/**
+ * A change in a data source that breaks an extract (decision 0026 §6): sent once, when the finding
+ * is made, through the workspace's failure alert, and kept on the finding.
+ */
+export async function alertSourceFinding(
+  kernel: Kernel,
+  finding: {
+    id: string;
+    tenant_id: string;
+    workspace_id: string;
+    model_path: string;
+    message: string;
+  },
+): Promise<void> {
+  await keep(
+    kernel,
+    "data_source_finding",
+    finding.id,
+    await alert(kernel, "data_source_finding", {
+      tenantId: finding.tenant_id,
+      workspaceId: finding.workspace_id,
+      id: finding.id,
+      name: finding.model_path,
+      attempt: 1,
+      error: finding.message,
+    }),
+  );
+}
+
 async function keep(
   kernel: Kernel,
   table: Alerted,
@@ -267,7 +311,7 @@ async function alert(
         request: {
           connection: wanted.notify,
           payload: {
-            text: `${table === "model_freshness" ? "Table stale" : table === "pipeline_run" ? "Model run failed" : "Run failed"}: ${summary.script} in ${workspace.slug}. ${summary.error}`,
+            text: `${ALERT_TITLE[table]}: ${summary.script} in ${workspace.slug}. ${summary.error}`,
             run: { ...summary, workspace: workspace.slug },
           },
         },

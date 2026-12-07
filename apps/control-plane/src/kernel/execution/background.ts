@@ -4,6 +4,7 @@ import { failUntakenModelRuns } from "../code-models.js";
 import { checkDueSources } from "../data/health.js";
 import { sweepLanding } from "../data/landing.js";
 import { foldAllChanges } from "../data/marks.js";
+import { readDueSchemas } from "../data/source-versions.js";
 import { sampleWaiting } from "../figures.js";
 import { removeOldLinks } from "../flows/approval-links.js";
 import { advanceDueFlows } from "../flows/engine.js";
@@ -40,6 +41,8 @@ export function startBackground(kernel: Kernel, supervisor?: WorkerSupervisor, i
     if (Date.now() - checked < 60_000) return;
     checked = Date.now();
     await checkDueSources(kernel);
+    // Beside the health check: the tables extracts copy, read again every few hours (decision 0026 §3).
+    await readDueSchemas(kernel);
   };
   /** Sign-ins and links that have run out are useless already. Clearing them can wait a minute. */
   const sweep = async () => {

@@ -5,6 +5,7 @@ import { Type } from "typebox";
 import { reader } from "../kernel/data/query/reader.js";
 import { runQuery } from "../kernel/data/query/run.js";
 import { scopeFor } from "../kernel/data/rows.js";
+import { findingMarks } from "../kernel/data/source-versions.js";
 import { access, findWorkspace } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { checkWorkspaceModel, workspaceModelGraph } from "../kernel/models.js";
@@ -67,6 +68,26 @@ const ExtractCheck = Type.Object(
   { description: "For an extract (decision 0018): its source table as a worker last read it." },
 );
 
+/** A change in a data source that marks a model (decision 0026 §6). */
+export const FindingMarkSchema = Type.Object(
+  {
+    id: Type.String({ description: "The finding." }),
+    source: Type.String({ description: "The data source that changed." }),
+    table: Type.String({ description: "Its table." }),
+    extract: Type.String({ description: "The extract the change breaks." }),
+    is: Type.Union([Type.Literal("extract"), Type.Literal("breaks")], {
+      description:
+        "`extract`: this is the extract the change breaks. `breaks`: a SQL model downstream that Postgres refuses against the changed table.",
+    }),
+    headline: Type.String({ description: "The finding in one sentence." }),
+    text: Type.String({ description: "What to say on this model, as every place says it." }),
+  },
+  {
+    description:
+      "An open finding of the data source's schema history that names this model: read `GET …/data-source-schemas/*` for the whole of it.",
+  },
+);
+
 export const ModelGraphSchema = Type.Object({
   models: Type.Array(
     Type.Object({
@@ -101,6 +122,7 @@ export const ModelGraphSchema = Type.Object({
         ),
       ),
       draft: Type.Boolean({ description: "Whether a draft changes it. Only with `drafts`." }),
+      finding: Type.Optional(FindingMarkSchema),
     }),
   ),
   edges: Type.Array(
@@ -141,8 +163,18 @@ export const modelRoutes =
           response: { 200: ModelGraphSchema },
         },
       },
-      async ({ params, query }) =>
-        workspaceModelGraph(db, params.w, { drafts: query.drafts === true }),
+      async ({ params, query }) => {
+        const graph = await workspaceModelGraph(db, params.w, { drafts: query.drafts === true });
+        // What a change in a data source breaks, marked on the extract and the models (#597).
+        const marks = await findingMarks(db, params.w);
+        return {
+          ...graph,
+          models: graph.models.map((node) => {
+            const finding = marks.get(node.path);
+            return finding ? { ...node, finding } : node;
+          }),
+        };
+      },
     );
 
     app.post(
@@ -177,6 +209,7 @@ export const modelRoutes =
                   "the database (a `*`), or the SQL could not be read.",
               }),
               extract: Type.Optional(ExtractCheck),
+              finding: Type.Optional(FindingMarkSchema),
               preview: Type.Object(
                 {
                   timeoutSeconds: Type.Integer({
@@ -224,7 +257,8 @@ export const modelRoutes =
           body: body.body as unknown as ModelBody,
           ...(body.renamedFrom !== undefined ? { renamedFrom: body.renamedFrom } : {}),
         });
-        return { ...checked, preview };
+        const finding = (await findingMarks(db, params.w)).get(body.path);
+        return { ...checked, ...(finding ? { finding } : {}), preview };
       },
     );
 

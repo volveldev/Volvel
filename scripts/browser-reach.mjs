@@ -117,8 +117,9 @@ export const TAGS = {
     // An extract's editor (#527): a source's tables and a preview, read by a worker, and the
     // table picker it shares with a data source's page.
     `${ROUTE}source-reads\\.ts$`,
-    // A whole schema read in parts (#607).
-    "^apps/control-plane/src/kernel/data/(source-descriptions|schema-reads)\\.ts$",
+    // A whole schema read in parts (#607), and kept as versions with what a change breaks (#597).
+    `${ROUTE}source-schemas\\.ts$`,
+    "^apps/control-plane/src/kernel/data/(source-descriptions|schema-reads|source-versions)\\.ts$",
     `${CONSOLE}kit/SourceTableList\\.tsx$`,
     "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",
     // A backfill's range and slices (decision 0019 §6), and a model's partitions (decision 0021).

@@ -535,7 +535,15 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["worker protocol"],
           params: TaskParams,
           body: Type.Object({
-            error: Type.Object({ message: Type.String({ maxLength: 8000 }) }),
+            error: Type.Object({
+              message: Type.String({ maxLength: 8000 }),
+              described: Type.Optional(
+                Type.Unknown({
+                  description:
+                    "For an extract whose check found its table changed: the table as the check read it in the snapshot, or null when it was gone (decision 0026 §3).",
+                }),
+              ),
+            }),
           }),
           response: { 204: NoContent },
         },
@@ -544,8 +552,16 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         // The task's own connection is the one thing it was given.
         const task = await heldTask(db, worker, params.id);
         const known = await taskValues(kernel, db, task);
+        const described = body.error.described;
+        const kept =
+          described !== undefined &&
+          task.kind === "extract" &&
+          Buffer.byteLength(JSON.stringify(described)) <= MAX_RESULT_BYTES;
         await endTask(kernel, worker, params.id, {
-          error: { message: redactText(body.error.message, known) },
+          error: {
+            message: redactText(body.error.message, known),
+            ...(kept ? { described } : {}),
+          },
         });
         return reply.code(204).send(null);
       },

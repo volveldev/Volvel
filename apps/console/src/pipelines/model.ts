@@ -360,6 +360,23 @@ export interface ModelCheckAnswer {
     /** What the deploy review will say of its types. */
     lines: string[];
   };
+  /**
+   * A change found in a data source that names this model (decision 0026 §6): the extract it
+   * breaks, or a SQL model downstream Postgres refuses against the changed table.
+   */
+  finding?: SourceFindingMark;
+}
+
+/** A finding of a data source's schema history, as it marks a model (#597). */
+export interface SourceFindingMark {
+  id: string;
+  source: string;
+  table: string;
+  extract: string;
+  is: "extract" | "breaks";
+  headline: string;
+  /** What to say on this model, as every place says it. */
+  text: string;
 }
 
 /** The names a problem suggests in place of a table that is not there: "Did you mean "a" or "b"?" */

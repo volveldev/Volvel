@@ -212,6 +212,18 @@ export const COMMANDS = [
   ),
 
   entry(
+    "sources",
+    REPOSITORY,
+    "sources [<path>] --tenant <slug> --workspace <slug> [--table <name>] [--json]",
+    "List the workspace's data sources, with how many of their tables workers have read and the changes found that break an extract. With a path: that source's tables as last read, each table's history of changes, newest first, and what a change breaks, with the SQL models downstream in Postgres's words. Nothing of this is in the repository: it is the instance's record of the databases bound there.",
+  ),
+  entry(
+    "sources",
+    REPOSITORY,
+    "sources read <path> --tenant <slug> --workspace <slug> [--table <name>]",
+    "Ask a worker of the source's pool to read its tables again, or the one named, and wait up to 30 seconds for the answer, as a deploy does. What it finds is kept in the source's history.",
+  ),
+  entry(
     "runs",
     "See what ran",
     "runs --tenant <slug> --workspace <slug> [run id] [--json]",
