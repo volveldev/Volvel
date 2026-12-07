@@ -4,7 +4,7 @@ import { useLoad } from "../api.ts";
 import { useMay } from "../kit/Can.tsx";
 import { useWide, WIDE } from "../kit/layout.tsx";
 import { useReferences } from "../kit/references.tsx";
-import { BackfillSheet, MAY_NOT_RUN_BACKFILL } from "./Backfill.tsx";
+import { BackfillSheet, type BackfillStart, MAY_NOT_RUN_BACKFILL } from "./Backfill.tsx";
 import {
   buildPipeline,
   factsOf,
@@ -34,7 +34,8 @@ export function useModelBackfill(
   incremental: boolean;
   offered: boolean;
   mayRun: boolean;
-  open: (initial?: { from: string; to: string }) => void;
+  /** Opens the sheet, on these days, and on another model than `path` (a row of the grid). */
+  open: (initial?: BackfillStart, model?: string) => void;
   sheet: ReactNode;
 } {
   const wide = useWide(WIDE.rail);
@@ -48,7 +49,8 @@ export function useModelBackfill(
   const [state, setState] = useState<{
     open: boolean;
     opening: number;
-    initial?: { from: string; to: string } | undefined;
+    initial?: BackfillStart | undefined;
+    model?: string | undefined;
   }>({ open: false, opening: 0 });
 
   const pipeline = useMemo(
@@ -64,19 +66,24 @@ export function useModelBackfill(
         : undefined,
     [deployed.data, resources.data, tables.data, runner.data, runner.error],
   );
-  const node = pipeline?.nodes.get(path);
-  const incremental = node?.kind === "model" && Boolean(node.incremental);
+  const isIncremental = (one: string) => {
+    const node = pipeline?.nodes.get(one);
+    return node?.kind === "model" && Boolean(node.incremental);
+  };
+  const incremental = isIncremental(path);
+  const chosen = state.model ?? path;
   return {
     incremental,
     offered: incremental && wide,
     mayRun,
-    open: (initial) => setState((was) => ({ open: true, opening: was.opening + 1, initial })),
+    open: (initial, model) =>
+      setState((was) => ({ open: true, opening: was.opening + 1, initial, model })),
     sheet: pipeline ? (
       <BackfillSheet
         root={root}
         link={link}
         pipeline={pipeline}
-        model={incremental ? path : undefined}
+        model={isIncremental(chosen) ? chosen : undefined}
         opening={state.opening}
         open={state.open}
         onClose={() => setState((was) => ({ ...was, open: false }))}

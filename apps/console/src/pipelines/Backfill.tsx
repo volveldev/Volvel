@@ -28,6 +28,13 @@ import { type BackfillRange, rangeWords, sliceDays } from "./runs.ts";
 
 export type SliceGrain = BackfillRange["slice"];
 
+/** What a backfill opens on, when it is not the last 7 days of the model alone. */
+export interface BackfillStart {
+  from: string;
+  to: string;
+  downstream?: boolean | undefined;
+}
+
 /** What `POST …/models/run` with `check: true` answers. */
 export interface BackfillPlan {
   range: BackfillRange | null;
@@ -180,8 +187,11 @@ export function BackfillSheet({
   /** The graph shows drafts: a backfill runs what is deployed. */
   drafts: boolean;
   mayRun: boolean;
-  /** Days to open on: the partition grid's cells (#529). Left out, the last 7 days. */
-  initial?: { from: string; to: string } | undefined;
+  /**
+   * Days to open on, and whether what reads it runs too: the partition grid's cells (#529). Left
+   * out, the last 7 days, the model alone.
+   */
+  initial?: BackfillStart | undefined;
 }) {
   const node = model ? rest.pipeline.nodes.get(model) : undefined;
   if (!node) return null;
@@ -210,7 +220,7 @@ function BackfillForm({
   impactOf: (paths: string[]) => ImpactTable[];
   drafts: boolean;
   mayRun: boolean;
-  initial?: { from: string; to: string } | undefined;
+  initial?: BackfillStart | undefined;
   onClose: () => void;
 }) {
   const start = initial ?? quickRange("week");
@@ -218,7 +228,7 @@ function BackfillForm({
   const [to, setTo] = useState(start.to);
   // A partitioned model's slice is its grain, and no other is offered (decision 0021 §3).
   const [slice, setSlice] = useState<SliceGrain>(node.partition ?? "day");
-  const [downstream, setDownstream] = useState(false);
+  const [downstream, setDownstream] = useState(initial?.downstream === true);
   const [checked, setChecked] = useState<Checked>({ state: "idle" });
   const [starting, setStarting] = useState(false);
   const [refused, setRefused] = useState<string>();

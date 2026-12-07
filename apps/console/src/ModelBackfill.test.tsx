@@ -110,7 +110,10 @@ function FromGrid() {
   const backfill = useModelBackfill(root, link, "sales/daily");
   return (
     <>
-      <button type="button" onClick={() => backfill.open({ from: "2026-02-01", to: "2026-02-03" })}>
+      <button
+        type="button"
+        onClick={() => backfill.open({ from: "2026-02-01", to: "2026-02-03", downstream: true })}
+      >
         Run these days
       </button>
       {backfill.sheet}
@@ -118,7 +121,7 @@ function FromGrid() {
   );
 }
 
-test("the partition grid opens it on the days chosen", async () => {
+test("the partition grid opens it on the days chosen, with what reads it when asked", async () => {
   show(<FromGrid />);
   await waitFor(() => expect(checks).toHaveLength(0));
   // The pipeline loads before the sheet can open on it.
@@ -127,6 +130,9 @@ test("the partition grid opens it on the days chosen", async () => {
   const sheet = await screen.findByRole("dialog", { name: "Backfill sales/daily" });
   expect(within(sheet).getByLabelText("From")).toBeTruthy();
   await waitFor(() =>
-    expect(checks.at(-1)).toMatchObject({ range: { from: "2026-02-01", to: "2026-02-03" } }),
+    expect(checks.at(-1)).toMatchObject({
+      range: { from: "2026-02-01", to: "2026-02-03" },
+      downstream: true,
+    }),
   );
 });
