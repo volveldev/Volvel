@@ -72,6 +72,7 @@ import { Time } from "../kit/Time.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
 import { type CreateConfig, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { DerivedPartitions } from "../pipelines/DerivedPartitions.tsx";
 import {
   DerivedFacts,
   DerivedHistory,
@@ -2090,7 +2091,7 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   useEditedObject("This table", root, "table", name);
   // A new model is a draft of the workspace's resources: offered only with resource:write (#494).
   const may = useMay(root, "resource:write");
-  const [asked, setView] = useUrlParam<"rows" | "definition" | "history" | "tests">(
+  const [asked, setView] = useUrlParam<"rows" | "definition" | "history" | "partitions" | "tests">(
     "view",
     "rows",
     { push: true },
@@ -2130,7 +2131,13 @@ export function TableView({ root, name, link }: { root: string; name: string; li
   const retired = data.status === "retired";
   // A derived table also has its history and its tests (#408); any other table opens its rows there.
   const derived = Boolean(data.builtBy) && !retired;
-  const view = !derived && (asked === "history" || asked === "tests") ? "rows" : asked;
+  // A partitioned one has its partitions too (#529); a table that is not has no grid.
+  const partition = derived ? data.model?.partition : undefined;
+  const view =
+    (!derived && (asked === "history" || asked === "tests")) ||
+    (asked === "partitions" && !partition)
+      ? "rows"
+      : asked;
   const active = data.columns.filter((column) => column.status === "active");
   // The definition shows what the draft would make it; the rows are what is deployed.
   const defined =
@@ -2149,11 +2156,13 @@ export function TableView({ root, name, link }: { root: string; name: string; li
     </button>
   );
   const tabs = onlyDraft ? null : (
-    <div className="flex shrink-0 flex-wrap gap-1">
+    // A phone wraps the tabs: a derived table that is partitioned has five.
+    <div className="flex max-w-full shrink-0 flex-wrap gap-1">
       {tab("rows", "Rows")}
       {/* A derived table's columns come from its model's SELECT: there is nothing to define here. */}
       {tab("definition", derived ? "Schema" : "Definition")}
       {derived ? tab("history", "History") : null}
+      {partition ? tab("partitions", "Partitions") : null}
       {derived ? tab("tests", "Tests") : null}
     </div>
   );
@@ -2287,10 +2296,20 @@ export function TableView({ root, name, link }: { root: string; name: string; li
             ...SYSTEM_COLUMNS,
           ]}
         />
-      ) : retired ? null : derived && data.builtBy && (view === "history" || view === "tests") ? (
+      ) : retired ? null : derived &&
+        data.builtBy &&
+        (view === "history" || view === "tests" || view === "partitions") ? (
         // The one scroller of this tab, as the definition's is.
         <div className="min-h-0 flex-1 overflow-auto">
-          {view === "history" ? (
+          {view === "partitions" && partition ? (
+            <DerivedPartitions
+              root={root}
+              link={link}
+              builtBy={data.builtBy}
+              grain={partition}
+              by={data.model?.incremental?.by}
+            />
+          ) : view === "history" ? (
             <DerivedHistory
               link={link}
               builtBy={data.builtBy}

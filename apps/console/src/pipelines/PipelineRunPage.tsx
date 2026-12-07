@@ -50,7 +50,9 @@ import { useStreamConnected } from "../stream.ts";
 import { rowsWritten, startedBy, TestResultItem, testsSaid } from "./DerivedTable.tsx";
 import type { DrawnGraph } from "./graph.ts";
 import { folderOf } from "./model.ts";
+import { PartitionGrid } from "./PartitionGrid.tsx";
 import { FitsWhenChanged, usePipelineLayout } from "./PipelineGraph.tsx";
+import { gridOfRun } from "./partitions.ts";
 import {
   askedFor,
   CANCEL_PIPELINE_RUN,
@@ -61,6 +63,7 @@ import {
   type PipelineRun,
   type PipelineRunDetail,
   poolWords,
+  rangeWords,
   retriedModels,
   sliceDays,
 } from "./runs.ts";
@@ -114,8 +117,13 @@ function PipelineRunView({
   const [, tenantId, workspaceId] = /^\/tenants\/([^/]+)\/workspaces\/([^/]+)/.exec(root) ?? [];
   useRecordRecent(tenantId, workspaceId, found.data ? "pipeline_run" : undefined, id);
   // List or graph: in the address, so a reload or a link keeps it. A phone has both, as a flow
-  // run's page has (#506), and opens on the list, as every width does.
-  const [view, setView] = useUrlParam<"list" | "graph">("view", "list");
+  // run's page has (#506), and opens on the list, as every width does. A backfill also has its
+  // slices as a grid of models by partitions (#529).
+  const [view, setView] = useUrlParam<"list" | "graph" | "slices">("view", "list");
+  const grid = useMemo(
+    () => (found.data ? gridOfRun(found.data.pipelineRun, found.data.modelRuns) : undefined),
+    [found.data],
+  );
 
   if (found.error?.status === 404 && !found.data) {
     return <NotFound home={`${link}/runs?kind=model`} homeLabel="Go to the runs of models" />;
@@ -175,8 +183,8 @@ function PipelineRunView({
       <div className="flex flex-col gap-4 3xl:grid 3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 3xl:items-start">
         <div className="min-w-0">
           <Tabs
-            value={view}
-            onChange={(next) => setView(next === "list" ? undefined : (next as "graph"))}
+            value={view === "slices" && !grid ? "list" : view}
+            onChange={(next) => setView(next === "list" ? undefined : (next as "graph" | "slices"))}
             label="Views of this run"
             tabs={[
               {
@@ -203,6 +211,35 @@ function PipelineRunView({
                   </div>
                 ),
               },
+              ...(grid
+                ? [
+                    {
+                      id: "slices",
+                      label: "Slices",
+                      content: (
+                        <div className="pt-3">
+                          <PartitionGrid
+                            label="The slices of this backfill, by model"
+                            grain={grid.grain}
+                            columns={grid.columns}
+                            rows={grid.rows}
+                            root={root}
+                            link={link}
+                            // On this page, a slice's run is this run's: it stays on the grid.
+                            runHref={(cell) =>
+                              `${link}/pipeline-runs/${id}/models/${cell.modelRunId}${location.search}`
+                            }
+                            heading={
+                              <span className="text-meta text-ink-muted">
+                                {run.range ? rangeWords(run.range) : null}, newest first
+                              </span>
+                            }
+                          />
+                        </div>
+                      ),
+                    },
+                  ]
+                : []),
             ]}
           />
         </div>

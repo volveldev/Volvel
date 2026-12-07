@@ -61,6 +61,9 @@ export interface DerivedTableFacts {
   incremental?: { by: string; lookback?: string | number };
   /** For a history: its current versions and its closed ones (decision 0020 §9). */
   versions?: { current: number; closed: number };
+  /** The grain of its partitions, and how many it keeps, when it is partitioned (decision 0021). */
+  partition?: "day" | "week" | "month";
+  keep?: string;
   tests: ModelTest[];
   /** Where the model is kept, in the words every screen uses (#489). */
   keptIn: "repository" | "console";
@@ -179,6 +182,10 @@ export async function derivedTableFacts(
         }
       : {}),
     ...(writeMode === "history" && versions ? { versions: await versions() } : {}),
+    // Partitions are cut on `incremental.by`: without it, a model has none (decision 0021 §1).
+    ...(defined.incremental?.by && defined.partition
+      ? { partition: defined.partition, ...(defined.keep ? { keep: defined.keep } : {}) }
+      : {}),
     tests: defined.tests ?? [],
     // Where the model is kept: where it was last deployed from (#489).
     keptIn: resource

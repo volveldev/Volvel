@@ -347,7 +347,10 @@ export function ModelSettings({
         />
       </Part>
 
-      <Part label="Reads" problems={of(code ? "reads" : "incremental")}>
+      <Part
+        label="Reads"
+        problems={of(...(code ? ["reads"] : ["incremental", "partition", "keep"]))}
+      >
         {code ? (
           code.reads
         ) : inputs === undefined ? (
@@ -375,6 +378,18 @@ export function ModelSettings({
             readOnly={readOnly}
             columns={columns}
             options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
+            typeOf={typeOf}
+            change={change}
+          />
+        )}
+        {code ? null : (
+          <PartitionFields
+            key={`partition-${version}`}
+            mode={mode}
+            reads={reads}
+            partition={body.partition}
+            keep={body.keep}
+            readOnly={readOnly}
             typeOf={typeOf}
             change={change}
           />
@@ -906,7 +921,11 @@ function ReadsFields({
         onChange={(next) =>
           next === "new"
             ? set({ by: options[0]?.value ?? "" }, "reading only new rows")
-            : set(undefined, "reading all rows")
+            : // Partitions are ranges of `by`: they go with it (decision 0021 §1).
+              change(
+                { incremental: undefined, partition: undefined, keep: undefined },
+                "reading all rows",
+              )
         }
       />
       {on ? (
@@ -1004,6 +1023,153 @@ function ReadsFields({
               </p>
             </div>
           )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+const GRAINS: { value: "" | NonNullable<ModelBody["partition"]>; label: string }[] = [
+  { value: "", label: "Not partitioned" },
+  { value: "day", label: "By day" },
+  { value: "week", label: "By week, Monday to Sunday" },
+  { value: "month", label: "By month" },
+];
+
+/** How much a partitioned model keeps, as the YAML writes it: `24 months`. */
+const KEEP = /^([1-9][0-9]{0,3}) (day|week|month)s?$/;
+const KEEP_UNITS = [
+  { value: "day", label: "days" },
+  { value: "week", label: "weeks" },
+  { value: "month", label: "months" },
+];
+/** What "Keep only recent partitions" starts at, for each grain: about two years, or 90 days. */
+const KEEP_FIRST: Record<NonNullable<ModelBody["partition"]>, string> = {
+  day: "90 days",
+  week: "104 weeks",
+  month: "24 months",
+};
+
+/**
+ * Partitions of the derived table, and how many it keeps (decision 0021, #529): the YAML's
+ * `partition` and `keep`, field for field. Each is offered only where it applies, and says why
+ * where it does not (POLISH-010): a partition is a range of days of the column the model reads
+ * new rows by, written whole by a replace or a merge; `keep` counts partitions.
+ */
+function PartitionFields({
+  mode,
+  reads,
+  partition,
+  keep,
+  readOnly,
+  typeOf,
+  change,
+}: {
+  mode: WriteMode;
+  reads: IncrementalReads | undefined;
+  partition: ModelBody["partition"];
+  keep: string | undefined;
+  readOnly: boolean;
+  typeOf: (name: string) => string | undefined;
+  change: (next: ModelChange, label: string, key?: string) => void;
+}) {
+  const type = reads?.by ? typeOf(reads.by) : undefined;
+  // Why it cannot be partitioned, when it cannot. A type not known yet is the deploy's to check.
+  const held =
+    mode === "history"
+      ? "A history is never partitioned: its versions are kept in the order they change, not rewritten a partition at a time."
+      : mode === "append"
+        ? "A partitioned model replaces or merges the rows of each partition it writes: adding rows cannot rewrite one. Replace or merge to partition it."
+        : !reads
+          ? "A partition is a range of days of the column it reads new rows by: read only new rows by a date or a timestamp to partition it."
+          : type !== undefined && type !== "unknown" && !TIMES.has(type)
+            ? `It reads new rows by ${reads.by}, a ${type}: a partition is a range of days, so it needs a date or a timestamp to read by.`
+            : undefined;
+  const lookback = lookbackWords(reads?.lookback);
+  const parts = keep ? KEEP.exec(keep) : null;
+  const amount = parts ? Number(parts[1]) : 0;
+  const unit = parts ? (parts[2] as string) : (partition ?? "month");
+  const setKeep = (next: string | undefined, label: string, key?: string) =>
+    change({ keep: next }, label, key);
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <SelectField
+        name="partition"
+        label="Partitions"
+        value={partition ?? ""}
+        options={GRAINS}
+        // Held, it can still be taken out: the check refuses what it cannot be.
+        disabled={readOnly || (held !== undefined && !partition)}
+        {...(held && partition ? { error: held } : {})}
+        hint={
+          held && !partition
+            ? held
+            : partition && reads
+              ? `Each run rewrites whole partitions: from the start of the ${partition} that holds the highest ${reads.by}, less ${lookback}. A backfill runs a ${partition} at a time, and its table's page shows how each one went. Rows with no ${reads.by} belong to none.`
+              : "Cut its table into ranges of days of the column it reads new rows by, each written whole and recorded: a backfill can rewrite one month and nothing else."
+        }
+        onChange={(next) =>
+          next
+            ? change(
+                { partition: next as NonNullable<ModelBody["partition"]> },
+                "the change to its partitions",
+              )
+            : change({ partition: undefined, keep: undefined }, "taking its partitions out")
+        }
+      />
+      <CheckboxField
+        name="keep"
+        label="Keep only recent partitions"
+        checked={keep !== undefined}
+        disabled={readOnly || (!partition && keep === undefined)}
+        hint={
+          partition
+            ? "Each run first deletes the rows before the first day of the oldest partition kept. The deploy review says how many rows that is. Taking it out deletes nothing more."
+            : "Partition its table to keep only recent partitions: they are what it counts."
+        }
+        onChange={(on) =>
+          setKeep(
+            on ? KEEP_FIRST[partition ?? "month"] : undefined,
+            on ? "keeping only recent partitions" : "keeping every partition",
+          )
+        }
+      />
+      {keep !== undefined && partition ? (
+        <div className="flex min-w-0 flex-wrap items-end gap-2 ps-6">
+          <div className="min-w-0 flex-[1_1_6rem]">
+            <NumberField
+              name="keep-amount"
+              label="Keep the last"
+              value={amount || undefined}
+              min={1}
+              max={9999}
+              required
+              disabled={readOnly}
+              onChange={(next) =>
+                setKeep(
+                  `${Math.min(9999, Math.max(1, Math.round(next ?? 1)))} ${unit}${(next ?? 1) === 1 ? "" : "s"}`,
+                  "the change to how much it keeps",
+                  "keep",
+                )
+              }
+            />
+          </div>
+          <div className="min-w-0 flex-[1_1_6rem]">
+            <SelectField
+              name="keep-unit"
+              label="Keep the last, in"
+              labelHidden
+              value={unit}
+              options={KEEP_UNITS}
+              disabled={readOnly}
+              onChange={(next) =>
+                setKeep(
+                  `${amount || 1} ${next}${(amount || 1) === 1 ? "" : "s"}`,
+                  "the change to how much it keeps",
+                )
+              }
+            />
+          </div>
         </div>
       ) : null}
     </div>

@@ -84,6 +84,72 @@ export function modelRunState(status: string): State | (string & {}) {
   }
 }
 
+/**
+ * A partition's state as the server says it (decision 0021 §5): how the last run that wrote it
+ * ended, a run going over it, or "Built, no record" and "never run". In a backfill's grid a
+ * slice's cell is its model run's status, so `blocked` and `skipped` may be given too.
+ */
+export type PartitionState =
+  | "succeeded"
+  | "failed"
+  | "tests_failed"
+  | "cancelled"
+  | "waiting"
+  | "queued"
+  | "running"
+  | "built_no_record"
+  | "never_run"
+  | "blocked"
+  | "skipped";
+
+/**
+ * The state a partition is shown in: a run's words, as `modelRunState` says them (a partition's
+ * last run failed its tests is "Tests failing", as that run's row says), and the two a partition
+ * has of its own.
+ */
+export const partitionState = (state: string): State | (string & {}) => modelRunState(state);
+
+/** Every state a partition's cell is drawn in, in the order the grid's legend lists them. */
+export const PARTITION_STATES: readonly State[] = [
+  "succeeded",
+  "failed",
+  "tests_failing",
+  "running",
+  "queued",
+  "canceled",
+  "blocked",
+  "built_no_record",
+  "never_run",
+];
+
+/** What a partition's state means for its rows, said beside its pill. */
+export function partitionSentence(state: string): string {
+  switch (partitionState(state)) {
+    case "succeeded":
+      return "Its last run wrote it.";
+    case "failed":
+      return "Its last run failed and changed nothing: it keeps the rows it had.";
+    case "tests_failing":
+      return "Its last run's tests failed, so that run's rows were not kept: it keeps the rows it had.";
+    case "canceled":
+      return "Its last run was canceled before it ended: it keeps the rows it had.";
+    case "queued":
+      return "A run will write it, after what runs before it.";
+    case "running":
+      return "A run is writing it now. Readers see its rows as they were until the run ends.";
+    case "blocked":
+      return "A model it reads did not succeed for these days, so it did not run.";
+    case "skipped":
+      return "Its model is paused, so it did not run.";
+    case "built_no_record":
+      return "It has rows that no run recorded: written before the model was partitioned, by a full refresh, or copied by a clone or an import.";
+    case "never_run":
+      return "No run has written it, and it holds no rows.";
+    default:
+      return "";
+  }
+}
+
 /** What a model's status is worked out from. Each part comes from the server. */
 export interface ModelFacts {
   /** The model's run that has not ended, if one has been started. */
