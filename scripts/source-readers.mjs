@@ -49,6 +49,7 @@ export const ALWAYS = [
   "apps/control-plane/src/path-lookups.test.ts",
   "apps/control-plane/src/platform-events.test.ts",
   "apps/control-plane/src/product-words.test.ts",
+  "apps/control-plane/src/rows-dialect.test.ts",
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
   "packages/manifest/src/name.test.ts",
@@ -114,6 +115,7 @@ export const WHEN = {
   "apps/control-plane/src/commands.test.ts": ["apps/control-plane/src/"],
   "packages/compose/src/compose.test.ts": ["packages/sdk/"],
   "packages/worker/src/host.test.ts": ["packages/worker/src/"],
+  "packages/worker/src/load.test.ts": ["packages/worker/src/", "packages/manifest/"],
   "packages/worker/src/worker.test.ts": ["packages/worker/src/"],
   // They read the docs, as written or as built.
   "apps/console/src/help/Help.test.tsx": ["packages/docs/"],

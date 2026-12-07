@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openSourceReader, type ServedSource, type SourceRow } from "./source.js";
+import { openSourceReader, type ServedPostgres, type SourceRow } from "./source.js";
 
 /**
  * The worker's reader of a data source (decision 0018 §3), on a database of its own on the dev
@@ -14,7 +14,7 @@ const adminUrl = new URL(
 const name = `test_source_${randomBytes(6).toString("hex")}`;
 const reader = `${name}_reader`;
 const password = randomBytes(12).toString("hex");
-let source: ServedSource;
+let source: ServedPostgres;
 
 async function admin<T>(database: string, work: (db: pg.Client) => Promise<T>): Promise<T> {
   const url = new URL(adminUrl);
@@ -106,6 +106,25 @@ describe("a worker's reader of a Postgres data source", () => {
       expect(column("state")).toMatchObject({ type: "order_state", typtype: "e" });
       expect(column("tries")).toMatchObject({ type: "int4", domain: "positive_int" });
       expect(column("tags")).toMatchObject({ type: "_text", category: "A" });
+    } finally {
+      await read.close();
+    }
+  });
+
+  test("lists the schema's tables by name, a part at a time, with the size of each one's description (#607)", async () => {
+    const read = openSourceReader("old-records", source);
+    try {
+      const every = await read.list({ most: 1000 });
+      const names = every.map((table) => table.name);
+      expect(names).toEqual([...names].sort());
+      // Its size is about its description's, as JSON.
+      const size = every.find((table) => table.name === "visits")?.size ?? 0;
+      const json = JSON.stringify((await read.describe(["visits"]))[0]).length;
+      expect(size).toBeGreaterThanOrEqual(json * 0.9);
+      expect(size).toBeLessThanOrEqual(json * 1.2);
+      const first = await read.list({ most: 1 });
+      const rest = await read.list({ after: first[0]?.name as string, most: 1000 });
+      expect([...first, ...rest]).toEqual(every);
     } finally {
       await read.close();
     }
@@ -239,6 +258,66 @@ describe("a worker's reader of a Postgres data source", () => {
       await expect(all(gone.chunks)).rejects.toThrow("is gone or changed since the last deploy");
       // The connection is usable again after a read that failed.
       expect(await read.sample("visits", [{ name: "id" }], 1)).toEqual([["1"]]);
+    } finally {
+      await read.close();
+    }
+  });
+
+  test("a kind of database this worker has no reader for is refused in words that name it", () => {
+    for (const [served, title] of [
+      [
+        {
+          connector: "mysql",
+          host: "db",
+          port: 3306,
+          database: "shop",
+          user: "reader",
+          tls: "verify",
+        },
+        "MySQL",
+      ],
+      [
+        {
+          connector: "sqlserver",
+          host: "db",
+          port: 1433,
+          database: "ledger",
+          schema: "dbo",
+          tls: "verify",
+          signIn: { kind: "sql-login", user: "reader" },
+        },
+        "SQL Server",
+      ],
+    ] as const) {
+      expect(() => openSourceReader("vetsupply", served)).toThrow(
+        `This worker does not read ${title} data sources, so it cannot read "vetsupply". Run a worker of a release that reads ${title}.`,
+      );
+    }
+  });
+
+  test("a column is compared in the platform's terms: the same column type and conversion pass (#606)", async () => {
+    const read = openSourceReader("old-records", source);
+    try {
+      // The deploy read `id` as int4 and `doc` as json: each is the same column type now (int8,
+      // jsonb), with the same conversion, so the read goes on.
+      const same = read.read("visits", [{ name: "id" }], {
+        expect: [
+          { name: "id", type: "int4", column: "integer", conversion: null },
+          { name: "doc", type: "json", column: "json", conversion: null },
+          { name: "local", type: "timestamp", column: "timestamp", conversion: "zone" },
+        ],
+      });
+      expect((await all(same.chunks)).rows).toHaveLength(120);
+      // `amount` was varchar (text) when deployed, and is numeric (number) now.
+      const retyped = read.read("visits", [{ name: "id" }], {
+        expect: [{ name: "amount", type: "varchar", column: "text", conversion: null }],
+      });
+      await expect(all(retyped.chunks)).rejects.toThrow("is gone or changed since the last deploy");
+      // `at` was a time without a zone, read in one; it is timestamptz now, read as it is.
+      const zoned = read.read("visits", [{ name: "at" }], {
+        expect: [{ name: "at", type: "timestamp", column: "timestamp", conversion: "zone" }],
+      });
+      await expect(all(zoned.chunks)).rejects.toThrow("is gone or changed since the last deploy");
     } finally {
       await read.close();
     }

@@ -16,7 +16,7 @@ import { checkModels, checkQuery, QueryRefused } from "@volvel/sql";
 import type { Trx } from "./audit.js";
 import { applyTable, loadCatalog, retireTable } from "./data/apply.js";
 import { applyDerivedTable } from "./data/derived.js";
-import { describedForDeploy } from "./data/source-descriptions.js";
+import { describedForDeploy, keepBuiltFrom } from "./data/source-descriptions.js";
 import type { DataStores } from "./data/stores.js";
 import { badRequest } from "./errors.js";
 import { modelIssue } from "./models.js";
@@ -300,7 +300,13 @@ function modelHook(data: DataStores): KindHook {
         ? source === undefined
         : !isCodeModel(body) &&
           (await readsUnbuiltModel(trx, db, resource, graph.models[0]?.inputs ?? []));
-      if (!waits) await applyDerivedTable(db, store.role, resource, source);
+      if (!waits) {
+        await applyDerivedTable(db, store.role, resource, source?.table);
+        // Its runs read the source as this deploy read it (#606).
+        if (source && isExtractModel(body)) {
+          await keepBuiltFrom(trx, resource, body.extract, source);
+        }
+      }
       // Its partitions' records hold for one grain: another, or none, starts them again from
       // the rows there are (decision 0021 §2, §5). No row of its table changes.
       await trx

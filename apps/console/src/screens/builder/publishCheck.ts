@@ -552,7 +552,7 @@ export function problemWords(problem: { path: string; message: string }, body: I
   else if (required) what = `needs ${wordsOfKey(required[1] ?? "")}`;
   else if (/^must NOT have additional properties$/.test(problem.message))
     what = "has a setting it does not take";
-  else if (/^must be equal to one of the allowed values$/.test(problem.message))
+  else if (/^must be (equal to one of the allowed values|one of ".*")$/.test(problem.message))
     what = `has ${last ? wordsOfKey(last) : "a value"} that is not one of the choices`;
   else what = problem.message;
   return place ? `${place}: ${what}` : what;

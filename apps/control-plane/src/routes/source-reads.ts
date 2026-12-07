@@ -8,6 +8,7 @@ import {
 } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
 import { Type } from "typebox";
+import { schemaReadParts, schemaReadRequest } from "../kernel/data/schema-reads.js";
 import {
   editorReadWait,
   lastDescriptions,
@@ -53,7 +54,10 @@ const Reading = Type.Object(
         "reads the source's connector.",
     }),
   },
-  { description: "The latest read of the source's tables asked by the editor, while it is news." },
+  {
+    description:
+      "The latest read of the source's tables asked by the editor, while it is news. A whole schema is read in parts (#607): while they go, `taskId` is the part to follow; once they have all ended, the read's own task.",
+  },
 );
 
 /**
@@ -115,6 +119,24 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           error === noWorkerForSource(source, pool) ||
           (now.connector !== null && error === noSourceReaderWords(now.pool, now.connector)),
       };
+    };
+
+    /**
+     * A whole schema's read, as its parts have gone (#607): the first part that failed, else the
+     * first still going, else the read's own task. Each part not taken in the editor's wait is
+     * given up, as the read's own task is.
+     */
+    const schemaReadOf = async (head: TaskRow, source: string) => {
+      const first = await givenUp(head, source);
+      if (first.status !== "succeeded") return first;
+      const parts = await Promise.all(
+        (await schemaReadParts(db, first)).map((part) => givenUp(part, source)),
+      );
+      return (
+        parts.find((part) => part.status === "failed") ??
+        parts.find((part) => part.status === "queued" || part.status === "running") ??
+        first
+      );
     };
 
     app.get(
@@ -194,12 +216,13 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .where("workspace_id", "=", params.w)
           .where("kind", "=", "describe-source")
           .where("subject", "=", path)
-          // The whole schema's reads: a deploy's and a preview's name their tables.
-          .where(sql<boolean>`not (request ? 'tables')`)
+          // The whole schema's reads: a deploy's and a preview's name their tables, and the
+          // parts of a whole schema's read name the read they are part of (#607).
+          .where(sql<boolean>`not (request ? 'tables') and not (request ? 'part')`)
           .orderBy("created_at", "desc")
           .limit(1)
           .executeTakeFirst()) as TaskRow | undefined;
-        const latest = asked ? await givenUp(asked, path) : undefined;
+        const latest = asked ? await schemaReadOf(asked, path) : undefined;
         const newest = tables.reduce<Date | null>(
           (most, one) => (most === null || one.at > most ? one.at : most),
           null,
@@ -258,10 +281,11 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           summary: "Ask a worker to read a data source's tables again",
           description:
             "Queues a task for a worker of the source's pool to read the columns of every table " +
-            "in the schema the source is bound to (decision 0018 §5). Follow it with " +
-            "`GET …/tasks/:id`, then read the tables with `GET …/data-source-reads/*`. With no " +
-            "worker to take it in 30 seconds, it fails, saying so. Audited as " +
-            "`data_source.described`.",
+            "in the schema the source is bound to (decision 0018 §5). The worker lists the " +
+            "schema's tables by name, then their columns are read in parts of at most 200 tables " +
+            "(#607). Follow the read with `GET …/data-source-reads/*`: its `reading` says the " +
+            "part to follow while they go. With no worker to take a part in 30 seconds, the " +
+            "read fails, saying so. Audited as `data_source.described`.",
           tags: ["data sources"],
           params: WildParams,
           response: { 202: Type.Object({ taskId: Id }) },
@@ -278,7 +302,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             pool,
             kind: "describe-source",
             subject: path,
-            request: { source: path },
+            request: schemaReadRequest(path),
           });
           await audit({
             action: "data_source.described",

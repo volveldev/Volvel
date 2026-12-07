@@ -11,6 +11,7 @@ import {
   EDITOR_READ_WAIT_MS,
   editorReadWait,
 } from "./kernel/data/source-descriptions.js";
+import { endTask } from "./kernel/execution/tasks.js";
 import { checkWorkspaceModel } from "./kernel/models.js";
 import { pruneOnce } from "./kernel/retention.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -485,6 +486,18 @@ describe("an external Postgres database as a data source", () => {
     }
   });
 
+  /** Asks for the whole schema to be read, and waits for its parts as the editor does (#607). */
+  const readWhole = async () => {
+    const asked = await alice.post(`${ws()}/data-source-reads/erp`);
+    expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+    for (let i = 0; i < 600; i++) {
+      const read = (await alice.get(`${ws()}/data-source-reads/erp`)).body;
+      if (read.reading === null || read.reading.status === "failed") return read;
+      await sleep(100);
+    }
+    throw new Error("the read did not end");
+  };
+
   test("the extract editor reads a source's tables, and a few rows of one, through a worker (#527)", async () => {
     const there = external.router.platform();
     await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea)`.execute(
@@ -512,10 +525,7 @@ describe("an external Postgres database as a data source", () => {
     };
     try {
       // The whole schema is read by a worker, and listed with what each column becomes.
-      const asked = await alice.post(`${ws()}/data-source-reads/erp`);
-      expect(asked.status).toBe(202);
-      expect((await ended(asked.body.taskId)).status).toBe("succeeded");
-      const read = (await alice.get(`${ws()}/data-source-reads/erp`)).body;
+      const read = await readWhole();
       expect(read).toMatchObject({
         bound: true,
         pool: null,
@@ -597,6 +607,121 @@ describe("an external Postgres database as a data source", () => {
     } finally {
       await sql`drop table if exists visit`.execute(there);
       await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+    }
+  });
+
+  test("a schema of 1,000 tables is read in parts, each a task's result can hold (#607)", async () => {
+    const there = external.router.platform();
+    const columns = Array.from({ length: 12 }, (_, at) => `, c${at} text`).join("");
+    const names = Array.from({ length: 1000 }, (_, at) => `wide_${String(at).padStart(4, "0")}`);
+    for (let at = 0; at < names.length; at += 100) {
+      await sql
+        .raw(
+          names
+            .slice(at, at + 100)
+            .map((name) => `create table ${name} (id int primary key${columns});`)
+            .join("\n"),
+        )
+        .execute(there);
+    }
+    await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+    try {
+      const read = await readWhole();
+      expect(read.reading).toBeNull();
+      const wide = read.items.filter((one: Any) => one.name.startsWith("wide_"));
+      expect(wide.map((one: Any) => one.name)).toEqual(names);
+      expect(wide.every((one: Any) => one.columns.length === 13 && one.key === "id")).toBe(true);
+      // One list of names, then parts of at most 200 tables, every one under a result's limit.
+      const asked = await t.db
+        .selectFrom("task")
+        .select(["request", "result"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "describe-source")
+        .orderBy("created_at", "desc")
+        .limit(6)
+        .execute();
+      const parts = asked.filter((one) => Array.isArray((one.request as Any).tables));
+      expect(parts.length).toBeGreaterThanOrEqual(5);
+      for (const part of parts) {
+        expect((part.request as Any).tables.length).toBeLessThanOrEqual(200);
+        expect(Buffer.byteLength(JSON.stringify(part.result))).toBeLessThan(256 * 1024);
+      }
+      // Tables gone are said from the full list of names, at any size.
+      await sql
+        .raw(
+          names
+            .slice(0, 3)
+            .map((name) => `drop table ${name};`)
+            .join("\n"),
+        )
+        .execute(there);
+      expect((await readWhole()).gone).toEqual(names.slice(0, 3));
+    } finally {
+      for (let at = 0; at < names.length; at += 100) {
+        await sql
+          .raw(`drop table if exists ${names.slice(at, at + 100).join(", ")}`)
+          .execute(there);
+      }
+      await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+    }
+  }, 120_000);
+
+  test("a whole schema's list goes on in parts, and a part not taken fails the read (#607)", async () => {
+    worker.stop();
+    await working;
+    await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+    try {
+      await t.db
+        .insertInto("data_source_description")
+        .values({
+          tenant_id: tenant,
+          workspace_id: dev,
+          source: "erp",
+          table_name: "was_there",
+          description: JSON.stringify({ name: "was_there", columns: [], key: null }),
+          described_at: new Date(),
+          task_id: null,
+        })
+        .execute();
+      const head = (await alice.post(`${ws()}/data-source-reads/erp`)).body.taskId as string;
+      // The first part of the list says there are more: its tables are asked for, and the rest.
+      await endTask(t.kernel, undefined, head, {
+        result: { names: ["a", "b"], sizes: [150_000, 100_000], more: true, at: "" },
+      });
+      const after = async () =>
+        (await t.db
+          .selectFrom("task")
+          .selectAll()
+          .where("workspace_id", "=", dev)
+          .where(sql<string>`request->>'part'`, "=", head)
+          .orderBy("created_at")
+          .orderBy("id")
+          .execute()) as Any[];
+      let parts = await after();
+      expect(parts.map((one) => one.request.tables ?? one.request.list)).toEqual(
+        expect.arrayContaining([["a"], ["b"], { after: "b" }]),
+      );
+      const reading = (await alice.get(`${ws()}/data-source-reads/erp`)).body.reading;
+      expect(reading.status).toBe("queued");
+      expect(parts.map((one) => one.id)).toContain(reading.taskId);
+      // The last part of the list: a table read before and in no part of it is gone.
+      const next = parts.find((one) => one.request.list) as Any;
+      await endTask(t.kernel, undefined, next.id, {
+        result: { names: ["c"], sizes: [300], more: false, at: "" },
+      });
+      parts = await after();
+      expect(parts).toHaveLength(4);
+      expect((await alice.get(`${ws()}/data-source-reads/erp`)).body.gone).toEqual(["was_there"]);
+      // A part no worker took in the editor's wait fails the read, saying so.
+      editorReadWait.ms = 0;
+      const said = (await alice.get(`${ws()}/data-source-reads/erp`)).body.reading;
+      expect(said).toMatchObject({ status: "failed", noWorker: true });
+      expect(parts.map((one) => one.id)).toContain(said.taskId);
+    } finally {
+      editorReadWait.ms = EDITOR_READ_WAIT_MS;
+      await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+      worker = new Worker({ url, token: workerToken, claimWaitSeconds: 1 });
+      working = worker.run();
     }
   });
 

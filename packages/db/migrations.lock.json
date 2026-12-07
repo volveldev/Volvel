@@ -132,5 +132,7 @@
   "0131_backfill.sql": "8752aac1740c36e8aaac3594f4a134e81b289a495f03b761c8de94389d283c17",
   "0132_extract_snapshot.sql": "68e6b1deda717712d7dcbecbd061d106192d3d04c0c117e3a1cf81fb8e0d7e45",
   "0133_model_partition.sql": "a2642de4d8aada74e8f07ed90086dba3d1535b5a3c78087c47c47c449bab34bb",
+  "0134_extract_built_from.sql": "1c94ad329864f03625b41f472a9318ea8717f4a761106bff4d8c20b47825217f",
+  "0135_data_source_connector.sql": "44c4508931cad5fe62bf15351f6a273296d0487ab8f8f0883d8790ffd8f2bfd7",
   "0136_worker_connectors.sql": "849e0a87ea3e2d3572c1792d31662548fcbf9e0f82c88f664241c1e423bcf8ec"
 }

@@ -1,5 +1,5 @@
 import type { Db, Trx } from "../audit.js";
-import { servedSource } from "../data/sources.js";
+import { servedSecret, servedSource } from "../data/sources.js";
 import type { Kernel } from "../kernel.js";
 import { pathNow } from "../resolve.js";
 import { revealSecret } from "../secrets.js";
@@ -137,7 +137,8 @@ export async function taskValues(
       path: await pathNow(db, task.workspace_id, source, "data_source").catch(() => source),
     };
     const served = await servedSource(kernel, db, id).catch(() => undefined);
-    if (served?.password) values.push(served.password);
+    const secret = served ? servedSecret(served) : undefined;
+    if (secret) values.push(secret);
   }
   return maskFor(values);
 }

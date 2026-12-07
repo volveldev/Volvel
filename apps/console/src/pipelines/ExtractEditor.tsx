@@ -102,13 +102,16 @@ export function useSourceReads(root: string, source: string | undefined) {
   const [asked, setAsked] = useState<{ source: string; taskId: string }>();
   const path = source ? `${root}/data-source-reads/${source}` : null;
   const pending = asked && asked.source === source ? asked.taskId : undefined;
+  // Whether the last answer said a read goes: a whole schema is read in parts (#607).
+  const [goes, setGoes] = useState(false);
   // While a read goes, the answer is asked again, so that one no worker took is given up on and said.
-  const read = useLoad<SourceReadAnswer>(path, { every: pending ? 3000 : undefined });
+  const read = useLoad<SourceReadAnswer>(path, { every: pending || goes ? 3000 : undefined });
   const data = read.stale ? undefined : read.data;
   const going =
     data?.reading && (data.reading.status === "queued" || data.reading.status === "running")
       ? data.reading.taskId
       : undefined;
+  useEffect(() => setGoes(going !== undefined), [going]);
   const following = pending ?? going;
   const reload = read.reload;
   const waiting = useTaskEnd(root, following, () => {

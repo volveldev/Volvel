@@ -335,6 +335,31 @@ test("a data source is declared with a path and a purpose, and saved as a draft 
   await screen.findByText("Draft");
 });
 
+test("a data source says which database it is, from the kind's list, and the sentence follows it (#587)", async () => {
+  show(<ResourceEditor root={root} link={link} kind="data_source" path={undefined} editable />);
+  const kind = (await screen.findByLabelText("What kind of database it is")) as HTMLSelectElement;
+  expect([...kind.options].map((option) => [option.value, option.text])).toEqual([
+    ["postgres", "PostgreSQL"],
+    ["mysql", "MySQL"],
+    ["sqlserver", "SQL Server"],
+  ]);
+  expect(
+    screen.getByText(/It is a PostgreSQL database, which Volvel reads and writes\./),
+  ).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Path of the new data source"), {
+    target: { value: "vetsupply" },
+  });
+  fireEvent.change(kind, { target: { value: "mysql" } });
+  expect(
+    screen.getByText(
+      /It is a MySQL database \(MySQL 8\.4 and later\), which Volvel reads and never writes to\./,
+    ),
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  await waitFor(() => expect(saved()).toBeTruthy());
+  expect(saved()?.body?.body).toEqual({ connector: "mysql" });
+});
+
 test("a draft someone else saved first offers to copy what was written before theirs is loaded", async () => {
   const before = globalThis.fetch;
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {

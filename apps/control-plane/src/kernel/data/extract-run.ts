@@ -5,6 +5,7 @@ import {
   type ModelBody,
   type ModelExtract,
   noSourceReaderWords,
+  sourceChanged,
 } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
 import { rangeOf, slicesOf } from "../backfill.js";
@@ -12,7 +13,7 @@ import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
-import { lastDescriptions, poolOf, refKey, sourceBound } from "./source-descriptions.js";
+import { builtFrom, lastDescriptions, poolOf, refKey, sourceBound } from "./source-descriptions.js";
 
 /**
  * An extract model's run (decision 0018 §1, #521). Its job on the `models` queue does not write:
@@ -83,9 +84,12 @@ export async function startExtract(
     const target = await modelTarget(kernel, store, run);
     const body = target.body as ModelBody & { extract: ModelExtract };
     const { source, table } = body.extract;
-    const described = (await lastDescriptions(kernel.db, at, [{ source, table }])).get(
-      refKey({ source, table }),
-    )?.table;
+    // As its deploy read the table, never as a newer read says (#606): the extract editor reads it
+    // again between deploys. A table built before that was kept reads the last description.
+    const described =
+      (await builtFrom(kernel.db, run.resource_id as string, { source, table })) ??
+      (await lastDescriptions(kernel.db, at, [{ source, table }])).get(refKey({ source, table }))
+        ?.table;
     if (!described) {
       throw new RunStopped(
         "failed",
@@ -197,7 +201,15 @@ export async function startExtract(
             ? { conversion: column.conversion }
             : {}),
       })),
-      expect: shape.columns.map((column) => ({ name: column.source, type: column.sourceType })),
+      // Checked in the snapshot in the platform's terms (#606): a column is as the deploy read it
+      // while the one type map gives it the same column type and conversion. `type` is for a
+      // worker of 0.11, which compares the source's own name for the type.
+      expect: shape.columns.map((column) => ({
+        name: column.source,
+        type: column.sourceType,
+        column: column.type,
+        conversion: column.conversion ?? null,
+      })),
       ...(key.length > 0 ? { key } : {}),
       ...(window?.past ? { past: window.past } : {}),
     };
@@ -299,6 +311,12 @@ async function failureOf(
     };
   }
   const said = message.trim().replace(/\.?$/, ".");
+  // The worker found a column gone or changed since the deploy, in the snapshot: said as the run
+  // says it when the control plane finds it, so a deploy knows to read the table again (#606).
+  const changed = sourceChanged(String(task.request.source), String(task.request.table)).message;
+  if (said.startsWith(changed)) {
+    return { code: "source_changed", message: `${changed} ${KEPT}` };
+  }
   return {
     code: "source",
     message: /Nothing was written/.test(said) ? said : `${said} ${KEPT}`,

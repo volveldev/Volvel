@@ -10,6 +10,7 @@ import { DELAY_MAX_SECONDS, FLOW_DIRECTIONS } from "./flow.js";
 import { FLOW_STARTS, FLOW_STEPS } from "./flow-words.js";
 import { dashboardKind, interfaceKind } from "./page.js";
 import type { KindDefinition, KindRegistry } from "./registry.js";
+import { SOURCE_CONNECTOR_NAMES } from "./source-connectors.js";
 import type { TablePolicy } from "./table.js";
 
 export const PERMISSION_PATTERN = "^(\\*|[a-z][a-z0-9_]*):(\\*|read|write)$";
@@ -2333,8 +2334,9 @@ export const dataSourceKind: KindDefinition = {
     type: "object",
     properties: {
       connector: {
-        const: "postgres",
-        description: "What kind of database it is. Only `postgres` is read.",
+        enum: [...SOURCE_CONNECTOR_NAMES],
+        description:
+          "What kind of database it is: `postgres` (PostgreSQL), `mysql` (MySQL 8.4 and later) or `sqlserver` (SQL Server 2017 and later). Its binding in each workspace is checked against it. Volvel reads MySQL and SQL Server sources and never writes to them.",
       },
       worker: {
         type: "string",

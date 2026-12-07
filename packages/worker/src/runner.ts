@@ -324,6 +324,30 @@ export function sampleAsked(
 const MOST_TABLES = 500;
 
 /**
+ * The most names one list of a schema's tables holds (#607): 3,000 names of 63 bytes, with their
+ * column counts, are under the 256 KB a task's result may be.
+ */
+const MOST_LISTED = 3_000;
+
+/** What a `describe-source` task asked for a list finds: a part of the schema's tables, by name. */
+export interface SourceList {
+  /** The tables' names, in order, past the one the task named. */
+  names: string[];
+  /** About how many bytes each one's description is, in the same order. */
+  sizes: number[];
+  /** Whether the schema has more tables past the last one listed. */
+  more: boolean;
+  at: string;
+}
+
+/** The list a `describe-source` task asks for, checked: the tables past `after`, if it names one. */
+export function listAsked(request: Record<string, unknown>): { after?: string } | undefined {
+  const list = request.list as Record<string, unknown> | undefined;
+  if (!list || typeof list !== "object") return undefined;
+  return typeof list.after === "string" ? { after: list.after } : {};
+}
+
+/**
  * Reads the columns of a source's tables (decision 0018 §5): the ones the task names, or all of
  * the source's schema. The one type map is the control plane's to apply: what is sent is what the
  * source's catalog says.
@@ -339,6 +363,18 @@ async function describeSource(message: Extract<ToRunner, { t: "task" }>) {
   const { openSourceReader } = await import("./source.js");
   const reader = openSourceReader(path, source, { allowance: message.sourceAllowance });
   try {
+    const list = listAsked(job.request);
+    if (list) {
+      // One more than a part holds says whether there are more.
+      const found = await reader.list({ ...list, most: MOST_LISTED + 1 });
+      const part = found.slice(0, MOST_LISTED);
+      return {
+        names: part.map((table) => table.name),
+        sizes: part.map((table) => table.size),
+        more: found.length > MOST_LISTED,
+        at: new Date().toISOString(),
+      } satisfies SourceList;
+    }
     const tables = await reader.describe(named);
     const asked = sampleAsked(job.request);
     let sample: SourceDescription["sample"];

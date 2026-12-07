@@ -994,6 +994,21 @@ export interface DataSourceDescriptionTable {
   task_id: string | null;
 }
 
+/**
+ * The description of its source table an extract's derived table was built from, at its last
+ * deploy (#606): its runs read the source as that deploy read it.
+ */
+export interface ExtractBuiltFromTable {
+  tenant_id: string;
+  workspace_id: string;
+  resource_id: string;
+  source: string;
+  table_name: string;
+  description: ColumnType<unknown, string, string>;
+  described_at: Date;
+  built_at: Generated<Date>;
+}
+
 /** The rows one attempt of a model run's work lands, before its write (decision 0016, #515). */
 export interface LandingSessionTable {
   id: string;
@@ -1182,6 +1197,8 @@ export interface DataSourceBindingTable {
   workspace_id: string;
   path: string;
   config: Json<Record<string, unknown>>;
+  /** The kind of database it was set up for: `postgres`, `mysql` or `sqlserver` (decision 0023). */
+  connector: Generated<string>;
   credential: Buffer | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
@@ -1903,6 +1920,7 @@ export interface PlatformSchema {
   model_partition: ModelPartitionTable;
   landing_session: LandingSessionTable;
   data_source_description: DataSourceDescriptionTable;
+  extract_built_from: ExtractBuiltFromTable;
   pipeline_run: PipelineRunTable;
   model_freshness: ModelFreshnessTable;
   data_model_write: DataModelWriteTable;

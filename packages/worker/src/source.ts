@@ -10,20 +10,33 @@
  * `repeatable read, read only` transaction and one cursor.
  *
  * 0.12's SQL Server and MySQL readers take the same `SourceReader` interface.
+ *
+ * Every task that reads a source starts a process that loads this module, so what it imports is
+ * paid on every read (#611): `@volvel/manifest`'s subpaths, never its index (it takes over 400 ms
+ * to load), and a connector's driver only where a task opens that connector, never another's
+ * (`tedious` alone loads in 169 ms). `load.test.ts` holds both.
  */
 import { lookup as dnsLookup } from "node:dns";
 import { isIP, type LookupFunction, Socket } from "node:net";
+import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
+import { sourceConnectorTitle } from "@volvel/manifest/source-connectors";
+import {
+  type PostgresType,
+  type SourceColumnType,
+  type SourceConversion,
+  type SourceTypeAnswer,
+  sourceColumnType,
+} from "@volvel/manifest/source-types";
 import {
   type SourceProblem,
   sourceAddressRefused,
   sourceChanged,
   sourceProblem,
-} from "@volvel/manifest";
-import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
+} from "@volvel/manifest/source-words";
 import pg from "pg";
 
-/** A bound source, as the control plane serves it to a task that reads it. */
-export interface ServedSource {
+/** A bound PostgreSQL source, as the control plane serves it. */
+export interface ServedPostgres {
   connector: "postgres";
   host: string;
   port: number;
@@ -35,6 +48,35 @@ export interface ServedSource {
   ssl: boolean;
   password?: string;
 }
+
+/** A bound MySQL source. Its database is also the schema whose tables are read. */
+export interface ServedMysql {
+  connector: "mysql";
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  /** Always encrypted: `verify` checks the server's certificate, `encrypt` does not. */
+  tls: "verify" | "encrypt";
+  password?: string;
+}
+
+/** A bound SQL Server source, signing in as decision 0025 says. */
+export interface ServedSqlServer {
+  connector: "sqlserver";
+  host: string;
+  port: number;
+  database: string;
+  schema: string;
+  tls: "verify" | "encrypt";
+  signIn: { kind: "sql-login"; user: string; password?: string };
+}
+
+/**
+ * A bound source, as the control plane serves it to a task that reads it: one shape per kind of
+ * database (decision 0023 §1).
+ */
+export type ServedSource = ServedPostgres | ServedMysql | ServedSqlServer;
 
 /**
  * What a managed worker may reach of a private address, as the one that started it says
@@ -106,12 +148,42 @@ export interface ReadOptions {
   /** Only the rows past a watermark. */
   past?: Watermark;
   /**
-   * The columns the last deploy described, by name and type: checked in the snapshot before any
-   * row is read, and a column gone or changed ends the read with words that say to deploy again.
+   * The columns as the last deploy read them: checked in the snapshot before any row is read, and
+   * a column gone or changed (`columnChanged`) ends the read with words that say to deploy again.
    */
-  expect?: Pick<SourceColumn, "name" | "type">[];
+  expect?: ExpectedColumn[];
   /** Rows a fetch. Default 5,000. */
   fetchRows?: number;
+}
+
+/** A column an extract copies, as the deploy that built its table read it (#606). */
+export interface ExpectedColumn {
+  name: string;
+  /** Its type as the source named it then. Compared alone when `column` is not given (0.11). */
+  type: string;
+  /** The column type the one type map gave it. */
+  column?: SourceColumnType;
+  /** And the conversion it gave, or none. */
+  conversion?: SourceConversion | null;
+}
+
+/**
+ * Whether a column is gone or changed since the deploy read it, in the platform's terms: the
+ * column type and conversion the one type map gives (`int4` to `int8` and `varchar` to `text`
+ * are the same; `numeric` to `varchar`, or `timestamp` to `timestamptz`, are not). Each reader
+ * passes its connector's map (#590, #591 for MySQL and SQL Server).
+ */
+export function columnChanged<T extends PostgresType>(
+  expected: ExpectedColumn,
+  now: T | undefined,
+  map: (column: T) => SourceTypeAnswer = sourceColumnType as (column: T) => SourceTypeAnswer,
+): boolean {
+  if (!now) return true;
+  if (expected.column === undefined) return now.type !== expected.type;
+  const answer = map(now);
+  return (
+    answer.type !== expected.column || (answer.conversion ?? null) !== (expected.conversion ?? null)
+  );
 }
 
 /** What a read found, once its rows have all been taken. */
@@ -130,9 +202,21 @@ export interface SourceRead {
   summary(): ReadSummary;
 }
 
+/** A table of the schema by name, with the size of its description: a whole schema's read is planned from it. */
+export interface ListedTable {
+  name: string;
+  /** About how many bytes its description is, as JSON: its columns' names and types, and its own. */
+  size: number;
+}
+
 export interface SourceReader {
   /** The tables named, or all of the schema: their columns, source types, and key. */
   describe(tables?: string[]): Promise<SourceTable[]>;
+  /**
+   * The schema's tables by name, in the order of their names, from the first past `after`, at most
+   * `most` of them (#607): a whole schema is described in parts, which a task's result can hold.
+   */
+  list(options: { after?: string; most: number }): Promise<ListedTable[]>;
   /** A few rows, for the editor's preview. */
   sample(table: string, columns: ReadColumn[], rows: number): Promise<SourceRow[]>;
   /** Every row (or every row past the watermark) of one moment, in chunks. */
@@ -227,12 +311,19 @@ const asText = { getTypeParser: () => (value: string) => value };
  */
 export function openSourceReader(
   path: string,
-  source: ServedSource,
+  served: ServedSource,
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
-  if (source.connector !== "postgres") {
-    throw new Error(`A ${String(source.connector)} data source cannot be read by this worker.`);
+  // MySQL's and SQL Server's readers come with #590 and #591; until a worker has one, it says so.
+  if (served.connector !== "postgres") {
+    const title = sourceConnectorTitle(served.connector);
+    throw new SourceError({
+      status: 502,
+      code: "source_refused",
+      message: `This worker does not read ${title} data sources, so it cannot read "${path}". Run a worker of a release that reads ${title}.`,
+    });
   }
+  const source = served;
   let lookup: LookupFunction | undefined;
   let refuseLiteral: (() => void) | undefined;
   if (options.allowance) {
@@ -351,9 +442,10 @@ export function openSourceReader(
        join pg_namespace n on n.oid = c.relnamespace
        join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
        where i.indisprimary and n.nspname = $1
+         and ($2::text[] is null or c.relname = any($2::text[]))
        group by c.relname
        having count(*) = 1`,
-      [schema],
+      [schema, tables ?? null],
     );
     const found = new Map<string, SourceTable>();
     for (const row of columns.rows) {
@@ -382,6 +474,30 @@ export function openSourceReader(
 
   return {
     describe: (tables) => hold((db) => describeIn(db, tables)),
+
+    list: ({ after, most }) =>
+      hold(async (db) => {
+        // A name compares as a Postgres `name` does, byte by byte, so the next part starts where this one ends.
+        // A column's JSON is about 64 bytes, its names apart; a table's, 40 and its name twice.
+        const found = await db.query<{ name: string; size: string }>(
+          `select c.relname as name,
+             (40 + 2 * octet_length(c.relname) + coalesce((
+               select sum(64 + octet_length(a.attname) + octet_length(coalesce(bt.typname, t.typname))
+                 + case when t.typtype = 'd' then 12 + octet_length(t.typname) else 0 end)
+               from pg_attribute a
+               join pg_type t on t.oid = a.atttypid
+               left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+               where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), 0))::text as size
+           from pg_class c
+           join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
+             and ($2::name is null or c.relname > $2::name)
+           order by c.relname
+           limit $3`,
+          [schema, after ?? null, Math.max(1, Math.floor(most))],
+        );
+        return found.rows.map((row) => ({ name: row.name, size: Number(row.size) }));
+      }),
 
     sample: (table, columns, rows) =>
       hold(async (db) => {
@@ -415,9 +531,11 @@ export function openSourceReader(
           const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
           if (readOptions.expect) {
             const [now] = await describeIn(db, [table]);
-            const gone = readOptions.expect.some(
-              (column) =>
-                now?.columns.find((one) => one.name === column.name)?.type !== column.type,
+            const gone = readOptions.expect.some((column) =>
+              columnChanged(
+                column,
+                now?.columns.find((one) => one.name === column.name),
+              ),
             );
             if (!now || gone) throw new SourceError(sourceChanged(path, table));
           }

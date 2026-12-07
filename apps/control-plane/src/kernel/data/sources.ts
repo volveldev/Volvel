@@ -1,9 +1,21 @@
 import { type Kysely, newId, openExternalPostgres, sql } from "@volvel/db";
 import {
+  filledSourceConfig,
+  isSourceConnectorName,
+  type MysqlSourceConfig,
+  type PostgresSourceConfig,
   type PostgresType,
+  type SourceConfig,
+  type SourceConnectorName,
   type SourceConversion,
+  type SqlServerSourceConfig,
   sourceColumnType,
+  sourceConnector,
+  sourceConnectorTitle,
+  sourcePointsElsewhere,
   sourceProblem,
+  sourceSchema,
+  validateJson,
 } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { checkHost, guardedLookup } from "../egress.js";
@@ -12,70 +24,76 @@ import { openRow, sealRow } from "../execution/sealed.js";
 import type { Kernel } from "../kernel.js";
 import { type ColumnMeta, type RowTarget, translate } from "./rows.js";
 
+export type { SourceConfig } from "@volvel/manifest";
+
 // biome-ignore lint/suspicious/noExplicitAny: an external database has no schema known in advance
 type AnyDb = Kysely<any>;
 
-export interface SourceConfig {
-  host: string;
-  port?: number;
-  database: string;
-  user: string;
-  /** The schema whose tables are offered. Default `public`. */
-  schema?: string;
-  ssl?: boolean;
-}
+/**
+ * The kinds of database the control plane reads itself. MySQL and SQL Server are declared and bound
+ * in 0.12 before they are read: remove this when their readers land (#590, #591).
+ */
+const READ_HERE: ReadonlySet<SourceConnectorName> = new Set(["postgres"]);
 
-export const sourceConfigSchema = {
-  type: "object",
-  properties: {
-    host: { type: "string", minLength: 1, maxLength: 255 },
-    port: { type: "integer", minimum: 1, maximum: 65535 },
-    database: { type: "string", minLength: 1, maxLength: 63 },
-    user: { type: "string", minLength: 1, maxLength: 63 },
-    schema: { type: "string", pattern: "^[A-Za-z_][A-Za-z0-9_]*$", maxLength: 63 },
-    ssl: { type: "boolean" },
-  },
-  required: ["host", "database", "user"],
-  additionalProperties: false,
+/** The connector a binding row was made for: a row from before 0.12 is Postgres. */
+export const boundConnector = (row: { connector?: string | null }): SourceConnectorName =>
+  isSourceConnectorName(row.connector) ? row.connector : "postgres";
+
+/** The connector a `data_source` definition declares: one from before 0.12 is Postgres. */
+export const declaredConnector = (body: unknown): SourceConnectorName => {
+  const named = (body as { connector?: unknown } | null | undefined)?.connector;
+  return isSourceConnectorName(named) ? named : "postgres";
 };
 
 /** Open pools, one per binding as it currently stands. */
 const pools = new Map<string, { stamp: string; db: AnyDb }>();
 
 /**
- * Whether a stored password would reach somewhere other than where it was given: another host,
- * port or user, or a connection that is no longer encrypted (decision D10). It is then dropped,
- * unless it is given again.
+ * Whether a stored password would reach somewhere other than where it was given: another kind of
+ * database, host, port or user, or a connection protected less than before (decision D10). It is
+ * then dropped, unless it is given again. The rule is `sourcePointsElsewhere`'s (@volvel/manifest),
+ * which the console's form asks too.
  */
-export function pointsElsewhere(was: SourceConfig, now: SourceConfig): boolean {
-  return (
-    was.host.toLowerCase() !== now.host.toLowerCase() ||
-    (was.port ?? 5432) !== (now.port ?? 5432) ||
-    was.user !== now.user ||
-    (was.ssl === true && now.ssl !== true)
+export function pointsElsewhere(
+  was: SourceConfig,
+  now: SourceConfig,
+  connectors: { was?: SourceConnectorName; now?: SourceConnectorName } = {},
+): boolean {
+  return sourcePointsElsewhere(
+    { connector: connectors.was ?? "postgres", config: was },
+    { connector: connectors.now ?? "postgres", config: now },
   );
 }
 
+/**
+ * Binds the source at `id` to `config`, for a database of `connector`. The config is stored with
+ * its port written out (decision 0023 §1).
+ */
 export async function bindSource(
   kernel: Kernel,
   trx: Trx,
   id: { tenantId: string; workspaceId: string; path: string },
   config: SourceConfig,
   password: string | null | undefined,
+  connector: SourceConnectorName = "postgres",
 ) {
   const existing = await trx
     .selectFrom("data_source_binding")
-    .select(["id", "credential", "config"])
+    .select(["id", "credential", "config", "connector"])
     .where("workspace_id", "=", id.workspaceId)
     .where("path", "=", id.path)
     .executeTakeFirst();
   const rowId = existing?.id ?? newId();
   const row = { tenantId: id.tenantId, workspaceId: id.workspaceId, rowId, path: id.path };
+  const stored = filledSourceConfig(connector, config);
   // Another address keeps no password that was given for the old one (D10).
   const dropped =
     password === undefined &&
     existing?.credential != null &&
-    pointsElsewhere(existing.config as unknown as SourceConfig, config);
+    pointsElsewhere(existing.config as unknown as SourceConfig, stored, {
+      was: boundConnector(existing),
+      now: connector,
+    });
   if (password === undefined && existing?.credential && !dropped) {
     await openRow(kernel, trx, "data-source", row, existing.credential, "password");
   }
@@ -90,7 +108,7 @@ export async function bindSource(
   if (existing) {
     await trx
       .updateTable("data_source_binding")
-      .set({ config: JSON.stringify(config), credential, updated_at: new Date() })
+      .set({ config: JSON.stringify(stored), connector, credential, updated_at: new Date() })
       .where("id", "=", existing.id)
       .execute();
     return { created: false, credentialDropped: dropped };
@@ -102,7 +120,8 @@ export async function bindSource(
       tenant_id: id.tenantId,
       workspace_id: id.workspaceId,
       path: id.path,
-      config: JSON.stringify(config),
+      config: JSON.stringify(stored),
+      connector,
       credential,
       updated_at: new Date(),
     })
@@ -123,21 +142,97 @@ export async function readSourcePassword(
 }
 
 /**
- * A bound source as a worker reads it itself, for one task (decision 0018 §2): where it is, as
- * whom, and its password, opened. Nothing of it is kept by the worker past the task.
+ * The connector the deployed definition at `path` declares, or `undefined` where none is deployed
+ * (a binding made before its definition arrives).
  */
-export interface ServedSource {
-  connector: "postgres";
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  schema: string;
-  ssl: boolean;
-  password?: string;
+async function deployedConnector(
+  db: Db | Trx,
+  workspaceId: string,
+  path: string,
+): Promise<SourceConnectorName | undefined> {
+  // The definition at the binding's own exact path: a binding is kept by its path, and is checked
+  // against what is declared at that path now, never a former one.
+  const definition = await db
+    .selectFrom("resource")
+    .select("body")
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", "data_source")
+    .where("path", "=", path)
+    .executeTakeFirst();
+  return definition ? declaredConnector(definition.body) : undefined;
 }
 
-/** The bound source at `path`, as `ServedSource`, or `undefined` when it is not bound. */
+/** The words for a binding made for another kind of database than its definition now declares. */
+export function setUpAgainWords(
+  path: string,
+  bound: SourceConnectorName,
+  declared: SourceConnectorName,
+): string {
+  return `The data source "${path}" was set up here for ${sourceConnectorTitle(bound)}, and is now declared as a ${sourceConnectorTitle(declared)} database. Set it up again under Data sources: nothing is sent to it until then.`;
+}
+
+/**
+ * Refuses a binding that may not be used as it stands: one made for another kind of database than
+ * its definition declares, whose settings would go to the wrong reader.
+ */
+async function usableBinding(
+  db: Db | Trx,
+  workspaceId: string,
+  path: string,
+  binding: { connector?: string | null },
+): Promise<SourceConnectorName> {
+  const bound = boundConnector(binding);
+  const declared = await deployedConnector(db, workspaceId, path);
+  if (declared !== undefined && declared !== bound) {
+    throw new HttpError(409, "source_set_up_again", setUpAgainWords(path, bound, declared));
+  }
+  return bound;
+}
+
+/**
+ * A bound source as a worker reads it itself, for one task (decision 0018 §2): where it is, as
+ * whom, and its password, opened. Nothing of it is kept by the worker past the task. A union by
+ * `connector` (decision 0023 §1); SQL Server's sign-in is decision 0025's.
+ */
+export type ServedSource =
+  | {
+      connector: "postgres";
+      host: string;
+      port: number;
+      database: string;
+      user: string;
+      schema: string;
+      ssl: boolean;
+      password?: string;
+    }
+  | {
+      connector: "mysql";
+      host: string;
+      port: number;
+      /** Also the schema whose tables are read. */
+      database: string;
+      user: string;
+      tls: "verify" | "encrypt";
+      password?: string;
+    }
+  | {
+      connector: "sqlserver";
+      host: string;
+      port: number;
+      database: string;
+      schema: string;
+      tls: "verify" | "encrypt";
+      signIn: { kind: "sql-login"; user: string; password?: string };
+    };
+
+/** The secret a served source carries, wherever its connector keeps it. */
+export const servedSecret = (source: ServedSource): string | undefined =>
+  source.connector === "sqlserver" ? source.signIn.password : source.password;
+
+/**
+ * The bound source at `path`, as `ServedSource`, or `undefined` when it is not bound. A binding
+ * made for another kind of database than its definition now declares is refused.
+ */
 export async function servedSource(
   kernel: Kernel,
   db: Db | Trx,
@@ -145,29 +240,58 @@ export async function servedSource(
 ): Promise<ServedSource | undefined> {
   const binding = await db
     .selectFrom("data_source_binding")
-    .select(["id", "config", "credential"])
+    .select(["id", "config", "credential", "connector"])
     .where("workspace_id", "=", id.workspaceId)
     .where("tenant_id", "=", id.tenantId)
     .where("path", "=", id.path)
     .executeTakeFirst();
   if (!binding) return undefined;
+  const connector = await usableBinding(db, id.workspaceId, id.path, binding);
   const config = binding.config as unknown as SourceConfig;
   const password = await readSourcePassword(kernel, db, id, binding);
+  const secret = password ? { password } : {};
+  const port = config.port ?? sourceConnector(connector).defaultPort;
+  if (connector === "mysql") {
+    const mysql = config as MysqlSourceConfig;
+    return {
+      connector,
+      host: mysql.host,
+      port,
+      database: mysql.database,
+      user: mysql.user,
+      tls: mysql.tls ?? "verify",
+      ...secret,
+    };
+  }
+  if (connector === "sqlserver") {
+    const sqlserver = config as SqlServerSourceConfig;
+    return {
+      connector,
+      host: sqlserver.host,
+      port,
+      database: sqlserver.database,
+      schema: sourceSchema(connector, sqlserver),
+      tls: sqlserver.tls ?? "verify",
+      signIn: { kind: "sql-login", user: sqlserver.signIn.user, ...secret },
+    };
+  }
+  const postgres = config as PostgresSourceConfig;
   return {
     connector: "postgres",
-    host: config.host,
-    port: config.port ?? 5432,
-    database: config.database,
-    user: config.user,
-    schema: config.schema ?? "public",
-    ssl: config.ssl === true,
-    ...(password ? { password } : {}),
+    host: postgres.host,
+    port,
+    database: postgres.database,
+    user: postgres.user,
+    schema: postgres.schema ?? "public",
+    ssl: postgres.ssl === true,
+    ...secret,
   };
 }
 
 /**
  * Where a tenant's bound sources are, for the worker host to open to that tenant's worker alone,
- * inside `WORKER_SOURCE_ALLOW` (decision 0018 §4). Each host and port once.
+ * inside `WORKER_SOURCE_ALLOW` (decision 0018 §4). Each host and port once. A binding stores its
+ * port (decision 0023 §1); one stored before 0.12 without it is Postgres's 5432.
  */
 export async function sourceReach(
   db: Db | Trx,
@@ -199,7 +323,16 @@ export async function openSource(
     .where("path", "=", path)
     .executeTakeFirst();
   if (!binding) throw notFound(`A binding for the data source ${path}`);
-  const config = binding.config as unknown as SourceConfig;
+  const connector = await usableBinding(db, workspaceId, path, binding);
+  if (!READ_HERE.has(connector)) {
+    // Never a Postgres connection to a MySQL or SQL Server address.
+    throw new HttpError(
+      409,
+      "source_not_read",
+      `This instance does not read ${sourceConnectorTitle(connector)} data sources yet. "${path}" is set up, and is read once the instance is updated to a release that reads ${sourceConnectorTitle(connector)}.`,
+    );
+  }
+  const config = binding.config as unknown as PostgresSourceConfig;
   const stamp = binding.updated_at.toISOString();
   const open = pools.get(binding.id);
   if (open?.stamp === stamp) return { db: open.db, schema: config.schema ?? "public" };
@@ -421,4 +554,12 @@ export async function sourceTable(
 
 export function checkSourceConfig(issues: { path: string; message: string }[]) {
   if (issues.length > 0) throw badRequest("The data source's settings are not valid.", issues);
+}
+
+/**
+ * The binding's config checked against the schema of the connector it is for (decision 0023 §2):
+ * MySQL has no `schema`, SQL Server signs in with `signIn`, each has its own TLS setting.
+ */
+export function sourceConfigIssues(connector: SourceConnectorName, config: unknown, prefix = "") {
+  return validateJson(sourceConnector(connector).configSchema, config, prefix, true);
 }
