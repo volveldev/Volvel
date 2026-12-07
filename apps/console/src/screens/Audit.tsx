@@ -293,6 +293,8 @@ export function AuditTable({
   const columns: CollectionColumn<Entry>[] = [
     {
       header: "When",
+      // Room for the day and the hour on one line from a tablet up; on a phone, two (#364).
+      width: "w-52",
       cell: (entry) => (
         // The shared time: on a phone its day and hour take two lines in the column (#364).
         <button
