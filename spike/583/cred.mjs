@@ -1,0 +1,10 @@
+import { session, T, demo, pg } from "./api.mjs";
+import { writeFileSync } from "node:fs";
+const call = await session();
+const r = await call("POST", `${T}/worker-credentials`, { name: "research 583", workspaceId: demo.workspaces.sandbox });
+console.log(r.status, r.json.id ?? JSON.stringify(r.json).slice(0, 300));
+if (r.json.token) writeFileSync("/home/gplascencia/.local/share/volvel-walk/r583/worker.token", r.json.token, { mode: 0o600 });
+const db = new pg.Client("postgres://platform:platform@localhost:54329/research0120_583");
+await db.connect();
+await db.query("update tenant set managed_workers = false where id = $1", [demo.tenant.id]);
+await db.end();

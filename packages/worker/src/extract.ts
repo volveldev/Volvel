@@ -6,7 +6,7 @@
  *
  * Loaded only for an `extract` task: the reader brings `pg`, and every run starts a runner.
  */
-import { sourceChanged } from "@volvel/manifest";
+import { sourceChanged } from "@volvel/manifest/source-words";
 import { Lander, LandingError, type LandingTransport } from "./landing.js";
 import {
   openSourceReader,

@@ -18,7 +18,7 @@ import {
   sourceAddressRefused,
   sourceChanged,
   sourceProblem,
-} from "@volvel/manifest";
+} from "@volvel/manifest/source-words";
 import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
 import pg from "pg";
 

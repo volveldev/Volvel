@@ -1,0 +1,13 @@
+const t0 = performance.now();
+const { openSourceReader } = await import("/home/gplascencia/repos/wt-583/packages/worker/dist/source.js");
+const t1 = performance.now();
+const reader = openSourceReader("old-records", { connector: "postgres", host: "localhost", port: 54329, database: "research0120_583_src", user: "research0120_583_reader", schema: "public", ssl: false, password: "r583-read" });
+const t2 = performance.now();
+const tables = await reader.describe(["visits"]);
+const t3 = performance.now();
+const rows = await reader.sample("visits", tables[0].columns.map((c) => ({ name: c.name })), 50);
+const t4 = performance.now();
+const rows2 = await reader.sample("visits", tables[0].columns.map((c) => ({ name: c.name })), 50);
+const t5 = performance.now();
+await reader.close();
+console.log(JSON.stringify({ import: t1 - t0, open: t2 - t1, describeWithConnect: t3 - t2, sample: t4 - t3, sampleAgain: t5 - t4, rows: rows.length }, (k, v) => typeof v === "number" ? Math.round(v) : v));
