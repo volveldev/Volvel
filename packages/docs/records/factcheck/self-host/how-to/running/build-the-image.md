@@ -18,3 +18,12 @@ Every claim read against the code and matched; commands and messages were also r
 | --- | --- | --- | --- |
 | The image `volvel/volvel:0.6.0` (and `latest`) is on Docker Hub from 0.6.0. | `.github/workflows/release.yml` (build step, `tags:`) | writer, 2026-11-28 | holds |
 | `docker pull volvel/volvel:0.6.0` is the normal way to get an image; building is for code that is not a release. | `.github/workflows/release.yml` | writer, 2026-11-28 | holds |
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The instance's image holds the control plane and the worker host; `docker build --target worker` builds the worker's own image. | `Dockerfile` (stages `worker-files` and `worker`, the last stage unnamed) | writer, code and a local build, 2026-12-07 | holds |

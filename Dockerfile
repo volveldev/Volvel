@@ -43,6 +43,34 @@ RUN node scripts/third-party-notices.mjs --out /repo/THIRD_PARTY_NOTICES.md
 # It includes the worker, which the control plane starts for tenants that have work.
 RUN pnpm --filter @volvel/control-plane deploy --prod /out
 
+# The worker by itself, published as volvel/worker: `docker build --target worker .`. A plain
+# `docker build .` builds the instance's image below, and skips these two stages.
+# The worker and the production dependencies of it and of the workspace packages it uses, with
+# their licenses, and nothing else.
+FROM build AS worker-files
+RUN node scripts/third-party-notices.mjs --filter "@volvel/worker..." --out /repo/WORKER_NOTICES.md \
+  && pnpm --filter @volvel/worker deploy --prod /worker \
+  && find /worker/dist -name "*.test.*" -delete
+
+# It runs a tenant's scripts in another network, such as a client's (run-a-standalone-worker in the
+# self-host documentation). No control plane, console, documentation, worker host or nftables, and
+# it runs as `node` from the start: nothing in it needs root. Run it with a read-only root and a
+# /tmp of its own, as deploy/worker/compose.yaml does.
+FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS worker
+# No program here runs as its file's owner, as in the instance's image (#29).
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
+ENV NODE_ENV=production
+WORKDIR /app
+COPY --from=worker-files /worker .
+COPY --from=worker-files /repo/WORKER_NOTICES.md ./THIRD_PARTY_NOTICES.md
+USER node
+# Healthy while the instance answered the worker's last request for work (it asks every 20 seconds
+# at most): the same check as deploy/worker/compose.yaml's.
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=60s \
+  CMD ["node", "-e", "const age = Date.now() - require('fs').statSync(require('os').tmpdir() + '/volvel-worker-alive').mtimeMs; process.exit(age < 90000 ? 0 : 1)"]
+ENTRYPOINT ["node", "dist/bin.js"]
+
+# The instance: the control plane, the console, the documentation and the worker host.
 FROM node:26-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 # Managed workers run as vxrun, a user of their own, so a tenant's script can neither read
 # the control plane's environment nor signal it. Switching users needs CAP_SETUID and

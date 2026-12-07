@@ -37,3 +37,12 @@ Lines are those of the working tree of the branch, before its commit.
 | The image carries `nftables`, not `iptables`. | `Dockerfile:55-57` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
 | The isolation checks of the "What was tried" section, between two tenants on Compose and on Fly, under load. | issue #29 proof runs, 2026-11-28; `packages/worker/src/sweep.test.ts`, `host.test.ts`, `firewall.test.ts` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
 | What a worker host does not isolate (process list, shared network namespace, own worker's memory, a script's child outliving limits, no Yama on Fly); a stronger box is #37. | `SECURITY.md`; issue #37; run on Fly | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A standalone worker runs from `volvel/worker`, as `node` from the start. | `Dockerfile` (stage `worker`, `USER node`) | writer, code and a local build, 2026-12-07 | holds |

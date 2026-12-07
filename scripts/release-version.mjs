@@ -2,10 +2,10 @@
 // workflow runs it before it builds, and nothing commits what it writes: the version in the
 // repository is the one last agreed, and a tag says the next.
 //
-// Five things say the version: the published packages, the control plane, the console and the
+// Six things say the version: the published packages, the control plane, the console and the
 // worker (read at run time from their package.json), the SDK's two constants (what a bundle
-// says it was built with, and the cores it works on), and the range the CLI's starter
-// repository asks the SDK for.
+// says it was built with, and the cores it works on), the range the CLI's starter
+// repository asks the SDK for, and the worker image the standalone worker's Compose file runs.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,6 +64,19 @@ export function setVersion(root, version) {
     throw new Error("packages/cli/src/local.ts has no STARTER_SDK_RANGE to set.");
   }
   writeFileSync(local, starter);
+  // The worker image is tagged with each release's version (release.yml), and the Compose file
+  // runs the one of its own release unless VOLVEL_VERSION names another.
+  const compose = join(root, "deploy/worker/compose.yaml");
+  const worker = readFileSync(compose, "utf8").replace(
+    /image: volvel\/worker:\$\{VOLVEL_VERSION:-[^}]*\}/,
+    `image: volvel/worker:\${VOLVEL_VERSION:-${version}}`,
+  );
+  if (!worker.includes(`volvel/worker:\${VOLVEL_VERSION:-${version}}`)) {
+    throw new Error(
+      "deploy/worker/compose.yaml has no image of volvel/worker, with VOLVEL_VERSION's default, to set.",
+    );
+  }
+  writeFileSync(compose, worker);
   return { packages: PUBLISHED.length + RUNS.length, range };
 }
 

@@ -11,6 +11,10 @@
     "./testing": {
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
+    },
+    "./testing-sources": {
+      "types": "./dist/testing-sources.d.ts",
+      "default": "./dist/testing-sources.js"
     }
   },
   "files": [
@@ -26,6 +30,8 @@
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "@types/pg-copy-streams": "^1.2.5"
+    "@types/pg-copy-streams": "^1.2.5",
+    "mysql2": "^3.26.1",
+    "tedious": "^20.4.3"
   }
 }

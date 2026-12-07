@@ -14,6 +14,16 @@ The instance must start managed workers for every tenant, as CI's does: set `MAN
 
 `E2E_URL` says where the instance is (default `http://localhost:8080`), and `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` who its first operator is. The test makes a tenant of its own each time, and replaces the instance's own identity providers with one on the Keycloak of the development stack. Run it against an instance kept for testing.
 
+## The development stack
+
+`pnpm stack:up` starts Postgres (`127.0.0.1:54329`) and the object store (`127.0.0.1:8333`). Keycloak (`127.0.0.1:8180`) is the profile `sso`. MySQL 8.4 (`127.0.0.1:33069`, `root` / `volvel-dev`) and SQL Server 2022 (`127.0.0.1:14339`, `sa` / `Volvel-dev-1`), the data sources the pipelines read besides Postgres, are the profile `sources`, started only when needed: SQL Server wants 2 GB of memory, MySQL about 500 MB.
+
+```
+docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d --wait mysql mssql
+```
+
+SQL Server is the Developer edition, free for development and testing and not for production; the compose file accepts its licence (`ACCEPT_EULA=Y`). A spec that reads them takes their addresses from `E2E_MYSQL_URL` and `E2E_MSSQL_URL`, beside `E2E_SOURCE_URL` (a Postgres source), and CI starts them only in a group with such a spec. Unit tests make throwaway databases in them with `createTestMysql` and `createTestMssql` (`@volvel/db/testing-sources`), at `TEST_MYSQL_URL` and `TEST_MSSQL_URL` or else the ports above, and skip when the engine does not answer.
+
 ## Pictures and accessibility
 
 `redesign.spec.ts` and `tenant-apps.spec.ts` compare each screen with its reviewed picture in `e2e/snapshots/`, and check it with axe (serious and critical problems fail; colour contrast is checked against the tokens by `packages/ui`'s own test). Times, IDs, values set in mono and anything marked `data-volatile` are masked. A change that is meant makes new pictures:

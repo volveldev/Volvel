@@ -54,7 +54,7 @@ The button is **Run only on our own workers** (it asks "Stop the instance starti
 
 ## Credentials for standalone workers
 
-The text under the title shows the command `volvel-worker --url <instance address> --token-stdin`. **Create credential** opens a dialog.
+The text under the title names the image a worker runs from, `volvel/worker:<the instance's version>`, and says the command to start it is shown when a credential is made. **Create credential** opens a dialog.
 
 | Field | What it takes |
 | --- | --- |
@@ -62,7 +62,7 @@ The text under the title shows the command `volvel-worker --url <instance addres
 | **Pool** | **Default pool: scripts that name no pool**, or one of the made pools. "The worker runs only the scripts of this pool." |
 | **Runs code of** | **Every workspace of the tenant**, or one workspace. "A worker for one workspace never runs another's scripts, so a client's network holds only that client's code." |
 
-The credential is shown once, with **Copy the credential**, **Done**, and the command to start a worker: `printf '%s\n' '<credential>' | volvel-worker --url <instance address> --token-stdin`. See [Run a standalone worker](../../../self-host/how-to/sso/run-a-standalone-worker).
+The credential is shown once, with **Copy the credential**, **Done**, and the command to start a worker on a machine with Docker, with **Copy the command**: `printf '%s\n' '<credential>' | docker run -i --rm --init --read-only --tmpfs /tmp volvel/worker:<the instance's version> --url <instance address> --token-stdin`. Under it: "It runs while the terminal stays open. To keep it running, and start it again after a restart, use the Compose file in Run a standalone worker in another network", which links to [that page](../../../self-host/how-to/running/run-a-standalone-worker).
 
 | Column | What it shows |
 | --- | --- |

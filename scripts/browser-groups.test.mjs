@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -10,6 +11,7 @@ import {
   isFernhill,
   merge,
   plan,
+  readsEngines,
   readTimes,
   specFiles,
 } from "./browser-groups.mjs";
@@ -111,6 +113,22 @@ describe("browser groups cut by time", () => {
     expect(one).toHaveLength(1);
     expect(one[0]?.fernhill).toBe(false);
     expect(plan(COUNT, ["phase-27.spec.ts"])[0]?.fernhill).toBe(true);
+  });
+
+  test("only a group with a spec that reads MySQL or SQL Server starts them", () => {
+    expect(plan(COUNT, []).every((one) => typeof one.sources === "boolean")).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "browser-groups-"));
+    try {
+      writeFileSync(join(dir, "plain.spec.ts"), 'test("a @data", () => {});');
+      writeFileSync(join(dir, "mysql.spec.ts"), "const url = process.env.E2E_MYSQL_URL;");
+      writeFileSync(join(dir, "uses.spec.ts"), 'import { x } from "./engines.suite.ts";');
+      writeFileSync(join(dir, "engines.suite.ts"), "process.env.E2E_MSSQL_URL;");
+      expect(readsEngines("plain.spec.ts", dir)).toBe(false);
+      expect(readsEngines("mysql.spec.ts", dir)).toBe(true);
+      expect(readsEngines("uses.spec.ts", dir)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("a run's times are put together", () => {
