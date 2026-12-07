@@ -47,3 +47,18 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | A control held back says "It needs `model_run:write`." and whom to ask | apps/console/src/kit/Can.tsx:303; apps/console/src/api.ts:7-8 | second agent, from the code, 2026-12-04 | corrected: the page said the line says what the permission lets a person do, then its name |
 | Header, failure notice, tabs from 768 px (`WIDE.rail`) and the list only below, side by side from 1920 px (`--breakpoint-3xl: 120rem`), the model chosen by default, list columns and drop order, graph words, standing notices, model panel rows, the retry choices and their dialogs (`Retry what failed?`, `Run X again?`, `Retry X?`, `Retry X and what reads it?`), Retry from here shown for 2 or more models, the API retry choices | apps/console/src/pipelines/PipelineRunPage.tsx:79-86,99-108,141-201,236-394,421-859; apps/console/src/kit/layout.tsx:40; apps/console/src/screens/runAgain.ts:127-161; apps/control-plane/src/kernel/pipelines.ts:480-545 | second agent, from the code, 2026-12-04 | holds |
 | The queued notice and the workspace's Model runs at once | apps/console/src/pipelines/PipelineRunPage.tsx:656-661; apps/console/src/screens/Environments.tsx:373-391 | second agent, from the code, 2026-12-04 | holds |
+
+## The console's partitions (#529, merged as #567)
+
+Checked by the writer on 2026-12-06, from the code merged from `main` and the walk instance of #532. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Partitions** (By day, By week, Monday to Sunday, By month), **Keep only recent partitions**, **Keep the last**; offered only when they apply, saying why | `apps/console/src/pipelines/ModelSettings.tsx:1100-1230`; `.changeset/pipelines-529.md` | writer, 2026-12-06 | holds |
+| The **Partitions** tab, `?view=partitions`, `&through=`, **Newer**, **Older**, **All**, **Only failed**, `&only=failed`, `&cell=` | `apps/console/src/screens/Data.tsx:2096-2167`; `apps/console/src/pipelines/DerivedPartitions.tsx:49-124`; `apps/console/src/pipelines/PartitionGrid.tsx:152-153` | writer, 2026-12-06 | holds |
+| "Cut by month on day…"; "No partition built in these days"; "Inputs changed since its last run" | `apps/console/src/pipelines/DerivedPartitions.tsx:124,151`; `apps/console/src/pipelines/PartitionGrid.tsx:83-93` | writer, 2026-12-06 | holds |
+| The states of the legend; a cell named model, partition, state | `apps/console/src/kit/pipelines.tsx` (`partitionState`); `apps/console/src/pipelines/PartitionGrid.tsx:562`; walk (the picture) | writer, 2026-12-06 | holds |
+| Keyboard: arrows, Home, End, Enter, Space, Escape, Shift for a range | `.changeset/pipelines-529.md`; `apps/console/src/pipelines/PartitionGrid.tsx` | writer, 2026-12-06 | holds |
+| **Open its last run**, **Run it…**, **Run it and what reads it…**, **Run these N partitions…**, preview first, from 768 px; a list below | `apps/console/src/pipelines/PartitionGrid.tsx:698-717,748-788` | writer, 2026-12-06 | holds |
+| The **Slices** tab of a backfill's run page, "The slices of this backfill, by model" | `apps/console/src/pipelines/PipelineRunPage.tsx:121-235` | writer, 2026-12-06 | holds |
+| March and April 2023 Succeeded on the tab after a backfill | `e2e/pipelines-ingestion.spec.ts` (passed on the walk instance) | writer, 2026-12-06 | holds |

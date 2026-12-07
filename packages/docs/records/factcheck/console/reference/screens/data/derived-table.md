@@ -44,3 +44,18 @@ Lines are current at commit `becf9530`, 2026-12-04. Paths are under the reposito
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The History line reads "Last run: 1,204 rows.", "Last run: 32 new, 118 changed.", "Last run: 40 added." or "Not run yet."; a model whose runs are not known says nothing of them; the Started time links to the run on the pipeline run page, on this model's run; the description line leaves ownership to the facts | apps/console/src/kit/pipelines.tsx:268-309; apps/console/src/pipelines/DerivedTable.tsx:236-247,288-300; apps/console/src/screens/Data.tsx:2143-2148 | second agent, from the code, 2026-12-04 | holds |
+
+## The console's partitions (#529, merged as #567)
+
+Checked by the writer on 2026-12-06, from the code merged from `main` and the walk instance of #532. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Partitions** (By day, By week, Monday to Sunday, By month), **Keep only recent partitions**, **Keep the last**; offered only when they apply, saying why | `apps/console/src/pipelines/ModelSettings.tsx:1100-1230`; `.changeset/pipelines-529.md` | writer, 2026-12-06 | holds |
+| The **Partitions** tab, `?view=partitions`, `&through=`, **Newer**, **Older**, **All**, **Only failed**, `&only=failed`, `&cell=` | `apps/console/src/screens/Data.tsx:2096-2167`; `apps/console/src/pipelines/DerivedPartitions.tsx:49-124`; `apps/console/src/pipelines/PartitionGrid.tsx:152-153` | writer, 2026-12-06 | holds |
+| "Cut by month on day…"; "No partition built in these days"; "Inputs changed since its last run" | `apps/console/src/pipelines/DerivedPartitions.tsx:124,151`; `apps/console/src/pipelines/PartitionGrid.tsx:83-93` | writer, 2026-12-06 | holds |
+| The states of the legend; a cell named model, partition, state | `apps/console/src/kit/pipelines.tsx` (`partitionState`); `apps/console/src/pipelines/PartitionGrid.tsx:562`; walk (the picture) | writer, 2026-12-06 | holds |
+| Keyboard: arrows, Home, End, Enter, Space, Escape, Shift for a range | `.changeset/pipelines-529.md`; `apps/console/src/pipelines/PartitionGrid.tsx` | writer, 2026-12-06 | holds |
+| **Open its last run**, **Run it…**, **Run it and what reads it…**, **Run these N partitions…**, preview first, from 768 px; a list below | `apps/console/src/pipelines/PartitionGrid.tsx:698-717,748-788` | writer, 2026-12-06 | holds |
+| The **Slices** tab of a backfill's run page, "The slices of this backfill, by model" | `apps/console/src/pipelines/PipelineRunPage.tsx:121-235` | writer, 2026-12-06 | holds |
+| March and April 2023 Succeeded on the tab after a backfill | `e2e/pipelines-ingestion.spec.ts` (passed on the walk instance) | writer, 2026-12-06 | holds |

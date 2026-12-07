@@ -1,0 +1,49 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's VetBase visits for each day, in Pacific time: how many, how many were completed, and what they were billed, in cents. Partitioned by month, so a run rewrites whole months."
+  sql: |
+    select (v.seen_at at time zone 'America/Los_Angeles')::date as day,
+        case v.branch
+          when 'NTH' then 'northside'
+          when 'RIV' then 'riverside'
+          when 'HIL' then 'hilltop'
+        end as clinic,
+        count(*)::integer as visits,
+        (count(*) filter (where v.status = 'C'))::integer as completed,
+        coalesce(sum(round(v.fee_amt * 100)) filter (where v.status = 'C'), 0)::bigint as billed_cents
+      from "vetbase/visits" v
+      group by 1, 2
+  writeMode: replace
+  incremental:
+    by: day
+    lookback: 2 days
+  partition: month
+  columns:
+    day:
+      description: The day of the visits, in Pacific time.
+    clinic:
+      description: "The clinic's code: northside, riverside or hilltop."
+    completed:
+      description: The visits that were completed, not canceled or missed.
+    billed_cents:
+      description: What the completed visits were billed, in cents.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: day
+    - type: unique
+      columns:
+        - day
+        - clinic
+    - type: accepted_values
+      column: clinic
+      values:
+        - northside
+        - riverside
+        - hilltop

@@ -39,7 +39,7 @@ A backfill, a run over a range of days in slices, has a panel above the models n
 
 ### The models of the run
 
-Two tabs, **List** and **Graph**, at every width, kept in the address as `?view=graph` (the list is the default and is not written). On a touch screen the graph is dragged to move around it and pinched to zoom. From 1920 px the models stand beside the model chosen; below that, the model chosen is under them.
+Two tabs, **List** and **Graph**, at every width, kept in the address as `?view=graph` (the list is the default and is not written). A backfill of a partitioned model has a third, **Slices** (`?view=slices`): its range, newest first, as the grid of the [Partitions tab](../data/derived-table#partitions), "The slices of this backfill, by model", a row for each model it ran by slices, each cell a slice's run, kept on this page when opened, and updated as each slice ends. On a touch screen the graph is dragged to move around it and pinched to zoom. From 1920 px the models stand beside the model chosen; below that, the model chosen is under them.
 
 **List.** A table named "Model runs in run order": one row for each model, in the order they run. Choose a row, or press :kbd[Enter] on it, to see that model's run.
 

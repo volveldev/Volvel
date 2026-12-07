@@ -34,7 +34,7 @@
   in at most 60 seconds. Nothing is written. Read the result and the log at
   `GET …/model-previews/:id`. A new preview of the same model cancels yours that is still going,
   and a preview no worker takes in 30 seconds is canceled. Each one is audited as
-  `model.previewed`. The model editor's **Preview** button comes in a later release.
+  `model.previewed`. The model editor's **Preview** button uses it.
 
 - **A log reads on a phone.** Where a log is narrow, as on a run's page on a phone, each line's
   message is on its own line under its number, time and level, rather than squeezed beside them.

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   type AssistantCall,
@@ -61,7 +61,15 @@ import { buildRepository } from "./build.js";
 const BUDGET = 25_250;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
-const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
+// Fernhill without its VetBase pipeline: its extract's deploy reads the data source old-records on a
+// worker, and this workspace binds none. The tool list is the same with or without it.
+const FERNHILL = (
+  (await import(
+    fileURLToPath(
+      new URL("../../../examples/fernhill/setup/without-old-records.mjs", import.meta.url),
+    )
+  )) as { withoutOldRecords: (name?: string) => string }
+).withoutOldRecords(`request-size-${process.pid}`);
 const PASSWORD = "a-good-long-password";
 
 let t: TestApp;
@@ -163,6 +171,7 @@ beforeAll(async () => {
 afterAll(async () => {
   restore?.();
   await t?.stop();
+  rmSync(FERNHILL, { recursive: true, force: true });
 });
 
 /** What one step sends that is the same for every step: the instructions, and each tool. */

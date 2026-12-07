@@ -16,6 +16,7 @@ import smtpTypes from "../../../../packages/sdk/dist/smtp.d.ts?raw";
 import tableTypes from "../../../../packages/sdk/dist/tables.d.ts?raw";
 import { sqlName } from "../kit/sqlParameters.ts";
 import { NODE_TYPES } from "./nodeTypes.ts";
+import { rowFunctionsAt, TABLE_NEXT } from "./sqlNext.ts";
 
 (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -155,6 +156,7 @@ const SQL_WORDS = [
   "join",
   "left join",
   "inner join",
+  "cross join lateral",
   "on",
   "group by",
   "order by",
@@ -235,7 +237,7 @@ export function setSqlSchema(schema: SqlSchema) {
       });
       // A space opens the list only where a table comes next. Anywhere else it would be
       // in the way of every word typed.
-      if (context.triggerCharacter === " " && !/\b(from|join)\s+$/i.test(before)) {
+      if (context.triggerCharacter === " " && !TABLE_NEXT.test(before)) {
         return { suggestions: [] };
       }
       const whole = model.getValue();
@@ -284,9 +286,21 @@ export function setSqlSchema(schema: SqlSchema) {
         }
       }
 
-      // After FROM or JOIN: tables. After JOIN, the joins a reference gives come first.
+      // After FROM, JOIN or LATERAL: tables, then the functions that give rows, such as
+      // jsonb_to_recordset, which flattens a JSON column; after LATERAL, which a table never
+      // follows, those functions first. After JOIN, the joins a reference gives come first.
       const afterJoin = /\bjoin\s+$/i.test(before);
-      if (/\b(from|join)\s+$/i.test(before)) {
+      if (TABLE_NEXT.test(before)) {
+        const rowFunctions = rowFunctionsAt(before, sqlSchema.functions).map((name) => ({
+          ...item(
+            name,
+            Kind.Function,
+            `${name}($0)`,
+            "Gives rows",
+            /\blateral\s+$/i.test(before) ? "0" : "2",
+          ),
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        }));
         const joins = afterJoin
           ? [...named.entries()].flatMap(([alias, name]) => {
               const here = tableOf(name);
@@ -335,6 +349,7 @@ export function setSqlSchema(schema: SqlSchema) {
             ...sqlSchema.tables.map((table) =>
               item(table.name, Kind.Struct, sqlName(table.name), "Table", "1"),
             ),
+            ...rowFunctions,
           ],
         };
       }

@@ -62,7 +62,7 @@ terms:
   - id: volvel-model
     term: model
     aliases: [models]
-    short: One SELECT over a workspace's tables, and how its rows are written into a table of its own. A model runs on a schedule, when what it reads has changed, or when someone asks.
+    short: Where a table's rows come from (a SELECT over a workspace's tables, code run on a worker, or a data source's table) and how they are written into a table of its own. A model runs on a schedule, when what it reads has changed, or when someone asks.
   - id: volvel-derived-table
     term: derived table
     aliases: [derived tables]
@@ -125,7 +125,7 @@ A :term[run]{id=run} is one execution of a script or a flow. A :term[trigger]{id
 
 ## Tables that keep up with the data
 
-A :term[model]{id=volvel-model} is one SELECT over a workspace's tables, and how its rows are written into a table of its own: all the rows again at each run, new rows added, or rows added and changed on a key. The table it builds is its :term[derived table]{id=volvel-derived-table}, at the model's path. The tables the SELECT reads are the model's :term[inputs]{id=volvel-model-input}, and one of them may be another model's derived table.
+A :term[model]{id=volvel-model} is where a table's rows come from, and how they are written into a table of its own: all the rows again at each run, new rows added, rows added and changed on a key, or each version of a row kept. Most models are one SELECT over a workspace's tables. A code model's rows come from code run on a worker, such as an API's answers; an extract copies a table of a data source, read by a worker. The table a model builds is its :term[derived table]{id=volvel-derived-table}, at the model's path. The tables a model reads are its :term[inputs]{id=volvel-model-input}, and one of them may be another model's derived table.
 
 Apps, dashboards, queries and scripts read a derived table as they read any table. Only its model writes it: a person, the API, a script or an app that tries to change its rows is refused. Change the model, not the rows.
 

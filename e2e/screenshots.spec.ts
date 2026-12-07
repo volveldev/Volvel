@@ -95,6 +95,8 @@ type Step = Look & {
   type?: string;
   focus?: string;
   click?: { role: string; name: string | RegExp };
+  /** Scrolls what it names into view, in whatever scrolls it: the end of a long panel. */
+  scroll?: { role: string; name: string | RegExp };
 };
 
 /**
@@ -131,6 +133,10 @@ const act = async (page: Page, step: Step) => {
   else if (step.press) await page.keyboard.press(step.press);
   else if (step.click)
     await page.getByRole(step.click.role as never, { name: step.click.name }).click();
+  else if (step.scroll)
+    await page
+      .getByRole(step.scroll.role as never, { name: step.scroll.name, exact: true })
+      .scrollIntoViewIfNeeded();
   else await ready(page, [step]);
 };
 

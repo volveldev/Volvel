@@ -34,3 +34,12 @@ Commit `6c27126c` with the working tree of the docs lane. Written by the writer,
 | A model is a resource, a draft until deployed, written in the console or kept as `<path>.model.yaml`. | `.changeset/pipelines-398.md`; `.changeset/pipelines-403.md` | second agent, 2026-12-04 | holds |
 | Term ids added: `volvel-model`, `volvel-derived-table`, `volvel-pipeline`, `volvel-model-input`. None is in `names.lock`, which lists the ids a release has had; the other `volvel-` ids of this page are not in it either. | `packages/docs/names.lock`; the page's frontmatter | second agent, 2026-12-04 | holds |
 | The `volvel-model-input` short text called an input "a custom table"; the style guide says "table". It now reads "A table a model's SELECT reads, either a table or another model's derived table." | `packages/docs/records/style-guide.md` section 2 | second agent, 2026-12-04 | corrected |
+
+## The 0.11.0 edits of #532 (80398e30)
+
+Checked by the writer on 2026-12-06. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A model's rows come from a SELECT, code run on a worker, or a data source's table read by a worker; it may keep each version of a row | `packages/manifest/src/kinds.ts:1674,1792` | writer, 2026-12-06 | holds |
+| Removed: "A model is one SELECT over a workspace's tables", which 0.11 made false (POLISH-009) | — | writer, 2026-12-06 | corrected |

@@ -5,7 +5,7 @@ subjects: [models, pipelines]
 since: "0.10"
 ---
 
-A model is a resource of kind `model`, written as `<path>.model.yaml` or with `defineModel`. The fields it may hold are on [the model kind](../kinds/model), which is drawn from the code. This page says what they do. For writing one, see [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository).
+A model is a resource of kind `model`, written as `<path>.model.yaml` or with `defineModel`. Its rows come from one of three places: a SELECT (`sql`), code (`language: typescript`, see [Code models](#code-models)), or a data source's table (`extract`, see [Extract runs](#extract-runs)). The fields it may hold are on [the model kind](../kinds/model), which is drawn from the code. This page says what they do. For writing one, see [Write a model in the repository](../../how-to/pipelines/write-a-model-in-the-repository).
 
 ## The table the SELECT makes
 
@@ -63,6 +63,7 @@ A run writes in one transaction. A person or an app reading the table sees the r
 | `replace` (the default) | Deletes every row, then adds the SELECT's rows. | New for every row, at every run. | Set to the run's time on every row. | `deleted` is the rows there were, `inserted` the rows now. |
 | `append` | Adds the SELECT's rows to the rows there are. Deletes nothing. | New for each row added. | The row's time of adding. | `inserted` is the rows added. |
 | `merge` | Adds a row whose `mergeKey` is new. Changes the row that has the key, only where a value that is not in the key differs. Deletes nothing: a row the SELECT no longer gives stays. | New for a row added. A changed row keeps its `id`. | Moved only when the row changed. | `inserted`, `updated`. A row whose values are the same is not written. |
+| `history` | Keeps each version of a key's row. A key whose tracked values changed has its current version closed and a new one opened; a change to another column is made in place. See [History](#history). | New for each version opened. | Moved when a version is closed or changed in place. | `inserted` is the versions opened, `updated` the current versions changed in place, `closed` and `gone` the versions closed. Never `deleted`. |
 
 Every row added also gets a `created_at` of its own. A merge whose columns are all in its key only adds rows.
 
@@ -76,6 +77,29 @@ A run writes at most `MODEL_ROWS_MOST` rows (1,000,000 by default). A run that r
 | Waiting for a lock | none | 15 seconds | `A table the model reads or writes was held by another change, such as a deploy, for over 15 seconds. Nothing was written. Run it again.` |
 
 The settings are in [the settings reference](../../../self-host/reference/settings). A merge whose SELECT gives one key twice writes nothing, and says which key, how many repeat and in how many rows, with a few examples. A run stops with `Postgres refused the write: …` when a value does not fit its column.
+
+## History
+
+`writeMode: history` with a `mergeKey` keeps what was true on any day. Volvel adds three columns to the derived table: `valid_from`, `valid_to` (empty while the version is current) and `is_current`. A reader that wants what is true now adds `where is_current`; what was true at a moment is `valid_from <= t and (valid_to > t or valid_to is null)`.
+
+```yaml
+writeMode: history
+mergeKey: [clinic]
+history:
+  track: [opens, closes, saturday_closes]
+  at: changed_at
+  gone: close
+```
+
+- **What opens a version.** A change to a column in `history.track`. Left out, every column but the key, `at` and an incremental model's `by`. A change to another column is made in place on the current version.
+- **When it starts.** A version starts at the run's time, or at the value of `history.at`, a timestamp or date column of the SELECT. A change dated before its key's current version fails the run, naming the key.
+- **A key the SELECT no longer gives.** A run that reads every row closes its current version (`gone: close`, the default), or keeps it current (`gone: keep`). A run that reads a window never closes a key for being absent.
+- **The key.** It may not be empty, and a run that gives a key twice fails and names it, as a merge does.
+- **Tests** look at the current rows the run wrote. `unique` looks at the current rows of the table.
+- **Incremental.** With `incremental`, a run reads only its window. `by` is changed in place, never opening a version, and cannot be in `track`. A full refresh reads every row and writes it as history: it keeps every closed version, and closes the keys no longer given.
+- **Changing the write mode.** A `merge` model can become a history: its rows become current versions, valid from the deploy, with no row written again. A history that has closed versions cannot become a merge: give the model a new path instead.
+- A history is never partitioned.
+- A run records the versions it opened, changed in place, closed for a change (`closed`) and closed for a key no longer given (`gone`), in `rows` of `GET …/pipeline-runs/{id}` and `volvel run --json`. The derived table's page opens on **Current versions only**, which can be taken off, and says how many versions are current and closed.
 
 ## Incremental models
 
@@ -121,6 +145,19 @@ keep: 24 months
 - Turning `partition` on, off or to another grain changes no row. The records start again: a partition with rows and no record shows as built, with no record, until a run writes it.
 - No partition is marked stale by its inputs: a change to an input cannot be traced to a partition. A run reads its window; an older partition changes only by a backfill of its range.
 - `GET …/models/{path}/partitions?from=&to=` lists the partitions, newest first, at most 366 a request: the state of each (`succeeded`, `failed`, `tests_failed`, `cancelled`, `waiting`, `running`, `built_no_record` or `never_run`), its rows, the run that last wrote it, and the inputs that changed since the model's last run. A clone, or an export without run history, carries the rows and not the records.
+
+## Code models
+
+A code model's rows come from TypeScript, run on the tenant's worker. In a repository it is `<path>.model.yaml` with `language: typescript`, beside `<path>.model.ts`, whose default export yields the rows and which exports `output`; or `defineModel({ path, output, reads, async *run(ctx) { … } })` in code.
+
+- **Its columns** are the fields of `output`, in their order: an integer, a number, a boolean, a string (`z.iso.datetime()`, `z.iso.date()` and `z.uuid()` become a timestamp, a date and a uuid), or `json` for an object or an array. `volvel build` reads them from the code, so a deploy waits on no worker.
+- **`raw()`** declares an output that lands each item as it comes: the whole item in the `json` column `payload`, and when it came in `received_at`. `raw({ key: "order_id", from: "id" })` also keeps the item's `id` as the text column `order_id`, for `mergeKey`. An item that is not an object, or has no key, fails the run with its number and the field. A SQL model downstream flattens `payload`: see [Land an API's JSON and flatten it](../../how-to/pipelines/land-json-and-flatten-it).
+- **What it reads.** `reads` names the tables its code reads with `ctx.table(…)`, which puts it on the pipeline graph and in order with the other models. It reads nothing else, and does not insert, update or delete, publish events or keep files. Its connections, secrets, variables and data sources are those in its `uses`.
+- **On a worker.** A worker of the model's pool (`worker`, or the default pool) runs it, with `timeoutSeconds` (900 by default, at most 3,600), `memoryMb` (512) and `retries` (none by default, up to 10). The worker checks each row against `output` and hands the rows to Volvel in chunks; Volvel writes and tests them in one transaction, as it writes a SQL model's rows. A row that does not match fails the run, naming the row and the field. Nothing of a failed run is written. A retry starts again from nothing.
+- **Waiting for a worker.** The run's page says **Waiting for a worker** until a worker takes the code. One that no worker takes in 10 minutes fails, and the models that read it are Blocked.
+- **A production deploy** is refused while a connection, secret, variable or data source the code uses is not set there, as for a script.
+- **A preview** runs the saved draft on a worker and gives at most 100 rows, in at most 60 seconds, with nothing written: the model editor's **Preview**, or `POST …/model-previews`.
+- A code model is not partitioned.
 
 ## Extract runs
 
@@ -217,10 +254,12 @@ A run that changed its table sends one event for the run, never one for each row
 | `table` | text | The derived table's path. |
 | `model` | text | The model's path. |
 | `run` | text | The model run. |
-| `mode` | text | `replace`, `append` or `merge`. |
-| `inserted` | number | Rows added. |
-| `updated` | number | Rows changed. |
-| `deleted` | number | Rows taken away. |
+| `mode` | text | `replace`, `append`, `merge` or `history`. |
+| `inserted` | number | Rows added. For a history, the versions opened. |
+| `updated` | number | Rows changed. For a history, current versions changed in place. |
+| `deleted` | number | Rows taken away. Never for a history. |
+| `closed` | number | For a history only: versions closed because their tracked values changed. |
+| `gone` | number | For a history only: versions closed because the SELECT no longer gave their key. |
 
 ## The routes
 
@@ -228,7 +267,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 
 | Route | What it does | Needs |
 | --- | --- | --- |
-| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `to` runs only the models on a path from it to those named, at most 50. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
+| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `to` runs only the models on a path from it to those named, at most 50. `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
 | `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` or `status`. | `model_run:read` |
 | `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |

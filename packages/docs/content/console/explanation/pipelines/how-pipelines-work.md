@@ -1,11 +1,11 @@
 ---
 title: How pipelines work
-description: What a model, a derived table, a pipeline and an input are, where a model is kept, how a run writes and is tested, what starts a run and what it starts after it, who a model runs as, and the limits.
+description: What a model, a derived table, a pipeline and an input are, the three places a model's rows come from, where a model is kept, how a run writes and is tested, what starts a run and what it starts after it, who a model runs as, and the limits.
 subjects: [pipelines, models]
 since: "0.10"
 ---
 
-A pipeline keeps figures current. You write a **model**, one `SELECT` over the workspace's tables, and Volvel keeps its result in a table of its own. At a time you set, or when what the model reads changes, the model runs again, and the models that read its table run after it. This page explains how that works. To write one, follow [Write a model in the console](../../how-to/pipelines/write-a-model-in-the-console).
+A pipeline keeps figures current. You write a **model**, most often one `SELECT` over the workspace's tables, and Volvel keeps its result in a table of its own. At a time you set, or when what the model reads changes, the model runs again, and the models that read its table run after it. This page explains how that works. To write one, follow [Write a model in the console](../../how-to/pipelines/write-a-model-in-the-console).
 
 ## What pipelines are for
 
@@ -17,12 +17,22 @@ A flow is for a process: steps, a person who approves, a webhook that is answere
 
 Four words carry the rest of this page.
 
-- **A model** is one `SELECT` and how its rows are written. In a repository it is the file `<path>.model.yaml`, with the SQL under `sql: |`. Its other settings are its write mode, notes on its columns, who may read its rows, what starts it, how fresh it must be and its tests.
+- **A model** is where a table's rows come from, and how they are written. In a repository it is the file `<path>.model.yaml`. Its other settings are its write mode, notes on its columns, who may read its rows, what starts it, how fresh it must be and its tests.
 - **A derived table** is the table a model builds. It is at the model's path: the model `revenue/daily_by_clinic` builds the table `revenue/daily_by_clinic`. Its columns are the ones the `SELECT` gives, named as the `SELECT` names them, and Postgres describes their types when the model is deployed. Apps, dashboards, queries and scripts read it as they read any table. Nobody edits its rows: a write from a person, the API, a script, a page action or an app is refused with `409 derived_table`, "Built by `<model>`. Change the model, not the rows."
 - **A pipeline** is a folder of models. Models at the top of the workspace, in no folder, are the pipeline the screens call **Top level**.
-- **An input** is a table a model reads. It can be a table you made, or the derived table of another model. A model that reads another model's table runs after it, and that order is the pipeline. A data source is a different thing, an external database, and a model does not read one.
+- **An input** is a table a model reads. It can be a table you made, or the derived table of another model. A model that reads another model's table runs after it, and that order is the pipeline. A data source, an external database, is read only by an extract, which copies one of its tables into a derived table that other models then read.
 
 Fernhill's `revenue` pipeline has two models. `revenue/daily_by_clinic` reads `invoices` and `clinics`, and builds a row for each clinic and day. `revenue/clinic_summary` reads `revenue/daily_by_clinic`, and builds one row for each clinic. The second runs after the first. The [Pipelines screen](../../reference/screens/build/pipelines) lists the pipelines of a workspace, and [the pipeline graph](../../reference/screens/build/pipeline-graph) draws them.
+
+## Where a model's rows come from
+
+A model's rows come from one of three places.
+
+- **A `SELECT`**, the SQL model: one `SELECT` over the workspace's tables, run by Volvel in the workspace's database. Most models are this.
+- **Code**, the code model: TypeScript that yields rows, run on the tenant's worker, as a script is. Use it for what a `SELECT` cannot reach, such as an API's answers, through a connection. Its rows can be the API's items kept whole, as JSON, for a SQL model to flatten, so that a change in the API's shape is an edit to the SQL.
+- **A data source's table**, the extract: a worker reads the table and Volvel copies it into the derived table, so that SQL models can join it with the workspace's own tables. A worker reads it, not Volvel, so a database that only a worker in a particular place can reach is copied too.
+
+Whatever the rows come from, Volvel writes them into the derived table itself, with the model's write mode and tests, in one transaction. A worker hands over rows, and never writes a table. Fernhill's `supplies/vetsupply_orders` is a code model that keeps its supplier's orders as they come, `supplies/order_lines` flattens them in SQL, and `vetbase/visits` is an extract of the visits of its old practice system.
 
 ## Where a model is kept
 
@@ -37,7 +47,7 @@ A model is written in a dev workspace and promoted to a production workspace. A 
 
 ## How a run writes
 
-A run reads every row its inputs hold (a model set to read only new rows reads a window of them), runs the `SELECT`, and writes the result into the derived table in one transaction. The model's write mode says how.
+A run reads every row its inputs hold, runs the `SELECT`, and writes the result into the derived table in one transaction. A model set to read only new rows reads a window instead: the rows past the highest value its table holds, less a lookback for rows that arrive late. A backfill reads a range of days, a slice at a time, and a partitioned model rewrites whole days, weeks or months. The model's write mode says how.
 
 | Write mode | What the run does with the rows |
 | --- | --- |
@@ -46,7 +56,7 @@ A run reads every row its inputs hold (a model set to read only new rows reads a
 | `merge` | Adds a row whose `mergeKey` is new, and changes the row that has it, only where a value changed. The row keeps its ID. The key is one to five columns. |
 | `history` | Keeps each version of a row: when the values of a key change, its current row is closed and a new one opened. Volvel adds `valid_from`, `valid_to` and `is_current`. The key is `mergeKey`. |
 
-In the console the modes are **Replace all rows**, **Add rows**, **Merge on a key** and **Keep each version**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again.
+In the console the modes are **Replace all rows**, **Add rows**, **Merge on a key** and **Keep each version**. `daily_by_clinic` merges on `day` and `clinic`: each run adds the days that are new and changes a day whose figures moved. `clinic_summary` replaces: it is small, and every run counts it again. Fernhill's `practice/clinic_hours` keeps each version of a clinic's opening hours, so the hours on any past day can be looked up.
 
 A merge needs a key that the `SELECT` gives once for each row. A `SELECT` that repeats a key writes nothing: the run fails, and says which key repeats and in how many rows.
 
@@ -106,6 +116,10 @@ The editor's **Preview** is different: it reads as you do, so rows your access h
 
 The first two are an operator's settings, and so is the default of the third: see [sizing and scaling](../../../self-host/explanation/running/sizing-and-scaling). A run that passes the time or the rows fails, says which limit it passed, and leaves the table as it was.
 
+## Where the rows are kept
+
+Every derived table is a table of the workspace's Postgres database, as the tables people fill are. Apps, dashboards, queries, scripts and row rules read it with no second path, and an instance needs no store besides Postgres and its object store. A separate analytical store for large tables was measured and not chosen for now: see [Where a pipeline's rows are kept](where-pipeline-rows-are-kept).
+
 ## What is not there
 
-A model's work is one `SELECT`. `defineModel` writes the same model in TypeScript, but the work stays SQL: a model that runs code is not in this release. A model reads the tables of its own workspace and does not read a data source. A table that is stale is not rebuilt on its own: freshness sends the alert, and a schedule or an inputs change starts the run.
+A SQL model reads the tables of its own workspace, and only an extract reads a data source. Custom SQL tests are not there: the four tests above are the ones a model has. A table that is stale is not rebuilt on its own: freshness sends the alert, and a schedule or an inputs change starts the run.
