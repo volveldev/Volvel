@@ -24,6 +24,10 @@
       "types": "./dist/addresses.d.ts",
       "default": "./dist/addresses.js"
     },
+    "./source-types": {
+      "types": "./dist/source-types.d.ts",
+      "default": "./dist/source-types.js"
+    },
     "./source-words": {
       "types": "./dist/source-words.d.ts",
       "default": "./dist/source-words.js"

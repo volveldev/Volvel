@@ -5,8 +5,9 @@ import { describe, expect, test } from "vitest";
 /**
  * #611: every task that reads a data source starts a process of its own, so what its modules
  * import is paid on every read. `@volvel/manifest`'s index took 425 ms of a 630 ms preview; the
- * reader needs three functions of `./source-words`. Each case imports what the build made, in a
- * fresh process where loading the index throws, and lists the database drivers it loaded.
+ * reader needs only `./source-words` and the one type map, `./source-types`. Each case imports
+ * what the build made, in a fresh process where loading the index throws, and lists the database
+ * drivers it loaded.
  */
 const dist = fileURLToPath(new URL("../dist/", import.meta.url));
 

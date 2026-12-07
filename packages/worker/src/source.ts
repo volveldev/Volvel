@@ -23,11 +23,13 @@ import {
   type PostgresType,
   type SourceColumnType,
   type SourceConversion,
-  type SourceProblem,
   type SourceTypeAnswer,
+  sourceColumnType,
+} from "@volvel/manifest/source-types";
+import {
+  type SourceProblem,
   sourceAddressRefused,
   sourceChanged,
-  sourceColumnType,
   sourceProblem,
 } from "@volvel/manifest/source-words";
 import pg from "pg";
