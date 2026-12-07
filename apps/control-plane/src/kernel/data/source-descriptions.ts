@@ -248,13 +248,13 @@ export async function describedForDeploy(
   at: { tenantId: string; workspaceId: string },
   path: string,
   extract: SourceTableRef,
-): Promise<DescribedSourceTable | undefined> {
+): Promise<{ table: DescribedSourceTable; at: Date } | undefined> {
   const last = (await lastDescriptions(db, at, [extract])).get(refKey(extract));
   const refuse = (field: string, message: string) =>
     badRequest(`The model "${path}" cannot build its table.`, [
       modelIssue({ model: path, field, message }),
     ]);
-  if (last?.table) return last.table;
+  if (last?.table) return { table: last.table, at: last.at };
   if (last) {
     throw refuse(
       "/body/extract/table",
@@ -267,6 +267,55 @@ export async function describedForDeploy(
     "/body/extract",
     `No worker answered to read the columns of ${extract.source}.${extract.table}. ${pool ? `Start a worker for the pool "${pool}"` : "Start a worker for this workspace"}, or deploy again when one is running.`,
   );
+}
+
+/**
+ * Keeps the description an extract's table was just built from, for its runs (#606): they read
+ * the source as this deploy read it, whatever a worker reads of the table before the next one.
+ */
+export async function keepBuiltFrom(
+  db: Db | Trx,
+  resource: { id: string; tenantId: string; workspaceId: string },
+  extract: SourceTableRef,
+  described: { table: DescribedSourceTable; at: Date },
+): Promise<void> {
+  const values = {
+    source: extract.source,
+    table_name: extract.table,
+    description: JSON.stringify(described.table),
+    described_at: described.at,
+    built_at: new Date(),
+  };
+  await db
+    .insertInto("extract_built_from")
+    .values({
+      tenant_id: resource.tenantId,
+      workspace_id: resource.workspaceId,
+      resource_id: resource.id,
+      ...values,
+    })
+    .onConflict((conflict) => conflict.column("resource_id").doUpdateSet(values))
+    .execute();
+}
+
+/**
+ * The description of its source table an extract's table was built from at its last deploy, for
+ * its run (#606). Undefined for one built before it was kept (0.11), or restored from an export:
+ * that run reads what was last read of the table, until a deploy builds the table again.
+ */
+export async function builtFrom(
+  db: Db | Trx,
+  resourceId: string,
+  extract: SourceTableRef,
+): Promise<DescribedSourceTable | undefined> {
+  const row = await db
+    .selectFrom("extract_built_from")
+    .select("description")
+    .where("resource_id", "=", resourceId)
+    .where("source", "=", extract.source)
+    .where("table_name", "=", extract.table)
+    .executeTakeFirst();
+  return (row?.description as DescribedSourceTable | undefined) ?? undefined;
 }
 
 /**
@@ -304,7 +353,8 @@ const readOf = (body: ModelBody | undefined) =>
 /**
  * Asks a worker to read the source tables the extracts name, where that is needed, and waits up
  * to `waitMs` for the answers. Needed: an extract that is new, or names another source, table or
- * columns than the one deployed, or whose table nothing has been read of in this workspace. A
+ * columns than the one deployed, or whose table nothing has been read of in this workspace, or
+ * whose last run failed on its table having changed since the deploy (#606). A
  * source not bound in the workspace is not asked: there is nothing a worker could read.
  *
  * The tasks are queued and committed on their own, before the deploy's transaction, so that a
@@ -321,7 +371,7 @@ export async function describeExtracts(
   if (extracts.length === 0) return [];
   const deployed = await kernel.db
     .selectFrom("resource")
-    .select(["path", "body"])
+    .select(["id", "path", "body"])
     .where("workspace_id", "=", at.workspaceId)
     .where("kind", "=", MODEL_KIND)
     .where(
@@ -331,6 +381,7 @@ export async function describeExtracts(
     )
     .execute();
   const before = new Map(deployed.map((row) => [row.path, row.body as unknown as ModelBody]));
+  const failedOn = await lastRunSourceChanged(kernel.db, at.workspaceId, deployed);
   const refs = extracts.map((one) => ({
     source: one.body.extract.source,
     table: one.body.extract.table,
@@ -353,7 +404,8 @@ export async function describeExtracts(
     if (!bound.has(source)) continue;
     const changed = readOf(before.get(one.path)) !== readOf(one.body);
     const known = last.get(refKey({ source, table }));
-    if (!options.force && !changed && known?.here) continue;
+    // Its last run found the table changed since the deploy, and said to deploy again (#606).
+    if (!options.force && !changed && known?.here && !failedOn.has(one.path)) continue;
     wanted.set(source, (wanted.get(source) ?? new Set()).add(table));
   }
   if (wanted.size === 0) return [];
@@ -392,6 +444,40 @@ export async function describeExtracts(
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
   return queued;
+}
+
+/** The deployed models whose last run that ended failed on a changed source table, by path. */
+async function lastRunSourceChanged(
+  db: Db | Trx,
+  workspaceId: string,
+  models: readonly { id: string; path: string }[],
+): Promise<Set<string>> {
+  if (models.length === 0) return new Set();
+  // By the model's index (workspace, path, newest first), the model by its resource.
+  const rows = await db
+    .selectFrom("model_run")
+    .select(["model_path", "status", sql<string | null>`error->>'code'`.as("code")])
+    .distinctOn("model_path")
+    .where("workspace_id", "=", workspaceId)
+    .where(
+      "model_path",
+      "in",
+      models.map((one) => one.path),
+    )
+    .where(
+      "resource_id",
+      "in",
+      models.map((one) => one.id),
+    )
+    .where("finished_at", "is not", null)
+    .orderBy("model_path")
+    .orderBy("id", "desc")
+    .execute();
+  return new Set(
+    rows
+      .filter((row) => row.status === "failed" && row.code === "source_changed")
+      .map((row) => row.model_path),
+  );
 }
 
 /**

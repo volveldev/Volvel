@@ -28,7 +28,11 @@ test("the copy of node that may switch users is run by root and the control plan
  */
 test("no program in the image runs as its file's owner", () => {
   const dockerfile = readFileSync(new URL("../../../Dockerfile", import.meta.url), "utf8");
-  const cleared = dockerfile.indexOf("find / -xdev -type f -perm /6000 -exec chmod a-s {} +");
+  const clear = "find / -xdev -type f -perm /6000 -exec chmod a-s {} +";
+  const cleared = dockerfile.lastIndexOf(clear);
   expect(cleared).toBeGreaterThan(-1);
   expect(cleared).toBeGreaterThan(dockerfile.lastIndexOf("apt-get install"));
+  // The worker's own image (#596) clears them too, in its stage.
+  const worker = dockerfile.slice(dockerfile.indexOf(" AS worker\n"));
+  expect(worker.slice(0, worker.indexOf("\nFROM "))).toContain(clear);
 });

@@ -1,7 +1,8 @@
 # A worker by itself, for running a tenant's scripts somewhere other than the
 # instance: inside a client's network, next to the systems it has to reach.
 #
-#   cp .env.example .env    # then fill it in
+#   cp .env.example .env    # then set VOLVEL_URL
+#   umask 077; printf '%s\n' 'the credential' > worker-token
 #   docker compose up -d
 #
 # The worker makes outbound connections only, to the instance's address over
@@ -10,20 +11,18 @@ name: volvel-worker
 
 services:
   worker:
-    image: ${VOLVEL_IMAGE:?set VOLVEL_IMAGE in .env}
+    # The worker's own image, of the instance's version: VOLVEL_VERSION in .env when the instance
+    # is at another. Each release writes its version here.
+    image: volvel/worker:${VOLVEL_VERSION:-0.11.0}
     restart: unless-stopped
     init: true
     # A worker finishes the scripts it has before it stops, however long they run; Docker's 10
     # seconds would cut them off. Raise this to the longest script you run.
     stop_grace_period: 300s
-    # The worker ships inside the platform image.
     # The credential is read from a secret file, not the environment: an environment is
-    # shown by `docker inspect` and read by other processes of the same user.
-    command:
-      - node
-      - node_modules/@volvel/worker/dist/bin.js
-      - --token-file
-      - /run/secrets/worker_token
+    # shown by `docker inspect` and read by other processes of the same user. The image runs as
+    # `node`, uid 1000, so the file must be readable by uid 1000.
+    command: [--token-file, /run/secrets/worker_token]
     environment:
       VOLVEL_URL: ${VOLVEL_URL:?set VOLVEL_URL in .env}
       # Runs handled at once. Empty: the worker's own default, 4.
@@ -34,6 +33,7 @@ services:
     secrets: [worker_token]
     # Healthy while the instance answered the worker's last request for work (it asks every
     # 20 seconds at most). A worker that cannot reach the instance, or was refused, is not.
+    # The image has the same check.
     healthcheck:
       test:
         - CMD

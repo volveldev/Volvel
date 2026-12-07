@@ -60,7 +60,10 @@ test("a value shown once asks before it is closed uncopied, and not once it is c
 });
 
 test("a new worker credential comes with the command to start a worker, filled in", async () => {
-  routes["GET /instance"] = () => ({ publicUrl: "https://platform.acme.test" });
+  routes["GET /instance"] = () => ({
+    publicUrl: "https://platform.acme.test",
+    coreVersion: "0.12.0",
+  });
   routes["GET /tenants/t1/queue"] = () => ({ items: [], tasks: [] });
   routes["POST /tenants/t1/worker-credentials"] = () => ({ id: "c1", token: "vxw_secret" });
   show(<Workers base="/tenants/t1" />);
@@ -69,11 +72,16 @@ test("a new worker credential comes with the command to start a worker, filled i
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Warehouse" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Create credential" }));
 
-  // The credential goes in on standard input, never on the command line (GOV-36).
+  // The credential goes in on standard input, never on the command line (GOV-36). The worker runs
+  // from its own image, of the instance's version, with a read-only root (#596).
   const command =
-    "printf '%s\\n' 'vxw_secret' | volvel-worker --url https://platform.acme.test --token-stdin";
+    "printf '%s\\n' 'vxw_secret' | docker run -i --rm --init --read-only --tmpfs /tmp volvel/worker:0.12.0 --url https://platform.acme.test --token-stdin";
   expect(await screen.findByText(command)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Copy the command" }));
   await waitFor(() => expect(copied).toEqual([command]));
   expect(screen.getByRole("button", { name: "Copy the credential" })).toBeTruthy();
+  // Kept running, it is the Compose file the guide gives.
+  expect(
+    screen.getByRole("link", { name: "Run a standalone worker in another network" }),
+  ).toHaveProperty("pathname", "/docs/self-host/how-to/running/run-a-standalone-worker");
 });

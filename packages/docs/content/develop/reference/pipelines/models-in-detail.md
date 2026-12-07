@@ -187,11 +187,12 @@ incremental:
   | --- | --- |
   | The source is not reachable | `The data source "old-records" could not be reached at db.example.com, port 5432. Check its address.` |
   | The password is refused | `The data source "old-records" refused the user name or password.` |
-  | The table or a column is gone, or has another type | `The table visit of the data source "old-records", or one of its columns, is gone or changed since the last deploy. Deploy again to read its columns.` |
+  | The table or a column is gone, or its type now gives another column type or conversion than the deploy read (`numeric` to `varchar`, `timestamp` to `timestamptz`; `int4` to `int8` still runs) | `The table visit of the data source "old-records", or one of its columns, is gone or changed since the last deploy. Deploy again to read its columns.` |
   | The source cuts a statement off (5 minutes) | `The data source "old-records" took too long to answer.` |
   | The read takes longer than a model's run may (`MODEL_STATEMENT_TIMEOUT_MS`) | `Reading old-records.visit took longer than 5 minutes, the most one run may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped.` |
   | A value does not fit its column | `A value the run gave does not fit its column (row 2, column "level", chunk 1, line 3): … It is the row of old-records.reading whose reading_no 2.` |
 
+- **As its deploy read the source.** A run reads the columns, and converts them, as the deploy that built the table read them, and checks them in its snapshot: a newer read of the table, such as the extract editor's **Read the tables again**, changes nothing a run does. After a run fails on a changed table, deploying again reads the table again, even when the extract did not change, and builds its table from what it reads.
 - SQL models that read the extract's table run after it, as after any model: in a run with what reads it, and when its table changes.
 
 ## Tests

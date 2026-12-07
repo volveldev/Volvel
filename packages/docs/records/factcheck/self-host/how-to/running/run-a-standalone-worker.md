@@ -28,3 +28,18 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | A standalone worker starts as root, reads the token file, then becomes `node`; as user 1000 it reads the file as 1000. | `packages/worker/src/bin.ts:72-86` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `volvel/worker` is published with each release beside `volvel/volvel`, at the same version. | `.github/workflows/release.yml` (the worker's build step, `tags:`; "Both images are there") | writer, code, 2026-12-07 | holds once the owner has made the repository; first at 0.12.0 |
+| It holds the worker alone: no control plane, console or documentation; it runs as `node`, uid 1000. | `Dockerfile` (stages `worker-files`, `worker`); `scripts/release-images.mjs` | writer, local build and run, 2026-12-07 | holds |
+| The Compose file runs `volvel/worker` at its release's version, or `VOLVEL_VERSION`. | `deploy/worker/compose.yaml` (`image:`); `scripts/release-version.mjs` (writes the default) | writer, code and run, 2026-12-07 | holds |
+| The token file must be readable by uid 1000. | `Dockerfile` (`USER node`); run: file mode 600 owned by uid 1000 was read | writer, run, 2026-12-07 | holds |
+| The worker is online within a minute and healthy. | run: online a second after start, healthy after 25 seconds | writer, run, 2026-12-07 | holds |
+| The console's command: `printf … \| docker run -i --rm --init --read-only --tmpfs /tmp volvel/worker:<version> --url … --token-stdin`. | `apps/console/src/screens/Execution.tsx` (`workerCommand`) | writer, code and run, 2026-12-07 | holds |
+| What it reaches: the instance, and what its scripts and extracts read; it keeps nothing, writes only `/tmp`. | `packages/worker/src/worker.ts`; `deploy/worker/compose.yaml` (`read_only`, `tmpfs`) | writer, code and run, 2026-12-07 | holds |
+| Without `--url` and a credential the worker says "volvel-worker needs --url and a credential: …". | `packages/worker/src/bin.ts:63-68`; run | writer, run, 2026-12-07 | holds |

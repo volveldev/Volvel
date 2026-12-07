@@ -89,8 +89,11 @@ export function isAllowed(expression, allowed = SHIPPED) {
  * each with its name, versions and the folders it is installed in. `flag` is `--prod` for what
  * ships, `--dev` for the tooling. The notices script walks the same list.
  */
-export function listLicenses(flag) {
-  const output = execFileSync("pnpm", ["licenses", "list", "--json", flag], {
+export function listLicenses(flag, filter) {
+  // A filter such as `@volvel/worker...` lists what that package and the workspace packages it
+  // depends on carry: what `pnpm deploy` of it copies.
+  const scope = filter ? ["--filter", filter] : [];
+  const output = execFileSync("pnpm", [...scope, "licenses", "list", "--json", flag], {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],

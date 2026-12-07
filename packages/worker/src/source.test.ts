@@ -244,6 +244,34 @@ describe("a worker's reader of a Postgres data source", () => {
     }
   });
 
+  test("a column is compared in the platform's terms: the same column type and conversion pass (#606)", async () => {
+    const read = openSourceReader("old-records", source);
+    try {
+      // The deploy read `id` as int4 and `doc` as json: each is the same column type now (int8,
+      // jsonb), with the same conversion, so the read goes on.
+      const same = read.read("visits", [{ name: "id" }], {
+        expect: [
+          { name: "id", type: "int4", column: "integer", conversion: null },
+          { name: "doc", type: "json", column: "json", conversion: null },
+          { name: "local", type: "timestamp", column: "timestamp", conversion: "zone" },
+        ],
+      });
+      expect((await all(same.chunks)).rows).toHaveLength(120);
+      // `amount` was varchar (text) when deployed, and is numeric (number) now.
+      const retyped = read.read("visits", [{ name: "id" }], {
+        expect: [{ name: "amount", type: "varchar", column: "text", conversion: null }],
+      });
+      await expect(all(retyped.chunks)).rejects.toThrow("is gone or changed since the last deploy");
+      // `at` was a time without a zone, read in one; it is timestamptz now, read as it is.
+      const zoned = read.read("visits", [{ name: "at" }], {
+        expect: [{ name: "at", type: "timestamp", column: "timestamp", conversion: "zone" }],
+      });
+      await expect(all(zoned.chunks)).rejects.toThrow("is gone or changed since the last deploy");
+    } finally {
+      await read.close();
+    }
+  });
+
   test("what the source refuses is said in the same words the control plane uses", async () => {
     const wrong = openSourceReader("old-records", { ...source, password: "not-it" });
     await expect(wrong.describe()).rejects.toThrow(

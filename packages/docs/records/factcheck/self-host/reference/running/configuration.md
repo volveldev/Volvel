@@ -30,3 +30,12 @@ The page was changed for decision 0008 (`docs/adr/0008-apps-written-as-code-are-
 | The control plane calls api.anthropic.com, api.openai.com and generativelanguage.googleapis.com for a tenant that chose that provider, with the tenant's key, through the egress guard | docs/adr/0010-the-assistant-acts-as-the-person.md section 6; .changeset/assistant-anthropic.md; .changeset/assistant-openai.md:13; .changeset/assistant-gemini.md | writer, code, 2026-12-02 | holds |
 | A provider key or base address in the instance's environment is never read | .changeset/assistant-anthropic.md; .changeset/assistant-openai.md:13; .changeset/assistant-gemini.md | writer, code, 2026-12-02 | holds |
 | Testing a key sends it to its own provider; no conversation is sent while the assistant is off | packages/docs/content/administer/reference/screens/assistant.md; apps/control-plane/src/config.ts:128 | writer, code, 2026-12-02 | holds |
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `deploy/worker/compose.yaml` runs `volvel/worker`, reads `VOLVEL_URL` (required), `VOLVEL_VERSION` (the tag; the release's own when empty), `VOLVEL_WORKER_CONCURRENCY`, `VOLVEL_WORKER_IDLE_EXIT`, and `./worker-token`; no `VOLVEL_IMAGE`. | `deploy/worker/compose.yaml`; `scripts/release-version.mjs` (writes the default) | writer, code, 2026-12-07 | holds |

@@ -25,3 +25,12 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The worker host is the only program of the image that stays root; the control plane becomes `node`. | `deploy/image/volvel-start:5-8` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The instance's image has two entry points; a standalone worker has its own image, `volvel/worker`, at the release's version, running as `node`, whose program is the worker. | `Dockerfile` (stage `worker`: `USER node`, `ENTRYPOINT ["node", "dist/bin.js"]`); `.github/workflows/release.yml` (the worker's build step, `tags:`) | writer, code and a local build, 2026-12-07 | holds |
