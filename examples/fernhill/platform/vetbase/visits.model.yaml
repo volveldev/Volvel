@@ -1,0 +1,46 @@
+schemaVersion: 1
+body:
+  description: "VetBase's visits, copied from the old records by a worker: each night only the visits changed since the last copy, merged on VetBase's visit number."
+  extract:
+    source: old-records
+    table: visit
+    rename:
+      updated_at: changed_at
+    zones:
+      seen_at: America/Los_Angeles
+      updated_at: America/Los_Angeles
+  writeMode: merge
+  mergeKey:
+    - visit_no
+  incremental:
+    by: changed_at
+    lookback: 1 day
+  columns:
+    visit_no:
+      description: "VetBase's number for the visit."
+    branch:
+      description: "The clinic, in VetBase's code: NTH Northside, RIV Riverside, HIL Hilltop."
+    seen_at:
+      description: When the pet was seen. VetBase kept it in Pacific time, without a zone; it is read as Los Angeles time.
+    fee_amt:
+      description: What the visit was billed, in dollars.
+    status:
+      description: "C complete, X canceled, N no-show."
+    changed_at:
+      description: "When VetBase last changed the row: its updated_at, read as Los Angeles time. A correction made long after the visit moves it."
+  triggers:
+    - type: schedule
+      cron: 0 2 * * *
+      timezone: America/Los_Angeles
+  tests:
+    - type: not_null
+      column: visit_no
+    - type: unique
+      columns:
+        - visit_no
+    - type: accepted_values
+      column: status
+      values:
+        - C
+        - X
+        - N

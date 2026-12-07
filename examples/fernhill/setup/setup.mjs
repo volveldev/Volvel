@@ -11,7 +11,7 @@
 // It also makes the old records database for the data source old-records (old-records.mjs):
 // OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
@@ -430,9 +430,26 @@ const devi = await session("devi.shah@fernhill.example", PASSWORD);
 await devi.post("/api-keys", { name: "Devi's laptop" });
 const maya = await session("maya.brooks@fernhill.example", PASSWORD);
 const mayaKey = await maya.post("/api-keys", { name: "Maya's CLI" });
+// The VetBase pipeline (platform/vetbase/) extracts the old records: a deploy of it reads the source
+// table's columns on a worker, and is refused where old-records is not bound. Without it, the
+// repository is deployed from a copy without that folder, in .platform/, where the code still finds
+// its packages. The rest of Fernhill is the same.
+const REPOSITORY = oldRecords ? HERE : join(HERE, ".platform/without-old-records");
+if (!oldRecords) {
+  rmSync(REPOSITORY, { recursive: true, force: true });
+  mkdirSync(REPOSITORY, { recursive: true });
+  for (const name of readdirSync(HERE)) {
+    if ([".platform", "node_modules", "setup", "stand-ins"].includes(name)) continue;
+    cpSync(join(HERE, name), join(REPOSITORY, name), {
+      recursive: true,
+      filter: (from) => !from.startsWith(join(HERE, "platform/vetbase")),
+    });
+  }
+  console.log("   Deploying without platform/vetbase/: its extract needs old-records bound.");
+}
 const cli = (args, token) =>
   execFileSync("node", [CLI, ...args], {
-    cwd: HERE,
+    cwd: REPOSITORY,
     env: { ...process.env, VOLVEL_URL: URL_, VOLVEL_TOKEN: token },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
@@ -620,8 +637,8 @@ console.log(`   chasing unpaid invoices: ${chased.status}`);
 // schedule runs them on the hour; Maya runs them once now, with what reads them, so the derived
 // tables hold the morning's invoices from the start. Both workspaces' runs go side by side.
 step("Maya runs the revenue pipeline in Clinics and the sandbox");
-async function modelRun(base, model, seconds = 30) {
-  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, downstream: true });
+async function modelRun(base, model, seconds = 30, ask = { downstream: true }) {
+  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, ...ask });
   for (let i = 0; i < seconds * 4; i += 1) {
     const found = await maya.get(`${base}/pipeline-runs/${pipelineRun.id}`);
     const status = found.pipelineRun?.status ?? found.status;
@@ -649,6 +666,44 @@ for (const [where, status] of await Promise.all(
     ["Clinics", P],
     ["sandbox", D],
   ].map(async ([where, base]) => [where, await modelRun(base, "supplies/vetsupply_orders", 90)]),
+)) {
+  console.log(`   ${where}: ${status}`);
+}
+
+// The VetBase pipeline (platform/vetbase/): an extract, read on a worker, copies the old records'
+// visits, merging on the visit's number and reading only those changed since the last copy; a SQL
+// model counts each clinic's visits a day, partitioned by month. Maya runs it once in each
+// workspace (the first run of each reads every row), then backfills May 2023: a month of the daily
+// counts rebuilt, as one partition. With no worker running, the extract's run waits for one and
+// the setup goes on without it.
+if (oldRecords) {
+  step("Maya copies VetBase's visits, counts them by day, and backfills May 2023");
+  for (const [where, result] of await Promise.all(
+    [
+      ["Clinics", P],
+      ["sandbox", D],
+    ].map(async ([where, base]) => {
+      const copied = await modelRun(base, "vetbase/visits", 120);
+      const backfilled =
+        copied === "succeeded"
+          ? await modelRun(base, "vetbase/daily_visits", 60, {
+              range: { from: "2023-05-01", to: "2023-05-31" },
+            })
+          : "not run";
+      return [where, `${copied}; May 2023 backfilled: ${backfilled}`];
+    }),
+  )) {
+    console.log(`   ${where}: ${result}`);
+  }
+}
+
+// A history model keeps each version of the clinics' hours: its first run opens one for each.
+step("Maya keeps the history of the clinics' hours, in Clinics and the sandbox");
+for (const [where, status] of await Promise.all(
+  [
+    ["Clinics", P],
+    ["sandbox", D],
+  ].map(async ([where, base]) => [where, await modelRun(base, "practice/clinic_hours")]),
 )) {
   console.log(`   ${where}: ${status}`);
 }
