@@ -51,6 +51,7 @@
   "pipelines-backfill.spec.ts": 38,
   "pipelines-fernhill.spec.ts": 24,
   "pipelines-incremental.spec.ts": 26,
+  "pipelines-partitions.spec.ts": 45,
   "pipelines-json.spec.ts": 12,
   "pipelines-list.spec.ts": 29,
   "pipelines.spec.ts": 35,

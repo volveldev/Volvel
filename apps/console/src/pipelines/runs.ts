@@ -113,7 +113,7 @@ export interface PipelineRunDetail {
   modelRuns: ModelRun[];
 }
 
-const MONTHS = [
+export const MONTHS = [
   "January",
   "February",
   "March",
@@ -129,7 +129,7 @@ const MONTHS = [
 ];
 
 /** A day for a person, "1 March 2026": a day is the same day in every zone. */
-const dayWords = (value: string) => {
+export const dayWords = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
   return `${day} ${MONTHS[(month as number) - 1]} ${year}`;
 };

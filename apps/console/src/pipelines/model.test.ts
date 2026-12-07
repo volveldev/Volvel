@@ -67,6 +67,32 @@ describe("a model's body as it is saved", () => {
     });
   });
 
+  test("only a SQL model keeps a partition: an extract's and a code model's are not saved (decision 0021)", () => {
+    const incremental = { by: "changed_at" };
+    const extract = { source: "old-records", table: "visit" };
+    expect(
+      tidyModel({
+        sql: "",
+        extract,
+        writeMode: "merge",
+        mergeKey: ["id"],
+        incremental,
+        partition: "month",
+        keep: "24 months",
+      }),
+    ).toEqual({ extract, writeMode: "merge", mergeKey: ["id"], incremental });
+    const code = tidyModel({
+      sql: "",
+      language: "typescript",
+      source: { language: "typescript", code: "export default model({})" },
+      incremental,
+      partition: "day",
+      keep: "90 days",
+    });
+    expect(code.partition).toBeUndefined();
+    expect(code.keep).toBeUndefined();
+  });
+
   test("a new model names its columns, and a merge has its key", () => {
     const reads = {
       name: "sales/orders",
