@@ -23,6 +23,7 @@ import {
 } from "../data/apply.js";
 import { type ModelChange, type ModelReview, reviewModels } from "../data/model-review.js";
 import { describeChanges } from "../data/plan.js";
+import { unsetSourceWords } from "../data/source-descriptions.js";
 import { HttpError, notFound } from "../errors.js";
 import { isAccessKind, requireToChangeAccessByDeploy } from "../grant-limits.js";
 import type { WorkspaceRef } from "../http.js";
@@ -89,6 +90,16 @@ async function missingBindings(trx: Trx, workspace: WorkspaceRef, manifests: Bun
     for (const name of uses?.secrets ?? []) need.secrets.add(name);
     for (const path of uses?.variables ?? []) need.variables.add(path);
     for (const path of uses?.sources ?? []) need.sources.add(path);
+  }
+  // An extract reads the data source it names on a worker, on each of its runs (decision 0018): a
+  // dev workspace takes it unbound, with a warning, and production refuses it (#574).
+  const extracts = new Set<string>();
+  for (const manifest of manifests) {
+    if (manifest.kind !== MODEL_KIND) continue;
+    const source = (manifest.body as { extract?: { source?: string } }).extract?.source;
+    if (typeof source !== "string") continue;
+    need.sources.add(source);
+    extracts.add(source);
   }
   // A webhook that checks signatures needs the secret it checks them against.
   for (const manifest of manifests) {
@@ -170,7 +181,10 @@ async function missingBindings(trx: Trx, workspace: WorkspaceRef, manifests: Bun
       .filter((path) => !sources.has(path))
       .map((path) => ({
         path: `/sources/${path}`,
-        message: `the data source "${path}" is not set up in this workspace`,
+        // An extract's words are the ones its deploy used to refuse it with: they say where.
+        message: extracts.has(path)
+          ? unsetSourceWords(path)
+          : `the data source "${path}" is not set up in this workspace`,
       })),
   ];
 }

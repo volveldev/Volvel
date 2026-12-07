@@ -1056,7 +1056,7 @@ export async function reviewModels(
         ? await windowReach(data, one.path, one.after, table, workspaceId)
         : undefined;
     const numbers =
-      sqlChanged || columns.length > 0
+      table && (sqlChanged || columns.length > 0)
         ? await numericColumns(data, one.path, one.after, workspaceId)
         : [];
     const fresh = new Set(
@@ -1068,6 +1068,22 @@ export async function reviewModels(
     );
     const numeric = numbers.filter((name) => fresh.has(name) || sqlChanged);
     const warnings = [...said.warnings.filter(Boolean), ...read.warnings, ...parted.warnings];
+    // No table yet: an extract whose source is not set up here, and was never read, or a model
+    // that reads one (#574). A deploy once the source is set up makes it.
+    if (!table) {
+      const waiting = (inputsOf.get(one.path) ?? []).find(
+        (input) => present.some((model) => model.path === input) && !derivedOf(input),
+      );
+      if (isExtractModel(one.after)) {
+        warnings.push(
+          `It has no table yet: the data source "${one.after.extract.source}" is not set up in this workspace, and no worker has read its table ${one.after.extract.table}. Set up the source, then deploy again to make the table.`,
+        );
+      } else if (waiting) {
+        warnings.push(
+          `It has no table yet: "${waiting}", which it reads, has none until its data source is set up in this workspace. Deploy again once it is.`,
+        );
+      }
+    }
     const notes: string[] = [];
     if (table) {
       for (const input of inputsOf.get(one.path) ?? []) {

@@ -55,6 +55,8 @@ let runRefusal: { status: number; message: string } | undefined;
 /** The deployed body of sales/daily beyond its triggers and tests, and what a check answers. */
 let dailyBody: Record<string, unknown> = {};
 let checkAnswer: { status: number; body: unknown } | undefined;
+/** The deployed graph `GET /models/graph` answers. */
+let deployedGraph: unknown = DEPLOYED;
 
 const fact = (path: string, over: Record<string, unknown> = {}) => ({
   path,
@@ -89,6 +91,7 @@ beforeEach(() => {
   runRefusal = undefined;
   dailyBody = {};
   checkAnswer = undefined;
+  deployedGraph = DEPLOYED;
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
     media: query,
@@ -123,7 +126,7 @@ beforeEach(() => {
       path === `${api}/models/graph`
         ? query?.includes("drafts")
           ? DRAFTED
-          : DEPLOYED
+          : deployedGraph
         : path === `${api}/tables`
           ? { items: [{ name: "orders", managedIn: "ui", rowCount: 1204, status: "active" }] }
           : path === `${api}/resources`
@@ -171,6 +174,35 @@ test("on a phone, the list is in run order, each model with its status, and says
   expect(within(drawer).queryByRole("button", { name: /^Run/ })).toBeNull();
   // Status only on purpose (#404, #506), and said so.
   expect(within(drawer).getByText(/On a phone the graph shows status only/)).toBeTruthy();
+});
+
+test("an extract whose data source is not set up here says so in the list and its sheet (#574)", async () => {
+  deployedGraph = {
+    models: [
+      {
+        path: "vetbase/visits",
+        folder: "vetbase",
+        writeMode: "merge",
+        inputs: [],
+        source: { path: "old-records", table: "visit", setUp: false },
+      },
+    ],
+    edges: [],
+    order: ["vetbase/visits"],
+  };
+  show(<PipelineGraph root={root} link={link} editable />);
+  const list = await screen.findByLabelText("Models in run order");
+  expect(await within(list).findByText(/Extract from old-records, not set up here/)).toBeTruthy();
+  fireEvent.click(within(list).getAllByText("vetbase/visits")[0] as HTMLElement);
+  const drawer = await screen.findByRole("dialog");
+  expect(
+    within(drawer).getByText(
+      /old-records is not set up in this workspace, so a worker has nothing/,
+    ),
+  ).toBeTruthy();
+  expect(within(drawer).getByRole("link", { name: "Data sources" }).getAttribute("href")).toBe(
+    `${link}/sources`,
+  );
 });
 
 test("on a phone the graph is offered beside the list, opens first, and a card's details are a sheet over it", async () => {

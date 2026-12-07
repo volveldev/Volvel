@@ -6,7 +6,7 @@ import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
 import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
-import { lastDescriptions, poolOf, refKey } from "./source-descriptions.js";
+import { lastDescriptions, poolOf, refKey, sourceBound } from "./source-descriptions.js";
 
 /**
  * An extract model's run (decision 0018 §1, #521). Its job on the `models` queue does not write:
@@ -29,6 +29,10 @@ interface ExtractSummary {
 /** Why it stopped, in words that end the same way: the derived table was not touched. */
 const KEPT = "Nothing was written: the table keeps the rows it had.";
 
+/** Why an extract's run did not read its source: the source is not set up in its workspace. */
+export const unsetSourceRun = (source: string) =>
+  `The data source "${source}" is not set up in this workspace, so a worker has nothing to read. Set up its connection under Data, Data sources, then run it again. ${KEPT}`;
+
 /** The model run an extract's job is for, if its model is an extract and it has not started. */
 async function extractRun(kernel: Kernel, modelRunId: string) {
   const run = await kernel.db
@@ -44,7 +48,7 @@ async function extractRun(kernel: Kernel, modelRunId: string) {
     .where("kind", "=", MODEL_KIND)
     .executeTakeFirst();
   const body = resource?.body as unknown as ModelBody | undefined;
-  return body && isExtractModel(body) ? run : undefined;
+  return body && isExtractModel(body) ? { run, body } : undefined;
 }
 
 /**
@@ -57,15 +61,22 @@ export async function startExtract(
   kernel: Kernel,
   modelRunId: string,
 ): Promise<{ ended?: { id: string; pipeline_run_id: string | null } } | undefined> {
-  const run = await extractRun(kernel, modelRunId);
-  if (!run) return undefined;
+  const found = await extractRun(kernel, modelRunId);
+  if (!found) return undefined;
+  const { run } = found;
   if (!["waiting", "queued"].includes(run.status)) return {};
   try {
+    const at = { tenantId: run.tenant_id, workspaceId: run.workspace_id };
+    // A dev workspace deploys an extract whose source is not set up, without its table (#574):
+    // its runs fail, saying so, before anything else is asked of it.
+    const named = (found.body.extract as ModelExtract).source;
+    if (!(await sourceBound(kernel.db, at, named))) {
+      throw new RunStopped("failed", "source_not_set_up", unsetSourceRun(named));
+    }
     const store = await kernel.data.forTenant(run.tenant_id);
     const target = await modelTarget(kernel, store, run);
     const body = target.body as ModelBody & { extract: ModelExtract };
     const { source, table } = body.extract;
-    const at = { tenantId: run.tenant_id, workspaceId: run.workspace_id };
     const described = (await lastDescriptions(kernel.db, at, [{ source, table }])).get(
       refKey({ source, table }),
     )?.table;

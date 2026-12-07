@@ -87,6 +87,12 @@ export const ModelGraphSchema = Type.Object({
           {
             path: Type.String({ description: "The data source, by path." }),
             table: Type.String({ description: "Its table, by its name there." }),
+            setUp: Type.Optional(
+              Type.Boolean({
+                description:
+                  "Whether the data source is set up in this workspace. Where it is not, a dev workspace deploys the extract, its runs fail saying so, and what reads it is not run.",
+              }),
+            ),
           },
           {
             description:

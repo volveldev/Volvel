@@ -29,8 +29,11 @@ export interface ModelGraphAnswer {
     inputs: { name: string; line: number; column: number; kind: "model" | "table" | "unknown" }[];
     /** `typescript` for a code model, whose inputs are its declared `reads` (decision 0017). */
     language?: "typescript";
-    /** For an extract (decision 0018): the data source's table it copies, its one input. */
-    source?: { path: string; table: string };
+    /**
+     * For an extract (decision 0018): the data source's table it copies, its one input, and
+     * whether the source is set up in this workspace (#574).
+     */
+    source?: { path: string; table: string; setUp?: boolean };
     draft?: boolean;
   }[];
   edges: { from: string; to: string; draft?: boolean }[];
@@ -189,7 +192,7 @@ export interface PipelineNode {
    * A data source's table (decision 0018; #527): on an extract, the table it copies; on an input,
    * the table it is, which a worker reads, not one of the workspace's.
    */
-  dataSource?: { path: string; table: string };
+  dataSource?: { path: string; table: string; setUp?: boolean };
   writeMode?: WriteMode;
   mergeKey?: string[];
   /** How it reads only new rows, when it does (decision 0019). */

@@ -118,6 +118,21 @@ export function useSourceReads(root: string, source: string | undefined) {
   };
 }
 
+/**
+ * An extract's data source that is not set up in the workspace (#574): the extract deploys to a
+ * dev workspace, its runs fail, and what reads it is not run, until it is. Said the same in the
+ * extract editor and the pipeline graph's sheet (POLISH-002).
+ */
+export function SourceNotSetUp({ source, link }: { source: string; link: string }) {
+  return (
+    <Notice tone="attention">
+      {source} is not set up in this workspace, so a worker has nothing to read: the extract's runs
+      fail, and the models that read it are not run. Set up its connection on{" "}
+      <Link to={`${link}/sources`}>Data sources</Link>, then deploy again.
+    </Notice>
+  );
+}
+
 /** The problems the check found with one setting of the extract: `/body/extract/table`. */
 const problemAt = (problems: readonly ModelIssue[], field: string) => {
   const found = problems.find((one) => one.field === field);
@@ -199,10 +214,7 @@ export function ExtractSourceFields({
         />
       )}
       {chosen && !chosen.bound ? (
-        <Notice tone="attention">
-          {chosen.path} is declared but not set up in this workspace, so a worker has nothing to
-          read. Set up its connection on <Link to={sourcePage}>Data sources</Link>.
-        </Notice>
+        <SourceNotSetUp source={chosen.path} link={link} />
       ) : chosen?.health && !chosen.health.ok ? (
         <Notice tone="attention">
           {chosen.path} could not be reached when it was last checked,{" "}

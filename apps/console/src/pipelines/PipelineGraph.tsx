@@ -51,6 +51,7 @@ import {
 } from "../screens/flow/FlowMiniMap.tsx";
 import { useStreamConnected } from "../stream.ts";
 import { BackfillSheet } from "./Backfill.tsx";
+import { SourceNotSetUp } from "./ExtractEditor.tsx";
 import {
   buildPipeline,
   type DrawnGraph,
@@ -167,6 +168,7 @@ function cardOf(node: DrawnNode): PipelineCardData {
     ...(one.dataSource
       ? {
           dataSource: one.dataSource.path,
+          ...(one.dataSource.setUp === false ? { notSetUp: true } : {}),
           ...(one.kind === "input" ? { label: one.dataSource.table } : {}),
         }
       : {}),
@@ -1173,6 +1175,7 @@ function PipelineList({
               {row.dataSource ? (
                 <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
                   Extract from {row.dataSource.path}
+                  {row.dataSource.setUp === false ? ", not set up here" : ""}
                 </span>
               ) : null}
               <DraftMark draft={row.draft} />
@@ -1295,6 +1298,9 @@ function NodeDrawer({
             />
           ) : null}
           {node.description ? <p className="m-0 text-ink-muted">{node.description}</p> : null}
+          {node.dataSource?.setUp === false ? (
+            <SourceNotSetUp source={node.dataSource.path} link={link} />
+          ) : null}
           {node.facts?.lastError &&
           (node.status === "failed" ||
             node.status === "blocked" ||
@@ -1384,7 +1390,11 @@ function NodeDrawer({
               </Link>
               , outside Volvel. A worker reads it each time an extract that copies it runs.
             </p>
-          ) : (
+          ) : null}
+          {node.kind === "input" && node.dataSource?.setUp === false ? (
+            <SourceNotSetUp source={node.dataSource.path} link={link} />
+          ) : null}
+          {node.missing || node.dataSource ? null : (
             <KeyValues
               rows={[
                 {

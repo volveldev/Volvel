@@ -64,5 +64,5 @@ Checked by the writer on 2026-12-06, from the seed's runs on the #532 walk insta
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The pipelines run once in each workspace: `revenue`, `supplies`, `practice/clinic_hours`, and `vetbase` with May 2023 backfilled | `examples/fernhill/setup/setup.mjs` (steps 6); run | writer, 2026-12-06 | holds |
-| `old_records` made only where the instance runs here or `OLD_RECORDS_ADMIN_URL` is set; otherwise "Skipped" and the repository deployed without `vetbase` | `examples/fernhill/setup/setup.mjs`; `examples/fernhill/setup/without-old-records.mjs`; run (tenant `nobase`) | writer, 2026-12-06 | holds |
+| `old_records` made only where the instance runs here or `OLD_RECORDS_ADMIN_URL` is set; otherwise "Skipped"; the sandbox takes the whole repository with a warning, Clinics refuses the promotion, and the script stops saying to set `OLD_RECORDS_ADMIN_URL` (#574) | `examples/fernhill/setup/setup.mjs:383-386,441-459`; `apps/control-plane/src/kernel/execution/deploy.ts:180-190`; `apps/control-plane/src/extract-unset-source.test.ts` | builder, 2026-12-06 | holds |
 | An extract's deploy is refused where the source is not set up | `apps/control-plane/src/kernel/data/source-descriptions.ts:188` | writer, 2026-12-06 | holds |

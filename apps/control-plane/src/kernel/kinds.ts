@@ -1,6 +1,7 @@
 import { newId } from "@volvel/db";
 import {
   checkTable,
+  isCodeModel,
   isExtractModel,
   type KindRegistry,
   MODEL_KIND,
@@ -13,7 +14,7 @@ import {
 } from "@volvel/manifest";
 import { checkModels, checkQuery, QueryRefused } from "@volvel/sql";
 import type { Trx } from "./audit.js";
-import { applyTable, retireTable } from "./data/apply.js";
+import { applyTable, loadCatalog, retireTable } from "./data/apply.js";
 import { applyDerivedTable } from "./data/derived.js";
 import { describedForDeploy } from "./data/source-descriptions.js";
 import type { DataStores } from "./data/stores.js";
@@ -241,6 +242,36 @@ const queryHook: KindHook = {
 };
 
 /**
+ * Whether a SQL model reads another model of the workspace that has no table yet: an extract whose
+ * data source is not set up here (#574), or a model that reads one. A deploy applies models in the
+ * graph's order, so what it reads was applied, or left waiting, first.
+ */
+async function readsUnbuiltModel(
+  trx: Trx,
+  data: Trx,
+  resource: AppliedResource,
+  inputs: readonly { name: string }[],
+): Promise<boolean> {
+  if (inputs.length === 0) return false;
+  const names = inputs.map((input) => input.name);
+  const models = await trx
+    .selectFrom("resource")
+    .select("path")
+    .where("workspace_id", "=", resource.workspaceId)
+    .where("kind", "=", MODEL_KIND)
+    .where("path", "in", names)
+    .where("id", "!=", resource.id)
+    .execute();
+  if (models.length === 0) return false;
+  const built = new Set(
+    (await loadCatalog(data, resource.workspaceId))
+      .filter((table) => table.status === "active")
+      .map((table) => table.name),
+  );
+  return models.some((model) => !built.has(model.path));
+}
+
+/**
  * A model is read when it is stored, as a query is: its body, and its SQL as one SELECT that may
  * run. What it reads, and the circle it may close, are checked with the rest of the workspace by
  * whoever stores it: `storeBundle` for a deploy, the resource route for a model saved alone.
@@ -249,7 +280,7 @@ const queryHook: KindHook = {
 function modelHook(data: DataStores): KindHook {
   return {
     async apply(trx, resource) {
-      const { problems } = await checkModels(
+      const { problems, graph } = await checkModels(
         [{ path: resource.path, body: resource.body as unknown as ModelBody }],
         { tables: new Set(), anyTable: true },
       );
@@ -262,7 +293,14 @@ function modelHook(data: DataStores): KindHook {
         ? await describedForDeploy(trx, resource, resource.path, body.extract)
         : undefined;
       const { db, store } = await data.within(trx, resource.tenantId);
-      await applyDerivedTable(db, store.role, resource, source);
+      // An extract whose source is not set up here, and was never read, has no table until it is,
+      // nor has what reads it (#574): the deploy warns of it in a dev workspace, and production
+      // refuses it. Whatever table it had is kept as it was.
+      const waits = isExtractModel(body)
+        ? source === undefined
+        : !isCodeModel(body) &&
+          (await readsUnbuiltModel(trx, db, resource, graph.models[0]?.inputs ?? []));
+      if (!waits) await applyDerivedTable(db, store.role, resource, source);
       // Its partitions' records hold for one grain: another, or none, starts them again from
       // the rows there are (decision 0021 §2, §5). No row of its table changes.
       await trx

@@ -1,7 +1,7 @@
 # Decision 0018: an extract reads its data source on the tenant's worker
 
 Status: **accepted** by the owner, 2026-12-05. See "Owner's decisions" at the end.
-Date: 2026-12-05.
+Date: 2026-12-05. Amended 2026-12-06 (#574): an extract whose data source is not set up deploys to a dev workspace with a warning, and production refuses it. See the amendment at the end.
 Prompted by: #510, part of 0.11.0 (#413).
 Amends: decision 0001, its inventory row for data sources and its owner's decision on them (section 9).
 Builds on: decision 0012 (a model's write), 0013 (a derived table), 0014 (model runs), and decision 0016 (a worker lands a model run's rows in a staging table, #508, #535), whose landing session an extract lands through.
@@ -237,3 +237,13 @@ The owner's decision on data sources becomes: "Apps' reads, table lists and heal
 | The source's password on a managed worker | Accepted (Consequences). The docs and the data source's binding screen advise binding a read-only user for extracts |
 | Defaults | 5,000 rows a fetch; 5 minutes for a statement and 5 minutes idle in a transaction on the source; the extract's limit is the model's run limit (`MODEL_STATEMENT_TIMEOUT_MS`); a 10-minute wait for a worker; a 30-second wait at deploy for a description |
 | Landing | Through decision 0016: an unlogged staging table, gzipped CSV chunks copied with `COPY`, the write queued at commit |
+
+## Amendment: a data source not set up (2026-12-06, #574)
+
+Owner's decision, 2026-12-06: a data source an extract names that is not set up in the workspace is treated as a code model's connection that is not set up: **a warning in a dev workspace, refused in production.** Until then, an extract's deploy was refused wherever its source was not bound, so a repository with an extract could not be deployed to a workspace without it.
+
+- **The deploy.** An extract's data source is among what a bundle needs (`missingBindings`), beside a script's connections and a code model's `uses.sources`. A dev workspace takes the deploy and says, as its warning, in the deploy review and the CLI: `the data source "<source>" is not set up in this workspace: a worker has nothing to read. Set up its connection under Data, Data sources`. Production, and every promotion, refuses it with `bindings_missing` and the same line. A clone left unbound on purpose is not asked, as before.
+- **Its table.** Section 5 still makes the derived table from the last description of its source table, here or in another of the tenant's workspaces. Where the source is not set up here and nothing was ever read of the table, there are no columns to make it from: the extract is deployed without its table, and so is each SQL model that reads it, directly or through other models. The deploy review says so on each. The deploy after the source is set up asks a worker to read the table and makes them. A source that is set up, with no description and no worker to answer, is still refused as section 5 says.
+- **Its runs.** A run of the extract fails before it asks a worker, with `source_not_set_up`: "The data source "<source>" is not set up in this workspace, so a worker has nothing to read. Set up its connection under Data, Data sources, then run it again." The derived table keeps its rows.
+- **What reads it.** A model that reads such an extract, itself or through other models, is not run on rows the extract never had: in a pipeline run without the extract, its model run is `blocked` from the start, saying which extract and which source. A pipeline run with the extract blocks it as any model after a failed one is.
+- **The model check** (the editor's, the assistant's) says the source is not set up only in production, where a deploy would refuse it. The extract editor says it in a dev workspace too, as a notice, and the pipeline graph marks the extract.
