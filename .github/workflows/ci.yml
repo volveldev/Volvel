@@ -18,6 +18,11 @@ name: CI
 # tested in full. The full suite is every unit test, in six shards cut by measured time (scripts/unit-shards.mjs), on the oldest supported Postgres and
 # the newest, and every browser test, in six groups cut by measured time (scripts/browser-groups.mjs).
 #
+# The unit tests that need MySQL and SQL Server (they make throwaway databases with
+# `createTestMysql` and `createTestMssql`) run in a job of their own that starts both: all of them on
+# the full lane, and on a pull request those its change reaches by imports
+# (scripts/source-engines.mjs); a change that reaches none starts neither. Elsewhere they skip.
+#
 # A change to docs, changesets or issue templates alone runs nothing but the summary, and the few
 # tests that read those files: the company's name in every tracked file, SECURITY.md, CHANGELOG.md
 # (DOCS_ONLY in scripts/source-readers.mjs), in seconds, with no build unless one needs it.
@@ -68,6 +73,7 @@ jobs:
       groups: ${{ steps.decide.outputs.groups }}
       specs: ${{ steps.decide.outputs.specs }}
       unit: ${{ steps.decide.outputs.unit }}
+      engines: ${{ steps.decide.outputs.engines }}
       reads: ${{ steps.decide.outputs.reads }}
       docs_reads: ${{ steps.decide.outputs.docs_reads }}
       docs_built: ${{ steps.decide.outputs.docs_built }}
@@ -91,6 +97,7 @@ jobs:
           mode=full
           reason="${EVENT}"
           reads=""
+          engines=""
           docs_reads=""
           docs_built=false
           base=""
@@ -147,6 +154,8 @@ jobs:
             # (#87, #333): the scans of the source and the quick readers on every run, the slower
             # readers when what they read changed (scripts/source-readers.mjs).
             reads=$(echo "${files}" | node scripts/source-readers.mjs plan)
+            # The tests that need MySQL and SQL Server, those the change reaches by imports.
+            engines=$(echo "${files}" | node scripts/source-engines.mjs plan)
             # A change to docs and the like alone runs only the readers of what it can touch.
             if [ "${mode}" = "none" ]; then
               docs_reads=$(echo "${files}" | node scripts/source-readers.mjs docs-plan)
@@ -172,15 +181,19 @@ jobs:
           if [ "${mode}" = "full" ]; then
             shards=$(seq -s, -f '"%g"' 1 "${UNIT_SHARDS}")
             unit="{\"postgres\":[\"16\",\"18\"],\"shard\":[${shards}],\"of\":[\"${UNIT_SHARDS}\"]}"
+            engines=$(node scripts/source-engines.mjs list)
           else
             unit='{"postgres":["18"],"shard":["changed"],"of":["1"]}'
           fi
+          # The release pull request, and docs alone, run no unit test.
+          if [ "${mode}" = "release" ] || [ "${mode}" = "none" ]; then engines=""; fi
           echo "mode=${mode}" >> "$GITHUB_OUTPUT"
           echo "browser=${browser}" >> "$GITHUB_OUTPUT"
           echo "groups=${groups}" >> "$GITHUB_OUTPUT"
           echo "specs=${specs}" >> "$GITHUB_OUTPUT"
           echo "unit=${unit}" >> "$GITHUB_OUTPUT"
           echo "reads=${reads# }" >> "$GITHUB_OUTPUT"
+          echo "engines=${engines}" >> "$GITHUB_OUTPUT"
           echo "docs_reads=${docs_reads}" >> "$GITHUB_OUTPUT"
           echo "docs_built=${docs_built}" >> "$GITHUB_OUTPUT"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
@@ -188,6 +201,11 @@ jobs:
           {
             echo "### CI: ${mode}"
             echo "Because of ${reason}. Browser tests: ${browser}."
+            if [ -n "${engines}" ]; then
+              echo "Tests against MySQL and SQL Server: ${engines// /, }."
+            else
+              echo "Tests against MySQL and SQL Server: none (the change reaches none)."
+            fi
             if [ "${mode}" = "fast" ]; then
               echo
               if [ "${browser}" = "false" ]; then
@@ -326,6 +344,69 @@ jobs:
           path: unit-times.json
           if-no-files-found: ignore
           retention-days: 30
+
+  # The unit tests that make throwaway MySQL and SQL Server databases (scripts/source-engines.mjs):
+  # every one on the full lane, those the change reaches on a pull request, and when it reaches
+  # none the job is skipped and neither database starts. SQL Server is the Developer edition, free
+  # for development and testing; ACCEPT_EULA accepts its licence. Postgres is there for the tests
+  # that land what they read.
+  engines:
+    name: Unit tests against MySQL and SQL Server
+    needs: scope
+    if: needs.scope.outputs.engines != ''
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: volvel-dev
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pvolvel-dev --silent"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: Volvel-dev-1
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Volvel-dev-1 -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      TEST_MYSQL_URL: mysql://root:volvel-dev@127.0.0.1:3306
+      TEST_MSSQL_URL: mssql://sa:Volvel-dev-1@127.0.0.1:1433
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # They import the packages as built (`@volvel/db/testing-sources`).
+      - run: pnpm exec tsc -b
+      - name: The tests against MySQL and SQL Server
+        run: node scripts/quarantine.mjs vitest run ${{ needs.scope.outputs.engines }}
 
   # A change to docs, changesets, templates and root Markdown alone: the tests that read those
   # files (scripts/source-readers.mjs, DOCS_ONLY). The build and the database are for the ones
@@ -470,6 +551,11 @@ jobs:
             echo $? > "$RUNNER_TEMP/browser.status"' > /dev/null 2>&1 &
       - name: Postgres, an object store and Keycloak
         run: docker compose -f deploy/compose/compose.dev.yaml --profile sso up -d --wait
+      - name: MySQL and SQL Server
+        # Only a group with a spec that reads them (scripts/browser-groups.mjs): SQL Server wants
+        # 2 GB. Started without waiting; the walk's step waits for them.
+        if: matrix.sources
+        run: docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d mysql mssql
       - name: Keycloak has its realm
         run: |
           for i in $(seq 1 90); do
@@ -620,6 +706,9 @@ jobs:
           while [ ! -f "$RUNNER_TEMP/browser.status" ]; do sleep 2; done
           tail -20 "$RUNNER_TEMP/browser.log"
           exit "$(cat "$RUNNER_TEMP/browser.status")"
+      - name: MySQL and SQL Server are up
+        if: matrix.sources
+        run: docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d --wait mysql mssql
       - name: Walk the exit criterion, one group of it
         # Approval mail is kept as files the test reads, as a developer's machine can.
         env:
@@ -630,6 +719,10 @@ jobs:
           E2E_MAIL_DIR: /tmp/vx-mail
           # A source the data screens bind to: the stack's own Postgres.
           E2E_SOURCE_URL: postgres://platform:platform@localhost:54329/platform
+          # MySQL and SQL Server sources (the dev stack's profile `sources`), in a group that
+          # started them; empty in the others.
+          E2E_MYSQL_URL: ${{ matrix.sources && 'mysql://root:volvel-dev@127.0.0.1:33069' || '' }}
+          E2E_MSSQL_URL: ${{ matrix.sources && 'mssql://sa:Volvel-dev-1@127.0.0.1:14339' || '' }}
           # Every Fernhill spec walks the one Fernhill seeded above, on one worker, beside the
           # rest (e2e/playwright.config.ts says why). A group that seeded none says so.
           E2E_FERNHILL_TENANT: fernhill
@@ -669,7 +762,7 @@ jobs:
 
   passed:
     name: CI passed
-    needs: [scope, static, unit, docs-readers, image, e2e-image, browser]
+    needs: [scope, static, unit, engines, docs-readers, image, e2e-image, browser]
     if: always()
     runs-on: ubuntu-latest
     permissions:
