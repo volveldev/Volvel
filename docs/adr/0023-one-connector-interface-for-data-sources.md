@@ -1,6 +1,6 @@
 # Decision 0023: one connector interface for data sources, how MySQL and SQL Server are read, and a row dialect designed for writes
 
-Status: **Proposed**, for the owner to accept.
+Status: **accepted**, 2026-12-07. The owner accepts it with every recommendation and default as written. See "Owner's decision" at the end.
 Date: 2026-12-07.
 Prompted by: #582, part of 0.12.0 (#414).
 Builds on: decision 0018 (an extract reads its data source on the tenant's worker), 0019 §9 (incremental extracts), 0016 (landing), 0012 (the platform writes). Keeps them: values travel as text, the platform casts them, a read is one moment where the source allows one.
@@ -81,8 +81,8 @@ interface SourceConnector {
   configSchema: object;
   /** From the weakest to the strongest: a change to a weaker one drops the stored password. */
   tls: readonly TlsLevel[];
-  /** The sign-ins it takes. #584 adds SQL Server's. */
-  signIns: readonly SignIn[]; // ["password"] in 0.12 for all three
+  /** The sign-ins it takes (decision 0025 for SQL Server's). */
+  signIns: readonly SignIn[]; // ["password"] for Postgres and MySQL; SQL login, Entra service principal and managed identity for SQL Server in 0.12
   /** Where a stored credential goes: compared to decide whether it is dropped (decision D10). */
   identity(config: SourceConfig): { host: string; port: number; instance?: string; user: string; tls: TlsLevel };
   /** The one type map, for this connector's described column. */
@@ -104,7 +104,7 @@ interface SourceConnector {
 | Database | `database` | `database`: also the schema; there is no `schema` | `database` |
 | Schema | `schema`, default `public` | none | `schema`, default `dbo` |
 | TLS | `ssl: true` (verify) or `false` | `tls: verify` (default) or `encrypt` (certificate not checked). **No plain connection**: MySQL 8.4's default sign-in needs TLS, and the server's key is never fetched in the clear | `tls: verify` (`encrypt: true`, certificate checked, default) or `encrypt` (`trustServerCertificate: true`). `strict` (TDS 8) later |
-| Sign-in | user and password | user and password | SQL login; #584 adds Entra and Windows |
+| Sign-in | user and password | user and password | In 0.12 a SQL login, an Entra service principal and the worker's managed identity (decision 0025, #584). Kerberos in 0.13. NTLM never |
 
 ### 3. Where engine code lives
 
@@ -121,7 +121,7 @@ A source only a worker reaches (#583) keeps this split: the control plane compil
 ### 4. Drivers
 
 - **MySQL: `mysql2`** (MIT, pure JavaScript, 5.5 MB). Its text protocol sends each value as the server's text; the reader's `typeCast` returns `field.string()` for every field. Rows stream (`query().stream()`), held back by the socket.
-- **SQL Server: `tedious`, directly** (MIT, pure JavaScript). Its 47 MB of `@azure/identity` and `@azure/keyvault-keys` come with it and serve #584's Entra sign-in. Rows come as events, and the request is paused while two fetches wait. The reader sets the worker's `--max-old-space-size` for an extract task (measured: the read holds 96 MB under a 128 MB limit, 190 MB without one).
+- **SQL Server: `tedious`, directly** (MIT, pure JavaScript). Its 47 MB of `@azure/identity` and `@azure/keyvault-keys` come with it and serve the Entra sign-ins of decision 0025. Rows come as events, and the request is paused while two fetches wait. The reader sets the worker's `--max-old-space-size` for an extract task (measured: the read holds 96 MB under a 128 MB limit, 190 MB without one).
 - **Control plane: Kysely's `MysqlDialect` (mysql2's pool) and `MssqlDialect` (tedious with `tarn`, MIT)**. The row layer already builds its SQL with Kysely's `sql`, so names are quoted by the dialect's compiler; what is not portable goes through the dialect.
 - **Every dependency is on the licence list** (MIT, ISC, BSD-3-Clause, Apache-2.0, 0BSD).
 
@@ -334,3 +334,19 @@ Confirmed for MySQL and SQL Server as for Postgres: for a source the instance re
 5. **No SQL Server instance name, and no plain MySQL connection** (recommended). An optional CA certificate on all three bindings, for a server whose certificate a private authority signed (recommended, in #598).
 6. **The values**: `postgres`, `mysql`, `sqlserver` (recommended over `mssql`).
 7. **What is supported**: MySQL 8.4 and later and SQL Server 2017 and later (the dialect avoids `DATETRUNC`, which is 2022's), tested on MySQL 8.4 and SQL Server 2022. MariaDB is not claimed in 0.12 (it has `RETURNING` and stores JSON as text). Recommended.
+
+## Owner's decision (2026-12-07)
+
+The owner accepted this record as written ("Accept all"), with every recommendation of "Open for the owner" and every default of #414 as section 5, 6 and 7 change them:
+
+- Connectors `postgres`, `mysql` and `sqlserver`, a closed set; `mysql2` and `tedious` loaded only by the task that needs them; Kysely's `MysqlDialect` and `MssqlDialect` on the control plane.
+- Every value read as text, SQL Server's written in the SELECT.
+- Workers say which connectors they read; a worker that says nothing reads Postgres only.
+- The row layer's dialect with its write half designed now; MySQL and SQL Server writes built in 0.13.
+- A MyISAM table, and a SQL Server database with no snapshot option, are read with a warning, not refused.
+- `zones:` converted on the worker, by Postgres's rule.
+- `bigint unsigned` becomes `integer`.
+- No SQL Server instance names, no plain MySQL connection, and an optional CA certificate on every binding.
+- MySQL 8.4 and later and SQL Server 2017 and later are supported; MariaDB is not claimed.
+
+SQL Server's sign-ins follow decision 0025: SQL logins, an Entra service principal and the worker's managed identity in 0.12, Kerberos in 0.13, NTLM never.
