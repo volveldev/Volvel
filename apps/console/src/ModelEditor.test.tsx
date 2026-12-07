@@ -18,6 +18,8 @@ let resource: Record<string, unknown> | undefined;
 let draft: Record<string, unknown> | undefined;
 let check: Record<string, unknown>;
 let previewAnswer: Record<string, unknown>;
+let sourceRead: Record<string, unknown>;
+let extractPreview: Record<string, unknown>;
 
 const baseCheck = () => ({
   problems: [],
@@ -55,6 +57,38 @@ beforeEach(() => {
     timeoutSeconds: 10,
     keyRepeats: null,
   };
+  sourceRead = {
+    bound: true,
+    pool: null,
+    schema: "public",
+    describedAt: new Date().toISOString(),
+    items: [
+      {
+        name: "visit",
+        key: "id",
+        describedAt: new Date().toISOString(),
+        columns: [
+          { name: "id", sourceType: "int4", type: "integer", nullable: false },
+          { name: "pet", sourceType: "text", type: "text", nullable: true },
+          { name: "seen_at", sourceType: "timestamp", type: "timestamp", nullable: true },
+          { name: "photo", sourceType: "bytea", type: null, nullable: true },
+        ],
+      },
+    ],
+    gone: [],
+    reading: null,
+  };
+  extractPreview = {
+    status: "succeeded",
+    columns: [
+      { name: "visit_id", source: "id", type: "integer" },
+      { name: "pet", source: "pet", type: "text" },
+    ],
+    rows: [["1", "Biscuit"]],
+    error: null,
+    noWorker: false,
+    readAt: new Date().toISOString(),
+  };
   history.replaceState(null, "", "/");
   vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
     if (address.includes("/presence/"))
@@ -89,6 +123,18 @@ beforeEach(() => {
     if (path === `${api}/models/graph`) {
       return json({ models: [{ path: "sales/daily", folder: "sales" }], edges: [], order: [] });
     }
+    if (path === `${api}/data-source-bindings`) {
+      return json({
+        items: [
+          { path: "old-records", description: "", defined: true, bound: true, health: null },
+          { path: "erp", description: "", defined: true, bound: false, health: null },
+        ],
+      });
+    }
+    if (path === `${api}/data-source-reads/old-records`) return json(sourceRead);
+    if (path === `${api}/extract-previews` && method === "POST")
+      return json({ taskId: "task1" }, 202);
+    if (path === `${api}/extract-previews/task1`) return json(extractPreview);
     if (path === `${api}/models/check`) return json(check);
     if (path === `${api}/models/preview`) return json(previewAnswer);
     if (path === `${api}/references`) return json({ items: [] });
@@ -142,6 +188,141 @@ test("an extract, which has no SQL, opens in the editor instead of failing (#527
   open("old_records_reader");
   expect(await screen.findByRole("heading", { name: "old_records_reader" })).toBeTruthy();
   expect(screen.queryByText("This page could not be shown.")).toBeNull();
+});
+
+test("an extract is edited as its source, its table and its columns, and previews through a worker (#527)", async () => {
+  resource = {
+    ...resource,
+    path: "old/visits",
+    body: {
+      extract: { source: "old-records", table: "visit", rename: { id: "visit_id" } },
+      writeMode: "merge",
+      mergeKey: ["visit_id"],
+      incremental: { by: "seen_at" },
+    },
+  };
+  check = {
+    ...baseCheck(),
+    columns: ["visit_id", "pet", "seen_at"],
+    extract: {
+      describedAt: new Date().toISOString(),
+      columns: [
+        { name: "visit_id", source: "id", type: "integer", sourceType: "int4" },
+        { name: "pet", source: "pet", type: "text", sourceType: "text" },
+        { name: "seen_at", source: "seen_at", type: "timestamp", sourceType: "timestamp" },
+      ],
+      lines: ["`photo` is bytea, which a table's column cannot hold: it is left out."],
+    },
+  };
+  open("old/visits");
+  expect(await screen.findByRole("heading", { name: "old/visits" })).toBeTruthy();
+  // No SQL: its source and table, from what a worker read.
+  expect(screen.getByRole("radio", { name: "Extract" })).toBeTruthy();
+  expect(((await screen.findByLabelText("Data source")) as HTMLSelectElement).value).toBe(
+    "old-records",
+  );
+  const tables = await screen.findByRole("navigation", { name: "Tables of old-records" });
+  expect(within(tables).getByRole("button", { name: /visit/ }).getAttribute("aria-current")).toBe(
+    "true",
+  );
+  const columns = await screen.findByRole("region", { name: "Its columns from the source" });
+  expect(
+    (within(columns).getByLabelText("Name of id in the table") as HTMLInputElement).value,
+  ).toBe("visit_id");
+  expect(within(columns).getByText(/which a table cannot hold: left out/)).toBeTruthy();
+  expect(within(columns).getByLabelText("Time zone of seen_at")).toBeTruthy();
+  // The drawer reads the source's table, and says what it copies, and what deletes do.
+  const reads = await screen.findByRole("list", { name: "Tables it reads" });
+  expect(
+    within(reads)
+      .getByText(/old-records\.visit/)
+      .closest("a")
+      ?.getAttribute("href"),
+  ).toBe(`${link}/sources/old-records?item=visit`);
+  expect(
+    screen.getByText(
+      "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.",
+    ),
+  ).toBeTruthy();
+  // Unchecking a column lists those it still copies.
+  fireEvent.click(within(columns).getByLabelText("pet"));
+  fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+  await waitFor(() => expect(puts().length).toBe(1));
+  expect(puts()[0]?.body?.body).toMatchObject({
+    extract: {
+      source: "old-records",
+      table: "visit",
+      columns: ["id", "seen_at"],
+      rename: { id: "visit_id" },
+    },
+  });
+  expect(puts()[0]?.body?.body?.sql).toBeUndefined();
+  // The preview asks a worker, and shows what it read.
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  const preview = await screen.findByRole("region", { name: "Preview" });
+  expect(await within(preview).findByText("Biscuit")).toBeTruthy();
+  expect(calls.find((call) => call.url === `${api}/extract-previews`)?.body).toEqual({
+    extract: {
+      source: "old-records",
+      table: "visit",
+      columns: ["id", "seen_at"],
+      rename: { id: "visit_id" },
+    },
+  });
+});
+
+test("an extract's preview with no worker says so, and links to the workers (#527)", async () => {
+  resource = {
+    ...resource,
+    path: "old/visits",
+    body: { extract: { source: "old-records", table: "visit" } },
+  };
+  extractPreview = {
+    status: "failed",
+    columns: [],
+    rows: null,
+    error:
+      'No worker of the default pool answered in 30 seconds to read the data source "old-records". Start a worker for it, then try again.',
+    noWorker: true,
+    readAt: null,
+  };
+  open("old/visits");
+  // Offered once the source's tables, as a worker read them, have come.
+  await waitFor(() =>
+    expect((screen.getByRole("button", { name: "Preview" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  const preview = await screen.findByRole("region", { name: "Preview" });
+  expect(await within(preview).findByText("No worker answered")).toBeTruthy();
+  expect(within(preview).getByRole("link", { name: "workers" }).getAttribute("href")).toBe(
+    "/t/t1/workers",
+  );
+});
+
+test("New model › Extract picks a bound source and a table, kept in the address, and makes an extract (#527)", async () => {
+  history.replaceState(null, "", "/?language=extract");
+  open(null);
+  expect(await screen.findByRole("radio", { name: "Extract from a data source" })).toBeTruthy();
+  const source = (await screen.findByLabelText("Data source")) as HTMLSelectElement;
+  // A source declared and not set up says so.
+  fireEvent.change(source, { target: { value: "erp" } });
+  expect(await screen.findByText(/declared but not set up in this workspace/)).toBeTruthy();
+  fireEvent.change(source, { target: { value: "old-records" } });
+  expect(new URLSearchParams(location.search).get("source")).toBe("old-records");
+  const tables = await screen.findByRole("navigation", { name: "Tables of old-records" });
+  fireEvent.click(within(tables).getByRole("button", { name: /visit/ }));
+  expect(new URLSearchParams(location.search).get("table")).toBe("visit");
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("visit");
+  fireEvent.change(screen.getByLabelText("Write mode"), { target: { value: "merge" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
+  await waitFor(() => expect(puts().length).toBe(1));
+  expect(puts()[0]?.body?.body).toEqual({
+    extract: { source: "old-records", table: "visit", rename: { id: "visit_id" } },
+    writeMode: "merge",
+    mergeKey: ["visit_id"],
+  });
 });
 
 test("a problem that suggests a name offers it, and Use puts it in the SQL", async () => {

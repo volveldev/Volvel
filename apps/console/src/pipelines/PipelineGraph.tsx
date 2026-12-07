@@ -165,6 +165,12 @@ function cardOf(node: DrawnNode): PipelineCardData {
     name: one.id,
     starts: startsOf(one.triggers ?? []),
     ...(one.code ? { code: true } : {}),
+    ...(one.dataSource
+      ? {
+          dataSource: one.dataSource.path,
+          ...(one.kind === "input" ? { label: one.dataSource.table } : {}),
+        }
+      : {}),
     ...(one.writeMode ? { writeMode: one.writeMode } : {}),
     ...(one.mergeKey ? { mergeKey: one.mergeKey } : {}),
     rows: one.rows,
@@ -590,8 +596,12 @@ export function PipelineGraph({
             ? selected.kind === "model"
               ? selected.code
                 ? "Code model and derived table"
-                : "Model and derived table"
-              : "Table"
+                : selected.dataSource
+                  ? "Extract and derived table"
+                  : "Model and derived table"
+              : selected.dataSource
+                ? "A data source's table"
+                : "Table"
             : "Folder",
           footer: selected ? (
             <DrawerFooter node={selected} link={link} />
@@ -608,6 +618,7 @@ export function PipelineGraph({
           ) : null,
           body: selected ? (
             <NodeDrawer
+              link={link}
               node={selected}
               pipeline={pipeline}
               drafts={drafts}
@@ -1162,7 +1173,9 @@ function PipelineList({
         {ids.map((id) => (
           <span key={id} className="font-mono text-code [overflow-wrap:anywhere]">
             {id}
-            {pipeline.nodes.get(id)?.kind === "input" ? (
+            {pipeline.nodes.get(id)?.dataSource && pipeline.nodes.get(id)?.kind === "input" ? (
+              <span className="text-ink-subtle"> (data source)</span>
+            ) : pipeline.nodes.get(id)?.kind === "input" ? (
               <span className="text-ink-subtle"> (table)</span>
             ) : null}
           </span>
@@ -1187,6 +1200,11 @@ function PipelineList({
             <span className="flex min-w-0 flex-col gap-1">
               <span className="font-mono text-code [overflow-wrap:anywhere]">{row.id}</span>
               {row.code ? <span className="text-meta text-ink-muted">Code model</span> : null}
+              {row.dataSource ? (
+                <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
+                  Extract from {row.dataSource.path}
+                </span>
+              ) : null}
               <DraftMark draft={row.draft} />
             </span>
           ),
@@ -1232,6 +1250,7 @@ function PipelineList({
 
 /** A model's or a table's drawer. */
 function NodeDrawer({
+  link,
   node,
   pipeline,
   drafts,
@@ -1245,6 +1264,7 @@ function NodeDrawer({
   pausedFolder,
   onPause,
 }: {
+  link: string;
   node: PipelineNode;
   /** Whether this person may start runs and pause models here. */
   mayRun: boolean;
@@ -1279,7 +1299,9 @@ function NodeDrawer({
             >
               {id}
             </button>
-            {pipeline.nodes.get(id)?.kind === "input" ? (
+            {pipeline.nodes.get(id)?.dataSource && pipeline.nodes.get(id)?.kind === "input" ? (
+              <span className="text-meta text-ink-subtle"> data source's table</span>
+            ) : pipeline.nodes.get(id)?.kind === "input" ? (
               <span className="text-meta text-ink-subtle"> table</span>
             ) : null}
           </li>
@@ -1319,8 +1341,27 @@ function NodeDrawer({
                 : []),
               {
                 label: "Written in",
-                value: node.code ? "Code, run on a worker" : "SQL",
+                value: node.code
+                  ? "Code, run on a worker"
+                  : node.dataSource
+                    ? "An extract, read by a worker"
+                    : "SQL",
               },
+              ...(node.dataSource
+                ? [
+                    {
+                      label: "Copies",
+                      value: (
+                        <Link
+                          to={`${link}/sources/${node.dataSource.path}?item=${encodeURIComponent(node.dataSource.table)}`}
+                          className="font-mono text-code [overflow-wrap:anywhere]"
+                        >
+                          {node.dataSource.path}.{node.dataSource.table}
+                        </Link>
+                      ),
+                    },
+                  ]
+                : []),
               { label: "Folder", value: node.folder || "At the top", mono: Boolean(node.folder) },
               {
                 label: "Writes",
@@ -1329,6 +1370,7 @@ function NodeDrawer({
                     mode={node.writeMode ?? "replace"}
                     keys={node.mergeKey ?? []}
                     reads={node.incremental}
+                    copies={node.dataSource !== undefined}
                     last={node.facts?.lastRows ?? null}
                     // No facts: a model only a draft makes has not run; otherwise its runs could
                     // not be read, and nothing is said of them (#494).
@@ -1361,6 +1403,17 @@ function NodeDrawer({
               A model reads it, but the workspace has no table at this path
               {drafts ? ", deployed or in a draft" : ""}.
             </Notice>
+          ) : node.dataSource ? (
+            <p className="m-0 text-ink-muted">
+              A table of the data source{" "}
+              <Link
+                to={`${link}/sources/${node.dataSource.path}?item=${encodeURIComponent(node.dataSource.table)}`}
+                className="font-mono text-code [overflow-wrap:anywhere]"
+              >
+                {node.dataSource.path}
+              </Link>
+              , outside Volvel. A worker reads it each time an extract that copies it runs.
+            </p>
           ) : (
             <KeyValues
               rows={[
@@ -1476,6 +1529,20 @@ function NodeDrawer({
 }
 
 function DrawerFooter({ node, link }: { node: PipelineNode; link: string }) {
+  if (node.kind === "input" && node.dataSource) {
+    return (
+      <Button
+        variant="primary"
+        onClick={() =>
+          navigate(
+            `${link}/sources/${node.dataSource?.path}?item=${encodeURIComponent(node.dataSource?.table ?? "")}`,
+          )
+        }
+      >
+        Open the data source
+      </Button>
+    );
+  }
   if (node.kind === "input") {
     return node.missing ? null : (
       <Button variant="primary" onClick={() => navigate(objectHref(link, "table", node.id))}>

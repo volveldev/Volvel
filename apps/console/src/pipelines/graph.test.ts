@@ -331,3 +331,39 @@ test("a code model is a model node marked as code, reading what it declares (#52
   });
   expect(pipeline.nodes.get("sales/daily")?.code).toBeUndefined();
 });
+
+test("an extract reads its data source's table, an input node marked as a data source (#527)", () => {
+  const pipeline = buildPipeline({
+    deployed: {
+      models: [
+        {
+          path: "old/visits",
+          folder: "old",
+          writeMode: "merge",
+          inputs: [],
+          source: { path: "old-records", table: "visit" },
+        },
+        { path: "old/daily", folder: "old", writeMode: "replace", inputs: [read("old/visits")] },
+      ],
+      edges: [{ from: "old/visits", to: "old/daily" }],
+      order: ["old/visits", "old/daily"],
+    },
+  });
+  expect(pipeline.nodes.get("old-records.visit")).toMatchObject({
+    kind: "input",
+    dataSource: { path: "old-records", table: "visit" },
+    readBy: ["old/visits"],
+  });
+  // A data source's table is not a table missing from the workspace.
+  expect(pipeline.nodes.get("old-records.visit")?.missing).toBeUndefined();
+  expect(pipeline.nodes.get("old/visits")).toMatchObject({
+    kind: "model",
+    dataSource: { path: "old-records", table: "visit" },
+    reads: ["old-records.visit"],
+  });
+  expect(pipeline.edges).toContainEqual({
+    from: "old-records.visit",
+    to: "old/visits",
+    draft: false,
+  });
+});

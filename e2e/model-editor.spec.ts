@@ -1,6 +1,13 @@
+import { createRequire } from "node:module";
 import { signInAs } from "./as.ts";
 import { expect, type Page, test } from "./test.ts";
 import { expectNoAxeViolations } from "./visual.ts";
+
+// The `pg` of the database package: an extract's source is a table in somebody else's database.
+// biome-ignore lint/suspicious/noExplicitAny: a client used for a few statements
+const pg: any = createRequire(new URL("../packages/db/package.json", import.meta.url).pathname)(
+  "pg",
+);
 
 /**
  * The model editor (#403): a model made from a table's page starts as a draft that passes the
@@ -225,6 +232,94 @@ test("a code model made in the console previews on a worker with nothing written
   expect((await call(page, "GET", `${W}/rows/feeds/hello`)).items).toHaveLength(1);
   await page.goto(`${link}/pipeline-runs/${failing.pipelineRun.id}`);
   await expect(page.getByText(/the feed is down/).first()).toBeVisible();
+});
+
+test("an extract made in the console picks a source's table, previews a few rows through a worker, deploys and copies them (#527) @pipelines", async () => {
+  test.setTimeout(240_000);
+  test.skip(
+    !process.env.E2E_SOURCE_URL,
+    "A data source is somebody else's database: set E2E_SOURCE_URL to a Postgres to read.",
+  );
+  const url = new URL(process.env.E2E_SOURCE_URL as string);
+  const table = `e2e_visit_${stamp}`;
+  const client = new pg.Client({ connectionString: process.env.E2E_SOURCE_URL });
+  await client.connect();
+  try {
+    await client.query(
+      `create table ${table} (id integer primary key, pet text not null, fee numeric(8,2), seen_at timestamptz)`,
+    );
+    await client.query(
+      `insert into ${table} values (1, 'Biscuit', 12.50, '2026-03-05T08:30:00Z'), (2, 'Mango', 30, '2026-03-06T09:00:00Z')`,
+    );
+    await call(page, "PUT", `${W}/drafts/old-records`, {
+      kind: "data_source",
+      schemaVersion: 1,
+      create: true,
+      body: { connector: "postgres" },
+    });
+    await call(page, "POST", `${W}/changes/deploy`, { paths: ["old-records"] });
+    await call(page, "PUT", `${W}/data-source-bindings/old-records`, {
+      config: {
+        host: url.hostname,
+        port: Number(url.port || 5432),
+        database: url.pathname.slice(1),
+        user: decodeURIComponent(url.username),
+      },
+      password: decodeURIComponent(url.password),
+    });
+
+    // From the source's page, which links to New model with the source chosen (POLISH-006).
+    await page.goto(`${link}/pipelines/new?language=extract&source=old-records`);
+    await expect(page.getByRole("radio", { name: "Extract from a data source" })).toBeChecked();
+    // The tables come from a worker: read them if no worker has yet.
+    const tables = page.getByRole("navigation", { name: "Tables of old-records" });
+    const readFirst = page.getByRole("button", { name: /^Read the tables/ });
+    if (!(await tables.isVisible())) await readFirst.click();
+    await tables
+      .getByRole("button", { name: new RegExp(`\\b${table}\\b`) })
+      .click({ timeout: 90_000 });
+    await expect(page).toHaveURL(new RegExp(`table=${table}`));
+    await page.getByLabel("Pipeline", { exact: true }).selectOption("+new");
+    await page.getByLabel("Folder", { exact: true }).fill("old");
+    await page.getByLabel("Name").fill("visits");
+    await page.getByLabel("Write mode").selectOption("merge");
+    await page.getByRole("button", { name: "Make the model" }).click();
+
+    await expect(page).toHaveURL(/\/pipelines\/edit\/old\/visits$/);
+    const columns = page.getByRole("region", { name: "Its columns from the source" });
+    await expect(columns.getByLabel("Name of id in the table")).toHaveValue(`${table}_id`);
+    await expect(page.getByText(/A row deleted at the source/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    const preview = page.getByRole("region", { name: "Preview", exact: true });
+    await expect(preview.getByText("Biscuit")).toBeVisible({ timeout: 90_000 });
+    await expect(preview.getByText("12.50")).toBeVisible();
+    // Nothing was written.
+    const before = await page.evaluate(
+      async (path) => (await fetch(`/api/v1${path}/tables/old/visits`)).status,
+      W,
+    );
+    expect(before).toBe(404);
+    await expectNoAxeViolations(page, "the extract editor");
+
+    await call(page, "POST", `${W}/changes/deploy`, { paths: ["old/visits"] });
+    const ran = await call(page, "POST", `${W}/models/run`, { model: "old/visits" });
+    await expect
+      .poll(
+        async () =>
+          (await call(page, "GET", `${W}/pipeline-runs/${ran.pipelineRun.id}`)).pipelineRun.status,
+        { timeout: 90_000 },
+      )
+      .toBe("succeeded");
+    expect((await call(page, "GET", `${W}/rows/old/visits`)).items).toHaveLength(2);
+
+    // The graph draws the source's table before the extract.
+    await page.goto(`${link}/pipelines/graph?view=list`);
+    await expect(page.getByText(`Extract from old-records`).first()).toBeVisible();
+  } finally {
+    await client.query(`drop table if exists ${table}`);
+    await client.end();
+  }
 });
 
 for (const [width, height] of [

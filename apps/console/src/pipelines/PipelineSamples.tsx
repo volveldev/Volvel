@@ -133,6 +133,19 @@ export function PipelineSamples() {
                   last={{ inserted: 11, updated: 0, closed: 10, gone: 1 }}
                 />
               </li>
+              {/* An extract's (#527): what it copies of its source table. */}
+              <li>
+                <WriteModeSentence mode="replace" copies ran={false} />
+              </li>
+              <li>
+                <WriteModeSentence
+                  mode="merge"
+                  keys={["visit_id"]}
+                  reads={{ by: "changed_at", lookback: "2 days" }}
+                  copies
+                  last={{ inserted: 12, updated: 3 }}
+                />
+              </li>
             </ul>
           </Panel>
         </div>
