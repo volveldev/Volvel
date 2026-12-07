@@ -767,7 +767,17 @@ export function ImpactPreview({
       {tables.length > 0 ? (
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {tables.map((table) => (
-            <ImpactRow key={table.path} table={table} link={link} />
+            <ImpactRow
+              key={table.path}
+              table={table}
+              link={link}
+              said={{
+                // The first sentence already says these of every table: a row does not say them
+                // again (#565).
+                fromScratch: tables.every((one) => one.fromScratch),
+                nothingReads: tables.every((one) => one.readers.length === 0),
+              }}
+            />
           ))}
         </ul>
       ) : null}
@@ -775,7 +785,16 @@ export function ImpactPreview({
   );
 }
 
-function ImpactRow({ table, link }: { table: ImpactTable; link?: string | undefined }) {
+function ImpactRow({
+  table,
+  link,
+  said,
+}: {
+  table: ImpactTable;
+  link?: string | undefined;
+  /** What the first sentence says of every table, which the row leaves out. */
+  said: { fromScratch: boolean; nothingReads: boolean };
+}) {
   // A reader that reads it twice in the same way is named once.
   const readers = [
     ...new Map(
@@ -801,15 +820,21 @@ function ImpactRow({ table, link }: { table: ImpactTable; link?: string | undefi
           <span className="text-meta text-ink-muted">{roughlyCounted(table.rows, "row")}</span>
         ) : null}
       </span>
-      {table.fromScratch ? (
+      {table.fromScratch && (!said.fromScratch || table.why) ? (
         <span className="inline-flex items-start gap-1.5 text-body-sm text-attention">
           <RotateCcw aria-hidden="true" size={14} className="mt-[3px] shrink-0" />
-          <span>Rebuilt from scratch.{table.why ? ` ${table.why}` : ""}</span>
+          <span>
+            {[said.fromScratch ? null : "Rebuilt from scratch.", table.why]
+              .filter(Boolean)
+              .join(" ")}
+          </span>
         </span>
       ) : null}
       {table.about ? <div className="min-w-0 text-body-sm">{table.about}</div> : null}
       {readers.length === 0 ? (
-        <span className="text-body-sm text-ink-subtle">Nothing reads it.</span>
+        said.nothingReads ? null : (
+          <span className="text-body-sm text-ink-subtle">Nothing reads it.</span>
+        )
       ) : (
         <ul
           aria-label={`What reads ${table.path}`}

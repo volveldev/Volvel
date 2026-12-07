@@ -304,6 +304,55 @@ describe("the impact preview", () => {
     expect(screen.getByText(roughlyCounted(1_240_512, "row"))).toBeTruthy();
   });
 
+  test("each fact is said once: a row leaves out what the first sentence says of every table (#565)", () => {
+    const region = () => screen.getByRole("region", { name: "What this changes" });
+    const said = (words: string) => (region().textContent ?? "").split(words).length - 1;
+    // A new model: rebuilt from scratch, and nothing reads it.
+    render(
+      <ImpactPreview
+        action="save"
+        tables={[
+          {
+            path: "assistant/old_visits",
+            builtBy: "assistant/old_visits",
+            fromScratch: true,
+            why: "A replace model writes every row again at each run.",
+            readers: [],
+          },
+        ]}
+      />,
+    );
+    expect(said("Nothing reads it.")).toBe(1);
+    expect(said("rebuilt from scratch")).toBe(1);
+    expect(said("A replace model writes every row again at each run.")).toBe(1);
+    cleanup();
+    // A changed one that merges, read by a model.
+    render(
+      <ImpactPreview
+        action="save"
+        tables={[
+          {
+            path: "sales/daily",
+            builtBy: "sales/daily",
+            fromScratch: false,
+            readers: [{ kind: "model", path: "sales/weekly" }],
+          },
+        ]}
+      />,
+    );
+    expect(said("Nothing reads")).toBe(0);
+    expect(said("from scratch")).toBe(0);
+    expect(said("Read by 1 model.")).toBe(1);
+    expect(said("sales/weekly")).toBe(1);
+    cleanup();
+    // Two tables, one read and one not: the row says which is not read, and which is rebuilt.
+    render(
+      <ImpactPreview action="run_downstream" tables={[...tables, { path: "x", readers: [] }]} />,
+    );
+    expect(said("Nothing reads it.")).toBe(1);
+    expect(said("Rebuilt from scratch.")).toBe(1);
+  });
+
   test("it says when it is being worked out, and when it could not be, with a way to try again", () => {
     const retry = vi.fn();
     render(<ImpactPreview action="deploy" tables={undefined} error="No answer." onRetry={retry} />);
