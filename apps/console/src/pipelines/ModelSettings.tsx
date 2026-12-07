@@ -417,7 +417,9 @@ export function ModelSettings({
             {sourceDeletesSentence(mode, reads)}
           </p>
         ) : null}
-        {code ? null : (
+        {/* Only a SQL model is partitioned (decision 0021): a partition is rewritten by narrowing
+            its SELECT to the partition's days, and a code model or an extract has none. */}
+        {code || extract ? null : (
           <PartitionFields
             key={`partition-${version}`}
             mode={mode}
