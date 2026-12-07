@@ -1,0 +1,32 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's opening hours, every version kept: when a clinic changes its hours, the old version is closed and a new one opened, so the hours on any day can be looked up."
+  sql: |
+    select code as clinic,
+        opens,
+        closes,
+        saturday_closes
+      from clinics
+  writeMode: history
+  mergeKey:
+    - clinic
+  history:
+    track:
+      - opens
+      - closes
+      - saturday_closes
+  columns:
+    clinic:
+      description: "The clinic's code: northside, riverside or hilltop."
+    saturday_closes:
+      description: When it closes on a Saturday. Empty when it does not open on Saturdays.
+  triggers:
+    - type: schedule
+      cron: 0 * * * *
+      timezone: America/Los_Angeles
+  tests:
+    - type: not_null
+      column: clinic
+    - type: unique
+      columns:
+        - clinic

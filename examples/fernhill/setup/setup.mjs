@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
+import { withoutOldRecords } from "./without-old-records.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(HERE, "../../packages/cli/dist/bin.js");
@@ -430,27 +431,37 @@ const devi = await session("devi.shah@fernhill.example", PASSWORD);
 await devi.post("/api-keys", { name: "Devi's laptop" });
 const maya = await session("maya.brooks@fernhill.example", PASSWORD);
 const mayaKey = await maya.post("/api-keys", { name: "Maya's CLI" });
+// The VetBase pipeline (platform/vetbase/) extracts the old records: a deploy of it reads the source
+// table's columns on a worker, and is refused where old-records is not bound, or where no worker
+// can read it. Then the repository is deployed from a copy without that folder
+// (without-old-records.mjs), and the rest of Fernhill is the same.
+let repository = oldRecords ? HERE : withoutOldRecords();
+let vetbase = Boolean(oldRecords);
+if (!vetbase) {
+  console.log("   Deploying without platform/vetbase/: its extract needs old-records bound.");
+}
 const cli = (args, token) =>
   execFileSync("node", [CLI, ...args], {
-    cwd: HERE,
+    cwd: repository,
     env: { ...process.env, VOLVEL_URL: URL_, VOLVEL_TOKEN: token },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
-console.log(
-  cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)
-    .trim()
-    .split("\n")
-    .slice(-3)
-    .join("\n"),
-);
-console.log(
-  cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)
-    .trim()
-    .split("\n")
-    .slice(-3)
-    .join("\n"),
-);
+const last = (text) => text.trim().split("\n").slice(-3).join("\n");
+const deploy = () => cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+try {
+  console.log(last(deploy()));
+} catch (error) {
+  const said = String(error.stderr || error.stdout || error.message);
+  if (!vetbase || !said.includes("vetbase/visits")) throw error;
+  console.log(
+    `   The extract vetbase/visits could not be deployed: ${said.trim().split("\n").at(-1)}\n   Deploying without platform/vetbase/.`,
+  );
+  repository = withoutOldRecords();
+  vetbase = false;
+  console.log(last(deploy()));
+}
+console.log(last(cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)));
 if (oldRecords) {
   // Declared now in both, so it is checked as the Data sources screen's Check does.
   for (const [where, ws] of [
@@ -620,8 +631,8 @@ console.log(`   chasing unpaid invoices: ${chased.status}`);
 // schedule runs them on the hour; Maya runs them once now, with what reads them, so the derived
 // tables hold the morning's invoices from the start. Both workspaces' runs go side by side.
 step("Maya runs the revenue pipeline in Clinics and the sandbox");
-async function modelRun(base, model, seconds = 30) {
-  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, downstream: true });
+async function modelRun(base, model, seconds = 30, ask = { downstream: true }) {
+  const { pipelineRun } = await maya.post(`${base}/models/run`, { model, ...ask });
   for (let i = 0; i < seconds * 4; i += 1) {
     const found = await maya.get(`${base}/pipeline-runs/${pipelineRun.id}`);
     const status = found.pipelineRun?.status ?? found.status;
@@ -649,6 +660,44 @@ for (const [where, status] of await Promise.all(
     ["Clinics", P],
     ["sandbox", D],
   ].map(async ([where, base]) => [where, await modelRun(base, "supplies/vetsupply_orders", 90)]),
+)) {
+  console.log(`   ${where}: ${status}`);
+}
+
+// The VetBase pipeline (platform/vetbase/): an extract, read on a worker, copies the old records'
+// visits, merging on the visit's number and reading only those changed since the last copy; a SQL
+// model counts each clinic's visits a day, partitioned by month. Maya runs it once in each
+// workspace (the first run of each reads every row), then backfills May 2023: a month of the daily
+// counts rebuilt, as one partition. With no worker running, the extract's run waits for one and
+// the setup goes on without it.
+if (vetbase) {
+  step("Maya copies VetBase's visits, counts them by day, and backfills May 2023");
+  for (const [where, result] of await Promise.all(
+    [
+      ["Clinics", P],
+      ["sandbox", D],
+    ].map(async ([where, base]) => {
+      const copied = await modelRun(base, "vetbase/visits", 120);
+      const backfilled =
+        copied === "succeeded"
+          ? await modelRun(base, "vetbase/daily_visits", 60, {
+              range: { from: "2023-05-01", to: "2023-05-31" },
+            })
+          : "not run";
+      return [where, `${copied}; May 2023 backfilled: ${backfilled}`];
+    }),
+  )) {
+    console.log(`   ${where}: ${result}`);
+  }
+}
+
+// A history model keeps each version of the clinics' hours: its first run opens one for each.
+step("Maya keeps the history of the clinics' hours, in Clinics and the sandbox");
+for (const [where, status] of await Promise.all(
+  [
+    ["Clinics", P],
+    ["sandbox", D],
+  ].map(async ([where, base]) => [where, await modelRun(base, "practice/clinic_hours")]),
 )) {
   console.log(`   ${where}: ${status}`);
 }

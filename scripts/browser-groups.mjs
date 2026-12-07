@@ -46,7 +46,7 @@ export const TIMES = fileURLToPath(new URL("./browser-times.json", import.meta.u
 export const ALONE = ["exit-criterion", "redesign", "favicon", "polish-behaviour"];
 /** The specs that walk Fernhill, the seeded example. */
 export const FERNHILL =
-  /^(phase-2[2-8].*|approvals-mine|apps-isolation|assistant|flow-builder|flow-editor|flow-expression-field|flow-foreach-drawer|flow-starts|flow-test-run|pipelines-fernhill|pipelines-json|screenshots)$/;
+  /^(phase-2[2-8].*|approvals-mine|apps-isolation|assistant|flow-builder|flow-editor|flow-expression-field|flow-foreach-drawer|flow-starts|flow-test-run|pipelines-fernhill|pipelines-ingestion|pipelines-json|screenshots)$/;
 
 /** A runner's workers (E2E_WORKERS in CI). */
 export const WORKERS = 4;

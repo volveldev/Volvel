@@ -521,7 +521,10 @@ describe("reading what waits", () => {
       { name: "item", label: "Item", value: "Gauze" },
       { name: "clinic", label: "Where", value: "northside" },
     ]);
-    expect(JSON.stringify(item)).not.toContain("1840");
+    // The total is in no field's value, nor anywhere else: as a value, whole, so a random id
+    // that holds the digits (#424) is not taken for it.
+    expect(JSON.stringify(item)).not.toMatch(/:"?1840"?[,}\]]/);
+    expect(JSON.stringify(item)).not.toContain('"total"');
     await decide(bob, step.id, "approve");
   });
 

@@ -14,7 +14,7 @@
   names the tables it reads, which put it on the pipeline graph and in order with the other
   models; `connections`, `secrets`, `variables`, `sources`, `worker`, `timeoutSeconds` (900 by
   default, at most 3,600), `memoryMb` (512) and `retries` (none by default, up to 10) are a
-  script's. The runs of a code model on a worker come in this release's next steps.
+  script's.
 - **One check for both kinds of model.** A model has `sql` or code, never both: a code model's
   field on a SQL model, or `sql` beside `language: typescript`, is refused on its line, as are a
   field of `output` no column can hold (`z.unknown()`), a merge key or a test naming a field

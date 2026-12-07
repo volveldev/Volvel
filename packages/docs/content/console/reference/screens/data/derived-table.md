@@ -40,9 +40,10 @@ A region of four lines between the header and the tabs. On a phone it shows **St
 | **Rows** | The table's rows, read only. |
 | **Schema** | The table's columns, read only. Where a table has **Definition**, a derived table has **Schema**. |
 | **History** | The runs that wrote the table. |
+| **Partitions** | Only for a partitioned model's table: how each partition stands. See [Partitions](#partitions). |
 | **Tests** | The tests the model holds its rows to, and how they went. |
 
-The tab is in the address (`?view=definition` for **Schema**, `?view=history` or `?view=tests`).
+The tab is in the address (`?view=definition` for **Schema**, `?view=history`, `?view=partitions` or `?view=tests`).
 
 ### Rows
 
@@ -67,6 +68,16 @@ The tab opens with how the model writes ("Replaces all rows.", "Adds rows." or "
 A narrow window drops **Took**, then **Tests**.
 
 Under the list, "Every run of *model* is in the run log, under Operate." and the link **Open the run log**, which opens [Runs](../operate/runs).
+
+### Partitions
+
+For a table whose model is partitioned (`partition: day`, `week` or `month`). It says how it is cut ("Cut by month on day, at midnight UTC.") and that a partition is never marked stale. A page at a time: a month of days, or two years of weeks or months, newest first. **Newer** and **Older** move a page, and the page is in the address as `&through=<year>-<month>`. **All** and **Only failed** (with how many) narrow it, kept as `&only=failed`.
+
+A grid of the model's partitions, each cell named "*model*, *partition*, *state*" in the states of the legend under it: Succeeded, Failed, Tests failing, Running, Queued, Canceled, Blocked, "Built, no record" (rows written before the model was partitioned, with no run recorded) and Never run. The model's row says "Inputs changed since its last run" when they have. The arrow keys move between cells, :kbd[Home] and :kbd[End] go to a row's ends, :kbd[Enter] or :kbd[Space] opens a cell, kept as `&cell=`, and :kbd[Escape] lets it go. Shift with an arrow key, or Shift and a click, chooses a range of the model's partitions.
+
+From a cell, from 768 px: **Open its last run**, and **Run it…** or **Run it and what reads it…** (**Run these *N* partitions…** for a range), each with a preview of what the run changes first, then a backfill of those days. Without `model_run:write` they are disabled, with why. Below 768 px the grid is a list: the model's states as counts, and its partitions, each with its state and a link to its run.
+
+A page with no partition built says "No partition built in these days".
 
 ### Tests
 
