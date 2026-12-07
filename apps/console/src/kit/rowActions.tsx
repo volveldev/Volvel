@@ -28,7 +28,8 @@ export function useRowActionColumns<Row>(
     // biome-ignore lint/a11y/useKeyWithClickEvents: the buttons inside take the keyboard
     <span
       data-row-actions
-      className={`flex flex-wrap items-center gap-2 ${roomy ? "justify-end" : "justify-start"}`}
+      // A button wider than the cell breaks its words over two lines rather than run past it (#364).
+      className={`flex flex-wrap items-center gap-2 [&_button]:h-auto [&_button]:min-h-7 [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:py-1 pointer-coarse:[&_button]:min-h-8 ${roomy ? "justify-end" : "justify-start"}`}
       onClick={(event) => event.stopPropagation()}
     >
       <fieldset disabled={!can} className="contents">

@@ -1356,7 +1356,8 @@ export function ApprovalsQueue({
             priority: 2,
             align: "end",
             cell: (row) => (
-              <span className="inline-flex gap-2">
+              // Side by side where the column has room; one over the other on a phone (#364).
+              <span className="inline-flex flex-wrap justify-end gap-2">
                 <Button size="small" variant="primary" onClick={() => decide(row, "approve")}>
                   Approve
                 </Button>
