@@ -4405,6 +4405,9 @@ export function sourceFailure(message: string, binding: SourceBinding | undefine
     : message;
 }
 
+/** How many models that copy a source its page lists before "and N more". */
+const COPIERS_SHOWN = 3;
+
 export function SourceView({ root, path, link }: { root: string; path: string; link: string }) {
   const tables = useLoad<{ items: SourceTable[] }>(`${root}/data-source-tables/${path}`);
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
@@ -4420,7 +4423,17 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
   const graph = useLoad<{ models: { path: string; source?: { path: string; table: string } }[] }>(
     `${root}/models/graph?drafts=true`,
   );
-  const copiers = (graph.data?.models ?? []).filter((one) => one.source?.path === path);
+  // Those that copy the chosen table first. A long list folds to a few, so the rows stay in
+  // sight on a phone, and opens on asking (POLISH-004).
+  const copiers = (graph.data?.models ?? [])
+    .filter((one) => one.source?.path === path)
+    .sort(
+      (a, b) =>
+        Number(b.source?.table === table?.name) - Number(a.source?.table === table?.name) ||
+        a.path.localeCompare(b.path),
+    );
+  const [allCopiers, setAllCopiers] = useState(false);
+  const shownCopiers = allCopiers ? copiers : copiers.slice(0, COPIERS_SHOWN);
   // Under the list of tables, so the rows start as high as every workbench's do (A2-08).
   const copiersPart = graph.data ? (
     <section
@@ -4439,7 +4452,7 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
           </Link>
         </span>
       ) : (
-        copiers.map((one) => (
+        shownCopiers.map((one) => (
           <span key={one.path} className="inline-flex min-w-0 flex-wrap items-baseline gap-1">
             <Link
               to={objectHref(link, "model", one.path)}
@@ -4453,6 +4466,16 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
           </span>
         ))
       )}
+      {copiers.length > COPIERS_SHOWN ? (
+        <button
+          type="button"
+          className="text-action hover:underline"
+          aria-expanded={allCopiers}
+          onClick={() => setAllCopiers(!allCopiers)}
+        >
+          {allCopiers ? "Show fewer" : `and ${count(copiers.length - COPIERS_SHOWN)} more`}
+        </button>
+      ) : null}
     </section>
   ) : null;
 

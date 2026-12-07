@@ -398,6 +398,75 @@ test("a refused save of an enum's values or a reference's rule keeps its dialog 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("a source's page lists the extracts that copy it, those of the chosen table first, a long list folded (#527)", async () => {
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+    200,
+    {
+      items: ["customers", "orders"].map((name) => ({
+        name,
+        key: "id",
+        columns: [{ name: "id", type: "integer", required: true, writable: true }],
+      })),
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/orders/erp`] = () => [
+    200,
+    { items: [], nextCursor: null },
+  ];
+  routes[`GET /api/v1${root}/models/graph`] = () => [
+    200,
+    {
+      models: [
+        ...["a", "b", "c", "d"].map((name) => ({
+          path: `erp/${name}`,
+          source: { path: "erp", table: "customers" },
+        })),
+        { path: "erp/z_orders", source: { path: "erp", table: "orders" } },
+        { path: "sales/daily" },
+      ],
+      edges: [],
+      order: [],
+    },
+  ];
+  history.replaceState(null, "", "/?item=orders");
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  const copiers = await screen.findByRole("region", { name: "Models that copy it" });
+  expect(
+    within(copiers)
+      .getAllByRole("link")
+      .map((one) => one.textContent),
+  ).toEqual(["erp/z_orders", "erp/a", "erp/b"]);
+  fireEvent.click(within(copiers).getByRole("button", { name: "and 2 more" }));
+  expect(within(copiers).getAllByRole("link")).toHaveLength(5);
+  expect(within(copiers).getByRole("button", { name: "Show fewer" })).toBeTruthy();
+  history.replaceState(null, "", "/");
+});
+
+test("a source no extract copies offers to make one, with the source chosen (#527)", async () => {
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+    200,
+    {
+      items: [
+        {
+          name: "customers",
+          key: "id",
+          columns: [{ name: "id", type: "integer", required: true, writable: true }],
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/customers/erp`] = () => [
+    200,
+    { items: [], nextCursor: null },
+  ];
+  routes[`GET /api/v1${root}/models/graph`] = () => [200, { models: [], edges: [], order: [] }];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  const copiers = await screen.findByRole("region", { name: "Models that copy it" });
+  expect(within(copiers).getByRole("link", { name: "Make an extract" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/pipelines/new?language=extract&source=erp",
+  );
+});
+
 test("an external source's tables are browsed, and one without a key cannot be changed", async () => {
   routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
     200,
