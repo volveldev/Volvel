@@ -63,6 +63,16 @@ By the end, Fernhill's `vetbase/daily_visits` is partitioned by month. Each run 
    June is `succeeded`, with its rows and the run that wrote it. March, April and May are `built_no_record`: they have rows, written before the model was partitioned, and no run recorded for them. A backfill writes them and records it: see [Backfill a range of days](backfill-a-range).
 :::
 
+## In the console
+
+In a dev workspace, open the model in **Build** › **Pipelines**. In the panel, under **Reads**, with **Each run reads** on **Only new rows** by a date or a time, choose **Partitions**: **By day**, **By week, Monday to Sunday** or **By month**. The hint under it says what each run rewrites. **Keep only recent partitions**, with **Keep the last** and its unit, is `keep`. Each is offered only to a SQL model that reads only new rows and replaces or merges, and says why when it is not. Save, and deploy from **Changes**.
+
+The table's page under **Data** › **Tables** then has a **Partitions** tab (`?view=partitions`): the model's partitions across, newest first, a month of days or two years of weeks or months at a time, with **Newer** and **Older**, and **Only failed**. The page shown is in the address (`&through=2023-06`), so a reload or a link keeps it.
+
+::screenshot{name=console/derived-table-partitions alt="The Partitions tab of vetbase/daily_visits: cut by month on day, the page July 2021 to June 2023 with Newer and Older, All and Only failed, a row of month cells for the model, each Succeeded, and the legend of states under it."}
+
+Each cell is a partition in the words of the rest of the console: Succeeded, Failed, Tests failing, Running, Queued, Canceled, Blocked, "Built, no record" or Never run. Open one to see the run that last wrote it, or, from a tablet's width up, run it again, alone or with what reads it, after a preview of what the run changes. Shift with an arrow key, or Shift and a click, chooses several of a model's partitions to run as one backfill. On a phone, each model's partitions are a list of their states. The grid is read by the keyboard: the arrow keys move, :kbd[Enter] opens a cell, and :kbd[Escape] lets it go.
+
 ## Keep only recent partitions
 
 `keep` deletes the partitions older than a span, at each run: `keep: 24 months`, `8 weeks` or `90 days`.

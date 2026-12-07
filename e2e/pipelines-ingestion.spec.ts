@@ -341,9 +341,10 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
     await drawer.getByLabel("Each run reads").selectOption("new");
     await drawer.getByLabel("By", { exact: true }).selectOption("day");
     await drawer.getByLabel("Looking back", { exact: true }).fill("2");
+    // Partitioned by month: each run rewrites whole months.
+    await drawer.getByLabel("Partitions", { exact: true }).selectOption("month");
     await save(mine("daily"));
     await complete(mine("daily"), {
-      partition: daily.partition,
       rules: daily.rules,
       tests: daily.tests,
     });
@@ -437,6 +438,15 @@ test("a backfill of a range rewrites its months in both pipelines, and they stay
     expect(states).not.toContain("failed");
   }
   expect(await rowsOf(mine("daily"))).toEqual(await rowsOf(MODELS.daily));
+
+  // The table's Partitions tab says so: March and April, each Succeeded.
+  await page.goto(`${L}/tables/${mine("daily")}?view=partitions`);
+  // It opens on the last two years; 2023 is a page older.
+  await page.getByRole("button", { name: /^Older: January 2023 to/ }).click();
+  const grid = page.getByRole("grid", { name: `Partitions of ${mine("daily")}` });
+  for (const month of ["March 2023", "April 2023"]) {
+    await expect(grid.getByLabel(new RegExp(`, ${month}, Succeeded$`))).toBeVisible();
+  }
 });
 
 test("a test an extract, a code model or a history does not pass fails its run, and its table keeps the rows it had @pipelines @fernhill", async () => {

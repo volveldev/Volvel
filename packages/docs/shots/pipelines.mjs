@@ -52,6 +52,15 @@ export default [
     [{ within: { role: "region", name: "Its columns from the source" }, text: "visit_no" }],
     { mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"] },
   ),
+  // VetBase's visits by day, partitioned by month: the seed's first run wrote every month, and
+  // its backfill May 2023 again, so the page of July 2021 to June 2023 is Succeeded throughout.
+  // The address keeps the page.
+  shot(
+    "console/derived-table-partitions",
+    "tables/vetbase/daily_visits?view=partitions&through=2023-06",
+    [{ role: "grid", name: "Partitions of vetbase/daily_visits" }],
+    { mask: [...TIMES, AGO] },
+  ),
   shot("console/derived-table", "tables/revenue/clinic_summary", [
     { within: { role: "grid", name: "Rows of revenue/clinic_summary" }, text: "northside" },
   ]),

@@ -14,3 +14,9 @@
 - The refusals for `partition` without `incremental`, with `append` or `history`, and on an extract or a code model: read from `packages/sql/src/models.ts:520-540`.
 - A partition past `MODEL_ROWS_MOST`: read from the reference.
 - The console's partition grid (#529) is not on main yet.
+
+## The console's steps (after #567 merged)
+
+- On the same instance rebuilt with `main`, `e2e/pipelines-ingestion.spec.ts` made `vetbase/daily_visits` in the console and chose **Partitions** **By month** in the panel; the draft matched the repository's file, and after a backfill of March and April 2023 the table's **Partitions** tab, a page **Older** (January 2023 to December 2024), read both months Succeeded.
+- The picture `console/derived-table-partitions` was taken of Fernhill's sandbox at `?view=partitions&through=2023-06`: every month Succeeded, since the seed's first run of the partitioned model recorded each month.
+- **Keep only recent partitions** was not used: on Fernhill it would delete every row.
