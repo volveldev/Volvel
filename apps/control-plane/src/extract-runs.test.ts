@@ -318,17 +318,14 @@ describe("an extract's run on the worker", () => {
       there(),
     );
     try {
-      // The extract editor's "Read the tables again" reads the retyped column.
+      // The extract editor's "Read the tables again" reads the retyped column. A whole schema is
+      // read in parts (#607): the read has ended when the editor's `reading` has.
       const asked = await alice.post(`${ws()}/data-source-reads/old-records`, {});
       expect(asked.status, JSON.stringify(asked.body)).toBe(202);
       for (let i = 0; i < 100; i += 1) {
-        const task = await t.db
-          .selectFrom("task")
-          .select("status")
-          .where("id", "=", asked.body.taskId)
-          .executeTakeFirstOrThrow();
-        if (task.status === "succeeded") break;
-        expect(task.status).not.toBe("failed");
+        const { reading } = (await alice.get(`${ws()}/data-source-reads/old-records`)).body;
+        if (reading === null) break;
+        expect(reading.status).not.toBe("failed");
         await sleep(100);
       }
       expect(await feeType()).toBe("varchar");

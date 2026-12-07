@@ -73,6 +73,11 @@ export interface TaskJob {
     source?: string;
     /** `describe-source`: the tables of the source's schema to describe; all of them when left out. */
     tables?: string[];
+    /**
+     * `describe-source`: list the schema's tables by name instead, past `after` if it is given
+     * (#607). The control plane then asks for their columns in parts.
+     */
+    list?: { after?: string };
     /** `extract`: the model whose run it is, the table it reads, and how (see `ExtractRequest`). */
     model?: string;
     table?: string;
