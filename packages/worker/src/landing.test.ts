@@ -191,6 +191,50 @@ describe("a lander", () => {
     expect(calls.some((call) => call.startsWith("commit"))).toBe(false);
   });
 
+  it("says why the session ended, not the refusal of a chunk that came after it and was answered first", async () => {
+    // Chunk 3's value does not fit, so it ends the session; chunk 2, sent at the same time, finds
+    // it ended and is answered 409 while chunk 3's answer is still on its way.
+    const cause = 'A value does not fit its column (row 21, column "id")';
+    const refusing = (): LandingTransport & { calls: string[] } => {
+      const calls: string[] = [];
+      return {
+        calls,
+        open: async () => SESSION,
+        async chunk(_session, sequence) {
+          await new Promise((resolve) => setTimeout(resolve, sequence === 3 ? 40 : 5));
+          if (sequence === 3) throw new LandingError(cause, 400);
+          if (sequence === 2) throw new LandingError(cause, 409);
+          return { taken: true };
+        },
+        async commit() {
+          calls.push("commit");
+        },
+        async abort(_session, reason) {
+          calls.push(`abort ${reason}`);
+        },
+      };
+    };
+    const rows = Array.from({ length: 25 }, (_, id) => ({ id }));
+    const committing = refusing();
+    const lander = await Lander.open(committing, { chunkRows: 10 });
+    await lander.writeMany(rows);
+    await expect(lander.commit()).rejects.toMatchObject({ status: 400, message: cause });
+    expect(committing.calls).toEqual([]);
+    // Waiting for room to send a chunk, too.
+    const writing = refusing();
+    await expect(
+      landRows(
+        writing,
+        Array.from({ length: 45 }, (_, id) => ({ id })),
+        {
+          chunkRows: 10,
+          inFlight: 3,
+        },
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(writing.calls).toEqual([`abort ${cause}`]);
+  });
+
   it("gives up on a chunk after its tries", async () => {
     const { transport, tries } = fake({ refuse: () => new LandingError("down", 503 + 1) });
     await expect(
