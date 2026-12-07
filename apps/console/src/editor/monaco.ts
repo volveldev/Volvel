@@ -148,6 +148,36 @@ let sqlRegistered = false;
 
 export { sqlName };
 
+/** Where a table, or a function that gives rows, comes next: after FROM, JOIN or LATERAL. */
+const TABLE_NEXT = /\b(from|join|lateral)\s+$/i;
+
+/**
+ * The functions a query may name that give rows, and so are written after FROM, JOIN or LATERAL:
+ * `cross join lateral jsonb_to_recordset(o.payload -> 'lines') as l(sku text, quantity int)`. The
+ * editor offers those of them the workspace's function list has.
+ */
+const ROW_FUNCTIONS = new Set([
+  "jsonb_to_recordset",
+  "jsonb_to_record",
+  "json_to_recordset",
+  "json_to_record",
+  "jsonb_array_elements",
+  "jsonb_array_elements_text",
+  "json_array_elements",
+  "json_array_elements_text",
+  "jsonb_each",
+  "jsonb_each_text",
+  "json_each",
+  "json_each_text",
+  "jsonb_object_keys",
+  "json_object_keys",
+  "jsonb_path_query",
+  "generate_series",
+  "unnest",
+  "regexp_split_to_table",
+  "string_to_table",
+]);
+
 const SQL_WORDS = [
   "select",
   "from",
@@ -155,6 +185,7 @@ const SQL_WORDS = [
   "join",
   "left join",
   "inner join",
+  "cross join lateral",
   "on",
   "group by",
   "order by",
@@ -235,7 +266,7 @@ export function setSqlSchema(schema: SqlSchema) {
       });
       // A space opens the list only where a table comes next. Anywhere else it would be
       // in the way of every word typed.
-      if (context.triggerCharacter === " " && !/\b(from|join)\s+$/i.test(before)) {
+      if (context.triggerCharacter === " " && !TABLE_NEXT.test(before)) {
         return { suggestions: [] };
       }
       const whole = model.getValue();
@@ -284,9 +315,17 @@ export function setSqlSchema(schema: SqlSchema) {
         }
       }
 
-      // After FROM or JOIN: tables. After JOIN, the joins a reference gives come first.
+      // After FROM, JOIN or LATERAL: tables, then the functions that give rows, such as
+      // jsonb_to_recordset, which flattens a JSON column. After JOIN, the joins a reference gives
+      // come first.
       const afterJoin = /\bjoin\s+$/i.test(before);
-      if (/\b(from|join)\s+$/i.test(before)) {
+      if (TABLE_NEXT.test(before)) {
+        const rowFunctions = sqlSchema.functions
+          .filter((name) => ROW_FUNCTIONS.has(name))
+          .map((name) => ({
+            ...item(name, Kind.Function, `${name}($0)`, "Gives rows", "2"),
+            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+          }));
         const joins = afterJoin
           ? [...named.entries()].flatMap(([alias, name]) => {
               const here = tableOf(name);
@@ -335,6 +374,7 @@ export function setSqlSchema(schema: SqlSchema) {
             ...sqlSchema.tables.map((table) =>
               item(table.name, Kind.Struct, sqlName(table.name), "Table", "1"),
             ),
+            ...rowFunctions,
           ],
         };
       }
