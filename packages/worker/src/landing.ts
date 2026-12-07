@@ -271,7 +271,10 @@ export class Lander {
     if (this.#lines.length === 0) return;
     while (this.#inFlight.size >= this.#options.inFlight) {
       await Promise.race(this.#inFlight);
-      if (this.#failure) throw this.#failure;
+      if (this.#failure) {
+        await this.#settled();
+        throw this.#failure;
+      }
     }
     const csv = Buffer.from(this.#header + this.#lines.join(""));
     const count = this.#lines.length;
@@ -284,10 +287,17 @@ export class Lander {
     const sending: Promise<void> = gzipped(csv)
       .then((body) => this.#send(sequence, body, first))
       .catch((error: Error) => {
-        this.#failure ??= error;
+        // A 409 says the session had already ended, most often by another chunk's refusal still on
+        // its way back: that refusal says why, so it takes the 409's place.
+        if (!this.#failure || (ended(this.#failure) && !ended(error))) this.#failure = error;
       })
       .finally(() => this.#inFlight.delete(sending));
     this.#inFlight.add(sending);
+  }
+
+  /** Waits for every chunk on its way, so a failure is the one that says why. */
+  async #settled(): Promise<void> {
+    while (this.#inFlight.size > 0) await Promise.race(this.#inFlight);
   }
 
   /** Sends one chunk until it is taken, waiting when told to and trying again after a failure that may pass. */
@@ -324,7 +334,7 @@ export class Lander {
   async commit(): Promise<{ chunks: number; rows: number }> {
     this.#usable();
     await this.#flush();
-    while (this.#inFlight.size > 0) await Promise.race(this.#inFlight);
+    await this.#settled();
     if (this.#failure) throw this.#failure;
     this.#ended = true;
     const totals = { chunks: this.#sequence, rows: this.#rows };
@@ -371,6 +381,9 @@ export async function landRows(
     throw error;
   }
 }
+
+/** A refusal because the session had already ended (409): the effect of a failure, not its cause. */
+const ended = (error: Error) => (error as LandingError).status === 409;
 
 /** A failed answer as a `LandingError`, with the control plane's own words. */
 async function refused(response: Response, what: string): Promise<LandingError> {
