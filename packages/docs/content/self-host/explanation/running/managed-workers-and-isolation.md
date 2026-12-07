@@ -29,7 +29,7 @@ One worker cannot read, write, list or signal another worker or the host. The ho
 
 The host and the control plane share `WORKER_HOST_TOKEN`. The host never gives it to a worker. Each tenant has at most one managed worker at a time, however many replicas or hosts run.
 
-The worker host is the only program of the image that stays root. The image starts as root, because Fly runs every process of an app as the image's user and the host needs root to give each worker a user. The control plane becomes `node` before it starts, and a standalone worker becomes `node` once it has read its credential. No program in the image is set-user-ID or set-group-ID, so a script has no `su` or `mount` to climb with.
+The worker host is the only program of the image that stays root. The image starts as root, because Fly runs every process of an app as the image's user and the host needs root to give each worker a user. The control plane becomes `node` before it starts. A standalone worker runs from its own image, `volvel/worker`, as `node` from the start. No program in the image is set-user-ID or set-group-ID, so a script has no `su` or `mount` to climb with.
 
 ### A user is emptied before it is handed on
 
