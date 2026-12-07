@@ -850,10 +850,13 @@ export function impactSummary(action: ImpactAction, tables: readonly ImpactTable
   if (tables.length === 0) return "No table changes.";
   const known = tables.filter((one) => typeof one.rows === "number");
   const rows = known.reduce((sum, one) => sum + (one.rows ?? 0), 0);
+  // "at least 2,300 rows", not "at least about 2,300 rows" (#572).
   const size =
     known.length === 0
       ? ""
-      : `, ${known.length < tables.length ? "at least " : ""}${roughlyCounted(rows, "row")}`;
+      : known.length < tables.length
+        ? `, at least ${roughlyCounted(rows, "row").replace(/^about /, "")}`
+        : `, ${roughlyCounted(rows, "row")}`;
   const scratch = tables.filter((one) => one.fromScratch).length;
   const readers = tables.flatMap((one) => one.readers);
   return [

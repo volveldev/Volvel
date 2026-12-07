@@ -341,6 +341,8 @@ test("a backfill says what it would run before it starts, refuses in the instanc
   expect(impact.textContent).toContain(
     "Its last slice by day, 2026-02-28, wrote 40 rows. As a guide, 31 slices like it write",
   );
+  // Its size is the slices' guide, not what the table holds (#572).
+  expect(impact.textContent).toContain("This backfill changes 2 tables, at least 1,200 rows.");
   const checks = () => posted.filter((one) => (one.body as { check?: boolean }).check);
   expect(checks().at(-1)?.body).toMatchObject({ model: "sales/daily", slice: "day", check: true });
 
@@ -357,6 +359,10 @@ test("a backfill says what it would run before it starts, refuses in the instanc
     expect(sheet.querySelector("[data-backfill-summary]")?.textContent).toContain(
       "5 slices of a week",
     ),
+  );
+  // A slice by day is no guide to a week's: no number is said (#572).
+  expect(within(sheet).getByRole("region", { name: "What this changes" }).textContent).not.toMatch(
+    /Its last slice|rows\./,
   );
 
   // A range past the limit is refused there, the limit named, and nothing can start.

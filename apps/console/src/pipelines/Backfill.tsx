@@ -127,20 +127,33 @@ export function sliceWrites(node: PipelineNode, grain: SliceGrain): ReactNode {
   }
 }
 
-/** The rows a model's last comparable run wrote, as a guide, and about how many in all. */
-export function guideWords(
-  last: BackfillPlan["models"][number]["last"],
-  slices: number,
-  grain: SliceGrain,
-): string {
-  if (!last) return "It has not run yet, so there is no guide to how many rows a slice writes.";
-  const what = last.slice
-    ? `Its last slice${last.grain ? ` by ${last.grain}` : ""}, ${sliceDays(last.slice)},`
-    : "Its last run";
-  const wrote = `${what} wrote ${counted(last.written, "row")}.`;
-  // Only a slice of the same grain says about how many the whole range writes.
-  return last.slice && last.grain === grain && slices > 1 && last.written > 0
-    ? `${wrote} As a guide, ${counted(slices, "slice")} like it write ${roughlyCounted(last.written * slices, "row")}.`
+type LastRun = BackfillPlan["models"][number]["last"];
+
+/** The last run, when it is a slice of this grain: the only guide to what a slice writes (#572). */
+function sameGrain(last: LastRun, grain: SliceGrain) {
+  return last?.slice && last.grain === grain ? { written: last.written, slice: last.slice } : null;
+}
+
+/**
+ * About how many rows a backfill's slices write: what the last slice of the same grain wrote, once
+ * for each slice. Null when no slice of that grain has run: never the table's size, nor what a
+ * whole run wrote (#572).
+ */
+export function guideRows(last: LastRun, slices: number, grain: SliceGrain): number | null {
+  const one = sameGrain(last, grain);
+  return one ? one.written * slices : null;
+}
+
+/**
+ * What the last slice of the same grain wrote, as a guide, and about how many rows the range's
+ * slices write. Null, so nothing is said, when no slice of that grain has run (#572).
+ */
+export function guideWords(last: LastRun, slices: number, grain: SliceGrain): string | null {
+  const one = sameGrain(last, grain);
+  if (!one) return null;
+  const wrote = `Its last slice by ${grain}, ${sliceDays(one.slice)}, wrote ${counted(one.written, "row")}.`;
+  return slices > 1 && one.written > 0
+    ? `${wrote} As a guide, ${counted(slices, "slice")} like it write ${roughlyCounted(one.written * slices, "row")}.`
     : wrote;
 }
 
@@ -462,11 +475,14 @@ function BackfillForm({
                 tables={impactOf(paths).map((table) => {
                   const one = plan.models.find((each) => each.path === table.path);
                   const model = pipeline.nodes.get(table.path);
-                  if (!one || !model) return table;
+                  // What a table holds is not what a backfill writes: a sliced model's rows are its
+                  // slices' guide, and a model that runs once says none (#572).
+                  if (!one || !model) return { ...table, rows: null };
                   if (one.slices === null) {
                     // Not cut into slices: one run of it, as any run of it, after the last slice.
                     return {
                       ...table,
+                      rows: null,
                       about: (
                         <span className="flex flex-col gap-1" data-backfill-model={table.path}>
                           <span>Runs once, after the last slice of what it reads.</span>
@@ -476,19 +492,19 @@ function BackfillForm({
                     };
                   }
                   // A slice keeps the rows outside its days: nothing is rebuilt from scratch.
+                  const grain = plan.range?.slice ?? slice;
+                  const guide = guideWords(one.last, one.slices, grain);
                   return {
                     ...table,
+                    rows: guideRows(one.last, one.slices, grain),
                     fromScratch: false,
                     why: undefined,
                     about: (
                       <span className="flex flex-col gap-1" data-backfill-model={table.path}>
                         <span>
-                          {counted(one.slices, "slice")}.{" "}
-                          {sliceWrites(model, plan.range?.slice ?? slice)}
+                          {counted(one.slices, "slice")}. {sliceWrites(model, grain)}
                         </span>
-                        <span className="text-ink-muted">
-                          {guideWords(one.last, one.slices, plan.range?.slice ?? slice)}
-                        </span>
+                        {guide ? <span className="text-ink-muted">{guide}</span> : null}
                       </span>
                     ),
                   };

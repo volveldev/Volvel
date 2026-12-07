@@ -10,7 +10,7 @@
   and whether what reads it runs too.
 - **See what it will do before it starts.** The dialog says how many slices and model runs the
   backfill makes, which models run in slices and which run once after the last, what each slice
-  does to the rows of its days, and what the model's last comparable run wrote, as a guide. A range
+  does to the rows of its days, and, as a guide, what its last slice of the same grain wrote. A range
   the instance would refuse (more slices than it allows, a model that reads by an integer, days
   before what a partitioned model keeps) is refused there, in the same words, before anything
   starts.
