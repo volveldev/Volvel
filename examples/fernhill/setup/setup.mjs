@@ -432,33 +432,36 @@ await devi.post("/api-keys", { name: "Devi's laptop" });
 const maya = await session("maya.brooks@fernhill.example", PASSWORD);
 const mayaKey = await maya.post("/api-keys", { name: "Maya's CLI" });
 // The VetBase pipeline (platform/vetbase/) extracts the old records: a deploy of it reads the source
-// table's columns on a worker, and is refused where old-records is not bound. Without it, the
-// repository is deployed from a copy without that folder (without-old-records.mjs).
-const REPOSITORY = oldRecords ? HERE : withoutOldRecords();
-if (!oldRecords) {
+// table's columns on a worker, and is refused where old-records is not bound, or where no worker
+// can read it. Then the repository is deployed from a copy without that folder
+// (without-old-records.mjs), and the rest of Fernhill is the same.
+let repository = oldRecords ? HERE : withoutOldRecords();
+let vetbase = Boolean(oldRecords);
+if (!vetbase) {
   console.log("   Deploying without platform/vetbase/: its extract needs old-records bound.");
 }
 const cli = (args, token) =>
   execFileSync("node", [CLI, ...args], {
-    cwd: REPOSITORY,
+    cwd: repository,
     env: { ...process.env, VOLVEL_URL: URL_, VOLVEL_TOKEN: token },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
-console.log(
-  cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)
-    .trim()
-    .split("\n")
-    .slice(-3)
-    .join("\n"),
-);
-console.log(
-  cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)
-    .trim()
-    .split("\n")
-    .slice(-3)
-    .join("\n"),
-);
+const last = (text) => text.trim().split("\n").slice(-3).join("\n");
+const deploy = () => cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+try {
+  console.log(last(deploy()));
+} catch (error) {
+  const said = String(error.stderr || error.stdout || error.message);
+  if (!vetbase || !said.includes("vetbase/visits")) throw error;
+  console.log(
+    `   The extract vetbase/visits could not be deployed: ${said.trim().split("\n").at(-1)}\n   Deploying without platform/vetbase/.`,
+  );
+  repository = withoutOldRecords();
+  vetbase = false;
+  console.log(last(deploy()));
+}
+console.log(last(cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)));
 if (oldRecords) {
   // Declared now in both, so it is checked as the Data sources screen's Check does.
   for (const [where, ws] of [
@@ -667,7 +670,7 @@ for (const [where, status] of await Promise.all(
 // workspace (the first run of each reads every row), then backfills May 2023: a month of the daily
 // counts rebuilt, as one partition. With no worker running, the extract's run waits for one and
 // the setup goes on without it.
-if (oldRecords) {
+if (vetbase) {
   step("Maya copies VetBase's visits, counts them by day, and backfills May 2023");
   for (const [where, result] of await Promise.all(
     [
