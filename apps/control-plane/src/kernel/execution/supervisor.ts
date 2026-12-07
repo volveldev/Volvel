@@ -11,7 +11,7 @@ import {
   machineShare,
   PLANNED_WORKER_MB,
   procProbe,
-  SOURCE_CONNECTORS,
+  READ_CONNECTORS,
 } from "@volvel/worker";
 import type { Kernel } from "../kernel.js";
 import {
@@ -87,7 +87,7 @@ export async function tenantsNeedingWorkers(kernel: Kernel): Promise<{ tenant_id
     where task.status = 'queued' and task.pool is null and tenant.managed_workers
       -- A read of a database a worker of this release does not read waits for one that does:
       -- a worker started for it would take nothing (decision 0023 §9).
-      and (task.connector is null or task.connector = any(${sql.val([...SOURCE_CONNECTORS])}::text[]))
+      and (task.connector is null or task.connector = any(${sql.val([...READ_CONNECTORS])}::text[]))
   `.execute(kernel.db);
   return waiting.rows;
 }

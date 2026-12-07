@@ -1,4 +1,4 @@
-export { buildContext, SOURCE_CONNECTORS } from "./context.js";
+export { buildContext, READ_CONNECTORS } from "./context.js";
 export { WorkerHost, type WorkerHostOptions } from "./host.js";
 export {
   answerLanding,

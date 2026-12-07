@@ -154,10 +154,10 @@ test("the queue says where runs wait and for how long, and what each worker hold
   expect(screen.getByText(/3 tasks for Volvel waiting/)).toBeTruthy();
   expect(await screen.findByText("Older version")).toBeTruthy();
   expect(screen.getByText("running orders/sync")).toBeTruthy();
-  // What each worker reads, beside its version: one that says nothing reads Postgres only.
-  expect(screen.getByText("reads Postgres only")).toBeTruthy();
+  // What each worker reads, beside its version: one that says nothing reads PostgreSQL only.
+  expect(screen.getByText("reads PostgreSQL only")).toBeTruthy();
   expect(screen.getByText("Older than 0.12")).toBeTruthy();
-  expect(screen.getByText("reads MySQL, Postgres, SQL Server")).toBeTruthy();
+  expect(screen.getByText("reads MySQL, PostgreSQL, SQL Server")).toBeTruthy();
   // A read waiting for a worker that reads its database says which, in the control plane's words.
   expect(document.querySelector("[data-unread-tasks=sqlserver]")?.textContent).toBe(
     'A read of a SQL Server source is waiting. No worker of the pool "clinic" reads SQL Server sources. Upgrade the worker to 0.12 or later.',

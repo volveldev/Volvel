@@ -1,4 +1,4 @@
-import { connectorTitle } from "@volvel/manifest";
+import { sourceConnectorTitle } from "@volvel/manifest";
 import {
   type BadgeTone,
   Button,
@@ -1239,7 +1239,7 @@ function unreadTasks(tasks: readonly QueueTasks[]) {
 
 /** What a worker reads, beside its version (decision 0023 §9). */
 function WorkerReads({ worker }: { worker: WorkerRow }) {
-  const reads = worker.connectors.map(connectorTitle).join(", ");
+  const reads = worker.connectors.map(sourceConnectorTitle).join(", ");
   return worker.connectorsSaid ? (
     <span className="text-ink-muted" data-worker-reads={worker.connectors.join(" ")}>
       reads {reads}
@@ -1292,8 +1292,8 @@ export function QueuePanel({ base }: { base: string }) {
             <Notice key={one.words} tone="attention">
               <span data-unread-tasks={one.connector}>
                 {one.waiting === 1
-                  ? `A read of a ${connectorTitle(one.connector)} source is waiting. `
-                  : `${count(one.waiting)} reads of ${connectorTitle(one.connector)} sources are waiting. `}
+                  ? `A read of a ${sourceConnectorTitle(one.connector)} source is waiting. `
+                  : `${count(one.waiting)} reads of ${sourceConnectorTitle(one.connector)} sources are waiting. `}
                 {one.words}
               </span>
             </Notice>

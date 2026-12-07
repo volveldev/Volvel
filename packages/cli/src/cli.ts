@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
-import { connectorTitle, ENV_TYPES_FILE, resourceOfFile } from "@volvel/manifest";
+import { ENV_TYPES_FILE, resourceOfFile, sourceConnectorTitle } from "@volvel/manifest";
 import { ACCESS_ACTIONS, tenantAccess } from "./access.js";
 import { appSources, BuildError, type Built, buildRepository, describeBundle } from "./build.js";
 import { type CommandName, usage } from "./commands.js";
@@ -1075,7 +1075,7 @@ async function workers(args: string[], io: Io) {
     return;
   }
   for (const worker of items) {
-    const reads = worker.connectors.map(connectorTitle).join(", ");
+    const reads = worker.connectors.map(sourceConnectorTitle).join(", ");
     io.out(
       [
         worker.credentialName,

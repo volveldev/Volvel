@@ -1,4 +1,5 @@
 import type { BundleManifest } from "@volvel/manifest";
+import type { SourceConnectorName } from "@volvel/manifest/source-connectors";
 import {
   type Connector,
   httpConnector,
@@ -51,7 +52,7 @@ export type TaskKind = (typeof TASK_KINDS)[number];
  * The databases this worker has a reader for, said in its claim (decision 0023 §9): a task that
  * reads a data source is given only to a worker that names the source's connector.
  */
-export const SOURCE_CONNECTORS = ["postgres"] as const;
+export const READ_CONNECTORS: readonly SourceConnectorName[] = ["postgres"];
 
 /** A bundle a task loads code from. */
 export interface TaskBundle {

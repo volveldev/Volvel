@@ -326,8 +326,8 @@ test("workers lists each worker's version and the databases it reads (#588)", as
     const said = await cli(["workers", "--tenant", "acme"], env);
     expect(said.code, said.err).toBe(0);
     expect(said.out.split("\n")).toEqual([
-      "plant  0.11.0  reads Postgres only: older than 0.12  idle  plant",
-      "clinic  0.12.0  reads MySQL, Postgres, SQL Server  running orders/sync  clinic",
+      "plant  0.11.0  reads PostgreSQL only: older than 0.12  idle  plant",
+      "clinic  0.12.0  reads MySQL, PostgreSQL, SQL Server  running orders/sync  clinic",
     ]);
     const json = JSON.parse((await cli(["workers", "--tenant", "acme", "--json"], env)).out);
     expect(json.items[1].connectors).toEqual(["mysql", "postgres", "sqlserver"]);
