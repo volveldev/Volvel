@@ -235,6 +235,17 @@ const DerivedModel = Type.Object(
         { description: "For a history: its current versions and its closed ones." },
       ),
     ),
+    partition: Type.Optional(
+      Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Literal("month")], {
+        description:
+          "The grain of its partitions, when it is partitioned (decision 0021). `GET …/models/<path>/partitions` reads them.",
+      }),
+    ),
+    keep: Type.Optional(
+      Type.String({
+        description: "With `partition`: how many partitions it keeps, as `24 months`.",
+      }),
+    ),
     extract: Type.Optional(
       Type.Object(
         { source: Type.String(), table: Type.String() },

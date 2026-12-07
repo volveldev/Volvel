@@ -77,6 +77,9 @@ export interface DerivedModelFacts {
   incremental?: IncrementalReads | undefined;
   /** For a history: its current versions and its closed ones (decision 0020 §9). */
   versions?: { current: number; closed: number } | undefined;
+  /** The grain of its partitions, when it is partitioned, and how many it keeps (decision 0021). */
+  partition?: "day" | "week" | "month" | undefined;
+  keep?: string | undefined;
   /** For an extract: the data source's table it copies (decision 0018; #527). */
   extract?: { source: string; table: string } | undefined;
   tests: ModelTest[];

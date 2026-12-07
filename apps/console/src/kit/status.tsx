@@ -3,6 +3,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CircleDot,
   CircleHelp,
   CircleMinus,
   CircleOff,
@@ -121,6 +122,10 @@ const STATES = {
   tests_failing: ["Tests failing", ShieldX, "danger"],
   blocked: ["Blocked", OctagonMinus, "attention"],
   never_built: ["Never built", CircleDashed, "subtle"],
+  // A partition of a derived table (decision 0021 §5), beside the run states above: rows no run
+  // recorded (from before it was partitioned, a full refresh, a clone or an import), or none.
+  built_no_record: ["Built, no record", CircleDot, "neutral"],
+  never_run: ["Never run", CircleDashed, "subtle"],
   // Health: whether something answers, or was proved.
   ok: ["OK", CircleCheck, "success"],
   unchecked: ["Not tested", CircleDashed, "subtle"],
