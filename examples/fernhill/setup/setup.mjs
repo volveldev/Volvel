@@ -11,10 +11,11 @@
 // It also makes the old records database for the data source old-records (old-records.mjs):
 // OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where.
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
+import { withoutOldRecords } from "./without-old-records.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(HERE, "../../packages/cli/dist/bin.js");
@@ -432,19 +433,9 @@ const maya = await session("maya.brooks@fernhill.example", PASSWORD);
 const mayaKey = await maya.post("/api-keys", { name: "Maya's CLI" });
 // The VetBase pipeline (platform/vetbase/) extracts the old records: a deploy of it reads the source
 // table's columns on a worker, and is refused where old-records is not bound. Without it, the
-// repository is deployed from a copy without that folder, in .platform/, where the code still finds
-// its packages. The rest of Fernhill is the same.
-const REPOSITORY = oldRecords ? HERE : join(HERE, ".platform/without-old-records");
+// repository is deployed from a copy without that folder (without-old-records.mjs).
+const REPOSITORY = oldRecords ? HERE : withoutOldRecords();
 if (!oldRecords) {
-  rmSync(REPOSITORY, { recursive: true, force: true });
-  mkdirSync(REPOSITORY, { recursive: true });
-  for (const name of readdirSync(HERE)) {
-    if ([".platform", "node_modules", "setup", "stand-ins"].includes(name)) continue;
-    cpSync(join(HERE, name), join(REPOSITORY, name), {
-      recursive: true,
-      filter: (from) => !from.startsWith(join(HERE, "platform/vetbase")),
-    });
-  }
   console.log("   Deploying without platform/vetbase/: its extract needs old-records bound.");
 }
 const cli = (args, token) =>
