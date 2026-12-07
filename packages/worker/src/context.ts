@@ -47,6 +47,12 @@ export const TASK_KINDS = [
 ] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
+/**
+ * The databases this worker has a reader for, said in its claim (decision 0023 §9): a task that
+ * reads a data source is given only to a worker that names the source's connector.
+ */
+export const SOURCE_CONNECTORS = ["postgres"] as const;
+
 /** A bundle a task loads code from. */
 export interface TaskBundle {
   id: string;

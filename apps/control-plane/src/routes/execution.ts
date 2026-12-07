@@ -63,7 +63,7 @@ import {
   runState,
   runStateSql,
 } from "../kernel/execution/state.js";
-import { type TaskRow, toTask } from "../kernel/execution/tasks.js";
+import { noReaderFor, type TaskRow, toTask } from "../kernel/execution/tasks.js";
 import { pauseTrigger, resumeTrigger } from "../kernel/execution/trigger-pauses.js";
 import {
   fireScheduleNow,
@@ -75,6 +75,7 @@ import {
 import {
   assertPoolNameFree,
   createWorkerCredential,
+  readsOf,
   WORKER_STALE_SECONDS,
 } from "../kernel/execution/workers.js";
 import { awaitResponse } from "../kernel/flows/engine.js";
@@ -3519,6 +3520,16 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     description:
                       "Older than the protocol this control plane speaks: it takes no tasks. Update it.",
                   }),
+                  connectors: Type.Array(Type.String(), {
+                    description:
+                      "The databases it reads data sources of: `postgres`, `mysql`, `sqlserver` " +
+                      "(decision 0023 §9). Only `postgres` for a worker that said nothing.",
+                  }),
+                  connectorsSaid: Type.Boolean({
+                    description:
+                      "Whether it said which it reads. A worker older than 0.12 says nothing, and is " +
+                      "given only Postgres sources to read.",
+                  }),
                   startedAt: Time,
                   lastSeenAt: Time,
                   running: Type.Array(
@@ -3551,6 +3562,7 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           .select([
             "worker.id",
             "worker.version",
+            "worker.connectors",
             "worker.started_at",
             "worker.last_seen_at",
             "worker_credential.name",
@@ -3567,6 +3579,8 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             managed: row.managed,
             version: row.version,
             outdated: olderThan(row.version, oldestCurrentWorker(kernel.version)),
+            connectors: [...readsOf(row.connectors)],
+            connectorsSaid: row.connectors !== null,
             startedAt: iso(row.started_at),
             lastSeenAt: iso(row.last_seen_at),
             running: holding
@@ -3607,7 +3621,21 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 }),
               ),
               tasks: Type.Array(
-                Type.Object({ workspaceId: Id, kind: Type.String(), waiting: Type.Integer() }),
+                Type.Object({
+                  workspaceId: Id,
+                  kind: Type.String(),
+                  pool: NullableString,
+                  connector: Type.Union([Type.String(), Type.Null()], {
+                    description:
+                      "The connector of the data source the tasks read: only a worker that reads " +
+                      "it takes them (decision 0023 §9). Null for tasks that read no source.",
+                  }),
+                  waiting: Type.Integer(),
+                  noReader: Type.Union([Type.String(), Type.Null()], {
+                    description:
+                      "Said when workers of the pool are online and none reads the connector.",
+                  }),
+                }),
               ),
             }),
           },
@@ -3634,11 +3662,29 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           group by r.workspace_id, w.slug, r.pool
           order by due desc, w.slug
         `.execute(db);
-        const tasks = await sql<{ workspace_id: string; kind: string; n: string }>`
-          select workspace_id, kind, count(*) as n from task
+        const tasks = await sql<{
+          workspace_id: string;
+          kind: string;
+          pool: string | null;
+          connector: string | null;
+          n: string;
+        }>`
+          select workspace_id, kind, pool, connector, count(*) as n from task
           where tenant_id = ${params.t} and status = 'queued'
-          group by workspace_id, kind
+          group by workspace_id, kind, pool, connector
+          order by workspace_id, kind, pool, connector
         `.execute(db);
+        const noReaders = await Promise.all(
+          tasks.rows.map(
+            async (row) =>
+              (await noReaderFor(db, {
+                tenant_id: params.t,
+                workspace_id: row.workspace_id,
+                pool: row.pool,
+                connector: row.connector,
+              })) ?? null,
+          ),
+        );
         return {
           items: rows.rows.map((row) => ({
             workspaceId: row.workspace_id,
@@ -3649,10 +3695,13 @@ export function executionRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             running: Number(row.running),
             oldestSeconds: row.oldest === null ? null : Math.max(0, Math.round(Number(row.oldest))),
           })),
-          tasks: tasks.rows.map((row) => ({
+          tasks: tasks.rows.map((row, index) => ({
             workspaceId: row.workspace_id,
             kind: row.kind,
+            pool: row.pool,
+            connector: row.connector,
             waiting: Number(row.n),
+            noReader: noReaders[index] ?? null,
           })),
         };
       },

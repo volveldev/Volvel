@@ -1,5 +1,11 @@
 import { isId, sql } from "@volvel/db";
-import { isExtractModel, MODEL_KIND, type ModelBody, type ModelExtract } from "@volvel/manifest";
+import {
+  isExtractModel,
+  MODEL_KIND,
+  type ModelBody,
+  type ModelExtract,
+  noSourceReaderWords,
+} from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
 import { rangeOf, slicesOf } from "../backfill.js";
 import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
@@ -268,6 +274,10 @@ async function failureOf(
 ): Promise<{ code: string; message: string }> {
   const label = `${String(task.request.source)}.${String(task.request.table)}`;
   if (task.started_at === null) {
+    // Workers of its pool were there, and none reads the source's connector (decision 0023 §9).
+    if (task.connector && message === noSourceReaderWords(task.pool, task.connector)) {
+      return { code: "no_worker", message: `${message} ${KEPT}` };
+    }
     // No worker took it in its wait: the words a task, and a queued script run, use.
     const pool = await poolOf(kernel.db, task.workspace_id, String(task.request.source));
     return {

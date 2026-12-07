@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { parseArgs } from "node:util";
-import { ENV_TYPES_FILE, resourceOfFile } from "@volvel/manifest";
+import { connectorTitle, ENV_TYPES_FILE, resourceOfFile } from "@volvel/manifest";
 import { ACCESS_ACTIONS, tenantAccess } from "./access.js";
 import { appSources, BuildError, type Built, buildRepository, describeBundle } from "./build.js";
 import { type CommandName, usage } from "./commands.js";
@@ -1046,6 +1046,53 @@ async function cancelInBulk(args: string[], io: Io) {
   io.out(`Canceled ${flows} flow run${flows === 1 ? "" : "s"}.`);
 }
 
+/**
+ * The tenant's workers heard from lately, as the console's Workers page lists them: each one's
+ * version, the databases it reads (decision 0023 §9), and the runs it holds.
+ */
+async function workers(args: string[], io: Io) {
+  const { values } = parseArgs({ args, options: { tenant: { type: "string" }, ...jsonOption } });
+  if (!values.tenant) throw new CliError("This needs --tenant <slug>.");
+  const settings = await loadSettings(io.env);
+  const tenant = await findTenant(settings, values.tenant);
+  const listed = await request(settings.url, `/tenants/${tenant.id}/workers`, settings.token);
+  if (listed.status !== 200) throw refusal(listed, "list workers");
+  const items = listed.body.items as {
+    id: string;
+    credentialName: string;
+    version: string | null;
+    outdated: boolean;
+    connectors: string[];
+    connectorsSaid: boolean;
+    running: { script: string }[];
+  }[];
+  if (values.json) {
+    io.out(JSON.stringify({ items }));
+    return;
+  }
+  if (items.length === 0) {
+    io.out("No worker online.");
+    return;
+  }
+  for (const worker of items) {
+    const reads = worker.connectors.map(connectorTitle).join(", ");
+    io.out(
+      [
+        worker.credentialName,
+        worker.version ?? "version unknown",
+        worker.outdated ? "outdated: takes no tasks" : null,
+        worker.connectorsSaid ? `reads ${reads}` : `reads ${reads} only: older than 0.12`,
+        worker.running.length === 0
+          ? "idle"
+          : `running ${worker.running.map((one) => one.script).join(", ")}`,
+        worker.id,
+      ]
+        .filter((part) => part !== null)
+        .join("  "),
+    );
+  }
+}
+
 async function runs(args: string[], io: Io) {
   const { values, positionals } = parseArgs({
     args,
@@ -1431,6 +1478,10 @@ const HANDLERS: Record<CommandName, (rest: string[], io: Io) => Promise<number>>
   runs: async (rest, io) => {
     if (rest[0] === "cancel") await cancelInBulk(rest.slice(1), io);
     else await runs(rest, io);
+    return 0;
+  },
+  workers: async (rest, io) => {
+    await workers(rest, io);
     return 0;
   },
 };

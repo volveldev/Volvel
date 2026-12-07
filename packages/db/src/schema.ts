@@ -1093,6 +1093,11 @@ export interface WorkerTable {
   version: string | null;
   /** The machine the worker runs on, when the one that started it says. */
   machine: Generated<string | null>;
+  /**
+   * The connectors it said it reads, last time it asked for work (decision 0023 §9). Null when
+   * it said nothing, as a worker older than 0.12 does: it reads Postgres only.
+   */
+  connectors: Generated<string[] | null>;
   started_at: Generated<Date>;
   last_seen_at: Timestamp;
 }
@@ -1653,6 +1658,8 @@ export interface TaskTable {
   workspace_id: string;
   pool: string | null;
   kind: "describe" | "deliver" | "test-connection" | "describe-source" | "extract";
+  /** The connector of the data source it reads: only a worker that names it takes it. */
+  connector: Generated<string | null>;
   request: Json<Record<string, unknown>>;
   subject: string | null;
   status: Generated<"queued" | "running" | "succeeded" | "failed">;

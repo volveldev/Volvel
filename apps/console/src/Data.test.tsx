@@ -658,6 +658,21 @@ test("the Data sources screens use the product's words, not the platform (P31)",
   expect(document.body.textContent).not.toMatch(/the platform/i);
 });
 
+test("a source no online worker of its pool reads says so, in the control plane's words (#588)", async () => {
+  const words =
+    'No worker of the pool "clinic" reads SQL Server sources. Upgrade the worker to 0.12 or later.';
+  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [200, { items: [] }];
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [] }];
+  routes[`GET /api/v1${root}/data-source-reads/erp`] = () => [
+    200,
+    { bound: true, pool: "clinic", noReader: words, items: [], gone: [], reading: null },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText(words)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "workers" }).getAttribute("href")).toBe("/t/t1/workers");
+  delete routes[`GET /api/v1${root}/data-source-reads/erp`];
+});
+
 test("filter text becomes a filter of the column's type", () => {
   expect(toFilter("text", " ada ")).toEqual({ op: "contains", value: "ada" });
   expect(toFilter("text", "!~ ada")).toEqual({ op: "not_contains", value: "ada" });

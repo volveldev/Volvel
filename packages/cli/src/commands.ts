@@ -224,6 +224,12 @@ export const COMMANDS = [
     "Cancel the workspace's queued runs; with --all, those going too, and its flow runs.",
   ),
   entry(
+    "workers",
+    "See what ran",
+    "workers --tenant <slug> [--json]",
+    "The tenant's workers heard from lately: each one's version, the databases it reads data sources of, and what it runs now. A worker older than 0.12 says nothing of what it reads, and is given Postgres sources only.",
+  ),
+  entry(
     "logs",
     "See what ran",
     "logs <run id> --tenant <slug> --workspace <slug> [-f]",

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { newId, sql } from "@volvel/db";
+import { READ_BY_EVERY_WORKER } from "@volvel/manifest";
 import {
   type MachineProbe,
   machineName,
@@ -122,15 +123,20 @@ export async function mustHold(db: Db | Trx, scope: WorkerScope, workerId: strin
   }
 }
 
-/** Records that a worker is alive. */
+/**
+ * Records that a worker is alive, and the connectors it said it reads (decision 0023 §9): kept as
+ * its claim last said them, null when it never said.
+ */
 export async function seeWorker(
   kernel: Kernel,
   scope: WorkerScope,
   workerId: string,
   version?: string,
   machine?: MachineClaim,
+  connectors?: readonly string[],
 ) {
   const now = new Date();
+  const reads = connectors ? [...new Set(connectors)].sort() : null;
   await kernel.db
     .insertInto("worker")
     .values({
@@ -139,14 +145,48 @@ export async function seeWorker(
       tenant_id: scope.tenantId,
       version: version ?? null,
       machine: machine?.name ?? null,
+      connectors: reads,
       last_seen_at: now,
     })
     .onConflict((oc) =>
-      oc
-        .column("id")
-        .doUpdateSet({ last_seen_at: now, ...(machine ? { machine: machine.name } : {}) }),
+      oc.column("id").doUpdateSet({
+        last_seen_at: now,
+        // A heartbeat says nothing of them: what the worker's claim said stands.
+        ...(reads ? { connectors: reads } : {}),
+        ...(machine ? { machine: machine.name } : {}),
+      }),
     )
     .execute();
+}
+
+/** The connectors a worker reads, from what it said: Postgres only when it said nothing. */
+export const readsOf = (connectors: readonly string[] | null | undefined): readonly string[] =>
+  connectors ?? READ_BY_EVERY_WORKER;
+
+/**
+ * Whether a worker that could take a task of a pool is online, and whether one of them reads the
+ * connector: a task waits for the one, and says why when only the other is true (decision 0023 §9).
+ */
+export async function readersOf(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string; pool: string | null },
+  connector: string,
+): Promise<{ online: number; reading: number }> {
+  const found = await sql<{ online: string; reading: string }>`
+    select count(*) as online,
+      count(*) filter (
+        where coalesce(w.connectors, ${sql.val([...READ_BY_EVERY_WORKER])}::text[])
+          @> array[${connector}::text]
+      ) as reading
+    from worker w join worker_credential c on c.id = w.credential_id
+    where w.tenant_id = ${at.tenantId}
+      and w.last_seen_at > now() - make_interval(secs => ${WORKER_STALE_SECONDS})
+      and c.revoked_at is null
+      and (c.workspace_id is null or c.workspace_id = ${at.workspaceId})
+      and c.pool is not distinct from ${at.pool}
+  `.execute(db);
+  const row = found.rows[0];
+  return { online: Number(row?.online ?? 0), reading: Number(row?.reading ?? 0) };
 }
 
 /** The machine a worker says it shares with others, and how many scripts it takes at once. */

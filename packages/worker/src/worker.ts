@@ -15,6 +15,7 @@ import {
   isTask,
   type Job,
   type LogEntry,
+  SOURCE_CONNECTORS,
   TASK_KINDS,
   type TaskJob,
 } from "./context.js";
@@ -523,6 +524,7 @@ export class Worker {
           version: WORKER_VERSION,
           waitSeconds: this.#options.claimWaitSeconds ?? 20,
           kinds: ["run", ...TASK_KINDS],
+          connectors: [...SOURCE_CONNECTORS],
           ...(this.#options.machine
             ? {
                 machine: {

@@ -81,6 +81,7 @@ import {
   type DerivedModelFacts,
   DerivedTests,
 } from "../pipelines/DerivedTable.tsx";
+import { NoSourceReader } from "../pipelines/ExtractEditor.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { Link, navigate, useNavigationGuard, useUrlParam, useUrlState } from "../router.tsx";
 import {
@@ -4446,6 +4447,9 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
   // What is done to the source is done here as in the list: its binding is read for the buttons.
   const bindings = useLoad<{ items: SourceBinding[] }>(`${root}/data-source-bindings`);
   const binding = bindings.data?.items.find((one) => one.path === path);
+  // Workers of its pool are online and none reads its database: its extracts wait (decision 0023 §9).
+  const reads = useLoad<{ noReader?: string | null }>(`${root}/data-source-reads/${path}`);
+  const noReader = reads.data?.noReader ?? null;
   const writes = table?.writes ?? { insert: true, update: true, delete: true };
   const note = table ? sourceTableNote(table) : undefined;
   // The extract models that copy its tables (#527), drafts too. Not shown to someone who may not
@@ -4534,6 +4538,7 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         </span>
       }
     >
+      {noReader ? <NoSourceReader words={noReader} link={link} /> : null}
       {!table ? copiersPart : null}
       {tables.error ? (
         <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>

@@ -288,6 +288,55 @@ test("rollback names the version it put back and the one it made, when they diff
   }
 });
 
+test("workers lists each worker's version and the databases it reads (#588)", async () => {
+  const worker = (id: string, extra: object) => ({
+    id,
+    credentialName: id,
+    managed: false,
+    outdated: false,
+    running: [],
+    ...extra,
+  });
+  const instance = await standIn(
+    tenantRoutes((_method, path) =>
+      path === "/api/v1/tenants/t1/workers"
+        ? [
+            200,
+            {
+              items: [
+                worker("plant", {
+                  version: "0.11.0",
+                  connectors: ["postgres"],
+                  connectorsSaid: false,
+                }),
+                worker("clinic", {
+                  version: "0.12.0",
+                  connectors: ["mysql", "postgres", "sqlserver"],
+                  connectorsSaid: true,
+                  running: [{ script: "orders/sync" }],
+                }),
+              ],
+            },
+          ]
+        : undefined,
+    ),
+  );
+  try {
+    const env = { VOLVEL_URL: instance.address, VOLVEL_TOKEN: "k" };
+    const said = await cli(["workers", "--tenant", "acme"], env);
+    expect(said.code, said.err).toBe(0);
+    expect(said.out.split("\n")).toEqual([
+      "plant  0.11.0  reads Postgres only: older than 0.12  idle  plant",
+      "clinic  0.12.0  reads MySQL, Postgres, SQL Server  running orders/sync  clinic",
+    ]);
+    const json = JSON.parse((await cli(["workers", "--tenant", "acme", "--json"], env)).out);
+    expect(json.items[1].connectors).toEqual(["mysql", "postgres", "sqlserver"]);
+    expect((await cli(["workers"], env)).err).toBe("This needs --tenant <slug>.");
+  } finally {
+    await instance.close();
+  }
+});
+
 test("promote says why the instance refuses it, with or without --preview", async () => {
   const refused = await standIn(
     tenantRoutes((_method, path) => {

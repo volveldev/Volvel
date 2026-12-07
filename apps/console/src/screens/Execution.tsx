@@ -1,3 +1,4 @@
+import { connectorTitle } from "@volvel/manifest";
 import {
   type BadgeTone,
   Button,
@@ -1203,7 +1204,54 @@ interface WorkerRow {
   managed: boolean;
   version: string | null;
   outdated: boolean;
+  /** The databases it reads data sources of; Postgres only for one that said nothing. */
+  connectors: string[];
+  /** Whether it said which: a worker older than 0.12 does not. */
+  connectorsSaid: boolean;
   running: { runId: string; workspaceId: string; script: string; startedAt: string | null }[];
+}
+interface QueueTasks {
+  workspaceId: string;
+  kind: string;
+  pool: string | null;
+  connector: string | null;
+  waiting: number;
+  /** Workers of the pool are online and none reads the connector: what is said. */
+  noReader: string | null;
+}
+
+/**
+ * The reads of data sources waiting for a worker that reads their database, one line for each
+ * thing said: the same words the extract editor, the source page and a model run say.
+ */
+function unreadTasks(tasks: readonly QueueTasks[]) {
+  const said = new Map<string, { connector: string; waiting: number }>();
+  for (const one of tasks) {
+    if (!one.noReader || !one.connector) continue;
+    const was = said.get(one.noReader);
+    said.set(one.noReader, {
+      connector: one.connector,
+      waiting: (was?.waiting ?? 0) + one.waiting,
+    });
+  }
+  return [...said].map(([words, one]) => ({ words, ...one }));
+}
+
+/** What a worker reads, beside its version (decision 0023 §9). */
+function WorkerReads({ worker }: { worker: WorkerRow }) {
+  const reads = worker.connectors.map(connectorTitle).join(", ");
+  return worker.connectorsSaid ? (
+    <span className="text-ink-muted" data-worker-reads={worker.connectors.join(" ")}>
+      reads {reads}
+    </span>
+  ) : (
+    <span className="flex flex-wrap items-center gap-2" data-worker-reads="unsaid">
+      <span className="text-ink-muted">reads {reads} only</span>
+      <Tag tone="attention" wrap>
+        Older than 0.12
+      </Tag>
+    </span>
+  );
 }
 
 /**
@@ -1211,15 +1259,13 @@ interface WorkerRow {
  * a backlog is seen here before anyone asks why their run has not started.
  */
 export function QueuePanel({ base }: { base: string }) {
-  const queue = useLoad<{
-    items: QueueRow[];
-    tasks: { workspaceId: string; kind: string; waiting: number }[];
-  }>(`${base}/queue`);
+  const queue = useLoad<{ items: QueueRow[]; tasks: QueueTasks[] }>(`${base}/queue`);
   const workers = useLoad<{ items: WorkerRow[] }>(`${base}/workers`);
   const tenantLink = base.replace(/^\/tenants\//, "/t/");
   const rows = queue.data?.items ?? [];
   const backlog = rows.filter((row) => row.due > 0);
   const tasks = queue.data?.tasks?.reduce((sum, one) => sum + one.waiting, 0) ?? 0;
+  const unread = unreadTasks(queue.data?.tasks ?? []);
   return (
     <section aria-label="Queue" className="flex flex-col gap-3">
       <h2 className="m-0 text-title font-semibold">Queue</h2>
@@ -1227,7 +1273,7 @@ export function QueuePanel({ base }: { base: string }) {
         <ErrorState error={queue.error} onRetry={queue.reload} />
       ) : !queue.data ? (
         <Loading />
-      ) : rows.length === 0 ? (
+      ) : rows.length === 0 && tasks === 0 ? (
         <p className="m-0 text-ink-muted">Nothing is waiting, and nothing is running.</p>
       ) : (
         <>
@@ -1242,35 +1288,49 @@ export function QueuePanel({ base }: { base: string }) {
               })()}
             </Notice>
           ) : null}
-          <DataTable<(typeof rows)[number]>
-            variant="static"
-            label="Runs waiting, by workspace and pool"
-            rows={rows}
-            rowKey={(row) => `${row.workspaceId}:${row.pool ?? ""}`}
-            empty={null}
-            columns={[
-              {
-                header: "Workspace",
-                cell: (row) => (
-                  <Link to={`${tenantLink}/workspaces/${row.workspaceId}/runs?status=queued`}>
-                    {row.workspace}
-                  </Link>
-                ),
-              },
-              {
-                header: "Pool",
-                cell: (row) => <span className="font-mono text-code">{row.pool ?? "default"}</span>,
-              },
-              { header: "Waiting", align: "end", cell: (row) => row.due },
-              {
-                header: "Oldest",
-                cell: (row) =>
-                  row.oldestSeconds === null ? "—" : duration(row.oldestSeconds * 1000),
-              },
-              { header: "Later", align: "end", priority: 2, cell: (row) => row.later },
-              { header: "Running", align: "end", cell: (row) => row.running },
-            ]}
-          />
+          {unread.map((one) => (
+            <Notice key={one.words} tone="attention">
+              <span data-unread-tasks={one.connector}>
+                {one.waiting === 1
+                  ? `A read of a ${connectorTitle(one.connector)} source is waiting. `
+                  : `${count(one.waiting)} reads of ${connectorTitle(one.connector)} sources are waiting. `}
+                {one.words}
+              </span>
+            </Notice>
+          ))}
+          {rows.length > 0 ? (
+            <DataTable<(typeof rows)[number]>
+              variant="static"
+              label="Runs waiting, by workspace and pool"
+              rows={rows}
+              rowKey={(row) => `${row.workspaceId}:${row.pool ?? ""}`}
+              empty={null}
+              columns={[
+                {
+                  header: "Workspace",
+                  cell: (row) => (
+                    <Link to={`${tenantLink}/workspaces/${row.workspaceId}/runs?status=queued`}>
+                      {row.workspace}
+                    </Link>
+                  ),
+                },
+                {
+                  header: "Pool",
+                  cell: (row) => (
+                    <span className="font-mono text-code">{row.pool ?? "default"}</span>
+                  ),
+                },
+                { header: "Waiting", align: "end", cell: (row) => row.due },
+                {
+                  header: "Oldest",
+                  cell: (row) =>
+                    row.oldestSeconds === null ? "—" : duration(row.oldestSeconds * 1000),
+                },
+                { header: "Later", align: "end", priority: 2, cell: (row) => row.later },
+                { header: "Running", align: "end", cell: (row) => row.running },
+              ]}
+            />
+          ) : null}
           {tasks > 0 ? (
             <p className="m-0 text-meta text-ink-muted">
               {tasks} task{tasks === 1 ? "" : "s"} for Volvel waiting too: reading schemas, sending
@@ -1279,16 +1339,25 @@ export function QueuePanel({ base }: { base: string }) {
           ) : null}
         </>
       )}
-      {(workers.data?.items.length ?? 0) > 0 ? (
+      {workers.error ? (
+        <ErrorState error={workers.error} onRetry={workers.reload} />
+      ) : !workers.data ? (
+        <Loading what="the workers online" lines={1} />
+      ) : workers.data.items.length === 0 ? (
+        <p className="m-0 text-body text-ink-muted" data-workers-online="none">
+          No worker online.
+        </p>
+      ) : (
         <ul aria-label="Workers online" className="m-0 flex list-none flex-col gap-1.5 p-0">
-          {workers.data?.items.map((worker) => (
-            <li key={worker.id} className="flex flex-wrap items-center gap-2 text-body">
-              <span className="font-medium">{worker.credentialName}</span>
+          {workers.data.items.map((worker) => (
+            <li key={worker.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body">
+              <span className="font-medium [overflow-wrap:anywhere]">{worker.credentialName}</span>
               <span className="font-mono text-code text-ink-muted">
                 {worker.version ?? "version unknown"}
               </span>
+              <WorkerReads worker={worker} />
               {worker.outdated ? <StatePill state="outdated" detail="takes no tasks" /> : null}
-              <span className="text-ink-muted">
+              <span className="text-ink-muted [overflow-wrap:anywhere]">
                 {worker.running.length === 0
                   ? "idle"
                   : `running ${worker.running.map((run) => run.script).join(", ")}`}
@@ -1296,7 +1365,7 @@ export function QueuePanel({ base }: { base: string }) {
             </li>
           ))}
         </ul>
-      ) : null}
+      )}
     </section>
   );
 }

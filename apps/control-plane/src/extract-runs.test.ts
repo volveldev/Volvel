@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Database, sql } from "@volvel/db";
+import { Database, newId, sql } from "@volvel/db";
 import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { sweepTasks } from "./kernel/execution/tasks.js";
+import { seeWorker } from "./kernel/execution/workers.js";
 import { runModelJobs, settleModelJobs } from "./kernel/pipelines.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
@@ -441,6 +442,64 @@ describe("an extract's run on the worker", () => {
           "No worker took the read of old-records.visit in time. Start a worker for this workspace, or let the instance start one, then run it again. Nothing was written: the table keeps the rows it had.",
       });
     } finally {
+      startWorker();
+    }
+  }, 60_000);
+
+  test("with only workers that cannot read its database online, it fails saying so (#588)", async () => {
+    await stopWorker();
+    // The source as a definition naming SQL Server will (#587), and a worker of the pool that
+    // says nothing of what it reads, as one older than 0.12: it reads Postgres only.
+    await sql`update resource set body = jsonb_set(body, '{connector}', '"sqlserver"')
+      where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(t.db);
+    const credential = await t.db
+      .selectFrom("worker_credential")
+      .select("id")
+      .where("tenant_id", "=", tenant)
+      .where("name", "=", "reader")
+      .executeTakeFirstOrThrow();
+    await seeWorker(
+      t.kernel,
+      { credentialId: credential.id, tenantId: tenant, workspaceId: null, pool: null },
+      newId(),
+      "0.11.0",
+    );
+    try {
+      const started = await alice.post(`${ws()}/models/run`, { model: "old_records_reader" });
+      const id = started.body.pipelineRun.id as string;
+      await runModelJobs(t.kernel);
+      await settleModelJobs(t.kernel);
+      const waiting = runOf(
+        (await alice.get(`${ws()}/pipeline-runs/${id}`)).body,
+        "old_records_reader",
+      );
+      const task = await t.db
+        .selectFrom("task")
+        .select(["connector", "status"])
+        .where("subject", "=", waiting.id)
+        .executeTakeFirstOrThrow();
+      expect(task).toEqual({ connector: "sqlserver", status: "queued" });
+      await t.db
+        .updateTable("task")
+        .set({ expires_at: new Date(Date.now() - 1000) })
+        .where("subject", "=", waiting.id)
+        .execute();
+      await sweepTasks(t.kernel);
+      await runModelJobs(t.kernel);
+      const ended = (await alice.get(`${ws()}/pipeline-runs/${id}`)).body;
+      expect(runOf(ended, "old_records_reader").error).toEqual({
+        code: "no_worker",
+        message:
+          "No worker of the default pool reads SQL Server sources. Upgrade the worker to 0.12 or later. Nothing was written: the table keeps the rows it had.",
+      });
+    } finally {
+      await sql`update resource set body = jsonb_set(body, '{connector}', '"postgres"')
+        where workspace_id = ${dev} and kind = 'data_source' and path = 'old-records'`.execute(
+        t.db,
+      );
+      await sql`update worker set last_seen_at = now() - interval '1 hour' where version = '0.11.0'`.execute(
+        t.db,
+      );
       startWorker();
     }
   }, 60_000);
