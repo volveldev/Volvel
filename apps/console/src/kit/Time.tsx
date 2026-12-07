@@ -2,8 +2,10 @@ import { Tooltip } from "@volvel/ui";
 import { ago, clock, fullTime, stamp, type When, zoneName } from "./format.ts";
 
 /**
- * A time on screen (07 §7.3): "5m ago" or "16:38:54", never wrapping, with
- * its full local time, UTC and age shown on hover.
+ * A time on screen (07 §7.3): "5m ago" or "16:38:54", with its full local time, UTC and age
+ * shown on hover. No part of it wraps, but a date and time ("2026-11-16 16:38:54") may break
+ * between the day and the hour where the room is narrow, as a table's column is on a phone: the
+ * whole of it stays inside its cell rather than running under the column beside it (#364).
  */
 export function Time({
   value,
@@ -21,10 +23,20 @@ export function Time({
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return <span className={className}>—</span>;
   const text = mode === "ago" ? ago(date) : mode === "stamp" ? stamp(date) : clock(date);
+  const zoned = zone ? `${text} ${zoneName(date)}`.trim() : text;
+  // "5m ago" and "in 2m" are one piece; a day and an hour are two.
+  const [day, ...rest] = mode === "ago" ? [zoned] : zoned.split(" ");
   return (
     <Tooltip label={fullTime(date)}>
-      <time dateTime={date.toISOString()} className={`whitespace-nowrap tabular-nums ${className}`}>
-        {zone ? `${text} ${zoneName(date)}`.trim() : text}
+      <time dateTime={date.toISOString()} className={`tabular-nums ${className}`}>
+        {rest.length === 0 ? (
+          <span className="whitespace-nowrap">{day}</span>
+        ) : (
+          <>
+            <span className="whitespace-nowrap">{day}</span>{" "}
+            <span className="whitespace-nowrap">{rest.join(" ")}</span>
+          </>
+        )}
       </time>
     </Tooltip>
   );

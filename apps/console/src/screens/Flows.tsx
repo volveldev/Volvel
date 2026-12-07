@@ -351,15 +351,19 @@ export const flowPage = (
 /** A flow's size as a short chain of junctions. */
 function StepChain({ count }: { count: number }) {
   const shown = Math.min(count, 6);
+  // One row: the links between the steps shorten when the column is narrow, so the chain and its
+  // count stay inside the cell (#364).
   return (
     <span className="flex items-center gap-1" title={`${count} steps`}>
-      {Array.from({ length: shown }, (_, index) => `step-${index}`).map((key, index) => (
-        <span key={key} className="flex items-center gap-1">
-          {index > 0 ? <span aria-hidden="true" className="h-px w-2 bg-line-strong" /> : null}
+      {Array.from({ length: shown }, (_, index) => `step-${index}`).flatMap((key, index) => [
+        ...(index > 0
+          ? [<span key={`${key}-link`} aria-hidden="true" className="h-px w-2 bg-line-strong" />]
+          : []),
+        <span key={key} className="flex shrink-0">
           <Junction kind={index === 0 ? "here" : "plain"} size={5} />
-        </span>
-      ))}
-      <Mono className="ml-1.5 text-ink-subtle">{count}</Mono>
+        </span>,
+      ])}
+      <Mono className="ml-1.5 shrink-0 text-ink-subtle">{count}</Mono>
     </span>
   );
 }

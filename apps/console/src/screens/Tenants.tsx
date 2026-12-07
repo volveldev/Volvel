@@ -84,7 +84,7 @@ export function Tenants({ me }: { me: Me }) {
                 header: "You",
                 priority: 2 as const,
                 cell: (row: TenantRow) =>
-                  member(row) ? <Tag tone="live">Member</Tag> : <Tag>Not a member</Tag>,
+                  member(row) ? <Tag tone="live">Member</Tag> : <Tag wrap>Not a member</Tag>,
               },
               {
                 header: "Tables kept in",

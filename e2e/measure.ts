@@ -37,7 +37,10 @@ export function firstRowTop(page: Page): Promise<number | null> {
 
 /**
  * Text that runs past its own box without being clipped, so that it draws over
- * whatever is beside it. Each finding names the element by its text.
+ * whatever is beside it. Each finding names the element by its text. A table's
+ * cell is judged by what is in it, too: a time or a name that does not wrap is
+ * held in a button or a span of its own, and runs out of the cell under the
+ * column beside it while its own box holds it (#364).
  */
 export function overdraws(page: Page): Promise<string[]> {
   return page.evaluate(() => {
@@ -56,7 +59,8 @@ export function overdraws(page: Page): Promise<string[]> {
         const hasText = [...element.childNodes].some(
           (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
         );
-        if (!hasText) continue;
+        const cell = element.matches("td, th") && (element.textContent ?? "").trim() !== "";
+        if (!hasText && !cell) continue;
         const box = element.getBoundingClientRect();
         if (box.width === 0 || box.height === 0) continue;
         if (element.closest("[data-preview], .monaco-editor, svg, [aria-hidden='true']")) continue;

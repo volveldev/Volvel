@@ -293,17 +293,20 @@ export function AuditTable({
   const columns: CollectionColumn<Entry>[] = [
     {
       header: "When",
+      // Room for the day and the hour on one line from a tablet up; on a phone, two (#364).
+      width: "w-52",
       cell: (entry) => (
+        // The shared time: on a phone its day and hour take two lines in the column (#364).
         <button
           type="button"
-          className="font-mono text-code whitespace-nowrap text-ink-muted"
+          className="text-left font-mono text-code text-ink-muted"
           aria-label={`Open the entry of ${stamp(entry.occurredAt)}`}
           onClick={(event) => {
             event.stopPropagation();
             choose(entry);
           }}
         >
-          {stamp(entry.occurredAt)}
+          <Time value={entry.occurredAt} mode="stamp" />
         </button>
       ),
     },
@@ -330,7 +333,7 @@ export function AuditTable({
             {entry.accessGrantId ? <Tag tone="attention">Operator</Tag> : null}
             {entry.tenantId && !tenantLog ? (
               <span title={`Tenant ${entry.tenantId}, which has been deleted`}>
-                <Tag>Deleted tenant</Tag>
+                <Tag wrap>Deleted tenant</Tag>
               </span>
             ) : null}
           </span>
