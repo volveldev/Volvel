@@ -37,6 +37,7 @@ export {
   columnChanged,
   type ExpectedColumn,
   FETCH_ROWS,
+  type ListedTable,
   openSourceReader,
   type ReadColumn,
   type ReadOptions,

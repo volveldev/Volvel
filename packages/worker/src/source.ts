@@ -165,9 +165,21 @@ export interface SourceRead {
   summary(): ReadSummary;
 }
 
+/** A table of the schema by name, with the size of its description: a whole schema's read is planned from it. */
+export interface ListedTable {
+  name: string;
+  /** About how many bytes its description is, as JSON: its columns' names and types, and its own. */
+  size: number;
+}
+
 export interface SourceReader {
   /** The tables named, or all of the schema: their columns, source types, and key. */
   describe(tables?: string[]): Promise<SourceTable[]>;
+  /**
+   * The schema's tables by name, in the order of their names, from the first past `after`, at most
+   * `most` of them (#607): a whole schema is described in parts, which a task's result can hold.
+   */
+  list(options: { after?: string; most: number }): Promise<ListedTable[]>;
   /** A few rows, for the editor's preview. */
   sample(table: string, columns: ReadColumn[], rows: number): Promise<SourceRow[]>;
   /** Every row (or every row past the watermark) of one moment, in chunks. */
@@ -386,9 +398,10 @@ export function openSourceReader(
        join pg_namespace n on n.oid = c.relnamespace
        join pg_attribute a on a.attrelid = c.oid and a.attnum = any(i.indkey)
        where i.indisprimary and n.nspname = $1
+         and ($2::text[] is null or c.relname = any($2::text[]))
        group by c.relname
        having count(*) = 1`,
-      [schema],
+      [schema, tables ?? null],
     );
     const found = new Map<string, SourceTable>();
     for (const row of columns.rows) {
@@ -417,6 +430,30 @@ export function openSourceReader(
 
   return {
     describe: (tables) => hold((db) => describeIn(db, tables)),
+
+    list: ({ after, most }) =>
+      hold(async (db) => {
+        // A name compares as a Postgres `name` does, byte by byte, so the next part starts where this one ends.
+        // A column's JSON is about 64 bytes, its names apart; a table's, 40 and its name twice.
+        const found = await db.query<{ name: string; size: string }>(
+          `select c.relname as name,
+             (40 + 2 * octet_length(c.relname) + coalesce((
+               select sum(64 + octet_length(a.attname) + octet_length(coalesce(bt.typname, t.typname))
+                 + case when t.typtype = 'd' then 12 + octet_length(t.typname) else 0 end)
+               from pg_attribute a
+               join pg_type t on t.oid = a.atttypid
+               left join pg_type bt on t.typtype = 'd' and bt.oid = t.typbasetype
+               where a.attrelid = c.oid and a.attnum > 0 and not a.attisdropped), 0))::text as size
+           from pg_class c
+           join pg_namespace n on n.oid = c.relnamespace
+           where n.nspname = $1 and c.relkind in ('r', 'p', 'v', 'm', 'f')
+             and ($2::name is null or c.relname > $2::name)
+           order by c.relname
+           limit $3`,
+          [schema, after ?? null, Math.max(1, Math.floor(most))],
+        );
+        return found.rows.map((row) => ({ name: row.name, size: Number(row.size) }));
+      }),
 
     sample: (table, columns, rows) =>
       hold(async (db) => {
