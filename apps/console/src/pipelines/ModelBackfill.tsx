@@ -108,7 +108,8 @@ export function BackfillButton({ root, link, path }: { root: string; link: strin
           Backfill…
         </Button>
       ) : (
-        <span className="text-body-sm text-ink-muted">
+        // Its own line, after the other actions, so it does not sit between two buttons.
+        <span className="order-last basis-full text-body-sm text-ink-muted">
           A backfill is started from a wider screen.
         </span>
       )}
