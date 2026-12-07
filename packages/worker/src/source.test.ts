@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { openSourceReader, type ServedSource, type SourceRow } from "./source.js";
+import { openSourceReader, type ServedPostgres, type SourceRow } from "./source.js";
 
 /**
  * The worker's reader of a data source (decision 0018 §3), on a database of its own on the dev
@@ -14,7 +14,7 @@ const adminUrl = new URL(
 const name = `test_source_${randomBytes(6).toString("hex")}`;
 const reader = `${name}_reader`;
 const password = randomBytes(12).toString("hex");
-let source: ServedSource;
+let source: ServedPostgres;
 
 async function admin<T>(database: string, work: (db: pg.Client) => Promise<T>): Promise<T> {
   const url = new URL(adminUrl);
@@ -241,6 +241,38 @@ describe("a worker's reader of a Postgres data source", () => {
       expect(await read.sample("visits", [{ name: "id" }], 1)).toEqual([["1"]]);
     } finally {
       await read.close();
+    }
+  });
+
+  test("a kind of database this worker has no reader for is refused in words that name it", () => {
+    for (const [served, title] of [
+      [
+        {
+          connector: "mysql",
+          host: "db",
+          port: 3306,
+          database: "shop",
+          user: "reader",
+          tls: "verify",
+        },
+        "MySQL",
+      ],
+      [
+        {
+          connector: "sqlserver",
+          host: "db",
+          port: 1433,
+          database: "ledger",
+          schema: "dbo",
+          tls: "verify",
+          signIn: { kind: "sql-login", user: "reader" },
+        },
+        "SQL Server",
+      ],
+    ] as const) {
+      expect(() => openSourceReader("vetsupply", served)).toThrow(
+        `This worker does not read ${title} data sources, so it cannot read "vetsupply". Run a worker of a release that reads ${title}.`,
+      );
     }
   });
 

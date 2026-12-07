@@ -897,6 +897,103 @@ test("a connected data source is changed from what it is, and the stored passwor
   );
 });
 
+test("a MySQL source is connected with MySQL's fields: no schema, a certificate check, port 3306 (#587)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "vetsupply",
+          description: "The supplier's stock",
+          defined: true,
+          bound: false,
+          connector: null,
+          declaredConnector: "mysql",
+          setUpAgain: null,
+          config: null,
+          hasPassword: false,
+          health: null,
+        },
+      ],
+    },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/vetsupply`] = () => [204, null];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  // The list says which kind it is.
+  expect(await screen.findByText("MySQL")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Connect vetsupply" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByLabelText("Schema")).toBeNull();
+  expect(within(dialog).queryByLabelText("Encrypt the connection")).toBeNull();
+  expect((within(dialog).getByLabelText("Port") as HTMLInputElement).placeholder).toBe("3306");
+  fireEvent.input(within(dialog).getByLabelText("Host"), { target: { value: "db.vet" } });
+  fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "stock" } });
+  fireEvent.input(within(dialog).getByLabelText("User"), { target: { value: "reader" } });
+  fireEvent.change(within(dialog).getByLabelText("Check the server's certificate"), {
+    target: { value: "encrypt" },
+  });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "mysql",
+      config: { host: "db.vet", port: 3306, database: "stock", user: "reader", tls: "encrypt" },
+    }),
+  );
+});
+
+test("a source set up for another kind of database than it is now declared as is set up again (#587)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "ledger",
+          description: "",
+          defined: true,
+          bound: true,
+          connector: "postgres",
+          declaredConnector: "sqlserver",
+          setUpAgain:
+            'The data source "ledger" was set up here for PostgreSQL, and is now declared as a SQL Server database. Set it up again under Data sources: nothing is sent to it until then.',
+          config: { host: "ledger.internal", port: 5432, database: "ledger", user: "reader" },
+          hasPassword: true,
+          health: null,
+        },
+      ],
+    },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/ledger`] = () => [204, null];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  // Where it points says why it is not used; the list names the kind it is now.
+  expect(await screen.findByText(/Set up for PostgreSQL, now declared as SQL Server/)).toBeTruthy();
+  expect(screen.getByText("SQL Server")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Set up ledger again" }));
+  const dialog = await screen.findByRole("dialog");
+  // What carries over does; the port is the new kind's, and the password is asked for again.
+  expect((within(dialog).getByLabelText("Host") as HTMLInputElement).value).toBe("ledger.internal");
+  expect((within(dialog).getByLabelText("SQL login") as HTMLInputElement).value).toBe("reader");
+  expect((within(dialog).getByLabelText("Port") as HTMLInputElement).value).toBe("");
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect((await within(dialog).findByRole("alert")).textContent).toMatch(
+    /given for another kind of database/,
+  );
+  fireEvent.input(within(dialog).getByLabelText("Password"), { target: { value: "s3cret" } });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "sqlserver",
+      config: {
+        host: "ledger.internal",
+        port: 1433,
+        database: "ledger",
+        signIn: { kind: "sql-login", user: "reader" },
+        tls: "verify",
+      },
+      password: "s3cret",
+    }),
+  );
+});
+
 test("a data source's stored password is removed from its Change form: password null (DAT-MP5)", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,

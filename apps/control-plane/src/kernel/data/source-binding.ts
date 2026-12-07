@@ -3,6 +3,8 @@
  * route (`PUT /data-source-bindings/*`, `POST /data-source-checks/*`) and the assistant's card
  * (#379) both take, so the audit entry and what is forgotten are the same (POLISH-013).
  */
+
+import { type SourceConnectorName, sourceUser } from "@volvel/manifest";
 import type { Audit, Trx } from "../audit.js";
 import type { Kernel } from "../kernel.js";
 import { checkSource, forgetHealth } from "./health.js";
@@ -27,9 +29,17 @@ export async function bindSourceAs(
   at: SourceAt,
   config: SourceConfig,
   password: string | null | undefined,
+  connector: SourceConnectorName = "postgres",
 ): Promise<{ created: boolean; passwordChanged: boolean }> {
   const done = await mutate(async (trx, audit) => {
-    const { created, credentialDropped } = await bindSource(kernel, trx, at, config, password);
+    const { created, credentialDropped } = await bindSource(
+      kernel,
+      trx,
+      at,
+      config,
+      password,
+      connector,
+    );
     const passwordChanged = password !== undefined || credentialDropped;
     await audit({
       action: created ? "data_source.bound" : "data_source.rebound",
@@ -38,7 +48,14 @@ export async function bindSourceAs(
       tenantId: at.tenantId,
       workspaceId: at.workspaceId,
       // Where it points is recorded. The password never is.
-      details: { host: config.host, database: config.database, user: config.user, passwordChanged },
+      details: {
+        // Postgres's entry is as it was before other kinds of database could be bound.
+        ...(connector === "postgres" ? {} : { connector }),
+        host: config.host,
+        database: config.database,
+        user: sourceUser(config),
+        passwordChanged,
+      },
     });
     const row = await trx
       .selectFrom("data_source_binding")

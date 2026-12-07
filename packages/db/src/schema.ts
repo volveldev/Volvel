@@ -1177,6 +1177,8 @@ export interface DataSourceBindingTable {
   workspace_id: string;
   path: string;
   config: Json<Record<string, unknown>>;
+  /** The kind of database it was set up for: `postgres`, `mysql` or `sqlserver` (decision 0023). */
+  connector: Generated<string>;
   credential: Buffer | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;

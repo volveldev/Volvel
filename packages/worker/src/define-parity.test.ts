@@ -96,7 +96,11 @@ const examples: Record<string, ResourceDefinition[]> = {
       create: () => ({}),
     }),
   ],
-  data_source: [defineDataSource({ path: "crm", description: "x", worker: "office" })],
+  data_source: [
+    defineDataSource({ path: "crm", description: "x", worker: "office" }),
+    defineDataSource({ path: "vetsupply", connector: "mysql", description: "x" }),
+    defineDataSource({ path: "ledger", connector: "sqlserver" }),
+  ],
   event: [
     defineEvent({ path: "orders/placed", description: "x", payload: z.object({ id: z.string() }) }),
   ],
@@ -387,5 +391,14 @@ describe("every field of a kind's file reaches the manifest of its define*", () 
       "tenant_binding",
       "tenant_role",
     ]);
+  });
+});
+
+describe("defineDataSource says which database it is (decision 0023)", () => {
+  test("the connector given, or postgres when left out", () => {
+    const [crm, vetsupply, ledger] = examples.data_source as ResourceDefinition[];
+    expect(crm?.toManifest("crm").body.connector).toBe("postgres");
+    expect(vetsupply?.toManifest("vetsupply").body.connector).toBe("mysql");
+    expect(ledger?.toManifest("ledger").body.connector).toBe("sqlserver");
   });
 });

@@ -23,6 +23,10 @@
     "./addresses": {
       "types": "./dist/addresses.d.ts",
       "default": "./dist/addresses.js"
+    },
+    "./source-connectors": {
+      "types": "./dist/source-connectors.d.ts",
+      "default": "./dist/source-connectors.js"
     }
   },
   "files": [

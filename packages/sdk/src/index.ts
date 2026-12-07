@@ -1479,17 +1479,22 @@ export function defineTable<C extends Record<string, ColumnSpec<unknown, boolean
   return { ...definition, kind: "table" };
 }
 
-/** What `defineDataSource` takes: its path and what it is for. */
+/**
+ * What `defineDataSource` takes: its path, what kind of database it is, and what it is for.
+ * `connector` left out is `postgres`, as it was before MySQL and SQL Server could be named.
+ */
 export type DataSourceOptions = ResourceNames & { path: string } & Take<
     Kinds.DataSourceBody,
-    unknown,
-    "connector"
+    { connector?: Kinds.DataSourceBody["connector"] }
   >;
 
-/** Declares an external Postgres database. Where it is, and its password, are set per workspace. */
+/**
+ * Declares an external database: PostgreSQL, MySQL or SQL Server. Where it is, and its password,
+ * are set per workspace.
+ */
 export function defineDataSource(options: DataSourceOptions): ResourceDefinition {
   return resource("data_source", options, () =>
-    compact({ ...bodyOf(options), connector: "postgres" }),
+    compact({ ...bodyOf(options), connector: options.connector ?? "postgres" }),
   );
 }
 

@@ -1,15 +1,15 @@
 ---
 title: Data sources
 topic: data-sources
-description: "Every control, state and permission of the Data sources screen and of a source's own page: declaring, connecting, testing, changing and removing a Postgres database, and the network and health rules that apply to it."
+description: "Every control, state and permission of the Data sources screen and of a source's own page: declaring, connecting, testing, changing and removing a PostgreSQL, MySQL or SQL Server database, and the network and health rules that apply to it."
 subjects: [data-sources, postgres]
 moved_from:
   - data/data-sources
 ---
 
-The **Data sources** screen lists the Postgres databases outside Volvel that a workspace reads and writes. A data source is two things. It is **declared** by a resource of the workspace, which gives it a path and says what it is for. It is **connected** in each workspace, with an address, a database, a user and a password, so that a dev workspace and its production workspace can point at different databases. The address and the password are set on this screen, never in the repository. Rows are read and written in the database itself, and Volvel never changes the database's structure.
+The **Data sources** screen lists the databases outside Volvel that a workspace reads, and writes when they are PostgreSQL. A data source is two things. It is **declared** by a resource of the workspace, which gives it a path and says what it is for. It is **connected** in each workspace, with an address, a database, a user and a password, so that a dev workspace and its production workspace can point at different databases. The address and the password are set on this screen, never in the repository. Rows are read and written in the database itself, and Volvel never changes the database's structure.
 
-The screen is reached from **Data**, then **Data sources**. F1 (**Help for this page**) opens the help topic `data-sources`. A source's own page has no topic of its own. The database must be Postgres: the declaration's connector is `postgres` and there is no other.
+The screen is reached from **Data**, then **Data sources**. F1 (**Help for this page**) opens the help topic `data-sources`. A source's own page has no topic of its own. The declaration says which kind of database it is, its `connector`: `postgres` (PostgreSQL), `mysql` (MySQL 8.4 and later) or `sqlserver` (SQL Server 2017 and later). Its connection here is made for that kind.
 
 ::screenshot{name=console/data-sources-list alt="The Data sources screen: one source with its purpose, where it points, who uses it, its password and its health, with Edit, Test, Change and Remove from here on its row."}
 
@@ -19,9 +19,9 @@ The list has a description line, **Declare source** and **Connect database** bes
 
 | Column | What it shows |
 | --- | --- |
-| **Source** | The source's path. A link to its page when it is connected, plain text when it is not. The tag **Arrives with the next promotion** marks a source declared by the linked workspace and not yet deployed here: it can be connected here before it arrives. |
+| **Source** | The source's path. A link to its page when it is connected, plain text when it is not. The tag **Arrives with the next promotion** marks a source declared by the linked workspace and not yet deployed here: it can be connected here before it arrives. A source that is not PostgreSQL has a tag with its kind, **MySQL** or **SQL Server**. |
 | **For** | What the declaration says the source is for. |
-| **Points to** | "<database> on <host>, as <user>", or the pill **Not set up here** when it is not connected. |
+| **Points to** | "<database> on <host>, as <user>", or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
 | **Used by** | Up to three resources that use it, each a link, then "and N more" linking to the source's page. "Nothing deployed uses it", "Reading…", or "Could not be read". |
 | **Password** | **Set** when a password is stored, **None** when the source is connected without one, empty when it is not connected. |
 | **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. |
@@ -33,27 +33,28 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Edit** | A source some resource of the workspace declares | Opens the resource editor of the declaration. |
 | **Connect** | A source that is declared and not connected | Opens **Connect <path>**, with the same fields as **Connect database**. |
 | **Test** | A connected source | Reaches the database with the smallest question there is. The button reads "Testing…" while it runs. A notice says "<path>: reached." or "<path>: <reason>", and **Health** is updated. |
-| **Change** | A connected source | Opens **Change <path>** with what the source is now. |
+| **Change** | A connected source | Opens **Change <path>** with what the source is now. For a source connected for another kind of database than its declaration says, the button is **Set up again** and opens **Set up <path> again**, with the fields of the kind it is now. |
 | **Remove from here** | A connected source | Asks "Remove from here?": "Remove "<path>" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes." The declaration stays and the source goes back to **Not set up here**. |
 
 ### Declare source
 
-**Declare source** opens the resource editor "New data source": **Path of the new data source**, **What it is for** (optional), then **Save draft**. A saved draft adds **Name and path**, **Discard draft** and **Deploy**, whose menu offers **This change only** and **Review all drafts**. A source is listed on this screen once its declaration is deployed. It needs `resource:write`: without it the button is disabled and its tooltip names the permission.
+**Declare source** opens the resource editor "New data source": **Path of the new data source**, **What kind of database it is** (**PostgreSQL**, **MySQL** or **SQL Server**), **What it is for** (optional), then **Save draft**. Changing the kind of a deployed source means connecting it again in each workspace. A saved draft adds **Name and path**, **Discard draft** and **Deploy**, whose menu offers **This change only** and **Review all drafts**. A source is listed on this screen once its declaration is deployed. It needs `resource:write`: without it the button is disabled and its tooltip names the permission.
 
 ### Connect database and Connect
 
-**Connect database** connects a declared source and **Connect** does so for the row it is on, with its path already in. They take:
+**Connect database** connects a declared source and **Connect** does so for the row it is on, with its path already in. The fields are those of the kind of database it is declared as. They take:
 
 | Field | What it takes |
 | --- | --- |
 | **Source** | Only in **Connect database**. A choice of the sources a resource of the workspace declares, each with its purpose. Connecting one that is already connected replaces its details. |
 | **Host** | The database server's name or address, up to 255 characters. |
-| **Port** | 1 to 65535. 5432 when empty. |
-| **Database** | Up to 63 characters. |
-| **User** | Up to 63 characters. |
+| **Port** | 1 to 65535. When empty: 5432 for PostgreSQL, 3306 for MySQL, 1433 for SQL Server. There is no SQL Server instance name: give the instance's port. |
+| **Database** | Up to 63 characters for PostgreSQL, 64 for MySQL, 128 for SQL Server. A MySQL database is also the schema whose tables are offered. |
+| **User** | Up to 63 characters for PostgreSQL, 32 for MySQL. For SQL Server it is **SQL login**, up to 128 characters. |
 | **Password** | Optional, up to 1,000 characters. Stored sealed, never returned and never shown again. Empty keeps the stored one when the address is unchanged. |
-| **Schema** | The schema whose tables are offered, letters, digits and underscores, starting with a letter or an underscore, up to 63 characters. `public` when empty. |
-| **Encrypt the connection** | **Yes** or **No**. It starts at **Yes**. Yes checks the server's certificate against the public certificate authorities: a database with a private authority or a self-signed certificate needs **No**. |
+| **Schema** | Not for MySQL. The schema whose tables are offered, letters, digits and underscores, starting with a letter or an underscore, up to 63 characters (128 for SQL Server). `public` when empty, `dbo` for SQL Server. |
+| **Encrypt the connection** | PostgreSQL only. **Yes** or **No**. It starts at **Yes**. Yes checks the server's certificate against the public certificate authorities: a database with a private authority or a self-signed certificate needs **No**. |
+| **Check the server's certificate** | MySQL and SQL Server, which are always encrypted. **Yes** or **No**. It starts at **Yes**, which checks the certificate; **No** encrypts without checking it. |
 
 The dialog's button is **Connect <path>** or **Connect database**. When it works the notice says "<path> was connected."
 
@@ -61,7 +62,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 **Change <path>** has the same fields, filled in with what the source is now, except the password. It says "Leave the password empty to keep the stored one. It is dropped when the host, port or user changes or encryption is turned off: then type it again. Scripts that use it read the new details at once."
 
-- The stored password is dropped when the host (compared without regard to capitals), the port, the user, or encryption changes from **Yes** to **No**. The form refuses with "The host, port, user or encryption changed, so the stored password will not be sent there. Type the password again." and the API refuses the same way.
+- The stored password is dropped when the kind of database, the host (compared without regard to capitals), the port or the user changes, or when encryption is weakened: **Encrypt the connection** from **Yes** to **No**, or **Check the server's certificate** from **Yes** to **No**. The form refuses with "The host, port, user or encryption changed, so the stored password will not be sent there. Type the password again." and the API refuses the same way.
 - **Remove the stored password** is shown when one is stored. It is for a database that lets the user in without one, and it cannot be ticked while a new password is typed ("Either type a new password or remove the stored one, not both.").
 - A successful change says "<path> was changed.", closes the connection pool and forgets the last test result.
 
@@ -69,7 +70,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 | State | What you see |
 | --- | --- |
-| Empty | "No data sources yet", "Connect a Postgres database you already have. Its tables can then be browsed here and used by scripts.", with **Declare source** and **Connect database**. |
+| Empty | "No data sources yet", "Connect a PostgreSQL, MySQL or SQL Server database you already have. Its tables can then be browsed here and used by scripts.", with **Declare source** and **Connect database**. |
 | Read only | "You can see this workspace's data sources, not change it. It needs `data_source:write`." **Declare source**, **Connect database**, **Connect**, **Test**, **Change** and **Remove from here** are disabled. **Edit** needs `resource:write` and is disabled without it. |
 | Not loaded | The error with **Try again**. |
 
@@ -87,11 +88,11 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 
 ## What a source can be
 
-- **Postgres only.** The connector is `postgres`.
+- **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
 - **Base tables only.** Views are not listed. The tables are those of the one schema named when it was connected.
 - **Types.** A column of type text, integer, number, boolean, timestamp, date, JSON or UUID is shown and can be written. A column of any other type is shown as its database type and cannot be written.
 - **Keys.** A table with a single-column primary key can have its rows changed and deleted. One without says "This table has no primary key, so rows can be added but not changed or deleted."
-- **Not offered here.** There is no screen for a source's views, for a database that is not Postgres, for CSV export, saved views, totals or deleting several rows at once on a source's rows.
+- **Not offered here.** There is no screen for a source's views, for CSV export, saved views, totals or deleting several rows at once on a source's rows.
 
 ## Network and time limits
 

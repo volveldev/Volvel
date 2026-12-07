@@ -20,10 +20,11 @@ import {
   sourceProblem,
 } from "@volvel/manifest";
 import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
+import { sourceConnectorTitle } from "@volvel/manifest/source-connectors";
 import pg from "pg";
 
-/** A bound source, as the control plane serves it to a task that reads it. */
-export interface ServedSource {
+/** A bound PostgreSQL source, as the control plane serves it. */
+export interface ServedPostgres {
   connector: "postgres";
   host: string;
   port: number;
@@ -35,6 +36,35 @@ export interface ServedSource {
   ssl: boolean;
   password?: string;
 }
+
+/** A bound MySQL source. Its database is also the schema whose tables are read. */
+export interface ServedMysql {
+  connector: "mysql";
+  host: string;
+  port: number;
+  database: string;
+  user: string;
+  /** Always encrypted: `verify` checks the server's certificate, `encrypt` does not. */
+  tls: "verify" | "encrypt";
+  password?: string;
+}
+
+/** A bound SQL Server source, signing in as decision 0025 says. */
+export interface ServedSqlServer {
+  connector: "sqlserver";
+  host: string;
+  port: number;
+  database: string;
+  schema: string;
+  tls: "verify" | "encrypt";
+  signIn: { kind: "sql-login"; user: string; password?: string };
+}
+
+/**
+ * A bound source, as the control plane serves it to a task that reads it: one shape per kind of
+ * database (decision 0023 §1).
+ */
+export type ServedSource = ServedPostgres | ServedMysql | ServedSqlServer;
 
 /**
  * What a managed worker may reach of a private address, as the one that started it says
@@ -227,12 +257,19 @@ const asText = { getTypeParser: () => (value: string) => value };
  */
 export function openSourceReader(
   path: string,
-  source: ServedSource,
+  served: ServedSource,
   options: { allowance?: SourceAllowance | undefined } = {},
 ): SourceReader {
-  if (source.connector !== "postgres") {
-    throw new Error(`A ${String(source.connector)} data source cannot be read by this worker.`);
+  // MySQL's and SQL Server's readers come with #590 and #591; until a worker has one, it says so.
+  if (served.connector !== "postgres") {
+    const title = sourceConnectorTitle(served.connector);
+    throw new SourceError({
+      status: 502,
+      code: "source_refused",
+      message: `This worker does not read ${title} data sources, so it cannot read "${path}". Run a worker of a release that reads ${title}.`,
+    });
   }
+  const source = served;
   let lookup: LookupFunction | undefined;
   let refuseLiteral: (() => void) | undefined;
   if (options.allowance) {
