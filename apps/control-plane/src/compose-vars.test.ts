@@ -67,9 +67,25 @@ describe("the standalone worker's compose passes what sizes it (HOST-MP3)", () =
     // Healthy while the instance answers the worker's request for work (HOST-MP7).
     expect(worker).toMatch(/healthcheck:/);
     expect(worker).toContain("volvel-worker-alive");
-    for (const name of ["VOLVEL_IMAGE", "VOLVEL_URL"]) {
+    for (const name of ["VOLVEL_URL", "VOLVEL_VERSION"]) {
       expect(workerExample, name).toMatch(new RegExp(`^${name}=`, "m"));
     }
+  });
+
+  test("it runs the worker's own image, of this release, as the image's own program (#596)", () => {
+    const { version } = JSON.parse(
+      readFileSync(`${folder}../../packages/worker/package.json`, "utf8"),
+    ) as { version: string };
+    // scripts/release-version.mjs writes each release's version here.
+    expect(worker).toContain(`image: volvel/worker:\${VOLVEL_VERSION:-${version}}`);
+    expect(worker).not.toContain("VOLVEL_IMAGE");
+    expect(worker).not.toContain("node_modules/");
+    expect(worker).toMatch(/^ {4}read_only: true$/m);
+    // The image's health check is the Compose file's.
+    const dockerfile = readFileSync(`${folder}../../Dockerfile`, "utf8");
+    const probe = /"const age = [^"]+"/.exec(worker)?.[0];
+    expect(probe).toBeTruthy();
+    expect(dockerfile).toContain(probe);
   });
 });
 

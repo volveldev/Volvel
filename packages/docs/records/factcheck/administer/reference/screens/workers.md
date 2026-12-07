@@ -24,3 +24,12 @@ Code as of commit `14f7d5b9` (branch `phase-31-write-the-docs`), 2026-11-23. Wri
 | Whole screen behind worker:write via Can | `apps/console/src/screens/Execution.tsx:1257` | second agent, code, 2026-11-23 | holds |
 | worker verbs | `packages/manifest/src/permissions.ts:170` | second agent, code, 2026-11-23 | holds |
 | Older version, takes no tasks for a worker below 0.6.0 | `apps/control-plane/src/routes/execution.ts:103` | second agent, run, 2026-11-23 | holds as the code stands; fault fixed (fa): outdated is older than the lower of 0.6.0 and the control plane's own version, confirmed in the code (execution.ts:103-110); the page says so, and says "Volvel" for "the platform" (fc 18) |
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The text under the title names `volvel/worker:<version>`; the dialog's command is `printf … \| docker run -i --rm --init --read-only --tmpfs /tmp volvel/worker:<version> --url <address> --token-stdin`, with Copy the command and a link to the guide. | `apps/console/src/screens/Execution.tsx` (`workerCommand`, `workerImage`, `afterCreate`) | writer, code and the walk, 2026-12-07 | holds |

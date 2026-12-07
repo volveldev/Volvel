@@ -134,7 +134,7 @@ test("the worker command hands the credential on standard input, never on the co
   fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "lan-1" } });
   fireEvent.submit(screen.getByLabelText("Name").closest("form") as HTMLFormElement);
   const command = await screen.findByText(
-    /vwk_abcdef0123456789.*volvel-worker|volvel-worker.*vwk_abcdef0123456789/,
+    /vwk_abcdef0123456789.*volvel\/worker|volvel\/worker.*vwk_abcdef0123456789/,
   );
   expect(command.textContent).toContain("--token-stdin");
   expect(command.textContent).not.toMatch(/--token\s/);

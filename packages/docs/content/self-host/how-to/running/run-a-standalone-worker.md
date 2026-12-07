@@ -1,63 +1,89 @@
 ---
 title: Run a standalone worker in another network
-description: "Run a tenant's scripts next to systems the instance cannot reach, with a worker that only makes outbound requests and takes its credential from a file."
+description: "Run a tenant's scripts next to systems the instance cannot reach, such as a clinic's own database, with the worker's own image, a Compose file and a credential in a file."
 subjects: [workers, install]
 ---
 
 ## Run a standalone worker in another network
 
-By the end a worker you run in another network takes a tenant's scripts, and nothing has to be opened toward it. A worker makes outbound HTTPS requests to the instance and publishes no port.
+By the end a worker you run in another network, such as a clinic's, takes a tenant's scripts and reads the sources only that network reaches, and nothing has to be opened toward it. The worker has an image of its own, `volvel/worker`, published with each release beside the instance's `volvel/volvel`. It holds the worker alone: no control plane, console or documentation.
 
 ## Before you start
 
 - You need `worker:write` in the tenant, to create a credential.
-- A machine in the other network with Docker and Compose, that reaches the instance's address, and the image (see [Build the image from source](build-the-image)). The worker ships inside it.
-- A worker keeps working with an instance up to three minor versions newer than itself. Upgrade the instance first, then the worker.
+- A machine in the other network with Docker and Docker Compose.
+- The instance's address, as that machine reaches it, and its version. The version is in `GET /api/v1/instance`, as `coreVersion`.
+- Outbound HTTPS from that machine to the instance's address. The worker makes outbound requests only and publishes no port, so nothing has to reach it.
+- The Compose file `deploy/worker/compose.yaml` and its `.env.example`, from the repository at the instance's version.
 
 ## Run it
 
 :::steps
 1. In the console, open the tenant's **Workers** page and create a credential. Give it a pool, for example `plant`, if only some scripts should run there. The token is shown once. Via the API: `POST /api/v1/tenants/<id>/worker-credentials` with `name` and, optionally, `pool` and `workspaceId`.
 2. In the tenant's repository, give the scripts that should run there `worker: "plant"`.
-3. On the machine in that network, copy `deploy/worker/compose.yaml`, and make a file `.env` beside it:
+3. On the machine in that network, put `compose.yaml` and `.env.example` in a folder, copy `.env.example` to `.env`, and set the instance's address:
 
    ```bash
-   VOLVEL_IMAGE=volvel/volvel:docs
    VOLVEL_URL=https://volvel.example.com
    ```
 
-   `VOLVEL_URL` is the instance's address as the worker reaches it. `VOLVEL_WORKER_CONCURRENCY` (4 when empty) is how many runs it handles at once. `VOLVEL_WORKER_IDLE_EXIT` (never when empty) is the seconds with nothing to do before it exits.
-4. Write the token into a file named `worker-token` beside the Compose file, and keep it to yourself: `chmod 600 worker-token`. The container starts as root, reads the file, and then becomes the user `node`, uid 1000, so the file need not be readable by uid 1000. Where your platform refuses images that start as root (Kubernetes `runAsNonRoot`), run the worker as user `1000`. It then reads the file as uid 1000, so run `sudo chown 1000 worker-token` if your user has another uid, or the worker cannot read it.
+   The Compose file runs `volvel/worker` at the version of its own release. When the instance is at another version, set `VOLVEL_VERSION` to it, for example `VOLVEL_VERSION=0.12.0`. `VOLVEL_WORKER_CONCURRENCY` (4 when empty) is how many runs it handles at once. `VOLVEL_WORKER_IDLE_EXIT` (never when empty) is the seconds with nothing to do before it exits.
+4. Write the token into a file named `worker-token` beside the Compose file, and keep it to yourself:
+
+   ```bash
+   umask 077; printf '%s\n' 'the credential' > worker-token
+   ```
+
+   The worker runs as the user `node`, uid 1000, and reads the file as that user. If your own user has another uid (`id -u` says), give the file to uid 1000: `sudo chown 1000 worker-token`.
 5. Start it:
 
    ```bash
-   docker compose -f deploy/worker/compose.yaml up -d --wait
+   docker compose up -d --wait
    ```
 :::
 
 ## The result
 
-The container becomes healthy, and its log says "worker started" with the worker's ID. The tenant's **Workers** page lists it, and `GET /api/v1/tenants/<id>/workers` lists it with its credential's name and `managed: false`. A script that names a pool runs only on a worker of that pool. A script that names none runs on the workers the instance starts. To have a tenant run nothing on the instance at all, choose "Run only on our own workers" on its Workers page.
+The container becomes healthy, and its log says "worker started" with the worker's ID. Within a minute the tenant's **Workers** page lists it as online, and `GET /api/v1/tenants/<id>/workers` lists it with its credential's name and `managed: false`. A script that names a pool runs only on a worker of that pool. A script that names none runs on the workers the instance starts. To have a tenant run nothing on the instance at all, choose "Run only on our own workers" on its Workers page.
 
 A run that is waiting with no worker connected that could take it says so on its page.
 
-## Without Compose
+## Upgrade it with the instance
+
+A worker keeps working with an instance up to three minor versions newer than itself. Upgrade the instance first, then the worker: set `VOLVEL_VERSION` in `.env` to the instance's new version, or take the Compose file of the new release, then:
 
 ```bash
-printf '%s\n' 'the credential' | volvel-worker --url https://volvel.example.com --token-stdin
-volvel-worker --url https://volvel.example.com --token-file ./worker-token
+docker compose pull
+docker compose up -d --wait
 ```
+
+The worker finishes the scripts it has before it stops. The Compose file gives it 300 seconds; raise `stop_grace_period` to the longest script you run.
+
+## What it reaches
+
+The worker reaches the instance's address, for work and to report on it, and what the scripts and extracts it runs read: the sources and services of the network it is in. It reaches nothing else of its own, and keeps nothing: its root is read-only, it writes only to `/tmp`, and it fetches the tenant's code again after a restart. Allow it outbound HTTPS to the instance, and to the systems its scripts read.
+
+## Without Compose
+
+The console shows this command when a credential is made. It runs while the terminal stays open:
+
+```bash
+printf '%s\n' 'the credential' | docker run -i --rm --init --read-only --tmpfs /tmp \
+  volvel/worker:0.12.0 --url https://volvel.example.com --token-stdin
+```
+
+The image's program is the worker, and it takes these options:
 
 | Option | Meaning |
 | --- | --- |
 | `--url <address>` | The instance's address. `VOLVEL_URL` also sets it. |
-| `--token-stdin` | Read the credential from the first line of standard input. |
-| `--token-file <path>` | Read it from the first line of a file. |
+| `--token-stdin` | Read the credential from the first line of standard input. Give `docker run` `-i` for it. |
+| `--token-file <path>` | Read it from the first line of a file, such as a Compose or Docker secret. |
 | `--token <credential>` | Give it on the command line. Other processes of the same user can read it. `VOLVEL_WORKER_TOKEN` also sets it. |
-| `--concurrency <n>` | Runs handled at once. Default 4. |
-| `--idle-exit <s>` | Exit after this many seconds with nothing to do. |
+| `--concurrency <n>` | Runs handled at once. Default 4. `VOLVEL_WORKER_CONCURRENCY` also sets it. |
+| `--idle-exit <s>` | Exit after this many seconds with nothing to do. `VOLVEL_WORKER_IDLE_EXIT` also sets it. |
 
-Without `--url` and a credential the worker says "volvel-worker needs --url and a credential: --token-file, --token-stdin or --token, or VOLVEL_URL and VOLVEL_WORKER_TOKEN." and exits. The worker finishes the scripts it has before it stops; the Compose file gives it 300 seconds, so raise `stop_grace_period` to the longest script you run.
+Without `--url` and a credential the worker says "volvel-worker needs --url and a credential: --token-file, --token-stdin or --token, or VOLVEL_URL and VOLVEL_WORKER_TOKEN." and exits.
 
 ## The credential
 
@@ -68,8 +94,10 @@ The token comes from `--token-file`, which the Compose file points at a Compose 
 - **The container is unhealthy.** It is healthy while the instance answered its last request for work, which it asks every 20 seconds at most. A worker that cannot reach `VOLVEL_URL`, or was refused, is not.
 - **The log says the token was refused.** The credential was revoked, expired, or belongs to another instance.
 - **Scripts do not arrive.** The pool names differ, or the credential is for one workspace only.
+- **The worker cannot read the token file.** The file must be readable by uid 1000. See step 4.
+- **Compose cannot find the image.** `volvel/worker` is published from 0.12.0 on. Set `VOLVEL_VERSION` to the instance's version.
+- **The instance is on the same machine, at `localhost`.** Inside the container, `localhost` is the container itself. Use an address the container reaches, or give the service `network_mode: host`.
 - **The log warns "kernel.yama.ptrace_scope is 0: a script could read this worker's memory. Set it to 1 or more."** Scripts run as the worker's own user. Set `kernel.yama.ptrace_scope` to 1 or more on the machine.
-- **The worker cannot read the token file.** See step 4. Run as user `1000`, the file must be readable by uid 1000.
 - **The worker shows "Older version, takes no tasks".** The worker is older than 0.6.0, or older than the instance. Update it to the instance's version.
 - **The worker has no memory guard.** A standalone worker has no run slots and no floor. Size it by `VOLVEL_WORKER_CONCURRENCY`.
 
