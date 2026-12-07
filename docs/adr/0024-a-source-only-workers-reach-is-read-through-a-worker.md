@@ -1,9 +1,9 @@
 # Decision 0024: a data source only workers reach is browsed, tested and read through a worker of its pool, read-only
 
-Status: **Proposed**, for the owner to accept.
+Status: **accepted** by the owner, 2026-12-07, as written, with the CLI added (#612). See "Owner's decision" at the end.
 Date: 2026-12-07.
 Prompted by: #583, part of 0.12.0 (#414).
-Amends: decision 0001 (its inventory rows for data sources and its owner's decision on them) and decision 0018 (§1's pool, §2's route, §4's reach, §7 "What stays on the control plane", and its owner's decision on where the pool is named). The amendments are written out at the end, and are made in those records when this one is accepted.
+Amends: decision 0001 (its inventory rows for data sources and its owner's decision on them) and decision 0018 (§1's pool, §2's route, §4's reach, §7 "What stays on the control plane", and its owner's decision on where the pool is named). The amendments are written out at the end, and are made in those records.
 Builds on: decision 0018 (an extract reads its source on the tenant's worker: a task given one source for its life), decision 0023 (#582: source connectors, and the row layer's dialect, compiled on the control plane).
 
 ## Summary
@@ -66,7 +66,7 @@ On the dev stack: Postgres 18, a throwaway instance seeded with Fernhill, `old-r
 
 ### 1. The binding says "reached by workers only"
 
-- The `data_source_binding` row gains `reach text not null default 'instance'` (`instance` or `workers`) and `pool text` (null: the definition's). The binding route (`PUT …/data-source-bindings/*`), the assistant's bind tool and the console's form take both; the API answers both on every binding. The pool must be a pool name (`^[a-z0-9]+(-[a-z0-9]+)*$`, not `default`).
+- The `data_source_binding` row gains `reach text not null default 'instance'` (`instance` or `workers`) and `pool text` (null: the definition's). The binding route (`PUT …/data-source-bindings/*`), the assistant's bind tool, the console's form and the CLI (#612) take both; the API answers both on every binding. The pool must be a pool name (`^[a-z0-9]+(-[a-z0-9]+)*$`, not `default`).
 - `reach` is **explicit**, never guessed from failures: a source that cannot be reached for a while is not a source on another network, and switching paths silently would also open a way round the egress guard. When the control plane's own read fails because the egress guard refused the address or the connection timed out, its words add: "If only a worker on that network reaches it, set it to be reached by workers."
 - **With `reach: workers`**, `openSource` refuses the binding before anything is opened (a test fails on any `openSource` of such a binding), and every read is a task (section 3).
 - **Turning it on or off**, or changing the pool: the control plane's pool for the binding is closed (`closeSource`); its health is forgotten (`forgetHealth`); the descriptions of its tables are kept, as they describe the database, not the way to it; when it is turned on, a `describe-source` of the whole schema is queued. A change of the binding's address (decision 0023's `identity()`) marks the descriptions as read before the change, as decision 0026 (#585) keeps schema history.
@@ -193,6 +193,9 @@ limit 200
 
 ## Open for the owner
 
+All decided on 2026-12-07: see "Owner's decision".
+
+
 1. **Cache lifetimes**: rows shared for 30 s after a task ends, then erased (recommended), or 0 (never shared), or 60 s. The table list and schema kept until read again, shown with their age (recommended).
 2. **The no-worker wait**: at once when no worker of the pool has been seen for a minute, else 30 s (recommended); or 30 s always; or 10 s for a page.
 3. **Scripts' `uses.sources`**: answered by a task on the source's pool, for a script on any pool (recommended); or only for scripts on the source's pool, read on their own worker (#595 as drafted).
@@ -200,7 +203,7 @@ limit 200
 5. **`read-source` tasks pruned after 1 day**, their rows erased after 30 s (recommended).
 6. **Limits per answer**: 200 rows, 256 KB, a value cut past 16 KB, 15 s a statement (recommended).
 7. **Audit**: each serve, up to 13 entries a minute for a person browsing (recommended, as decision 0018), or one per worker and source each 10 minutes.
-8. **The CLI**: there is no binding command today; "reached by workers only" is set in the console, through the API, and by the assistant (recommended for 0.12), or a `platform` command is added.
+8. **The CLI**: there is no binding command today; "reached by workers only" is set in the console, through the API, and by the assistant (recommended for 0.12), or a `platform` command is added. Decided: all four in 0.12, the CLI by #612.
 9. **The defaults of #414 this record confirms**: `reach` explicit; the pool per binding falling back to `worker:`; `sourceReach` per pool. Recommended: accept.
 
 ## Amendment to decision 0001
@@ -225,3 +228,19 @@ The row's pointer, `sources.ts:120`, is `sources.ts:187` since 0.11.
 - **§4**: the lease's `reach` holds only the sources of the leased worker's pool (decision 0024 §8).
 - **§7** becomes: "**What stays on the control plane.** For a source the instance reaches, unchanged: apps' reads and writes of its rows, the list of its tables on its pages, its health checks, and scripts' `uses.sources` calls (`routes/worker.ts:1185`), under decision 0001's named exception and the egress guard. For a source whose binding says only workers reach it, none of them: each is a task on a worker of its pool, read-only (decision 0024)."
 - **Owner's decisions**, "Where the pool is named": "`worker:` on the `data_source` kind, as on a script; a workspace's binding may name another pool for that workspace only, shown in the deploy review (owner, 2026-12-07)". "Apps' reads of a source": "Decided in 0.12 (decision 0024): a source the instance reaches, on the control plane; one only workers reach, through them, read-only."
+
+## Owner's decision (2026-12-07)
+
+The owner accepted this record as written, every recommendation and default, with one addition: "add the CLI support as issues for 0.12.0".
+
+| Question | Decision |
+| --- | --- |
+| Cache lifetimes | Rows shared for 30 s after a task ends, then erased; the table list and schema kept until read again, shown with their age |
+| The no-worker wait | At once when no worker of the pool has been seen for a minute, else 30 s |
+| Scripts' `uses.sources` | Answered by a `read-source` task on the source's pool, for a script on any pool; the script's process is never given the source |
+| A slot for short tasks | A worker keeps one slot for `read-source`, `describe-source` and `test-connection` |
+| `read-source` tasks | Pruned after 1 day; their rows erased after 30 s |
+| Limits per answer | 200 rows, 256 KB, a value cut past 16 KB, 15 s a statement |
+| Audit | Each serve of the source to a task, as decision 0018 |
+| Where "reached by workers only" is set | The console, the API, the assistant, and the CLI (#612), all in 0.12 |
+| #414's defaults | Accepted: `reach` explicit; the pool per binding, falling back to `worker:`; `sourceReach` per pool |
