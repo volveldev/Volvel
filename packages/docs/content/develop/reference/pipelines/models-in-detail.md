@@ -101,6 +101,41 @@ incremental:
 - Each model run records the window it read and the highest value kept after it: on the run's page, and as `window` in `GET …/pipeline-runs/{id}` and `volvel run --json`.
 - A backfill fills a range of days: `volvel run <model> --from 2026-03-01 --until 2026-03-31 [--slice day|week|month] [--downstream]`, or `range: { from, to }` with `slice` beside it on `POST …/models/run`. Both days are included. `--until` and not `--to`, because `--to` (and `to` in the API) names the models to run to. Only a model whose `by` is a timestamp or a date is backfilled. The range is cut into slices at midnight UTC, a day each unless `slice` says `week` (Monday to Sunday) or `month`, at most `BACKFILL_SLICES_MOST` (366). Each slice is a model run whose window is its days, with no lookback, oldest first; one that does not succeed blocks the slices after it, and a retry of what failed runs only those. `MODEL_ROWS_MOST` holds for each slice.
 
+## Extract runs
+
+An extract model's run is read by the tenant's worker, not by Volvel: a worker of the pool the data source's `worker:` names (the default pool without it) takes the read, reads the table in one snapshot, and hands Volvel the rows. Volvel then writes and tests them as it writes any model's rows, in one transaction. Readers of the table see the rows it had until that transaction commits.
+
+```yaml
+extract:
+  source: old-records
+  table: visit
+  rename: { updated_at: changed_at }
+  zones: { seen_at: America/Los_Angeles }
+writeMode: merge
+mergeKey: [visit_no]
+incremental:
+  by: changed_at
+  lookback: 1 hour
+```
+
+- **Waiting for a worker.** The model run is Queued, and its page says "Waiting for a worker to read old-records.visit", until a worker takes the read. One that no worker takes in 10 minutes fails: `No worker took the read of old-records.visit in time. Start a worker for this workspace, or let the instance start one, then run it again.` A read is never resumed: a worker that stops mid-read fails the run, and running it again reads from the start.
+- **One snapshot.** Every row is read as it was at one moment of the source, whatever changes there meanwhile. The run's page shows that moment as **Snapshot**, and `snapshot` in `GET …/pipeline-runs/{id}` gives the source, the table, the source's clock (`at`) and the rows read.
+- **Incremental.** The worker reads the rows whose `by` is from the table's highest value less `lookback`, included, to the highest value in the snapshot, also included; `window` records both. A merge merges them. A replace deletes the rows the table holds from the lower bound on, and writes the ones read. A history keeps them as versions and closes no key it did not read. The first run, and a full refresh, read every row.
+- **Backfilled in slices.** An extract whose `by` is a timestamp or a date is backfilled as any incremental model is: each slice is a read of its own, of the rows whose `by` is in the slice's days, the day after its last excluded. A source too big for one run (`MODEL_ROWS_MOST`) is loaded this way, a slice at a time.
+- **Deletes at the source are not seen by an incremental extract.** A row deleted at the source stays in the table, since an incremental read only reads rows that are there. A full refresh (`volvel run <model> --full-refresh`) reads every row and replaces the table, so a full refresh now and then, on a schedule of its own, takes deleted rows out.
+- **The source's faults**, each said on the run, and each leaving the table as it was:
+
+  | What happened | What the run says |
+  | --- | --- |
+  | The source is not reachable | `The data source "old-records" could not be reached at db.example.com, port 5432. Check its address.` |
+  | The password is refused | `The data source "old-records" refused the user name or password.` |
+  | The table or a column is gone, or has another type | `The table visit of the data source "old-records", or one of its columns, is gone or changed since the last deploy. Deploy again to read its columns.` |
+  | The source cuts a statement off (5 minutes) | `The data source "old-records" took too long to answer.` |
+  | The read takes longer than a model's run may (`MODEL_STATEMENT_TIMEOUT_MS`) | `Reading old-records.visit took longer than 5 minutes, the most one run may take (MODEL_STATEMENT_TIMEOUT_MS), and was stopped.` |
+  | A value does not fit its column | `A value the run gave does not fit its column (row 2, column "level", chunk 1, line 3): … It is the row of old-records.reading whose reading_no 2.` |
+
+- SQL models that read the extract's table run after it, as after any model: in a run with what reads it, and when its table changes.
+
 ## Tests
 
 `tests` is a list of at most 50. They run in the run's transaction, after the rows are written and before they are kept. When one fails, nothing the run wrote is kept, the table keeps the rows it had, and the run ends as `tests failed`. The run keeps what it counted: the rows read from each input and the rows the SELECT gave, while `rows.inserted`, `rows.updated` and `rows.deleted` are `null`.

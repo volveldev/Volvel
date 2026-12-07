@@ -118,7 +118,7 @@ export const TAGS = {
     // A backfill's range and slices (decision 0019 §6).
     "^apps/control-plane/src/kernel/backfill\\.ts$",
     // A derived table's build at deploy, and a model's run.
-    "^apps/control-plane/src/kernel/data/(derived|model-run|landing)\\.ts$",
+    "^apps/control-plane/src/kernel/data/(derived|model-run|landing|extract-run)\\.ts$",
     // Rows a worker lands for a model run, and the routes that take them (decision 0016).
     `${ROUTE}landing\\.ts$`,
   ),
