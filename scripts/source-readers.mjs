@@ -49,6 +49,7 @@ export const ALWAYS = [
   "apps/control-plane/src/path-lookups.test.ts",
   "apps/control-plane/src/platform-events.test.ts",
   "apps/control-plane/src/product-words.test.ts",
+  "apps/control-plane/src/rows-dialect.test.ts",
   "packages/docs/src/locks.test.ts",
   "packages/docs/src/screenshots.test.ts",
   "packages/manifest/src/name.test.ts",

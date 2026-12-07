@@ -1,4 +1,4 @@
-import { type Kysely, newId, sql } from "@volvel/db";
+import { sql } from "@volvel/db";
 import {
   hasNul,
   isCalendarDate,
@@ -11,9 +11,16 @@ import { endUserAttributes } from "../endusers.js";
 import { badRequest, HttpError, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import { constraintName, workspaceSchema } from "./apply.js";
-
-// biome-ignore lint/suspicious/noExplicitAny: rows of a custom table have no fixed shape
-type AnyDb = Kysely<any>;
+import {
+  type AnyDb,
+  dialectOf,
+  type RowConnector,
+  type RowDialect,
+  type Sql,
+  writerOf,
+} from "./dialect.js";
+import { postgresDialect } from "./dialects/postgres.js";
+import { PLATFORM_TYPES } from "./platform-types.js";
 export type Row = Record<string, unknown>;
 
 export interface ColumnMeta {
@@ -57,6 +64,11 @@ export interface RowTarget {
   writes?: { insert: boolean; update: boolean; delete: boolean };
   /** For a source's table its user may not write, why. */
   readOnly?: string;
+  /**
+   * For a source's table, the database it is in, whose dialect its rows are read and written in
+   * (decision 0023 §8). Absent: Postgres, as a workspace's own table always is.
+   */
+  connector?: RowConnector;
 }
 
 /**
@@ -301,69 +313,62 @@ function rowsIn(result: unknown): number {
   return 0;
 }
 
-/** Database refusals that are the caller's doing, in words they can act on. */
-export function translate(error: unknown, timeoutMs?: number): unknown {
-  const code = (error as { code?: string }).code;
-  if (code === "57014" && timeoutMs !== undefined) {
-    return new HttpError(
-      422,
-      "too_slow",
-      `This took longer than ${Math.round(timeoutMs / 1000)} seconds and was stopped. ` +
-        "Narrow the filter, or add an index on the columns it filters and sorts by.",
-    );
+/**
+ * Database refusals that are the caller's doing, in words they can act on: the same words for each
+ * engine, from its dialect's reading of its own codes.
+ */
+export function translate(
+  error: unknown,
+  timeoutMs?: number,
+  dialect: RowDialect = postgresDialect,
+): unknown {
+  const failure = dialect.failure(error);
+  switch (failure?.kind) {
+    case "timeout":
+      if (timeoutMs === undefined) return error;
+      return new HttpError(
+        422,
+        "too_slow",
+        `This took longer than ${Math.round(timeoutMs / 1000)} seconds and was stopped. ` +
+          "Narrow the filter, or add an index on the columns it filters and sorts by.",
+      );
+    case "denied":
+      return new HttpError(
+        403,
+        "forbidden",
+        "This table's policy only lets you write rows you own, or rows its rules give you.",
+      );
+    case "unique":
+      return new HttpError(
+        409,
+        "conflict",
+        failure.column
+          ? `Another row already has that value for "${failure.column}".`
+          : "Another row already has that value.",
+      );
+    case "referenced":
+      return new HttpError(409, "conflict", "Another row still refers to this one.");
+    case "dangling":
+      return new HttpError(409, "conflict", "A reference points to a row that does not exist.");
+    case "required":
+      return badRequest(`A value is required for "${failure.column ?? "a column"}".`);
+    case "fits":
+      return badRequest("A value does not fit its column.");
+    // A character the database cannot store, a value too long to index, and a statement with
+    // more values than the protocol carries: the caller's values, not a fault here.
+    case "character":
+      return badRequest("A value holds a character that cannot be stored.");
+    case "too_long":
+      return badRequest(
+        "A value is too long for a column that is unique or indexed. Shorten it, or take the rule off the column.",
+      );
+    case "too_many":
+      return badRequest(
+        "The request holds more values than one statement can carry. Send fewer rows.",
+      );
+    default:
+      return error;
   }
-  const detail = (error as { detail?: string }).detail ?? "";
-  const message = (error as { message?: string }).message ?? "";
-  if (code === "42501" && message.includes("row-level security")) {
-    return new HttpError(
-      403,
-      "forbidden",
-      "This table's policy only lets you write rows you own, or rows its rules give you.",
-    );
-  }
-  if (code === "23505") {
-    const column = /\(([^)]+)\)=/.exec(detail)?.[1];
-    return new HttpError(
-      409,
-      "conflict",
-      column
-        ? `Another row already has that value for "${column}".`
-        : "Another row already has that value.",
-    );
-  }
-  if (code === "23503") {
-    return new HttpError(
-      409,
-      "conflict",
-      detail.includes("is still referenced")
-        ? "Another row still refers to this one."
-        : "A reference points to a row that does not exist.",
-    );
-  }
-  if (code === "23502") {
-    return badRequest(
-      `A value is required for "${(error as { column?: string }).column ?? "a column"}".`,
-    );
-  }
-  if (code === "22P02" || code === "22007" || code === "22008" || code === "22003") {
-    return badRequest("A value does not fit its column.");
-  }
-  // A character Postgres cannot store, text it cannot encode, a value too long to index, and a
-  // statement with more values than the protocol carries: the caller's values, not a fault here.
-  if (code === "22021" || code === "22P05") {
-    return badRequest("A value holds a character that cannot be stored.");
-  }
-  if (code === "54000" || code === "54001") {
-    return badRequest(
-      "A value is too long for a column that is unique or indexed. Shorten it, or take the rule off the column.",
-    );
-  }
-  if (code === "08P01") {
-    return badRequest(
-      "The request holds more values than one statement can carry. Send fewer rows.",
-    );
-  }
-  return error;
 }
 
 /**
@@ -375,10 +380,10 @@ async function naming<T>(target: RowTarget, write: () => Promise<T>): Promise<T>
   try {
     return await write();
   } catch (error) {
-    const failure = error as { code?: string; constraint?: string };
+    const failure = dialectOf(target).failure(error);
     // A column that came back from retirement is required of every row written from then on.
     const gap =
-      failure.code === "23514"
+      failure?.kind === "check"
         ? target.columns.find(
             (candidate) =>
               constraintName("nn", target.table, candidate.physicalName) === failure.constraint,
@@ -387,14 +392,14 @@ async function naming<T>(target: RowTarget, write: () => Promise<T>): Promise<T>
     if (gap) throw badRequest(`A value is required for "${gap.name}".`);
     // A value that is not one of an enum's, which the check on the column caught.
     const strayed =
-      failure.code === "23514"
+      failure?.kind === "check"
         ? target.columns.find(
             (candidate) =>
               constraintName("ev", target.table, candidate.physicalName) === failure.constraint,
           )
         : undefined;
     if (strayed) throw badRequest(`A value is not one "${strayed.name}" may hold.`);
-    const violated = failure.code === "23505" ? failure.constraint : undefined;
+    const violated = failure?.kind === "unique" ? failure.constraint : undefined;
     const column = target.columns.find(
       (candidate) => constraintName("uq", target.table, candidate.physicalName) === violated,
     );
@@ -502,33 +507,8 @@ function fromDatabase(column: ColumnMeta, value: unknown): unknown {
   return value;
 }
 
-/** A column in a select list, under its logical name. Dates are read as text so no time zone touches them. */
-function selected(column: ColumnMeta) {
-  const physical = sql.ref(column.physicalName);
-  if (column.conversion === "zone")
-    return sql`${physical} at time zone 'UTC' as ${sql.id(column.name)}`;
-  if (column.conversion === "json") return sql`to_jsonb(${physical}) as ${sql.id(column.name)}`;
-  if (column.conversion === "numeric") return sql`${physical}::numeric as ${sql.id(column.name)}`;
-  if (column.type === "date" || column.conversion === "text" || !KNOWN.has(column.type))
-    return sql`${physical}::text as ${sql.id(column.name)}`;
-  return sql`${physical} as ${sql.id(column.name)}`;
-}
-const KNOWN = new Set([
-  "text",
-  "integer",
-  "number",
-  "boolean",
-  "timestamp",
-  "date",
-  "json",
-  "uuid",
-  "reference",
-  "file",
-  "enum",
-  "enum_list",
-]);
-
-const selectList = (target: RowTarget) => sql.join(target.columns.map(selected));
+const selectList = (target: RowTarget, dialect: RowDialect) =>
+  sql.join(target.columns.map((column) => dialect.selected(column)));
 const shape = (target: RowTarget, row: Row): Row =>
   Object.fromEntries(
     target.columns.map((column) => [column.name, fromDatabase(column, row[column.name])]),
@@ -615,33 +595,32 @@ export function namedReferences(target: RowTarget, filter: unknown): string[] {
  * the rest of the filter compares as it always has.
  */
 function referenceNamed(
+  dialect: RowDialect,
   meta: ColumnMeta,
   pointed: PointedTable | undefined,
   op: string,
   value: unknown,
   invalid: (message: string) => Error,
-): ReturnType<typeof sql> | undefined {
+): Sql | undefined {
   const reference = sql.ref(meta.physicalName);
   const noName = () =>
     invalid(
       `"${meta.name}" points to ${meta.references}, which names its rows by no column: find it by ID`,
     );
-  type Sql = ReturnType<typeof sql>;
   const rows = (test: (key: Sql, shown: Sql) => Sql) => {
     if (!pointed) throw noName();
-    const key = sql`${sql.ref(`vx_o.${pointed.key}`)}::text`;
-    const shown = sql`${sql.ref(`vx_o.${pointed.display}`)}::text`;
+    const key = dialect.text(sql.ref(`vx_o.${pointed.key}`));
+    const shown = dialect.text(sql.ref(`vx_o.${pointed.display}`));
     return sql`(select vx_o.id from ${sql.id(pointed.schema, pointed.table)} as vx_o where ${test(key, shown)})`;
   };
   if (op === "contains" || op === "not_contains") {
     if (typeof value !== "string")
       throw invalid(`"${op}" on a reference needs text to look for in the rows it points to`);
-    const pattern = `%${value.replace(/[\\%_]/g, "\\$&")}%`;
-    const found = rows((key, shown) => sql`(${shown} ilike ${pattern} or ${key} ilike ${pattern})`);
+    const found = rows(
+      (key, shown) => sql`(${dialect.contains(shown, value)} or ${dialect.contains(key, value)})`,
+    );
     // A row that points nowhere does not contain the text, so it is among those that do not.
-    return op === "contains"
-      ? sql`${reference} in ${found}`
-      : sql`not coalesce(${reference} in ${found}, false)`;
+    return op === "contains" ? sql`${reference} in ${found}` : dialect.notIn(reference, found);
   }
   if (!["eq", "ne", "in"].includes(op)) return undefined;
   const values = op === "in" && Array.isArray(value) ? value : [value];
@@ -653,11 +632,11 @@ function referenceNamed(
   const lowered = named.map((one) => one.toLowerCase());
   const found = rows(
     (key, shown) =>
-      sql`(${key} = any (${named}::text[]) or lower(${shown}) = any (${lowered}::text[]))`,
+      sql`(${dialect.among(key, named, "text")} or ${dialect.among(sql`lower(${shown})`, lowered, "text")})`,
   );
   const is =
     ids.length > 0
-      ? sql`(${reference} = any (${ids}::uuid[]) or ${reference} in ${found})`
+      ? sql`(${dialect.among(reference, ids, "uuid")} or ${reference} in ${found})`
       : sql`${reference} in ${found}`;
   return op === "ne" ? sql`not (${is})` : is;
 }
@@ -666,9 +645,8 @@ function referenceNamed(
  * A time the API gives is in milliseconds, and the column may hold more (a row made by the
  * database itself has microseconds). A time therefore stands for its whole millisecond.
  */
-function compareTime(reference: ReturnType<typeof sql.ref>, op: string, value: string) {
-  const from = sql`${value}::timestamptz`;
-  const to = sql`(${value}::timestamptz + interval '1 millisecond')`;
+function compareTime(dialect: RowDialect, reference: Sql, op: string, value: string) {
+  const { from, to } = dialect.time(value);
   switch (op) {
     case "eq":
       return sql`(${reference} >= ${from} and ${reference} < ${to})`;
@@ -686,12 +664,13 @@ function compareTime(reference: ReturnType<typeof sql.ref>, op: string, value: s
 }
 
 function compileFilter(
+  dialect: RowDialect,
   target: RowTarget,
   filter: unknown,
   pointed: PointedTables = {},
   path = "/filter",
   count = { n: 0 },
-): ReturnType<typeof sql> {
+): Sql {
   const invalid = (message: string) => badRequest("The filter is not valid.", [{ path, message }]);
   if (typeof filter !== "object" || filter === null || Array.isArray(filter))
     throw invalid("must be an object");
@@ -702,7 +681,7 @@ function compileFilter(
       if (!Array.isArray(parts) || parts.length === 0)
         throw invalid(`"${joiner}" needs a list of conditions`);
       const compiled = parts.map((part, index) =>
-        compileFilter(target, part, pointed, `${path}/${joiner}/${index}`, count),
+        compileFilter(dialect, target, part, pointed, `${path}/${joiner}/${index}`, count),
       );
       return sql`(${sql.join(compiled, joiner === "and" ? sql` and ` : sql` or `)})`;
     }
@@ -729,31 +708,30 @@ function compileFilter(
     if (meta.type !== "enum_list" || typeof node.value !== "string")
       throw invalid(`"has" works on a list of values, with one value to look for`);
     // Any text: a row may still hold a value the list no longer offers, and is found by it.
-    return sql`${reference} @> array[${node.value}]::text[]`;
+    return dialect.holds(reference, node.value);
   }
   if (meta.type === "enum_list")
     throw invalid(`a list of values can only be tested with has or is_null`);
   // An enum is compared with any text, so a filter can still find rows that hold a retired value.
   const compared = meta.type === "enum" ? { ...meta, type: "text" } : meta;
   if (meta.references) {
-    const named = referenceNamed(meta, pointed[meta.name], op, node.value, invalid);
+    const named = referenceNamed(dialect, meta, pointed[meta.name], op, node.value, invalid);
     if (named) return named;
   }
   if (op === "contains" || op === "not_contains") {
     if (meta.type !== "text" || typeof node.value !== "string")
       throw invalid(`"${op}" works on text columns, with text to look for`);
-    const pattern = `%${node.value.replace(/[\\%_]/g, "\\$&")}%`;
     // A row with no text does not contain it, so it is among those that do not.
     return op === "contains"
-      ? sql`${reference} ilike ${pattern}`
-      : sql`not coalesce(${reference} ilike ${pattern}, false)`;
+      ? dialect.contains(reference, node.value)
+      : dialect.lacks(reference, node.value);
   }
   if (op === "in") {
     if (!Array.isArray(node.value) || node.value.length === 0 || node.value.length > 200)
       throw invalid(`"in" needs a list of 1 to 200 values`);
     if (meta.type === "timestamp")
       return sql`(${sql.join(
-        node.value.map((item) => compareTime(reference, "eq", value(item) as string)),
+        node.value.map((item) => compareTime(dialect, reference, "eq", value(item) as string)),
         sql` or `,
       )})`;
     return sql`${reference} in (${sql.join(node.value.map((item) => sql`${value(item)}`))})`;
@@ -769,7 +747,8 @@ function compileFilter(
     throw invalid(`"${op}" needs a value`);
   }
   if (meta.type === "json") throw invalid("a json column can only be tested with is_null");
-  if (meta.type === "timestamp") return compareTime(reference, op, value(node.value) as string);
+  if (meta.type === "timestamp")
+    return compareTime(dialect, reference, op, value(node.value) as string);
   return sql`${reference} ${sql.raw(operator)} ${value(node.value)}`;
 }
 
@@ -801,11 +780,14 @@ const keyset = (target: RowTarget, sort: string[]) => target.key !== null && sor
 const SORT_TEXT = "__sort_text";
 
 export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = {}) {
+  const dialect = dialectOf(target);
   const limit = Math.min(Math.max(query.limit ?? 50, 1), 1000);
   const offset = Math.max(query.offset ?? 0, 0);
   const sort = query.sort ?? [];
   const where =
-    query.filter === undefined ? sql`true` : compileFilter(target, query.filter, query.pointed);
+    query.filter === undefined
+      ? dialect.always()
+      : compileFilter(dialect, target, query.filter, query.pointed);
   const sorted = sort.map((entry, index) => {
     const descending = entry.startsWith("-");
     return {
@@ -813,9 +795,8 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
       descending,
     };
   });
-  const order = sorted.map(
-    ({ meta, descending }) =>
-      sql`${sql.ref(meta.physicalName)} ${sql.raw(descending ? "desc" : "asc")} nulls last`,
+  const order = sorted.map(({ meta, descending }) =>
+    dialect.order(sql.ref(meta.physicalName), descending),
   );
   // The key breaks ties, so paging never repeats or skips a row.
   if (target.key) order.push(sql`${sql.ref(target.key)} asc`);
@@ -835,7 +816,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
         "timestamp",
         "enum",
       ].includes(meta.type);
-      order.push(orderable ? sql`${ref} asc nulls last` : sql`${ref}::text asc nulls last`);
+      order.push(dialect.order(orderable ? ref : dialect.text(ref), false));
     }
   }
   const keyMeta = target.columns.find((one) => one.physicalName === target.key);
@@ -843,7 +824,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
   const byKeyset = keyset(target, sort) && keyMeta !== undefined && keyMeta.type !== "number";
   // After the last row: past it in the sort, or level with it and past its key. Rows with no
   // value in the sort column come last, in key order.
-  let after = sql`true`;
+  let after = dialect.always();
   if (query.after && byKeyset && keyMeta) {
     const invalid = () => badRequest("The cursor is not valid.");
     const key = sql.ref(keyMeta.physicalName);
@@ -866,7 +847,7 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
           // milliseconds would put the next page before the rows it should follow.
           if (by.meta.type === "timestamp" && typeof raw === "string") {
             if (Number.isNaN(Date.parse(raw))) throw new Invalid("a time");
-            return sql`${raw}::timestamptz`;
+            return dialect.time(raw).from;
           }
           // The cursor holds what the last row held, and a list may no longer offer it.
           if (by.meta.type === "enum") return toDatabase({ ...by.meta, type: "text" }, raw);
@@ -889,11 +870,11 @@ export async function findRows(db: AnyDb, target: RowTarget, query: FindQuery = 
   }
   const timed = byKeyset && sorted[0]?.meta.type === "timestamp" ? sorted[0].meta : undefined;
   const result = await sql<Row>`
-    select ${selectList(target)}${timed ? sql`, ${sql.ref(timed.physicalName)}::text as ${sql.id(SORT_TEXT)}` : sql``}
+    select ${selectList(target, dialect)}${timed ? sql`, ${dialect.text(sql.ref(timed.physicalName))} as ${sql.id(SORT_TEXT)}` : sql``}
     from ${sql.id(target.schema, target.table)}
     where ${where} and ${after}
     ${order.length > 0 ? sql`order by ${sql.join(order)}` : sql``}
-    limit ${limit + 1} ${query.after && byKeyset ? sql`` : sql`offset ${offset}`}
+    ${dialect.page(limit + 1, query.after && byKeyset ? undefined : offset)}
   `.execute(db);
   const rows = result.rows.slice(0, limit).map((row) => shape(target, row));
   const lastText = result.rows[limit - 1]?.[SORT_TEXT] ?? null;
@@ -983,6 +964,7 @@ const ORDERED = new Set(["integer", "number", "timestamp", "date", "text"]);
  * What the caller called things never does: results come back by position.
  */
 export async function aggregateRows(db: AnyDb, target: RowTarget, query: AggregateQuery = {}) {
+  const dialect = dialectOf(target);
   const groups = query.group ?? [];
   const measures = query.measures?.length ? query.measures : [{ fn: "count" as const }];
   const invalid = (path: string, message: string) =>
@@ -1002,12 +984,12 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
       meta.type === "json" ||
       meta.type === "file" ||
       meta.type === "enum_list" ||
-      !KNOWN.has(meta.type)
+      !PLATFORM_TYPES.has(meta.type)
     ) {
       throw invalid(path, `rows cannot be grouped by "${meta.name}", which holds ${meta.type}`);
     }
     const reference = sql.ref(meta.physicalName);
-    let expression = reference;
+    let expression: Sql = reference;
     if (group.bucket !== undefined) {
       // Checked against the list before it is written into the statement as a word.
       if (!BUCKETS.includes(group.bucket)) {
@@ -1016,11 +998,9 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
           `there is no bucket "${String(group.bucket)}". Use ${BUCKETS.join(", ")}`,
         );
       }
-      if (meta.type === "timestamp") {
+      if (meta.type === "timestamp" || meta.type === "date") {
         // Buckets begin at midnight UTC, so the answer does not depend on who is asking.
-        expression = sql`date_trunc(${sql.lit(group.bucket)}, ${reference}, 'UTC')`;
-      } else if (meta.type === "date") {
-        expression = sql`date_trunc(${sql.lit(group.bucket)}, ${reference}::timestamp)::date`;
+        expression = dialect.bucket(group.bucket, reference, meta.type);
       } else {
         throw invalid(
           path,
@@ -1049,7 +1029,7 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     names.set(name, sql.ref(alias));
     if (measure.column === undefined) {
       if (measure.fn !== "count") throw invalid(path, `"${measure.fn}" needs a column`);
-      return { name, alias, expression: sql`count(*)`, meta: undefined, fn: measure.fn };
+      return { name, alias, expression: dialect.count(), meta: undefined, fn: measure.fn };
     }
     const meta = column(target, measure.column, path);
     const reference = sql.ref(meta.physicalName);
@@ -1066,8 +1046,10 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
     }
     // The function's name is one of five written here, never the caller's text.
     const call = { sum: sql`sum`, avg: sql`avg`, min: sql`min`, max: sql`max` }[measure.fn];
-    const cast = meta.type === "date" ? sql`::text` : sql``;
-    return { name, alias, expression: sql`${call}(${reference})${cast}`, meta, fn: measure.fn };
+    const total = sql`${call}(${reference})`;
+    // A date's least and most are given as the text of the day, as a date is read.
+    const expression = meta.type === "date" ? dialect.text(total) : total;
+    return { name, alias, expression, meta, fn: measure.fn };
   });
   if (new Set(measured.map((measure) => measure.name)).size !== measured.length) {
     throw invalid("/measure", "a total is asked for twice");
@@ -1075,7 +1057,9 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
 
   const limit = Math.min(Math.max(query.limit ?? 200, 1), 1000);
   const where =
-    query.filter === undefined ? sql`true` : compileFilter(target, query.filter, query.pointed);
+    query.filter === undefined
+      ? dialect.always()
+      : compileFilter(dialect, target, query.filter, query.pointed);
   const order = (query.sort ?? []).map((entry, index) => {
     const descending = entry.startsWith("-");
     const by = names.get(descending ? entry.slice(1) : entry);
@@ -1085,40 +1069,41 @@ export async function aggregateRows(db: AnyDb, target: RowTarget, query: Aggrega
         `totals can be sorted by ${[...names.keys()].join(", ")}, not "${entry}"`,
       );
     }
-    return sql`${by} ${sql.raw(descending ? "desc" : "asc")} nulls last`;
+    return dialect.order(by, descending);
   });
   // Groups in their own order after whatever was asked for, so the answer is the same every time.
-  for (const group of grouped) order.push(sql`${sql.ref(group.alias)} asc nulls last`);
+  for (const group of grouped) order.push(dialect.order(sql.ref(group.alias), false));
 
   const columns = [
-    ...grouped.map((group) =>
-      group.isDate
-        ? sql`${group.expression}::text as ${sql.id(group.alias)}`
-        : sql`${group.expression} as ${sql.id(group.alias)}`,
+    ...grouped.map(
+      (group) =>
+        sql`${group.isDate ? dialect.text(group.expression) : group.expression} as ${sql.id(group.alias)}`,
     ),
     ...measured.map((measure) => sql`${measure.expression} as ${sql.id(measure.alias)}`),
   ];
-  await sql`select set_config('statement_timeout', ${String(AGGREGATE_TIMEOUT_MS)}, true)`.execute(
-    db,
+  const groupBy = dialect.groupBy(
+    grouped.map((group, index) => ({ position: index + 1, expression: group.expression })),
   );
-  const result = await sql<Row>`
+  const result = await dialect.limited(db, AGGREGATE_TIMEOUT_MS, () =>
+    sql<Row>`
     select ${sql.join(columns)} from ${sql.id(target.schema, target.table)}
     where ${where}
-    ${grouped.length > 0 ? sql`group by ${sql.join(grouped.map((_, index) => sql.raw(String(index + 1))))}` : sql``}
+    ${grouped.length > 0 ? sql`group by ${groupBy}` : sql``}
     ${order.length > 0 ? sql`order by ${sql.join(order)}` : sql``}
-    limit ${limit + 1}
+    ${dialect.page(limit + 1)}
   `
-    .execute(db)
-    .catch((error: { code?: string }) => {
-      if (error.code === "57014") {
-        throw new HttpError(
-          422,
-          "too_slow",
-          `Working out these totals took longer than ${AGGREGATE_TIMEOUT_MS / 1000} seconds. Narrow the filter, or index the columns it uses.`,
-        );
-      }
-      throw error;
-    });
+      .execute(db)
+      .catch((error: unknown) => {
+        if (dialect.failure(error)?.kind === "timeout") {
+          throw new HttpError(
+            422,
+            "too_slow",
+            `Working out these totals took longer than ${AGGREGATE_TIMEOUT_MS / 1000} seconds. Narrow the filter, or index the columns it uses.`,
+          );
+        }
+        throw error;
+      }),
+  );
 
   const items = result.rows.slice(0, limit).map((row) => ({
     by: Object.fromEntries(
@@ -1174,8 +1159,9 @@ export function isKey(target: RowTarget, id: string): boolean {
 }
 
 export async function getRow(db: AnyDb, target: RowTarget, id: string): Promise<Row> {
+  const dialect = dialectOf(target);
   const result = await sql<Row>`
-    select ${selectList(target)} from ${sql.id(target.schema, target.table)}
+    select ${selectList(target, dialect)} from ${sql.id(target.schema, target.table)}
     where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
   `.execute(db);
   if (!result.rows[0]) throw notFound("The row");
@@ -1236,15 +1222,6 @@ function validate(
   return values;
 }
 
-const bound = (meta: ColumnMeta, value: unknown) =>
-  value === null
-    ? sql`${value}`
-    : meta.type === "json"
-      ? sql`${value}::jsonb`
-      : meta.type === "enum_list"
-        ? sql`${value}::text[]`
-        : sql`${value}`;
-
 export async function insertRows(
   db: AnyDb,
   target: RowTarget,
@@ -1252,6 +1229,7 @@ export async function insertRows(
   scope: DataScope,
 ): Promise<Row[]> {
   refuseDerived(target);
+  const writer = writerOf(target);
   if (inputs.length === 0) return [];
   const rows = inputs.map((input, index) =>
     validate(target, input, inputs.length === 1 ? null : index, true),
@@ -1267,35 +1245,10 @@ export async function insertRows(
           )[0]
         : undefined;
   const owner = target.columns.find((c) => c.name === ownerName);
-  const writable = target.columns.filter((meta) => meta.writable);
-  const names = [
-    ...(target.managed ? [sql.id("id")] : []),
-    ...writable.map((meta) => sql.id(meta.physicalName)),
-  ];
-  const tuples = rows.map((values) => {
-    // A row written by a person with no owner given becomes theirs.
-    if (owner && !values.has(owner) && scope.principalId) values.set(owner, scope.principalId);
-    const cells = writable.map((meta) =>
-      values.has(meta) && !(values.get(meta) === null && meta.hasDefault && meta.required)
-        ? bound(meta, values.get(meta))
-        : sql`default`,
-    );
-    return sql`(${sql.join([...(target.managed ? [sql`${newId()}`] : []), ...cells])})`;
-  });
-  // A statement carries at most 65,535 values, so a big batch goes in as several, in the
-  // one transaction the caller holds: all of it is inserted or none.
-  const perStatement = Math.max(1, Math.floor(60_000 / Math.max(names.length, 1)));
-  const written: Row[] = [];
-  for (let from = 0; from < tuples.length; from += perStatement) {
-    const result = await naming(target, () =>
-      sql<Row>`
-        insert into ${sql.id(target.schema, target.table)} (${sql.join(names)})
-        values ${sql.join(tuples.slice(from, from + perStatement))}
-        returning ${selectList(target)}
-      `.execute(db),
-    );
-    written.push(...result.rows);
-  }
+  // A row written by a person with no owner given becomes theirs.
+  if (owner && scope.principalId)
+    for (const values of rows) if (!values.has(owner)) values.set(owner, scope.principalId);
+  const written = await naming(target, () => writer.insert(db, target, rows));
   return written.map((row) => shape(target, row));
 }
 
@@ -1306,6 +1259,7 @@ export async function updateRow(
   patch: unknown,
 ): Promise<Row> {
   refuseDerived(target);
+  const writer = writerOf(target);
   // A value a list no longer offers may stay in a row that holds it: the row is read for that.
   const mayKeep =
     typeof patch === "object" &&
@@ -1318,30 +1272,18 @@ export async function updateRow(
     false,
     mayKeep ? await getRow(db, target, id) : undefined,
   );
-  const assignments = [...values].map(
-    ([meta, value]) => sql`${sql.id(meta.physicalName)} = ${bound(meta, value)}`,
-  );
-  if (target.managed) assignments.push(sql`updated_at = now()`);
-  if (assignments.length === 0) return getRow(db, target, id);
-  const result = await naming(target, () =>
-    sql<Row>`
-      update ${sql.id(target.schema, target.table)} set ${sql.join(assignments)}
-      where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
-      returning ${selectList(target)}
-    `.execute(db),
-  );
+  // A workspace's table has its time of change set, so it always has something to write.
+  if (values.size === 0 && !target.managed) return getRow(db, target, id);
+  const row = await naming(target, () => writer.update(db, target, keyValue(target, id), values));
   // A row the policy hides cannot be told apart from one that is not there.
-  if (!result.rows[0]) throw notFound("The row");
-  return shape(target, result.rows[0]);
+  if (!row) throw notFound("The row");
+  return shape(target, row);
 }
 
 export async function deleteRow(db: AnyDb, target: RowTarget, id: string): Promise<void> {
   refuseDerived(target);
-  const result = await sql`
-    delete from ${sql.id(target.schema, target.table)}
-    where ${sql.ref(keyColumn(target).physicalName)} = ${keyValue(target, id)}
-  `.execute(db);
-  if ((result.numAffectedRows ?? 0n) === 0n) throw notFound("The row");
+  const writer = writerOf(target);
+  if (!(await writer.remove(db, target, keyValue(target, id)))) throw notFound("The row");
 }
 
 /**
@@ -1355,18 +1297,20 @@ export async function deleteRows(
   ids: string[],
 ): Promise<{ deleted: string[]; missing: string[] }> {
   refuseDerived(target);
-  const key = keyColumn(target);
+  const writer = writerOf(target);
+  // A table with no single key names no row to delete.
+  keyColumn(target);
   // A key that cannot be one names no row: it is missing, and does not stop the others.
   const keys = ids.filter((id) => isKey(target, id));
-  const result =
+  const removed =
     keys.length === 0
-      ? { rows: [] as { id: unknown }[] }
-      : await sql<{ id: unknown }>`
-    delete from ${sql.id(target.schema, target.table)}
-    where ${sql.ref(key.physicalName)} in (${sql.join(keys.map((id) => sql`${keyValue(target, id)}`))})
-    returning ${sql.ref(key.physicalName)} as id
-  `.execute(db);
-  const deleted = new Set(result.rows.map((row) => String(row.id)));
+      ? []
+      : await writer.delete(
+          db,
+          target,
+          keys.map((id) => keyValue(target, id)),
+        );
+  const deleted = new Set(removed.map((key) => String(key)));
   return {
     deleted: ids.filter((id) => deleted.has(id)),
     missing: ids.filter((id) => !deleted.has(id)),
@@ -1374,8 +1318,9 @@ export async function deleteRows(
 }
 
 export async function countRows(db: AnyDb, target: RowTarget): Promise<number> {
+  const dialect = dialectOf(target);
   const result = await sql<{
     n: string;
-  }>`select count(*) as n from ${sql.id(target.schema, target.table)}`.execute(db);
+  }>`select ${dialect.count()} as n from ${sql.id(target.schema, target.table)}`.execute(db);
   return Number(result.rows[0]?.n ?? 0);
 }

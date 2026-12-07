@@ -141,14 +141,20 @@ const pointed = {
 
 async function sentBy(run: (db: unknown) => Promise<unknown>) {
   const { db, sent } = recording();
-  await run(db).catch((error: unknown) => sent.push({ sql: `refused: ${String(error)}`, parameters: [] }));
+  await run(db).catch((error: unknown) =>
+    sent.push({ sql: `refused: ${String(error)}`, parameters: [] }),
+  );
   return sent;
 }
 
 describe("the SQL the row layer sends Postgres", () => {
   const finds: [string, RowTarget, Parameters<typeof findRows>[2]][] = [
     ["a first page", orders, undefined],
-    ["a page by count, sorted downwards", orders, { limit: 20, offset: 40, sort: ["-total", "title"] }],
+    [
+      "a page by count, sorted downwards",
+      orders,
+      { limit: 20, offset: 40, sort: ["-total", "title"] },
+    ],
     [
       "a filter of and and or",
       orders,
@@ -168,8 +174,23 @@ describe("the SQL the row layer sends Postgres", () => {
         },
       },
     ],
-    ["text it does not contain", orders, { filter: { column: "title", op: "not_contains", value: "x" } }],
-    ["empty, and not empty", orders, { filter: { or: [{ column: "due", op: "is_null" }, { column: "data", op: "is_null", value: false }] } }],
+    [
+      "text it does not contain",
+      orders,
+      { filter: { column: "title", op: "not_contains", value: "x" } },
+    ],
+    [
+      "empty, and not empty",
+      orders,
+      {
+        filter: {
+          or: [
+            { column: "due", op: "is_null" },
+            { column: "data", op: "is_null", value: false },
+          ],
+        },
+      },
+    ],
     ["a list that has a value", orders, { filter: { column: "tags", op: "has", value: "z" } }],
     [
       "times, to the millisecond",
@@ -183,7 +204,11 @@ describe("the SQL the row layer sends Postgres", () => {
             { column: "updated_at", op: "gte", value: "2026-03-01T10:00:00Z" },
             { column: "updated_at", op: "lt", value: "2026-03-01T10:00:00Z" },
             { column: "updated_at", op: "lte", value: "2026-03-01T10:00:00Z" },
-            { column: "created_at", op: "in", value: ["2026-03-01T10:00:00Z", "2026-03-02T10:00:00Z"] },
+            {
+              column: "created_at",
+              op: "in",
+              value: ["2026-03-01T10:00:00Z", "2026-03-02T10:00:00Z"],
+            },
             { column: "due", op: "lt", value: "2026-04-01" },
           ],
         },
@@ -216,12 +241,20 @@ describe("the SQL the row layer sends Postgres", () => {
         pointed,
       },
     ],
-    ["the page after a time", orders, { sort: ["created_at"], after: ["2026-01-01 00:00:00.123456+00", ID] }],
+    [
+      "the page after a time",
+      orders,
+      { sort: ["created_at"], after: ["2026-01-01 00:00:00.123456+00", ID] },
+    ],
     ["the page after a row", orders, { after: [ID] }],
     ["the page after text, downwards", orders, { sort: ["-title"], after: ["Widget", ID] }],
     ["the page after an empty value", orders, { sort: ["status"], after: [null, ID] }],
     ["the page after a list", orders, { sort: ["tags"], after: [["a"], ID] }],
-    ["a source's table with no key", events, { sort: ["-at"], filter: { column: "kind", op: "eq", value: "x" } }],
+    [
+      "a source's table with no key",
+      events,
+      { sort: ["-at"], filter: { column: "kind", op: "eq", value: "x" } },
+    ],
     ["a source's table after a key past 2^53", items, { after: ["9007199254740993"], limit: 5 }],
   ];
   for (const [name, target, query] of finds) {
@@ -264,7 +297,11 @@ describe("the SQL the row layer sends Postgres", () => {
         measures: [{ fn: "count", column: "title" }],
       },
     ],
-    ["a source's table", events, { group: [{ column: "at", bucket: "day" }], measures: [{ fn: "max", column: "amount" }] }],
+    [
+      "a source's table",
+      events,
+      { group: [{ column: "at", bucket: "day" }], measures: [{ fn: "max", column: "amount" }] },
+    ],
   ];
   for (const [name, target, query] of totals) {
     it(`aggregateRows: ${name}`, async () => {
@@ -290,15 +327,26 @@ describe("the SQL the row layer sends Postgres", () => {
           db as never,
           orders,
           [
-            { title: "One", status: "open", tags: ["a", "b", "a"], data: { a: 1 }, due: "2026-01-31" },
+            {
+              title: "One",
+              status: "open",
+              tags: ["a", "b", "a"],
+              data: { a: 1 },
+              due: "2026-01-31",
+            },
             { title: "Two", qty: null, total: 2.5, paid: false, customer: OTHER },
           ],
           { principalId: ID, all: false },
         );
-        await insertRows(db as never, events, [{ name: "x", at: "2026-01-01T00:00:00Z", flag: true }], {
-          principalId: null,
-          all: true,
-        });
+        await insertRows(
+          db as never,
+          events,
+          [{ name: "x", at: "2026-01-01T00:00:00Z", flag: true }],
+          {
+            principalId: null,
+            all: true,
+          },
+        );
       }),
     ).toMatchSnapshot();
   });
