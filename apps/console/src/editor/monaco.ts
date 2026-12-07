@@ -16,6 +16,7 @@ import smtpTypes from "../../../../packages/sdk/dist/smtp.d.ts?raw";
 import tableTypes from "../../../../packages/sdk/dist/tables.d.ts?raw";
 import { sqlName } from "../kit/sqlParameters.ts";
 import { NODE_TYPES } from "./nodeTypes.ts";
+import { rowFunctionsAt, TABLE_NEXT } from "./sqlNext.ts";
 
 (globalThis as { MonacoEnvironment?: unknown }).MonacoEnvironment = {
   getWorker(_id: string, label: string) {
@@ -147,36 +148,6 @@ let sqlSchema: SqlSchema = { tables: [], functions: [] };
 let sqlRegistered = false;
 
 export { sqlName };
-
-/** Where a table, or a function that gives rows, comes next: after FROM, JOIN or LATERAL. */
-const TABLE_NEXT = /\b(from|join|lateral)\s+$/i;
-
-/**
- * The functions a query may name that give rows, and so are written after FROM, JOIN or LATERAL:
- * `cross join lateral jsonb_to_recordset(o.payload -> 'lines') as l(sku text, quantity int)`. The
- * editor offers those of them the workspace's function list has.
- */
-const ROW_FUNCTIONS = new Set([
-  "jsonb_to_recordset",
-  "jsonb_to_record",
-  "json_to_recordset",
-  "json_to_record",
-  "jsonb_array_elements",
-  "jsonb_array_elements_text",
-  "json_array_elements",
-  "json_array_elements_text",
-  "jsonb_each",
-  "jsonb_each_text",
-  "json_each",
-  "json_each_text",
-  "jsonb_object_keys",
-  "json_object_keys",
-  "jsonb_path_query",
-  "generate_series",
-  "unnest",
-  "regexp_split_to_table",
-  "string_to_table",
-]);
 
 const SQL_WORDS = [
   "select",
@@ -320,12 +291,10 @@ export function setSqlSchema(schema: SqlSchema) {
       // come first.
       const afterJoin = /\bjoin\s+$/i.test(before);
       if (TABLE_NEXT.test(before)) {
-        const rowFunctions = sqlSchema.functions
-          .filter((name) => ROW_FUNCTIONS.has(name))
-          .map((name) => ({
-            ...item(name, Kind.Function, `${name}($0)`, "Gives rows", "2"),
-            insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-          }));
+        const rowFunctions = rowFunctionsAt(before, sqlSchema.functions).map((name) => ({
+          ...item(name, Kind.Function, `${name}($0)`, "Gives rows", "2"),
+          insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+        }));
         const joins = afterJoin
           ? [...named.entries()].flatMap(([alias, name]) => {
               const here = tableOf(name);

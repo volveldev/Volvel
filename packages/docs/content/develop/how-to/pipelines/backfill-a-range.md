@@ -53,7 +53,7 @@ By the end you have rebuilt three months of Fernhill's `vetbase/daily_visits`, M
 `volvel run <model> --from <day> --until <day> [--slice day|week|month] [--downstream]`. `--until`, not `--to`: `--to` names the models to run to.
 ::::
 ::::tab{label=API}
-`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`, and `slice` beside `from` and `to` for another slice. Needs `model_run:write`.
+`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`, and `"slice": "week"` (or `day`, `month`) beside `range`, not inside it, for another slice. Needs `model_run:write`.
 ::::
 :::
 

@@ -267,7 +267,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 
 | Route | What it does | Needs |
 | --- | --- | --- |
-| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `to` runs only the models on a path from it to those named, at most 50. `full: true` runs a full refresh. `range: { from, to }`, with `slice` (`day`, `week` or `month`) beside them, runs a backfill. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
+| `POST …/models/run` | Starts a pipeline run of a deployed model. `downstream` adds every model that reads it; `to` runs only the models on a path from it to those named, at most 50. `full: true` runs a full refresh. `range: { from, to }` runs a backfill, sliced by `slice` (`day`, `week` or `month`), given beside `range`, not inside it. Answers 201 with the pipeline run. An optional `idempotencyKey` makes a repeat answer the first run. Refused with 404 for a model that is not deployed and 400 for `downstream` with `to`, or a `to` that does not read the model. | `model_run:write` |
 | `GET …/pipeline-runs` | Pipeline runs, newest first, up to 200 a page; filtered by `model`, `table`, `folder` or `status`. | `model_run:read` |
 | `GET …/pipeline-runs/{id}` | A pipeline run and each model's run in it, in the order they run, with rows, tests and error. | `model_run:read` |
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
