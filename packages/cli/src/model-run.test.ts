@@ -227,6 +227,48 @@ test("--from and --until backfill a range in slices, each said by its days, and 
   expect(JSON.parse(failed.out.split("\n").at(-1) as string).pipelineRun.range).toEqual(range);
 });
 
+test("--check says what a backfill would run, and starts nothing", async () => {
+  startReply = {
+    status: 200,
+    body: {
+      plan: {
+        range: { from: "2026-03-01", to: "2026-03-31", slice: "day" },
+        slices: 31,
+        most: 366,
+        modelRuns: 32,
+        models: [
+          {
+            path: "daily",
+            slices: 31,
+            paused: false,
+            last: { written: 4, slice: { from: "2026-02-28", to: "2026-02-28" } },
+          },
+          { path: "summary", slices: null, paused: false, last: null },
+        ],
+      },
+    },
+  };
+  const result = await cli([
+    "run",
+    "daily",
+    "--from",
+    "2026-03-01",
+    "--until",
+    "2026-03-31",
+    "--downstream",
+    "--check",
+  ]);
+  expect(result.code).toBe(0);
+  expect(start()?.body).toMatchObject({ check: true, downstream: true });
+  expect(result.out.split("\n")).toEqual([
+    "Would backfill 1 to 31 March 2026, by day: 31 slices (at most 366), 32 model runs. Nothing was started.",
+    "  daily: 31 slices. Its last slice, 2026-02-28, wrote 4 rows.",
+    "  summary: once, after what it reads.",
+  ]);
+  // Nothing to follow.
+  expect(calls.filter((call) => call.path.includes("/pipeline-runs/"))).toHaveLength(0);
+});
+
 test("a backfill's flags are checked before anything is sent", async () => {
   const said = async (args: string[]) => {
     const result = await cli(["run", "daily", ...args]);

@@ -24,7 +24,7 @@ The page is reached from the [Runs](runs) list (a model run's row, its **Open** 
 | "This model alone" or "Asked for *model*, to *models*" | What the run was asked for. A run of a model with what reads it says "Asked for *model*, and every model that reads it"; one of several models lists them. |
 | **Retry of a run** | On a run that retries another: links to that run. |
 | **Cancel run** | While the run goes. Asks "Cancel this run?" ("Models still waiting do not run. One that is running has its statement canceled, and its table keeps the rows it had.") with **Cancel run** and **Keep running**, then says "Canceled. Models that were waiting will not run." |
-| **Re-run** | A menu, once the run has ended: **Retry what failed (N models)…** and **Again, as asked…**. See below. |
+| **Re-run** | A menu, once the run has ended: **Retry what failed (N models)…** and **Again, as asked…**. See below. A backfill's says **Retry the slices that did not succeed (N slices)…**, with the models that run once after them. |
 | **Copy as curl: run this again as asked** | Copies the `POST …/pipeline-runs/<id>/retry` call with an empty `{}` body, which asks for the same request again. |
 
 Without `model_run:write`, **Cancel run**, **Re-run** and the retry buttons are disabled and the reason is written beside them.
@@ -32,6 +32,10 @@ Without `model_run:write`, **Cancel run**, **Re-run** and the retry buttons are 
 ### The failure notice
 
 A run that failed says, above the models, "Failed at *model*:" with the model's error. The model is a link to its run. If another model is chosen, **Show *model*** chooses it. A run that has an error and no failed model shows the error in a notice, in blue if the run was canceled.
+
+### A backfill's progress
+
+A backfill, a run over a range of days in slices, has a panel above the models named for its range, "Backfill, 1 to 28 February 2026, by week". It counts the slices as they end ("2 of 5 slices done, 1 failed, 2 not run", with running and waiting while it goes) and draws each model's slices as a strip, oldest first: filled for done, crossed for failed, hollow for waiting, ringed for running, dashed for not run (blocked by a slice before it, or canceled), with a legend under it. A slice's mark, chosen with a pointer, shows its run. The list below names every slice, so the keyboard reaches each one there rather than through the strip. On a phone the panel is shown as it is: a backfill's progress and history are followed at every width, and one is started from a tablet's width up, from [the pipeline graph](../build/pipeline-graph).
 
 ### The models of the run
 

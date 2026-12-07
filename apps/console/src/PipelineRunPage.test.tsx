@@ -2,7 +2,7 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PipelineRunPage } from "./pipelines/PipelineRunPage.tsx";
-import { askedFor, rangeWords } from "./pipelines/runs.ts";
+import { askedFor, rangeWords, sliceCounts, sliceCountWords } from "./pipelines/runs.ts";
 import { answer, show } from "./testing.tsx";
 
 /**
@@ -225,6 +225,54 @@ test("a backfill lists each slice by its days, draws a model once, and retries o
   await answer("Retry");
   await waitFor(() => expect(posted()).toHaveLength(1));
   expect(posted()[0]?.body).toEqual({ model: "sales/daily", slice: 1 });
+
+  // Its progress (#530): the range, the slices counted, and a strip of them, oldest first.
+  const progress = screen.getByRole("region", { name: "Backfill, 1 to 3 March 2026, by day" });
+  expect(within(progress).getByText("1 of 3 slices done, 1 failed, 1 not run")).toBeTruthy();
+  const strip = within(progress).getByRole("list", {
+    name: "The slices of sales/daily, oldest first",
+  });
+  const cells = within(strip).getAllByRole("button");
+  expect(cells.map((one) => one.getAttribute("aria-label"))).toEqual([
+    "2026-03-01: Succeeded",
+    "2026-03-02: Failed",
+    "2026-03-03: Blocked",
+  ]);
+  // Not a stop of the Tab key each: the list names every slice for the keyboard.
+  expect(cells.every((one) => one.tabIndex === -1)).toBe(true);
+  // A cell shows its slice's run.
+  fireEvent.click(cells[0] as HTMLElement);
+  await waitFor(() => expect(location.pathname).toBe(`${link}/pipeline-runs/p1/models/s0`));
+  // Re-run says the slices a retry of what failed runs.
+  fireEvent.click(screen.getByRole("button", { name: /Re-run/ }));
+  expect(
+    await screen.findByRole("menuitem", {
+      name: "Retry the slices that did not succeed (2 slices)…",
+    }),
+  ).toBeTruthy();
+});
+
+test("a backfill's slices counted as they stand", () => {
+  const one = (status: string, at: number | null = 0) => ({
+    status,
+    slice: at === null ? null : { at, from: "2026-03-01", to: "2026-03-01" },
+  });
+  const counts = sliceCounts([
+    one("succeeded"),
+    one("succeeded"),
+    one("tests_failed"),
+    one("running"),
+    one("queued"),
+    one("waiting"),
+    one("cancelled"),
+    // A model run whole, after the last slice, is not a slice.
+    one("waiting", null),
+  ]);
+  expect(counts).toEqual({ total: 7, done: 2, failed: 1, running: 1, waiting: 2, notRun: 1 });
+  expect(sliceCountWords(counts)).toBe(
+    "2 of 7 slices done, 1 failed, 1 running, 2 waiting, 1 not run",
+  );
+  expect(sliceCountWords(sliceCounts([one("succeeded")]))).toBe("1 of 1 slice done");
 });
 
 test("an incremental model's run says which rows it read and the highest value it kept (#522)", async () => {
