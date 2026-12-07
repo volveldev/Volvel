@@ -324,6 +324,16 @@ export const ERROR_CODES = {
     "The data source took too long",
     "The outside database did not answer in time. Try again, or ask it for less.",
   ),
+  source_read_only: code(
+    409,
+    "This kind of data source is read-only in this version",
+    "Its rows can be listed, filtered and read, and copied by an extract model, but not added, changed or deleted. Nothing was written. The response names the kind of database.",
+  ),
+  source_unsupported: code(
+    409,
+    "This version does not read this kind of data source",
+    "The data source names a kind of database this version of Volvel cannot read. The response names it. Nothing was read.",
+  ),
 
   // Widgets of your own.
   widget_version_changed: code(

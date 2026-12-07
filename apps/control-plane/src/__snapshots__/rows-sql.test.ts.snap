@@ -1,0 +1,446 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the SQL the row layer sends Postgres > aggregateRows: a count 1`] = `
+[
+  {
+    "parameters": [
+      "5000",
+    ],
+    "sql": "select set_config('statement_timeout', $1, true)",
+  },
+  {
+    "parameters": [
+      201,
+    ],
+    "sql": "select count(*) as "a0" from "ws_0190a6f0"."t_orders" where true limit $1",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > aggregateRows: a source's table 1`] = `
+[
+  {
+    "parameters": [
+      "5000",
+    ],
+    "sql": "select set_config('statement_timeout', $1, true)",
+  },
+  {
+    "parameters": [
+      201,
+    ],
+    "sql": "select date_trunc('day', "at", 'UTC') as "g0", max("amount") as "a0" from "public"."events" where true group by 1 order by "g0" asc nulls last limit $1",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > aggregateRows: days and years, a column counted 1`] = `
+[
+  {
+    "parameters": [
+      "5000",
+    ],
+    "sql": "select set_config('statement_timeout', $1, true)",
+  },
+  {
+    "parameters": [
+      201,
+    ],
+    "sql": "select date_trunc('day', "updated_at", 'UTC') as "g0", date_trunc('year', "due"::timestamp)::date::text as "g1", count("title") as "a0" from "ws_0190a6f0"."t_orders" where true group by 1, 2 order by "g0" asc nulls last, "g1" asc nulls last limit $1",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > aggregateRows: groups in buckets, every total, sorted 1`] = `
+[
+  {
+    "parameters": [
+      "5000",
+    ],
+    "sql": "select set_config('statement_timeout', $1, true)",
+  },
+  {
+    "parameters": [
+      true,
+      11,
+    ],
+    "sql": "select date_trunc('month', "created_at", 'UTC') as "g0", date_trunc('week', "due"::timestamp)::date::text as "g1", "status" as "g2", count(*) as "a0", sum("total") as "a1", avg("qty") as "a2", min("due")::text as "a3", max("created_at") as "a4" from "ws_0190a6f0"."t_orders" where "paid" = $1 group by 1, 2, 3 order by "a0" desc nulls last, "g2" asc nulls last, "g0" asc nulls last, "g1" asc nulls last, "g2" asc nulls last limit $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > deleteRow and deleteRows 1`] = `
+[
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "delete from "ws_0190a6f0"."t_orders" where "id" = $1",
+  },
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+      "0190a6f0-0000-7000-8000-000000000002",
+    ],
+    "sql": "delete from "ws_0190a6f0"."t_orders" where "id" in ($1, $2) returning "id" as id",
+  },
+  {
+    "parameters": [
+      "3",
+      "9007199254740993",
+    ],
+    "sql": "delete from "shop"."items" where "item_id" in ($1, $2) returning "item_id" as id",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a filter of and and or 1`] = `
+[
+  {
+    "parameters": [
+      "%50\\%\\_off\\\\%",
+      3,
+      "open",
+      "old",
+      true,
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where ("title" ilike $1 and ("qty" >= $2 or "status" in ($3, $4)) and "paid" = $5 and "total" is not null) and true order by "id" asc limit $6 offset $7",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a first page 1`] = `
+[
+  {
+    "parameters": [
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and true order by "id" asc limit $1 offset $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a list that has a value 1`] = `
+[
+  {
+    "parameters": [
+      "z",
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where "tags" @> array[$1]::text[] and true order by "id" asc limit $2 offset $3",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a page by count, sorted downwards 1`] = `
+[
+  {
+    "parameters": [
+      21,
+      40,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and true order by "total" desc nulls last, "title" asc nulls last, "id" asc limit $1 offset $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a reference by key, display or ID 1`] = `
+[
+  {
+    "parameters": [
+      [
+        "0190a6f0-0000-7000-8000-000000000001",
+      ],
+      [
+        "ACME",
+      ],
+      [
+        "acme",
+      ],
+      [
+        "Beta Ltd",
+      ],
+      [
+        "beta ltd",
+      ],
+      "0190a6f0-0000-7000-8000-000000000002",
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where (("customer" = any ($1::uuid[]) or "customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($2::text[]) or lower("vx_o"."name"::text) = any ($3::text[])))) and not ("customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."code"::text = any ($4::text[]) or lower("vx_o"."name"::text) = any ($5::text[])))) and "customer" = $6) and true order by "id" asc limit $7 offset $8",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a reference by text in the rows it points to 1`] = `
+[
+  {
+    "parameters": [
+      "%acme%",
+      "%acme%",
+      "%beta%",
+      "%beta%",
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where ("customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."name"::text ilike $1 or "vx_o"."code"::text ilike $2)) or not coalesce("customer" in (select vx_o.id from "ws_0190a6f0"."t_customers" as vx_o where ("vx_o"."name"::text ilike $3 or "vx_o"."code"::text ilike $4)), false)) and true order by "id" asc limit $5 offset $6",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a source's table after a key past 2^53 1`] = `
+[
+  {
+    "parameters": [
+      "9007199254740993",
+      6,
+    ],
+    "sql": "select "item_id" as "item_id", "label" as "label", "price" as "price" from "shop"."items" where true and "item_id" > $1 order by "item_id" asc limit $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: a source's table with no key 1`] = `
+[
+  {
+    "parameters": [
+      "x",
+      51,
+      0,
+    ],
+    "sql": "select "name" as "name", "at" at time zone 'UTC' as "at", to_jsonb("payload") as "payload", "amount"::numeric as "amount", "kind"::text as "kind", "shape"::text as "shape", "flag" as "flag" from "public"."events" where "kind" = $1 and true order by "at" desc nulls last, "name" asc nulls last, "payload"::text asc nulls last, "amount" asc nulls last, "kind" asc nulls last, "shape"::text asc nulls last, "flag" asc nulls last limit $2 offset $3",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: empty, and not empty 1`] = `
+[
+  {
+    "parameters": [
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where ("due" is null or "data" is not null) and true order by "id" asc limit $1 offset $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: text it does not contain 1`] = `
+[
+  {
+    "parameters": [
+      "%x%",
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where not coalesce("title" ilike $1, false) and true order by "id" asc limit $2 offset $3",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: the page after a list 1`] = `
+[
+  {
+    "parameters": [
+      [
+        "a",
+      ],
+      [
+        "a",
+      ],
+      "0190a6f0-0000-7000-8000-000000000001",
+      51,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and ("tags" > $1 or ("tags" = $2 and "id" > $3) or "tags" is null) order by "tags" asc nulls last, "id" asc limit $4",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: the page after a row 1`] = `
+[
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+      51,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and "id" > $1 order by "id" asc limit $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: the page after a time 1`] = `
+[
+  {
+    "parameters": [
+      "2026-01-01 00:00:00.123456+00",
+      "2026-01-01 00:00:00.123456+00",
+      "0190a6f0-0000-7000-8000-000000000001",
+      51,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner", "created_at"::text as "__sort_text" from "ws_0190a6f0"."t_orders" where true and ("created_at" > $1::timestamptz or ("created_at" = $2::timestamptz and "id" > $3) or "created_at" is null) order by "created_at" asc nulls last, "id" asc limit $4",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: the page after an empty value 1`] = `
+[
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+      51,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and ("status" is null and "id" > $1) order by "status" asc nulls last, "id" asc limit $2",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: the page after text, downwards 1`] = `
+[
+  {
+    "parameters": [
+      "Widget",
+      "Widget",
+      "0190a6f0-0000-7000-8000-000000000001",
+      51,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where true and ("title" < $1 or ("title" = $2 and "id" > $3) or "title" is null) order by "title" desc nulls last, "id" asc limit $4",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > findRows: times, to the millisecond 1`] = `
+[
+  {
+    "parameters": [
+      "2026-03-01T10:00:00.123Z",
+      "2026-03-01T10:00:00.123Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-01T10:00:00.000Z",
+      "2026-03-02T10:00:00.000Z",
+      "2026-03-02T10:00:00.000Z",
+      "2026-04-01",
+      51,
+      0,
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where (("created_at" >= $1::timestamptz and "created_at" < ($2::timestamptz + interval '1 millisecond')) and ("created_at" < $3::timestamptz or "created_at" >= ($4::timestamptz + interval '1 millisecond')) and "updated_at" >= ($5::timestamptz + interval '1 millisecond') and "updated_at" >= $6::timestamptz and "updated_at" < $7::timestamptz and "updated_at" < ($8::timestamptz + interval '1 millisecond') and (("created_at" >= $9::timestamptz and "created_at" < ($10::timestamptz + interval '1 millisecond')) or ("created_at" >= $11::timestamptz and "created_at" < ($12::timestamptz + interval '1 millisecond'))) and "due" < $13) and true order by "id" asc limit $14 offset $15",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > getRow and countRows 1`] = `
+[
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where "id" = $1",
+  },
+  {
+    "parameters": [
+      "42",
+    ],
+    "sql": "select "item_id" as "item_id", "label" as "label", "price" as "price" from "shop"."items" where "item_id" = $1",
+  },
+  {
+    "parameters": [],
+    "sql": "select count(*) as n from "ws_0190a6f0"."t_orders"",
+  },
+  {
+    "parameters": [],
+    "sql": "select count(*) as n from "public"."events"",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > insertRows 1`] = `
+[
+  {
+    "parameters": [
+      "00000000-0000-7000-8000-00000000000a",
+      "One",
+      "open",
+      [
+        "a",
+        "b",
+      ],
+      "2026-01-31",
+      "{"a":1}",
+      "0190a6f0-0000-7000-8000-000000000001",
+      "00000000-0000-7000-8000-00000000000a",
+      "Two",
+      2.5,
+      false,
+      "0190a6f0-0000-7000-8000-000000000002",
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "insert into "ws_0190a6f0"."t_orders" ("id", "title", "status", "tags", "total", "qty", "due", "data", "paid", "customer", "photo", "owner") values ($1, $2, $3, $4::text[], default, default, $5, $6::jsonb, default, default, default, $7), ($8, $9, default, default, $10, default, default, default, $11, $12, default, $13) returning "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner"",
+  },
+  {
+    "parameters": [
+      "x",
+      "2026-01-01T00:00:00.000Z",
+      true,
+    ],
+    "sql": "insert into "public"."events" ("name", "at", "kind", "flag") values ($1, $2, default, $3) returning "name" as "name", "at" at time zone 'UTC' as "at", to_jsonb("payload") as "payload", "amount"::numeric as "amount", "kind"::text as "kind", "shape"::text as "shape", "flag" as "flag"",
+  },
+]
+`;
+
+exports[`the SQL the row layer sends Postgres > updateRow 1`] = `
+[
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where "id" = $1",
+  },
+  {
+    "parameters": [
+      "New",
+      "[1]",
+      [
+        "b",
+      ],
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "update "ws_0190a6f0"."t_orders" set "title" = $1, "data" = $2::jsonb, "tags" = $3::text[], updated_at = now() where "id" = $4 returning "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner"",
+  },
+  {
+    "parameters": [
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "select "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner" from "ws_0190a6f0"."t_orders" where "id" = $1",
+  },
+  {
+    "parameters": [
+      "shut",
+      "0190a6f0-0000-7000-8000-000000000001",
+    ],
+    "sql": "update "ws_0190a6f0"."t_orders" set "status" = $1, updated_at = now() where "id" = $2 returning "id" as "id", "created_at" as "created_at", "updated_at" as "updated_at", "title" as "title", "status" as "status", "tags" as "tags", "total" as "total", "qty" as "qty", "due"::text as "due", "data" as "data", "paid" as "paid", "customer" as "customer", "photo" as "photo", "owner" as "owner"",
+  },
+  {
+    "parameters": [
+      "Pen",
+      1.25,
+      "7",
+    ],
+    "sql": "update "shop"."items" set "label" = $1, "price" = $2 where "item_id" = $3 returning "item_id" as "item_id", "label" as "label", "price" as "price"",
+  },
+  {
+    "parameters": [
+      "7",
+    ],
+    "sql": "select "item_id" as "item_id", "label" as "label", "price" as "price" from "shop"."items" where "item_id" = $1",
+  },
+]
+`;
