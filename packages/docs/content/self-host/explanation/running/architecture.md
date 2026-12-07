@@ -23,13 +23,14 @@ The control plane never runs a tenant's code. A script runs on a worker, in a pr
 
 ## One image, three programs
 
-The image `volvel/volvel` holds three entry points. They differ only in what they start.
+The image `volvel/volvel` holds two entry points. They differ only in what they start.
 
 | Program | Started as | Used for |
 | --- | --- | --- |
 | The control plane | `volvel-start dist/main.js` (the image's default command), port 8080, user `node` | Every instance. |
 | The worker host | `volvel-worker-host` | An instance that starts workers for tenants (`MANAGED_WORKERS=host`, the Compose default). |
-| A standalone worker | `node node_modules/@volvel/worker/dist/bin.js` | A worker you run in another network. |
+
+A standalone worker, which you run in another network, has an image of its own, `volvel/worker`, published with each release at the same version. It holds the worker alone, runs as `node`, and its program is the worker (`deploy/worker/compose.yaml` runs it).
 
 `volvel-start` runs the control plane on `node-cp`, a copy of Node that holds `CAP_SETUID` and `CAP_SETGID`. Where the container may not switch users, it runs it on plain Node instead.
 

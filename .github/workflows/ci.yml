@@ -267,6 +267,13 @@ jobs:
       - name: Rehearse the release
         if: needs.scope.outputs.release == 'true'
         run: node scripts/release-check.mjs
+      # And both images built as release.yml builds them, pushed nowhere.
+      - name: Rehearse the release's images
+        if: needs.scope.outputs.release == 'true'
+        run: |
+          docker build -t volvel/volvel:rehearsal .
+          docker build --target worker -t volvel/worker:rehearsal .
+          node scripts/release-images.mjs rehearsal
 
   unit:
     name: Unit tests (Postgres ${{ matrix.postgres }}, ${{ matrix.shard == 'changed' && 'what the change reaches' || format('shard {0} of {1}', matrix.shard, matrix.of) }})
@@ -410,6 +417,37 @@ jobs:
           docker compose -f deploy/compose/compose.yaml restart control-plane
           docker compose -f deploy/compose/compose.yaml up -d --wait
           docker compose -f deploy/compose/compose.yaml logs control-plane | grep -c "database is up to date"
+      # The worker's own image (volvel/worker), on the stages the stack's build left in the cache: a
+      # broken stage fails here. It holds the worker alone, and comes online with a credential.
+      - name: The worker's image builds and holds the worker alone
+        run: |
+          docker build --target worker -t volvel/worker:local .
+          node scripts/release-images.mjs local
+      - name: A worker from it comes online
+        run: |
+          . deploy/compose/.env
+          jar="$(mktemp)"
+          api() { curl -fsS -b "$jar" -c "$jar" -H 'content-type: application/json' -H 'origin: http://127.0.0.1:8080' "$@"; }
+          api -d "{\"email\":\"$BOOTSTRAP_ADMIN_EMAIL\",\"password\":\"$BOOTSTRAP_ADMIN_PASSWORD\"}" \
+            http://127.0.0.1:8080/api/v1/auth/sign-in/email > /dev/null
+          tenant=$(api -d '{"name":"Clinic","slug":"clinic","addCreator":true}' http://127.0.0.1:8080/api/v1/tenants | jq -r .id)
+          token=$(api -d '{"name":"clinic-network"}' "http://127.0.0.1:8080/api/v1/tenants/${tenant}/worker-credentials" | jq -r .token)
+          # The runner's user is not uid 1000, the image's: the file is made readable to it.
+          printf '%s\n' "$token" > deploy/worker/worker-token
+          chmod 644 deploy/worker/worker-token
+          printf 'VOLVEL_URL=http://127.0.0.1:8080\nVOLVEL_VERSION=local\n' > deploy/worker/.env
+          docker compose -f deploy/worker/compose.yaml -f - up -d <<'YAML'
+          services:
+            worker:
+              network_mode: host
+          YAML
+          for i in $(seq 1 60); do
+            online=$(api "http://127.0.0.1:8080/api/v1/tenants/${tenant}/workers" | jq '[.items[] | select(.managed == false)] | length')
+            if [ "${online}" -ge 1 ]; then echo "Online after ${i} s."; exit 0; fi
+            sleep 1
+          done
+          docker compose -f deploy/worker/compose.yaml logs
+          exit 1
       - name: Logs
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs

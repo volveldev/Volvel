@@ -1,6 +1,6 @@
 ---
 title: Build the image from source
-description: "Build the Volvel image from a copy of the repository, name it, and use it for Compose, a standalone worker or a transfer to another machine."
+description: "Build the Volvel image from a copy of the repository, name it, and use it for Compose or a transfer to another machine."
 subjects: [install]
 ---
 
@@ -34,7 +34,7 @@ By the end you will have a local image, `volvel/volvel:docs` or a name you choos
 
 ## The result
 
-The image holds the control plane, the worker host and the standalone worker. See [How an instance is put together](../../explanation/running/architecture). Without `VOLVEL_IMAGE`, `docker compose up` builds the image itself and names it `volvel/volvel:local`, from the repository above the Compose folder.
+The image holds the control plane and the worker host. A standalone worker has an image of its own, built from the same Dockerfile with `docker build --target worker -t volvel/worker:docs .`; see [Run a standalone worker in another network](run-a-standalone-worker). See [How an instance is put together](../../explanation/running/architecture). Without `VOLVEL_IMAGE`, `docker compose up` builds the image itself and names it `volvel/volvel:local`, from the repository above the Compose folder.
 
 ## If it does not work
 

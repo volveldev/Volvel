@@ -61,7 +61,13 @@ describe("every workflow", () => {
 
 test("the image's base is named by digest", () => {
   const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
-  const bases = [...dockerfile.matchAll(/^FROM\s+(\S+)/gim)].map((match) => match[1]);
+  // A stage may start from an earlier stage, by its name (the worker's image starts from `build`).
+  const stages = new Set(
+    [...dockerfile.matchAll(/^FROM\s+\S+\s+AS\s+(\S+)/gim)].map((match) => match[1]),
+  );
+  const bases = [...dockerfile.matchAll(/^FROM\s+(\S+)/gim)]
+    .map((match) => match[1])
+    .filter((base) => !stages.has(base));
   expect(bases.length).toBeGreaterThan(0);
   for (const base of bases) expect(base).toMatch(/@sha256:[0-9a-f]{64}$/);
 });

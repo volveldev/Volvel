@@ -3,6 +3,8 @@
 //
 //   node scripts/third-party-notices.mjs [--out FILE]   write the notices (default: THIRD_PARTY_NOTICES.md)
 //   node scripts/third-party-notices.mjs --check        fail when a shipped dependency has no license text
+//   node scripts/third-party-notices.mjs --filter @volvel/worker... --out FILE
+//                                                        only what one package carries (the worker's image)
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BY_NAME, listLicenses } from "./check-licenses.mjs";
@@ -169,7 +171,10 @@ export function missingLicenseText(entries) {
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const entries = collectEntries(listLicenses("--prod"));
+  const filterAt = args.indexOf("--filter");
+  const entries = collectEntries(
+    listLicenses("--prod", filterAt >= 0 ? args[filterAt + 1] : undefined),
+  );
   if (args.includes("--check")) {
     const missing = missingLicenseText(entries);
     if (missing.length > 0) {
