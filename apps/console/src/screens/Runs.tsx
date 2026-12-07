@@ -781,7 +781,7 @@ export function RunsWorkbench({
       wide: "tablet",
       width: "3xl:w-[20rem]",
       cell: (one) => (
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5">
           <KindIcon kind={one.kind} />
           <Link
             to={pageOf(link, one)}
@@ -789,6 +789,17 @@ export function RunsWorkbench({
           >
             <Truncate mode="middle">{one.target}</Truncate>
           </Link>
+          {one.range ? (
+            // A backfill is one row, with its range (decision 0019 §7), under what it ran: at every
+            // width, and whatever it ended in (#530).
+            <span
+              className="basis-full text-meta text-ink-muted"
+              title={`Backfill, ${rangeWords(one.range)}`}
+              data-backfill-range=""
+            >
+              Backfill, {rangeWords(one.range)}
+            </span>
+          ) : null}
           {one.tags.map((tag) => (
             <button
               key={tag}
@@ -821,11 +832,6 @@ export function RunsWorkbench({
         ) : one.outputSummary ? (
           <span className="font-mono text-code text-ink-muted" title={one.outputSummary}>
             {one.outputSummary}
-          </span>
-        ) : one.range ? (
-          // A backfill is one row, with its range (decision 0019 §7).
-          <span className="text-ink-muted" title={`Backfill, ${rangeWords(one.range)}`}>
-            Backfill, {rangeWords(one.range)}
           </span>
         ) : (
           <span className="text-ink-subtle">—</span>

@@ -90,7 +90,13 @@ export function sliceWrites(node: PipelineNode, grain: SliceGrain): ReactNode {
       return (
         <>
           Each slice reads the rows whose {by} is in its days and merges them on{" "}
-          {listOf(node.mergeKey ?? [])}: rows outside the range are kept.
+          {(node.mergeKey ?? []).map((key, at, all) => (
+            <span key={key}>
+              {at === 0 ? "" : at === all.length - 1 ? " and " : ", "}
+              <Code>{key}</Code>
+            </span>
+          ))}
+          : rows outside the range are kept.
         </>
       );
     case "history":
@@ -112,17 +118,18 @@ export function sliceWrites(node: PipelineNode, grain: SliceGrain): ReactNode {
 }
 
 /** The rows a model's last comparable run wrote, as a guide, and about how many in all. */
-export function guideWords(last: BackfillPlan["models"][number]["last"], slices: number): string {
+export function guideWords(
+  last: BackfillPlan["models"][number]["last"],
+  slices: number,
+  grain: SliceGrain,
+): string {
   if (!last) return "It has not run yet, so there is no guide to how many rows a slice writes.";
   const what = last.slice
-    ? `Its last slice ${last.grain ? `by ${last.grain}` : ""}, ${sliceDays(last.slice)},`.replace(
-        "  ",
-        " ",
-      )
+    ? `Its last slice${last.grain ? ` by ${last.grain}` : ""}, ${sliceDays(last.slice)},`
     : "Its last run";
   const wrote = `${what} wrote ${counted(last.written, "row")}.`;
-  // A slice of the same grain says about how many the whole range writes; a whole run does not.
-  return last.slice && slices > 1
+  // Only a slice of the same grain says about how many the whole range writes.
+  return last.slice && last.grain === grain && slices > 1 && last.written > 0
     ? `${wrote} As a guide, ${counted(slices, "slice")} like it write ${roughlyCounted(last.written * slices, "row")}.`
     : wrote;
 }
@@ -461,7 +468,9 @@ function BackfillForm({
                           {counted(one.slices, "slice")}.{" "}
                           {sliceWrites(model, plan.range?.slice ?? slice)}
                         </span>
-                        <span className="text-ink-muted">{guideWords(one.last, one.slices)}</span>
+                        <span className="text-ink-muted">
+                          {guideWords(one.last, one.slices, plan.range?.slice ?? slice)}
+                        </span>
                       </span>
                     ),
                   };

@@ -13,7 +13,7 @@ test("the quick picks are the 7 days before today and the last calendar month, i
 });
 
 test("the guide is the last comparable run, and about the range's rows for a slice", () => {
-  expect(guideWords(null, 31)).toBe(
+  expect(guideWords(null, 31, "day")).toBe(
     "It has not run yet, so there is no guide to how many rows a slice writes.",
   );
   const last = {
@@ -23,10 +23,15 @@ test("the guide is the last comparable run, and about the range's rows for a sli
     grain: "day" as const,
     finishedAt: null,
   };
-  expect(guideWords(last, 31)).toBe(
+  expect(guideWords(last, 31, "day")).toBe(
     "Its last slice by day, 2026-02-28, wrote 1,204 rows. As a guide, 31 slices like it write about 37,000 rows.",
   );
-  expect(guideWords({ ...last, slice: null, grain: null }, 31)).toBe(
+  expect(guideWords({ ...last, slice: null, grain: null }, 31, "day")).toBe(
     "Its last run wrote 1,204 rows.",
+  );
+  // A slice of another grain, or one that wrote nothing, is no guide to the range.
+  expect(guideWords(last, 5, "week")).toBe("Its last slice by day, 2026-02-28, wrote 1,204 rows.");
+  expect(guideWords({ ...last, written: 0 }, 31, "day")).toBe(
+    "Its last slice by day, 2026-02-28, wrote 0 rows.",
   );
 });
