@@ -12,6 +12,7 @@ import { workspaceModelGraph } from "../kernel/models.js";
 import { modelPartitions, PARTITIONS_MOST } from "../kernel/partitions.js";
 import {
   cancelPipelineRun,
+  checkPipelineRun,
   coveredBy,
   modelInputsChanged,
   retryPipelineRun,
@@ -85,6 +86,48 @@ const Grain = Type.Union([Type.Literal("day"), Type.Literal("week"), Type.Litera
   description: "`day`, `week` (Monday to Sunday) or `month`, cut at midnight UTC.",
 });
 const Range = Type.Object({ from: Day, to: Day, slice: Grain });
+
+/** What a run would run, answered to a check (`check: true`) with nothing started (#530). */
+const PlanSchema = Type.Object({
+  range: Type.Union([Range, Type.Null()], {
+    description:
+      "A backfill's range as it would run: a partitioned model's widened to whole partitions. Null for a run that is not a backfill.",
+  }),
+  slices: Type.Integer({ description: "How many slices the range is cut into; 0 for no range." }),
+  most: Type.Integer({
+    description: "The most slices one backfill may have on this instance (`BACKFILL_SLICES_MOST`).",
+  }),
+  modelRuns: Type.Integer({ description: "The model runs it would make, every slice counted." }),
+  words: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "A backfill in words, as the assistant says it before one starts: paths and days are set in backticks. Null for a run that is not a backfill.",
+  }),
+  models: Type.Array(
+    Type.Object({
+      path: Type.String(),
+      slices: Type.Union([Type.Integer(), Type.Null()], {
+        description: "How many of its slices run; null for a model that runs once, whole.",
+      }),
+      paused: Type.Boolean({ description: "A pause holds it, so it would be skipped." }),
+      last: Type.Union(
+        [
+          Type.Object({
+            written: Type.Integer({ description: "Rows it added, changed and removed." }),
+            given: Type.Integer({ description: "Rows its SELECT gave." }),
+            slice: Type.Union([Type.Object({ from: Day, to: Day }), Type.Null()]),
+            grain: Type.Union([Grain, Type.Null()]),
+            finishedAt: NullableTime,
+          }),
+          Type.Null(),
+        ],
+        {
+          description:
+            "Its last comparable run, as a guide: its last slice of the same grain, or else its last run that succeeded. Null when it has none.",
+        },
+      ),
+    }),
+  ),
+});
 
 export const PipelineRunSchema = Type.Object({
   id: Id,
@@ -463,7 +506,11 @@ export const pipelineRoutes =
             "the instance says otherwise) is refused.\n\n" +
             "A partitioned model is backfilled by its partitions (decision 0021): its slice is " +
             "its grain, which `slice` may leave out and may not change, and the range is widened " +
-            "to whole partitions. A range before what its `keep` keeps is refused.",
+            "to whole partitions. A range before what its `keep` keeps is refused.\n\n" +
+            "With `check`, nothing starts: the request is checked as a start would be, refused " +
+            "in the same words, and answered (200) with what it would run: the range as it " +
+            "would run, its slices, each model with how many of its slices run, and the rows " +
+            "the model's last comparable run wrote, as a guide.",
           tags: ["pipelines"],
           params: WorkspaceParams,
           body: Type.Object({
@@ -493,8 +540,17 @@ export const pipelineRoutes =
                   "A full refresh: each model reads every row, and its table is replaced whole, whatever its write mode. For an incremental model after a change to its SQL; past `MODEL_ROWS_MOST` rows it fails, and the model is backfilled instead.",
               }),
             ),
+            check: Type.Optional(
+              Type.Boolean({
+                description:
+                  "Start nothing: check the request, and say what it would run. The console's backfill dialog says it before a backfill starts.",
+              }),
+            ),
           }),
-          response: { 201: Type.Object({ pipelineRun: PipelineRunSchema }) },
+          response: {
+            200: Type.Object({ plan: PlanSchema }),
+            201: Type.Object({ pipelineRun: PipelineRunSchema }),
+          },
         },
       },
       async ({ ctx, params, body, headers }, reply) => {
@@ -512,6 +568,30 @@ export const pipelineRoutes =
             }
           : undefined;
         const toModels = body.to;
+        if (body.check) {
+          const plan = await checkPipelineRun(kernel, {
+            workspaceId: params.w,
+            models: [body.model],
+            ...(body.downstream ? { downstream: true } : {}),
+            ...(toModels ? { to: toModels } : {}),
+            ...(range ? { range } : {}),
+            trigger: { type: "manual" },
+            startedBy: { type: ctx.principal.type, id: ctx.principal.id },
+            from,
+            ...(body.full ? { fullRefresh: true } : {}),
+          });
+          // A check is asked with a body, so it is a POST, and it leaves nothing behind.
+          ctx.mutated = true;
+          return reply.code(200).send({
+            plan: {
+              ...plan,
+              models: plan.models.map((one) => ({
+                ...one,
+                last: one.last ? { ...one.last, finishedAt: isoOrNull(one.last.finishedAt) } : null,
+              })),
+            },
+          });
+        }
         let id = "";
         await ctx.mutate(async (_trx, audit) => {
           id = await runModels(kernel, {

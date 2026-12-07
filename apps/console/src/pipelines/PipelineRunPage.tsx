@@ -47,8 +47,10 @@ import { NotFound } from "../screens/NotFound.tsx";
 import { RunHeader } from "../screens/RunPage.tsx";
 import { type PipelineRetry, pipelineAgain, pipelineAgainCurl } from "../screens/runAgain.ts";
 import { useStreamConnected } from "../stream.ts";
+import { BackfillProgress } from "./BackfillProgress.tsx";
 import { rowsWritten, startedBy, TestResultItem, testsSaid } from "./DerivedTable.tsx";
 import type { DrawnGraph } from "./graph.ts";
+import { usePartitionRuns } from "./ModelBackfill.tsx";
 import { folderOf } from "./model.ts";
 import { PartitionGrid } from "./PartitionGrid.tsx";
 import { FitsWhenChanged, usePipelineLayout } from "./PipelineGraph.tsx";
@@ -57,6 +59,7 @@ import {
   askedFor,
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
+  MODEL_RUN_RETRIED,
   type ModelRun,
   modelRunName,
   modelRunsNamed,
@@ -124,6 +127,8 @@ function PipelineRunView({
     () => (found.data ? gridOfRun(found.data.pipelineRun, found.data.modelRuns) : undefined),
     [found.data],
   );
+  // A range of its cells is a backfill of it, in the backfill's sheet (#530).
+  const runs = usePartitionRuns(root, link, grid?.rows[0]?.model);
 
   if (found.error?.status === 404 && !found.data) {
     return <NotFound home={`${link}/runs?kind=model`} homeLabel="Go to the runs of models" />;
@@ -179,6 +184,12 @@ function PipelineRunView({
       ) : run.error ? (
         <Notice tone={run.status === "cancelled" ? "info" : "danger"}>{run.error}</Notice>
       ) : null}
+      {/* A backfill's slices counted as they end (#530); drawn in the Slices view (#529). */}
+      <BackfillProgress
+        run={run}
+        modelRuns={modelRuns}
+        onShowSlices={grid && view !== "slices" ? () => setView("slices") : undefined}
+      />
       {/* From 1920 px the cascade stands beside the model run chosen. */}
       <div className="flex flex-col gap-4 3xl:grid 3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 3xl:items-start">
         <div className="min-w-0">
@@ -234,7 +245,9 @@ function PipelineRunView({
                                 {run.range ? rangeWords(run.range) : null}, newest first
                               </span>
                             }
+                            onRun={runs.onRun}
                           />
+                          {runs.sheets}
                         </div>
                       ),
                     },
@@ -278,6 +291,16 @@ function PipelineRunHeader({
   const may = useNeeds({ base: root, permission: "model_run:write", what: "this run" });
   const live = run.finishedAt === null;
   const retried = retriedModels(modelRuns);
+  // A backfill's retry runs only the slices that did not succeed (decision 0019 §8): said so.
+  const retriedRuns = modelRuns.filter((one) => MODEL_RUN_RETRIED.includes(one.status));
+  const retriedSlices = retriedRuns.filter((one) => one.slice).length;
+  const retriedWhole = retriedRuns.length - retriedSlices;
+  const retryLabel =
+    run.range && retriedSlices > 0
+      ? `Retry the slices that did not succeed (${counted(retriedSlices, "slice")}${
+          retriedWhole > 0 ? ` and ${counted(retriedWhole, "model")}` : ""
+        })`
+      : `Retry what failed (${counted(retried.length, "model")})`;
   const started = (next: string) => navigate(`${link}/pipeline-runs/${next}`);
   const again = (choice: PipelineRetry, models?: string[]) =>
     pipelineAgain({ root, id: run.id, target: run.model, models, started }, choice);
@@ -319,7 +342,9 @@ function PipelineRunHeader({
                     ? [
                         {
                           key: "retry",
-                          label: "Retry what failed",
+                          label: run.range
+                            ? "Retry the slices that did not succeed"
+                            : "Retry what failed",
                           icon: RotateCcw,
                           run: () => again({ only: "failed" }, retried),
                         },
@@ -402,7 +427,7 @@ function PipelineRunHeader({
                     ...(retried.length > 0
                       ? [
                           {
-                            label: `Retry what failed (${counted(retried.length, "model")})…`,
+                            label: `${retryLabel}…`,
                             onSelect: () => void again({ only: "failed" }, retried),
                           },
                         ]

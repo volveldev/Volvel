@@ -172,7 +172,7 @@ export async function modelRunner(
         permission: "model_run:write",
         describe: () => ({
           summary: plan
-            ? backfillWords(path, range as BackfillRange, plan)
+            ? backfillWords(path, plan.range, plan)
             : after.length === 0
               ? `Run the model \`${path}\`: it writes its table again.`
               : `Run the model \`${path}\`, then ${after.length === 1 ? "the model" : `the ${after.length} models`} ${downstream ? (after.length === 1 ? "that reads it" : "that read it") : "on the way to the models named"}: ${listed(after)}. Each writes its table again.`,

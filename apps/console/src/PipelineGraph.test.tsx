@@ -52,6 +52,9 @@ let status: unknown = { runsAtOnce: 4, pausedFolders: [], models: [] };
 let statusFails = false;
 let posted: { path: string; method: string; body: unknown }[] = [];
 let runRefusal: { status: number; message: string } | undefined;
+/** The deployed body of sales/daily beyond its triggers and tests, and what a check answers. */
+let dailyBody: Record<string, unknown> = {};
+let checkAnswer: { status: number; body: unknown } | undefined;
 
 const fact = (path: string, over: Record<string, unknown> = {}) => ({
   path,
@@ -84,6 +87,8 @@ beforeEach(() => {
   statusFails = false;
   posted = [];
   runRefusal = undefined;
+  dailyBody = {};
+  checkAnswer = undefined;
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: wide && query.includes("min-width"),
     media: query,
@@ -99,6 +104,9 @@ beforeEach(() => {
         method,
         body: init?.body ? JSON.parse(init.body as string) : undefined,
       });
+      const asked = init?.body ? JSON.parse(init.body as string) : {};
+      if (path === `${api}/models/run` && asked.check && checkAnswer)
+        return new Response(JSON.stringify(checkAnswer.body), { status: checkAnswer.status });
       if (path === `${api}/models/run` && runRefusal)
         return new Response(JSON.stringify({ code: "refused", title: runRefusal.message }), {
           status: runRefusal.status,
@@ -127,6 +135,7 @@ beforeEach(() => {
                     body: {
                       triggers: [{ type: "inputs" }],
                       tests: [{ type: "not_null", column: "day" }],
+                      ...dailyBody,
                     },
                   },
                 ],
@@ -271,6 +280,128 @@ test("running one model alone asks for that model only, and a refusal is said in
   fireEvent.click(within(sheet).getByRole("button", { name: "Run" }));
   expect(await within(sheet).findByText(/paused by its workspace/)).toBeTruthy();
   expect(posted[0]?.body).toEqual({ model: "sales/daily" });
+});
+
+test("a backfill says what it would run before it starts, refuses in the instance's words, and keeps what was typed (#530)", async () => {
+  wide = true;
+  dailyBody = { incremental: { by: "day" } };
+  const plan = (slices: number, slice = "day") => ({
+    status: 200,
+    body: {
+      plan: {
+        range: { from: "2026-03-01", to: "2026-03-31", slice },
+        slices,
+        most: 366,
+        modelRuns: slices + 1,
+        words: `Backfill the model \`sales/daily\` from 2026-03-01 to 2026-03-31: ${slices} slices of a ${slice}, each a run of its own, oldest first, that writes the rows of its days again. Then \`sales/weekly\` runs once, after the last slice. ${slices + 1} model runs in all.`,
+        models: [
+          {
+            path: "sales/daily",
+            slices,
+            paused: false,
+            last: {
+              written: 40,
+              given: 40,
+              slice: { from: "2026-02-28", to: "2026-02-28" },
+              grain: "day",
+              finishedAt: "2026-12-04T10:00:00Z",
+            },
+          },
+          { path: "sales/weekly", slices: null, paused: false, last: null },
+        ],
+      },
+    },
+  });
+  checkAnswer = plan(31);
+  history.replaceState(null, "", "/?view=list&model=sales/daily");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
+  // Only an incremental model has days to backfill.
+  fireEvent.click(await within(drawer).findByRole("button", { name: "Backfill…" }));
+  const sheet = await screen.findByRole("dialog", { name: "Backfill sales/daily" });
+  // The focus starts on its first day (POLISH-007).
+  await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByLabelText("From")));
+  // What it would run is the instance's answer to a check, said before it starts.
+  // In the words the assistant's card says (#531), paths set as code.
+  const summary = await waitFor(() => {
+    const found = sheet.querySelector("[data-backfill-summary]");
+    if (!found?.textContent?.includes("31 slices of a day")) throw new Error("not yet");
+    return found;
+  });
+  expect(summary.textContent).toBe(
+    "Backfill the model sales/daily from 2026-03-01 to 2026-03-31: 31 slices of a day, each a run of its own, oldest first, that writes the rows of its days again. Then sales/weekly runs once, after the last slice. 32 model runs in all. A slice that does not succeed stops the slices after it, and a retry runs only those.",
+  );
+  expect(within(summary as HTMLElement).getByText("sales/daily").tagName).toBe("CODE");
+  expect(
+    within(sheet).getByText("At most 366 slices in one backfill, on this instance."),
+  ).toBeTruthy();
+  const impact = within(sheet).getByRole("region", { name: "What this changes" });
+  expect(impact.textContent).toContain("This backfill changes");
+  expect(impact.textContent).toContain("Each slice replaces the rows whose day is in its days");
+  expect(impact.textContent).toContain(
+    "Its last slice by day, 2026-02-28, wrote 40 rows. As a guide, 31 slices like it write",
+  );
+  const checks = () => posted.filter((one) => (one.body as { check?: boolean }).check);
+  expect(checks().at(-1)?.body).toMatchObject({ model: "sales/daily", slice: "day", check: true });
+
+  // Downstream and another slice are checked again.
+  checkAnswer = plan(5, "week");
+  fireEvent.click(within(sheet).getByRole("checkbox", { name: "With what reads it" }));
+  fireEvent.change(within(sheet).getByRole("combobox", { name: /Slice/ }), {
+    target: { value: "week" },
+  });
+  await waitFor(() =>
+    expect(checks().at(-1)?.body).toMatchObject({ downstream: true, slice: "week" }),
+  );
+  await waitFor(() =>
+    expect(sheet.querySelector("[data-backfill-summary]")?.textContent).toContain(
+      "5 slices of a week",
+    ),
+  );
+
+  // A range past the limit is refused there, the limit named, and nothing can start.
+  checkAnswer = {
+    status: 400,
+    body: {
+      status: 400,
+      detail:
+        "From 2026-01-01 to 2027-12-31 by week is 400 slices, more than the 366 one backfill may have (BACKFILL_SLICES_MOST).",
+    },
+  };
+  fireEvent.click(within(sheet).getByRole("button", { name: "Last month" }));
+  expect(await within(sheet).findByText(/more than the 366 one backfill may have/)).toBeTruthy();
+  expect(
+    (within(sheet).getByRole("button", { name: "Backfill" }) as HTMLButtonElement).disabled,
+  ).toBe(true);
+
+  // A start refused keeps the choices made and says why in the sheet.
+  checkAnswer = plan(5, "week");
+  fireEvent.click(within(sheet).getByRole("button", { name: "Last 7 days" }));
+  const start = await within(sheet).findByRole("button", { name: /Backfill 5 slices/ });
+  runRefusal = { status: 409, message: "A run of the model is already waiting to start." };
+  fireEvent.click(start);
+  expect(await within(sheet).findByText(/already waiting to start/)).toBeTruthy();
+  const last = posted.filter((one) => !(one.body as { check?: boolean }).check).at(-1);
+  expect(last?.body).toMatchObject({ model: "sales/daily", downstream: true, slice: "week" });
+  expect((last?.body as { check?: boolean } | undefined)?.check).toBeUndefined();
+  expect(
+    (within(sheet).getByRole("checkbox", { name: "With what reads it" }) as HTMLInputElement)
+      .checked,
+  ).toBe(true);
+
+  // Started, it opens the backfill's run, where its slices are followed.
+  runRefusal = undefined;
+  fireEvent.click(within(sheet).getByRole("button", { name: /Backfill 5 slices/ }));
+  await waitFor(() => expect(location.pathname).toBe(`${link}/pipeline-runs/pr9`));
+});
+
+test("a model that does not read new rows offers no backfill", async () => {
+  wide = true;
+  history.replaceState(null, "", "/?view=list&model=sales/daily");
+  show(<PipelineGraph root={root} link={link} editable />);
+  const drawer = await screen.findByRole("complementary", { name: "The model chosen" });
+  await within(drawer).findByRole("button", { name: "Run…" });
+  expect(within(drawer).queryByRole("button", { name: "Backfill…" })).toBeNull();
 });
 
 test("a model held by its folder offers to resume the folder", async () => {

@@ -139,6 +139,41 @@ export function toModels(given: string[] | undefined): string[] {
     .filter((one) => one !== "");
 }
 
+/** What a check answers: what the run would run, with nothing started. */
+interface Plan {
+  range: Range | null;
+  slices: number;
+  most: number;
+  modelRuns: number;
+  models: {
+    path: string;
+    slices: number | null;
+    paused: boolean;
+    last: { written: number; slice: { from: string; to: string } | null } | null;
+  }[];
+}
+
+/** A check's answer, a line for the run and one for each model. */
+export function planLines(plan: Plan): string[] {
+  const runs = plan.modelRuns === 1 ? "1 model run" : `${plan.modelRuns} model runs`;
+  const head = plan.range
+    ? `Would backfill ${rangeLine(plan.range)}: ${plan.slices === 1 ? "1 slice" : `${plan.slices} slices`} (at most ${plan.most}), ${runs}. Nothing was started.`
+    : `Would run ${runs}. Nothing was started.`;
+  return [
+    head,
+    ...plan.models.map((one) => {
+      const how =
+        one.slices === null
+          ? "once, after what it reads"
+          : `${one.slices === 1 ? "1 slice" : `${one.slices} slices`}`;
+      const last = one.last
+        ? ` Its last ${one.last.slice ? `slice, ${one.last.slice.from === one.last.slice.to ? one.last.slice.from : `${one.last.slice.from} to ${one.last.slice.to}`},` : "run"} wrote ${one.last.written} ${one.last.written === 1 ? "row" : "rows"}.`
+        : "";
+      return `  ${one.path}: ${how}${one.paused ? ", paused, so skipped" : ""}.${last}`;
+    }),
+  ];
+}
+
 /** The slices a backfill may be cut into. */
 const SLICES = ["day", "week", "month"];
 
@@ -163,6 +198,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       from: { type: "string" },
       until: { type: "string" },
       slice: { type: "string" },
+      check: { type: "boolean" },
     },
   });
   const [model, ...extra] = positionals;
@@ -204,6 +240,7 @@ export async function runModel(args: string[], io: Io): Promise<number> {
       ...(range ? { range: { from: range.from, to: range.to } } : {}),
       ...(range && values.slice !== undefined ? { slice: range.slice } : {}),
       ...(values["full-refresh"] ? { full: true } : {}),
+      ...(values.check ? { check: true } : {}),
     },
   });
   if (started.status === 404 && started.body?.code === "not_found") {
@@ -214,6 +251,13 @@ export async function runModel(args: string[], io: Io): Promise<number> {
     );
   }
   if (started.status >= 300) throw refusal(started, `run ${model}`);
+  // A check starts nothing: it says what the run would run, as the console's dialog does (#530).
+  if (values.check) {
+    const plan = started.body.plan as Plan;
+    if (values.json) io.out(JSON.stringify({ plan }));
+    else for (const line of planLines(plan)) io.out(line);
+    return 0;
+  }
   const first = started.body.pipelineRun as PipelineRun;
   if (!values.json) {
     // What it runs: the models asked for, and with `--downstream` or `--to`, the others too.

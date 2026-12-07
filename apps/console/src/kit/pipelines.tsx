@@ -742,6 +742,7 @@ export type ImpactAction =
   | "run"
   | "run_downstream"
   | "full_refresh"
+  | "backfill"
   | "deploy"
   | "rename";
 
@@ -800,6 +801,7 @@ const LEAD: Record<ImpactAction, string> = {
   run: "This run changes",
   run_downstream: "This run and the models after it change",
   full_refresh: "This full refresh changes",
+  backfill: "This backfill changes",
   deploy: "This deploy changes",
   rename: "This rename moves",
 };

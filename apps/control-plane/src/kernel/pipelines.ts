@@ -3,6 +3,7 @@ import { isCodeModel, keepParts, MODEL_KIND, type ModelBody } from "@volvel/mani
 import type { Trx } from "./audit.js";
 import {
   type BackfillRange,
+  backfillWords,
   firstKeptDay,
   parseDay,
   rangeOf,
@@ -206,6 +207,8 @@ export function checkRange(range: BackfillRange, most: number): number {
 
 /** What a backfill will run, before it starts: its slices, and which models run in them. */
 export interface BackfillPlan {
+  /** The range as it runs: a partitioned model's widened to whole partitions (decision 0021). */
+  range: BackfillRange;
   /** The range's slices, oldest first. */
   slices: { from: string; to: string }[];
   /** Every model it runs, in the order they run. */
@@ -215,39 +218,34 @@ export interface BackfillPlan {
 }
 
 /**
- * A backfill's plan (decision 0019 §6), checked as a start checks it and refused in the same
+ * A backfill's plan (decision 0019 §6), worked out by the same `planPipelineRun` a start and a
+ * check of one (`check: true`, the console's dialog, #530) go through, and refused in the same
  * words, without starting anything: for a card that says what it will do before it is asked for
- * (#531). `startPipelineRun` makes the same choices when it starts.
+ * (#531).
  */
 export async function backfillPlan(
   kernel: Kernel,
   workspace: { id: string; tenantId: string },
   start: { models: string[]; downstream?: boolean | undefined; range: BackfillRange },
 ): Promise<BackfillPlan> {
-  const count = checkRange(start.range, kernel.config.limits.backfillSlicesMost);
-  const graph = await workspaceModelGraph(kernel.db, workspace.id);
-  const order = selection(graph, start.models, { downstream: start.downstream });
-  const resources = await kernel.db
-    .selectFrom("resource")
-    .select(["path", "body"])
-    .where("workspace_id", "=", workspace.id)
-    .where("kind", "=", MODEL_KIND)
-    .where("path", "in", order)
-    .execute();
-  const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
-  const sliced = await slicedModels(
-    kernel,
-    workspace.tenantId,
-    workspace.id,
-    order,
-    start.models,
-    bodies,
-  );
-  return {
-    slices: slicesOf(start.range, count),
-    order,
-    sliced: order.filter((path) => sliced.has(path)),
-  };
+  return await kernel.db.transaction().execute(async (trx) => {
+    const plan = await planPipelineRun(kernel, trx, {
+      workspaceId: workspace.id,
+      models: start.models,
+      ...(start.downstream ? { downstream: true } : {}),
+      range: start.range,
+      trigger: { type: "manual" },
+      startedBy: { type: "assistant", id: null },
+      from: "assistant",
+    });
+    const range = plan.range as BackfillRange;
+    return {
+      range,
+      slices: slicesOf(range, plan.count),
+      order: plan.paths,
+      sliced: plan.paths.filter((path) => plan.sliced.has(path)),
+    };
+  });
 }
 
 /** A model, and whether a pause holds what starts it by itself. */
@@ -316,36 +314,13 @@ export function selection(
 }
 
 /**
- * Starts a pipeline run in the caller's transaction. Its model runs wait until `advancePipelineRun`
- * is called once the transaction commits. A start that is automatic (a schedule, inputs changed)
- * is skipped, and nothing is made, when a model it asks for already has a run that has not
- * started: that run reads the newest rows anyway (decision 0014 §4).
+ * What a start runs, worked out and checked before anything is made: the models in the order they
+ * run, a backfill's range as it runs (a partitioned model's widened to whole partitions) and how
+ * many slices it has, which models run in slices, and which a pause holds. Refused, in words, as
+ * the start would be: a check of a start says the same as the start.
  */
-export async function startPipelineRun(
-  kernel: Kernel,
-  trx: Trx,
-  start: PipelineStart,
-): Promise<{ id: string; existing?: boolean } | { skipped: "overlap" }> {
-  if (start.idempotencyKey) {
-    const found = await trx
-      .selectFrom("pipeline_run")
-      .select("id")
-      .where("workspace_id", "=", start.workspaceId)
-      .where("idempotency_key", "=", start.idempotencyKey)
-      .executeTakeFirst();
-    if (found) return { id: found.id, existing: true };
-  }
+async function planPipelineRun(kernel: Kernel, trx: Trx, start: PipelineStart) {
   const automatic = start.trigger.type === "schedule" || start.trigger.type === "inputs";
-  if (automatic) {
-    const waiting = await trx
-      .selectFrom("model_run")
-      .select("id")
-      .where("workspace_id", "=", start.workspaceId)
-      .where("model_path", "in", start.models)
-      .where("status", "in", ["waiting", "queued"])
-      .executeTakeFirst();
-    if (waiting) return { skipped: "overlap" };
-  }
   const workspace = await trx
     .selectFrom("workspace")
     .select(["tenant_id", "active_bundle_id"])
@@ -404,6 +379,45 @@ export async function startPipelineRun(
     const chosen = start.slices?.[path] ?? Array.from({ length: count }, (_, at) => at);
     return [...new Set(chosen)].filter((at) => at >= 0 && at < count).sort((a, b) => a - b);
   };
+  return { workspace, graph, paths, resources, held, range, count, sliced, slicesFor };
+}
+
+/**
+ * Starts a pipeline run in the caller's transaction. Its model runs wait until `advancePipelineRun`
+ * is called once the transaction commits. A start that is automatic (a schedule, inputs changed)
+ * is skipped, and nothing is made, when a model it asks for already has a run that has not
+ * started: that run reads the newest rows anyway (decision 0014 §4).
+ */
+export async function startPipelineRun(
+  kernel: Kernel,
+  trx: Trx,
+  start: PipelineStart,
+): Promise<{ id: string; existing?: boolean } | { skipped: "overlap" }> {
+  if (start.idempotencyKey) {
+    const found = await trx
+      .selectFrom("pipeline_run")
+      .select("id")
+      .where("workspace_id", "=", start.workspaceId)
+      .where("idempotency_key", "=", start.idempotencyKey)
+      .executeTakeFirst();
+    if (found) return { id: found.id, existing: true };
+  }
+  const automatic = start.trigger.type === "schedule" || start.trigger.type === "inputs";
+  if (automatic) {
+    const waiting = await trx
+      .selectFrom("model_run")
+      .select("id")
+      .where("workspace_id", "=", start.workspaceId)
+      .where("model_path", "in", start.models)
+      .where("status", "in", ["waiting", "queued"])
+      .executeTakeFirst();
+    if (waiting) return { skipped: "overlap" };
+  }
+  const { workspace, graph, paths, resources, held, range, slicesFor } = await planPipelineRun(
+    kernel,
+    trx,
+    start,
+  );
   const id = newId();
   await trx
     .insertInto("pipeline_run")
@@ -515,6 +529,127 @@ export async function runModels(kernel: Kernel, start: PipelineStart) {
   await advancePipelineRun(kernel, made.id);
   return made.id;
 }
+
+/** What a check of a start says it would run (#530): the plan, with nothing made. */
+export interface PipelinePlan {
+  /** A backfill's range as it would run: a partitioned model's widened to whole partitions. */
+  range: BackfillRange | null;
+  /** How many slices the range is cut into; 0 for a run that is not a backfill. */
+  slices: number;
+  /** The most slices one backfill may have (`BACKFILL_SLICES_MOST`). */
+  most: number;
+  /** The model runs it would make, every slice of every model counted. */
+  modelRuns: number;
+  /**
+   * A backfill in words, as the assistant's card says it (`backfillWords`, #531): the console's
+   * dialog says the same (POLISH-002). Null for a run that is not a backfill.
+   */
+  words: string | null;
+  /** Each model it runs, in the order they run. */
+  models: {
+    path: string;
+    /** How many of its slices run; null for a model that runs once, whole. */
+    slices: number | null;
+    /** A pause holds it, so it would be skipped. */
+    paused: boolean;
+    /**
+     * The rows its last comparable run wrote, as a guide: its last slice of the same grain when a
+     * backfill cut it so before, or else its last run that succeeded. Null when it has none.
+     */
+    last: {
+      written: number;
+      given: number;
+      slice: { from: string; to: string } | null;
+      grain: SliceGrain | null;
+      finishedAt: Date | null;
+    } | null;
+  }[];
+}
+
+/**
+ * A start checked as `runModels` would check it, refused in the same words, and answered with what
+ * it would run, with nothing made: the console's backfill dialog says it before it starts (#530).
+ */
+export async function checkPipelineRun(
+  kernel: Kernel,
+  start: PipelineStart,
+): Promise<PipelinePlan> {
+  return await kernel.db.transaction().execute(async (trx) => {
+    const { paths, held, range, count, sliced, slicesFor } = await planPipelineRun(
+      kernel,
+      trx,
+      start,
+    );
+    const models: PipelinePlan["models"] = [];
+    for (const path of paths) {
+      const mine = sliced.has(path);
+      const ran = trx
+        .selectFrom("model_run")
+        .innerJoin("pipeline_run", "pipeline_run.id", "model_run.pipeline_run_id")
+        .select([
+          "model_run.rows_given",
+          "model_run.rows_inserted",
+          "model_run.rows_updated",
+          "model_run.rows_deleted",
+          "model_run.slice",
+          "model_run.finished_at",
+          "pipeline_run.range_from",
+          "pipeline_run.range_to",
+          "pipeline_run.slice as grain",
+        ])
+        .where("model_run.workspace_id", "=", start.workspaceId)
+        .where("model_run.model_path", "=", path)
+        .where("model_run.status", "=", "succeeded")
+        .orderBy("model_run.finished_at", "desc")
+        .limit(1);
+      const found =
+        (mine && range
+          ? await ran
+              .where("model_run.slice", "is not", null)
+              .where("pipeline_run.slice", "=", range.slice)
+              .executeTakeFirst()
+          : undefined) ?? (await ran.executeTakeFirst());
+      const before = found ? rangeOf({ ...found, slice: found.grain }) : undefined;
+      const slice =
+        found && before && found.slice !== null ? slicesOf(before)[found.slice] : undefined;
+      models.push({
+        path,
+        slices: mine ? slicesFor(path).length : null,
+        paused: held.has(path),
+        last: found
+          ? {
+              written:
+                Number(found.rows_inserted ?? 0) +
+                Number(found.rows_updated ?? 0) +
+                Number(found.rows_deleted ?? 0),
+              given: Number(found.rows_given ?? 0),
+              slice: slice ? { from: slice.from, to: lastOf(slice) } : null,
+              grain: slice ? (found.grain ?? null) : null,
+              finishedAt: found.finished_at,
+            }
+          : null,
+      });
+    }
+    return {
+      range: range ?? null,
+      slices: count,
+      most: kernel.config.limits.backfillSlicesMost,
+      words: range
+        ? backfillWords(start.models[0] as string, range, {
+            slices: slicesOf(range, count),
+            order: paths,
+            sliced: paths.filter((path) => sliced.has(path)),
+          })
+        : null,
+      modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),
+      models,
+    };
+  });
+}
+
+/** A slice's last day, included: the day before its `to`. */
+const lastOf = (slice: { to: string }) =>
+  new Date(new Date(`${slice.to}T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 10);
 
 /** How many model runs a workspace runs at once (decision 0014 §4). */
 export async function runsAtOnce(kernel: Kernel, trx: Trx, workspaceId: string): Promise<number> {

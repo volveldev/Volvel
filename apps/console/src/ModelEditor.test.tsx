@@ -121,7 +121,11 @@ beforeEach(() => {
       });
     }
     if (path === `${api}/models/graph`) {
-      return json({ models: [{ path: "sales/daily", folder: "sales" }], edges: [], order: [] });
+      return json({
+        models: [{ path: "sales/daily", folder: "sales", writeMode: "replace", inputs: [] }],
+        edges: [],
+        order: [],
+      });
     }
     if (path === `${api}/data-source-bindings`) {
       return json({

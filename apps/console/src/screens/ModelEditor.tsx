@@ -46,6 +46,7 @@ import {
   useExtractPreview,
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
+import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { ModelPreview, previewLimit, usePreview } from "../pipelines/ModelPreview.tsx";
 import { type KnownColumn, ModelSettings } from "../pipelines/ModelSettings.tsx";
 import {
@@ -626,6 +627,8 @@ function OpenModel({
             }}
           />
         ) : null}
+        {/* Backfills what is deployed, so it is offered whatever the draft says (#530). */}
+        {deployed && !removing ? <BackfillButton root={root} link={link} path={path} /> : null}
         {readOnly ? null : (
           <Button
             size="small"
