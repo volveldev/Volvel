@@ -114,6 +114,11 @@ export const TAGS = {
     `${SCREEN}(CanvasFrame|FlowCanvas|FlowCanvasParts|flow/FlowMiniMap)\\.tsx$`,
     `${CONSOLE}flowCanvas\\.ts$`,
     `${ROUTE}(models|pipelines|pipeline-runs|model-runs|model-previews)\\.ts$`,
+    // An extract's editor (#527): a source's tables and a preview, read by a worker, and the
+    // table picker it shares with a data source's page.
+    `${ROUTE}source-reads\\.ts$`,
+    "^apps/control-plane/src/kernel/data/source-descriptions\\.ts$",
+    `${CONSOLE}kit/SourceTableList\\.tsx$`,
     "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",
     // A backfill's range and slices (decision 0019 §6), and a model's partitions (decision 0021).
     "^apps/control-plane/src/kernel/(backfill|partitions)\\.ts$",

@@ -437,7 +437,7 @@ test("an external source's tables are browsed, and one without a key cannot be c
   fireEvent.focusOut(screen.getByLabelText("name"));
   await screen.findByText("Ada L.");
 
-  fireEvent.click(screen.getByRole("button", { name: "log" }));
+  fireEvent.click(screen.getByRole("button", { name: /^log\b/ }));
   await screen.findByText("hello");
   expect(screen.getByText(/no primary key/)).toBeTruthy();
   expect(screen.getByText("hello").closest("button")).toBeNull();
@@ -490,7 +490,7 @@ test("#540: a source's table its user may only read offers no Add row, change or
   expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete row" })).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "audit" }));
+  fireEvent.click(screen.getByRole("button", { name: /^audit\b/ }));
   await screen.findByText("The data source's user may only add rows of this table.");
   expect(screen.getByRole("button", { name: "Add row" })).toBeTruthy();
 });

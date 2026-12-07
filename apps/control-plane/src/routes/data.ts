@@ -235,6 +235,12 @@ const DerivedModel = Type.Object(
         { description: "For a history: its current versions and its closed ones." },
       ),
     ),
+    extract: Type.Optional(
+      Type.Object(
+        { source: Type.String(), table: Type.String() },
+        { description: "For an extract: the data source's table it copies (decision 0018)." },
+      ),
+    ),
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),

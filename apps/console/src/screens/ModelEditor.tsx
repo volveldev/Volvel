@@ -28,6 +28,7 @@ import {
   ownedIn,
   takingOverKeptNotice,
 } from "../kit/ownership.ts";
+import { writeModeSentence } from "../kit/pipelines.tsx";
 import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
@@ -37,20 +38,31 @@ import { useTitleObject } from "../kit/title.ts";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { Page } from "../ListScreen.tsx";
 import { CodePreview, useCodePreview } from "../pipelines/CodePreview.tsx";
+import {
+  ExtractColumnFields,
+  ExtractPreview,
+  ExtractSourceFields,
+  type ReadTableOfSource,
+  useExtractPreview,
+  useSourceReads,
+} from "../pipelines/ExtractEditor.tsx";
 import { ModelPreview, previewLimit, usePreview } from "../pipelines/ModelPreview.tsx";
 import { type KnownColumn, ModelSettings } from "../pipelines/ModelSettings.tsx";
 import {
   folderOf,
   inSql,
   isCodeModel,
+  isExtractModel,
   MODEL,
   MODEL_PATH,
   type ModelBody,
   type ModelChange,
   type ModelCheckAnswer,
+  type ModelExtract,
   type ModelIssue,
   replaceTableAt,
   starterCodeModel,
+  starterExtract,
   starterModel,
   suggestedNames,
   tidyModel,
@@ -451,6 +463,46 @@ function OpenModel({
   }, [root, code]);
   const [codeMarkers, setCodeMarkers] = useState<Marker[]>([]);
 
+  // ----- An extract (decision 0018; #527): its source table, read by a worker, and its preview. -----
+  const extracting = isExtractModel(body);
+  const sourceReads = useSourceReads(
+    root,
+    extracting ? body.extract?.source || undefined : undefined,
+  );
+  const extractPreview = useExtractPreview(root);
+  // Its columns are what the check made of the source table as a worker last read it.
+  const extractColumns: KnownColumn[] | undefined = useMemo(
+    () =>
+      check?.extract && check.extract.columns.length > 0
+        ? check.extract.columns.map((one) => ({ name: one.name, type: one.type }))
+        : undefined,
+    [check?.extract],
+  );
+  const changeExtract = (next: ModelExtract, label: string, key?: string) =>
+    change({ extract: next }, label, key);
+  const pickTable = (found: ReadTableOfSource | undefined, name: string) => {
+    const source = latest.current.extract?.source ?? "";
+    const mode = latest.current.writeMode ?? "replace";
+    const keyed = mode === "merge" || mode === "history";
+    const made = starterExtract({
+      source,
+      table: name,
+      writeMode: keyed ? "merge" : "replace",
+      key: found?.key,
+      columns: found?.columns.map((one) => one.name),
+    });
+    change(
+      {
+        extract: made.extract,
+        // A merge or a history keeps its key; one not chosen yet is the table's own.
+        ...(keyed && !(latest.current.mergeKey?.length ?? 0) && made.mergeKey
+          ? { mergeKey: made.mergeKey }
+          : {}),
+      },
+      "the table it copies",
+    );
+  };
+
   // ----- The Source view: the file, written by the manifest's writer, loaded when first shown. -----
   const [source, setSource] = useState<{ name: string; text: string; markers: Marker[] }>();
   useEffect(() => {
@@ -528,7 +580,9 @@ function OpenModel({
       description={
         code
           ? "A code model is TypeScript that yields rows, run on a worker. Volvel checks each row against its output and writes them into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
-          : "A model is one SELECT over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
+          : extracting
+            ? "An extract copies a table of a data source into the table it builds, its derived table, at the same path, so SQL models can join it. The tenant's worker reads the source; Volvel writes the rows. A folder of models is a pipeline."
+            : "A model is one SELECT over the workspace's tables, and how its rows are written into the table it builds, its derived table, at the same path. A folder of models is a pipeline."
       }
     >
       <div className="flex flex-wrap items-center gap-2">
@@ -634,7 +688,7 @@ function OpenModel({
               size="small"
               value={view}
               options={[
-                { value: "sql", label: code ? "Code" : "SQL" },
+                { value: "sql", label: code ? "Code" : extracting ? "Extract" : "SQL" },
                 { value: "source", label: "Source" },
               ]}
               onChange={(next) => setView(next)}
@@ -681,7 +735,38 @@ function OpenModel({
               ) : null}
             </div>
           ) : null}
-          {code ? null : (
+          {extracting && body.extract ? (
+            <div className={view === "sql" ? "flex min-w-0 flex-col gap-5" : "hidden"}>
+              <ExtractSourceFields
+                link={link}
+                reads={sourceReads}
+                source={body.extract.source}
+                table={body.extract.table}
+                readOnly={readOnly}
+                problems={problems}
+                onSource={(next) =>
+                  changeExtract({ source: next, table: "" }, "the data source it copies")
+                }
+                onTable={pickTable}
+              />
+              {(() => {
+                const found = sourceReads.read.data?.items.find(
+                  (one) => one.name === body.extract?.table,
+                );
+                return found && body.extract ? (
+                  <ExtractColumnFields
+                    extract={body.extract}
+                    table={found}
+                    readOnly={readOnly}
+                    problems={problems}
+                    lines={check?.extract?.lines ?? []}
+                    onChange={changeExtract}
+                  />
+                ) : null;
+              })()}
+            </div>
+          ) : null}
+          {code || extracting ? null : (
             <div className={view === "sql" ? "" : "hidden"}>
               <Suspense fallback={<Loading />}>
                 <CodeEditor
@@ -716,6 +801,8 @@ function OpenModel({
                     <code className="font-mono text-code">{path}.model.ts</code>. Every setting of
                     the drawer is in it. Change it in the code and the drawer.
                   </>
+                ) : extracting ? (
+                  ". Every setting of the extract and the drawer is in it. Change it there."
                 ) : (
                   ". Every setting of the drawer is in it. Change it in the SQL and the drawer."
                 )}
@@ -759,6 +846,29 @@ function OpenModel({
                 />
               </section>
             )
+          ) : extracting && body.extract ? (
+            <section className="flex flex-col gap-2">
+              <SectionLabel>Preview</SectionLabel>
+              <ExtractPreview
+                preview={extractPreview}
+                extract={body.extract}
+                pool={sourceReads.read.data?.pool ?? null}
+                link={link}
+                ready={
+                  !body.extract.source
+                    ? "Choose a data source to preview its rows."
+                    : !body.extract.table
+                      ? "Choose a table to preview its rows."
+                      : !sourceReads.read.data?.bound
+                        ? "The data source is not set up here."
+                        : !sourceReads.read.data.items.some(
+                              (one) => one.name === body.extract?.table,
+                            )
+                          ? "Read the source's tables to preview this one."
+                          : undefined
+                }
+              />
+            </section>
           ) : (
             <section className="flex flex-col gap-2">
               <SectionLabel>Preview</SectionLabel>
@@ -786,7 +896,12 @@ function OpenModel({
             deployed={deployed?.body}
             change={change}
             readOnly={readOnly}
-            columns={code ? codeColumns : columns}
+            columns={code ? codeColumns : extracting ? extractColumns : columns}
+            extract={
+              extracting && body.extract
+                ? { source: body.extract.source, table: body.extract.table }
+                : undefined
+            }
             tables={tableNames}
             inputs={check?.inputs}
             problems={problems.filter((problem) => !inSql(problem))}
@@ -966,7 +1081,16 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
   const [reads] = useQueryValue("reads");
   // What it is written in, kept in the address so a reload or a shared link keeps it (POLISH-006).
   const [written, setWritten] = useQueryValue("language");
-  const language: "sql" | "typescript" = written === "typescript" ? "typescript" : "sql";
+  const language: "sql" | "typescript" | "extract" =
+    written === "typescript" ? "typescript" : written === "extract" ? "extract" : "sql";
+  // An extract's source and table, in the address too (POLISH-006).
+  const [sourceAsked, setSourceAsked] = useQueryValue("source");
+  const [tableAsked, setTableAsked] = useQueryValue("table");
+  const sourceReads = useSourceReads(
+    root,
+    language === "extract" ? sourceAsked || undefined : undefined,
+  );
+  const sourceTable = sourceReads.read.data?.items.find((one) => one.name === tableAsked);
   // Build › Pipelines' "New model here" names the folder (#405); `~` is the top level.
   const [inFolder] = useQueryValue("folder");
   const [folderChoice, setFolderChoice] = useState<string | undefined>(
@@ -1004,20 +1128,41 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
         ? "Lowercase letters, digits, - and _, with / between folders."
         : undefined;
   const mayKeep = editable && schema.data.maySave !== false;
+  // An extract is made once its source table is chosen: its columns come from what a worker read.
+  const extractMissing =
+    language === "extract"
+      ? !sourceAsked
+        ? "Choose a data source."
+        : !tableAsked
+          ? "Choose a table."
+          : undefined
+      : undefined;
+  // A merge's key, for an extract: the table's own, or a column it copies that a key can be.
+  const sourceKeys = (sourceTable?.columns ?? []).filter(
+    (one) => one.type !== null && one.type !== "json",
+  );
 
   const create = async () => {
-    if (!mayKeep || busy || name.trim() === "" || pathProblem) return;
+    if (!mayKeep || busy || name.trim() === "" || pathProblem || extractMissing) return;
     setBusy(true);
     setProblem(undefined);
     try {
       const body =
-        language === "typescript"
-          ? starterCodeModel({ writeMode, reads: table || undefined })
-          : starterModel({
+        language === "extract"
+          ? starterExtract({
+              source: sourceAsked ?? "",
+              table: tableAsked ?? "",
               writeMode,
-              reads: chosen,
-              key: writeMode === "merge" ? key || undefined : undefined,
-            });
+              key: writeMode === "merge" ? key || sourceTable?.key || sourceKeys[0]?.name : null,
+              columns: sourceTable?.columns.map((one) => one.name),
+            })
+          : language === "typescript"
+            ? starterCodeModel({ writeMode, reads: table || undefined })
+            : starterModel({
+                writeMode,
+                reads: chosen,
+                key: writeMode === "merge" ? key || undefined : undefined,
+              });
       const made = await putDraft<{ schemaTaskId?: string }>(
         root,
         path,
@@ -1040,7 +1185,7 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
     <Page
       title="New model"
       width="form"
-      description="A model is one SELECT over the workspace's tables, or code that yields rows. Volvel writes its rows into the table it builds, at the model's path, and keeps that table current. It starts as a draft that passes the checks."
+      description="A model is one SELECT over the workspace's tables, code that yields rows, or a copy of a data source's table. Volvel writes its rows into the table it builds, at the model's path, and keeps that table current. It starts as a draft."
     >
       {mayKeep ? null : (
         <Notice tone="plain">
@@ -1069,11 +1214,14 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
               options={[
                 { value: "sql", label: "SQL" },
                 { value: "typescript", label: "Code" },
+                { value: "extract", label: "Extract from a data source" },
               ]}
-              onChange={(next) => setWritten(next === "typescript" ? "typescript" : null)}
+              onChange={(next) => setWritten(next === "sql" ? null : next)}
             />
             <p className="m-0 text-body-sm text-ink-muted">
-              {language === "typescript" ? (
+              {language === "extract" ? (
+                "A copy of one table of a data source, read by the tenant's worker, so SQL models can join it."
+              ) : language === "typescript" ? (
                 <>
                   TypeScript that yields rows, run on a worker: for rows that come from an outside
                   service, or that SQL cannot make. Writing code in the console takes{" "}
@@ -1118,25 +1266,53 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
             {...(pathProblem ? { error: pathProblem } : {})}
             onChange={setName}
           />
-          <SelectField
-            name="reads"
-            label="Reads"
-            hint={
-              language === "typescript"
-                ? "A table its code reads, with ctx.table. It can read more once it is made."
-                : "The table its SELECT starts from. It can read more once it is made."
-            }
-            value={table}
-            options={[
-              { value: "", label: "No table yet" },
-              ...tables.map((one) => ({ value: one.name, label: one.name })),
-              ...(table && !chosen ? [{ value: table, label: `${table} (not found)` }] : []),
-            ]}
-            onChange={(next) => {
-              setTable(next);
-              setKey("");
-            }}
-          />
+          {language === "extract" ? (
+            <ExtractSourceFields
+              link={link}
+              reads={sourceReads}
+              source={sourceAsked ?? ""}
+              table={tableAsked ?? ""}
+              readOnly={!mayKeep}
+              onSource={(next) => {
+                setSourceAsked(next || null);
+                setTableAsked(null);
+                setKey("");
+              }}
+              onTable={(_found, next) => {
+                setTableAsked(next);
+                setKey("");
+                // Named after its table until a name is typed.
+                if (name.trim() === "")
+                  setName(
+                    next
+                      .toLowerCase()
+                      .replace(/[^a-z0-9_-]+/g, "_")
+                      .replace(/^[^a-z0-9]+/, ""),
+                  );
+              }}
+            />
+          ) : null}
+          {language === "extract" ? null : (
+            <SelectField
+              name="reads"
+              label="Reads"
+              hint={
+                language === "typescript"
+                  ? "A table its code reads, with ctx.table. It can read more once it is made."
+                  : "The table its SELECT starts from. It can read more once it is made."
+              }
+              value={table}
+              options={[
+                { value: "", label: "No table yet" },
+                ...tables.map((one) => ({ value: one.name, label: one.name })),
+                ...(table && !chosen ? [{ value: table, label: `${table} (not found)` }] : []),
+              ]}
+              onChange={(next) => {
+                setTable(next);
+                setKey("");
+              }}
+            />
+          )}
           <SelectField
             name="writeMode"
             label="Write mode"
@@ -1146,8 +1322,32 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
               { value: "append", label: "Add rows" },
               { value: "merge", label: "Merge on a key" },
             ]}
+            {...(language === "extract"
+              ? {
+                  hint: writeModeSentence(writeMode, {
+                    copies: true,
+                    key:
+                      writeMode === "merge"
+                        ? [key || sourceTable?.key || sourceKeys[0]?.name || ""].filter(Boolean)
+                        : [],
+                  }),
+                }
+              : {})}
             onChange={(next) => setWriteMode(next as typeof writeMode)}
           />
+          {writeMode === "merge" && language === "extract" && sourceKeys.length > 0 ? (
+            <SelectField
+              name="key"
+              label="Key"
+              hint="The column that says which row a row is. It can read only new rows, by a column that says when a row changed, once it is made."
+              value={key || sourceTable?.key || sourceKeys[0]?.name || ""}
+              options={sourceKeys.map((column) => ({
+                value: column.name,
+                label: column.name === sourceTable?.key ? `${column.name} (its key)` : column.name,
+              }))}
+              onChange={setKey}
+            />
+          ) : null}
           {writeMode === "merge" && language === "typescript" ? (
             <p className="m-0 text-body-sm text-ink-muted">
               It merges on <code className="font-mono">day</code>, a field of the code it starts
@@ -1170,7 +1370,10 @@ function NewModel({ root, link, editable }: { root: string; link: string; editab
               type="submit"
               variant="primary"
               loading={busy}
-              disabled={name.trim() === "" || pathProblem !== undefined}
+              disabled={
+                name.trim() === "" || pathProblem !== undefined || extractMissing !== undefined
+              }
+              {...(extractMissing ? { tooltip: extractMissing } : {})}
             >
               Make the model
             </Button>

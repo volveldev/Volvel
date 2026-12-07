@@ -61,6 +61,8 @@ export interface DerivedTableFacts {
   incremental?: { by: string; lookback?: string | number };
   /** For a history: its current versions and its closed ones (decision 0020 §9). */
   versions?: { current: number; closed: number };
+  /** For an extract: the data source's table it copies (decision 0018; #527). */
+  extract?: { source: string; table: string };
   tests: ModelTest[];
   /** Where the model is kept, in the words every screen uses (#489). */
   keptIn: "repository" | "console";
@@ -179,6 +181,9 @@ export async function derivedTableFacts(
         }
       : {}),
     ...(writeMode === "history" && versions ? { versions: await versions() } : {}),
+    ...(defined.extract
+      ? { extract: { source: defined.extract.source, table: defined.extract.table } }
+      : {}),
     tests: defined.tests ?? [],
     // Where the model is kept: where it was last deployed from (#489).
     keptIn: resource

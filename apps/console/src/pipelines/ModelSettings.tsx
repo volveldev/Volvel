@@ -27,6 +27,7 @@ import {
   ModelStatusPill,
   modelStatusOf,
   rebuiltFromScratch,
+  sourceDeletesSentence,
   type WriteCounts,
   type WriteMode,
   WriteModeSentence,
@@ -255,6 +256,7 @@ export function ModelSettings({
   isNew,
   drafted,
   code,
+  extract,
 }: {
   root: string;
   link: string;
@@ -283,13 +285,20 @@ export function ModelSettings({
    * tables its SQL names, and what it runs on a worker with.
    */
   code?: { reads: ReactNode; runsOn: ReactNode } | undefined;
+  /**
+   * An extract's source table (decision 0018; #527): its one input, in place of the tables a SQL
+   * model's SELECT names. Its rows are copied, so its sentence says what it copies.
+   */
+  extract?: { source: string; table: string } | undefined;
 }) {
   const of = (...settings: string[]) =>
     problems.filter((problem) => settings.includes(settingOf(problem)));
   // What a list of the columns says while they are not known: a code model's come from its output.
   const noColumns = code
     ? "Save the code to read its output's columns."
-    : "Preview the SQL to list its columns.";
+    : extract
+      ? "Choose a table a worker has read to list its columns."
+      : "Preview the SQL to list its columns.";
   const mode = body.writeMode ?? "replace";
   const names = (columns ?? []).map((column) => column.name);
   const columnOptions = (current: readonly string[] = []) => [
@@ -344,12 +353,32 @@ export function ModelSettings({
           mode={deployed ? (deployed.writeMode ?? "replace") : mode}
           keys={(deployed ?? body).mergeKey ?? []}
           reads={deployed ? (deployed.incremental?.by ? deployed.incremental : undefined) : reads}
+          copies={extract !== undefined}
         />
       </Part>
 
       <Part label="Reads" problems={of(code ? "reads" : "incremental")}>
         {code ? (
           code.reads
+        ) : extract ? (
+          extract.source && extract.table ? (
+            <ul aria-label="Tables it reads" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+              <li className="min-w-0 max-w-full">
+                <Link
+                  data-input={`${extract.source}.${extract.table}`}
+                  to={`${link}/sources/${extract.source}?item=${encodeURIComponent(extract.table)}`}
+                  className="inline-flex max-w-full items-center gap-1 rounded-inner border border-line bg-sunken px-1.5 py-0.5 font-mono text-code-sm text-ink [overflow-wrap:anywhere] hover:border-line-strong"
+                >
+                  {extract.source}.{extract.table}
+                  <span className="font-sans text-meta text-ink-muted">data source</span>
+                </Link>
+              </li>
+            </ul>
+          ) : (
+            <p className="m-0 text-body-sm text-ink-muted">
+              Choose a data source and its table to copy.
+            </p>
+          )
         ) : inputs === undefined ? (
           <p className="m-0 text-body-sm text-ink-muted">Reading the SQL…</p>
         ) : inputs.length === 0 ? (
@@ -377,8 +406,14 @@ export function ModelSettings({
             options={optionsOf(fitsBy, body.incremental?.by ? [body.incremental.by] : [])}
             typeOf={typeOf}
             change={change}
+            extract={extract !== undefined}
           />
         )}
+        {extract && sourceDeletesSentence(mode, reads) ? (
+          <p className="m-0 text-body-sm text-ink-muted" data-source-deletes>
+            {sourceDeletesSentence(mode, reads)}
+          </p>
+        ) : null}
       </Part>
 
       {code ? (
@@ -443,7 +478,11 @@ export function ModelSettings({
           value={mode}
           options={WRITE_MODES}
           disabled={readOnly}
-          hint={writeModeSentence(mode, { key: body.mergeKey ?? [], reads })}
+          hint={writeModeSentence(mode, {
+            key: body.mergeKey ?? [],
+            reads,
+            copies: extract !== undefined,
+          })}
           onChange={(next) => {
             const firstKey = known.find(fitsKey)?.name ?? names[0];
             change(
@@ -500,21 +539,30 @@ export function ModelSettings({
           A person, the CLI or the API can start it at any time. A run of it runs the models that
           read its table after it.
         </p>
-        <CheckboxField
-          name="onInputs"
-          label="When a table it reads changes"
-          checked={onInputs !== undefined}
-          disabled={readOnly}
-          hint="Once the changes have stopped for a while, or have gone on for the longest it waits."
-          onChange={(on) =>
-            setTriggers(
-              on
-                ? [...triggers, { type: "inputs" }]
-                : triggers.filter((one) => one.type !== "inputs"),
-              on ? "running when its inputs change" : "not running when its inputs change",
-            )
-          }
-        />
+        {/* A data source does not say when its tables change (decision 0018 §5): an extract has
+            no "when its inputs change", unless the file says so, which the check refuses. */}
+        {extract && !onInputs ? (
+          <p className="m-0 text-body-sm text-ink-muted">
+            A data source does not say when its tables change, so an extract runs on a schedule, by
+            hand, or with its pipeline.
+          </p>
+        ) : (
+          <CheckboxField
+            name="onInputs"
+            label="When a table it reads changes"
+            checked={onInputs !== undefined}
+            disabled={readOnly}
+            hint="Once the changes have stopped for a while, or have gone on for the longest it waits."
+            onChange={(on) =>
+              setTriggers(
+                on
+                  ? [...triggers, { type: "inputs" }]
+                  : triggers.filter((one) => one.type !== "inputs"),
+                on ? "running when its inputs change" : "not running when its inputs change",
+              )
+            }
+          />
+        )}
         {onInputs ? (
           <div className="flex flex-col gap-2 ps-6">
             <SecondsField
@@ -705,7 +753,12 @@ export function ModelSettings({
 
       <Part label="Columns" problems={of("columns", "display", "indexes")}>
         {columns === undefined ? (
-          code ? (
+          extract ? (
+            <p className="m-0 text-body-sm text-ink-muted">
+              Its columns are its source table's, as a worker last read them. They are listed once a
+              table is chosen.
+            </p>
+          ) : code ? (
             <p className="m-0 text-body-sm text-ink-muted">
               Its columns are the fields of its code's <code className="font-mono">output</code>, in
               their order. They are listed once a worker has read the output from the saved code.
@@ -854,6 +907,7 @@ function ReadsFields({
   options,
   typeOf,
   change,
+  extract = false,
 }: {
   mode: WriteMode;
   reads: ModelBody["incremental"];
@@ -863,6 +917,8 @@ function ReadsFields({
   options: { value: string; label: string }[];
   typeOf: (name: string) => string | undefined;
   change: (next: ModelChange, label: string, key?: string) => void;
+  /** An extract: its rows are its source table's, read past the column's highest value. */
+  extract?: boolean;
 }) {
   const on = reads !== undefined;
   const by = reads?.by ?? "";
@@ -879,9 +935,13 @@ function ReadsFields({
     mode === "append"
       ? "Adding rows reads every row at each run: a lookback would add the same rows again. Merge, keep versions or replace to read only new rows."
       : columns === undefined
-        ? "Preview the SQL to list its columns, then choose the one that says how new a row is."
+        ? extract
+          ? "Choose a table a worker has read, then the column that says how new a row is."
+          : "Preview the SQL to list its columns, then choose the one that says how new a row is."
         : options.length === 0
-          ? "Its SELECT gives no timestamp, date or whole-number column to read new rows by."
+          ? extract
+            ? "The table it copies has no timestamp, date or whole-number column to read new rows by."
+            : "Its SELECT gives no timestamp, date or whole-number column to read new rows by."
           : undefined;
   const set = (next: ModelBody["incremental"], label: string, key?: string) =>
     change({ incremental: next }, label, key);
@@ -900,8 +960,12 @@ function ReadsFields({
           !on && held
             ? held
             : on
-              ? "The first run, and a full refresh, read every row. Each run after reads the rows from the highest value its table holds, less the lookback, to when it starts."
-              : "Every run reads every row of what it reads."
+              ? extract
+                ? "The first run, and a full refresh, copy every row. Each run after copies the source's rows from the highest value its table holds, less the lookback."
+                : "The first run, and a full refresh, read every row. Each run after reads the rows from the highest value its table holds, less the lookback, to when it starts."
+              : extract
+                ? "Every run copies every row of the source table."
+                : "Every run reads every row of what it reads."
         }
         onChange={(next) =>
           next === "new"
@@ -1256,6 +1320,7 @@ function ModelStatusLine({
   mode,
   keys,
   reads,
+  copies,
 }: {
   root: string;
   link: string;
@@ -1264,10 +1329,19 @@ function ModelStatusLine({
   mode: WriteMode;
   keys: readonly string[];
   reads?: IncrementalReads | undefined;
+  /** An extract: said as what it copies. */
+  copies?: boolean | undefined;
 }) {
   const sentence = (last?: WriteCounts | null, ran = false) => (
     <p className="m-0 text-body-sm text-ink-muted">
-      <WriteModeSentence mode={mode} keys={keys} reads={reads} last={last ?? null} ran={ran} />
+      <WriteModeSentence
+        mode={mode}
+        keys={keys}
+        reads={reads}
+        last={last ?? null}
+        ran={ran}
+        copies={copies}
+      />
     </p>
   );
   const streaming = useStreamConnected();

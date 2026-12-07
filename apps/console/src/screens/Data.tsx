@@ -55,6 +55,7 @@ import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
+import { objectHref } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
 import {
   DerivedNote,
@@ -67,6 +68,7 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { APPLIED_LABEL, ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { ReferenceList, UsedBy, useReferences } from "../kit/references.tsx";
+import { SourceTableList } from "../kit/SourceTableList.tsx";
 import { Code, DraftMark, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
@@ -4413,6 +4415,12 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
   const binding = bindings.data?.items.find((one) => one.path === path);
   const writes = table?.writes ?? { insert: true, update: true, delete: true };
   const note = table ? sourceTableNote(table) : undefined;
+  // The extract models that copy its tables (#527), drafts too. Not shown to someone who may not
+  // read the workspace's models.
+  const graph = useLoad<{ models: { path: string; source?: { path: string; table: string } }[] }>(
+    `${root}/models/graph?drafts=true`,
+  );
+  const copiers = (graph.data?.models ?? []).filter((one) => one.source?.path === path);
 
   return (
     <Page
@@ -4439,6 +4447,39 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         </span>
       }
     >
+      {graph.data ? (
+        <section
+          aria-label="Models that copy it"
+          className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-body-sm"
+        >
+          <span className="text-ink-muted">Models that copy it:</span>
+          {copiers.length === 0 ? (
+            <span className="text-ink-muted">
+              none yet.{" "}
+              <Link
+                to={`${link}/pipelines/new?language=extract&source=${encodeURIComponent(path)}`}
+                className="text-action"
+              >
+                Make an extract
+              </Link>
+            </span>
+          ) : (
+            copiers.map((one) => (
+              <span key={one.path} className="inline-flex min-w-0 flex-wrap items-baseline gap-1">
+                <Link
+                  to={objectHref(link, "model", one.path)}
+                  className="font-mono text-code text-action [overflow-wrap:anywhere]"
+                >
+                  {one.path}
+                </Link>
+                <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
+                  copies {one.source?.table}
+                </span>
+              </span>
+            ))
+          )}
+        </section>
+      ) : null}
       {tables.error ? (
         <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>
           {sourceFailure(tables.error.message, binding)}
@@ -4451,28 +4492,15 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         </EmptyState>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-          {/* The list of tables scrolls on its own, beside the rows (A2-08). */}
-          <nav
-            aria-label="Tables of this source"
-            className="flex max-h-32 shrink-0 flex-col gap-0.5 overflow-y-auto md:max-h-none md:w-48"
-          >
-            {items.map((item) => (
-              <button
-                type="button"
-                key={item.name}
-                aria-current={item.name === table.name ? "true" : undefined}
-                // A list held to a height scrolls: its entries keep theirs (on a phone it is a strip).
-                className={`shrink-0 truncate rounded-control px-3 py-1.5 text-left ${
-                  item.name === table.name
-                    ? "bg-action-soft font-medium text-action"
-                    : "text-ink-muted hover:text-ink"
-                }`}
-                onClick={() => setChosen(item.name)}
-              >
-                {item.name}
-              </button>
-            ))}
-          </nav>
+          {/* The list of tables scrolls on its own, beside the rows (A2-08). The extract editor
+              chooses a table from the same list (POLISH-002). */}
+          <SourceTableList
+            label="Tables of this source"
+            className="max-h-40 shrink-0 md:max-h-none md:w-56"
+            tables={items.map((item) => ({ name: item.name, columns: item.columns.length }))}
+            chosen={table.name}
+            onChoose={setChosen}
+          />
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <RowsBrowser
               fill

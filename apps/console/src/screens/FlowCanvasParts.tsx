@@ -11,6 +11,7 @@ import {
 } from "@xyflow/react";
 import {
   Clock,
+  Database,
   FileCode2,
   Folder,
   FolderOpen,
@@ -430,6 +431,13 @@ export interface PipelineCardData {
   starts?: string[];
   /** A code model (decision 0017): the same card, with a code mark. */
   code?: boolean;
+  /**
+   * A data source (decision 0018; #527), by path: on an extract, the source it copies, with a
+   * source mark; on an input, the source whose table it is, read by a worker.
+   */
+  dataSource?: string;
+  /** An input's own name, when its card names it apart from its source: `visit`. */
+  label?: string;
   writeMode?: WriteMode;
   mergeKey?: string[];
   rows?: number | null;
@@ -503,6 +511,14 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
               <FileCode2 size={14} aria-hidden />
               <span className="sr-only">Code model:</span>
             </span>
+          ) : card.dataSource ? (
+            <span
+              className="inline-flex shrink-0 text-ink-muted"
+              title={`Extract from ${card.dataSource}`}
+            >
+              <Database size={14} aria-hidden />
+              <span className="sr-only">Extract:</span>
+            </span>
           ) : null}
           <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
             {card.name}
@@ -572,18 +588,23 @@ export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
     >
       <div className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2">
         <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-control bg-sunken text-ink-muted">
-          <Table2 size={14} aria-hidden />
+          {card.dataSource ? <Database size={14} aria-hidden /> : <Table2 size={14} aria-hidden />}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
-            {card.name}
+            {card.label ?? card.name}
           </span>
-          <span className="truncate text-meta text-ink-muted">
-            {card.missing
-              ? "Not a table in this workspace"
-              : typeof card.rows === "number"
-                ? `Table · ${counted(card.rows, "row")}`
-                : "Table"}
+          <span
+            className="truncate text-meta text-ink-muted"
+            {...(card.dataSource ? { title: `Data source ${card.dataSource}` } : {})}
+          >
+            {card.dataSource
+              ? `Data source · ${card.dataSource}`
+              : card.missing
+                ? "Not a table in this workspace"
+                : typeof card.rows === "number"
+                  ? `Table · ${counted(card.rows, "row")}`
+                  : "Table"}
           </span>
         </span>
         {card.missing ? (
