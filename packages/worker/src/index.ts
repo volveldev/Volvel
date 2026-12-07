@@ -34,6 +34,8 @@ export {
 export { readOtlpHeaders } from "./otlp-headers.js";
 export {
   allowanceFromEnv,
+  columnChanged,
+  type ExpectedColumn,
   FETCH_ROWS,
   openSourceReader,
   type ReadColumn,
