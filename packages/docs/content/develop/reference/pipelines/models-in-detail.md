@@ -101,6 +101,27 @@ incremental:
 - Each model run records the window it read and the highest value kept after it: on the run's page, and as `window` in `GET …/pipeline-runs/{id}` and `volvel run --json`.
 - A backfill fills a range of days: `volvel run <model> --from 2026-03-01 --until 2026-03-31 [--slice day|week|month] [--downstream]`, or `range: { from, to }` with `slice` beside it on `POST …/models/run`. Both days are included. `--until` and not `--to`, because `--to` (and `to` in the API) names the models to run to. Only a model whose `by` is a timestamp or a date is backfilled. The range is cut into slices at midnight UTC, a day each unless `slice` says `week` (Monday to Sunday) or `month`, at most `BACKFILL_SLICES_MOST` (366). Each slice is a model run whose window is its days, with no lookback, oldest first; one that does not succeed blocks the slices after it, and a retry of what failed runs only those. `MODEL_ROWS_MOST` holds for each slice.
 
+## Partitions
+
+A model that reads by a date or a timestamp may cut its table into partitions: a `day`, a `week` (Monday to Sunday) or a `month` of `by`, at midnight UTC. The table stays one table; a partition is the rows whose `by` falls in it, and Volvel records the last run that wrote each one.
+
+```yaml
+incremental:
+  by: day
+  lookback: 2 days
+partition: month
+keep: 24 months
+```
+
+- `partition` needs `incremental`, with `by` a date or a timestamp, and `writeMode` `replace` or `merge`. A history is never partitioned.
+- A run's window starts at the start of the partition that holds its lower bound, so each partition it touches is written whole: a replace deletes the rows of those partitions and writes them again, in the run's one transaction. With `lookback: 2 days` and `partition: month`, a run on the 1st or 2nd of a month rewrites the month before as well.
+- A backfill of a partitioned model goes a partition at a time, one after another: its slice is the grain, and the range is widened to the partitions it touches. Another `slice` is refused, naming the grain; left out, it is the grain.
+- `MODEL_ROWS_MOST` holds for each run, so for each partition. A partition over it fails: `Its partition, March 2026, gives more than 1,000,000 rows, the most one run may write (MODEL_ROWS_MOST). Nothing was written. Partition the model by week or day, so that each run writes fewer rows.`
+- `keep` (`<n> days`, `weeks` or `months`, only with `partition`) keeps only recent partitions. Each run, in its transaction, deletes the rows before the first day of the oldest partition kept: the partition that holds today less `keep`. They are counted in the run's deleted rows. A backfill before that day is refused. The deploy review says how many rows the next run deletes when `keep` is added or shortened; taking it out deletes nothing more.
+- Turning `partition` on, off or to another grain changes no row. The records start again: a partition with rows and no record shows as built, with no record, until a run writes it.
+- No partition is marked stale by its inputs: a change to an input cannot be traced to a partition. A run reads its window; an older partition changes only by a backfill of its range.
+- `GET …/models/{path}/partitions?from=&to=` lists the partitions, newest first, at most 366 a request: the state of each (`succeeded`, `failed`, `tests_failed`, `cancelled`, `waiting`, `running`, `built_no_record` or `never_run`), its rows, the run that last wrote it, and the inputs that changed since the model's last run. A clone, or an export without run history, carries the rows and not the records.
+
 ## Extract runs
 
 An extract model's run is read by the tenant's worker, not by Volvel: a worker of the pool the data source's `worker:` names (the default pool without it) takes the read, reads the table in one snapshot, and hands Volvel the rows. Volvel then writes and tests them as it writes any model's rows, in one transaction. Readers of the table see the rows it had until that transaction commits.
@@ -213,6 +234,7 @@ All are under `/tenants/{t}/workspaces/{w}`, and are listed with their fields in
 | `POST …/pipeline-runs/{id}/cancel` | Cancels the model runs that wait or are queued. A running one has its statement canceled and its transaction rolled back. | `model_run:write` |
 | `POST …/pipeline-runs/{id}/retry` | A new pipeline run that says which run it retries. With no body, the same models, asked for the same way. With `{"only": "failed"}`, the models of the run that failed, failed their tests, were blocked or were canceled. With `{"model": "<path>"}`, that model of the run alone, and with `"downstream": true` too, it and every model of the run that reads it, directly or not. Each model reads its inputs again. Refused with 409 for a run that has not ended and for `only` when no model failed, with 404 for a model that is not in the run, and with 400 for `only` with `model`, or `downstream` without `model`. | `model_run:write` |
 | `GET …/models/status` | Each deployed model's current and last run, whether its inputs changed, whether it is stale or paused, and when its schedule next runs. | `model_run:read` |
+| `GET …/models/{path}/partitions` | A partitioned model's partitions and the last run that wrote each, newest first, at most 366. Refused with 409 for a model that is not partitioned. | `model_run:read` |
 | `PUT …/models/pauses/{path}`, `DELETE …/models/pauses/{path}` | Pauses or resumes a model or a folder of models. | `trigger:write` |
 | `POST …/models/check` | Checks a model as its deploy will, without saving it, and returns the tables its SQL reads and the columns it gives. | `resource:read` |
 | `POST …/models/preview` | Runs the SELECT read-only, as the caller, and returns up to 1,000 rows (100 unless `limit` says) and, with `mergeKey`, the key values that repeat. | `sql:read` |

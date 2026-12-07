@@ -297,6 +297,15 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["id"],
     export: "history",
   },
+  // Each partition's last run (decision 0021 §5): run history, so a copy without history shows
+  // its partitions with rows as built, with no record. After the runs it names.
+  {
+    table: "model_partition",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["resource_id", "starts"],
+    export: "history",
+  },
   // The rows a worker landed for a model run (decision 0016): they live as long as the attempt,
   // in a staging table that is never exported, so neither is the session that names it.
   {

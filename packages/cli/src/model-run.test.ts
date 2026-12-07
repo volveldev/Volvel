@@ -189,11 +189,11 @@ test("--from and --until backfill a range in slices, each said by its days, and 
     "--downstream",
   ]);
   expect(result.code).toBe(0);
+  // No --slice: the instance cuts a partitioned model by its partitions, any other by day (#525).
   expect(start()?.body).toEqual({
     model: "daily",
     downstream: true,
     range: { from: "2026-03-01", to: "2026-03-03" },
-    slice: "day",
   });
   expect(result.out).toContain(
     "Pipeline run pr1: a backfill, 1 to 3 March 2026, by day: 1 model: daily, 3 runs.",

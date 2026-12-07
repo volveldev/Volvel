@@ -90,6 +90,97 @@ export function slicesOf(range: BackfillRange, most = Number.POSITIVE_INFINITY):
   return slices;
 }
 
+/**
+ * The partitions of a partitioned model (decision 0021) are its grain's slices, whole: a run or a
+ * backfill that touches one writes all of it. Each is named by its first day.
+ */
+
+/** The first day of the partition that holds a day: `2026-03-01` for `2026-03-17` by month. */
+export function partitionOf(day: string, grain: SliceGrain): string {
+  const at = parseDay(day);
+  return at ? written(sliceStart(at, grain)) : day;
+}
+
+/** The last day of the partition that holds a day: `2026-03-31` for `2026-03-17` by month. */
+export function partitionLast(day: string, grain: SliceGrain): string {
+  const at = parseDay(day);
+  if (!at) return day;
+  return written(new Date(nextStart(sliceStart(at, grain), grain).getTime() - DAY_MS));
+}
+
+/** The first day after the partition that starts on `starts`. */
+export function partitionEnd(starts: string, grain: SliceGrain): string {
+  const at = parseDay(starts);
+  return at ? written(nextStart(sliceStart(at, grain), grain)) : starts;
+}
+
+/** A slice widened to the whole partitions it touches: `to` stays the day after its last. */
+export function wholeSlice(slice: Slice, grain: SliceGrain): Slice {
+  const end = parseDay(slice.to);
+  if (!parseDay(slice.from) || !end) return slice;
+  const last = written(new Date(end.getTime() - DAY_MS));
+  return {
+    from: partitionOf(slice.from, grain),
+    to: partitionEnd(partitionOf(last, grain), grain),
+  };
+}
+
+/** A range widened to the whole partitions it touches. */
+export function wholePartitions(range: BackfillRange, grain: SliceGrain): BackfillRange {
+  if (!parseDay(range.from) || !parseDay(range.to)) return range;
+  return { from: partitionOf(range.from, grain), to: partitionLast(range.to, grain), slice: grain };
+}
+
+/**
+ * The partitions from the one that holds `first` to the one that holds `last`, both included, by
+ * their first days, oldest first. Counting stops past `most`.
+ */
+export function partitionsBetween(
+  first: string,
+  last: string,
+  grain: SliceGrain,
+  most = Number.POSITIVE_INFINITY,
+): string[] {
+  return slicesOf(wholePartitions({ from: first, to: last, slice: grain }, grain), most).map(
+    (one) => one.from,
+  );
+}
+
+/**
+ * The first day a partitioned model keeps (decision 0021 §7): the first day of the partition that
+ * holds `today` less `keep`. With `keep: 24 months` by month on 6 December 2026, 1 December 2024.
+ */
+export function firstKeptDay(
+  keep: { amount: number; unit: "day" | "week" | "month" },
+  grain: SliceGrain,
+  today: Date,
+): string {
+  const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+  let back: Date;
+  if (keep.unit === "month") {
+    // The same day of the month that many months before, or that month's last day.
+    const month = Date.UTC(day.getUTCFullYear(), day.getUTCMonth() - keep.amount, 1);
+    const first = new Date(month);
+    const days = new Date(
+      Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
+    ).getUTCDate();
+    back = new Date(month + (Math.min(day.getUTCDate(), days) - 1) * DAY_MS);
+  } else {
+    back = new Date(day.getTime() - keep.amount * (keep.unit === "week" ? 7 : 1) * DAY_MS);
+  }
+  return written(sliceStart(back, grain));
+}
+
+/** A partition as words: "2026-03-04", "the week of 2026-03-02", "March 2026". */
+export function partitionWords(starts: string, grain: SliceGrain): string {
+  if (grain === "day") return starts;
+  if (grain === "week") return `the week of ${starts}`;
+  const at = parseDay(starts);
+  return at
+    ? at.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
+    : starts;
+}
+
 /** The last day of a slice, included: the day before its `to`. */
 const lastDay = (slice: Slice) => {
   const end = parseDay(slice.to);

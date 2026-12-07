@@ -115,8 +115,8 @@ export const TAGS = {
     `${CONSOLE}flowCanvas\\.ts$`,
     `${ROUTE}(models|pipelines|pipeline-runs|model-runs|model-previews)\\.ts$`,
     "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",
-    // A backfill's range and slices (decision 0019 §6).
-    "^apps/control-plane/src/kernel/backfill\\.ts$",
+    // A backfill's range and slices (decision 0019 §6), and a model's partitions (decision 0021).
+    "^apps/control-plane/src/kernel/(backfill|partitions)\\.ts$",
     // A derived table's build at deploy, and a model's run.
     "^apps/control-plane/src/kernel/data/(derived|model-run|landing|extract-run)\\.ts$",
     // Rows a worker lands for a model run, and the routes that take them (decision 0016).
