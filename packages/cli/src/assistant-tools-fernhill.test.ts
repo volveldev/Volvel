@@ -47,12 +47,12 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * with no place for a password, added 896, to 20,743 in 34. #409 added 158, to 20,901, with no
  * new tool: `model` among draft_resource's and delete_resource's kinds, one sentence of what a
  * model's body is (so a model is drafted without a refused card first), and describe_table saying
- * it gives what builds and reads a table. #531 added 99, to 21,000, with no new tool: 0.11's
+ * it gives what builds and reads a table. #531 added 156, to 21,057, with no new tool: 0.11's
  * models in draft_resource's one sentence of a model's body (`extract`, history, `incremental`,
- * and a code model given as `source`), so each kind is drafted without a refused card first. A
- * change that grows it past this raises it here, and says why.
+ * `partition` and `keep`, and a code model given as `source`), so each kind is drafted without a
+ * refused card first. A change that grows it past this raises it here, and says why.
  */
-const BUDGET = 21_050;
+const BUDGET = 21_100;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

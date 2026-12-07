@@ -1361,6 +1361,50 @@
           "output": 70
         }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "partition the daily issued model by month",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/daily_issued",
+            "changes": [
+              {
+                "set": "partition",
+                "to": "month"
+              },
+              {
+                "set": "keep",
+                "to": "24 months"
+              }
+            ]
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2900,
+          "output": 60
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "partition the daily issued model by month",
+      "events": [
+        {
+          "type": "text",
+          "text": "Its table is now cut into a partition for each month, each rewritten whole, and only the last 24 months are kept. Deploy the draft to keep the change."
+        },
+        {
+          "type": "usage",
+          "input": 3100,
+          "output": 40
+        }
+      ]
     }
   ]
 }

@@ -64,6 +64,14 @@ export function modelOriginWords(model: NonNullable<DraftProposal["model"]>): st
   return undefined;
 }
 
+/**
+ * A partitioned model's table, for its card (#531, decision 0021): "Cut into partitions by month,
+ * each rewritten whole; 24 months kept."
+ */
+export function partitionWords(partition: { grain: string; keep?: string }): string {
+  return `Cut into partitions by ${partition.grain}, each rewritten whole${partition.keep ? `; ${partition.keep} kept` : ""}.`;
+}
+
 /** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
 export const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
   const one = diff as Partial<DraftProposal> | null | undefined;
@@ -636,6 +644,11 @@ export function ActionCard({
               ran={proposal.base.create ? false : undefined}
             />
           </p>
+          {proposal.model.partition ? (
+            <p className="m-0" data-model-partition="">
+              {partitionWords(proposal.model.partition)}
+            </p>
+          ) : null}
           <ImpactPreview
             action="save"
             link={workspaceLink || undefined}

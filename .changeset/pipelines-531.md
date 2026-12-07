@@ -8,8 +8,9 @@
   by a column that changes, and it drafts an extract: the source's table, its key, the column it
   reads new rows by, and a schedule. Ask it to land an API's JSON and flatten it, and it drafts a
   code model that keeps each answer whole and a SQL model that flattens it. Ask it to keep the
-  history of something, and it drafts a history model. Making a model incremental changes only
-  its `incremental`, not the rest. As before, it saves drafts and never deploys: its card says
+  history of something, and it drafts a history model. Making a model incremental, or cutting its
+  table into partitions by day, week or month with how much to keep, changes only those settings,
+  not the rest. As before, it saves drafts and never deploys: its card says
   where the rows come from, how they are written, the column it reads new rows by, and the
   schedule it starts once deployed.
 - **A code model's draft asks what a script's does.** The person needs `code:write`, and the

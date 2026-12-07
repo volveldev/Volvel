@@ -125,6 +125,8 @@ export interface ModelCard {
   inputs: string[];
   /** For an incremental model: the column it reads new rows by, and its lookback (decision 0019). */
   incremental?: { by: string; lookback?: string | number };
+  /** For a partitioned model: the partitions its table is cut into, and how much is kept (decision 0021). */
+  partition?: { grain: string; keep?: string };
   /** For an extract: the data source's table it copies, read by a worker (decision 0018). */
   extract?: { source: string; table: string };
   /** For a code model: its rows come from its code, on a worker; what outside it uses (decision 0017). */
@@ -699,6 +701,14 @@ export function makeDraftTools(
             },
           }
         : {}),
+      ...(typeof model.partition === "string"
+        ? {
+            partition: {
+              grain: model.partition,
+              ...(typeof model.keep === "string" ? { keep: model.keep } : {}),
+            },
+          }
+        : {}),
       ...(isRecord(model.extract)
         ? { extract: { source: String(model.extract.source), table: String(model.extract.table) } }
         : {}),
@@ -999,7 +1009,7 @@ export function makeDraftTools(
 
   const tool: AssistantTool = {
     name: "draft_resource",
-    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
+    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only; \`partition\` (day, week, month) and \`keep\` cut its table. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
     inputSchema: {
       type: "object",
       properties: {

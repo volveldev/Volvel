@@ -336,6 +336,19 @@ beforeAll(async () => {
     [{ type: "text", text: "Proposed." }],
   );
   say(
+    "partition the by day model by month",
+    call("call_partition", "draft_resource", {
+      kind: "model",
+      path: "reports/by_day",
+      changes: [
+        { set: "incremental", to: { by: "day" } },
+        { set: "partition", to: "month" },
+        { set: "keep", to: "24 months" },
+      ],
+    }),
+    [{ type: "text", text: "Proposed." }],
+  );
+  say(
     "rerun march for the daily model",
     call("call_backfill", "run", {
       path: "reports/daily",
@@ -454,12 +467,26 @@ describe("draft_resource drafts each kind of model with one tool (#531)", () => 
     expect(patch.diff.body.after).toMatchObject({ sql: BY_DAY, mergeKey: ["day"] });
   }, 60_000);
 
+  test("a model partitioned by month, keeping 24 months, by a patch, checked as a deploy checks it", async () => {
+    const id = await conversation();
+    const patch = actionOf((await ask(id, "partition the by day model by month")).events);
+    expect(patch.diff.parts.sort()).toEqual(["incremental", "keep", "partition"]);
+    expect(patch.diff.model).toMatchObject({
+      writeMode: "merge",
+      incremental: { by: "day" },
+      partition: { grain: "month", keep: "24 months" },
+      problems: [],
+    });
+    expect(patch.diff.after).toContain("partition: month");
+  }, 60_000);
+
   test("the tool's words say each kind in a line, with no tool of its own", async () => {
     const tools = (calls.at(-1)?.tools ?? []) as { name: string; description?: string }[];
     const draft = tools.find((one) => one.name === "draft_resource");
     expect(draft?.description).toContain("`extract`");
     expect(draft?.description).toContain("history");
     expect(draft?.description).toContain("`incremental`");
+    expect(draft?.description).toContain("`partition` (day, week, month) and `keep`");
     expect(draft?.description).toContain("A script or a code model is given as `source`");
     expect(
       tools.map((one) => one.name).filter((one) => /extract|backfill|history/.test(one)),

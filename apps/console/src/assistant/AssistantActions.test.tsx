@@ -645,6 +645,26 @@ describe("other kinds", () => {
       );
     });
 
+    test("a partitioned model says its partitions and how much is kept (#531)", async () => {
+      waiting({
+        ...MODEL,
+        diff: modelDiff({
+          writeMode: "merge",
+          mergeKey: ["day"],
+          inputs: ["visits"],
+          readers: [],
+          problems: [],
+          incremental: { by: "day" },
+          partition: { grain: "month", keep: "24 months" },
+        }),
+      });
+      await opened();
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toContain(
+        "Cut into partitions by month, each rewritten whole; 24 months kept.",
+      );
+    });
+
     test("a code model says its rows come from its code, and the connection it uses (#531)", async () => {
       waiting({
         ...MODEL,

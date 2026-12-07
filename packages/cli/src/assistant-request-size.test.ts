@@ -56,8 +56,9 @@ import { buildRepository } from "./build.js";
 // draft_resource's sentence of a model's body naming an extract, history, `incremental` and a
 // code model's `source` (+99), which saves a refused card on each kind's first draft; and the
 // lineage line naming where a trail stops, an extract's source or a code model's connections
-// (+74), which saves reading a source's rows to find out.
-const BUDGET = 25_200;
+// (+74), which saves reading a source's rows to find out. With #562's partitions in that same
+// sentence (`partition` and `keep`, +57), 25,213.
+const BUDGET = 25_250;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
 const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
