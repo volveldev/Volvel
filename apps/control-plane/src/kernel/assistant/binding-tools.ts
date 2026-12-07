@@ -266,7 +266,7 @@ function setUpBinding(
     // draft of a new one needs `resource:write` there, not to be offered the tool.
     needs: { any: ["data_source:write", "connection:write"] },
     description:
-      'Sets up a data source (an outside PostgreSQL, MySQL or SQL Server database) or a connection here: drafts it if nothing declares it, and binds it. A PostgreSQL data source\'s config is {host, port, database, user, schema, ssl}; MySQL\'s {host, port, database, user, tls}; SQL Server\'s {host, port, database, schema, signIn: {kind: "sql-login", user}, tls}, with tls "verify" or "encrypt". A connection\'s is its connector\'s settings. Never pass or ask for a password, token or key: the person types it on the card, and you learn only what the check found. It always asks first.',
+      'Sets up a data source (an outside PostgreSQL, MySQL or SQL Server database) or a connection here: drafts it if nothing declares it, and binds it. A data source\'s config is {host, port, database, user, schema, ssl}; MySQL: no schema; SQL Server: signIn {kind: "sql-login", user} for user; both: tls "verify"|"encrypt" for ssl. A connection\'s is its connector\'s settings. Never pass or ask for a password, token or key: the person types it on the card, and you learn only what the check found. It always asks first.',
     inputSchema: {
       type: "object",
       properties: {
@@ -277,7 +277,7 @@ function setUpBinding(
           type: "string",
           maxLength: 255,
           description:
-            "A new connection's connector: http (default), smtp, oauth2 or a connector's path. A new data source's kind of database: postgres (default), mysql or sqlserver.",
+            "A new connection's connector: http (default), smtp, oauth2 or a connector's path; a new data source's: postgres (default), mysql or sqlserver.",
         },
         description: { type: "string", maxLength: 500 },
       },

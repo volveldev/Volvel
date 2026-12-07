@@ -111,6 +111,8 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
 
     /** What the definition at `path` declares: deployed, else arriving with the next promotion. */
     const connectorDeclared = async (workspaceId: string, path: string) => {
+      // The definition at the binding's own exact path: a binding is kept by its path, and is
+      // checked against what is declared at that path now, never a former one.
       const deployed = await db
         .selectFrom("resource")
         .select("body")

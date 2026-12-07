@@ -50,9 +50,12 @@ const size = (tools: ListedTool[]) => Buffer.byteLength(JSON.stringify(tools));
  * it gives what builds and reads a table. #531 added 156, to 21,057, with no new tool: 0.11's
  * models in draft_resource's one sentence of a model's body (`extract`, history, `incremental`,
  * `partition` and `keep`, and a code model given as `source`), so each kind is drafted without a
- * refused card first. A change that grows it past this raises it here, and says why.
+ * refused card first. #587 added 201, to 21,258, with no new tool: set_up_binding's sentence of
+ * each kind of database's config (MySQL, SQL Server) and `connector` naming the three, so such a
+ * source is set up without a refused card first. A change that grows it past this raises it here,
+ * and says why.
  */
-const BUDGET = 21_100;
+const BUDGET = 21_300;
 
 let t: TestApp;
 let lists: { mcp: ListedTool[]; assistant: ListedTool[] };

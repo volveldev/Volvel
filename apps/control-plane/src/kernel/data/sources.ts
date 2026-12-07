@@ -150,6 +150,8 @@ async function deployedConnector(
   workspaceId: string,
   path: string,
 ): Promise<SourceConnectorName | undefined> {
+  // The definition at the binding's own exact path: a binding is kept by its path, and is checked
+  // against what is declared at that path now, never a former one.
   const definition = await db
     .selectFrom("resource")
     .select("body")
