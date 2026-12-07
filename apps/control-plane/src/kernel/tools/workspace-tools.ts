@@ -884,11 +884,11 @@ async function byPath(
         return models.resolve(path, call);
       }
       if (!resource) throw missing(path);
-      if (call.downstream !== undefined || call.to !== undefined) {
+      if (call.downstream !== undefined || call.to !== undefined || call.range !== undefined) {
         throw new HttpError(
           400,
           "validation_failed",
-          `\`${path}\` is a ${resource.kind}: downstream and to are for a model.`,
+          `\`${path}\` is a ${resource.kind}: downstream, to and range are for a model.`,
         );
       }
       if (resource.kind !== kind) {
