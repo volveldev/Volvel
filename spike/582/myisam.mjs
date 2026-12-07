@@ -1,0 +1,12 @@
+import mysql from "mysql2/promise";
+const o = {host:"127.0.0.1",port:33069,user:"root",password:process.env.MYSQL_ROOT_PASSWORD,ssl:{rejectUnauthorized:false},database:"research0120_582"};
+const a = await mysql.createConnection(o), b = await mysql.createConnection(o);
+await a.query("drop table if exists mi"); await a.query("create table mi (id int primary key, v int) engine=MyISAM"); await a.query("insert into mi values (1, 10), (2, 20)");
+await a.query("set transaction isolation level repeatable read"); await a.query("start transaction with consistent snapshot, read only");
+const [[x]] = await a.query("select sum(v) s, count(*) c from mi");
+await b.query("insert into mi values (3, 30)"); await b.query("update mi set v = v + 5 where id = 1");
+const [[y]] = await a.query("select sum(v) s, count(*) c from mi");
+const [w] = await a.query("show warnings");
+console.log({ first: x, sameTransactionLater: y, warnings: w });
+const [[e]] = await a.query("select group_concat(distinct engine) e from information_schema.tables where table_schema = database()"); console.log(e);
+await a.query("commit"); await a.query("drop table mi"); await a.end(); await b.end();
