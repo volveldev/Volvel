@@ -35,6 +35,7 @@ export { readOtlpHeaders } from "./otlp-headers.js";
 export {
   allowanceFromEnv,
   FETCH_ROWS,
+  type ListedTable,
   openSourceReader,
   type ReadColumn,
   type ReadOptions,

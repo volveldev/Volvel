@@ -111,6 +111,23 @@ describe("a worker's reader of a Postgres data source", () => {
     }
   });
 
+  test("lists the schema's tables by name, a part at a time, with how many columns each has (#607)", async () => {
+    const read = openSourceReader("old-records", source);
+    try {
+      const every = await read.list({ most: 1000 });
+      const names = every.map((table) => table.name);
+      expect(names).toEqual([...names].sort());
+      expect(every.find((table) => table.name === "visits")?.columns).toBe(
+        (await read.describe(["visits"]))[0]?.columns.length,
+      );
+      const first = await read.list({ most: 1 });
+      const rest = await read.list({ after: first[0]?.name as string, most: 1000 });
+      expect([...first, ...rest]).toEqual(every);
+    } finally {
+      await read.close();
+    }
+  });
+
   test("reads every value as Postgres's text, whatever the worker's time zone, with the conversions it is given", async () => {
     const zone = process.env.TZ;
     process.env.TZ = "Europe/Madrid";

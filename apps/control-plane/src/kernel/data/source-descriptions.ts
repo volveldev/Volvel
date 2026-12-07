@@ -18,6 +18,7 @@ import { loadUpgradedBundle } from "../execution/bundles.js";
 import { onTaskEnded, queueTask, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { modelIssue } from "../models.js";
+import { isSchemaList, schemaListEnded } from "./schema-reads.js";
 
 /** How long a deploy waits for a worker to read the source tables its extracts name. */
 export const DESCRIBE_WAIT_MS = 30_000;
@@ -76,6 +77,8 @@ function describedTables(result: unknown): DescribedSourceTable[] | undefined {
 // A worker's answer is kept as the last description of each table it was asked about: a table it
 // was asked about and did not find is kept as missing, so that the check can say so.
 onTaskEnded("describe-source", async (_kernel, task, outcome, db) => {
+  // A whole schema's read lists its tables first, then reads them in parts (#607).
+  if (isSchemaList(task) && (await schemaListEnded(task, outcome, db))) return;
   if (!("result" in outcome)) return;
   const source = task.request.source;
   const tables = describedTables(outcome.result);
