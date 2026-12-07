@@ -4,6 +4,446 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.11.0, released 2026-12-07
+
+### For operators
+
+- **Workers can land many rows for one model run, and the table changes once.** The work of a
+  model run on a worker (a code model's, an extract's, in this release) hands its rows to the
+  control plane in gzipped chunks, which wait in a staging table in the database the table is in.
+  When the rows end, the model's write puts them in the table in one transaction, with its write
+  mode and tests, as a SQL model's run does. A failure anywhere, a cancel, or a worker that stops
+  answering leaves the table as it was, and the run says why. Rows waiting take about their own
+  size on the database's disk, and write no WAL until the write.
+- **Two new settings.** `LANDING_SESSION_MB_MOST` (2048) bounds how much one run may land, in
+  megabytes of CSV; `MODEL_ROWS_MOST` bounds the same rows by count. `LANDING_POOL_SIZE` (2) is
+  the connections each replica uses, for each database, to copy landed rows; when they are all
+  busy, a worker is told to wait a second. A background step drops what a run that is over had
+  landed, within a minute.
+
+- **A worker runs a tenant's model code.** Workers that are older than this release take a code
+  model's run and fail it. Update the worker image along with the control plane.
+
+- A worker can now read a data source itself, for extract models. On the worker host, a source on a private address is reached only when it is inside the new setting `WORKER_SOURCE_ALLOW` (networks and host names, comma separated, empty unless you set it). The host opens such a source to the worker of the tenant that bound it alone, on the source's port, and closes it before that worker's user is given to another tenant. Loopback and the host's own addresses are never opened. It is not `WORKER_EGRESS_ALLOW`, which opens what it lists to every tenant's scripts. The Compose file passes it to the worker host.
+- A worker started beside the control plane (`MANAGED_WORKERS=process`) reads a source through the instance's own `EGRESS_ALLOW`, as the control plane does.
+- Each time a worker is given a source's password for a read, the audit log says `data_source.served`, with the source, the task and the worker, never the password, host or user.
+- A data source that cuts a statement off for taking too long now says "took too long to answer", not "could not be reached".
+
+- An extract's read is a worker task with the time a model's run has
+  (`MODEL_STATEMENT_TIMEOUT_MS`) and 512 MB, not the 30 seconds and 256 MB of other tasks. Workers
+  of this release take extract tasks; older workers leave them for one that does.
+
+- **`BACKFILL_SLICES_MOST`** sets how many slices one backfill may have: 366 unless set, a year by
+  day. A backfill asked for with more is refused, with the number. `MODEL_ROWS_MOST` holds for each
+  slice.
+
+- The audit log has two new actions: `data_source.described` when someone asks a worker to read
+  a source's tables, and `data_source.sampled` when someone previews an extract. Neither holds
+  the rows read. A task's own answer (`GET …/tasks/:id`) no longer includes a preview's rows.
+
+### For tenant developers
+
+- **The pipeline graph works on a phone.** A phone now has the graph as well as the list, and
+  opens on the graph, as a flow's page does. Drag to move around it, pinch to zoom, and the fit
+  button brings the first models into view at a size you can read. Tap a model and its details
+  open in a sheet over the bottom of the graph, so the graph stays in view. Folders, the legend,
+  search and "Only failing or stale" work there too. On a phone the graph shows status only: you
+  start runs from a wider screen, and the sheet says so. A pipeline run's page also has its
+  Graph tab on a phone.
+
+- **Fernhill has an outside database to read.** The example declares a data source, `old-records`: the records of VetBase, the practice system Fernhill used before, with its clients, pets, about 3,200 visits and 2,800 payments from 2019 to 2023, in that system's own names, money in `numeric` dollars and times without a time zone. Its seed makes the database beside the dev stack's own, with a role that may only read it, and binds it in both workspaces. `OLD_RECORDS_ADMIN_URL` names another Postgres for it, for an instance that cannot reach one on your machine. The VetSupply stand-in also lists its orders as JSON pages, at `GET /vetsupply/orders`. The example's README says what is in both.
+
+- **A model can be written in TypeScript.** A code model is a `model` whose rows come from code
+  rather than a SELECT: `defineModel({ path, output: z.object({ … }), reads: [orders], async *run(ctx) { … } })`,
+  or `<path>.model.yaml` with `language: typescript` beside `<path>.model.ts`, whose default
+  export yields the rows and which exports `output`. Its derived table's columns are the fields
+  of `output`, in their order: an integer, a number, a boolean, a string (`z.iso.datetime()`,
+  `z.iso.date()` and `z.uuid()` become a timestamp, a date and a uuid), or json for an object or
+  an array. `volvel build` reads them from the code, so a deploy waits on no worker. `reads`
+  names the tables it reads, which put it on the pipeline graph and in order with the other
+  models; `connections`, `secrets`, `variables`, `sources`, `worker`, `timeoutSeconds` (900 by
+  default, at most 3,600), `memoryMb` (512) and `retries` (none by default, up to 10) are a
+  script's.
+- **One check for both kinds of model.** A model has `sql` or code, never both: a code model's
+  field on a SQL model, or `sql` beside `language: typescript`, is refused on its line, as are a
+  field of `output` no column can hold (`z.unknown()`), a merge key or a test naming a field
+  `output` does not declare, and a table in `reads` the workspace does not have.
+- **A date and a bigint in a schema.** `z.date()` is now written as a date-time string and
+  `z.bigint()` as an integer wherever the SDK writes JSON Schema, so a script whose `output` has
+  a `z.date()` builds instead of failing.
+- **`volvel types`** types a code model's derived table by its output, read only, as a SQL
+  model's is.
+
+- **A code model runs on your worker, and Volvel writes its rows.** When a code model's turn
+  comes in a run, its code goes to a worker of the model's pool (its `worker`, or the default
+  pool). The worker checks each row against the model's `output` and hands the rows to Volvel,
+  which writes them into the model's table the way it writes a SQL model's rows. A row that does
+  not match is named, with its field: `Row 2 does not match the model's output: amount …`.
+  Nothing of a failed run is written.
+- **The run page follows the code.** It says **Waiting for a worker** until a worker takes the
+  code. When no worker of the pool takes it in 10 minutes, the model fails, says so, and the
+  models that read it are Blocked. The page shows what the code logged and which tables it read,
+  how many rows it gave, and, when it fails, where in the code that happened. A model's code is
+  not listed among the runs under **Runs**.
+- **A model's code reads, and only what it declares.** `ctx.table(…)` reads the tables in the
+  model's `reads` and nothing else. It does not insert, update or delete, publish events or keep
+  files. Its connections, secrets, variables and data sources are the ones in its `uses`.
+- **Retries start from nothing.** With `retries` set, an attempt that fails throws away what it
+  had handed over, and the next attempt starts again. Canceling the run stops the code on its
+  worker.
+- **A production deploy checks a code model's `uses`.** A deploy to a production workspace is
+  refused while a connection, secret, variable or data source the code uses is not set there, as
+  it already is for a script.
+- **The deploy review says what changes in a code model.** Before you deploy, it says when a
+  model turns from SQL into code or back, when its code may read a new table or no longer reads
+  one, when it uses a new connection, secret, variable or data source (and that a production
+  deploy waits until it is set there), and when its pool, time limit, memory or retries change.
+- **Preview a code model's draft through the API.** `POST …/model-previews` with `{ model }`
+  runs the draft on a worker and returns at most 100 rows (1 MB), checked against its `output`,
+  in at most 60 seconds. Nothing is written. Read the result and the log at
+  `GET …/model-previews/:id`. A new preview of the same model cancels yours that is still going,
+  and a preview no worker takes in 30 seconds is canceled. Each one is audited as
+  `model.previewed`. The model editor's **Preview** button uses it.
+
+- **A log reads on a phone.** Where a log is narrow, as on a run's page on a phone, each line's
+  message is on its own line under its number, time and level, rather than squeezed beside them.
+
+- **A model or a query can turn JSON into rows and typed columns.** `jsonb_to_recordset` and
+  `jsonb_to_record` (and their `json_` kin) are allowed, with a column list that types what comes
+  out: `from "raw/orders" o cross join lateral jsonb_to_recordset(o.payload -> 'lines') as
+  l(sku text, quantity int)`. The column list takes the types a value may be cast to, and nothing
+  that reads the database's own catalog. `jsonb_path_match`, `jsonb_set_lax` and
+  `json_strip_nulls` are allowed too.
+- **A function in `FROM` is any function on the list**, with `LATERAL`, `WITH ORDINALITY` and
+  `ROWS FROM`, as it already was in practice; the SQL reference now says so. So a table that keeps
+  an API's answers as they came, one document in a `json` column, is flattened by a SQL model
+  downstream, and a change in the API's shape is an edit to that model. A value that will not cast
+  fails the run with Postgres's words and the value, and the table keeps the rows it had.
+- **A code model lands an API's JSON as it comes, with no schema to write.** Declare its output as
+  `raw()`, and each item its code gives becomes one row: the whole item in a `json` column,
+  `payload`, and when it came, `received_at`. `raw({ key: "order_id", from: "id" })` also keeps the
+  item's `id` as the text column `order_id`, so the model merges on it (`writeMode: merge`,
+  `mergeKey: [order_id]`): a second run updates the orders it has and adds the new ones. An item
+  that is not an object, or has no key, fails the run with its number and the field. A SQL model
+  downstream flattens `payload`, as above.
+- **Fernhill lands VetSupply's orders and flattens their lines.** `supplies/vetsupply_orders`
+  (`platform/supplies/vetsupply_orders.model.ts` beside its `.model.yaml`) pages the stand-in's
+  `GET /vetsupply/orders` on a worker; `supplies/order_lines` flattens each order's lines with
+  `jsonb_to_recordset`. The setup runs both once in each workspace.
+
+- A data source can name the worker pool that reads it with `worker:`, for a database only a worker in a particular place can reach. Without it, the default pool reads it. Apps, its pages and scripts' `uses.sources` still reach it from the instance.
+- The data source's **User** field now advises a user that may only read (`select`) for a source that extract models copy from: a worker is given its password for each copy.
+
+- **An extract model copies a data source's table into a derived table**, so that SQL models can
+  join it with the workspace's own tables. Write `extract: { source: old-records, table: visit }`
+  in `<path>.model.yaml`, or `defineModel({ extract: { source, table } })`, with a write mode,
+  rules, tests and a schedule as any model has. `columns` picks the source columns to copy,
+  `rename` gives one another name (a source's own `id`, `created_at` or `updated_at` must be
+  renamed), and `zones` names the zone of a time without a time zone. A model has one of `sql`,
+  code or `extract`.
+- **At deploy, the tenant's worker reads the source table's columns**, never the control plane,
+  and the derived table is made from them. The deploy waits up to 30 seconds for a worker. When
+  none answers, it keeps the columns a worker last read, and the review says so and when they were
+  read; with none read yet, it says to start a worker. `volvel build`, the deploy and the console's
+  check say the same of an extract: its source declared and set up, its table there, its key and
+  incremental column among what it copies.
+- **One type map for data sources and derived tables.** A source's column has one answer wherever
+  it is read: an enum, `citext` and a domain over a type the platform holds are written as that
+  type; an array and `json` are read as JSON; `money` as a number; `bytea` is left out of an
+  extract with a line in the review. The review says where a type is kept with a difference: a
+  numeric's digits, `citext` no longer blind to case, a type kept as text.
+- **A time without a time zone in a data source is read as UTC**, on its pages as in an extract,
+  so a source's `10:45` is 10:45 UTC wherever the page is opened, and a time written back is kept
+  as its UTC wall time. Before, it showed in the zone of the control plane.
+
+- **Extract models run.** A run of an extract model asks the tenant's worker to read the source
+  table: a worker of the pool the data source's `worker:` names reads it in one snapshot and hands
+  the rows to Volvel, which writes and tests them as it writes any model's rows. Readers of the
+  table see the rows it had until the write commits, and SQL models that read it run after it.
+- **An incremental extract reads only what changed.** With `incremental: { by, lookback }`, a run
+  reads the rows from the table's highest `by` less the lookback to the highest value in the
+  source's snapshot, and merges them (or replaces that window, or keeps them as history). Its first
+  run, and a full refresh (`volvel run <model> --full-refresh`), read every row. Rows deleted at the
+  source are not seen by an incremental read: a full refresh now and then takes them out.
+- **An extract is backfilled in slices**, as an incremental SQL model is: each slice reads only
+  its own days from the source. A table too big to copy in one run is loaded a slice at a time.
+- **What went wrong at the source is said on the run**, and the table keeps the rows it had: a
+  source that cannot be reached (with its host and port), a refused password, a table or column
+  gone since the last deploy, a source too slow to answer, a read longer than a model's run may
+  take, and a value that does not fit its column, with the column and the row's key.
+- **A run waits for a worker.** Until one takes the read, the run is Queued and its page says it
+  waits for a worker; after 10 minutes with none, it fails and says to start one.
+- **The run's page, `volvel run` and `GET …/pipeline-runs/{id}` show the snapshot**: the source
+  table, the moment of the source it read, and the rows it gave, beside the window an incremental
+  read covered.
+
+- **A model can read only new rows.** Add `incremental: { by: changed_at, lookback: 1 day }` to a
+  model, in YAML or `defineModel`, and each run reads the rows whose `by` is from the highest value
+  its table holds, less the lookback, up to when the run starts. A merge merges those rows, so a
+  row that arrives late is added or updated, never repeated; a replace replaces the rows of that
+  window. `by` is a timestamp, a date or an integer the SELECT gives; the lookback is 1 day unless
+  it says otherwise, and an integer must say one. An incremental append is refused. The first run
+  reads every row. Index the input's column that `by` passes through, so a run reads only the
+  window.
+- **A full refresh.** `volvel run <model> --full-refresh` (or `full: true` on
+  `POST …/models/run`) reads every row and replaces the whole table, whatever its write mode. A
+  retry of it is one too.
+- **A run says which rows it read.** The run's page, `volvel run` and `volvel run --json` show an
+  incremental model's window and the highest value it kept.
+
+- **A model can keep each version of a row.** `writeMode: history`, with a `mergeKey`, keeps what
+  was true on any day: when a key's values change, its current row is closed and a new one opened.
+  Volvel adds three columns to the table: `valid_from`, `valid_to` (empty while the row is
+  current) and `is_current`. A reader that wants only what is true now adds `where is_current`;
+  "what was true on a day" is `valid_from <= day and (valid_to > day or valid_to is null)`.
+- **What opens a version.** By default, a change to any column but the key. `history: { track:
+  [region, segment] }` narrows it, and a change to another column is made in place on the current
+  row. `history: { at: changed_at }` dates each change by a timestamp or date column of the SELECT
+  instead of the run's time; a change dated before its key's current version fails the run, naming
+  the key.
+- **A key the SELECT no longer gives** is closed by the next run that reads every row.
+  `history: { gone: keep }` keeps it current instead.
+- **A history can be incremental.** With `incremental: { by }`, a run reads only its window, and
+  never closes a key for being outside it. `by` is changed in place, never opening a version, and
+  cannot be in `track`. A full refresh reads every row and writes it as history: it keeps every
+  closed version, and closes the keys no longer given.
+- **A history's key may not be empty**, and a run that gives a key twice fails and names it, as a
+  merge does. Its tests look at the current rows the run wrote, and `unique` at current rows.
+- **A merge model can become a history**: its rows become current versions, valid from the deploy,
+  with no row rewritten. A history that has closed versions cannot become a merge: give the model
+  a new path instead.
+- **A run says what it closed.** A history run records the versions it opened, closed for a
+  change and closed for a key no longer given, and the `platform/table-changed` event gains
+  `closed` and `gone`.
+
+- **Backfill a range of days.** `volvel run <model> --from 2026-03-01 --until 2026-03-31` (or
+  `range: { from, to }` on `POST …/models/run`, with `slice` beside it) fills an incremental model's table over those days, both
+  included, without reading the rest. The range is cut into slices, a day each unless
+  `--slice week` (Monday to Sunday) or `--slice month` says otherwise. Each slice is a run of its
+  own, with its own rows and tests, that reads and writes only its days: oldest first, one after
+  another. Use it to fill history for a new model, or to rebuild a month after a fix. Only a model
+  that reads by a timestamp or a date can be backfilled.
+- **A slice that fails stops the ones after it.** Its days keep the rows they had. Retry what
+  failed, from the run's page or `POST …/pipeline-runs/<id>/retry` with `only: "failed"`, and only
+  the slices that did not succeed run again, over the same range. `model` with `slice` retries one
+  slice.
+- **Downstream in the same slices.** With `--downstream`, an incremental model that reads the one
+  backfilled runs the same slices on its own column; any other model runs once, after the last.
+- **One run in the log.** A backfill is one row in Runs, with its range: "Backfill, 1 to 31 March
+  2026, by day". Its page names each model's run by its slice's days.
+
+- **Partitions of a derived table.** A model that reads new rows by a date or a timestamp can say
+  `partition: day`, `week` (Monday to Sunday) or `month`, in its YAML or in `defineModel`. Its
+  table stays one table, but each run rewrites whole partitions: its window starts at the start of
+  the partition that holds its lower bound, so a day, a week or a month is never left half
+  written. With `lookback: 2 days` and `partition: month`, a run on the 1st or 2nd of a month
+  rewrites the month before too. It needs `writeMode` `replace` or `merge`; a history is never
+  partitioned.
+- **Backfills go a partition at a time.** `volvel run <model> --from … --until …` on a partitioned
+  model runs one partition after another, the range widened to whole partitions. `--slice` may be
+  left out; another grain than the model's is refused, naming it.
+- **Each partition's last run is recorded.** `GET …/models/<path>/partitions` lists them, newest
+  first: succeeded, failed, tests failed, cancelled, waiting, running, "Built, no record" (rows no
+  run recorded, such as after a clone) or never run, with its rows and the run that wrote it, and
+  the inputs that changed since the model's last run. A partition is never marked stale: an older
+  one changes by a backfill of its range.
+- **`keep: 24 months`** (or weeks, or days) keeps only recent partitions: each run deletes the rows
+  before the oldest one kept, counted in its deleted rows. The deploy review says how many rows the
+  next run deletes when `keep` is added or shortened, and a backfill before what is kept is
+  refused. Turning `partition` on, off or to another grain changes no row.
+- A partition with more rows than `MODEL_ROWS_MOST` fails its run, suggesting a smaller grain.
+
+- **Write a code model in the console.** New model asks what it is written in: SQL, or Code.
+  Code opens the model editor with TypeScript that declares its `output` and yields a row, in
+  the same code editor as a script. Saving reads the output's columns from the code, with the
+  script editor's "Reading the schema from your code…", and the model's columns follow. Its
+  settings are a SQL model's (how it writes, its key, what starts it, tests, who sees its rows),
+  with the tables its code reads, and what it runs with on a worker: connections, secrets,
+  variables, data sources, its pool, time limit, memory and retries, the fields a script has.
+- **Preview a code model before you deploy it.** Preview, or Ctrl+Enter (⌘↵) in the code, runs
+  the saved draft on a worker of the model's pool and shows its rows in the table's columns and
+  its log. It says beside the button, and asks the first time you preview a model: "Preview runs
+  your code on a worker. Its calls to outside services are really made, as in a run. Nothing is
+  written to any table." It stops at 100 rows or 60 seconds (the model's limit if lower) and says
+  so. When it fails it says how: no worker of the pool came in 30 seconds, a row that does not
+  match the output (its number and field), the code threw (with its stack and a way to its line),
+  the time or memory limit, or a newer preview took its place.
+- **A code model on the pipeline graph** is a model card with a code mark, its declared reads drawn
+  as its inputs. Its drawer and the list view say "Code model". A code model kept in the
+  repository opens read-only, with its code as it was deployed.
+- **The preview API says why a preview ended.** `GET …/model-previews/:id` has `failure`: its
+  `code` (`no_worker`, `replaced`, `timed_out`, `out_of_memory`, `output`, `code_failed`, …), its
+  words, and for code that threw, its stack and where in the code. `GET …/models/graph` says
+  `language: typescript` of a code model.
+
+- **Make an extract in the console.** **New model** offers **Extract from a data source**. Choose
+  one of the workspace's data sources and one of its tables, and the model is made with the
+  table's columns. In the model editor an extract shows its source, its table and its columns in
+  place of SQL. Tick the columns to copy, rename them, and give a time zone to a timestamp that
+  has none. `id`, `created_at` and `updated_at` start under other names, since Volvel adds columns
+  of those names.
+- **A worker reads the source for the editor.** The instance never connects to a data source.
+  **Read the tables** asks a worker of the source's pool for its tables and columns, and the
+  editor says when they were read. **Preview** has a worker read the first 20 rows, as the
+  extract will, and writes nothing. When no worker answers in 30 seconds, or the source refuses
+  the password, or a table is gone, the editor says so and links to where it can be fixed.
+- **An extract says what it copies.** Its sentence reads "Copies the whole table each run…", and
+  for a copy of only new rows the editor says that a row deleted at the source stays until a full
+  refresh. An extract offers no **When a table it reads changes**: a data source does not say
+  when its tables change.
+- **The pipeline graph draws the source's table** as a card before the extract, with **Open the
+  data source**. A data source's page lists **Models that copy it**, or links to **Make an
+  extract**.
+- The data source's page and the extract editor share one list of tables, with a search field
+  from 8 tables.
+
+- **Incremental and history settings in the model editor.** A model's settings now have
+  "Each run reads" (all rows, or only new rows by a column, looking back a while), and "How it
+  writes" offers "Keep each version", with the columns that open a version, what dates it, and
+  what happens when a key is no longer given. A choice that does not fit is shown disabled, with
+  why. The one sentence under the write mode says it all: "Merges on order_id. Reads only new rows
+  by changed_at, looking back 1 day."
+- **The deploy review says how a model reads and keeps its rows.** It says when a model starts or
+  stops reading only new rows, when its `by` or lookback changes, whether an index serves the
+  window or every row is read, and what a change to or from keeping each version does to the rows
+  already there. When a change leaves the rows kept so far out of step, it says to run a full
+  refresh after the deploy, in the console and in `volvel deploy`'s review.
+- **Run a full refresh from the pipeline graph.** An incremental model's Run menu has "Run a full
+  refresh…", which says first what it will do. The run sheet says which rows the next run will
+  read.
+- **A derived table's page shows what was read and kept.** Its history shows the window the last
+  run read and the highest value kept; a model that keeps each version shows how many versions are
+  current and closed, and its rows open on "Current versions only", which can be taken off.
+
+- **The partition grid.** A partitioned derived table's page has a Partitions tab: its model's
+  partitions across, newest first, each cell in the words the rest of the console uses
+  (Succeeded, Failed, Tests failing, Running, Queued, Canceled, "Built, no record", Never run), with
+  a legend. A model partitioned by day shows a month at a time; one by week or month, two years.
+  "Only failed" narrows it to what went wrong, and the address keeps what you chose, so a reload or
+  a link shows the same. The model's row says "Inputs changed since its last run" when they have:
+  a single partition is never marked stale.
+- **A backfill's run page shows its slices** in the same grid, a row for each model it ran by
+  slices, and updates as each slice ends.
+- **From a cell**, open the run that last wrote it, or run it again, alone or with every model
+  that reads it, after a preview of what the run changes. Shift with an arrow key, or Shift and a
+  click, chooses several of a model's partitions to run as one backfill. Running is offered from a
+  tablet's width up; on a phone, each model's partitions are a list of their states.
+- The grid is a real grid for the keyboard and screen readers: the arrow keys move, Enter opens a
+  cell, Escape lets it go, and each cell is read as its model, its days and its state.
+- **The model editor sets `partition` and `keep`.** Under Reads, choose partitions by day, week or
+  month, and keep only recent ones. Each is offered only when it applies (a model that reads new
+  rows by a date or a timestamp, and replaces or merges), and says why when it does not.
+
+- **Backfill from the console.** A model that reads only new rows has **Backfill…** in the
+  pipeline graph's Run section, in the model editor and on its derived table's page. Choose the first and last days (or **Last 7 days**, **Last
+  month**), the slice (a day, a week or a month; a partitioned model is cut into its partitions),
+  and whether what reads it runs too.
+- **See what it will do before it starts.** The dialog says how many slices and model runs the
+  backfill makes, which models run in slices and which run once after the last, what each slice
+  does to the rows of its days, and, as a guide, what its last slice of the same grain wrote. A range
+  the instance would refuse (more slices than it allows, a model that reads by an integer, days
+  before what a partitioned model keeps) is refused there, in the same words, before anything
+  starts.
+- **Follow it.** Started, it opens the run's page, which counts the slices (done, failed, running,
+  waiting, not run) as they end, and **Show the slices** opens them as a grid. A range of
+  partitions chosen in a grid opens the same backfill dialog on those days. **Re-run** then offers
+  **Retry the slices that did not succeed**. A phone shows a backfill's progress and history;
+  starting one is from a tablet's width up.
+- **Check a run without starting it.** `volvel run <model> --from <day> --until <day> --check`
+  prints what the backfill would run and starts nothing. `check: true` on `POST …/models/run`
+  answers the same, for any run.
+
+- **The assistant drafts every kind of model.** Ask it to copy a table of a data source, nightly,
+  by a column that changes, and it drafts an extract: the source's table, its key, the column it
+  reads new rows by, and a schedule. Ask it to land an API's JSON and flatten it, and it drafts a
+  code model that keeps each answer whole and a SQL model that flattens it. Ask it to keep the
+  history of something, and it drafts a history model. Making a model incremental, or cutting its
+  table into partitions by day, week or month with how much to keep, changes only those settings,
+  not the rest. As before, it saves drafts and never deploys: its card says
+  where the rows come from, how they are written, the column it reads new rows by, and the
+  schedule it starts once deployed.
+- **A code model's draft asks what a script's does.** The person needs `code:write`, and the
+  tenant must allow code written in the console. Its card shows the YAML and the code, as the
+  repository keeps them.
+- **The assistant backfills a range.** "Rerun March for the revenue model" asks on a card that
+  says first how many slices and which models will run, and how many model runs that makes, then
+  starts one backfill from the assistant. In Auto it starts by itself only when a tenant admin
+  listed every model it runs, as any other run of models. A model that cannot be backfilled, or a
+  range with too many slices, is refused before the card, in the same words as the CLI.
+- **Where a table's numbers start.** Asked where a number comes from, the assistant follows the
+  models back to an extract's data source, or to the connections a code model uses, names it,
+  and stops there: it reads no rows of a source unless the person asks.
+
+- **Fernhill shows the whole pipeline.** The example now copies the visits of VetBase, its old
+  practice system, with an extract read on a worker (`vetbase/visits`, its local times named with
+  `zones`), counts them by day and clinic in a model partitioned by month and read incrementally
+  (`vetbase/daily_visits`), and keeps each version of the clinics' opening hours
+  (`practice/clinic_hours`, a history). The setup script runs them in both workspaces and
+  backfills May 2023. It needs the old records: where they cannot be made, the sandbox deploys with
+  a warning, the promotion to Clinics is refused, and the script says to set
+  `OLD_RECORDS_ADMIN_URL` and run it again.
+- **The SQL editor offers the functions that give rows** after `from`, `join` and `lateral`:
+  `jsonb_to_recordset`, `jsonb_array_elements`, `generate_series`, `unnest` and the others, beside
+  the tables, so flattening landed JSON is suggested where it is written. In the model editor and
+  in Queries.
+- **New pages in the docs:** copy a data source's table, land JSON and flatten it, keep the history
+  of a table, make a model read only new rows, backfill a range, and partition a model's table;
+  the reference's History and Code models sections; and why a pipeline's rows are kept in
+  Postgres.
+
+- **An extract whose data source is not set up deploys to a dev workspace, with a warning.** As a
+  code model's connection that is not set up, it is said in the deploy review and by `volvel
+  deploy`: `the data source "old-records" is not set up in this workspace: a worker has nothing to
+  read. Set up its connection under Data, Data sources`. Before, the deploy was refused, so a
+  repository with an extract could not be deployed to a workspace without its source.
+- **Until the source is set up, nothing runs on rows the extract never read.** Where no worker has
+  read its table yet, the extract and the models that read it are deployed without their tables,
+  and the review says so on each. A run of the extract fails, saying to set up the source; a model
+  that reads it, directly or through other models, is Blocked, naming the extract and the source.
+  The pipeline graph marks the source's card "Not set up here", and the extract's drawer and its
+  editor say what that means. Set the source up, then deploy again to make the tables.
+- **Production still refuses it.** A deploy to a production workspace, and every promotion, is
+  refused while the source is not set up there, in the same words.
+
+- **On a phone, a table's cells stay in their columns.** On the Audit log, an entry's time ran
+  under the email beside it. A date and time in a narrow column now takes two lines, the day over
+  the hour. The same fix applies to the Approve and Reject buttons on Approvals, a flow's steps on
+  Flows, the "Not a member" and "Deleted tenant" tags, and the buttons beside a list's rows, such
+  as "Make a password reset link" on All members. Each now wraps inside its column instead of
+  running past it.
+
+- **The deploy review warns about a model's row rules only when they may show too much.** It
+  warns when the model's table shows every row and an input's does not, or when the table has
+  rules and an input keeps each person to their own rows. An input that lets everyone read is no
+  longer warned of, and neither is a model whose rules are each one of its input's.
+- **Rules the review cannot compare are a note, not a warning.** When a model's rules and an
+  input's differ, the console lists them under **Rules to check** rather than **Check before
+  deploying**, and `volvel deploy --preview` prints them as `Note:` rather than `Warning:`. Read
+  both and make sure the model's show no one what the input's would hide.
+- Fernhill's revenue pipeline deploys with no rules warning. `revenue/daily_by_clinic` says in
+  its file why its rules differ from those of `invoices`.
+
+- **A data source bound with a user that may only read works as it should.** Its tables' keys are found now, where the page used to say "This table has no primary key". Without a primary key, a unique column that is never empty is the key. A data source's page now offers only what its database user may do: Add row, changing a cell and Delete row each show only when that user may do them, and the page says why when it may not, as for a user whose sessions are read-only. `GET …/data-source-tables/<path>` gives each table's `writes` and, when it may write none, `readOnly`.
+- **On a phone, a data source's buttons wrap** under its name instead of running off the screen.
+
+- **Fit View in the flow editor brings the flow back to a size you can read.** After zooming or
+  pinching, the fit button now shows the whole flow at a readable size, or, when the flow is too
+  long for the screen, opens on its first step, as the editor does when it opens. Before, the fit
+  could shrink a long flow until its steps could not be read. On a phone or a tablet, the zoom
+  buttons now sit above a step's settings when they are half open, so they can still be pressed.
+
+- **What a change does to a table is said once.** Before a save, a run or a deploy, the console
+  no longer says "Nothing reads it." or "rebuilt from scratch" under a table when the first
+  sentence has already said it of every table. A table that differs from the others still says
+  so on its own line.
+- **A diff's long lines wrap.** In an assistant's card, the drift between two workspaces, a run's
+  comparison with its last success and a document's changes since its deploy, a long line now wraps inside the
+  diff, indented past its − or +, so it can be read without pressing **Show all** or scrolling
+  sideways.
+
+- **"at least 2,300 rows", not "at least about 2,300 rows".** What a run, a deploy or a backfill
+  changes now says this when some of its tables have no known size.
+
 ## 0.10.0, released 2026-12-05
 
 ### For operators
