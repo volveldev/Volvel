@@ -9,6 +9,7 @@
 import { sourceChanged } from "@volvel/manifest";
 import { Lander, LandingError, type LandingTransport } from "./landing.js";
 import {
+  type ExpectedColumn,
   openSourceReader,
   type ReadColumn,
   type ServedSource,
@@ -34,7 +35,7 @@ export interface ExtractRequest {
   table: string;
   columns: ExtractColumn[];
   /** The source's columns as the last deploy read them: checked in the snapshot before any row. */
-  expect?: { name: string; type: string }[];
+  expect?: ExpectedColumn[];
   /** The columns, by their name in the source, that say which row a value is of when one is refused. */
   key?: string[];
   /**

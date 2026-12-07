@@ -324,6 +324,16 @@ export const OWNED_TABLES: OwnedTable[] = [
     key: ["workspace_id", "source", "table_name"],
     export: "never",
   },
+  // The description an extract's table was built from at its deploy (#606): not exported, as the
+  // description is not. A restored extract's runs read as the last description says until a
+  // deploy builds its table again.
+  {
+    table: "extract_built_from",
+    ofTenant: own,
+    ofWorkspace: inWorkspace,
+    key: ["resource_id"],
+    export: "never",
+  },
   {
     table: "step_run",
     ofTenant: (id) => sql`t.flow_run_id in (select id from flow_run where tenant_id = ${id})`,
