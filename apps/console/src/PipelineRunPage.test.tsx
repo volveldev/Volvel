@@ -226,23 +226,14 @@ test("a backfill lists each slice by its days, draws a model once, and retries o
   await waitFor(() => expect(posted()).toHaveLength(1));
   expect(posted()[0]?.body).toEqual({ model: "sales/daily", slice: 1 });
 
-  // Its progress (#530): the range, the slices counted, and a strip of them, oldest first.
+  // Its progress (#530): the range and the slices counted; the slices are drawn in Slices (#529).
   const progress = screen.getByRole("region", { name: "Backfill, 1 to 3 March 2026, by day" });
   expect(within(progress).getByText("1 of 3 slices done, 1 failed, 1 not run")).toBeTruthy();
-  const strip = within(progress).getByRole("list", {
-    name: "The slices of sales/daily, oldest first",
-  });
-  const cells = within(strip).getAllByRole("button");
-  expect(cells.map((one) => one.getAttribute("aria-label"))).toEqual([
-    "2026-03-01: Succeeded",
-    "2026-03-02: Failed",
-    "2026-03-03: Blocked",
-  ]);
-  // Not a stop of the Tab key each: the list names every slice for the keyboard.
-  expect(cells.every((one) => one.tabIndex === -1)).toBe(true);
-  // A cell shows its slice's run.
-  fireEvent.click(cells[0] as HTMLElement);
-  await waitFor(() => expect(location.pathname).toBe(`${link}/pipeline-runs/p1/models/s0`));
+  fireEvent.click(within(progress).getByRole("button", { name: "Show the slices" }));
+  expect(
+    await screen.findByRole("grid", { name: "The slices of this backfill, by model" }),
+  ).toBeTruthy();
+  expect(within(progress).queryByRole("button", { name: "Show the slices" })).toBeNull();
   // Re-run says the slices a retry of what failed runs.
   fireEvent.click(screen.getByRole("button", { name: /Re-run/ }));
   expect(

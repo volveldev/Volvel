@@ -50,6 +50,7 @@ import { useStreamConnected } from "../stream.ts";
 import { BackfillProgress } from "./BackfillProgress.tsx";
 import { rowsWritten, startedBy, TestResultItem, testsSaid } from "./DerivedTable.tsx";
 import type { DrawnGraph } from "./graph.ts";
+import { usePartitionRuns } from "./ModelBackfill.tsx";
 import { folderOf } from "./model.ts";
 import { PartitionGrid } from "./PartitionGrid.tsx";
 import { FitsWhenChanged, usePipelineLayout } from "./PipelineGraph.tsx";
@@ -126,6 +127,8 @@ function PipelineRunView({
     () => (found.data ? gridOfRun(found.data.pipelineRun, found.data.modelRuns) : undefined),
     [found.data],
   );
+  // A range of its cells is a backfill of it, in the backfill's sheet (#530).
+  const runs = usePartitionRuns(root, link, grid?.rows[0]?.model);
 
   if (found.error?.status === 404 && !found.data) {
     return <NotFound home={`${link}/runs?kind=model`} homeLabel="Go to the runs of models" />;
@@ -181,8 +184,12 @@ function PipelineRunView({
       ) : run.error ? (
         <Notice tone={run.status === "cancelled" ? "info" : "danger"}>{run.error}</Notice>
       ) : null}
-      {/* A backfill's slices, counted and drawn as a strip, as they end (#530). */}
-      <BackfillProgress run={run} modelRuns={modelRuns} chosen={chosen?.id} onPick={pick} />
+      {/* A backfill's slices counted as they end (#530); drawn in the Slices view (#529). */}
+      <BackfillProgress
+        run={run}
+        modelRuns={modelRuns}
+        onShowSlices={grid && view !== "slices" ? () => setView("slices") : undefined}
+      />
       {/* From 1920 px the cascade stands beside the model run chosen. */}
       <div className="flex flex-col gap-4 3xl:grid 3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] 3xl:items-start">
         <div className="min-w-0">
@@ -238,7 +245,9 @@ function PipelineRunView({
                                 {run.range ? rangeWords(run.range) : null}, newest first
                               </span>
                             }
+                            onRun={runs.onRun}
                           />
+                          {runs.sheets}
                         </div>
                       ),
                     },

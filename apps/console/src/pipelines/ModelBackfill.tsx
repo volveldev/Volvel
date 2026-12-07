@@ -14,6 +14,7 @@ import {
   type TableAnswer,
 } from "./graph.ts";
 import { impactOf } from "./impact.tsx";
+import { type PartitionRunAsk, PartitionRunSheet } from "./PartitionGrid.tsx";
 
 /**
  * A backfill of one model, started from a screen that is not the graph (#530): the model
@@ -29,7 +30,8 @@ import { impactOf } from "./impact.tsx";
 export function useModelBackfill(
   root: string,
   link: string,
-  path: string,
+  /** Left out, nothing is loaded and nothing offered: a run page with no grid. */
+  path: string | undefined,
 ): {
   incremental: boolean;
   offered: boolean;
@@ -39,12 +41,13 @@ export function useModelBackfill(
   sheet: ReactNode;
 } {
   const wide = useWide(WIDE.rail);
-  const deployed = useLoad<ModelGraphAnswer>(`${root}/models/graph`);
-  const resources = useLoad<{ items: ModelResource[] }>(`${root}/resources?kind=model`);
-  const tables = useLoad<{ items: TableAnswer[] }>(`${root}/tables`);
-  const runner = useLoad<ModelStatusList>(`${root}/models/status`);
-  const readers = useReferences(root, "table");
-  const may = useMay(root, "model_run:write");
+  const on = path !== undefined;
+  const deployed = useLoad<ModelGraphAnswer>(on ? `${root}/models/graph` : null);
+  const resources = useLoad<{ items: ModelResource[] }>(on ? `${root}/resources?kind=model` : null);
+  const tables = useLoad<{ items: TableAnswer[] }>(on ? `${root}/tables` : null);
+  const runner = useLoad<ModelStatusList>(on ? `${root}/models/status` : null);
+  const readers = useReferences(root, "table", on);
+  const may = useMay(on ? root : null, "model_run:write");
   const mayRun = may("model_run:write");
   const [state, setState] = useState<{
     open: boolean;
@@ -66,8 +69,8 @@ export function useModelBackfill(
         : undefined,
     [deployed.data, resources.data, tables.data, runner.data, runner.error],
   );
-  const isIncremental = (one: string) => {
-    const node = pipeline?.nodes.get(one);
+  const isIncremental = (one: string | undefined) => {
+    const node = one === undefined ? undefined : pipeline?.nodes.get(one);
     return node?.kind === "model" && Boolean(node.incremental);
   };
   const incremental = isIncremental(path);
@@ -123,4 +126,33 @@ export function BackfillButton({ root, link, path }: { root: string; link: strin
       {backfill.sheet}
     </>
   );
+}
+
+/**
+ * A partition grid's runs (#529): a range of partitions is a backfill of it (decision 0021 §3),
+ * so it opens the backfill's sheet on those days, with what reads it when asked; one partition is
+ * run again with the grid's own sheet. Each grid that offers runs takes these, so the derived
+ * table's grid and a run's grid say the same (POLISH-013).
+ */
+export function usePartitionRuns(
+  root: string,
+  link: string,
+  /** A model of the grid; left out, the grid offers no runs and nothing is loaded. */
+  model: string | undefined,
+): { onRun: (ask: PartitionRunAsk) => void; sheets: ReactNode } {
+  const backfill = useModelBackfill(root, link, model);
+  const [one, setOne] = useState<PartitionRunAsk>();
+  return {
+    onRun: (ask) => {
+      if (ask.partitions > 1)
+        backfill.open({ from: ask.from, to: ask.to, downstream: ask.downstream }, ask.model);
+      else setOne(ask);
+    },
+    sheets: (
+      <>
+        {backfill.sheet}
+        <PartitionRunSheet root={root} link={link} ask={one} onClose={() => setOne(undefined)} />
+      </>
+    ),
+  };
 }

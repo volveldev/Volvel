@@ -18,7 +18,7 @@ A derived table is reached from **Data**, then **Tables**, where the list marks 
 | Control | What it does |
 | --- | --- |
 | Title and **Derived** | The table's path, and the tag **Derived**. The tag is fixed when the table is made. |
-| **Backfill…** | Only when the model that builds the table reads only new rows. Opens the same sheet as the Run section of [the pipeline graph](../build/pipeline-graph): it runs the model over a range of days, a slice at a time, and says what it would run before it starts. Disabled, with why, for someone without `model_run:write`. On a phone it is replaced by "A backfill is started from a wider screen." |
+| **Backfill…** | Only when the model that builds the table reads only new rows. Opens the same sheet as the Run section of [the pipeline graph](../build/pipeline-graph): it runs the model over a range of days, a slice at a time, and says what it would run before it starts. A range of cells chosen in **Partitions**, run with **Run these N partitions…**, opens the same sheet on those days; one cell is run again with its own sheet. Disabled, with why, for someone without `model_run:write`. On a phone it is replaced by "A backfill is started from a wider screen." |
 | **New model reading this** | Opens [the model editor](../build/model-editor#a-new-model) on a new model whose **Reads** is this table. Every table that is not retired has it, for someone who holds `resource:write`; without it the button is not shown. |
 | The description line | The table's description, how many rows it holds, and the sentence for who sees rows. It does not say how the table is managed: the facts below say **In the console** or **In the repository**, as the model does. |
 

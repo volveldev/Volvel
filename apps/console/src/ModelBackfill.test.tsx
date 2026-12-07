@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { BackfillButton, useModelBackfill } from "./pipelines/ModelBackfill.tsx";
+import { BackfillButton, useModelBackfill, usePartitionRuns } from "./pipelines/ModelBackfill.tsx";
 import { show } from "./testing.tsx";
 
 configure({ asyncUtilTimeout: 15_000 });
@@ -135,4 +135,42 @@ test("the partition grid opens it on the days chosen, with what reads it when as
       downstream: true,
     }),
   );
+});
+
+function Grid() {
+  const runs = usePartitionRuns(root, link, "sales/daily");
+  const ask = (partitions: number) => ({
+    model: "sales/daily",
+    from: "2026-02-01",
+    to: partitions === 1 ? "2026-02-01" : "2026-02-03",
+    grain: "day" as const,
+    partitions,
+    words: partitions === 1 ? "1 February 2026" : "3 partitions, 1 to 3 February 2026",
+    downstream: false,
+  });
+  return (
+    <>
+      <button type="button" onClick={() => runs.onRun(ask(3))}>
+        Run these 3 partitions…
+      </button>
+      <button type="button" onClick={() => runs.onRun(ask(1))}>
+        Run it…
+      </button>
+      {runs.sheets}
+    </>
+  );
+}
+
+test("a range of the grid's cells is a backfill in its sheet; one cell is run again with the grid's own", async () => {
+  show(<Grid />);
+  await new Promise((done) => setTimeout(done, 50));
+  fireEvent.click(screen.getByRole("button", { name: "Run these 3 partitions…" }));
+  expect(await screen.findByRole("dialog", { name: "Backfill sales/daily" })).toBeTruthy();
+  await waitFor(() =>
+    expect(checks.at(-1)).toMatchObject({ range: { from: "2026-02-01", to: "2026-02-03" } }),
+  );
+  cleanup();
+  show(<Grid />);
+  fireEvent.click(screen.getByRole("button", { name: "Run it…" }));
+  expect(await screen.findByRole("dialog", { name: "Run these partitions" })).toBeTruthy();
 });

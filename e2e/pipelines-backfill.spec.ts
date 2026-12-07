@@ -6,9 +6,10 @@ import { expectNoAxeViolations } from "./visual.ts";
  * The backfill dialog (#530, decision 0019 §6): from the pipeline graph's Run section, a person
  * backfills a month of an incremental model by week, with what reads it. The dialog opens on its
  * first day, says what the backfill would run before it starts, refuses a range past the limit
- * with the limit named, and closes with Escape back to its button. Started, the run's page counts
- * the slices and draws them as a strip; a slice whose test fails stops the slices after it, and a
- * retry of what did not succeed runs only those. A phone offers no backfill, and says so.
+ * with the limit named, and closes with Escape back to its button. The model editor and the
+ * derived table's page open the same sheet. Started, the run's page counts the slices and its
+ * Slices view draws them (#529); a slice whose test fails stops the slices after it, and a retry
+ * of what did not succeed runs only those. A phone offers no backfill, and says so.
  */
 
 const stamp = Date.now().toString(36);
@@ -137,11 +138,14 @@ test("a month backfilled by week says what it will run, follows its slices, and 
   await expect(progress).toContainText("2 of 5 slices done, 1 failed, 2 not run", {
     timeout: 60_000,
   });
-  const strip = progress.getByRole("list", { name: "The slices of sales/daily, oldest first" });
-  await expect(strip.getByRole("button")).toHaveCount(5);
-  await expect(
-    strip.getByRole("button", { name: "2026-02-09 to 2026-02-15: Tests failing" }),
-  ).toBeVisible();
+  // The slices are drawn once, in the Slices view: the partition grid (#529).
+  await progress.getByRole("button", { name: "Show the slices" }).click();
+  await expect(page).toHaveURL(/view=slices/);
+  const grid = page.getByRole("grid", { name: "The slices of this backfill, by model" });
+  await expect(grid.getByRole("gridcell", { name: /^sales\/daily, / })).toHaveCount(5);
+  await expect(grid.getByRole("gridcell", { name: /^sales\/daily, .*Tests failing$/ })).toHaveCount(
+    1,
+  );
   await expectNoAxeViolations(page, "a backfill's run page, a slice failed");
   await page.reload();
   await expect(progress).toContainText("2 of 5 slices done, 1 failed, 2 not run");
@@ -165,7 +169,7 @@ test("a month backfilled by week says what it will run, follows its slices, and 
 });
 
 for (const width of [768, 390]) {
-  test(`at ${width} px, in dark, the run page's strip runs off nowhere${width === 390 ? ", and the graph offers no backfill" : ""} @pipelines`, async ({
+  test(`at ${width} px, in dark, the run page's progress runs off nowhere${width === 390 ? ", and the graph offers no backfill" : ""} @pipelines`, async ({
     browser,
   }) => {
     const context = await browser.newContext({
@@ -187,6 +191,23 @@ for (const width of [768, 390]) {
       await narrow.goto(`${link}/pipelines/graph?view=list&model=sales/daily`);
       await expect(narrow.getByText(/A run or a backfill is started from a wider/)).toBeVisible();
       await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
+    }
+    // The model editor and the derived table's page: the same sheet from a tablet up, and on a
+    // phone where it is started instead.
+    for (const address of [`${link}/pipelines/edit/sales/daily`, `${link}/tables/sales/daily`]) {
+      await narrow.goto(address);
+      if (width === 390) {
+        await expect(narrow.getByText("A backfill is started from a wider screen.")).toBeVisible();
+        await expect(narrow.getByRole("button", { name: "Backfill…" })).toHaveCount(0);
+      } else {
+        await narrow.getByRole("button", { name: "Backfill…" }).click();
+        const sheet = narrow.getByRole("dialog", { name: "Backfill sales/daily" });
+        await expect(sheet.locator("[data-backfill-summary]")).toContainText(
+          "Backfill the model sales/daily",
+        );
+        await narrow.keyboard.press("Escape");
+        await expect(narrow.getByRole("button", { name: "Backfill…" })).toBeFocused();
+      }
     }
     await context.close();
   });

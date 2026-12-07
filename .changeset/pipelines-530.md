@@ -15,7 +15,8 @@
   before what a partitioned model keeps) is refused there, in the same words, before anything
   starts.
 - **Follow it.** Started, it opens the run's page, which counts the slices (done, failed, running,
-  waiting, not run) and draws them as a strip, oldest first, as they end. **Re-run** then offers
+  waiting, not run) as they end, and **Show the slices** opens them as a grid. A range of
+  partitions chosen in a grid opens the same backfill dialog on those days. **Re-run** then offers
   **Retry the slices that did not succeed**. A phone shows a backfill's progress and history;
   starting one is from a tablet's width up.
 - **Check a run without starting it.** `volvel run <model> --from <day> --until <day> --check`
