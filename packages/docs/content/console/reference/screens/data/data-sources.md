@@ -77,7 +77,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure.
 
-Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows). Above the tables, **Models that copy it** lists the extracts that copy a table of the source, each a link to the model editor; with none it offers **Make an extract**, which opens New model with the source chosen.
+Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows). Under the list of tables, **Models that copy it** lists the extracts that copy a table of the source, each a link to the model editor; with none it offers **Make an extract**, which opens New model with the source chosen.
 
 | State | What you see |
 | --- | --- |

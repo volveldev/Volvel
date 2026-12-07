@@ -114,38 +114,44 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           tags: ["data sources"],
           params: WildParams,
           response: {
-            200: Type.Object({
-              bound: Type.Boolean({ description: "Whether the source is set up here." }),
-              pool: Type.Union([Type.String(), Type.Null()], {
-                description: "The worker pool that reads it. Null for the default pool.",
-              }),
-              schema: Type.String({ description: "The schema its tables are in." }),
-              describedAt: NullableTime,
-              items: Type.Array(
-                Type.Object({
-                  name: Type.String(),
-                  key: Type.Union([Type.String(), Type.Null()], {
-                    description: "Its primary key, when that is one column.",
-                  }),
-                  describedAt: Type.String({ format: "date-time" }),
-                  columns: Type.Array(
-                    Type.Object({
-                      name: Type.String(),
-                      sourceType: Type.String({ description: "As Postgres names it." }),
-                      type: Type.Union([Type.String(), Type.Null()], {
-                        description:
-                          "The column type it becomes through the one type map. Null for one a table cannot hold, which an extract leaves out.",
-                      }),
-                      nullable: Type.Boolean(),
-                    }),
-                  ),
+            200: Type.Object(
+              {
+                bound: Type.Boolean({ description: "Whether the source is set up here." }),
+                pool: Type.Union([Type.String(), Type.Null()], {
+                  description: "The worker pool that reads it. Null for the default pool.",
                 }),
-              ),
-              gone: Type.Array(Type.String(), {
-                description: "Tables a worker read before and did not find at its last read.",
-              }),
-              reading: Type.Union([Reading, Type.Null()]),
-            }),
+                schema: Type.String({ description: "The schema its tables are in." }),
+                describedAt: NullableTime,
+                items: Type.Array(
+                  Type.Object({
+                    name: Type.String(),
+                    key: Type.Union([Type.String(), Type.Null()], {
+                      description: "Its primary key, when that is one column.",
+                    }),
+                    describedAt: Type.String({ format: "date-time" }),
+                    columns: Type.Array(
+                      Type.Object({
+                        name: Type.String(),
+                        sourceType: Type.String({ description: "As Postgres names it." }),
+                        type: Type.Union([Type.String(), Type.Null()], {
+                          description:
+                            "The column type it becomes through the one type map. Null for one a table cannot hold, which an extract leaves out.",
+                        }),
+                        nullable: Type.Boolean(),
+                      }),
+                    ),
+                  }),
+                ),
+                gone: Type.Array(Type.String(), {
+                  description: "Tables a worker read before and did not find at its last read.",
+                }),
+                reading: Type.Union([Reading, Type.Null()]),
+              },
+              {
+                description:
+                  "Every table of the source a worker last read, by name. The list has no cursor.",
+              },
+            ),
           },
         },
       },

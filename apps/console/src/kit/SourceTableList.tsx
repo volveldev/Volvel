@@ -41,6 +41,7 @@ export function SourceTableList({
   const list = useRef<HTMLElement>(null);
   // The chosen table is in view when the list opens on it, from the address or a reload: a list
   // held to a phone's strip would otherwise hide it below the first few (POLISH-006).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run again once the tables come, so the chosen one is drawn
   useEffect(() => {
     if (!chosen) return;
     const node = list.current?.querySelector<HTMLElement>('[aria-current="true"]');
