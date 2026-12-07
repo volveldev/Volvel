@@ -56,3 +56,13 @@ Run on a throwaway Compose stack (`-p fernhill120`, image `volvel-proof:bb69325d
 ## A newcomer's walk (issue #41, 2026-11-29)
 
 Run: Start here and the four tutorials followed literally on a throwaway Compose stack (image from `main`, project `newcomer41`), every step recorded. Changed here from what it found: Start here gave no way to an instance and no name for the repository; the tutorials index linked one tutorial of four; the table tutorial said **Repository**/**Console** and "Managed in the console" where the console says **Files**/**Code** and "Managed as files" (`apps/console/src/kit/ownership.ts`); Your first script asked for Fernhill though it makes its own tenant; the Fernhill page named four portal apps where Maya, signed in to the console, sees six (run on a Fernhill instance); the Compose page's checks did not say to follow `VOLVEL_BIND`, nor that the bootstrap password is needed by the Fernhill setup.
+
+## The 0.11.0 edits of #532 (80398e30)
+
+Checked by the writer on 2026-12-06, from the seed's runs on the #532 walk instance (with and without `old-records`). No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The pipelines run once in each workspace: `revenue`, `supplies`, `practice/clinic_hours`, and `vetbase` with May 2023 backfilled | `examples/fernhill/setup/setup.mjs` (steps 6); run | writer, 2026-12-06 | holds |
+| `old_records` made only where the instance runs here or `OLD_RECORDS_ADMIN_URL` is set; otherwise "Skipped" and the repository deployed without `vetbase` | `examples/fernhill/setup/setup.mjs`; `examples/fernhill/setup/without-old-records.mjs`; run (tenant `nobase`) | writer, 2026-12-06 | holds |
+| An extract's deploy is refused where the source is not set up | `apps/control-plane/src/kernel/data/source-descriptions.ts:188` | writer, 2026-12-06 | holds |

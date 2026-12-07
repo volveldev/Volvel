@@ -76,3 +76,17 @@ Lines are current on the branch of #505, 2026-12-05. Paths are under the reposit
 | An input that lets everyone read hides nothing, and a model whose rules are each one of an input's is as strict: neither is warned of or noted | apps/control-plane/src/kernel/data/model-review.ts:151-153, 172, 188-192; apps/control-plane/src/model-review.test.ts ("stricter", "equal") | writer, from the code | holds |
 | Rules that differ otherwise are noted under **Rules to check**, not warned of: the review cannot tell which is stricter | apps/control-plane/src/kernel/data/model-review.ts:193-195; apps/console/src/pipelines/ModelReview.tsx:100-140; apps/control-plane/src/model-review.test.ts ("undecidable") | writer, from the code | holds |
 | `revenue/daily_by_clinic` reads `invoices`, whose rules go through `clinic.code` and also let a client read their own, so it is noted; its file says why its rules differ; `clinics` lets everyone read | examples/fernhill/platform/revenue/daily_by_clinic.model.yaml; examples/fernhill/platform/invoices.table.yaml; examples/fernhill/platform/clinics.table.yaml | writer, from the code | holds |
+
+## The 0.11.0 edits of #532 (80398e30)
+
+Lines are current at commit `80398e30`, 2026-12-06. Written and checked by the writer. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A model's rows come from a SELECT, code on the tenant's worker, or a data source's table read by a worker; Volvel writes them in one transaction with the write mode and tests; a worker never writes a table | `packages/manifest/src/kinds.ts:1792`; `docs/adr/` (0016, 0017, 0018) | writer, 2026-12-06 | holds |
+| A data source is read only by an extract | `packages/sql/src/models.ts:617-660` | writer, 2026-12-06 | holds |
+| Fernhill's `supplies/vetsupply_orders`, `supplies/order_lines`, `vetbase/visits`, `practice/clinic_hours` | `examples/fernhill/platform/` | writer, 2026-12-06 | holds |
+| A window read, a backfill in slices, partitions rewritten whole | `.changeset/pipelines-522.md`, `-524.md`, `-525.md` | writer, 2026-12-06 | holds |
+| Every derived table is in the workspace's Postgres; no second store | `docs/adr/0022-the-lake-postgres-only-for-now.md` | writer, 2026-12-06 | holds |
+| "What is not there": custom SQL tests are not there; only an extract reads a data source | `packages/manifest/src/kinds.ts` (tests); `packages/sql/src/models.ts` | writer, 2026-12-06 | holds |
+| Removed: "a model that runs code is not in this release" and "a model does not read a data source", which 0.11 made false (POLISH-009) | — | writer, 2026-12-06 | corrected |
