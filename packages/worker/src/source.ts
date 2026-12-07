@@ -19,6 +19,7 @@
 import { lookup as dnsLookup } from "node:dns";
 import { isIP, type LookupFunction, Socket } from "node:net";
 import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
+import { sourceConnectorTitle } from "@volvel/manifest/source-connectors";
 import {
   type PostgresType,
   type SourceColumnType,
@@ -32,7 +33,6 @@ import {
   sourceChanged,
   sourceProblem,
 } from "@volvel/manifest/source-words";
-import { sourceConnectorTitle } from "@volvel/manifest/source-connectors";
 import pg from "pg";
 
 /** A bound PostgreSQL source, as the control plane serves it. */
