@@ -117,9 +117,11 @@ export const ALLOWED = {
     // column's type as Postgres's catalog names the derived table's own, and the table's
     // catalog ID (a UUID the platform made, checked first) in its read policy.
     "apps/control-plane/src/kernel/data/landing.ts": 2,
-    // An operator from the fixed COMPARE table, checked before; a bucket from the fixed BUCKETS
-    // list, checked before (two); a group's position, a number.
-    "apps/control-plane/src/kernel/data/rows.ts": 4,
+    // A bucket from the fixed BUCKETS list, checked by rows.ts before (two); a group's position,
+    // a number.
+    "apps/control-plane/src/kernel/data/dialects/postgres.ts": 3,
+    // An operator from the fixed COMPARE table, checked before.
+    "apps/control-plane/src/kernel/data/rows.ts": 1,
     // A column name the code passes, one of two fixed names.
     "apps/control-plane/src/kernel/health.ts": 1,
     // A constraint's table as Postgres names it (regclass::text, quoted by Postgres).

@@ -14,9 +14,14 @@
 import { lookup as dnsLookup } from "node:dns";
 import { isIP, type LookupFunction, Socket } from "node:net";
 import {
+  type PostgresType,
+  type SourceColumnType,
+  type SourceConversion,
   type SourceProblem,
+  type SourceTypeAnswer,
   sourceAddressRefused,
   sourceChanged,
+  sourceColumnType,
   sourceProblem,
 } from "@volvel/manifest";
 import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
@@ -106,12 +111,42 @@ export interface ReadOptions {
   /** Only the rows past a watermark. */
   past?: Watermark;
   /**
-   * The columns the last deploy described, by name and type: checked in the snapshot before any
-   * row is read, and a column gone or changed ends the read with words that say to deploy again.
+   * The columns as the last deploy read them: checked in the snapshot before any row is read, and
+   * a column gone or changed (`columnChanged`) ends the read with words that say to deploy again.
    */
-  expect?: Pick<SourceColumn, "name" | "type">[];
+  expect?: ExpectedColumn[];
   /** Rows a fetch. Default 5,000. */
   fetchRows?: number;
+}
+
+/** A column an extract copies, as the deploy that built its table read it (#606). */
+export interface ExpectedColumn {
+  name: string;
+  /** Its type as the source named it then. Compared alone when `column` is not given (0.11). */
+  type: string;
+  /** The column type the one type map gave it. */
+  column?: SourceColumnType;
+  /** And the conversion it gave, or none. */
+  conversion?: SourceConversion | null;
+}
+
+/**
+ * Whether a column is gone or changed since the deploy read it, in the platform's terms: the
+ * column type and conversion the one type map gives (`int4` to `int8` and `varchar` to `text`
+ * are the same; `numeric` to `varchar`, or `timestamp` to `timestamptz`, are not). Each reader
+ * passes its connector's map (#590, #591 for MySQL and SQL Server).
+ */
+export function columnChanged<T extends PostgresType>(
+  expected: ExpectedColumn,
+  now: T | undefined,
+  map: (column: T) => SourceTypeAnswer = sourceColumnType as (column: T) => SourceTypeAnswer,
+): boolean {
+  if (!now) return true;
+  if (expected.column === undefined) return now.type !== expected.type;
+  const answer = map(now);
+  return (
+    answer.type !== expected.column || (answer.conversion ?? null) !== (expected.conversion ?? null)
+  );
 }
 
 /** What a read found, once its rows have all been taken. */
@@ -452,9 +487,11 @@ export function openSourceReader(
           const at = (await db.query<{ at: string }>("select now()::text as at")).rows[0]?.at ?? "";
           if (readOptions.expect) {
             const [now] = await describeIn(db, [table]);
-            const gone = readOptions.expect.some(
-              (column) =>
-                now?.columns.find((one) => one.name === column.name)?.type !== column.type,
+            const gone = readOptions.expect.some((column) =>
+              columnChanged(
+                column,
+                now?.columns.find((one) => one.name === column.name),
+              ),
             );
             if (!now || gone) throw new SourceError(sourceChanged(path, table));
           }

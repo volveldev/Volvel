@@ -24,7 +24,8 @@
  *
  *   node scripts/browser-groups.mjs plan <count>
  *     Prints the matrix of CI's browser job as JSON: the groups that have a spec to run (all of
- *     them, or those of E2E_SPECS when it names some), and whether each seeds Fernhill.
+ *     them, or those of E2E_SPECS when it names some), whether each seeds Fernhill, and whether
+ *     each starts MySQL and SQL Server (a spec of it reads E2E_MYSQL_URL or E2E_MSSQL_URL).
  *
  *   node scripts/browser-groups.mjs record <run id or directory>
  *     Writes `browser-times.json` from the times a full run's groups wrote: downloaded with `gh`
@@ -74,6 +75,18 @@ export function specFiles(dir = E2E) {
   return readdirSync(dir)
     .filter((file) => file.endsWith(".spec.ts"))
     .sort();
+}
+
+/**
+ * Whether a spec reads MySQL or SQL Server (E2E_MYSQL_URL, E2E_MSSQL_URL), itself or in a suite it
+ * imports: only a group with such a spec starts them (#586), as SQL Server wants 2 GB.
+ */
+export function readsEngines(file, dir = E2E) {
+  const text = readFileSync(join(dir, file), "utf8");
+  const suites = [...text.matchAll(/from "\.\/([\w.-]+\.suite\.ts)"/g)].map((m) => m[1]);
+  return [text, ...suites.map((suite) => readFileSync(join(dir, suite), "utf8"))].some((one) =>
+    /\bE2E_(MYSQL|MSSQL)_URL\b/.test(one),
+  );
 }
 
 /** Specs whose tests run side by side on every worker (`mode: "parallel"`). */
@@ -181,7 +194,8 @@ export function groupsOf(count, dir = E2E, specs = chosen()) {
 }
 
 /**
- * The matrix of CI's browser job: each group, how many there are, and whether it seeds Fernhill.
+ * The matrix of CI's browser job: each group, how many there are, whether it seeds Fernhill, and
+ * whether it starts MySQL and SQL Server.
  * The full lane runs `count` groups of every spec. A pull request's specs are cut into as few
  * groups as end no later than the full lane's longest: fewer runners wait for a free one (the
  * account runs a limited number of jobs at once), and none takes longer than on `main`.
@@ -201,6 +215,7 @@ export function plan(count, specs = chosen(), dir = E2E) {
       group: one.group,
       of: String(groups.length),
       fernhill: one.fernhill,
+      sources: one.files.some((file) => readsEngines(file, dir)),
     }));
 }
 

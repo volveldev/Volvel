@@ -30,6 +30,7 @@ function copy() {
     "apps/console/package.json",
     "packages/sdk/src/index.ts",
     "packages/cli/src/local.ts",
+    "deploy/worker/compose.yaml",
   ];
   for (const file of files) {
     mkdirSync(dirname(join(root, file)), { recursive: true });
@@ -55,6 +56,10 @@ test("a release gives the control plane, console, worker, SDK and starter the sa
   expect(sdk).toContain('export const SDK_VERSION = "0.6.0";');
   expect(sdk).toContain('export const CORE_RANGE = { min: "0.6.0", below: "0.7.0" };');
   expect(read(root, "packages/cli/src/local.ts")).toContain('STARTER_SDK_RANGE = "^0.6.0";');
+  // The standalone worker's Compose file runs the worker image of its own release (#596).
+  expect(read(root, "deploy/worker/compose.yaml")).toContain(
+    `image: volvel/worker:\${VOLVEL_VERSION:-0.6.0}`,
+  );
 });
 
 test("a prerelease is the version it leads to, for the range a bundle asks of a core (HOST-13)", () => {

@@ -20,7 +20,7 @@ import { ago, between, count, duration } from "../kit/format.ts";
 import { HealthCell } from "../kit/health.tsx";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { FilterChips, Inspector, KeyValues } from "../kit/layout.tsx";
-import { OneTimeSecret } from "../kit/OneTimeSecret.tsx";
+import { CopyableValue, OneTimeSecret } from "../kit/OneTimeSecret.tsx";
 import { consoleLink, ObjectLink } from "../kit/objects.tsx";
 import { ownedIn, ownershipWord } from "../kit/ownership.ts";
 import { UsedBy, useReferences, usersOf } from "../kit/references.tsx";
@@ -37,7 +37,7 @@ import {
 } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Truncate } from "../kit/Truncate.tsx";
-import { CopyButton, CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
+import { CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
 import { Link, navigate, TEXT_LINK, useQueryValue, useUrlParam } from "../router.tsx";
 import { useStreamConnected, useStreamEvents } from "../stream.ts";
 import { type TaskState, useTaskEnd } from "../tasks.ts";
@@ -1301,11 +1301,30 @@ export function QueuePanel({ base }: { base: string }) {
   );
 }
 
+/**
+ * The command that starts a standalone worker from its image (#596). The credential goes in on
+ * standard input: a command line is readable by every process on the host (GOV-36). The root is
+ * read-only with a /tmp of its own, as deploy/worker/compose.yaml runs it.
+ */
+export function workerCommand({
+  token,
+  url,
+  image,
+}: {
+  token: string;
+  url: string;
+  image: string;
+}) {
+  return `printf '%s\\n' '${token}' | docker run -i --rm --init --read-only --tmpfs /tmp ${image} --url ${url} --token-stdin`;
+}
+
 export function Workers({ base }: { base: string }) {
   const pools = useLoad<{ items: WorkerPool[] }>(`${base}/worker-pools`);
   // The address a worker is given, as the operator set it, or else the one this page is at.
-  const instance = useLoad<{ publicUrl?: string | null }>("/instance");
+  const instance = useLoad<{ publicUrl?: string | null; coreVersion?: string }>("/instance");
   const instanceUrl = instance.data?.publicUrl ?? location.origin;
+  // A worker of the instance's own version: its image is tagged with each release's.
+  const workerImage = `volvel/worker:${instance.data?.coreVersion ?? "latest"}`;
   const tenant = useLoad<{ managedWorkers: boolean; managedWorkersLocked?: boolean }>(base);
   const managed = useLoad<{
     state: "off" | "unavailable" | "host" | "isolated" | "shared" | "refused";
@@ -1536,7 +1555,7 @@ export function Workers({ base }: { base: string }) {
         }>
           as="section"
           title="Credentials for standalone workers"
-          description={`A worker outside Volvel signs in with one of these: volvel-worker --url ${instanceUrl} --token-stdin, with the credential on its standard input. The full command is shown when a credential is made.`}
+          description={`A worker outside Volvel signs in with one of these. It runs from the image ${workerImage}, and the command to start it is shown when a credential is made.`}
           path={`${base}/worker-credentials`}
           rowKey={(row) => row.id}
           columns={[
@@ -1602,17 +1621,24 @@ export function Workers({ base }: { base: string }) {
             },
             afterCreate: (result, dismiss) => {
               const token = (result as { token: string }).token;
-              // The credential goes in on standard input: a command line is readable by every process on the host.
-              const command = `printf '%s\\n' '${token}' | volvel-worker --url ${instanceUrl} --token-stdin`;
+              const command = workerCommand({ token, url: instanceUrl, image: workerImage });
               return (
                 <OneTimeSecret value={token} noun="credential" onDone={dismiss}>
-                  <p className="m-0">Start a worker with it:</p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <code className="min-w-0 flex-1 rounded-control border border-line bg-surface px-2 py-1.5 font-mono text-code break-all select-all">
-                      {command}
-                    </code>
-                    <CopyButton value={command} label="Copy the command" />
-                  </div>
+                  <p className="m-0">Start a worker with it, on a machine with Docker:</p>
+                  <CopyableValue value={command} label="Copy the command" />
+                  <p className="m-0 text-meta text-ink-muted">
+                    It runs while the terminal stays open. To keep it running, and start it again
+                    after a restart, use the Compose file in{" "}
+                    <a
+                      className={TEXT_LINK}
+                      href="/docs/self-host/how-to/running/run-a-standalone-worker"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Run a standalone worker in another network
+                    </a>
+                    .
+                  </p>
                 </OneTimeSecret>
               );
             },

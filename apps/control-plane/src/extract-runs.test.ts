@@ -292,6 +292,83 @@ describe("an extract's run on the worker", () => {
     expect((await rowsOf("old_records_reader")).length).toBe(before);
   }, 60_000);
 
+  test("a run reads the source as its deploy read it, and a deploy after a changed source reads it again (#606)", async () => {
+    const before = await rowsOf("old_records_reader");
+    const describeTasks = async () =>
+      (
+        await t.db
+          .selectFrom("task")
+          .select("id")
+          .where("workspace_id", "=", dev)
+          .where("kind", "=", "describe-source")
+          .execute()
+      ).length;
+    const feeType = async () =>
+      (
+        (
+          await t.db
+            .selectFrom("data_source_description")
+            .select("description")
+            .where("workspace_id", "=", dev)
+            .where("table_name", "=", "visit")
+            .executeTakeFirstOrThrow()
+        ).description as Any
+      ).columns.find((column: Any) => column.name === "fee_amt").type;
+    await sql`alter table visit alter column fee_amt type varchar(20) using fee_amt::text`.execute(
+      there(),
+    );
+    try {
+      // The extract editor's "Read the tables again" reads the retyped column.
+      const asked = await alice.post(`${ws()}/data-source-reads/old-records`, {});
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      for (let i = 0; i < 100; i += 1) {
+        const task = await t.db
+          .selectFrom("task")
+          .select("status")
+          .where("id", "=", asked.body.taskId)
+          .executeTakeFirstOrThrow();
+        if (task.status === "succeeded") break;
+        expect(task.status).not.toBe("failed");
+        await sleep(100);
+      }
+      expect(await feeType()).toBe("varchar");
+      // The run reads as the deploy read it, a number: the text column fails it, landing nothing.
+      const failed = runOf(await ran({ model: "old_records_reader" }), "old_records_reader");
+      expect(failed.status).toBe("failed");
+      expect(failed.error).toEqual({
+        code: "source_changed",
+        message:
+          'The table visit of the data source "old-records", or one of its columns, is gone or changed since the last deploy. Deploy again to read its columns. Nothing was written: the table keeps the rows it had.',
+      });
+      expect(await rowsOf("old_records_reader")).toEqual(before);
+    } finally {
+      await sql`alter table visit alter column fee_amt type numeric(10,2) using fee_amt::numeric`.execute(
+        there(),
+      );
+    }
+    // The extract did not change, but its last run failed on its table: the deploy reads it again.
+    const tasks = await describeTasks();
+    await deploy([SOURCE, extract(), READER]);
+    expect(await describeTasks()).toBe(tasks + 1);
+    expect(await feeType()).toBe("numeric");
+    // And once a run has read it, a deploy of the same extract does not.
+    const again = runOf(await ran({ model: "old_records_reader" }), "old_records_reader");
+    expect(again.status, JSON.stringify(again.error)).toBe("succeeded");
+    await deploy([SOURCE, extract(), READER]);
+    expect(await describeTasks()).toBe(tasks + 1);
+  }, 60_000);
+
+  test("a column retyped to one the same column holds, int4 to int8, still runs (#606)", async () => {
+    // Nothing reads the table again: the run checks the source against what its deploy read, int4.
+    await sql`alter table visit alter column visit_no type bigint`.execute(there());
+    try {
+      const done = runOf(await ran({ model: "old_records_reader" }), "old_records_reader");
+      expect(done.status, JSON.stringify(done.error)).toBe("succeeded");
+    } finally {
+      await sql`alter table visit alter column visit_no type int`.execute(there());
+    }
+  }, 60_000);
+
   test("a value its column cannot hold fails the run, naming the column and the row's key", async () => {
     await sql`create table reading (reading_no int primary key, level numeric)`.execute(there());
     await sql`insert into reading values (1, 2.5), (2, 1e400), (3, 4)`.execute(there());

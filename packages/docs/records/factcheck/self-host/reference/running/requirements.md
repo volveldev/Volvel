@@ -31,3 +31,12 @@ Lines are those of the working tree of the branch, before its commit.
 ## Browsers (issue #43, 2026-11-29)
 
 Owner's decision, 2026-11-29: say current versions of Chrome, Edge, Firefox and Safari are supported, and test Chromium only, said plainly. Tested: `.github/workflows/ci.yml` installs only Chromium (`playwright install --with-deps chromium`), and `e2e/playwright.config.ts` names no other browser; widths 1440, 768 and 390 from the polish specs. Built for: `apps/console/vite.config.ts` sets no `build.target`, so Vite's default `baseline-widely-available` applies: in the installed Vite 8.3.8 that is chrome111, edge111, firefox114, safari16.4 and ios16.4 (`ESBUILD_BASELINE_WIDELY_AVAILABLE_TARGET` in `vite/dist/node/chunks/node.js`). Read in code, not run.
+
+
+## The worker's own image (#596), 2026-12-07
+
+Lines are those of the working tree of the branch, before its commit.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `volvel/worker` runs as `node`, uid 1000. | `Dockerfile` (stage `worker`, `USER node`); the base image's `node` user is uid 1000 | writer, code and a local build, 2026-12-07 | holds |

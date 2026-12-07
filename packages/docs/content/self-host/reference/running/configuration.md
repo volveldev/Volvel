@@ -54,11 +54,11 @@ These are read by Compose, not by the instance.
 | `VOLVEL_BIND` | Where the control plane is published on the host. Default `127.0.0.1:8080`. |
 | `VOLVEL_IMAGE` | The image to run. Without it, Compose builds `volvel/volvel:local`. |
 
-`deploy/worker/compose.yaml` reads `VOLVEL_IMAGE` (required), `VOLVEL_URL` (required), `VOLVEL_WORKER_CONCURRENCY`, `VOLVEL_WORKER_IDLE_EXIT`, and the token from the file `./worker-token`.
+`deploy/worker/compose.yaml` runs the image `volvel/worker`, and reads `VOLVEL_URL` (required), `VOLVEL_VERSION` (the image's tag; the Compose file's own release when empty), `VOLVEL_WORKER_CONCURRENCY`, `VOLVEL_WORKER_IDLE_EXIT`, and the token from the file `./worker-token`.
 
 ## The standalone worker and the worker host
 
-The standalone worker (`node node_modules/@volvel/worker/dist/bin.js`) takes `--url`, `--token`, `--token-stdin`, `--token-file <path>`, `--concurrency` (4, or `VOLVEL_WORKER_CONCURRENCY`) and `--idle-exit` (`VOLVEL_WORKER_IDLE_EXIT`).
+The standalone worker (the program of the image `volvel/worker`) takes `--url`, `--token`, `--token-stdin`, `--token-file <path>`, `--concurrency` (4, or `VOLVEL_WORKER_CONCURRENCY`) and `--idle-exit` (`VOLVEL_WORKER_IDLE_EXIT`).
 
 The worker host (`volvel-worker-host`) takes `--url`, `--run-slots`, `--memory-floor` and `--max-workers`, each also a variable, and reads `WORKER_HOST_TOKEN`, `MANAGED_WORKER_UID`, `MANAGED_WORKER_GID`, `MANAGED_WORKER_USERS`, `MANAGED_WORKERS_MAX`, `WORKER_EGRESS_ALLOW` and `WORKER_SOURCE_ALLOW`.
 
