@@ -33,7 +33,7 @@ The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the 
 | Card | What it shows |
 | --- | --- |
 | A model | What starts it ("By hand", "On schedule every hour at :00", "When its inputs change"), its path, a **Draft** mark when a draft touches it, how it writes ("Replaces all rows", "Adds rows", "Merges on *key*"), its status, its rows ("No table yet" before it is built), its tests ("No tests" or "N tests") and where it is kept. Its edge takes the color of its status. A model only a draft makes has a dashed edge. |
-| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. |
+| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. A data source's table an extract copies: its name and "Data source · *source*", or "Not set up here" with a warning mark when the source is not set up in this workspace. |
 | A folder, open | A box behind its models, with the folder's name and **Collapse**. |
 | A folder, collapsed | One card: the folder's name, "N models, collapsed", the worst status of its models and **Open**. |
 
@@ -63,7 +63,7 @@ For a model:
 | Part | What it holds |
 | --- | --- |
 | Tags | **Derived**, **In the console** or **In the repository**, and a **Draft** mark. |
-| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. |
+| Status | The status, with what readers see now ("Up to date with its inputs. Readers see rows built from the newest ones."). The error of a failed last run, in red. Its description. For an extract whose data source is not set up here: "*source* is not set up in this workspace, so a worker has nothing to read: the extract's runs fail, and the models that read it are not run.", with a link to **Data sources**. |
 | Facts | **Last run**, **Next run**, **Folder**, **Writes** (how it writes, and what its last run wrote), **Rows**, **Tests** and **Starts**. |
 | **Reads**, **Read by** | The models and tables it reads and the models that read it, each a button that chooses it. |
 | **Show only its neighborhood** | **Levels up** and **Levels down**, each 1, 2, 3 or All, and **Focus here**, which keeps that neighborhood. |

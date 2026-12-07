@@ -408,8 +408,9 @@ describe("draft_resource drafts each kind of model with one tool (#531)", () => 
       deployed: false,
       link: `/t/${tenant}/workspaces/${dev}/pipelines/edit/old/visits`,
     });
-    // The check every deploy runs speaks of the source: here it is not bound, so it says so.
-    expect(result.problems.map((one: Any) => one.message).join(" ")).toMatch(/old-records/);
+    // The check every deploy runs: the source is not bound here, which a dev workspace deploys
+    // with a warning (#574), so it is not among what a deploy would refuse.
+    expect(result.problems.map((one: Any) => one.message).join(" ")).not.toMatch(/old-records/);
     expect((await alice.get(`${ws()}/resources/old/visits`)).status).toBe(404);
   }, 60_000);
 

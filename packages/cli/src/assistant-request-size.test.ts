@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   type AssistantCall,
@@ -61,15 +61,9 @@ import { buildRepository } from "./build.js";
 const BUDGET = 25_250;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));
-// Fernhill without its VetBase pipeline: its extract's deploy reads the data source old-records on a
-// worker, and this workspace binds none. The tool list is the same with or without it.
-const FERNHILL = (
-  (await import(
-    fileURLToPath(
-      new URL("../../../examples/fernhill/setup/without-old-records.mjs", import.meta.url),
-    )
-  )) as { withoutOldRecords: (name?: string) => string }
-).withoutOldRecords(`request-size-${process.pid}`);
+// Fernhill whole: the sandbox, a dev workspace, takes its VetBase extract though it binds no
+// old-records (#574), with a warning.
+const FERNHILL = fileURLToPath(new URL("../../../examples/fernhill", import.meta.url));
 const PASSWORD = "a-good-long-password";
 
 let t: TestApp;
@@ -158,6 +152,10 @@ beforeAll(async () => {
   expect(uploaded.status, JSON.stringify(uploaded.body)).toBeLessThan(300);
   const deployed = await maya.post(`${ws}/deployments`, { bundleId: uploaded.body.id });
   expect(deployed.status, JSON.stringify(deployed.body)).toBe(201);
+  // Its extract's source is not set up in the sandbox: said, not refused (#574).
+  expect(JSON.stringify(deployed.body)).toContain(
+    'the data source \\"old-records\\" is not set up in this workspace: a worker has nothing to read.',
+  );
 
   const set = await maya.put(`/tenants/${tenant}/assistant/settings`, {
     provider: "anthropic",
@@ -171,7 +169,6 @@ beforeAll(async () => {
 afterAll(async () => {
   restore?.();
   await t?.stop();
-  rmSync(FERNHILL, { recursive: true, force: true });
 });
 
 /** What one step sends that is the same for every step: the instructions, and each tool. */

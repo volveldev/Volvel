@@ -12,7 +12,7 @@ By the end you have an extract model, `vetbase/visits`, that copies the visits o
 ## Before you start
 
 - A tenant repository you can build and deploy, and a dev workspace. This page uses Fernhill (`--tenant fernhill --workspace sandbox`); see [Set up the Fernhill example](../../../start/how-to/example/set-up-the-fernhill-example).
-- A data source declared in the repository and set up in the workspace. Fernhill declares `old-records` in `platform/old-records.data_source.yaml`, a Postgres database with a table `visit`, and its seed sets it up in both workspaces. A source that is not set up refuses the deploy: set up its connection under **Data** › **Data sources**.
+- A data source declared in the repository and set up in the workspace. Fernhill declares `old-records` in `platform/old-records.data_source.yaml`, a Postgres database with a table `visit`, and its seed sets it up in both workspaces. A dev workspace deploys an extract whose source is not set up there, with a warning, and its runs fail until it is; a production workspace refuses it. Set up its connection under **Data** › **Data sources**.
 - A worker that can reach the source. The deploy and every run read it on the tenant's worker, not on the instance. A worker started beside the instance reaches what the instance's `EGRESS_ALLOW` lets it; on a worker host, a source on a private address needs the operator's `WORKER_SOURCE_ALLOW`. See [What an instance connects to](../../../self-host/explanation/running/egress-and-offline).
 - A database user for the source that may only read (`select`): a worker is given its password for each read.
 - To deploy: `bundle:write` and `deployment:write`. To run: `model_run:write`. See the [permissions reference](../../../administer/reference/permissions).
@@ -145,7 +145,7 @@ The same extract in code is `defineModel({ path: "vetbase/visits", extract: { so
 
 ## If it does not work
 
-- **`The data source "old-records" is not set up in this workspace: a worker has nothing to read.`** The deploy is refused until the source is set up under **Data** › **Data sources** in that workspace.
+- **`The data source "old-records" is not set up in this workspace: a worker has nothing to read.`** A dev workspace takes the deploy and says this as a warning. Until the source is set up there, the extract and the models that read it have no table, its runs fail with these words, and the models that read it are Blocked. Set it up under **Data** › **Data sources**, then deploy again. A production workspace refuses the deploy or the promotion, in the same words, until the source is set up there.
 - **`No worker answered to read the columns of old-records.visit.`** The deploy waits up to 30 seconds for a worker. Start one for the workspace, or the pool the data source's `worker:` names, and deploy again. A deploy that once had an answer goes on with the columns read last, and the review says when they were read.
 - **`` `updated_at` is a column every derived table has of its own.``** Give the source's column another name under `extract.rename`, as the refusal suggests.
 - **A run that waits.** Until a worker takes the read, the run is Queued, and after 10 minutes with none it fails: `No worker took the read of old-records.visit in time.`

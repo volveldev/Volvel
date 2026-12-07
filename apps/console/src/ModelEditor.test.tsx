@@ -337,7 +337,9 @@ test("New model › Extract picks a bound source and a table, kept in the addres
   const source = (await screen.findByLabelText("Data source")) as HTMLSelectElement;
   // A source declared and not set up says so.
   fireEvent.change(source, { target: { value: "erp" } });
-  expect(await screen.findByText(/declared but not set up in this workspace/)).toBeTruthy();
+  expect(
+    await screen.findByText(/erp is not set up in this workspace, so a worker has nothing to read/),
+  ).toBeTruthy();
   fireEvent.change(source, { target: { value: "old-records" } });
   expect(new URLSearchParams(location.search).get("source")).toBe("old-records");
   const tables = await screen.findByRole("navigation", { name: "Tables of old-records" });

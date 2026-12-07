@@ -436,6 +436,8 @@ export interface PipelineCardData {
    * source mark; on an input, the source whose table it is, read by a worker.
    */
   dataSource?: string;
+  /** The data source is not set up in this workspace: an extract's runs fail until it is (#574). */
+  notSetUp?: boolean;
   /** An input's own name, when its card names it apart from its source: `visit`. */
   label?: string;
   writeMode?: WriteMode;
@@ -513,11 +515,17 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
             </span>
           ) : card.dataSource ? (
             <span
-              className="inline-flex shrink-0 text-ink-muted"
-              title={`Extract from ${card.dataSource}`}
+              className={`inline-flex shrink-0 ${card.notSetUp ? "text-attention" : "text-ink-muted"}`}
+              title={
+                card.notSetUp
+                  ? `Extract from ${card.dataSource}, which is not set up here`
+                  : `Extract from ${card.dataSource}`
+              }
             >
               <Database size={14} aria-hidden />
-              <span className="sr-only">Extract:</span>
+              <span className="sr-only">
+                {card.notSetUp ? `Extract from ${card.dataSource}, not set up here:` : "Extract:"}
+              </span>
             </span>
           ) : null}
           <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
@@ -596,10 +604,25 @@ export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
           </span>
           <span
             className="truncate text-meta text-ink-muted"
-            {...(card.dataSource ? { title: `Data source ${card.dataSource}` } : {})}
+            {...(card.dataSource
+              ? {
+                  title: card.notSetUp
+                    ? `Data source ${card.dataSource}, not set up in this workspace`
+                    : `Data source ${card.dataSource}`,
+                }
+              : {})}
           >
             {card.dataSource
-              ? `Data source · ${card.dataSource}`
+              ? card.notSetUp
+                ? // The state, which a narrow card keeps whole: the source is in its title and sheet.
+                  [
+                    <span
+                      key="source"
+                      className="sr-only"
+                    >{`Data source ${card.dataSource}: `}</span>,
+                    "Not set up here",
+                  ]
+                : `Data source · ${card.dataSource}`
               : card.missing
                 ? "Not a table in this workspace"
                 : typeof card.rows === "number"
@@ -609,6 +632,8 @@ export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
         </span>
         {card.missing ? (
           <TriangleAlert size={14} aria-hidden className="mt-1 shrink-0 text-danger" />
+        ) : card.notSetUp ? (
+          <TriangleAlert size={14} aria-hidden className="mt-1 shrink-0 text-attention" />
         ) : null}
       </div>
       <Handle type="source" position={Position.Right} isConnectable={false} />

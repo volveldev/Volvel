@@ -164,10 +164,63 @@ async function workspaceModels(
 
 /** A node of the graph, saying whether a draft changes it, and an edge, whether only a draft has it. */
 export interface WorkspaceModelGraph {
-  models: (ModelCheck["graph"]["models"][number] & { draft: boolean })[];
+  models: (Omit<ModelCheck["graph"]["models"][number], "source"> & {
+    /** For an extract: its source table, and whether the source is set up here (#574). */
+    source?: { path: string; table: string; setUp: boolean };
+    draft: boolean;
+  })[];
   edges: (ModelCheck["graph"]["edges"][number] & { draft: boolean })[];
   order: string[];
 }
+
+/** An extract a model waits on: its data source is not set up here (#574). */
+export interface UnsetSource {
+  /** The extract. */
+  extract: string;
+  /** Its data source. */
+  source: string;
+  /** The model the waiting one reads it through, when it does not read it itself. */
+  via?: string;
+}
+
+/**
+ * The extract whose data source is not set up here that a model reads, itself or through other
+ * models, and so has no rows to give it (#574). Models in `passing` are neither named nor looked
+ * past: in a pipeline run, they are its own, and one that fails blocks what reads it.
+ */
+export function unsetSourceAbove(
+  graph: Pick<WorkspaceModelGraph, "models" | "edges">,
+  path: string,
+  passing: ReadonlySet<string> = new Set(),
+): UnsetSource | undefined {
+  const byPath = new Map(graph.models.map((node) => [node.path, node]));
+  const seen = new Set<string>([path]);
+  // Breadth first, so that the nearest is named; each with the model it is reached through.
+  let level = graph.edges
+    .filter((edge) => edge.to === path)
+    .map((edge) => ({ at: edge.from, via: undefined as string | undefined }));
+  while (level.length > 0) {
+    const next: typeof level = [];
+    for (const { at, via } of level) {
+      if (seen.has(at)) continue;
+      seen.add(at);
+      if (passing.has(at)) continue;
+      const node = byPath.get(at);
+      if (node?.source && !node.source.setUp) {
+        return { extract: at, source: node.source.path, ...(via ? { via } : {}) };
+      }
+      for (const edge of graph.edges) {
+        if (edge.to === at) next.push({ at: edge.from, via: via ?? at });
+      }
+    }
+    level = next;
+  }
+  return undefined;
+}
+
+/** Why a model's run was not run: what it reads waits for its data source to be set up (#574). */
+export const unsetSourceBlock = (unset: UnsetSource) =>
+  `"${unset.extract}", which it reads${unset.via ? ` through "${unset.via}"` : ""}, copies the data source "${unset.source}", which is not set up in this workspace, so it was not run. Its table keeps the rows it had.`;
 
 /**
  * The graph of the workspace's models: what each reads, the folder it is in, and the order they
@@ -185,8 +238,25 @@ export async function workspaceModelGraph(
     ? (await checkModels(deployed, { tables })).graph.edges.map((edge) => `${edge.from}>${edge.to}`)
     : [];
   const drafted = new Set(models.filter((one) => one.draft).map((one) => one.path));
+  // Whether each extract's source is set up here: where it is not, its runs fail and what reads it
+  // is not run (#574).
+  const bound = graph.models.some((node) => node.source)
+    ? new Set(
+        (
+          await db
+            .selectFrom("data_source_binding")
+            .select("path")
+            .where("workspace_id", "=", workspaceId)
+            .execute()
+        ).map((row) => row.path),
+      )
+    : new Set<string>();
   return {
-    models: graph.models.map((node) => ({ ...node, draft: drafted.has(node.path) })),
+    models: graph.models.map(({ source, ...node }) => ({
+      ...node,
+      ...(source ? { source: { ...source, setUp: bound.has(source.path) } } : {}),
+      draft: drafted.has(node.path),
+    })),
     edges: graph.edges.map((edge) => ({
       ...edge,
       draft: !!options.drafts && !was.includes(`${edge.from}>${edge.to}`),
@@ -258,7 +328,7 @@ async function extractScope(
   if (refs.length === 0) return { scope: {}, last: new Map() };
   const workspace = await db
     .selectFrom("workspace")
-    .select("tenant_id")
+    .select(["tenant_id", "type"])
     .where("id", "=", workspaceId)
     .executeTakeFirstOrThrow();
   const declared = new Set(
@@ -293,7 +363,9 @@ async function extractScope(
   return {
     scope: {
       sources: declared,
-      bound,
+      // A dev workspace deploys an extract whose source is not set up, and says so; production
+      // refuses it, as its check says (#574).
+      ...(workspace.type === "dev" ? {} : { bound }),
       described: (source, table) => {
         const found = last.get(refKey({ source, table }));
         return found ? found.table : undefined;

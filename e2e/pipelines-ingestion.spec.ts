@@ -19,8 +19,8 @@ import { expect, type Locator, type Page, test } from "./test.ts";
  * Then a test each of the extract, the code model and the history does not pass fails their runs,
  * and each table keeps the rows it had.
  *
- * Where the old records are not set up, the seed deploys Fernhill without `vetbase/`, and the
- * spec walks the rest.
+ * Where the old records are not set up, the sandbox has `vetbase/` without its tables (#574), and
+ * the spec walks the rest.
  */
 
 const TENANT = fernhillTenant();
@@ -66,7 +66,7 @@ test.describe.configure({ mode: "serial" });
 let page: Page;
 let W: string;
 let L: string;
-/** Whether the seed deployed `vetbase/`: only where the old records are set up. */
+/** Whether `vetbase/` can run: only where the old records are set up in the sandbox (#574). */
 let vetbase = false;
 /** The models this run made, removed at the end. */
 const made: string[] = [];
@@ -221,10 +221,10 @@ test.beforeAll(async ({ browser }) => {
   test.skip(!sandbox, "Fernhill's sandbox workspace is needed.");
   W = `/tenants/${tenant.id}/workspaces/${sandbox.id}`;
   L = `/t/${tenant.id}/workspaces/${sandbox.id}`;
-  vetbase = await call(page, "GET", `${W}/resources/${MODELS.visits}`).then(
-    () => true,
-    () => false,
-  );
+  const graph = await call(page, "GET", `${W}/models/graph`);
+  vetbase =
+    graph.models.find((one: { path: string }) => one.path === MODELS.visits)?.source?.setUp ===
+    true;
 });
 
 test.afterAll(async () => {
@@ -406,7 +406,7 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
 });
 
 test("a backfill of a range rewrites its months in both pipelines, and they stay the same @pipelines @fernhill", async () => {
-  test.skip(!vetbase, "The old records are not set up, so Fernhill has no vetbase pipeline.");
+  test.skip(!vetbase, "The old records are not set up, so Fernhill's vetbase pipeline cannot run.");
   test.setTimeout(300_000);
   const range = { from: "2023-03-01", to: "2023-04-30" };
   for (const path of [MODELS.daily, mine("daily")]) {

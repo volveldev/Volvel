@@ -21,7 +21,7 @@ import { badRequest, conflict, HttpError, notFound } from "./errors.js";
 import { instanceTriggersPaused } from "./execution/control.js";
 import { announceCanceled, cancelRun, takeCanceled } from "./execution/runs.js";
 import type { Kernel } from "./kernel.js";
-import { workspaceModelGraph } from "./models.js";
+import { unsetSourceAbove, unsetSourceBlock, workspaceModelGraph } from "./models.js";
 
 /**
  * The runner of models (decision 0014, #401). A start makes one `pipeline_run` and a `model_run`
@@ -451,6 +451,7 @@ export async function startPipelineRun(
     paths.map((path) => [path, new Map(slicesFor(path).map((slice) => [slice, newId()]))]),
   );
   const rows = [];
+  const inRun = new Set(paths);
   let position = 0;
   // A backfill's slices of a model are listed together, in the graph's order: each after the
   // runs it waits for, so that a block passes on in one pass.
@@ -463,6 +464,17 @@ export async function startPipelineRun(
       .map((edge) => ids.get(edge.from) as Map<number | null, string>)
       .filter((runs) => runs.size > 0);
     const paused = held.has(path);
+    // What reads an extract whose source is not set up here, outside this run, is not run on
+    // rows it never had (#574). An extract in this run fails, and blocks what reads it.
+    const unset = paused ? undefined : unsetSourceAbove(graph, path, inRun);
+    const stopped = paused
+      ? {
+          code: "paused",
+          message: "It is paused, so it was not run. The models after it ran on the rows it had.",
+        }
+      : unset
+        ? { code: "blocked", message: unsetSourceBlock(unset) }
+        : undefined;
     let previous: string | undefined;
     for (const [slice, runId] of mine) {
       // A slice waits for the same slice of each sliced model it reads, when this run makes it,
@@ -487,7 +499,7 @@ export async function startPipelineRun(
         table_path: path,
         position: position++,
         slice,
-        status: paused ? ("skipped" as const) : ("waiting" as const),
+        status: paused ? ("skipped" as const) : unset ? ("blocked" as const) : ("waiting" as const),
         after,
         job_id: null,
         waiting_for: null,
@@ -499,16 +511,8 @@ export async function startPipelineRun(
             : ((resource.body as unknown as ModelBody).writeMode ?? "replace"),
         statement: null,
         started_at: null,
-        finished_at: paused ? new Date() : null,
-        ...(paused
-          ? {
-              error: JSON.stringify({
-                code: "paused",
-                message:
-                  "It is paused, so it was not run. The models after it ran on the rows it had.",
-              }),
-            }
-          : {}),
+        finished_at: stopped ? new Date() : null,
+        ...(stopped ? { error: JSON.stringify(stopped) } : {}),
       });
     }
   }

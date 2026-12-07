@@ -212,16 +212,43 @@ export async function lastDescriptions(
 }
 
 /**
- * An extract's source table for its deploy: what a worker last read of it. Refused, in the words
- * of the model check, when the source has no such table, when the source is not bound here, or
- * when no worker has ever answered for it.
+ * Why an extract's source is not set up, as a deploy says it (#574): a warning in a dev workspace,
+ * and in production the refusal, whose detail says to set each one up, then deploy or promote
+ * again. The model check says the same, in production.
+ */
+export const unsetSourceWords = (source: string) =>
+  `the data source "${source}" is not set up in this workspace: a worker has nothing to read. Set up its connection under Data, Data sources`;
+
+/** Whether the data source at `path` is bound in the workspace. */
+export async function sourceBound(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  path: string,
+): Promise<boolean> {
+  const bound = await db
+    .selectFrom("data_source_binding")
+    .select("id")
+    .where("workspace_id", "=", at.workspaceId)
+    .where("tenant_id", "=", at.tenantId)
+    .where("path", "=", path)
+    .executeTakeFirst();
+  return bound !== undefined;
+}
+
+/**
+ * An extract's source table for its deploy: what a worker last read of it, here or in another of
+ * the tenant's workspaces. Refused, in the words of the model check, when the source has no such
+ * table, or when the source is set up here and no worker has ever answered for it. Undefined when
+ * the source is not set up here and nothing was ever read of the table (#574): the extract is
+ * deployed without its table, which a deploy once the source is set up makes. The deploy says so
+ * as a warning in a dev workspace, and production refuses it (`missingBindings`).
  */
 export async function describedForDeploy(
   db: Db | Trx,
   at: { tenantId: string; workspaceId: string },
   path: string,
   extract: SourceTableRef,
-): Promise<DescribedSourceTable> {
+): Promise<DescribedSourceTable | undefined> {
   const last = (await lastDescriptions(db, at, [extract])).get(refKey(extract));
   const refuse = (field: string, message: string) =>
     badRequest(`The model "${path}" cannot build its table.`, [
@@ -234,19 +261,7 @@ export async function describedForDeploy(
       `There is no table "${extract.table}" in the data source "${extract.source}", as a worker last read it.`,
     );
   }
-  const bound = await db
-    .selectFrom("data_source_binding")
-    .select("id")
-    .where("workspace_id", "=", at.workspaceId)
-    .where("tenant_id", "=", at.tenantId)
-    .where("path", "=", extract.source)
-    .executeTakeFirst();
-  if (!bound) {
-    throw refuse(
-      "/body/extract/source",
-      `The data source "${extract.source}" is not set up in this workspace: a worker has nothing to read. Set up its connection under Data, Data sources, then deploy again.`,
-    );
-  }
+  if (!(await sourceBound(db, at, extract.source))) return undefined;
   const pool = await poolOf(db, at.workspaceId, extract.source);
   throw refuse(
     "/body/extract",

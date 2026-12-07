@@ -15,7 +15,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
-import { withoutOldRecords } from "./without-old-records.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(HERE, "../../packages/cli/dist/bin.js");
@@ -431,37 +430,34 @@ const devi = await session("devi.shah@fernhill.example", PASSWORD);
 await devi.post("/api-keys", { name: "Devi's laptop" });
 const maya = await session("maya.brooks@fernhill.example", PASSWORD);
 const mayaKey = await maya.post("/api-keys", { name: "Maya's CLI" });
-// The VetBase pipeline (platform/vetbase/) extracts the old records: a deploy of it reads the source
-// table's columns on a worker, and is refused where old-records is not bound, or where no worker
-// can read it. Then the repository is deployed from a copy without that folder
-// (without-old-records.mjs), and the rest of Fernhill is the same.
-let repository = oldRecords ? HERE : withoutOldRecords();
-let vetbase = Boolean(oldRecords);
-if (!vetbase) {
-  console.log("   Deploying without platform/vetbase/: its extract needs old-records bound.");
-}
 const cli = (args, token) =>
   execFileSync("node", [CLI, ...args], {
-    cwd: repository,
+    cwd: HERE,
     env: { ...process.env, VOLVEL_URL: URL_, VOLVEL_TOKEN: token },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
   });
 const last = (text) => text.trim().split("\n").slice(-3).join("\n");
-const deploy = () => cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+// The VetBase pipeline (platform/vetbase/) extracts the old records. The sandbox, a dev workspace,
+// takes it whether old-records is set up there or not, and the deploy says so when it is not.
+const deployed = cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+// The deploy's counts, and what it says is not set up here (its notes, not its models' own).
+for (const line of deployed
+  .split("\n")
+  .filter((one) => one.startsWith("Deployed ") || one.startsWith("  Note:"))) {
+  console.log(`   ${line.trim()}`);
+}
+// Clinics, the production workspace, refuses an extract whose data source is not set up there.
 try {
-  console.log(last(deploy()));
+  console.log(last(cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)));
 } catch (error) {
   const said = String(error.stderr || error.stdout || error.message);
-  if (!vetbase || !said.includes("vetbase/visits")) throw error;
-  console.log(
-    `   The extract vetbase/visits could not be deployed: ${said.trim().split("\n").at(-1)}\n   Deploying without platform/vetbase/.`,
+  if (oldRecords || !said.includes('"old-records"')) throw error;
+  console.error(
+    `   Clinics refused the promotion: its extract vetbase/visits copies old-records, which is not set up there.\n${said.trim()}\n   Set OLD_RECORDS_ADMIN_URL to a Postgres ${URL_} reaches (and OLD_RECORDS_FOR_INSTANCE to its host:port as the instance sees it), then run the setup again with --reset.`,
   );
-  repository = withoutOldRecords();
-  vetbase = false;
-  console.log(last(deploy()));
+  process.exit(1);
 }
-console.log(last(cli(["promote", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token)));
 if (oldRecords) {
   // Declared now in both, so it is checked as the Data sources screen's Check does.
   for (const [where, ws] of [
@@ -669,9 +665,13 @@ for (const [where, status] of await Promise.all(
 // model counts each clinic's visits a day, partitioned by month. Maya runs it once in each
 // workspace (the first run of each reads every row), then backfills May 2023: a month of the daily
 // counts rebuilt, as one partition. With no worker running, the extract's run waits for one and
-// the setup goes on without it.
-if (vetbase) {
-  step("Maya copies VetBase's visits, counts them by day, and backfills May 2023");
+// the setup goes on without it. Where old-records is not set up, there is nothing to copy.
+step("Maya copies VetBase's visits, counts them by day, and backfills May 2023");
+if (!oldRecords) {
+  console.log(
+    "   Skipped: old-records is not set up, so its extract has nothing to read and the daily counts nothing to count.",
+  );
+} else {
   for (const [where, result] of await Promise.all(
     [
       ["Clinics", P],
