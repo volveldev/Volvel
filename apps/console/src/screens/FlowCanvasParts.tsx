@@ -614,7 +614,14 @@ export function InputNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
           >
             {card.dataSource
               ? card.notSetUp
-                ? `${card.dataSource} · Not set up here`
+                ? // The state, which a narrow card keeps whole: the source is in its title and sheet.
+                  [
+                    <span
+                      key="source"
+                      className="sr-only"
+                    >{`Data source ${card.dataSource}: `}</span>,
+                    "Not set up here",
+                  ]
                 : `Data source · ${card.dataSource}`
               : card.missing
                 ? "Not a table in this workspace"

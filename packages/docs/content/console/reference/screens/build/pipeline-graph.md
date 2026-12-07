@@ -33,7 +33,7 @@ The canvas has buttons to zoom in, zoom out and fit the graph, and a map of the 
 | Card | What it shows |
 | --- | --- |
 | A model | What starts it ("By hand", "On schedule every hour at :00", "When its inputs change"), its path, a **Draft** mark when a draft touches it, how it writes ("Replaces all rows", "Adds rows", "Merges on *key*"), its status, its rows ("No table yet" before it is built), its tests ("No tests" or "N tests") and where it is kept. Its edge takes the color of its status. A model only a draft makes has a dashed edge. |
-| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. A data source's table an extract copies: its name and "Data source · *source*", or "*source* · Not set up here" with a warning mark when the source is not set up in this workspace. |
+| A table | A table a model reads: its path and "Table · N rows", or "Not a table in this workspace" when no table is at the path. A data source's table an extract copies: its name and "Data source · *source*", or "Not set up here" with a warning mark when the source is not set up in this workspace. |
 | A folder, open | A box behind its models, with the folder's name and **Collapse**. |
 | A folder, collapsed | One card: the folder's name, "N models, collapsed", the worst status of its models and **Open**. |
 
