@@ -438,6 +438,11 @@ export interface PipelineCardData {
   dataSource?: string;
   /** The data source is not set up in this workspace: an extract's runs fail until it is (#574). */
   notSetUp?: boolean;
+  /**
+   * A change found in a data source that breaks this model, or the extract it reads (#597): its
+   * headline, which the card gives as its mark's title; the drawer says it whole.
+   */
+  finding?: string;
   /** An input's own name, when its card names it apart from its source: `visit`. */
   label?: string;
   writeMode?: WriteMode;
@@ -531,6 +536,12 @@ export function ModelNodeCard({ id, data, selected }: NodeProps<CanvasNode>) {
           <span className="min-w-0 truncate font-mono text-code font-semibold" title={card.name}>
             {card.name}
           </span>
+          {card.finding ? (
+            <span className="inline-flex shrink-0 text-danger" title={card.finding}>
+              <TriangleAlert size={14} aria-hidden />
+              <span className="sr-only">{card.finding}</span>
+            </span>
+          ) : null}
           {card.draft ? (
             <span className="ml-auto shrink-0 text-meta">
               {/* On a card, a draft that makes the model says only "Draft": its dashed outline

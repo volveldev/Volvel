@@ -12,6 +12,7 @@ import {
 } from "../kit/pipelines.tsx";
 import type { DraftChange } from "../kit/status.tsx";
 import { timeWords } from "../screens/scheduleWords.ts";
+import type { SourceFindingMark } from "./model.ts";
 
 /**
  * The pipeline graph's data, apart from React (#404, decision 0015): the workspace's models and
@@ -34,6 +35,8 @@ export interface ModelGraphAnswer {
      * whether the source is set up in this workspace (#574).
      */
     source?: { path: string; table: string; setUp?: boolean };
+    /** A change found in a data source that breaks it, or the extract it reads (#597). */
+    finding?: SourceFindingMark;
     draft?: boolean;
   }[];
   edges: { from: string; to: string; draft?: boolean }[];
@@ -193,6 +196,8 @@ export interface PipelineNode {
    * the table it is, which a worker reads, not one of the workspace's.
    */
   dataSource?: { path: string; table: string; setUp?: boolean };
+  /** A change found in a data source that breaks it, or the extract it reads (#597). */
+  finding?: SourceFindingMark;
   writeMode?: WriteMode;
   mergeKey?: string[];
   /** How it reads only new rows, when it does (decision 0019). */
@@ -333,6 +338,7 @@ export function buildPipeline({
       writeMode: model.writeMode,
       ...(model.language === "typescript" ? { code: true } : {}),
       ...(model.source ? { dataSource: model.source } : {}),
+      ...(model.finding ? { finding: model.finding } : {}),
       ...(body.mergeKey ? { mergeKey: body.mergeKey } : {}),
       ...(body.incremental?.by ? { incremental: body.incremental } : {}),
       ...(body.incremental?.by && body.partition ? { partition: body.partition } : {}),

@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { PermissionTo } from "../kit/Can.tsx";
+import { CodeWords } from "../kit/CodeWords.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { count } from "../kit/format.ts";
 import { Loading } from "../kit/LoadState.tsx";
@@ -28,7 +29,13 @@ import { Code } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { Link } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
-import { type ModelExtract, type ModelIssue, PLATFORM_COLUMNS, platformRename } from "./model.ts";
+import {
+  type ModelExtract,
+  type ModelIssue,
+  PLATFORM_COLUMNS,
+  platformRename,
+  type SourceFindingMark,
+} from "./model.ts";
 
 /** A data source as `GET …/data-source-bindings` gives it: what the picker says of each. */
 export interface SourceChoice {
@@ -140,6 +147,32 @@ export function useSourceReads(root: string, source: string | undefined) {
     askFailed,
     readAgain,
   };
+}
+
+/**
+ * A change in a data source that breaks this extract, or this model downstream of one (decision
+ * 0026 §6), in the words the source page, the graph and the alert say it, with the way to the
+ * source's table. Said the same in the extract's and the model's editors and the pipeline graph's
+ * sheet (POLISH-013).
+ */
+export function FindingNotice({ finding, link }: { finding: SourceFindingMark; link: string }) {
+  return (
+    <Notice
+      tone="danger"
+      action={
+        <Link
+          to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
+          className="shrink-0 text-body-sm text-action underline"
+        >
+          Open {finding.source}.{finding.table}
+        </Link>
+      }
+    >
+      <span className="[overflow-wrap:anywhere]" data-finding={finding.is}>
+        <CodeWords>{finding.text}</CodeWords>
+      </span>
+    </Notice>
+  );
 }
 
 /**
