@@ -286,6 +286,13 @@ describe("the impact preview", () => {
         { path: "b", readers: [] },
       ]),
     ).toMatch(/^Once deployed, this draft changes 2 tables, at least 5 rows\./);
+    // A rounded count after "at least" drops its "about" (#572).
+    expect(
+      impactSummary("backfill", [
+        { path: "a", rows: 2_312, readers: [] },
+        { path: "b", rows: null, readers: [] },
+      ]),
+    ).toMatch(/^This backfill changes 2 tables, at least 2,300 rows\./);
   });
 
   test("readers are counted by kind, each once", () => {
