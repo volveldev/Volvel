@@ -10,21 +10,28 @@
  * `repeatable read, read only` transaction and one cursor.
  *
  * 0.12's SQL Server and MySQL readers take the same `SourceReader` interface.
+ *
+ * Every task that reads a source starts a process that loads this module, so what it imports is
+ * paid on every read (#611): `@volvel/manifest`'s subpaths, never its index (it takes over 400 ms
+ * to load), and a connector's driver only where a task opens that connector, never another's
+ * (`tedious` alone loads in 169 ms). `load.test.ts` holds both.
  */
 import { lookup as dnsLookup } from "node:dns";
 import { isIP, type LookupFunction, Socket } from "node:net";
+import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
 import {
   type PostgresType,
   type SourceColumnType,
   type SourceConversion,
-  type SourceProblem,
   type SourceTypeAnswer,
+  sourceColumnType,
+} from "@volvel/manifest/source-types";
+import {
+  type SourceProblem,
   sourceAddressRefused,
   sourceChanged,
-  sourceColumnType,
   sourceProblem,
-} from "@volvel/manifest";
-import { AddressGuard, isLoopbackAddress, parseAddressAllow } from "@volvel/manifest/addresses";
+} from "@volvel/manifest/source-words";
 import pg from "pg";
 
 /** A bound source, as the control plane serves it to a task that reads it. */
