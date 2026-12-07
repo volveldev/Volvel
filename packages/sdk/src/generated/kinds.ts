@@ -1330,6 +1330,10 @@ export type ModelBody = {
     /** How far below the highest value a run reads again, for rows that arrive late: a duration for a timestamp (`6 hours`, `2 days`), days for a date (`3 days`), a number for an integer. Default `1 day` for a timestamp or a date; an integer must say one. */
     lookback?: string | number;
   };
+  /** Cut the derived table into partitions by `incremental.by`, which must be a date or a timestamp: a `day`, a `week` (Monday to Sunday) or a `month`, at midnight UTC. A run rewrites whole partitions, from the start of the one that holds the highest `by` less `lookback`, and a backfill runs one partition at a time. Volvel records each partition's last run. The table stays one table. Needs `incremental`, and `writeMode` `replace` or `merge`. */
+  partition?: "day" | "week" | "month";
+  /** With `partition`: keep only recent partitions, as `24 months`, `8 weeks` or `90 days`. Each run deletes the rows before the first day of the oldest partition kept. Taking it out deletes nothing more. */
+  keep?: string;
   /** Notes about the derived table's columns, by name. Each must be a column the SELECT gives. The columns themselves, and their types, are the SELECT's. */
   columns?: {
     [name: string]: {

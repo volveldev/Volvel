@@ -1,7 +1,16 @@
 import { type ModelRunStatus, newId, type PipelineRunStatus, sql } from "@volvel/db";
-import { isCodeModel, MODEL_KIND, type ModelBody } from "@volvel/manifest";
+import { isCodeModel, keepParts, MODEL_KIND, type ModelBody } from "@volvel/manifest";
 import type { Trx } from "./audit.js";
-import { type BackfillRange, parseDay, rangeOf, slicesOf, sliceWords } from "./backfill.js";
+import {
+  type BackfillRange,
+  firstKeptDay,
+  parseDay,
+  rangeOf,
+  type SliceGrain,
+  slicesOf,
+  sliceWords,
+  wholePartitions,
+} from "./backfill.js";
 import { queueCodeModelRun } from "./code-models.js";
 import { loadCatalog } from "./data/apply.js";
 import { startExtract } from "./data/extract-run.js";
@@ -64,12 +73,58 @@ export interface PipelineStart {
    * A backfill (decision 0019 §6): each incremental model by a time or a day runs once for each
    * slice of the range, oldest first; the others run once, after the last slice of what they read.
    */
-  range?: BackfillRange | undefined;
+  range?: StartRange | undefined;
   /**
    * For a retry of a backfill: the slices of each model to run again. A model not named runs
    * once, with no slice. Left out, every slice of every model that can be sliced.
    */
   slices?: Record<string, number[]> | undefined;
+}
+
+/**
+ * A backfill's range as it is asked for: its slice left out is a partitioned model's grain, or a
+ * day (decision 0021 §3).
+ */
+export type StartRange = Omit<BackfillRange, "slice"> & { slice?: SliceGrain | undefined };
+
+/**
+ * A backfill's range for the partitioned models it slices (decision 0021 §3, §7): its slice is
+ * their grain, said when it is left out and refused when it is another; the range is widened to
+ * whole partitions; and none of it may be before what a model keeps. Each model is named in what
+ * is refused. Returns the range as it runs.
+ */
+export function partitionedRange(
+  range: StartRange,
+  models: { path: string; body: ModelBody }[],
+  asked: string[],
+  today = new Date(),
+): BackfillRange {
+  const partitioned = models.filter((one) => one.body.partition !== undefined);
+  // Left out, the grain of a model asked for, or of any the backfill slices.
+  const first =
+    partitioned.find((one) => asked.includes(one.path)) ??
+    (partitioned[0] as (typeof partitioned)[0] | undefined);
+  const slice = range.slice ?? first?.body.partition ?? "day";
+  for (const one of partitioned) {
+    if (one.body.partition !== slice) {
+      throw badRequest(
+        `"${one.path}" is partitioned by ${one.body.partition}, so it is backfilled a ${one.body.partition} at a time: ${range.slice ? `ask for slice ${one.body.partition}, or leave the slice out` : `backfill it apart from models partitioned by ${slice}`}.`,
+      );
+    }
+  }
+  if (partitioned.length === 0) return { ...range, slice };
+  const whole = wholePartitions({ ...range, slice }, slice);
+  for (const one of partitioned) {
+    const kept = one.body.keep ? keepParts(one.body.keep) : undefined;
+    if (!kept) continue;
+    const firstKept = firstKeptDay(kept, slice, today);
+    if (parseDay(whole.from) && whole.from < firstKept) {
+      throw badRequest(
+        `"${one.path}" keeps ${one.body.keep}: its first day kept is ${firstKept}, and a run deletes what is before it. Backfill from ${firstKept} on.`,
+      );
+    }
+  }
+  return whole;
 }
 
 /** Each type of a derived table's column a backfill can cut into days. */
@@ -265,11 +320,12 @@ export async function startPipelineRun(
     start.workspaceId,
     paths.filter((path) => automatic || !start.models.includes(path)),
   );
-  // A backfill: the range checked, and which models run in its slices (decision 0019 §6).
-  const range = start.range;
+  // A backfill: the range checked, and which models run in its slices (decision 0019 §6). A
+  // partitioned model's slices are its partitions, whole (decision 0021 §3).
+  let range: BackfillRange | undefined;
   let count = 0;
   let sliced = new Set<string>();
-  if (range) {
+  if (start.range) {
     if (start.fullRefresh) {
       throw badRequest(
         "A backfill reads each slice of its range, and a full refresh reads every row: ask for one or the other.",
@@ -278,7 +334,6 @@ export async function startPipelineRun(
     if (start.to?.length) {
       throw badRequest("A backfill runs the model alone or with every model that reads it.");
     }
-    count = checkRange(range, kernel.config.limits.backfillSlicesMost);
     const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
     sliced = start.slices
       ? new Set(Object.keys(start.slices).filter((path) => paths.includes(path)))
@@ -290,6 +345,12 @@ export async function startPipelineRun(
           start.models,
           bodies,
         );
+    range = partitionedRange(
+      start.range,
+      [...sliced].map((path) => ({ path, body: bodies.get(path) as ModelBody })),
+      start.models,
+    );
+    count = checkRange(range, kernel.config.limits.backfillSlicesMost);
   }
   /** The slices of a model this run makes, oldest first: one, with none, for a model run whole. */
   const slicesFor = (path: string): (number | null)[] => {

@@ -50,6 +50,21 @@ describe("a model's body as it is saved", () => {
     });
   });
 
+  test("keeps a partition and what it keeps while the model is incremental (#525)", () => {
+    const incremental = { by: "day" };
+    expect(tidyModel({ sql: "s", incremental, partition: "month", keep: " 24 months " })).toEqual({
+      sql: "s",
+      incremental,
+      partition: "month",
+      keep: "24 months",
+    });
+    expect(tidyModel({ sql: "s", partition: "month", keep: "24 months" })).toEqual({ sql: "s" });
+    expect(tidyModel({ sql: "s", incremental, keep: "24 months" })).toEqual({
+      sql: "s",
+      incremental,
+    });
+  });
+
   test("a new model names its columns, and a merge has its key", () => {
     const reads = {
       name: "sales/orders",

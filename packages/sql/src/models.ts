@@ -522,6 +522,34 @@ function checkBody(
       "An incremental model merges or replaces the rows it reads: appending them would add again each row its lookback reads again. Make it `writeMode: merge`, with a `mergeKey`, or `writeMode: replace` to replace the rows of each run's window.",
     );
   }
+  // Partitions are slices of one table, on `incremental.by` (decision 0021 §1). Whether `by` is a
+  // date or a timestamp is known once Postgres describes the SELECT, at the deploy.
+  if (body.partition !== undefined) {
+    if (isCodeModel(body) || isExtractModel(body)) {
+      say(
+        "/body/partition",
+        `Only a SQL model is partitioned for now: Volvel rewrites a partition by narrowing a SELECT to its days, and ${isCodeModel(body) ? "a code model's rows come from its code" : "an extract's rows are copied from its source"}. Take \`partition\` out.`,
+      );
+    } else if (!body.incremental) {
+      say(
+        "/body/partition",
+        "A partition is a range of the column a model reads new rows by, so a partitioned model is incremental: add `incremental: { by: <a date or timestamp column> }`, or take `partition` out.",
+      );
+    } else if (writeMode !== "replace" && writeMode !== "merge") {
+      say(
+        "/body/partition",
+        writeMode === "history"
+          ? "A history is never partitioned: its versions are kept in the order they change, not rewritten a partition at a time. Take `partition` out, or make it `writeMode: replace` or `merge`."
+          : "A partitioned model replaces or merges the rows of each partition it runs. Make it `writeMode: replace` or `merge`, or take `partition` out.",
+      );
+    }
+  }
+  if (body.keep !== undefined && body.partition === undefined) {
+    say(
+      "/body/keep",
+      "`keep` says how many partitions a model keeps, so it needs `partition`: add `partition: day`, `week` or `month`, or take `keep` out.",
+    );
+  }
   for (const [name, column] of Object.entries(body.columns ?? {})) {
     const target = column.references;
     if (target === undefined) continue;

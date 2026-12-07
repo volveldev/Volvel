@@ -136,6 +136,8 @@ const examples: Record<string, ResourceDefinition[]> = {
       writeMode: "merge",
       mergeKey: ["day", "region"],
       incremental: { by: "day", lookback: "3 days" },
+      partition: "month",
+      keep: "24 months",
       columns: { total: { description: "x", references: "orders" } },
       display: "region",
       rules: {

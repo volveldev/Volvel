@@ -350,6 +350,21 @@ export function derivedBody(
       const found = incrementalLookback(body.incremental, type, by.shown);
       for (const problem of found.problems)
         issues.push(issue(path, problem.field, problem.message));
+      // A partition is a range of days of `by` (decision 0021 §1).
+      if (
+        body.partition &&
+        found.problems.length === 0 &&
+        type !== "timestamp" &&
+        type !== "date"
+      ) {
+        issues.push(
+          issue(
+            path,
+            "/body/partition",
+            `\`${by.name}\` is ${by.shown}, and a partition is a range of days: partition a model whose \`incremental.by\` is a date or a timestamp, or take \`partition\` out.`,
+          ),
+        );
+      }
     }
   }
   if (issues.length > 0) {

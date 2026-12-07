@@ -391,6 +391,44 @@ describe("an incremental model (#522)", () => {
   });
 });
 
+describe("a partitioned model (#525, decision 0021 §1)", () => {
+  const model = (path: string, body: Record<string, unknown>): ModelInput => ({
+    path,
+    body: { sql: "select o.amount, o.updated_at as changed_at from orders o", ...body },
+  });
+  const by = { by: "changed_at" };
+
+  test("is incremental, replaces or merges, and keeps only with a partition", async () => {
+    const { problems } = await checkModels(
+      [
+        model("p/ok", { incremental: by, partition: "day", keep: "90 days" }),
+        model("p/merged", {
+          writeMode: "merge",
+          mergeKey: ["changed_at"],
+          incremental: by,
+          partition: "month",
+        }),
+        model("p/whole", { partition: "day" }),
+        model("p/history", {
+          writeMode: "history",
+          mergeKey: ["amount"],
+          incremental: by,
+          partition: "week",
+        }),
+        model("p/kept", { incremental: by, keep: "24 months" }),
+      ],
+      tables,
+    );
+    expect(problems.map((one) => [one.model, one.field])).toEqual([
+      ["p/whole", "/body/partition"],
+      ["p/history", "/body/partition"],
+      ["p/kept", "/body/keep"],
+    ]);
+    expect(problems[0]?.message).toContain("a partitioned model is incremental");
+    expect(problems[1]?.message).toContain("A history is never partitioned");
+  });
+});
+
 describe("a code model, checked by the same check (decision 0017)", () => {
   const output = (properties: Record<string, unknown>) => ({
     type: "object",
