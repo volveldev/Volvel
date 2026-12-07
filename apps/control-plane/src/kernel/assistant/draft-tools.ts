@@ -121,8 +121,14 @@ export interface DraftProposal {
 export interface ModelCard {
   writeMode: ModelWriteMode;
   mergeKey?: string[];
-  /** The tables its SQL reads. */
+  /** The tables its SQL reads, or a code model's `reads`. */
   inputs: string[];
+  /** For an incremental model: the column it reads new rows by, and its lookback (decision 0019). */
+  incremental?: { by: string; lookback?: string | number };
+  /** For an extract: the data source's table it copies, read by a worker (decision 0018). */
+  extract?: { source: string; table: string };
+  /** For a code model: its rows come from its code, on a worker; what outside it uses (decision 0017). */
+  code?: { connections: string[]; sources: string[] };
   /** What reads its derived table, with the workspace's drafts in place: models first. */
   readers: ReaderOfTable[];
   /** What the check every deploy runs finds wrong with it, in the CLI's words. Empty when nothing. */
@@ -200,7 +206,12 @@ function fileOf(kind: string, path: string, body: Record<string, unknown> | null
   };
   const files = renderResourceFiles([manifest], platformKinds);
   const main = files.find((one) => one.path.endsWith(".yaml")) ?? files[0];
-  return { file: main?.path ?? "", content: main?.content ?? "" };
+  // A code model is two files, as the repository keeps it: its YAML, then its code (#531).
+  const code = files.find((one) => one !== main && one.path.endsWith(".ts"));
+  return {
+    file: main?.path ?? "",
+    content: `${main?.content ?? ""}${code ? `\n// ${code.path}\n${code.content}` : ""}`,
+  };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -612,6 +623,14 @@ export function makeDraftTools(
         );
         if (words) said.push(words);
       }
+    } else if (kind === "model") {
+      // A model's schedule runs it, and so writes its table, by itself once deployed (#531).
+      const was = Array.isArray(before?.triggers) ? before.triggers : [];
+      for (const trigger of Array.isArray(body.triggers) ? body.triggers : []) {
+        if (!isRecord(trigger) || was.some((one) => sameJson(one, trigger))) continue;
+        const words = startWords(trigger, `a run of the model \`${path}\``, true);
+        if (words) said.push(words);
+      }
     } else if (kind === "interface" || kind === "dashboard") {
       const { runs, rows } = actionsOf(kind === "interface" ? body.pages : body.widgets);
       const does = [runs ? "run scripts or flows" : "", rows ? "change rows" : ""].filter(Boolean);
@@ -664,10 +683,33 @@ export function makeDraftTools(
       tableReaders(kernel.db, workspace.id, path, { drafts: true, leaveOut: path }),
     ]);
     const mode = body.writeMode;
+    const model = body as unknown as ModelBody;
+    const by = model.incremental?.by;
     return {
       writeMode: mode === "append" || mode === "merge" || mode === "history" ? mode : "replace",
       ...(Array.isArray(body.mergeKey) ? { mergeKey: body.mergeKey.map(String) } : {}),
       inputs: checked.inputs.map((one) => one.name),
+      ...(typeof by === "string"
+        ? {
+            incremental: {
+              by,
+              ...(model.incremental?.lookback !== undefined
+                ? { lookback: model.incremental.lookback }
+                : {}),
+            },
+          }
+        : {}),
+      ...(isRecord(model.extract)
+        ? { extract: { source: String(model.extract.source), table: String(model.extract.table) } }
+        : {}),
+      ...(isCodeKind("model", body)
+        ? {
+            code: {
+              connections: (model.uses?.connections ?? []).map(String),
+              sources: (model.uses?.sources ?? []).map(String),
+            },
+          }
+        : {}),
       readers,
       problems: checked.problems.map((one) =>
         one.line !== undefined
@@ -722,6 +764,8 @@ export function makeDraftTools(
         : (draft.body as Record<string, unknown>)
       : ((resource?.body as Record<string, unknown> | undefined) ?? null);
     const given = makeBody(now);
+    // A code model carries code, as a script does (decision 0017): its card asks the same (#531).
+    if (kind !== "script" && isCodeKind(kind, given)) await mayWriteCode(kernel, caller, workspace);
     // Someone who may write only interfaces or documentation drafts only those (#376).
     await mayDraft(kernel, caller, workspace, { kind, path, body: given });
     await requireStanding(kernel, caller, workspace, [{ kind, path, body: given }]);
@@ -896,9 +940,9 @@ export function makeDraftTools(
   ): Record<string, unknown> => {
     const base = baseOf(now, proposal);
     if (input.source !== undefined) {
-      if (kind !== "script" && kind !== "doc") {
+      if (kind !== "script" && kind !== "doc" && kind !== "model") {
         throw badRequest(
-          `Only a script or a page of documentation is given as \`source\`: give the ${NOUNS[kind]}'s \`body\`, or its \`changes\`.`,
+          `Only a script, a code model or a page of documentation is given as \`source\`: give the ${NOUNS[kind]}'s \`body\`, or its \`changes\`.`,
         );
       }
       if (input.changes !== undefined) {
@@ -906,6 +950,17 @@ export function makeDraftTools(
       }
       const code = String(input.source);
       if (kind === "doc") return { source: code };
+      if (kind === "model") {
+        // A code model (decision 0017, #531): its TypeScript, and what `body` says of it; what it
+        // was otherwise stays, less a SQL model's SELECT and an extract's table, which it has not.
+        const { sql: _sql, extract: _extract, ...kept } = base ?? {};
+        return {
+          ...kept,
+          ...(isRecord(input.body) ? input.body : {}),
+          language: "typescript",
+          source: { language: "typescript", code },
+        };
+      }
       // A script's description, input and output stay as they are, unless `body` gives them.
       return {
         ...(base ?? NEW_SCRIPT),
@@ -944,7 +999,7 @@ export function makeDraftTools(
 
   const tool: AssistantTool = {
     name: "draft_resource",
-    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, and \`writeMode\` (replace, append, or merge on \`mergeKey\`). A script is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
+    description: `Save a draft of a resource by its path: the draft its editor saves, with the same checks. It never deploys: the person reviews, tests and deploys it. Read what is there first. Give \`body\`, the whole body (for a new one, with \`create\`), or \`changes\` to part of it. A table's body is its whole definition: a column left out is removed. A model's body: \`sql\`, one SELECT naming tables by path, or \`extract\` (\`source\`, \`table\`); \`writeMode\` (replace, append, or merge or history on \`mergeKey\`); \`incremental\` (\`by\`) reads new rows only. A script or a code model is given as \`source\`, its whole TypeScript, and a page of documentation as \`source\`, its file. If saving answers that someone saved the draft since, read it again and offer to propose the change from the new version.`,
     inputSchema: {
       type: "object",
       properties: {

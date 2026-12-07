@@ -375,6 +375,10 @@ export interface TableLineage {
     language?: "typescript";
     /** For an extract: the data source's table it copies (decision 0018). */
     extract?: { source: string; table: string };
+    /** For a code model: the connections and data sources its code reaches (#531). */
+    uses?: { connections?: string[]; sources?: string[] };
+    /** For an incremental model: the column it reads new rows by (decision 0019). */
+    incremental?: { by: string; lookback?: string | number };
   };
   /** What the model's SQL, or a code model's `reads`, reads: a custom table, another model's derived table, or neither. */
   inputs?: { name: string; kind: "model" | "table" | "unknown" }[];
@@ -417,6 +421,17 @@ export async function tableLineage(
       ...(body.extract
         ? { extract: { source: body.extract.source, table: body.extract.table } }
         : {}),
+      // Where a code model's rows start, outside the workspace's tables (#531).
+      ...(body.language === "typescript" &&
+      (body.uses?.connections?.length || body.uses?.sources?.length)
+        ? {
+            uses: {
+              ...(body.uses.connections?.length ? { connections: [...body.uses.connections] } : {}),
+              ...(body.uses.sources?.length ? { sources: [...body.uses.sources] } : {}),
+            },
+          }
+        : {}),
+      ...(body.incremental ? { incremental: { ...body.incremental } } : {}),
     },
     inputs: (node?.inputs ?? []).map((one) => ({ name: one.name, kind: one.kind })),
     readers,

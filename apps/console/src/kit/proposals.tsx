@@ -58,6 +58,12 @@ export interface DraftProposal {
     inputs: string[];
     readers: { kind: string; path: string; how?: string; draft?: boolean }[];
     problems: string[];
+    /** For an incremental model: the column it reads new rows by (#531, decision 0019). */
+    incremental?: { by: string; lookback?: string | number };
+    /** For an extract: the data source's table it copies (#531, decision 0018). */
+    extract?: { source: string; table: string };
+    /** For a code model: the connections and data sources its code uses (#531, decision 0017). */
+    code?: { connections: string[]; sources: string[] };
   };
 }
 

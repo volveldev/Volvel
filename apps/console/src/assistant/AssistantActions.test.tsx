@@ -621,6 +621,47 @@ describe("other kinds", () => {
       expect(model.textContent).toMatch(/Replaces all rows\. Not run yet\./);
       expect(model.textContent).toContain("Nothing reads it.");
     });
+
+    test("an extract says the source's table it copies, and the column it reads new rows by (#531)", async () => {
+      waiting({
+        ...MODEL,
+        diff: modelDiff({
+          writeMode: "merge",
+          mergeKey: ["visit_no"],
+          inputs: [],
+          readers: [],
+          problems: [],
+          incremental: { by: "changed_at" },
+          extract: { source: "old-records", table: "visit" },
+        }),
+      });
+      await opened();
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toContain(
+        "Copies the table visit of the data source old-records, read by a worker.",
+      );
+      expect(model.textContent).toMatch(
+        /Merges on visit_no\. Reads only new rows by changed_at, looking back 1 day\. Not run yet\./,
+      );
+    });
+
+    test("a code model says its rows come from its code, and the connection it uses (#531)", async () => {
+      waiting({
+        ...MODEL,
+        diff: modelDiff({
+          writeMode: "replace",
+          inputs: [],
+          readers: [],
+          problems: [],
+          code: { connections: ["supplier"], sources: [] },
+        }),
+      });
+      await opened();
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent).toContain(
+        "Its rows come from its code, run on a worker, which uses the connection supplier.",
+      );
+    });
   });
 
   test("a draft shows its diff, and once done opens the draft in its editor; nothing is deployed", async () => {

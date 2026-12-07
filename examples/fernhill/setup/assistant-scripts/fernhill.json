@@ -1054,6 +1054,313 @@
           "output": 24
         }
       ]
+    },
+    {
+      "when": "contains",
+      "text": "copy the visits table from the old records",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here is a draft of an extract that copies the old records' visits each night, reading only the visits changed since the last copy."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/old_visits",
+            "body": {
+              "description": "The visits of the old records database, copied each night: only those changed since the last copy.",
+              "extract": {
+                "source": "old-records",
+                "table": "visit",
+                "rename": {
+                  "updated_at": "changed_at"
+                }
+              },
+              "writeMode": "merge",
+              "mergeKey": ["visit_no"],
+              "incremental": {
+                "by": "changed_at",
+                "lookback": "1 day"
+              },
+              "triggers": [
+                {
+                  "type": "schedule",
+                  "cron": "0 2 * * *",
+                  "timezone": "America/Los_Angeles"
+                }
+              ]
+            },
+            "create": true
+          }
+        },
+        {
+          "type": "usage",
+          "input": 3100,
+          "output": 140
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "copy the visits table from the old records",
+      "events": [
+        {
+          "type": "text",
+          "text": "The extract is saved as a draft. Nothing is deployed: open it to check it, and deploy it when it is right. Once deployed, a worker copies the changed visits every night at 2:00."
+        },
+        {
+          "type": "usage",
+          "input": 3400,
+          "output": 40
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "land the supplier api's orders as json",
+      "events": [
+        {
+          "type": "text",
+          "text": "I will draft two models: one whose code lands each VetSupply order whole, as JSON, and one in SQL that flattens its lines."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/supplier_orders",
+            "source": "import { raw, type ScriptContext } from \"@volvel/sdk\";\n\n/** VetSupply's orders, each kept whole as the API gives it, in `payload`, merged on the order's ID. */\nexport const output = raw({ key: \"order_id\", from: \"id\" });\n\ninterface OrdersPage {\n  data: Record<string, unknown>[];\n  next_page: number | null;\n}\n\n/** Every order, a page of 200 at a time. */\nexport default async function* (ctx: ScriptContext) {\n  const api = await ctx.connection(\"supplier\");\n  let page: number | null = 1;\n  while (page !== null) {\n    const answer = (await api.get(\"/orders\", { query: { page, per_page: 200 } })).json() as OrdersPage;\n    yield* answer.data;\n    page = answer.next_page;\n  }\n}\n",
+            "body": {
+              "description": "VetSupply's orders as its API gives them, one order a row, merged on the order's ID.",
+              "uses": {
+                "connections": ["supplier"]
+              },
+              "writeMode": "merge",
+              "mergeKey": ["order_id"]
+            },
+            "create": true
+          }
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/supplier_order_lines",
+            "body": {
+              "description": "Each line of each VetSupply order, flattened from the orders as the API gave them.",
+              "sql": "select o.order_id,\n    o.payload ->> 'status' as status,\n    l.sku,\n    l.quantity,\n    l.unit_price_cents\n  from \"assistant/supplier_orders\" o\n  cross join lateral jsonb_to_recordset(o.payload -> 'lines')\n    as l(sku text, quantity integer, unit_price_cents integer)\n"
+            },
+            "create": true
+          }
+        },
+        {
+          "type": "usage",
+          "input": 3300,
+          "output": 420
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "land the supplier api's orders as json",
+      "events": [
+        {
+          "type": "text",
+          "text": "Both models are decided as you chose. A draft waits until someone deploys it; the code model's columns are read from its code."
+        },
+        {
+          "type": "usage",
+          "input": 3800,
+          "output": 40
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "keep the history of each clinic's hours",
+      "events": [
+        {
+          "type": "text",
+          "text": "Here is a draft of a history model: it keeps each version of a clinic's hours, with when it held."
+        },
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/clinic_hours",
+            "body": {
+              "description": "Each clinic's opening hours, every version kept: a change closes the old one and opens a new one.",
+              "sql": "select code, opens, closes, saturday_closes\nfrom clinics\n",
+              "writeMode": "history",
+              "mergeKey": ["code"],
+              "history": {
+                "track": ["opens", "closes", "saturday_closes"]
+              }
+            },
+            "create": true
+          }
+        },
+        {
+          "type": "usage",
+          "input": 3000,
+          "output": 120
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "keep the history of each clinic's hours",
+      "events": [
+        {
+          "type": "text",
+          "text": "The history model is saved as a draft. Deploy it, and each run keeps a new version of a clinic whose hours changed."
+        },
+        {
+          "type": "usage",
+          "input": 3300,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "make the daily issued model incremental",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "draft_resource",
+          "input": {
+            "kind": "model",
+            "path": "assistant/daily_issued",
+            "changes": [
+              {
+                "set": "incremental",
+                "to": {
+                  "by": "day",
+                  "lookback": "2 days"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2900,
+          "output": 60
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "make the daily issued model incremental",
+      "events": [
+        {
+          "type": "text",
+          "text": "Its runs now read only the days past the last one it kept, looking back 2 days. Deploy the draft to keep the change."
+        },
+        {
+          "type": "usage",
+          "input": 3100,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "rerun march for the daily issued model",
+      "events": [
+        {
+          "type": "text",
+          "text": "This backfills March by week: each slice is a run of its own."
+        },
+        {
+          "type": "tool_call",
+          "name": "run",
+          "input": {
+            "path": "assistant/daily_issued",
+            "range": {
+              "from": "2026-03-01",
+              "to": "2026-03-31",
+              "slice": "week"
+            }
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2800,
+          "output": 60
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "rerun march for the daily issued model",
+      "events": [
+        {
+          "type": "text",
+          "text": "The backfill has started. The card links to its run, which shows each slice as it ends."
+        },
+        {
+          "type": "usage",
+          "input": 3100,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the supply order lines come from",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "describe_table",
+          "input": {
+            "table": "supplies/order_lines"
+          }
+        },
+        {
+          "type": "usage",
+          "input": 2700,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the supply order lines come from",
+      "events": [
+        {
+          "type": "tool_call",
+          "name": "describe_table",
+          "input": {
+            "table": "supplies/vetsupply_orders"
+          }
+        },
+        {
+          "type": "usage",
+          "input": 3300,
+          "output": 30
+        }
+      ]
+    },
+    {
+      "when": "contains",
+      "text": "where do the supply order lines come from",
+      "events": [
+        {
+          "type": "text",
+          "text": "`supplies/order_lines` flattens `supplies/vetsupply_orders`, whose code lands each VetSupply order as its API gives it, through the connection `supplier`. That is where its numbers start: I read nothing past the connection's name."
+        },
+        {
+          "type": "usage",
+          "input": 3900,
+          "output": 70
+        }
+      ]
     }
   ]
 }

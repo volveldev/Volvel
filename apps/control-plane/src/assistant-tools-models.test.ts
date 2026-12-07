@@ -535,7 +535,7 @@ describe("run runs a model and what reads it, as the person (#409)", () => {
     expect((await resultOf(action.id)).status).toBe("pending");
   }, 60_000);
 
-  test("run takes a model's path, with downstream and to, only for someone who may run models", async () => {
+  test("run takes a model's path, with downstream, to and range, only for someone who may run models", async () => {
     const at = { id: dev, tenantId: tenant, slug: "dev" };
     const own = await workspaceTools(t.kernel, callerOf("alice"), at, {
       via: "assistant",
@@ -543,7 +543,13 @@ describe("run runs a model and what reads it, as the person (#409)", () => {
     });
     const run = own.find((one) => one.name === "run") as Any;
     expect(run.description).toContain("Runs a model of this workspace by its path.");
-    expect(Object.keys(run.inputSchema.properties)).toEqual(["path", "input", "downstream", "to"]);
+    expect(Object.keys(run.inputSchema.properties)).toEqual([
+      "path",
+      "input",
+      "downstream",
+      "to",
+      "range",
+    ]);
     expect(run.needs).toEqual({ any: ["run:write", "model_run:write"], paths: true });
     const toms = await workspaceTools(t.kernel, callerOf("tom"), at, {
       via: "assistant",

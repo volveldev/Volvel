@@ -149,6 +149,52 @@ export function checkRange(range: BackfillRange, most: number): number {
   return count;
 }
 
+/** What a backfill will run, before it starts: its slices, and which models run in them. */
+export interface BackfillPlan {
+  /** The range's slices, oldest first. */
+  slices: { from: string; to: string }[];
+  /** Every model it runs, in the order they run. */
+  order: string[];
+  /** Those run once for each slice; the rest run once, after the last slice of what they read. */
+  sliced: string[];
+}
+
+/**
+ * A backfill's plan (decision 0019 §6), checked as a start checks it and refused in the same
+ * words, without starting anything: for a card that says what it will do before it is asked for
+ * (#531). `startPipelineRun` makes the same choices when it starts.
+ */
+export async function backfillPlan(
+  kernel: Kernel,
+  workspace: { id: string; tenantId: string },
+  start: { models: string[]; downstream?: boolean | undefined; range: BackfillRange },
+): Promise<BackfillPlan> {
+  const count = checkRange(start.range, kernel.config.limits.backfillSlicesMost);
+  const graph = await workspaceModelGraph(kernel.db, workspace.id);
+  const order = selection(graph, start.models, { downstream: start.downstream });
+  const resources = await kernel.db
+    .selectFrom("resource")
+    .select(["path", "body"])
+    .where("workspace_id", "=", workspace.id)
+    .where("kind", "=", MODEL_KIND)
+    .where("path", "in", order)
+    .execute();
+  const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
+  const sliced = await slicedModels(
+    kernel,
+    workspace.tenantId,
+    workspace.id,
+    order,
+    start.models,
+    bodies,
+  );
+  return {
+    slices: slicesOf(start.range, count),
+    order,
+    sliced: order.filter((path) => sliced.has(path)),
+  };
+}
+
 /** A model, and whether a pause holds what starts it by itself. */
 async function heldModels(trx: Trx, workspaceId: string, paths: string[]): Promise<Set<string>> {
   if (paths.length === 0) return new Set();

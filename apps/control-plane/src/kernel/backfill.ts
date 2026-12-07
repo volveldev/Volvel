@@ -113,3 +113,43 @@ export function sliceOf(
   if (!slice) return null;
   return { at, from: slice.from, to: lastDay(slice) };
 }
+
+/** The words of a slice size, for a count of them: "a day", "31 slices of a day". */
+const GRAIN_WORDS: Record<SliceGrain, string> = { day: "a day", week: "a week", month: "a month" };
+
+/** The words of a list of paths, as code: `a`, `a` and `b`, `a`, `b` and `c`. */
+const pathsWords = (paths: readonly string[]) => {
+  const coded = paths.map((one) => `\`${one}\``);
+  return coded.length > 1 ? `${coded.slice(0, -1).join(", ")} and ${coded.at(-1)}` : coded[0];
+};
+
+/**
+ * What a backfill will do, before it starts (#531, POLISH-010): the slices and the models first,
+ * then what each slice writes. Said by the assistant's card; the console's backfill dialog (#530)
+ * says the same facts, so the two agree (POLISH-002).
+ */
+export function backfillWords(
+  model: string,
+  range: BackfillRange,
+  plan: { slices: readonly Slice[]; order: readonly string[]; sliced: readonly string[] },
+): string {
+  const n = plan.slices.length;
+  const slices = `${n.toLocaleString("en-US")} ${n === 1 ? "slice" : "slices"} of ${GRAIN_WORDS[range.slice]}`;
+  const days = range.from === range.to ? `on ${range.from}` : `from ${range.from} to ${range.to}`;
+  const others = plan.sliced.filter((one) => one !== model);
+  const once = plan.order.filter((one) => !plan.sliced.includes(one));
+  const after = [
+    others.length > 0
+      ? `${pathsWords(others)} ${others.length === 1 ? "runs" : "run"} the same slices`
+      : "",
+    once.length > 0
+      ? `${pathsWords(once)} ${once.length === 1 ? "runs" : "run"} once, after the last slice`
+      : "",
+  ].filter(Boolean);
+  const runs = plan.sliced.length * n + once.length;
+  return [
+    `Backfill the model \`${model}\` ${days}: ${slices}, each a run of its own, oldest first, that writes the rows of its days again.`,
+    ...(after.length > 0 ? [`Then ${after.join(", and ")}.`] : []),
+    `${runs.toLocaleString("en-US")} model ${runs === 1 ? "run" : "runs"} in all.`,
+  ].join(" ");
+}

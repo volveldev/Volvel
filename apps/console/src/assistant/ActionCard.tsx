@@ -7,7 +7,7 @@ import { DiffView } from "../kit/DiffView.tsx";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { KeyValues } from "../kit/layout.tsx";
 import { ObjectLink, objectHref, triggerKey } from "../kit/objects.tsx";
-import { ImpactPreview, WriteModeSentence } from "../kit/pipelines.tsx";
+import { ImpactPreview, rebuiltFromScratch, WriteModeSentence } from "../kit/pipelines.tsx";
 import {
   applyInEditor,
   type DraftKind,
@@ -34,6 +34,35 @@ import {
 import type { Action, Refusal } from "./chat.ts";
 import { ReplyText } from "./Reply.tsx";
 import { shortId } from "./toolWords.ts";
+
+/** A list of names as code: `a`, `a` and `b`, `a`, `b` and `c`. */
+const codeList = (names: readonly string[]) => {
+  const coded = names.map((one) => `\`${one}\``);
+  return coded.length > 1 ? `${coded.slice(0, -1).join(", ")} and ${coded.at(-1)}` : coded[0];
+};
+
+/**
+ * Where a drafted model's rows come from, when it is not a SELECT over the workspace's tables
+ * (#531): an extract copies a data source's table, and a code model's code makes them, both on a
+ * worker. Nothing for a SQL model.
+ */
+export function modelOriginWords(model: NonNullable<DraftProposal["model"]>): string | undefined {
+  if (model.extract) {
+    return `Copies the table \`${model.extract.table}\` of the data source \`${model.extract.source}\`, read by a worker.`;
+  }
+  if (model.code) {
+    const uses = [
+      model.code.connections.length > 0
+        ? `the ${model.code.connections.length === 1 ? "connection" : "connections"} ${codeList(model.code.connections)}`
+        : "",
+      model.code.sources.length > 0
+        ? `the data ${model.code.sources.length === 1 ? "source" : "sources"} ${codeList(model.code.sources)}`
+        : "",
+    ].filter(Boolean);
+    return `Its rows come from its code, run on a worker${uses.length > 0 ? `, which uses ${uses.join(" and ")}` : ""}.`;
+  }
+  return undefined;
+}
 
 /** The change to a draft an action carries, when it is one (#266): what Apply lays on its editor. */
 export const draftProposalOf = (diff: unknown): DraftProposal | undefined => {
@@ -592,10 +621,17 @@ export function ActionCard({
       {proposal?.model ? (
         // A model's card says how it writes and what reads its table, as its editor does (#409).
         <div className="flex min-w-0 flex-col gap-2 text-meta" data-testid="draft-model">
+          {modelOriginWords(proposal.model) ? (
+            // Where an extract's or a code model's rows come from, before how they are written (#531).
+            <p className="m-0 [overflow-wrap:anywhere]" data-model-origin="">
+              <ReplyText text={modelOriginWords(proposal.model) as string} />
+            </p>
+          ) : null}
           <p className="m-0">
             <WriteModeSentence
               mode={proposal.model.writeMode}
               keys={proposal.model.mergeKey ?? []}
+              reads={proposal.model.incremental}
               // A new model has not run; a change to a deployed one says nothing of its runs (#494).
               ran={proposal.base.create ? false : undefined}
             />
@@ -607,7 +643,7 @@ export function ActionCard({
               {
                 path: proposal.path,
                 builtBy: proposal.path,
-                fromScratch: proposal.model.writeMode === "replace",
+                ...rebuiltFromScratch(proposal.model.writeMode, proposal.model.incremental),
                 readers: proposal.model.readers,
               },
             ]}
