@@ -238,6 +238,8 @@ describe("what a backfill may be", () => {
       slices: 31,
       most: 366,
       modelRuns: 31,
+      words:
+        "Backfill the model `bf/daily` from 2026-03-01 to 2026-03-31: 31 slices of a day, each a run of its own, oldest first, that writes the rows of its days again. 31 model runs in all.",
       models: [{ path: "bf/daily", slices: 31, paused: false, last: null }],
     });
     // Nothing was started by any of them.

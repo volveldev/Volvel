@@ -98,6 +98,10 @@ const PlanSchema = Type.Object({
     description: "The most slices one backfill may have on this instance (`BACKFILL_SLICES_MOST`).",
   }),
   modelRuns: Type.Integer({ description: "The model runs it would make, every slice counted." }),
+  words: Type.Union([Type.String(), Type.Null()], {
+    description:
+      "A backfill in words, as the assistant says it before one starts: paths and days are set in backticks. Null for a run that is not a backfill.",
+  }),
   models: Type.Array(
     Type.Object({
       path: Type.String(),

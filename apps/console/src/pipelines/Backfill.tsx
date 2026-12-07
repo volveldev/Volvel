@@ -33,6 +33,8 @@ export interface BackfillPlan {
   slices: number;
   most: number;
   modelRuns: number;
+  /** The backfill in words, as the assistant's card says it, paths and days in backticks. */
+  words: string | null;
   models: {
     path: string;
     slices: number | null;
@@ -132,6 +134,22 @@ export function guideWords(
   return last.slice && last.grain === grain && slices > 1 && last.written > 0
     ? `${wrote} As a guide, ${counted(slices, "slice")} like it write ${roughlyCounted(last.written * slices, "row")}.`
     : wrote;
+}
+
+/** Words with `code` in backticks, as the instance writes them: each set as code. */
+export function Backticked({ text }: { text: string }) {
+  return (
+    <>
+      {text.split("`").map((part, at) =>
+        at % 2 === 1 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+          <Code key={at}>{part}</Code>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
 }
 
 /** What the sheet is checking or was told. */
@@ -266,8 +284,6 @@ function BackfillForm({
     }
   };
 
-  const sliced = plan?.models.filter((one) => one.slices !== null) ?? [];
-  const whole = plan?.models.filter((one) => one.slices === null) ?? [];
   const widened =
     plan?.range && (plan.range.from !== from || plan.range.to !== to) ? plan.range : undefined;
 
@@ -410,18 +426,9 @@ function BackfillForm({
           ) : plan?.range ? (
             <>
               <p className="m-0" data-backfill-summary="">
-                <strong>
-                  {counted(plan.slices, "slice")}, {rangeWords(plan.range)}:{" "}
-                  {counted(plan.modelRuns, "model run")}.
-                </strong>{" "}
-                {sliced.length === 1
-                  ? "It runs a slice at a time, oldest first."
-                  : `${listOf(sliced.map((one) => one.path))} run a slice at a time, oldest first, each slice after the same slice of what it reads.`}{" "}
-                {whole.length > 0
-                  ? `${listOf(whole.map((one) => one.path))} ${whole.length === 1 ? "is" : "are"} not cut into slices, and ${whole.length === 1 ? "runs" : "run"} once, after the last.`
-                  : ""}{" "}
-                A slice that does not succeed stops the slices after it, and a retry runs only
-                those.
+                {/* The assistant's card says the same words (`backfillWords`, #531). */}
+                {plan.words ? <Backticked text={plan.words} /> : null} A slice that does not succeed
+                stops the slices after it, and a retry runs only those.
               </p>
               {widened ? (
                 <Notice tone="info">

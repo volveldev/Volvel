@@ -293,6 +293,7 @@ test("a backfill says what it would run before it starts, refuses in the instanc
         slices,
         most: 366,
         modelRuns: slices + 1,
+        words: `Backfill the model \`sales/daily\` from 2026-03-01 to 2026-03-31: ${slices} slices of a ${slice}, each a run of its own, oldest first, that writes the rows of its days again. Then \`sales/weekly\` runs once, after the last slice. ${slices + 1} model runs in all.`,
         models: [
           {
             path: "sales/daily",
@@ -321,12 +322,16 @@ test("a backfill says what it would run before it starts, refuses in the instanc
   // The focus starts on its first day (POLISH-007).
   await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByLabelText("From")));
   // What it would run is the instance's answer to a check, said before it starts.
-  const summary = await within(sheet).findByText(
-    /31 slices, 1 to 31 March 2026, by day: 32 model runs\./,
+  // In the words the assistant's card says (#531), paths set as code.
+  const summary = await waitFor(() => {
+    const found = sheet.querySelector("[data-backfill-summary]");
+    if (!found?.textContent?.includes("31 slices of a day")) throw new Error("not yet");
+    return found;
+  });
+  expect(summary.textContent).toBe(
+    "Backfill the model sales/daily from 2026-03-01 to 2026-03-31: 31 slices of a day, each a run of its own, oldest first, that writes the rows of its days again. Then sales/weekly runs once, after the last slice. 32 model runs in all. A slice that does not succeed stops the slices after it, and a retry runs only those.",
   );
-  expect(summary.closest("p")?.textContent).toContain(
-    "A slice that does not succeed stops the slices after it",
-  );
+  expect(within(summary as HTMLElement).getByText("sales/daily").tagName).toBe("CODE");
   expect(
     within(sheet).getByText("At most 366 slices in one backfill, on this instance."),
   ).toBeTruthy();
@@ -348,7 +353,11 @@ test("a backfill says what it would run before it starts, refuses in the instanc
   await waitFor(() =>
     expect(checks().at(-1)?.body).toMatchObject({ downstream: true, slice: "week" }),
   );
-  expect(await within(sheet).findByText(/5 slices, 1 to 31 March 2026, by week/)).toBeTruthy();
+  await waitFor(() =>
+    expect(sheet.querySelector("[data-backfill-summary]")?.textContent).toContain(
+      "5 slices of a week",
+    ),
+  );
 
   // A range past the limit is refused there, the limit named, and nothing can start.
   checkAnswer = {

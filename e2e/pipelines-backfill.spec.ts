@@ -121,8 +121,10 @@ test("a month backfilled by week says what it will run, follows its slices, and 
   await sheet.getByLabel("Slice").selectOption("week");
   await sheet.getByLabel("With what reads it").check();
   // 1 February 2026 is a Sunday: its week is cut to it, then four weeks from Monday.
-  await expect(sheet).toContainText("5 slices, 1 to 28 February 2026, by week: 6 model runs.");
-  await expect(sheet).toContainText("sales/summary is not cut into slices, and runs once");
+  // In the words the assistant's card says (#531).
+  await expect(sheet).toContainText(
+    "Backfill the model sales/daily from 2026-02-01 to 2026-02-28: 5 slices of a week, each a run of its own, oldest first, that writes the rows of its days again. Then sales/summary runs once, after the last slice. 6 model runs in all.",
+  );
   await expect(sheet).toContainText("This backfill changes 2 tables");
   await expect(sheet).toContainText("Each slice replaces the rows whose day is in its days");
   await expectNoAxeViolations(page, "the backfill dialog");

@@ -3,6 +3,7 @@ import { isCodeModel, keepParts, MODEL_KIND, type ModelBody } from "@volvel/mani
 import type { Trx } from "./audit.js";
 import {
   type BackfillRange,
+  backfillWords,
   firstKeptDay,
   parseDay,
   rangeOf,
@@ -206,6 +207,8 @@ export function checkRange(range: BackfillRange, most: number): number {
 
 /** What a backfill will run, before it starts: its slices, and which models run in them. */
 export interface BackfillPlan {
+  /** The range as it runs: a partitioned model's widened to whole partitions (decision 0021). */
+  range: BackfillRange;
   /** The range's slices, oldest first. */
   slices: { from: string; to: string }[];
   /** Every model it runs, in the order they run. */
@@ -215,39 +218,34 @@ export interface BackfillPlan {
 }
 
 /**
- * A backfill's plan (decision 0019 §6), checked as a start checks it and refused in the same
+ * A backfill's plan (decision 0019 §6), worked out by the same `planPipelineRun` a start and a
+ * check of one (`check: true`, the console's dialog, #530) go through, and refused in the same
  * words, without starting anything: for a card that says what it will do before it is asked for
- * (#531). `startPipelineRun` makes the same choices when it starts.
+ * (#531).
  */
 export async function backfillPlan(
   kernel: Kernel,
   workspace: { id: string; tenantId: string },
   start: { models: string[]; downstream?: boolean | undefined; range: BackfillRange },
 ): Promise<BackfillPlan> {
-  const count = checkRange(start.range, kernel.config.limits.backfillSlicesMost);
-  const graph = await workspaceModelGraph(kernel.db, workspace.id);
-  const order = selection(graph, start.models, { downstream: start.downstream });
-  const resources = await kernel.db
-    .selectFrom("resource")
-    .select(["path", "body"])
-    .where("workspace_id", "=", workspace.id)
-    .where("kind", "=", MODEL_KIND)
-    .where("path", "in", order)
-    .execute();
-  const bodies = new Map(resources.map((one) => [one.path, one.body as unknown as ModelBody]));
-  const sliced = await slicedModels(
-    kernel,
-    workspace.tenantId,
-    workspace.id,
-    order,
-    start.models,
-    bodies,
-  );
-  return {
-    slices: slicesOf(start.range, count),
-    order,
-    sliced: order.filter((path) => sliced.has(path)),
-  };
+  return await kernel.db.transaction().execute(async (trx) => {
+    const plan = await planPipelineRun(kernel, trx, {
+      workspaceId: workspace.id,
+      models: start.models,
+      ...(start.downstream ? { downstream: true } : {}),
+      range: start.range,
+      trigger: { type: "manual" },
+      startedBy: { type: "assistant", id: null },
+      from: "assistant",
+    });
+    const range = plan.range as BackfillRange;
+    return {
+      range,
+      slices: slicesOf(range, plan.count),
+      order: plan.paths,
+      sliced: plan.paths.filter((path) => plan.sliced.has(path)),
+    };
+  });
 }
 
 /** A model, and whether a pause holds what starts it by itself. */
@@ -542,6 +540,11 @@ export interface PipelinePlan {
   most: number;
   /** The model runs it would make, every slice of every model counted. */
   modelRuns: number;
+  /**
+   * A backfill in words, as the assistant's card says it (`backfillWords`, #531): the console's
+   * dialog says the same (POLISH-002). Null for a run that is not a backfill.
+   */
+  words: string | null;
   /** Each model it runs, in the order they run. */
   models: {
     path: string;
@@ -631,6 +634,13 @@ export async function checkPipelineRun(
       range: range ?? null,
       slices: count,
       most: kernel.config.limits.backfillSlicesMost,
+      words: range
+        ? backfillWords(start.models[0] as string, range, {
+            slices: slicesOf(range, count),
+            order: paths,
+            sliced: paths.filter((path) => sliced.has(path)),
+          })
+        : null,
       modelRuns: models.reduce((sum, one) => sum + (one.slices ?? 1), 0),
       models,
     };
