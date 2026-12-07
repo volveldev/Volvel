@@ -155,8 +155,9 @@ export function tidyModel(body: ModelBody): ModelBody {
   }
   if (body.incremental?.by) out.incremental = body.incremental;
   // Partitions are cut on `incremental.by`, and `keep` counts partitions: each goes with what it
-  // needs, so a model made whole again is not refused for them (decision 0021 §1).
-  if (body.incremental?.by && body.partition) {
+  // needs, so a model made whole again is not refused for them (decision 0021 §1). Only a SQL
+  // model is partitioned: a code model's rows come from its code, an extract's from its source.
+  if (!code && !extract && body.incremental?.by && body.partition) {
     out.partition = body.partition;
     if (body.keep?.trim()) out.keep = body.keep.trim();
   }

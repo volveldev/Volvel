@@ -218,6 +218,15 @@ describe("what a partitioned model may be", () => {
     expect(long.status).toBe(400);
     expect(long.body.detail).toContain("more than 366 partitions");
   });
+
+  test("a derived table's detail says its grain and what it keeps, for its Partitions tab (#529)", async () => {
+    const kept = await alice.get(`${ws()}/tables/pt/kept`);
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(kept.body.model).toMatchObject({ partition: "day", keep: "10 days" });
+    const monthly = await alice.get(`${ws()}/tables/pt/monthly`);
+    expect(monthly.body.model.partition).toBe("month");
+    expect(monthly.body.model).not.toHaveProperty("keep");
+  });
 });
 
 describe("runs by partition", () => {

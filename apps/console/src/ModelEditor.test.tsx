@@ -190,6 +190,31 @@ test("an extract, which has no SQL, opens in the editor instead of failing (#527
   expect(screen.queryByText("This page could not be shown.")).toBeNull();
 });
 
+test("only a SQL model is offered partitions: an incremental extract has no Partitions field (decision 0021)", async () => {
+  resource = {
+    ...resource,
+    path: "old/visits",
+    body: {
+      extract: { source: "old-records", table: "visit" },
+      writeMode: "merge",
+      mergeKey: ["id"],
+      incremental: { by: "changed_at" },
+    },
+  };
+  open("old/visits");
+  await screen.findByLabelText("Write mode");
+  expect(screen.queryByLabelText("Partitions")).toBeNull();
+  expect(screen.queryByLabelText("Keep only recent partitions")).toBeNull();
+  cleanup();
+  resource = {
+    ...resource,
+    path: "sales/daily",
+    body: { sql: "select day from orders", incremental: { by: "day" } },
+  };
+  open();
+  expect(await screen.findByLabelText("Partitions")).toBeTruthy();
+});
+
 test("an extract is edited as its source, its table and its columns, and previews through a worker (#527)", async () => {
   resource = {
     ...resource,
