@@ -10,7 +10,7 @@
   rules, tests and a schedule as any model has. `columns` picks the source columns to copy,
   `rename` gives one another name (a source's own `id`, `created_at` or `updated_at` must be
   renamed), and `zones` names the zone of a time without a time zone. A model has one of `sql`,
-  code or `extract`. Its runs come in a later release.
+  code or `extract`.
 - **At deploy, the tenant's worker reads the source table's columns**, never the control plane,
   and the derived table is made from them. The deploy waits up to 30 seconds for a worker. When
   none answers, it keeps the columns a worker last read, and the review says so and when they were
