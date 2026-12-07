@@ -441,14 +441,10 @@ const last = (text) => text.trim().split("\n").slice(-3).join("\n");
 // The VetBase pipeline (platform/vetbase/) extracts the old records. The sandbox, a dev workspace,
 // takes it whether old-records is set up there or not, and the deploy says so when it is not.
 const deployed = cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
-const deployLines = deployed.trim().split("\n");
-console.log(
-  deployLines
-    .filter((line) => !line.trim().startsWith("Note:"))
-    .slice(-3)
-    .join("\n"),
-);
-for (const line of deployLines.filter((one) => one.trim().startsWith("Note:"))) {
+// The deploy's counts, and what it says is not set up here (its notes, not its models' own).
+for (const line of deployed
+  .split("\n")
+  .filter((one) => one.startsWith("Deployed ") || one.startsWith("  Note:"))) {
   console.log(`   ${line.trim()}`);
 }
 // Clinics, the production workspace, refuses an extract whose data source is not set up there.
