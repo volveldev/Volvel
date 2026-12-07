@@ -34,6 +34,8 @@ Asks for the next job. The control plane holds the request for up to `waitSecond
 
 Request: `workerId` (a UUID the worker chooses once, at start), optional `version`, optional `waitSeconds`, and optional `kinds`: the kinds of job the worker takes, `run` and any [task kinds](#tasks) it knows. A worker that sends no `kinds` is given runs only. Added in 0.6.0.
 
+Optional `connectors`: the databases the worker has a reader for, of `postgres`, `mysql` and `sqlserver` (decision 0023 §9). Added in 0.12.0. A task that reads a data source is given only to a worker that names the source's connector. A worker that sends no `connectors`, as one older than 0.12 does, reads `postgres` only. The control plane keeps what a worker last said beside its version, and the tenant's `GET /workers` lists it.
+
 Optional `machine`: `{name, slots}`, the machine the worker shares with other workers and how many scripts it runs at once. Added in 0.7.0. Workers that send the same `name` are held together to `slots`: past it, and past a tenant's fair share while other tenants on the machine wait, the claim gets no job. The worker host and the control plane hand their workers this in `VOLVEL_WORKER_MACHINE`, as `<name>|<slots>|<memory floor MB>`. A worker given it also stops claiming while the machine's free memory is below the floor. A standalone worker sends nothing and is held only to its own concurrency.
 
 Response: `{"job": null}`, a run, or a [task](#tasks). A run has `kind: "run"`, absent from a control plane older than 0.6.0, and:
@@ -174,7 +176,7 @@ Response: `{"final": false}` when the run will be retried, `{"final": true}` whe
 
 Added in 0.6.0. A task is work the platform needs done in the tenant's execution context that is not a run of a script: reading what code declares, sending through a tenant's connection, trying a connection. The control plane never runs a tenant's code, and never reaches a tenant's systems, to do these itself (decision 0001). It queues a task, and a worker that takes its kind claims it.
 
-A task is offered before a run: each is short, and a person is often waiting on it. It goes to a worker of the tenant, workspace and pool it belongs to, as a run does. A task nobody takes in time, or whose worker stops sending heartbeats for a minute, is failed with the reason.
+A task is offered before a run: each is short, and a person is often waiting on it. It goes to a worker of the tenant, workspace and pool it belongs to, as a run does. A task that reads a data source (`describe-source`, `extract`) goes only to a worker whose claim named its source's connector: while none of its pool online does, it waits, and when its wait is over it fails saying that no worker of the pool reads that database. A task nobody takes in time, or whose worker stops sending heartbeats for a minute, is failed with the reason.
 
 A task job:
 

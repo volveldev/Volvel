@@ -58,7 +58,13 @@ import {
   taskLimits,
 } from "../kernel/execution/tasks.js";
 import { kickStarted } from "../kernel/execution/triggers.js";
-import { machineOf, mustHold, noteScriptsSeen, seeWorker } from "../kernel/execution/workers.js";
+import {
+  machineOf,
+  mustHold,
+  noteScriptsSeen,
+  readsOf,
+  seeWorker,
+} from "../kernel/execution/workers.js";
 import { publishEvent } from "../kernel/flows/events.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
@@ -327,6 +333,15 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   "A worker that says nothing is given runs only.",
               }),
             ),
+            connectors: Type.Optional(
+              Type.Array(Type.String({ maxLength: 40 }), {
+                maxItems: 20,
+                description:
+                  "The databases this worker has a reader for: `postgres`, `mysql`, `sqlserver` " +
+                  "(decision 0023 §9). A task that reads a data source is given only to a worker " +
+                  "that names its connector. A worker that says nothing reads `postgres` only.",
+              }),
+            ),
             machine: Type.Optional(
               Type.Object(
                 {
@@ -377,7 +392,7 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       },
       async ({ worker, body, raw }) => {
         const machine = machineOf(worker, body.machine);
-        await seeWorker(kernel, worker, body.workerId, body.version, machine);
+        await seeWorker(kernel, worker, body.workerId, body.version, machine, body.connectors);
         noteScriptsSeen(body.workerId, machine?.scripts);
         const deadline = Date.now() + (body.waitSeconds ?? 20) * 1000;
         // A worker that hung up must not be handed a job.
@@ -389,7 +404,14 @@ export function workerRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           if (gone()) return { job: null };
           // A task first: each is short, and someone is often waiting on it.
           const task = body.kinds
-            ? await claimTask(kernel, worker, body.workerId, body.kinds, machine)
+            ? await claimTask(
+                kernel,
+                worker,
+                body.workerId,
+                body.kinds,
+                machine,
+                readsOf(body.connectors),
+              )
             : undefined;
           if (task) {
             return {

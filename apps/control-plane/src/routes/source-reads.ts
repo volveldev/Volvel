@@ -1,6 +1,11 @@
 import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
-import { type DescribedSourceTable, PATH_PATTERN, sourceColumnType } from "@volvel/manifest";
+import {
+  type DescribedSourceTable,
+  noSourceReaderWords,
+  PATH_PATTERN,
+  sourceColumnType,
+} from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
 import { Type } from "typebox";
 import { schemaReadParts, schemaReadRequest } from "../kernel/data/schema-reads.js";
@@ -13,7 +18,13 @@ import {
   refKey,
 } from "../kernel/data/source-descriptions.js";
 import { badRequest, conflict, notFound } from "../kernel/errors.js";
-import { endTask, queueTask, type TaskRow } from "../kernel/execution/tasks.js";
+import {
+  connectorOf,
+  endTask,
+  noReaderFor,
+  queueTask,
+  type TaskRow,
+} from "../kernel/execution/tasks.js";
 import { access } from "../kernel/http.js";
 import type { Kernel } from "../kernel/kernel.js";
 import { WildParams, wildPath } from "./data.js";
@@ -38,7 +49,9 @@ const Reading = Type.Object(
       description: "Why it failed, in the source's words, or that no worker answered.",
     }),
     noWorker: Type.Boolean({
-      description: "It failed because no worker of the source's pool took it in 30 seconds.",
+      description:
+        "It failed because no worker of the source's pool took it in 30 seconds, or none that " +
+        "reads the source's connector.",
     }),
   },
   {
@@ -82,8 +95,10 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       if (task.status !== "queued") return task;
       if (Date.now() - task.created_at.getTime() < editorReadWait.ms) return task;
       const pool = await poolOf(db, task.workspace_id, source);
+      // Workers of the pool are there and none reads the source's connector: that is said.
+      const unread = await noReaderFor(db, task);
       await endTask(kernel, undefined, task.id, {
-        error: { message: noWorkerForSource(source, pool) },
+        error: { message: unread ?? noWorkerForSource(source, pool) },
       });
       return (await db
         .selectFrom("task")
@@ -100,7 +115,9 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         taskId: now.id,
         status: now.status,
         error,
-        noWorker: error === noWorkerForSource(source, pool),
+        noWorker:
+          error === noWorkerForSource(source, pool) ||
+          (now.connector !== null && error === noSourceReaderWords(now.pool, now.connector)),
       };
     };
 
@@ -168,6 +185,11 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                   description: "Tables a worker read before and did not find at its last read.",
                 }),
                 reading: Type.Union([Reading, Type.Null()]),
+                noReader: Type.Union([Type.String(), Type.Null()], {
+                  description:
+                    "Said when workers of the source's pool are online and none reads its " +
+                    "connector (decision 0023 §9): a read of it waits until one does. Null otherwise.",
+                }),
               },
               {
                 description:
@@ -214,9 +236,18 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               (newest === null ||
                 (latest.finished_at ?? latest.created_at).getTime() > newest.getTime())));
         const config = (binding?.config ?? {}) as { schema?: string };
+        const pool = await poolOf(db, params.w, path);
+        const noReader =
+          (await noReaderFor(db, {
+            tenant_id: params.t,
+            workspace_id: params.w,
+            pool,
+            connector: await connectorOf(db, params.w, path),
+          })) ?? null;
         return {
           bound: binding !== undefined,
-          pool: await poolOf(db, params.w, path),
+          pool,
+          noReader,
           schema: config.schema || "public",
           describedAt: newest ? newest.toISOString() : null,
           items: tables.flatMap((one) =>

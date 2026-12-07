@@ -504,9 +504,10 @@ describe("tasks", () => {
     await until(() => control.requests.some((request) => request.endsWith("/complete")), 15_000);
     worker.stop();
     await running;
-    // The claim said which kinds this worker takes.
+    // The claim said which kinds this worker takes, and which databases it reads (decision 0023 §9).
     expect(control.bodies[0]).toMatchObject({
       kinds: ["run", "describe", "deliver", "test-connection", "describe-source", "extract"],
+      connectors: ["postgres"],
     });
     const done = control.requests.findIndex((request) => request.endsWith("/complete"));
     expect(control.requests[done]).toBe(`POST /tasks/${control.runIds[0]}/complete`);

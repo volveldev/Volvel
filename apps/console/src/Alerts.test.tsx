@@ -65,7 +65,25 @@ beforeEach(() => {
             oldestSeconds: 750,
           },
         ],
-        tasks: [{ workspaceId: "w1", kind: "describe", waiting: 2 }],
+        tasks: [
+          {
+            workspaceId: "w1",
+            kind: "describe",
+            pool: null,
+            connector: null,
+            waiting: 2,
+            noReader: null,
+          },
+          {
+            workspaceId: "w1",
+            kind: "extract",
+            pool: "clinic",
+            connector: "sqlserver",
+            waiting: 1,
+            noReader:
+              'No worker of the pool "clinic" reads SQL Server sources. Upgrade the worker to 0.12 or later.',
+          },
+        ],
       });
     }
     if (path.endsWith("/workers")) {
@@ -77,7 +95,19 @@ beforeEach(() => {
             managed: false,
             version: "0.5.0",
             outdated: true,
+            connectors: ["postgres"],
+            connectorsSaid: false,
             running: [{ runId: "r9", workspaceId: "w1", script: "orders/sync", startedAt: null }],
+          },
+          {
+            id: "k2",
+            credentialName: "clinic",
+            managed: false,
+            version: "0.12.0",
+            outdated: false,
+            connectors: ["mysql", "postgres", "sqlserver"],
+            connectorsSaid: true,
+            running: [],
           },
         ],
       });
@@ -121,9 +151,28 @@ test("the queue says where runs wait and for how long, and what each worker hold
   expect(screen.getByRole("link", { name: "main" }).getAttribute("href")).toBe(
     "/t/t1/workspaces/w1/runs?status=queued",
   );
-  expect(screen.getByText(/2 tasks for Volvel waiting/)).toBeTruthy();
+  expect(screen.getByText(/3 tasks for Volvel waiting/)).toBeTruthy();
   expect(await screen.findByText("Older version")).toBeTruthy();
   expect(screen.getByText("running orders/sync")).toBeTruthy();
+  // What each worker reads, beside its version: one that says nothing reads PostgreSQL only.
+  expect(screen.getByText("reads PostgreSQL only")).toBeTruthy();
+  expect(screen.getByText("Older than 0.12")).toBeTruthy();
+  expect(screen.getByText("reads MySQL, PostgreSQL, SQL Server")).toBeTruthy();
+  // A read waiting for a worker that reads its database says which, in the control plane's words.
+  expect(document.querySelector("[data-unread-tasks=sqlserver]")?.textContent).toBe(
+    'A read of a SQL Server source is waiting. No worker of the pool "clinic" reads SQL Server sources. Upgrade the worker to 0.12 or later.',
+  );
+});
+
+test("the queue's workers are drawn while loading, and when none is online", async () => {
+  const served = globalThis.fetch;
+  vi.stubGlobal("fetch", async (address: string, init?: RequestInit) =>
+    address.split("?")[0]?.endsWith("/workers")
+      ? new Response(JSON.stringify({ items: [] }), { status: 200 })
+      : served(address, init),
+  );
+  show(<QueuePanel base="/tenants/t1" />);
+  expect(await screen.findByText("No worker online.")).toBeTruthy();
 });
 
 test("a viewer reads the alert settings and is offered no Save or test (OPS-35)", async () => {

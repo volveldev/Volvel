@@ -412,10 +412,13 @@ export async function describeExtracts(
     wanted.set(source, (wanted.get(source) ?? new Set()).add(table));
   }
   if (wanted.size === 0) return [];
+  const sources = models.filter((one) => one.kind === "data_source");
   const given = new Map(
-    models
-      .filter((one) => one.kind === "data_source")
-      .map((one) => [one.path, (one.body as { worker?: string }).worker ?? null]),
+    sources.map((one) => [one.path, (one.body as { worker?: string }).worker ?? null]),
+  );
+  // The connector the source names in what is being deployed: else, what is deployed now.
+  const connectors = new Map(
+    sources.map((one) => [one.path, (one.body as { connector?: string }).connector]),
   );
   const queued: TaskRow[] = [];
   for (const [source, tables] of wanted) {
@@ -430,6 +433,7 @@ export async function describeExtracts(
         kind: "describe-source",
         subject: source,
         request: { source, tables: [...tables].sort() },
+        connector: connectors.get(source),
       }),
     );
   }

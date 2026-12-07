@@ -529,6 +529,8 @@ describe("an external Postgres database as a data source", () => {
       expect(read).toMatchObject({
         bound: true,
         pool: null,
+        // Its worker reads Postgres: nothing is said of a database no worker reads.
+        noReader: null,
         schema: "public",
         reading: null,
         gone: [],

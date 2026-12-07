@@ -6,11 +6,12 @@
  * and reports what it found.
  */
 import { newId, sql } from "@volvel/db";
+import { isSourceConnectorName, noSourceReaderWords, READ_BY_EVERY_WORKER } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { conflict, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
 import type { WorkerScope } from "./runs.js";
-import { type MachineClaim, machineHasRoom, mustHold, onMachine } from "./workers.js";
+import { type MachineClaim, machineHasRoom, mustHold, onMachine, readersOf } from "./workers.js";
 
 export const TASK_KINDS = [
   "describe",
@@ -62,6 +63,8 @@ export interface TaskRow {
   workspace_id: string;
   pool: string | null;
   kind: TaskKind;
+  /** The connector of the data source it reads (decision 0023 §9); null for a task that reads none. */
+  connector: string | null;
   request: Record<string, unknown>;
   subject: string | null;
   status: "queued" | "running" | "succeeded" | "failed";
@@ -95,7 +98,32 @@ export function onTaskEnded(kind: TaskKind, handler: Ended) {
   ended.set(kind, handler);
 }
 
-/** Queues a task for the tenant's workers. */
+/**
+ * The connector of the data source at `path` as deployed in the workspace (decision 0023 §9):
+ * Postgres for one that names none, or is not there.
+ */
+export async function connectorOf(
+  db: Db | Trx,
+  workspaceId: string,
+  path: string,
+): Promise<string> {
+  // The definition at the exact path the extract or read names, as deployed now: the task reads
+  // the source bound at that path, so a source renamed away is not followed (as `poolOf`).
+  const row = await db
+    .selectFrom("resource")
+    .select(sql<string | null>`body->>'connector'`.as("connector"))
+    .where("workspace_id", "=", workspaceId)
+    .where("kind", "=", "data_source")
+    .where("path", "=", path)
+    .executeTakeFirst();
+  return isSourceConnectorName(row?.connector) ? row.connector : "postgres";
+}
+
+/**
+ * Queues a task for the tenant's workers. A task that reads a data source carries the source's
+ * connector, given or else read from its deployed definition: only a worker that reads it takes
+ * the task.
+ */
 export async function queueTask(
   db: Db | Trx,
   task: {
@@ -105,8 +133,15 @@ export async function queueTask(
     kind: TaskKind;
     request: Record<string, unknown>;
     subject?: string;
+    /** The source's connector, when the caller knows it better than what is deployed. */
+    connector?: string | undefined;
   },
 ): Promise<TaskRow> {
+  const source = task.request.source;
+  const connector = SOURCE_TASK_KINDS.includes(task.kind)
+    ? (task.connector ??
+      (typeof source === "string" ? await connectorOf(db, task.workspaceId, source) : "postgres"))
+    : null;
   return (await db
     .insertInto("task")
     .values({
@@ -115,6 +150,7 @@ export async function queueTask(
       workspace_id: task.workspaceId,
       pool: task.pool ?? null,
       kind: task.kind,
+      connector,
       request: JSON.stringify(task.request),
       subject: task.subject ?? null,
       expires_at: new Date(Date.now() + WAIT[task.kind]),
@@ -154,12 +190,18 @@ export async function claimTask(
   kinds: readonly string[],
   /** The machine the worker shares with others, whose slots it must keep within. */
   machine?: MachineClaim,
+  /**
+   * The connectors the worker reads (decision 0023 §9). A worker that says nothing reads
+   * Postgres only: a worker older than 0.12 refuses any other.
+   */
+  connectors: readonly string[] = READ_BY_EVERY_WORKER,
 ): Promise<TaskRow | undefined> {
   const wanted = kinds.filter((kind): kind is TaskKind =>
     (TASK_KINDS as readonly string[]).includes(kind),
   );
   if (wanted.length === 0) return undefined;
-  if (!machine) return takeTask(kernel.db, scope, workerId, wanted);
+  const take = (db: Db | Trx) => takeTask(db, scope, workerId, wanted, connectors);
+  if (!machine) return take(kernel.db);
   // A worker that shares its machine takes a task only when the machine has room.
   return onMachine(
     machine,
@@ -168,7 +210,7 @@ export async function claimTask(
         const room = await machineHasRoom(trx, machine, scope.tenantId);
         if (room === "full") noteFull();
         if (room === "share") noteShare();
-        return room === "room" ? takeTask(trx, scope, workerId, wanted) : undefined;
+        return room === "room" ? take(trx) : undefined;
       }),
     scope.tenantId,
   );
@@ -179,6 +221,7 @@ async function takeTask(
   scope: WorkerScope,
   workerId: string,
   wanted: TaskKind[],
+  connectors: readonly string[],
 ): Promise<TaskRow | undefined> {
   const claimed = await sql<TaskRow>`
     update task set status = 'running', worker_id = ${workerId}, started_at = now(),
@@ -189,6 +232,7 @@ async function takeTask(
         and kind in (${sql.join(wanted)})
         ${scope.workspaceId ? sql`and workspace_id = ${scope.workspaceId}` : sql``}
         and pool is not distinct from ${scope.pool}
+        and (connector is null or connector = any(${sql.val([...connectors])}::text[]))
       order by created_at
       limit 1
       for update skip locked
@@ -278,23 +322,46 @@ export async function endTask(
 }
 
 /**
+ * Why a queued task that reads a data source has nobody to take it, when that is its connector:
+ * workers of its pool are online, and none reads it (decision 0023 §9). Undefined when one does,
+ * when none is online (the task waits as any does), and for a task that reads no source.
+ */
+export async function noReaderFor(
+  db: Db | Trx,
+  task: Pick<TaskRow, "tenant_id" | "workspace_id" | "pool" | "connector">,
+): Promise<string | undefined> {
+  if (!task.connector) return undefined;
+  const { online, reading } = await readersOf(
+    db,
+    { tenantId: task.tenant_id, workspaceId: task.workspace_id, pool: task.pool },
+    task.connector,
+  );
+  return online > 0 && reading === 0 ? noSourceReaderWords(task.pool, task.connector) : undefined;
+}
+
+/**
  * Fails tasks nobody will finish: one whose worker went silent, and one that
- * waited longer than its kind allows for a worker to take it.
+ * waited longer than its kind allows for a worker to take it. A task that waited for a worker
+ * that reads its source's connector says so.
  */
 export async function sweepTasks(kernel: Kernel): Promise<number> {
-  const stuck = await sql<{ id: string; status: string }>`
-    select id, status from task
+  const stuck = await sql<
+    Pick<TaskRow, "id" | "status" | "tenant_id" | "workspace_id" | "pool" | "connector">
+  >`
+    select id, status, tenant_id, workspace_id, pool, connector from task
     where (status = 'running' and last_heartbeat_at < now() - make_interval(secs => ${SILENT_MS / 1000}))
        or (status = 'queued' and expires_at <= now())
     limit 200
   `.execute(kernel.db);
   for (const task of stuck.rows) {
+    const unread = task.status === "queued" ? await noReaderFor(kernel.db, task) : undefined;
     await endTask(kernel, undefined, task.id, {
       error: {
         message:
-          task.status === "queued"
+          unread ??
+          (task.status === "queued"
             ? "No worker took it in time. Start a worker for this workspace, or let the instance start one."
-            : "Its worker stopped responding.",
+            : "Its worker stopped responding."),
       },
     });
   }

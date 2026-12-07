@@ -61,13 +61,34 @@ export interface SourceReadAnswer {
     error: string | null;
     noWorker: boolean;
   } | null;
+  /** Workers of the source's pool are online and none reads its database (decision 0023 §9). */
+  noReader?: string | null;
 }
 
 /** A description older than this is said to be old, with the way to read it again. */
 const OLD_MS = 24 * 3_600_000;
 
 /** The tenant's page of workers, from a workspace's link. */
-const workersHref = (link: string) => `${link.replace(/\/workspaces\/[^/]+$/, "")}/workers`;
+export const workersHref = (link: string) => `${link.replace(/\/workspaces\/[^/]+$/, "")}/workers`;
+
+/**
+ * A source whose database no online worker of its pool reads (decision 0023 §9): the words the
+ * control plane says, the same on a model run and the Workers page, and where to look. The extract
+ * editor and the source page show it (POLISH-002).
+ */
+export function NoSourceReader({ words, link }: { words: string; link: string }) {
+  return (
+    <Notice tone="attention">
+      <span className="flex min-w-0 flex-col gap-1" data-source-no-reader>
+        <span className="[overflow-wrap:anywhere]">{words}</span>
+        <span>
+          Its reads wait until one does. See the tenant's{" "}
+          <Link to={workersHref(link)}>workers</Link>.
+        </span>
+      </span>
+    </Notice>
+  );
+}
 
 /** What the pool is called in a sentence. */
 const poolWords = (pool: string | null) => (pool ? `the "${pool}" pool` : "the default pool");
@@ -299,6 +320,7 @@ function SourceTablePicker({
       ) : !data ? (
         <Loading what={`the tables of ${source}`} />
       ) : null}
+      {data?.noReader ? <NoSourceReader words={data.noReader} link={link} /> : null}
       {reading ? (
         <p className="m-0 text-body-sm text-ink-muted" role="status">
           {slow

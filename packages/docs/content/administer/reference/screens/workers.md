@@ -23,7 +23,8 @@ The screen is under **Tenant**, in the group **Delivery**. F1 opens the help top
 | The table | **Workspace** (a link to the workspace's queued runs), **Pool** (`default` for none), **Waiting**, **Oldest**, **Later** and **Running**. |
 | Empty | "Nothing is waiting, and nothing is running." |
 | Tasks | "N tasks for Volvel waiting too: reading schemas, sending alerts, trying connections." |
-| **Workers online** | Each worker's credential name, its version, "idle" or "running <scripts>". A worker older than 0.6.0 shows **Older version** and "takes no tasks". An instance older than 0.6.0 counts a worker of its own version as current. |
+| Reads that wait for their database | A notice for each kind of data source whose reads wait while workers of their pool are online and none of them reads its database: "A read of a SQL Server source is waiting." (or "N reads of … sources are waiting."), then 'No worker of the pool "<pool>" reads SQL Server sources. Upgrade the worker to 0.12 or later.' A model run, the extract editor and the data source's page say the same words. |
+| **Workers online** | Each worker's credential name, its version, the databases it reads data sources of ("reads MySQL, PostgreSQL, SQL Server"), and "idle" or "running <scripts>". A worker older than 0.12 says nothing of what it reads: it shows "reads PostgreSQL only" and **Older than 0.12**, and is given only Postgres sources to read. A worker older than 0.6.0 shows **Older version** and "takes no tasks". An instance older than 0.6.0 counts a worker of its own version as current. "No worker online." when none is. `volvel workers --tenant <slug>` lists the same. |
 
 ## Pools
 

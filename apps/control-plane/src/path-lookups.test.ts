@@ -35,6 +35,9 @@ const ALLOWED: Record<string, number> = {
   // The live resource at the exact path a draft is saved at, to compare the draft with it (moved
   // from routes/authoring.ts by #330; Phase 24 M2 had already made it the shared `fits` check).
   "kernel/drafts.ts": 1,
+  // The connector of the data source a task reads, at the exact path its extract or read names,
+  // as deployed now: the task reads the source bound at that path (#588).
+  "kernel/execution/tasks.ts": 1,
   "kernel/execution/runs.ts": 1,
   // The model that builds a derived table, at the table's own path: the table's name, already
   // followed through renames by `tableDetail`, is its model's path (#409).
