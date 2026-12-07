@@ -49,13 +49,46 @@ By the end you have rebuilt three months of Fernhill's `vetbase/daily_visits`, M
 :::
 
 :::tabs
+::::tab{label=Console}
+**Backfill…**, beside the model's other actions, opens the backfill sheet: on the pipeline graph's **Run** section, in the model editor, and on the derived table's page. A range of cells chosen in a table's **Partitions** tab opens it too. See [In the console](#in-the-console).
+::::
 ::::tab{label=CLI}
 `volvel run <model> --from <day> --until <day> [--slice day|week|month] [--downstream]`. `--until`, not `--to`: `--to` names the models to run to.
 ::::
 ::::tab{label=API}
-`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`, and `"slice": "week"` (or `day`, `month`) beside `range`, not inside it, for another slice. Needs `model_run:write`.
+`POST …/models/run` with `{ "model": "vetbase/daily_visits", "range": { "from": "2023-03-01", "to": "2023-05-31" } }`; with `"check": true` it answers what it would run and starts nothing. Add `"slice": "week"` (or `day`, `month`) beside `range`, not inside it, for another slice. Needs `model_run:write`.
 ::::
 :::
+
+## Check it first
+
+Add `--check` to see what a backfill would run, and start nothing:
+
+```bash
+volvel run vetbase/daily_visits --from 2023-03-01 --until 2023-05-31 --check --tenant fernhill --workspace sandbox
+```
+
+```text
+Would backfill 1 March to 31 May 2023, by month: 3 slices (at most 366), 3 model runs. Nothing was started.
+  vetbase/daily_visits: 3 slices. Its last slice, 2023-04-01 to 2023-04-30, wrote 82 rows.
+```
+
+A range the instance would refuse is refused here, in the same words.
+
+## In the console
+
+From a tablet's width up, in a dev or production workspace, by someone with `model_run:write`:
+
+:::steps
+1. Open the model's table under **Data** › **Tables**, here `vetbase/daily_visits`, and press **Backfill…** beside its tabs. (The pipeline graph's **Run** section and the model editor have it too. It is offered only for a model that reads only new rows.)
+2. Choose **From** and **To, included**, or press **Last 7 days** or **Last month**. Days start at midnight UTC. Choose the **Slice**: a partitioned model offers only its own, and says the range is widened to whole partitions. Tick **With what reads it** to backfill the models that read it too.
+3. Read what it would run: the number of slices and model runs, which models run in slices and which once after the last, the limit, and what each slice does to the rows of its days, with what the model's last comparable run wrote. It is the instance's answer, as `--check` gives it.
+
+   ::screenshot{name=console/backfill-sheet alt="The sheet Backfill vetbase/daily_visits: From Feb 1, 2026 and To, included Feb 28, 2026, the note that it is partitioned by month, With what reads it unticked, what it would run (1 slice, 1 model run), the limit of 366 slices, and the button Backfill 1 slice."}
+4. Press **Backfill *N* slices**. The run opens. Above its models, a panel named for its range counts the slices as they end, with **Show the slices**, which opens the **Slices** view: each model's slices as a grid, newest first, each cell a slice's run.
+:::
+
+On a phone, a backfill's progress is followed at every width, and one is started from a wider screen.
 
 ## The result
 

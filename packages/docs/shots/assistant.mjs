@@ -43,7 +43,8 @@ export default [
       mask: [...TIMES, "text=/tokens, with/", "text=/ sent · /"],
     },
   ),
-  // Beside the work, with a change waiting for Do it or Don't. Nothing is pressed.
+  // Beside the work, with a change waiting for Do it or Don't. Nothing is pressed. The card ends
+  // below the panel's fold, so its buttons are scrolled into view (#368).
   shot(
     "console/assistant-change",
     "flows/inventory/reorder?assistant=",
@@ -54,6 +55,7 @@ export default [
         ...ask("Order more of the lowest line"),
         { role: "button", name: "Do it" },
         { role: "button", name: "Don't" },
+        { scroll: { role: "button", name: "Don't" } },
       ],
     },
   ),

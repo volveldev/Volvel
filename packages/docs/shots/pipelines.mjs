@@ -61,6 +61,23 @@ export default [
     [{ role: "grid", name: "Partitions of vetbase/daily_visits" }],
     { mask: [...TIMES, AGO] },
   ),
+  // The backfill sheet from the table's page, on Last month (the clock's February 2026): what it
+  // would run, as the instance's check answers it. Nothing is started.
+  shot(
+    "console/backfill-sheet",
+    "tables/vetbase/daily_visits",
+    [{ role: "button", name: "Backfill…" }],
+    {
+      steps: [
+        { click: { role: "button", name: "Backfill…" } },
+        { click: { role: "button", name: "Last month" } },
+        { role: "button", name: /^Backfill \d+ slices?$/ },
+      ],
+      // The connection's state is under the sheet, which covers it: masked, its box would be
+      // drawn over the sheet's title.
+      mask: TIMES.filter((one) => one !== "[data-volatile]"),
+    },
+  ),
   shot("console/derived-table", "tables/revenue/clinic_summary", [
     { within: { role: "grid", name: "Rows of revenue/clinic_summary" }, text: "northside" },
   ]),

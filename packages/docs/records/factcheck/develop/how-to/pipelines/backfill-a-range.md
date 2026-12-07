@@ -16,3 +16,15 @@ Lines are current at commit `80398e30`. Written and checked by the writer, from 
 | `--until` missing, `--full-refresh` with `--from`: the quoted words | `packages/cli/src/model-run.ts:356,369`; run | writer, 2026-12-06 | holds |
 | `BACKFILL_SLICES_MOST`, 366 by default | `.changeset/pipelines-524.md`; `apps/control-plane/src/config.ts` | writer, 2026-12-06 | holds |
 | A backfill before what `keep` keeps is refused | `.changeset/pipelines-525.md` | writer, 2026-12-06 | holds |
+
+## The console and `--check` (#530, merged as #566)
+
+Checked by the writer on 2026-12-06, from the code merged from `main` and a run. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| **Backfill…** on the graph's Run section, in the model editor and on the derived table's page, only for a model that reads only new rows; a range of Partitions cells opens it | `apps/console/src/pipelines/PipelineGraph.tsx:1488`; `apps/console/src/pipelines/ModelBackfill.tsx:103-118`; `apps/console/src/screens/ModelEditor.tsx:49`; `apps/console/src/screens/Data.tsx:84`; `packages/docs/content/console/reference/screens/data/derived-table.md` | writer, 2026-12-06 | holds |
+| **From**, **To, included**, **Last 7 days**, **Last month**, **Slice**, **With what reads it**, the partitioned note, the limit, **Backfill N slices** | `apps/console/src/pipelines/Backfill.tsx:326-450`; the picture | writer, 2026-12-06 | holds |
+| The run page's panel, **Show the slices**, the **Slices** view | `apps/console/src/pipelines/BackfillProgress.tsx:47`; `apps/console/src/pipelines/PipelineRunPage.tsx:121-235` | writer, 2026-12-06 | holds |
+| Started from a tablet's width up; followed at every width | `packages/docs/content/console/reference/screens/operate/pipeline-run.md` (A backfill's progress) | writer, 2026-12-06 | holds |
+| `--check` output; `check: true` on the API | `.changeset/pipelines-530.md`; run | writer, 2026-12-06 | holds |

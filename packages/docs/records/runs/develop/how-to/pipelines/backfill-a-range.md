@@ -15,3 +15,13 @@
 - A slice that fails, and the retry of what failed: read from `.changeset/pipelines-524.md` and `apps/control-plane/src/routes/pipelines.ts` (retry `only`).
 - More slices than `BACKFILL_SLICES_MOST`, and a range before what `keep` keeps: read from the code.
 - The console's backfill dialog (#530) is not on main yet. The Runs row's words were read from `apps/console/src/pipelines/runs.ts:141-153`.
+
+## After #566 merged (the backfill sheet and `--check`)
+
+- The instance rebuilt with `main`. `volvel run vetbase/daily_visits --from 2023-03-01 --until 2023-05-31 --check` in Fernhill's sandbox printed the two lines on the page, exit 0, and started nothing.
+- The sheet: on `vetbase/daily_visits`'s table page, **Backfill…**, **Last month**: the picture `console/backfill-sheet` (the pictures' clock, 2 March 2026, so February 2026), with "It is partitioned by month, so it is backfilled a month at a time, and the range is widened to whole months.", **With what reads it** unticked with "No model reads it, so it is backfilled alone.", and **Backfill 1 slice**. It was not started from the sheet; the backfills of the e2e and of step 1 went through the API and the CLI.
+- Walked at 1440, 768 and 390, light and dark (see the pull request).
+
+## Seen, and not changed here
+
+- The sheet's impact line says "This backfill changes 1 table, about 2,300 rows" for one month: the shared impact preview counts the table's rows, while the line under it says the slice rewrites its month. Raised in the pull request.
