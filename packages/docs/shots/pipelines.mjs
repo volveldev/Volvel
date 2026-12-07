@@ -44,6 +44,14 @@ export default [
       mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"],
     },
   ),
+  // The extract of the old records (examples/fernhill/platform/vetbase/visits.model.yaml): the
+  // seed binds old-records and deploys it, so its columns are those a worker read at the deploy.
+  shot(
+    "console/pipelines-extract-editor",
+    "pipelines/edit/vetbase/visits",
+    [{ within: { role: "region", name: "Its columns from the source" }, text: "visit_no" }],
+    { mask: [...TIMES, "dl > div:has(dt:has-text('Last run'))"] },
+  ),
   shot("console/derived-table", "tables/revenue/clinic_summary", [
     { within: { role: "grid", name: "Rows of revenue/clinic_summary" }, text: "northside" },
   ]),

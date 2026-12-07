@@ -191,7 +191,8 @@ const shape = (body: Row) => ({
   writeMode: body.writeMode ?? "replace",
   mergeKey: body.mergeKey ?? null,
   history: body.history ?? null,
-  incremental: body.incremental ?? null,
+  // A lookback left out is a day: the console leaves the default out, a file may say it.
+  incremental: body.incremental ? { lookback: "1 day", ...(body.incremental as Row) } : null,
   partition: body.partition ?? null,
   tests: body.tests ?? [],
 });
@@ -230,10 +231,16 @@ test.afterAll(async () => {
   test.setTimeout(120_000);
   if (!page) return;
   // The console's pipeline is removed: its tables are retired with their rows, as a removed
-  // model's are. Readers first, so nothing is left reading a table that is gone.
-  const paths = [...made].reverse();
-  for (const path of paths) {
+  // model's are. A model never deployed (a run that stopped early) has only its draft to drop.
+  const deployed: string[] = [];
+  for (const path of made) {
     await call(page, "DELETE", `${W}/drafts/${path}`).catch(() => undefined);
+    const there = await call(page, "GET", `${W}/resources/${path}`).then(
+      () => true,
+      () => false,
+    );
+    if (!there) continue;
+    deployed.push(path);
     await call(page, "PUT", `${W}/drafts/${path}`, {
       kind: "model",
       schemaVersion: 1,
@@ -241,8 +248,8 @@ test.afterAll(async () => {
       deleted: true,
     }).catch(() => undefined);
   }
-  if (paths.length > 0) {
-    await call(page, "POST", `${W}/changes/deploy`, { paths }).catch(() => undefined);
+  if (deployed.length > 0) {
+    await call(page, "POST", `${W}/changes/deploy`, { paths: deployed }).catch(() => undefined);
   }
   await page.context().close();
 });
@@ -294,16 +301,34 @@ test("Fernhill's ingestion pipeline written in the console gives the same tables
 
   const pairs: Name[] = ["hours", "orders", "lines"];
   if (vetbase) {
-    // The extract: VetBase's visits, its local times read as Pacific. The extract editor (#527)
-    // writes this body; here it is saved as the console saves it.
+    // The extract: VetBase's visits, from New model › Extract from a data source, merged on
+    // VetBase's own key, its local times read as Pacific, reading only the rows changed since.
     const visits = await repository("visits");
-    await call(page, "PUT", `${W}/drafts/${mine("visits")}`, {
-      kind: "model",
-      schemaVersion: 1,
-      body: visits,
-      first: true,
-    });
+    await page.goto(`${L}/pipelines/new?language=extract&source=old-records&folder=${FOLDER}`);
+    await expect(page.getByRole("radio", { name: "Extract from a data source" })).toBeChecked();
+    // The tables come from a worker: read them if no worker has yet.
+    const tables = page.getByRole("navigation", { name: "Tables of old-records" });
+    if (!(await tables.isVisible())) {
+      await page.getByRole("button", { name: /^Read the tables/ }).click();
+    }
+    await tables.getByRole("button", { name: /\bvisit\b/ }).click({ timeout: 90_000 });
+    await expect(page.getByLabel("Pipeline", { exact: true })).toHaveValue(FOLDER);
+    await page.getByLabel("Name").fill("visits");
+    await page.getByLabel("Write mode").selectOption("merge");
+    await page.getByRole("button", { name: "Make the model" }).click();
+    await expect(page).toHaveURL(new RegExp(`/pipelines/edit/${mine("visits")}$`));
     made.push(mine("visits"));
+    const copied = page.getByRole("region", { name: "Its columns from the source" });
+    // Volvel adds an updated_at of its own: the source's starts as changed_at.
+    await expect(copied.getByLabel("Name of updated_at in the table")).toHaveValue("changed_at");
+    for (const column of ["seen_at", "updated_at"]) {
+      await copied.getByLabel(`Time zone of ${column}`).fill("America/Los_Angeles");
+    }
+    drawer = page.getByRole("complementary", { name: "The model's settings" });
+    await drawer.getByLabel("Each run reads").selectOption("new");
+    await drawer.getByLabel("By", { exact: true }).selectOption("changed_at");
+    await save(mine("visits"));
+    await complete(mine("visits"), { tests: visits.tests });
     await call(page, "POST", `${W}/changes/deploy`, { paths: [mine("visits")] });
     expect(await runToEnd(mine("visits"))).toEqual({ [mine("visits")]: "succeeded" });
 

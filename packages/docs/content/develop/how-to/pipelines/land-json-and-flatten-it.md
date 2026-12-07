@@ -106,7 +106,7 @@ By the end you have two models in the folder `supplies`. `supplies/vetsupply_ord
    - `jsonb_to_recordset` turns the array `lines` into rows, with the column list after `as` giving each field its type. `cross join lateral` runs it once for each order. `jsonb_array_elements` gives each element as JSON instead, when the fields are read one by one.
    - The model reads the code model's table by its path, so it runs after it.
 
-   In the console's SQL editor, `jsonb_to_recordset` and the other functions that give rows are offered after `from`, `join` and `lateral`, below the tables.
+   In the console's SQL editor, `jsonb_to_recordset` and the other functions that give rows are offered after `from`, `join` and `lateral`: below the tables after `from` and `join`, and first after `lateral`, which a table never follows.
 2. Deploy, then run the code model with what reads it:
 
    ```bash

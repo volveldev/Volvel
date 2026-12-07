@@ -25,3 +25,13 @@
 - A run with no worker (10 minutes): read from `apps/control-plane/src/kernel/data/extract-run.ts:264`.
 - `defineModel` with `extract` (read from the SDK's types).
 - The console: the extract editor (#527) is not on main yet.
+
+## The console's steps (after #564 merged)
+
+- On the same instance, rebuilt after merging `main` with the extract editor (#564), as Maya in Fernhill's sandbox, at 1440, 768 and 390 px, light and dark, with a reload, through a script (`walk0110_532-walk-console.mjs`): **New model**, **Extract from a data source**, **Data source** `old-records`, the table `visit`. The **Name** started as `visit`; **Write mode** offered **Replace all rows**, **Add rows** and **Merge on a key**; after a reload the address kept `?language=extract&source=old-records&table=visit`. Nothing was made from it.
+- The seeded `vetbase/visits` in the editor: **Its columns from the source** with `updated_at` named `changed_at`, the zones, the review's lines; **Preview** showed 20 rows, the source's own text (`2019-03-01 10:45:00`), with "Values are the source's own text: the write turns them into each column's type."
+- The full flow (made, zones typed, Only new rows by `changed_at`, saved, deployed, run) is `e2e/pipelines-ingestion.spec.ts`, which passed on this instance. **Looking back** shows 1 day before anything is typed, and the draft leaves the default out.
+
+## The page got wrong (and was corrected)
+
+- A first draft of the console's step 6 said the preview shows the times in UTC. It shows the source's text; the run reads the times in the zone. Corrected.

@@ -287,12 +287,18 @@ export function setSqlSchema(schema: SqlSchema) {
       }
 
       // After FROM, JOIN or LATERAL: tables, then the functions that give rows, such as
-      // jsonb_to_recordset, which flattens a JSON column. After JOIN, the joins a reference gives
-      // come first.
+      // jsonb_to_recordset, which flattens a JSON column; after LATERAL, which a table never
+      // follows, those functions first. After JOIN, the joins a reference gives come first.
       const afterJoin = /\bjoin\s+$/i.test(before);
       if (TABLE_NEXT.test(before)) {
         const rowFunctions = rowFunctionsAt(before, sqlSchema.functions).map((name) => ({
-          ...item(name, Kind.Function, `${name}($0)`, "Gives rows", "2"),
+          ...item(
+            name,
+            Kind.Function,
+            `${name}($0)`,
+            "Gives rows",
+            /\blateral\s+$/i.test(before) ? "0" : "2",
+          ),
           insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
         }));
         const joins = afterJoin

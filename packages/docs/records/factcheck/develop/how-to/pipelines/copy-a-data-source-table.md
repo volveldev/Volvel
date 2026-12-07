@@ -20,3 +20,17 @@ Lines are current at commit `80398e30` (branch `issue-532-pipelines-docs`). Writ
 | A worker host needs `WORKER_SOURCE_ALLOW` for a private address; a worker beside the instance uses `EGRESS_ALLOW` | `packages/worker/src/source.ts:39-50,240-262`; `.changeset/pipelines-519.md` | writer, 2026-12-06 | holds |
 | A failed test keeps the rows; the `accepted_values` sentence; readers Blocked | `apps/control-plane/src/kernel/data/model-run.ts` (tests in the run's transaction); run | writer, 2026-12-06 | holds |
 | Deploy needs `bundle:write` and `deployment:write`; run needs `model_run:write` | `packages/manifest/src/permissions.ts`; the 0.10 record of write-a-model-in-the-repository | writer, 2026-12-06 | holds |
+
+## The console's section (after #564)
+
+Checked by the writer on 2026-12-06, from the code merged from `main` and the walk. No second agent: the owner asked that this build start no helpers.
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| New model, **Written in**, **Extract from a data source**; **Data source**; **Read the tables**; the table list; the name starts as the table's; **Make the model**; the key starts as the table's own | `apps/console/src/screens/ModelEditor.tsx`; `apps/console/src/pipelines/model.ts` (`starterExtract`); `packages/docs/content/console/reference/screens/build/model-editor.md` (An extract); walk | writer, 2026-12-06 | holds |
+| **Models that copy it** and **Make an extract** on a data source's page | `packages/docs/content/console/reference/screens/data/data-sources.md`; `.changeset/pipelines-527.md` | writer, 2026-12-06 | holds |
+| `updated_at` starts as `changed_at`; **Time zone of** a column | `apps/console/src/pipelines/model.ts` (`platformRename`); `apps/console/src/pipelines/ExtractEditor.tsx:458,486`; walk | writer, 2026-12-06 | holds |
+| **Each run reads**, **By**, **Looking back** 1 day by default; the sentence about rows deleted at the source | `apps/console/src/pipelines/ModelSettings.tsx`; `.changeset/pipelines-527.md` | writer, 2026-12-06 | holds |
+| **Preview**: 20 rows, the source's own text, nothing written | `apps/console/src/pipelines/ExtractEditor.tsx:638-720`; walk | writer, 2026-12-06 | holds |
+| The source's table is a card before the extract, with **Open the data source** | `.changeset/pipelines-527.md` | writer, 2026-12-06 | holds |
+| `data_source:read` to read the tables and preview | `packages/docs/content/console/reference/screens/build/model-editor.md` (permissions) | writer, 2026-12-06 | holds |
