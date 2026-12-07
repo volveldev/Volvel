@@ -175,6 +175,8 @@ for (const size of SIZES) {
     await page.keyboard.press("Enter");
     await expect(edges).toHaveCount(before + 2);
     await page.keyboard.press("ControlOrMeta+s");
+    // A reload before the save answers cancels it, and the draft reads as it was.
+    await expect(page.getByText(/^Draft saved/)).toBeVisible();
     await page.reload();
     await expect(edges).toHaveCount(before + 2);
     expect(errors).toEqual([]);
