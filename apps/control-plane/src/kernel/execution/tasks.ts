@@ -32,6 +32,25 @@ const WAIT: Record<TaskKind, number> = {
   "describe-source": 10 * 60_000,
   extract: 10 * 60_000,
 };
+/** How long a task may take once a worker has it, and the memory its process may use. */
+const TASK_SECONDS = 30;
+const TASK_MEMORY_MB = 256;
+
+/**
+ * A task's limits by its kind. An extract reads a whole table and lands it: it may take as long
+ * as a model's run may (`MODEL_STATEMENT_TIMEOUT_MS`, decision 0018 §1), with room for a fetch of
+ * 5,000 rows beside the chunks in flight.
+ */
+export function taskLimits(kernel: Kernel, kind: TaskKind): { seconds: number; memoryMb: number } {
+  if (kind === "extract") {
+    return {
+      seconds: Math.ceil(kernel.config.limits.modelStatementTimeoutMs / 1000),
+      memoryMb: 512,
+    };
+  }
+  return { seconds: TASK_SECONDS, memoryMb: TASK_MEMORY_MB };
+}
+
 /** A running task whose worker has said nothing for this long is failed. */
 const SILENT_MS = 60_000;
 /** The largest result a task may report. */
@@ -59,9 +78,16 @@ export type TaskOutcome = { result: unknown } | { error: { message: string } };
 
 /**
  * What happens when a task of a kind ends, however it ends. It runs in the transaction that ends
- * the task, with `db`: whoever sees the task ended sees what its ending wrote (#89).
+ * the task, with `db`: whoever sees the task ended sees what its ending wrote (#89). What it
+ * returns, if anything, is done once that transaction has committed: work that reads the task as
+ * ended from another connection (an extract's model run, moved on with its pipeline run).
  */
-type Ended = (kernel: Kernel, task: TaskRow, outcome: TaskOutcome, db: Trx) => Promise<void>;
+type Ended = (
+  kernel: Kernel,
+  task: TaskRow,
+  outcome: TaskOutcome,
+  db: Trx,
+) => Promise<void | (() => Promise<void>)>;
 const ended = new Map<TaskKind, Ended>();
 
 /** Says what to do when a task of `kind` ends. One per kind. */
@@ -217,7 +243,7 @@ export async function endTask(
   // The task is ended, and what its kind does then is done, in one transaction. Ended first and
   // done after, a reader who waited for the task could find it succeeded and its work not yet
   // there: a draft's schema read from code, missing for a moment (#89).
-  await kernel.db.transaction().execute(async (trx) => {
+  const after = await kernel.db.transaction().execute(async (trx) => {
     const finished = await trx
       .updateTable("task")
       .set({
@@ -231,18 +257,24 @@ export async function endTask(
       .returningAll()
       .executeTakeFirst();
     // Another ended it first: what it did stands.
-    if (!finished) return;
+    if (!finished) return undefined;
     const handler = ended.get(task.kind);
-    if (!handler) return;
+    if (!handler) return undefined;
     // A handler that fails leaves the task ended, as before: its work alone is undone.
     await sql`savepoint task_ended`.execute(trx);
     try {
-      await handler(kernel, finished as TaskRow, outcome, trx);
+      return await handler(kernel, finished as TaskRow, outcome, trx);
     } catch (error) {
       await sql`rollback to savepoint task_ended`.execute(trx);
       kernel.log.error({ err: error, taskId: id, kind: task.kind }, "a task's ending failed");
+      return undefined;
     }
   });
+  if (typeof after === "function") {
+    await after().catch((error) =>
+      kernel.log.error({ err: error, taskId: id, kind: task.kind }, "a task's ending failed"),
+    );
+  }
 }
 
 /**

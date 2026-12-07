@@ -329,6 +329,13 @@ describe("before any worker runs", () => {
         error: "No worker of the default pool is running, so the preview cannot run.",
       },
     });
+    // The editor is told it in the same words, as no worker rather than a cancel (#526).
+    const read = await alice.get(`${ws()}/model-previews/${runId}`);
+    expect(read.status, JSON.stringify(read.body)).toBe(200);
+    expect(read.body.failure).toEqual({
+      code: "no_worker",
+      message: "No worker of the default pool is running, so the preview cannot run.",
+    });
   });
 
   test("a worker that dies: the dead-letter path fails the model run, and its landing is dropped", async () => {

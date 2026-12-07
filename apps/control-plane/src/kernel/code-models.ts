@@ -368,6 +368,86 @@ export const noWorkerWords = (pool: string | null) =>
 export const previewNoWorkerWords = (pool: string | null) =>
   `No worker of the ${pool ? `"${pool}"` : "default"} pool is running, so the preview cannot run.`;
 
+/** Why a preview ended without its rows, in the editor's words (decision 0017 §8; #526). */
+export interface PreviewEnding {
+  /**
+   * `no_worker`, `replaced` (a newer preview of the model by the same person), `cancelled`,
+   * `timed_out`, `out_of_memory`, `output` (a row that does not match), `code_failed` or `lost`.
+   */
+  code: string;
+  message: string;
+  stack?: string;
+  /** Where in the model's code it was thrown, when the stack leads there. */
+  location?: { file: string; line: number; column: number };
+}
+
+/**
+ * How a preview that did not give its rows ended: the words its run's error has, as a model run
+ * says them (`codeFailure`), and for a canceled one whether no worker took it or a newer preview
+ * took its place. Nothing for one still going, or one that succeeded.
+ */
+export async function previewEnding(
+  kernel: Kernel,
+  run: {
+    id: string;
+    workspace_id: string;
+    status: string;
+    pool: string | null;
+    script_path: string;
+    bundle_id: string;
+    started_by_type: string;
+    started_by_id: string | null;
+    created_at: Date;
+    error: RunFailure | null;
+  },
+): Promise<PreviewEnding | null> {
+  if (run.status === "cancelled") {
+    const noWorker = previewNoWorkerWords(run.pool);
+    if (run.error?.message === noWorker) return { code: "no_worker", message: noWorker };
+    const newer = await kernel.db
+      .selectFrom("run")
+      .select("id")
+      .where("workspace_id", "=", run.workspace_id)
+      .where("trigger_type", "=", PREVIEW_TRIGGER)
+      .where("script_path", "=", run.script_path)
+      .where("started_by_type", "=", run.started_by_type)
+      .where(sql<boolean>`started_by_id is not distinct from ${run.started_by_id}`)
+      .where("created_at", ">", run.created_at)
+      .executeTakeFirst();
+    return newer
+      ? {
+          code: "replaced",
+          message: "A newer preview of this model was started, so this one was canceled.",
+        }
+      : { code: "cancelled", message: "This preview was canceled before it ended." };
+  }
+  if (run.status !== "failed") return null;
+  const error = run.error ?? { message: "The code failed without saying why." };
+  const failure = codeFailure(error);
+  if (failure.code === "timed_out") {
+    // A preview's limit is its own sixty seconds, or the model's when that is lower.
+    const seconds = Number(/(\d+) seconds/.exec(failure.message)?.[1] ?? PREVIEW_SECONDS);
+    return {
+      code: "timed_out",
+      message:
+        seconds < PREVIEW_SECONDS
+          ? `The code took longer than the model's limit of ${seconds} seconds (\`timeoutSeconds\`), so the preview stopped.`
+          : `The code took longer than a preview's limit of ${PREVIEW_SECONDS} seconds, so the preview stopped. A run may take up to the model's \`timeoutSeconds\`.`,
+    };
+  }
+  const location =
+    failure.stack && error.stack
+      ? await failureLocation(kernel, run.bundle_id, error.stack).catch(() => undefined)
+      : undefined;
+  return {
+    code: failure.code,
+    // A preview writes nothing ever: "Nothing was written" says nothing here.
+    message: failure.message.replace(/ Nothing was written\.$/, ""),
+    ...(failure.stack ? { stack: failure.stack } : {}),
+    ...(location ? { location } : {}),
+  };
+}
+
 /**
  * Starts a preview of a code model's draft (decision 0017 §8), in the caller's transaction: a run
  * of the draft's code from a preview bundle, bound to no model run, on a worker of the model's

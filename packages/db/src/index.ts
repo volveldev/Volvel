@@ -47,6 +47,7 @@ export type {
   AssistantUsageTable,
   ConnectionOAuth,
   DataLocation,
+  ExtractSnapshot,
   FailureAlert,
   FlowRunStatus,
   GitState,

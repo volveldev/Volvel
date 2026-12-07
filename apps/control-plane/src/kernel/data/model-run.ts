@@ -8,6 +8,7 @@ import {
 } from "@volvel/db";
 import {
   HISTORY_COLUMNS,
+  isExtractModel,
   keepParts,
   MODEL_KIND,
   type ModelBody,
@@ -278,7 +279,7 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
               write_mode: ran.mode,
               window_by: ran.by,
               window_from: ran.from,
-              window_to: ran.to,
+              ...(ran.to !== undefined ? { window_to: ran.to } : {}),
               watermark: ran.watermark,
             }
           : {}),
@@ -368,6 +369,12 @@ interface Incremental {
   slice?: Slice;
   /** A history's versions as a window keeps them: it never closes a key it does not read. */
   history?: History;
+  /**
+   * An extract's window, read by its worker (decision 0019 §9): its lower bound was set when the
+   * read was asked for, and its rows are the landed ones, so its insert and SELECT take no bound
+   * and only the delete of a replace takes `$1`.
+   */
+  fixed?: { from: string; to?: string };
 }
 
 /** What a run did read, known once its transaction has read the table's highest value. */
@@ -378,7 +385,8 @@ interface Ran {
   by: string | null;
   /** The window's bounds, as Postgres writes the type of `by`. Null for no bound. */
   from: string | null;
-  to: string | null;
+  /** Left as recorded when undefined: an extract's is the snapshot's high mark, its worker's to say. */
+  to: string | null | undefined;
   /** The highest value of `by` the table held after the write. */
   watermark: string | null;
   /**
@@ -429,6 +437,8 @@ interface Prepared {
   incremental?: Incremental;
   /** The run was asked to read every row and replace the table (decision 0019 §5). */
   full: boolean;
+  /** Its rows are a worker's, landed: a code model's or an extract's (decision 0016). */
+  landed: boolean;
   /** An incremental model's `by`, under a full refresh too: its highest value is recorded after the write. */
   by?: WrittenColumn;
   /** A partitioned model's grain, and what it keeps (decision 0021). */
@@ -534,6 +544,9 @@ async function prepare(
     resource_id: string | null;
     pipeline_run_id: string | null;
     slice: number | null;
+    /** For an extract: the bounds of the window its worker read, set when it was asked. */
+    window_from?: string | null;
+    window_to?: string | null;
   },
   landed?: LandedRows,
 ): Promise<Prepared> {
@@ -672,52 +685,60 @@ async function prepare(
       ...(kept ? { firstKept: firstKeptDay(kept, body.partition, new Date()) } : {}),
     };
   }
-  if (slice && (!body.incremental || landed)) {
+  // An extract's slice is read by its worker, its days given as the window's bounds; a code
+  // model's rows are its code's, which reads no window.
+  const extractWindow = Boolean(landed && isExtractModel(body) && run.window_from);
+  if (slice && (!body.incremental || (landed && !extractWindow))) {
     throw new RunStopped(
       "failed",
       "not_incremental",
       `The model "${path}" is no longer incremental, so it has no slice of a range to read. Run it whole instead.`,
     );
   }
-  if (body.incremental && !full && !landed) {
-    if (!by) {
-      throw new RunStopped(
-        "failed",
-        "no_by",
-        `The table has no column "${body.incremental.by}" to read new rows by: deploy the model again.`,
-      );
-    }
-    const found = incrementalLookback(
-      body.incremental,
-      INCREMENTAL_KIND[by.type] ?? by.type,
-      by.type,
-    );
-    if (!("lookback" in found)) {
-      throw new RunStopped(
-        "failed",
-        "incremental_invalid",
-        `${found.problems.map((one) => one.message).join(" ")} Deploy the model again once it is changed.`,
-      );
-    }
-    if (slice && found.lookback.type === "integer") {
+  if (body.incremental && !full && extractWindow && run.window_from) {
+    // An extract's worker read its window (decision 0019 §9): from the bound it was given, to the
+    // highest value in its snapshot, or for a backfill's slice, to the slice's end, excluded
+    // (§6). Its landed rows are the window's, so a merge merges them, a history keeps them as a
+    // window does, and a replace deletes what the table holds of the window.
+    const { by: column, lookback } = lookbackOf(body, columns);
+    const remove =
+      mode === "replace"
+        ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}${slice ? ` and ${q(column.physical)} < $2::${column.type}` : ""}`
+        : undefined;
+    const windowInsert = insertOf(selectOf(), true);
+    const windowHistory = historyFor(selectOf(), true)?.history;
+    incremental = {
+      by: column,
+      lookback,
+      insert: windowInsert,
+      select: selectOf(),
+      ...(remove ? { remove } : {}),
+      ...(windowHistory ? { history: windowHistory } : {}),
+      statement: remove ? `${remove};\n${windowInsert};` : `${windowInsert};`,
+      fixed: { from: run.window_from, ...(slice && run.window_to ? { to: run.window_to } : {}) },
+      ...(slice ? { slice } : {}),
+    };
+  } else if (body.incremental && !full && !landed) {
+    const { by: column, lookback } = lookbackOf(body, columns);
+    if (slice && lookback.type === "integer") {
       throw new RunStopped(
         "failed",
         "not_sliced",
-        `The model "${path}" reads new rows by "${by.name}", an integer, which has no days to cut a range into. Run it whole instead.`,
+        `The model "${path}" reads new rows by "${column.name}", an integer, which has no days to cut a range into. Run it whole instead.`,
       );
     }
     // An integer has no upper bound: the statement's snapshot is one (decision 0019 §2).
-    const upper = found.lookback.type !== "integer";
-    const windowed = selectOf({ by, upper });
+    const upper = lookback.type !== "integer";
+    const windowed = selectOf({ by: column, upper });
     const windowInsert = insertOf(windowed, true);
     const windowHistory = historyFor(windowed, true)?.history;
     const remove =
       mode === "replace"
-        ? `delete from ${target} where ${q(by.physical)} >= $1::${by.type}${upper ? ` and ${q(by.physical)} < $2::${by.type}` : ""}`
+        ? `delete from ${target} where ${q(column.physical)} >= $1::${column.type}${upper ? ` and ${q(column.physical)} < $2::${column.type}` : ""}`
         : undefined;
     incremental = {
-      by,
-      lookback: found.lookback,
+      by: column,
+      lookback,
       insert: windowInsert,
       select: windowed,
       ...(remove ? { remove } : {}),
@@ -766,6 +787,7 @@ async function prepare(
     insert,
     marks,
     full,
+    landed: !!landed,
     ...(by ? { by } : {}),
     ...(incremental ? { incremental } : {}),
     ...(partition ? { partition } : {}),
@@ -892,6 +914,34 @@ function historyStatement(
   return { insert, early };
 }
 
+/**
+ * An incremental model's column and lookback, from its table as deployed now. Refused in words a
+ * run keeps when the table has lost the column, or its type no longer takes the lookback.
+ */
+export function lookbackOf(
+  body: ModelBody,
+  columns: WrittenColumn[],
+): { by: WrittenColumn; lookback: Lookback } {
+  const incremental = body.incremental;
+  const by = incremental ? columns.find((column) => column.name === incremental.by) : undefined;
+  if (!incremental || !by) {
+    throw new RunStopped(
+      "failed",
+      "no_by",
+      `The table has no column "${incremental?.by ?? ""}" to read new rows by: deploy the model again.`,
+    );
+  }
+  const found = incrementalLookback(incremental, INCREMENTAL_KIND[by.type] ?? by.type, by.type);
+  if (!("lookback" in found)) {
+    throw new RunStopped(
+      "failed",
+      "incremental_invalid",
+      `${found.problems.map((one) => one.message).join(" ")} Deploy the model again once it is changed.`,
+    );
+  }
+  return { by, lookback: found.lookback };
+}
+
 /** Each type Postgres writes that an incremental model reads by, as a table's column type. */
 const INCREMENTAL_KIND: Record<string, string> = {
   "timestamp with time zone": "timestamp",
@@ -911,28 +961,42 @@ async function windowOf(
   plan: Prepared,
   incremental: Incremental,
 ): Promise<{ from: string; to: string | null } | undefined> {
-  const { by, lookback } = incremental;
-  // A partitioned model keeps nothing before its first day kept: no window starts before it.
-  const firstKept = plan.partition?.firstKept;
-  if (incremental.slice) {
-    // A slice's bounds are its days, at midnight UTC (runs set the zone), as the column's type
-    // writes them, whatever the table holds already.
-    // Only a date or a timestamp column is cut into slices.
-    const type = sql.raw(by.type === "date" ? "date" : "timestamptz");
-    const from =
-      firstKept && firstKept > incremental.slice.from ? firstKept : incremental.slice.from;
-    const bounds = await sql<{ from: string; to: string }>`
-      select ${from}::date::${type}::text as "from",
-        ${incremental.slice.to}::date::${type}::text as "to"
-    `.execute(trx);
-    return bounds.rows[0];
+  if (incremental.fixed) {
+    return { from: incremental.fixed.from, to: incremental.fixed.to ?? null };
   }
-  const target = sql.id(workspaceSchema(plan.workspaceId), plan.table.physicalName);
+  if (incremental.slice) {
+    return sliceBounds(trx, incremental.slice, incremental.by, plan.partition);
+  }
+  return boundsOf(
+    trx,
+    plan.workspaceId,
+    plan.table.physicalName,
+    incremental.by,
+    incremental.lookback,
+    plan.partition,
+  );
+}
+
+/**
+ * The bounds of a window over a table, read now: its highest value of `by` less the lookback, and
+ * the upper bound a SQL model's run reads to. An extract asks its worker to read from the lower.
+ */
+export async function boundsOf(
+  trx: Trx | DataStore["owner"],
+  workspaceId: string,
+  physicalName: string,
+  by: WrittenColumn,
+  lookback: Lookback,
+  partition?: Partitioned,
+): Promise<{ from: string; to: string | null } | undefined> {
+  const target = sql.id(workspaceSchema(workspaceId), physicalName);
   const column = sql.ref(`vx_t.${by.physical}`);
   // A partitioned model's window starts at the start of the partition that holds its lower bound,
   // so that each partition it touches is written whole (decision 0021 §3). Weeks start on Monday,
-  // as `date_trunc` has them; the zone is UTC.
-  const grain = plan.partition?.grain;
+  // as `date_trunc` has them; the zone is UTC. It keeps nothing before its first day kept: no
+  // window starts before it.
+  const grain = partition?.grain;
+  const firstKept = partition?.firstKept;
   const lower = (value: ReturnType<typeof sql>, type: "timestamptz" | "date") => {
     const cut = grain
       ? type === "date"
@@ -1072,6 +1136,28 @@ async function recordPartitions(
       ]),
     )
     .execute();
+}
+
+/**
+ * A backfill's slice as bounds: its days, at midnight UTC (runs set the zone), as the column's
+ * type writes them, whatever the table holds already. The first is included, the last excluded.
+ * Only a date or a timestamp column is cut into slices. A partitioned model's slice starts no
+ * earlier than its first day kept.
+ */
+export async function sliceBounds(
+  trx: Trx | DataStore["owner"],
+  slice: Slice,
+  by: WrittenColumn,
+  partition?: Partitioned,
+): Promise<{ from: string; to: string }> {
+  const type = sql.raw(by.type === "date" ? "date" : "timestamptz");
+  const firstKept = partition?.firstKept;
+  const from = firstKept && firstKept > slice.from ? firstKept : slice.from;
+  const bounds = await sql<{ from: string; to: string }>`
+    select ${from}::date::${type}::text as "from",
+      ${slice.to}::date::${type}::text as "to"
+  `.execute(trx);
+  return bounds.rows[0] as { from: string; to: string };
 }
 
 /** The highest value of `by` the table holds, read after the write: what the next run starts from. */
@@ -1281,6 +1367,8 @@ async function write(
       const window = incremental ? await windowOf(trx, plan, incremental) : undefined;
       const windowed = window && incremental ? incremental : undefined;
       const bound = window ? [window.from, ...(window.to === null ? [] : [window.to])] : [];
+      // An extract's window was read by its worker: its rows take no bound, only its delete does.
+      const selectBound = windowed?.fixed ? [] : bound;
       const insert = windowed ? windowed.insert : plan.insert;
       const ran: Ran = {
         statement: windowed
@@ -1291,7 +1379,8 @@ async function write(
         mode: plan.mode,
         by: plan.by?.name ?? null,
         from: window?.from ?? null,
-        to: window?.to ?? null,
+        // Landed rows' upper bound is their worker's to say (an extract's snapshot), as it ends.
+        to: plan.landed ? undefined : (window?.to ?? null),
         watermark: null,
       };
       plan.ran = ran;
@@ -1332,7 +1421,7 @@ async function write(
         const explained = await trx.executeQuery<{ "QUERY PLAN": { Plan: PlanNode }[] }>(
           CompiledQuery.raw(
             `explain (analyze, timing off, summary off, format json) ${insert}`,
-            bound,
+            selectBound,
           ),
         );
         root = explained.rows[0]?.["QUERY PLAN"][0]?.Plan as PlanNode;
@@ -1346,7 +1435,7 @@ async function write(
         if (!repeated) throw error;
         await sql`rollback to savepoint vx_write`.execute(trx);
         await signed();
-        throw await repeatedKeys(trx, plan, windowed ? windowed.select : plan.select, bound);
+        throw await repeatedKeys(trx, plan, windowed ? windowed.select : plan.select, selectBound);
       }
       // A window keeps versions as a full read does, but closes no key it did not read.
       const keeps = windowed ? windowed.history : plan.history;
@@ -1397,7 +1486,7 @@ async function write(
         );
       }
       if (history && keeps) {
-        await historyRefusals(trx, plan, keeps, history, signed, bound);
+        await historyRefusals(trx, plan, keeps, history, signed, selectBound);
       }
       const conflicting = root["Conflicting Tuples"] ?? 0;
       const inserted = history ? history.opened : (root["Tuples Inserted"] ?? given);

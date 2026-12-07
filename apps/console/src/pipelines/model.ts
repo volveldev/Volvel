@@ -27,10 +27,37 @@ export type ModelTest =
   | { type: "accepted_values"; column: string; values: (string | number | boolean)[] }
   | { type: "references"; column: string; table: string; to?: string };
 
+/** What a code model's code may use at run time, as a script's (decision 0017 §1). */
+export interface CodeModelUses {
+  connections?: string[];
+  connectionGroups?: string[];
+  secrets?: string[];
+  variables?: string[];
+  sources?: string[];
+}
+
 /** A model's body, as the `model` kind (schemas/kinds/model.v1.schema.json) has it. */
 export interface ModelBody {
   description?: string;
+  /** A SQL model's SELECT. A code model has none: the editor holds it as empty, and never saves it. */
   sql: string;
+  /** `typescript` for a code model (decision 0017): its rows come from its code, run on a worker. */
+  language?: "sql" | "typescript";
+  /** A code model's code, as the console keeps it. */
+  source?: { language: "typescript"; code: string };
+  /** A code model's name for its code in the bundle, which the server writes. */
+  entry?: string;
+  /** A code model's row, as JSON Schema, read from its code's `output` export when it is saved. */
+  output?: Record<string, unknown>;
+  schemaSource?: "code";
+  /** The tables and models a code model's code reads, which are its inputs on the graph. */
+  reads?: string[];
+  uses?: CodeModelUses;
+  /** A code model's worker pool. Without one, the default pool. */
+  worker?: string | undefined;
+  timeoutSeconds?: number | undefined;
+  memoryMb?: number | undefined;
+  retries?: { limit: number; delaySeconds: number; backoff: boolean } | undefined;
   writeMode?: WriteMode;
   mergeKey?: string[];
   /** For a history (decision 0020): what dates a change, what opens a version, what a full read closes. */
@@ -75,8 +102,27 @@ export const MODEL_PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
  * `replace` is the default, an empty list is no list), and the key only with a merge or a history.
  */
 export function tidyModel(body: ModelBody): ModelBody {
-  const out: ModelBody = { sql: body.sql };
+  const code = isCodeModel(body);
+  // A code model has no SQL: the editor holds it as empty, and it is not saved (decision 0017).
+  const out = (code ? {} : { sql: body.sql }) as ModelBody;
   if (body.description?.trim()) out.description = body.description.trim();
+  if (code) {
+    out.language = "typescript";
+    if (body.source) out.source = body.source;
+    if (body.entry) out.entry = body.entry;
+    if (body.output) out.output = body.output;
+    if (body.schemaSource) out.schemaSource = body.schemaSource;
+    if (body.reads && body.reads.length > 0) out.reads = body.reads;
+    const uses = Object.fromEntries(
+      Object.entries(body.uses ?? {}).filter(([, names]) => (names ?? []).length > 0),
+    );
+    if (Object.keys(uses).length > 0) out.uses = uses;
+    if (body.worker) out.worker = body.worker;
+    if (body.timeoutSeconds !== undefined) out.timeoutSeconds = body.timeoutSeconds;
+    if (body.memoryMb !== undefined) out.memoryMb = body.memoryMb;
+    // No tries again is no `retries`, as a code model's default is.
+    if (body.retries && body.retries.limit > 0) out.retries = body.retries;
+  }
   if (body.writeMode && body.writeMode !== "replace") out.writeMode = body.writeMode;
   const keyed = body.writeMode === "merge" || body.writeMode === "history";
   if (keyed && body.mergeKey && body.mergeKey.length > 0) out.mergeKey = body.mergeKey;
@@ -116,6 +162,55 @@ export function tidyModel(body: ModelBody): ModelBody {
   if (body.tests && body.tests.length > 0) out.tests = body.tests;
   if (body.renamedFrom) out.renamedFrom = body.renamedFrom;
   return out;
+}
+
+/** Whether a body is a code model's: `language: typescript` (decision 0017). */
+export const isCodeModel = (body: Pick<ModelBody, "language">): boolean =>
+  body.language === "typescript";
+
+/**
+ * A new code model's code (decision 0017; #509's notes): it exports `output`, one row as a
+ * z.object whose fields are its table's columns, and a default function that yields the rows.
+ * Reading a table, it reads it through `ctx.table`, which the model's Reads allows.
+ */
+export function starterModelCode(reads?: string): string {
+  const read = reads
+    ? `  // It may read only the tables its Reads lists.
+  const read = await ctx.table(${JSON.stringify(reads)}).find({ limit: 100 });
+  ctx.log.info("Read rows", { count: read.length });
+`
+    : "";
+  return `import { type ScriptContext, z } from "@volvel/sdk";
+
+/** One row of the table this model builds: each field is a column, in this order. */
+export const output = z.object({
+  day: z.iso.date(),
+  note: z.string(),
+});
+
+/**
+ * The rows. Yield them one at a time: Volvel checks each against \`output\` and writes them into
+ * the model's table. The code only reads: it writes no table itself.
+ */
+export default async function* (ctx: ScriptContext) {
+${read}  yield { day: new Date().toISOString().slice(0, 10), note: "Hello from code" };
+}
+`;
+}
+
+/** The first body of a new code model: its code, what it reads, and how its rows are written. */
+export function starterCodeModel(options: {
+  writeMode: WriteMode;
+  reads?: string | undefined;
+}): ModelBody {
+  return tidyModel({
+    sql: "",
+    language: "typescript",
+    source: { language: "typescript", code: starterModelCode(options.reads) },
+    writeMode: options.writeMode,
+    ...(options.writeMode === "merge" ? { mergeKey: ["day"] } : {}),
+    ...(options.reads ? { reads: [options.reads] } : {}),
+  });
 }
 
 /** A table the starter reads: its path and the columns it has, the platform's first. */

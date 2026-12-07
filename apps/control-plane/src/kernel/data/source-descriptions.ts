@@ -195,8 +195,11 @@ export async function describedForDeploy(
   );
 }
 
-/** The pool of workers that reads a data source: its `worker:`, or the default pool. */
-async function poolOf(db: Db | Trx, workspaceId: string, source: string) {
+/**
+ * The pool of workers that reads a data source: its `worker:`, or the default pool. Also the pool
+ * an extract's run asks (#521), for the source its deployed model names at that path.
+ */
+export async function poolOf(db: Db | Trx, workspaceId: string, source: string) {
   const row = await db
     .selectFrom("resource")
     .select(sql<string | null>`body->>'worker'`.as("pool"))

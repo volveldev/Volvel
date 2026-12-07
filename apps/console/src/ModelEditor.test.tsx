@@ -2,8 +2,9 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { applyInEditor, type DraftProposal, openEditorFor } from "./kit/proposals.tsx";
+import { forgetPreferences } from "./prefs.ts";
 import { ModelEditor } from "./screens/ModelEditor.tsx";
-import { show } from "./testing.tsx";
+import { answer, show } from "./testing.tsx";
 
 const root = "/tenants/t1/workspaces/w1";
 const api = `/api/v1${root}`;
@@ -101,6 +102,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  // The first preview of a model asks; each test starts as someone who has not previewed it.
+  forgetPreferences();
   vi.unstubAllGlobals();
 });
 
@@ -441,4 +444,177 @@ test("its status is what the runner says of it, with its last failure and the wa
   expect(await screen.findByText("The table orders has no column day.")).toBeTruthy();
   expect(screen.getByText("Failed")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Run from the graph/ })).toBeTruthy();
+});
+
+// ----- Code models (#526, decision 0017). -----
+
+const CODE = `import { z } from "@volvel/sdk";\nexport const output = z.object({ day: z.iso.date(), note: z.string() });\nexport default async function* () {\n  yield { day: "2026-12-06", note: "hi" };\n}\n`;
+const codeBody = () => ({
+  language: "typescript",
+  source: { language: "typescript", code: CODE },
+  entry: "ui_model_sales_sdaily",
+  schemaSource: "code",
+  output: {
+    type: "object",
+    "x-order": ["day", "note"],
+    properties: { day: { type: "string", format: "date" }, note: { type: "string" } },
+  },
+  reads: ["orders"],
+});
+const previewOf = (over: Record<string, unknown>) => ({
+  runId: "r1",
+  model: "sales/daily",
+  revision: 5,
+  status: "succeeded",
+  rows: null,
+  stopped: null,
+  error: null,
+  failure: null,
+  logs: [],
+  createdAt: "2026-12-06T10:00:00.000Z",
+  startedAt: "2026-12-06T10:00:01.000Z",
+  finishedAt: "2026-12-06T10:00:02.000Z",
+  ...over,
+});
+
+/** Answers the preview routes as the server would, with `answered` for its run. */
+function previews(answered: Record<string, unknown>) {
+  const inner = fetch;
+  vi.stubGlobal("fetch", async (address: string, init: RequestInit = {}) => {
+    const path = address.split("?")[0] as string;
+    const method = init.method ?? "GET";
+    if (path === `${api}/model-previews` && method === "POST") {
+      calls.push({ method, url: path, body: JSON.parse(init.body as string) });
+      return Response.json({ runId: "r1", bundleId: "b1" }, { status: 201 });
+    }
+    if (path === `${api}/model-previews/r1`) return Response.json(previewOf(answered));
+    return inner(address, init);
+  });
+}
+
+test("a code model opens its code, with what it reads and runs on in its settings, and the preview's warning", async () => {
+  resource = { ...resource, body: codeBody() };
+  open();
+  expect(await screen.findByRole("heading", { name: "sales/daily" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Code" })).toBeTruthy();
+  const box = (await screen.findByLabelText("Code of sales/daily")) as HTMLTextAreaElement;
+  expect(box.value).toContain("export const output");
+  expect(
+    screen.getByText(
+      "Preview runs your code on a worker. Its calls to outside services are really made, as in a run. Nothing is written to any table.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Runs on a worker" })).toBeTruthy();
+  expect(screen.getByLabelText("Worker pool")).toBeTruthy();
+  // Its columns are its output's, typed by the one map.
+  const columns = screen.getByRole("list", { name: "Its columns" });
+  expect(within(columns).getByText("day")).toBeTruthy();
+  expect(within(columns).getByText("date")).toBeTruthy();
+  // No SQL preview, and no field for SQL.
+  expect(screen.queryByLabelText("Rows to preview")).toBeNull();
+  expect(screen.queryByLabelText("SQL of sales/daily")).toBeNull();
+});
+
+test("Preview asks the first time, runs the saved draft, and shows its rows in the output's columns and its log", async () => {
+  resource = { ...resource, body: codeBody() };
+  draft = { path: "sales/daily", revision: 5, deleted: false, body: codeBody() };
+  previews({
+    rows: [
+      { day: "2026-12-06", note: "hi" },
+      { day: "2026-12-07", note: "there" },
+    ],
+    stopped: "rows",
+    logs: [
+      {
+        seq: 1,
+        time: "2026-12-06T10:00:01.500Z",
+        level: "info",
+        message: "making rows",
+        fields: {},
+      },
+    ],
+  });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: /^Preview$/ }));
+  const said = await answer("Preview");
+  expect(said).toContain("Its calls to outside services are really made");
+  await waitFor(() =>
+    expect(
+      calls.some((call) => call.url === `${api}/model-previews` && call.method === "POST"),
+    ).toBe(true),
+  );
+  expect(await screen.findByText(/it stopped at 100, a preview's most/)).toBeTruthy();
+  expect(screen.getByText("there")).toBeTruthy();
+  expect(screen.getByText("making rows")).toBeTruthy();
+  // Nothing was saved to preview it: the draft was already saved.
+  expect(puts().filter((call) => call.url.includes("/drafts/"))).toHaveLength(0);
+});
+
+test("a preview that failed says how, each in its own words", async () => {
+  resource = { ...resource, body: codeBody() };
+  draft = { path: "sales/daily", revision: 5, deleted: false, body: codeBody() };
+  previews({
+    status: "failed",
+    error: "boom",
+    failure: {
+      code: "code_failed",
+      message: "The code failed: boom",
+      stack: "at rows (sales/daily.model.ts:7:9)",
+      location: { file: "sales/daily.model.ts", line: 7, column: 9 },
+    },
+  });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: /^Preview$/ }));
+  await answer("Preview");
+  expect(await screen.findByText("The code threw")).toBeTruthy();
+  expect(screen.getByText("The code failed: boom")).toBeTruthy();
+  expect(screen.getByText("sales/daily.model.ts:7")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Go to line 7" })).toBeTruthy();
+});
+
+test("a preview no worker took names the pool", async () => {
+  const body = { ...codeBody(), worker: "clinic" };
+  resource = { ...resource, body };
+  draft = { path: "sales/daily", revision: 5, deleted: false, body };
+  previews({
+    status: "cancelled",
+    failure: {
+      code: "no_worker",
+      message: 'No worker of the "clinic" pool is running, so the preview cannot run.',
+    },
+  });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: /^Preview$/ }));
+  await answer("Preview");
+  expect(
+    await screen.findByText(
+      'No worker of the "clinic" pool is running, so the preview cannot run.',
+    ),
+  ).toBeTruthy();
+});
+
+test("a code model from the repository is read-only, with no preview", async () => {
+  const { source: _source, ...kept } = codeBody();
+  resource = { ...resource, ownership: "code", body: kept };
+  open();
+  expect(await screen.findByText(/This model lives in the repository/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Preview/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+test("New model, written in code, makes a draft of code that declares its output and reads the table", async () => {
+  open(null);
+  fireEvent.click(await screen.findByRole("radio", { name: "Code" }));
+  // The choice is kept in the address.
+  await waitFor(() => expect(location.search).toContain("language=typescript"));
+  fireEvent.change(await screen.findByLabelText("Name"), { target: { value: "feed" } });
+  fireEvent.change(await screen.findByLabelText("Reads"), { target: { value: "orders" } });
+  fireEvent.click(screen.getByRole("button", { name: "Make the model" }));
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  const body = (puts()[0] as Call).body?.body;
+  expect(body.sql).toBeUndefined();
+  expect(body).toMatchObject({ language: "typescript", reads: ["orders"] });
+  expect(body.source.code).toContain("export const output = z.object(");
+  expect(body.source.code).toContain("export default async function* (ctx: ScriptContext)");
+  expect(body.source.code).toContain('ctx.table("orders")');
 });

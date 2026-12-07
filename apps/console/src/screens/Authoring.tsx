@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 import { type ApiError, api, useLoad } from "../api.ts";
 import { failureText, takenText } from "../ask.tsx";
 import { CodeEditor, type Marker } from "../editor/CodeEditor.tsx";
+import { CodeProblemList } from "../editor/CodeProblems.tsx";
 import { plainEditorOnly } from "../editor/plain.ts";
 import { InputForm, withoutMasked } from "../InputDialog.tsx";
 import { BeautifyJson } from "../kit/Beautify.tsx";
@@ -26,7 +27,7 @@ import { useDraftSave } from "../kit/draftSave.ts";
 import { Elapsed } from "../kit/Elapsed.tsx";
 import { ago } from "../kit/format.ts";
 import { formatCombo, useShortcut } from "../kit/keys.ts";
-import { ErrorState, Loading } from "../kit/LoadState.tsx";
+import { Loading } from "../kit/LoadState.tsx";
 import { ProductionNotice } from "../kit/objects.tsx";
 import { takeOverNotice } from "../kit/ownership.ts";
 import { PageHeader } from "../kit/PageHeader.tsx";
@@ -34,8 +35,9 @@ import { DraftPresence } from "../kit/presence.tsx";
 import { ApplyingNotice, useProposalApplier } from "../kit/proposals.tsx";
 import { RemoveDraftButton } from "../kit/RemoveDraftButton.tsx";
 import { clearRecovery, useKeptCopy, useRecoveryCopy } from "../kit/recovery.ts";
+import { SchemaReading } from "../kit/SchemaReading.tsx";
 import { SplitPane } from "../kit/SplitPane.tsx";
-import { DraftMark, type RunState, StatePill, Tag } from "../kit/status.tsx";
+import { DraftMark, type RunState, StatePill } from "../kit/status.tsx";
 import { Page } from "../ListScreen.tsx";
 import { usePreference } from "../prefs.ts";
 import { Link, navigate, useNavigationGuard, useUrlParam } from "../router.tsx";
@@ -43,6 +45,7 @@ import { useTaskEnd } from "../tasks.ts";
 import { STEP_ICONS } from "./builder/widgetIcons.ts";
 import { LimitsFields, NO_USES, type Uses, useCodeChoices } from "./CodeSettings.tsx";
 import { OfferButton } from "./OfferToAgent.tsx";
+import { RepositorySource } from "./RepositorySource.tsx";
 import { ResourceIdentity } from "./ResourceIdentity.tsx";
 import { ScriptRunPanel } from "./Runs.tsx";
 import { SCRIPT_STARTERS, untouchedStarter } from "./starters.ts";
@@ -144,7 +147,7 @@ export interface ScriptBody {
   output?: unknown;
   /** `code` when the input and output were read from the script's own exports. */
   schemaSource?: "code";
-  timeoutSeconds?: number;
+  timeoutSeconds?: number | undefined;
   /** A script's: the most memory a run may use, in MB. */
   memoryMb?: number | undefined;
   /** A script's: runs at once, or runs at once for each value found at `key` in the input. */
@@ -822,17 +825,12 @@ export function ScriptEditor({
           />
         </BeautifyJson>
       ) : null}
-      {kind === "script" && schemaReading.waiting ? (
-        <p className="m-0 text-body-sm text-ink-muted" role="status">
-          {schemaReading.slow
-            ? "Your schema will be read from the code once a worker is available."
-            : "Reading the schema from your code…"}
-        </p>
-      ) : null}
-      {kind === "script" && readingFailed ? (
-        <Notice tone="attention">
-          The schema could not be read from the code: {readingFailed}
-        </Notice>
+      {kind === "script" ? (
+        <SchemaReading
+          waiting={schemaReading.waiting}
+          slow={schemaReading.slow}
+          failed={readingFailed}
+        />
       ) : null}
       {kind === "trigger_source" ? (
         <p className="m-0 text-body-sm text-ink-muted">
@@ -1204,7 +1202,7 @@ export function ScriptEditor({
                       id: "problems",
                       label: problemCount > 0 ? `Problems (${problemCount})` : "Problems",
                       content: (
-                        <ProblemList
+                        <CodeProblemList
                           markers={markers}
                           build={ownIssues}
                           onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
@@ -1236,7 +1234,7 @@ export function ScriptEditor({
               <h2 className="m-0 text-label text-ink-subtle uppercase">
                 {problemCount > 0 ? `Problems (${problemCount})` : "Problems"}
               </h2>
-              <ProblemList
+              <CodeProblemList
                 markers={markers}
                 build={ownIssues}
                 onShow={(line, column) => setReveal({ line, column, at: Date.now() })}
@@ -1263,46 +1261,6 @@ function buildIssuesOf(error: unknown): { file: string; line: number; message: s
       ? [{ file: found[1] as string, line: Number(found[2]), message: field.message }]
       : [];
   });
-}
-
-/** What is wrong with the code, as a list: each item shows its line in the editor. */
-function ProblemList({
-  markers,
-  build,
-  onShow,
-}: {
-  markers: Marker[];
-  build: { line: number; message: string }[];
-  onShow: (line: number, column: number) => void;
-}) {
-  const items = [
-    ...build.map((issue) => ({ ...issue, column: 1, severity: "error" as const, from: "build" })),
-    ...markers.map((marker) => ({ ...marker, from: "editor" })),
-  ].sort((a, b) => a.line - b.line || a.column - b.column);
-  if (items.length === 0) return <p className="m-0 text-ink-muted">No problems found.</p>;
-  return (
-    <ul aria-label="Problems in the code" className="m-0 flex list-none flex-col gap-1 p-0">
-      {items.map((item) => (
-        <li key={`${item.from}:${item.line}:${item.column}:${item.message}`}>
-          <button
-            type="button"
-            onClick={() => onShow(item.line, item.column)}
-            className="flex w-full items-start gap-2 rounded-control px-2 py-1 text-left hover:bg-sunken"
-          >
-            <span
-              className={`shrink-0 font-mono text-code ${
-                item.severity === "error" ? "text-danger" : "text-attention"
-              }`}
-            >
-              {item.line}:{item.column}
-            </span>
-            <span className="min-w-0 flex-1">{item.message}</span>
-            {item.from === "build" ? <Tag tone="danger">Build</Tag> : null}
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 interface ScriptRunRow {
@@ -1538,59 +1496,6 @@ function PublishedEvents({ root, runId }: { root: string; runId: string }) {
           </span>
         ))
       )}
-    </div>
-  );
-}
-
-/**
- * The TypeScript a repository script was built from, read-only, when its bundle
- * carries it. The file that defines the script comes first.
- */
-function RepositorySource({ root, path }: { root: string; path: string }) {
-  const source = useLoad<{
-    available: boolean;
-    file: string | null;
-    line: number | null;
-    files: { path: string; content: string }[];
-  }>(`${root}/script-source/${path}`);
-  const [chosen, setChosen] = useState<string>();
-  if (source.error) return <ErrorState error={source.error} onRetry={source.reload} />;
-  if (!source.data) return <p className="text-ink-muted">Loading the source…</p>;
-  if (!source.data.available)
-    return (
-      <EmptyState title="The source is in the repository">
-        The bundle that runs here was built without its TypeScript. Deploy it again with a newer CLI
-        to read it here.
-      </EmptyState>
-    );
-  const file = chosen ?? source.data.file ?? source.data.files[0]?.path;
-  const content = source.data.files.find((one) => one.path === file)?.content ?? "";
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div className="w-72 max-w-full">
-          <SelectField
-            label="File"
-            name="file"
-            value={file ?? ""}
-            options={source.data.files.map((one) => ({ value: one.path, label: one.path }))}
-            onChange={setChosen}
-          />
-        </div>
-        {source.data.file === file && source.data.line ? (
-          <span className="text-meta text-ink-muted">Defined at line {source.data.line}</span>
-        ) : null}
-      </div>
-      <CodeEditor
-        label={`Source of ${file ?? path}`}
-        path={`repository/${file ?? "source.ts"}`}
-        language="typescript"
-        value={content}
-        readOnly
-        height="34rem"
-        onChange={() => {}}
-        revealLine={source.data.file === file ? (source.data.line ?? undefined) : undefined}
-      />
     </div>
   );
 }

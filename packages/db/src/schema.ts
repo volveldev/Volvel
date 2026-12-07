@@ -883,6 +883,18 @@ export interface DataModelWriteTable {
 }
 
 /** One model in one pipeline run (decision 0014 §1, #400). */
+/** What an extract's run read (decision 0018): its source table, and the snapshot it read it in. */
+export interface ExtractSnapshot {
+  /** The data source's path. */
+  source: string;
+  /** The table's name in the schema the source is bound to. */
+  table: string;
+  /** The source's clock when the snapshot was taken, as Postgres wrote it; null until it is read. */
+  at: string | null;
+  /** The rows the snapshot gave; null until it is read. */
+  rows: number | null;
+}
+
 export interface ModelRunTable {
   id: string;
   tenant_id: string;
@@ -934,6 +946,11 @@ export interface ModelRunTable {
   slice: Generated<number | null>;
   /** A code model's: the `run` a worker runs its code in (decision 0017 §4), whose logs it shows. */
   run_id: Generated<string | null>;
+  /**
+   * An extract's read (decision 0018): the source and table, and once its worker has read them, the
+   * source's clock at the snapshot and the rows it gave. Null for a model that is not an extract.
+   */
+  snapshot: ColumnType<ExtractSnapshot | null, string | null | undefined, string | null>;
   error: ColumnType<
     {
       code: string;

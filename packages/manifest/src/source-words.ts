@@ -17,7 +17,15 @@ const NETWORK_CODES = ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EHOSTUNREACH",
  * The words for what reaching or reading the source `path` failed with, or `undefined` for a
  * fault that is not the source's (a bug, a refusal the caller makes itself).
  */
-export function sourceProblem(path: string, error: unknown): SourceProblem | undefined {
+export function sourceProblem(
+  path: string,
+  error: unknown,
+  /**
+   * Where the source was asked for, said when it could not be reached: a worker's extract names
+   * it for the builder who reads its run. Left out where the words may reach an app's user.
+   */
+  at?: { host: string; port: number },
+): SourceProblem | undefined {
   const code = String((error as { code?: unknown } | null)?.code ?? "");
   const message = String((error as { message?: unknown } | null)?.message ?? "");
   const network = NETWORK_CODES.includes(code) || /timeout|terminated/i.test(message);
@@ -32,7 +40,7 @@ export function sourceProblem(path: string, error: unknown): SourceProblem | und
     return {
       status: 502,
       code: "source_unreachable",
-      message: `The data source "${path}" could not be reached. Check its address.`,
+      message: `The data source "${path}" could not be reached${at ? ` at ${at.host}, port ${at.port}` : ""}. Check its address.`,
     };
   // The server asked for a password and none is stored: the address changed, or none was given.
   if (/client password must be a string/i.test(message))

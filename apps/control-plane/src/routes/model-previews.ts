@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { isCodeModel, MODEL_KIND, type ModelBody, PATH_PATTERN } from "@volvel/manifest";
 import { Type } from "typebox";
 import { composeDrafts } from "../kernel/authoring.js";
-import { PREVIEW_SECONDS, startModelPreview } from "../kernel/code-models.js";
+import { PREVIEW_SECONDS, previewEnding, startModelPreview } from "../kernel/code-models.js";
 import { enterDrafts, mayWriteCode } from "../kernel/drafts.js";
 import { conflict, forbidden, notFound } from "../kernel/errors.js";
 import { storeBundle } from "../kernel/execution/bundles.js";
@@ -59,6 +59,28 @@ export function modelPreviewRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
         description: `Why it stopped before the code ended: at ${PREVIEW_CAPS.rows} rows, or at ${PREVIEW_CAPS.bytes / 1024 / 1024} MB of them.`,
       }),
       error: NullableString,
+      failure: Type.Union(
+        [
+          Type.Object({
+            code: Type.String({
+              description:
+                "`no_worker` (no worker of the pool took it in 30 seconds), `replaced` (a newer preview of the model by the same person), `cancelled`, `timed_out`, `out_of_memory`, `output` (a row that does not match the output), `code_failed` or `lost`.",
+            }),
+            message: Type.String({ description: "What happened, in the editor's words." }),
+            stack: Type.Optional(Type.String({ description: "The first lines of the stack." })),
+            location: Type.Optional(
+              Type.Object(
+                { file: Type.String(), line: Type.Integer(), column: Type.Integer() },
+                { description: "Where in the model's code it was thrown." },
+              ),
+            ),
+          }),
+          Type.Null(),
+        ],
+        {
+          description: "Why it ended without its rows. Null while it goes, and once it succeeded.",
+        },
+      ),
       logs: Type.Array(
         Type.Object({
           seq: Type.Integer(),
@@ -179,6 +201,7 @@ export function modelPreviewRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
           rows: output?.rows ?? null,
           stopped: output?.stopped ?? null,
           error: run.error?.message ?? null,
+          failure: await previewEnding(kernel, run),
           logs: logs.items.map(({ attempt: _attempt, ...line }) => line),
           createdAt: run.created_at.toISOString(),
           startedAt: isoOrNull(run.started_at),

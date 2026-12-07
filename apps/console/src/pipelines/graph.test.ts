@@ -306,3 +306,28 @@ test("the runner's answer becomes each model's facts: a stale model is out of da
   expect(facts.get("sales/daily")?.pipelineRunId).toBe("pr1");
   expect(factsOf(undefined).size).toBe(0);
 });
+
+test("a code model is a model node marked as code, reading what it declares (#526)", () => {
+  const pipeline = buildPipeline({
+    deployed: {
+      models: [
+        {
+          path: "sales/feed",
+          folder: "sales",
+          writeMode: "replace",
+          language: "typescript",
+          inputs: [{ name: "orders", line: 0, column: 0, kind: "table" }],
+        },
+        { path: "sales/daily", folder: "sales", writeMode: "replace", inputs: [read("orders")] },
+      ],
+      edges: [],
+      order: ["sales/feed", "sales/daily"],
+    },
+  });
+  expect(pipeline.nodes.get("sales/feed")).toMatchObject({
+    kind: "model",
+    code: true,
+    reads: ["orders"],
+  });
+  expect(pipeline.nodes.get("sales/daily")?.code).toBeUndefined();
+});

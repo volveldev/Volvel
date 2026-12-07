@@ -9,8 +9,9 @@ import {
 import { useLoad } from "../api.ts";
 
 /**
- * What a script, or a trigger source, runs with: the settings the editor and the script's own
- * page both set. They are one set of fields, so that a limit added to one is in the other.
+ * What a script, a trigger source or a code model runs with: the settings the script editor, the
+ * script's own page and the model editor (#526) set. They are one set of fields, so that a limit
+ * added to one is in the others.
  */
 
 /** What a code resource may use and the settings it takes, as the manifest holds them. */
@@ -27,7 +28,7 @@ export interface Uses {
 }
 
 export interface LimitsBody {
-  timeoutSeconds?: number;
+  timeoutSeconds?: number | undefined;
   memoryMb?: number | undefined;
   concurrency?: number | { key: string; limit: number } | undefined;
   worker?: string | undefined;
@@ -38,7 +39,8 @@ export interface LimitsBody {
 }
 
 export const NO_USES: Uses = { connections: [], secrets: [], variables: [] };
-export const usesOf = (of: LimitsBody): Uses => of.uses ?? NO_USES;
+/** What it uses, with the three lists every code resource has, empty when it names none. A code model's file may leave any of them out. */
+export const usesOf = (of: LimitsBody): Uses => ({ ...NO_USES, ...of.uses });
 
 /** Reads the names a workspace offers for a script's `uses`. */
 export function useChoices(root: string, list: string, key: string): Option[] {
@@ -79,7 +81,7 @@ export function LimitsFields({
   fieldError,
   choices,
 }: {
-  kind: "script" | "connector" | "trigger_source";
+  kind: "script" | "connector" | "trigger_source" | "model";
   noun: string;
   body: LimitsBody;
   change: (next: Partial<LimitsBody>) => void;
@@ -91,6 +93,12 @@ export function LimitsFields({
   const uses = usesOf;
   const { connections, secrets, variables, tables, sources, groups, events, pools } = choices;
   const scriptChoices = choices.scripts;
+  // A script and a code model run on a worker with the same limits (decision 0017 §1).
+  const worked = kind === "script" || kind === "model";
+  // A code model has no retries unless it is given some: its fields are there from the start.
+  const retries =
+    body.retries ?? (kind === "model" ? { limit: 0, delaySeconds: 30, backoff: true } : undefined);
+  const timeoutDefault = kind === "model" ? 900 : kind === "script" ? 60 : 30;
   return (
     <>
       {kind === "connector" ? null : (
@@ -100,51 +108,57 @@ export function LimitsFields({
             label="Give up after (seconds)"
             value={body.timeoutSeconds}
             min={1}
-            max={kind === "script" ? 3600 : 300}
+            max={worked ? 3600 : 300}
             disabled={readOnly}
             error={fieldError("/body/timeoutSeconds")}
-            onChange={(value) => change({ timeoutSeconds: value ?? (kind === "script" ? 60 : 30) })}
+            {...(kind === "model"
+              ? { placeholder: "900", hint: "Past it, the run fails. Empty: 900." }
+              : {})}
+            onChange={(value) =>
+              change({ timeoutSeconds: kind === "model" ? value : (value ?? timeoutDefault) })
+            }
           />
-          {body.retries ? (
+          {retries ? (
             <NumberField
               name="retries"
               label="Try again (times)"
-              value={body.retries.limit}
+              value={retries.limit}
               min={0}
               max={10}
               disabled={readOnly}
+              error={fieldError("/body/retries/limit")}
               onChange={(value) =>
                 change({
-                  retries: { delaySeconds: 30, backoff: true, ...body.retries, limit: value ?? 0 },
+                  retries: { ...retries, limit: value ?? 0 },
                 })
               }
             />
           ) : null}
-          {body.retries ? (
+          {retries ? (
             <NumberField
               name="retry-delay"
               label="Wait between tries (seconds)"
-              value={body.retries.delaySeconds}
+              value={retries.delaySeconds}
               min={0}
               max={3600}
-              disabled={readOnly}
+              disabled={readOnly || (kind === "model" && retries.limit === 0)}
               error={fieldError("/body/retries/delaySeconds")}
               onChange={(value) =>
                 change({
-                  retries: { limit: 0, backoff: true, ...body.retries, delaySeconds: value ?? 30 },
+                  retries: { ...retries, delaySeconds: value ?? 30 },
                 })
               }
             />
           ) : null}
-          {body.retries ? (
+          {retries ? (
             <CheckboxField
               name="retry-backoff"
               label="Wait longer after each failed try"
-              checked={body.retries.backoff}
-              disabled={readOnly}
+              checked={retries.backoff}
+              disabled={readOnly || (kind === "model" && retries.limit === 0)}
               onChange={(checked) =>
                 change({
-                  retries: { limit: 0, delaySeconds: 30, ...body.retries, backoff: checked },
+                  retries: { ...retries, backoff: checked },
                 })
               }
             />
@@ -195,10 +209,46 @@ export function LimitsFields({
               ]),
             ].map((name) => ({ value: name, label: name })),
           ]}
-          hint={`Where a run of this ${noun} happens. Pick a pool only when it has to run in a particular place, such as inside a client's network. Test and failure alerts use it too.`}
+          hint={`Where a run of this ${noun} happens. Pick a pool only when it has to run in a particular place, such as inside a client's network. ${kind === "model" ? "Its preview uses it too." : "Test and failure alerts use it too."}`}
           onChange={(worker) => change({ worker: worker === "" ? undefined : worker })}
         />
       )}
+      {/* A script's are below, beside what only a script has. */}
+      {kind === "model" ? (
+        <NumberField
+          name="memory"
+          label="Memory (MB)"
+          value={body.memoryMb}
+          min={64}
+          max={4096}
+          step={1}
+          placeholder="512"
+          disabled={readOnly}
+          error={fieldError("/body/memoryMb")}
+          hint="The most a run may use. Past it, the run fails. Empty: 512."
+          onChange={(value) => change({ memoryMb: value })}
+        />
+      ) : null}
+      {kind === "model" ? (
+        <>
+          <MultiSelectField
+            label="Data sources it uses"
+            options={sources}
+            value={uses(body).sources ?? []}
+            disabled={readOnly}
+            placeholder="None"
+            onChange={(value) => change({ uses: { ...uses(body), sources: value } })}
+          />
+          <MultiSelectField
+            label="Connection groups it picks from"
+            options={groups}
+            value={uses(body).connectionGroups ?? []}
+            disabled={readOnly}
+            placeholder="None"
+            onChange={(value) => change({ uses: { ...uses(body), connectionGroups: value } })}
+          />
+        </>
+      ) : null}
       {kind === "script" ? (
         <>
           <div className="grid grid-cols-2 gap-3">

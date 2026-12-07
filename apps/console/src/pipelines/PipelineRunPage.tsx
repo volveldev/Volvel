@@ -56,7 +56,6 @@ import {
   CANCEL_PIPELINE_RUN,
   MODEL_RUN_ENDED,
   type ModelRun,
-  type ModelRunWindow,
   modelRunName,
   modelRunsNamed,
   type PipelineRun,
@@ -64,7 +63,6 @@ import {
   poolWords,
   retriedModels,
   sliceDays,
-  windowValue,
 } from "./runs.ts";
 
 export function PipelineRunPage({
@@ -714,6 +712,17 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
       );
     }
     case "queued":
+      // An extract waits for a worker to read its source (decision 0018 §1).
+      if (one.snapshot)
+        return (
+          <Notice tone="info">
+            Waiting for a worker to read{" "}
+            <Code wrap>
+              {one.snapshot.source}.{one.snapshot.table}
+            </Code>
+            . If none takes it within 10 minutes, the run fails and its table keeps the rows it had.
+          </Notice>
+        );
       if (one.work?.status === "queued")
         return (
           <Notice tone="info">
@@ -727,6 +736,16 @@ function StandingNotice({ one, pathOf }: { one: ModelRun; pathOf: Map<string, st
         </Notice>
       );
     case "running":
+      if (one.snapshot && one.snapshot.at === null)
+        return (
+          <Notice tone="info">
+            A worker is reading{" "}
+            <Code wrap>
+              {one.snapshot.source}.{one.snapshot.table}
+            </Code>{" "}
+            in one snapshot. Readers of its table see the rows it had until the run ends.
+          </Notice>
+        );
       if (one.work && one.work.attempt > 1)
         return (
           <Notice tone="info">
@@ -863,7 +882,16 @@ function ModelRunPanel({
             ? [
                 {
                   label: "Slice",
-                  value: `${sliceDays(slice)}: it reads and writes these days alone`,
+                  value: `${sliceDays(slice)}: it reads and writes ${slice.from === slice.to ? "this day" : "these days"} alone`,
+                },
+              ]
+            : []),
+          // An extract's source table, and the moment of the source it read (decision 0018 §3).
+          ...(one.snapshot
+            ? [
+                {
+                  label: "Snapshot",
+                  value: <SnapshotRead snapshot={one.snapshot} />,
                 },
               ]
             : []),
@@ -901,27 +929,39 @@ function ModelRunPanel({
             rows={[
               {
                 label: "Read",
-                value:
-                  reads.length === 0 ? (
-                    <span className="text-ink-muted">No input was read</span>
-                  ) : (
-                    <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-                      {reads.map(([input, rows]) => (
-                        <li key={input} className="flex flex-wrap items-baseline gap-x-2">
-                          <Link
-                            to={objectHref(link, "table", input)}
-                            className="font-mono text-code [overflow-wrap:anywhere]"
-                          >
-                            {input}
-                          </Link>
-                          <span className="text-ink-muted">{counted(rows, "row")}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  ),
+                value: one.snapshot ? (
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <Code wrap>
+                      {one.snapshot.source}.{one.snapshot.table}
+                    </Code>
+                    <span className="text-ink-muted">
+                      {one.snapshot.rows === null ? "—" : counted(one.snapshot.rows, "row")}
+                    </span>
+                  </span>
+                ) : reads.length === 0 ? (
+                  <span className="text-ink-muted">No input was read</span>
+                ) : (
+                  <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+                    {reads.map(([input, rows]) => (
+                      <li key={input} className="flex flex-wrap items-baseline gap-x-2">
+                        <Link
+                          to={objectHref(link, "table", input)}
+                          className="font-mono text-code [overflow-wrap:anywhere]"
+                        >
+                          {input}
+                        </Link>
+                        <span className="text-ink-muted">{counted(rows, "row")}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ),
               },
               {
-                label: one.work ? "Its code gave" : "Its SELECT gave",
+                label: one.snapshot
+                  ? "Its worker landed"
+                  : one.work
+                    ? "Its code gave"
+                    : "Its SELECT gave",
                 value: counted(one.rows.given, "row"),
               },
               {
@@ -1015,11 +1055,32 @@ function ModelRunPanel({
           <p className="m-0 text-ink-muted">
             {MODEL_RUN_ENDED.includes(one.status)
               ? "None: it did not get as far as writing."
-              : "Built from the model's SQL when it starts."}
+              : one.snapshot
+                ? "Built once its worker has landed the source's rows."
+                : "Built from the model's SQL when it starts."}
           </p>
         )}
       </section>
     </Panel>
+  );
+}
+
+/** What an extract read: its source table, and the source's clock when its snapshot was taken. */
+function SnapshotRead({ snapshot }: { snapshot: NonNullable<ModelRun["snapshot"]> }) {
+  return (
+    <span className="flex flex-wrap items-baseline gap-x-1">
+      <Code wrap>
+        {snapshot.source}.{snapshot.table}
+      </Code>
+      {snapshot.at === null ? (
+        <span className="text-ink-muted">, not read yet</span>
+      ) : (
+        <>
+          <span>as it was at</span>
+          <WindowAt value={snapshot.at} />
+        </>
+      )}
+    </span>
   );
 }
 
