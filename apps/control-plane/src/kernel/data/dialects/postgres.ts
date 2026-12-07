@@ -179,7 +179,8 @@ export const postgresDialect: RowDialect = {
   contains: (ref, text) => sql`${ref} ilike ${pattern(text)}`,
   lacks: (ref, text) => sql`not coalesce(${ref} ilike ${pattern(text)}, false)`,
   notIn: (ref, rows) => sql`not coalesce(${ref} in ${rows}, false)`,
-  among: (ref, values, type) => sql`${ref} = any (${values}::${sql.raw(type)}[])`,
+  among: (ref, values, type) =>
+    type === "uuid" ? sql`${ref} = any (${values}::uuid[])` : sql`${ref} = any (${values}::text[])`,
   holds: (ref, value) => sql`${ref} @> array[${value}]::text[]`,
   order: (ref, descending) => sql`${ref} ${sql.raw(descending ? "desc" : "asc")} nulls last`,
   page: (limit, offset) =>
