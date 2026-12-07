@@ -246,6 +246,12 @@ const DerivedModel = Type.Object(
         description: "With `partition`: how many partitions it keeps, as `24 months`.",
       }),
     ),
+    extract: Type.Optional(
+      Type.Object(
+        { source: Type.String(), table: Type.String() },
+        { description: "For an extract: the data source's table it copies (decision 0018)." },
+      ),
+    ),
     tests: Type.Array(AnyObject, {
       description: "The tests its runs hold the rows to, as the model declares them.",
     }),

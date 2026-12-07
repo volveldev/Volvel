@@ -64,6 +64,8 @@ export interface DerivedTableFacts {
   /** The grain of its partitions, and how many it keeps, when it is partitioned (decision 0021). */
   partition?: "day" | "week" | "month";
   keep?: string;
+  /** For an extract: the data source's table it copies (decision 0018; #527). */
+  extract?: { source: string; table: string };
   tests: ModelTest[];
   /** Where the model is kept, in the words every screen uses (#489). */
   keptIn: "repository" | "console";
@@ -185,6 +187,9 @@ export async function derivedTableFacts(
     // Partitions are cut on `incremental.by`: without it, a model has none (decision 0021 §1).
     ...(defined.incremental?.by && defined.partition
       ? { partition: defined.partition, ...(defined.keep ? { keep: defined.keep } : {}) }
+      : {}),
+    ...(defined.extract
+      ? { extract: { source: defined.extract.source, table: defined.extract.table } }
       : {}),
     tests: defined.tests ?? [],
     // Where the model is kept: where it was last deployed from (#489).

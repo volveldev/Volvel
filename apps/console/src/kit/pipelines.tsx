@@ -346,6 +346,65 @@ export function lookbackWords(lookback: string | number | undefined): string {
   return typeof lookback === "number" ? count(lookback) : lookback;
 }
 
+/**
+ * An extract's sentence (decision 0018; #527), what it copies of its source table and how: "Copies
+ * the whole table each run, in place of the rows it had." or "Copies the rows whose `updated_at`
+ * is past the last copy, looking back 2 days, merged on `id`." A name is `{ code }`.
+ */
+function copyParts(
+  mode: WriteMode,
+  key: readonly string[],
+  reads: IncrementalReads | null | undefined,
+): (string | { code: string })[] {
+  const keys = (lead: string) => [
+    lead,
+    ...(key.length === 0
+      ? [" its key"]
+      : key.flatMap((one, index) => [
+          index === 0 ? " " : index === key.length - 1 ? " and " : ", ",
+          { code: one },
+        ])),
+    ".",
+  ];
+  // Append is never incremental (decision 0019, owner).
+  if (reads?.by && mode !== "append") {
+    const start = [
+      "Copies the rows whose ",
+      { code: reads.by },
+      ` is past the last copy, looking back ${lookbackWords(reads.lookback)},`,
+    ];
+    if (mode === "merge") return [...start, ...keys(" merged on")];
+    if (mode === "history") return [...start, ...keys(" keeping each version by")];
+    return [...start, " in place of the rows of that window."];
+  }
+  if (mode === "merge") return keys("Copies the whole table each run, merged on");
+  if (mode === "history") return keys("Copies the whole table each run, keeping each version by");
+  if (mode === "append") return ["Copies the whole table each run, added to the rows it has."];
+  return ["Copies the whole table each run, in place of the rows it had."];
+}
+
+/**
+ * What becomes of a row deleted at the source (#521, decision 0018 §8): a data source does not
+ * say a row is gone, so only a read of the whole table sees it. Nothing for a model that replaces
+ * the whole table, which drops it at its next run.
+ */
+export function sourceDeletesSentence(
+  mode: WriteMode,
+  reads: IncrementalReads | null | undefined,
+): string | undefined {
+  if (reads?.by && mode !== "append") {
+    return "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.";
+  }
+  if (mode === "merge") {
+    return "A row deleted at the source stays here: a merge adds and changes rows, and removes none. Replace all rows to drop it.";
+  }
+  if (mode === "append") return "Each run adds every row of the source again.";
+  if (mode === "history") {
+    return "A row deleted at the source has its current version closed at the next run, which reads the whole table, unless it keeps keys no longer given.";
+  }
+  return undefined;
+}
+
 /** The parts of the sentence: the mode, the merge key, how it reads, and what the last run wrote. */
 function writeModeParts(
   mode: WriteMode,
@@ -465,9 +524,16 @@ export function writeModeSentence(
     last?: WriteCounts | null;
     ran?: boolean;
     reads?: IncrementalReads | null | undefined;
+    /** An extract (decision 0018; #527): said as what it copies of its source table. */
+    copies?: boolean | undefined;
   } = {},
 ): string {
   const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran, options.reads);
+  if (options.copies) {
+    return `${copyParts(mode, options.key ?? [], options.reads)
+      .map((part) => (typeof part === "string" ? part : part.code))
+      .join("")}${parts.after}`;
+  }
   return `${parts.lead}${parts.keys.length > 0 ? ` ${listOf([...parts.keys])}` : ""}${parts.close}${parts.reads ? ` Reads only new rows by ${parts.reads.by}${parts.reads.rest}` : ""}${parts.after}`;
 }
 
@@ -478,6 +544,7 @@ export function WriteModeSentence({
   last,
   ran,
   reads,
+  copies,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
@@ -489,8 +556,26 @@ export function WriteModeSentence({
   ran?: boolean | undefined;
   /** How it reads only new rows, for an incremental model (decision 0019). */
   reads?: IncrementalReads | null | undefined;
+  /** An extract (decision 0018; #527): said as what it copies of its source table. */
+  copies?: boolean | undefined;
 }) {
   const parts = writeModeParts(mode, keys, last, ran, reads);
+  if (copies) {
+    return (
+      <span data-write-mode={mode} {...(reads?.by ? { "data-reads-by": reads.by } : {})}>
+        {copyParts(mode, keys, reads).map((part, index) =>
+          typeof part === "string" ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+            <span key={index}>{part}</span>
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+            <Code key={index}>{part.code}</Code>
+          ),
+        )}
+        {parts.after}
+      </span>
+    );
+  }
   return (
     <span data-write-mode={mode} {...(parts.reads ? { "data-reads-by": parts.reads.by } : {})}>
       {parts.lead}
@@ -833,7 +918,17 @@ export function ImpactPreview({
       {tables.length > 0 ? (
         <ul className="m-0 flex list-none flex-col gap-3 p-0">
           {tables.map((table) => (
-            <ImpactRow key={table.path} table={table} link={link} />
+            <ImpactRow
+              key={table.path}
+              table={table}
+              link={link}
+              said={{
+                // The first sentence already says these of every table: a row does not say them
+                // again (#565).
+                fromScratch: tables.every((one) => one.fromScratch),
+                nothingReads: tables.every((one) => one.readers.length === 0),
+              }}
+            />
           ))}
         </ul>
       ) : null}
@@ -841,7 +936,16 @@ export function ImpactPreview({
   );
 }
 
-function ImpactRow({ table, link }: { table: ImpactTable; link?: string | undefined }) {
+function ImpactRow({
+  table,
+  link,
+  said,
+}: {
+  table: ImpactTable;
+  link?: string | undefined;
+  /** What the first sentence says of every table, which the row leaves out. */
+  said: { fromScratch: boolean; nothingReads: boolean };
+}) {
   // A reader that reads it twice in the same way is named once.
   const readers = [
     ...new Map(
@@ -867,15 +971,21 @@ function ImpactRow({ table, link }: { table: ImpactTable; link?: string | undefi
           <span className="text-meta text-ink-muted">{roughlyCounted(table.rows, "row")}</span>
         ) : null}
       </span>
-      {table.fromScratch ? (
+      {table.fromScratch && (!said.fromScratch || table.why) ? (
         <span className="inline-flex items-start gap-1.5 text-body-sm text-attention">
           <RotateCcw aria-hidden="true" size={14} className="mt-[3px] shrink-0" />
-          <span>Rebuilt from scratch.{table.why ? ` ${table.why}` : ""}</span>
+          <span>
+            {[said.fromScratch ? null : "Rebuilt from scratch.", table.why]
+              .filter(Boolean)
+              .join(" ")}
+          </span>
         </span>
       ) : null}
       {table.about ? <div className="min-w-0 text-body-sm">{table.about}</div> : null}
       {readers.length === 0 ? (
-        <span className="text-body-sm text-ink-subtle">Nothing reads it.</span>
+        said.nothingReads ? null : (
+          <span className="text-body-sm text-ink-subtle">Nothing reads it.</span>
+        )
       ) : (
         <ul
           aria-label={`What reads ${table.path}`}

@@ -18,6 +18,7 @@ import {
   NextRead,
   readersCounted,
   rebuiltFromScratch,
+  sourceDeletesSentence,
   WriteModeSentence,
   writableTables,
   writeModeSentence,
@@ -304,6 +305,55 @@ describe("the impact preview", () => {
     expect(screen.getByText(roughlyCounted(1_240_512, "row"))).toBeTruthy();
   });
 
+  test("each fact is said once: a row leaves out what the first sentence says of every table (#565)", () => {
+    const region = () => screen.getByRole("region", { name: "What this changes" });
+    const said = (words: string) => (region().textContent ?? "").split(words).length - 1;
+    // A new model: rebuilt from scratch, and nothing reads it.
+    render(
+      <ImpactPreview
+        action="save"
+        tables={[
+          {
+            path: "assistant/old_visits",
+            builtBy: "assistant/old_visits",
+            fromScratch: true,
+            why: "A replace model writes every row again at each run.",
+            readers: [],
+          },
+        ]}
+      />,
+    );
+    expect(said("Nothing reads it.")).toBe(1);
+    expect(said("rebuilt from scratch")).toBe(1);
+    expect(said("A replace model writes every row again at each run.")).toBe(1);
+    cleanup();
+    // A changed one that merges, read by a model.
+    render(
+      <ImpactPreview
+        action="save"
+        tables={[
+          {
+            path: "sales/daily",
+            builtBy: "sales/daily",
+            fromScratch: false,
+            readers: [{ kind: "model", path: "sales/weekly" }],
+          },
+        ]}
+      />,
+    );
+    expect(said("Nothing reads")).toBe(0);
+    expect(said("from scratch")).toBe(0);
+    expect(said("Read by 1 model.")).toBe(1);
+    expect(said("sales/weekly")).toBe(1);
+    cleanup();
+    // Two tables, one read and one not: the row says which is not read, and which is rebuilt.
+    render(
+      <ImpactPreview action="run_downstream" tables={[...tables, { path: "x", readers: [] }]} />,
+    );
+    expect(said("Nothing reads it.")).toBe(1);
+    expect(said("Rebuilt from scratch.")).toBe(1);
+  });
+
   test("it says when it is being worked out, and when it could not be, with a way to try again", () => {
     const retry = vi.fn();
     render(<ImpactPreview action="deploy" tables={undefined} error="No answer." onRetry={retry} />);
@@ -346,5 +396,47 @@ describe("the draft mark and where a thing is kept", () => {
     rerender(<OwnershipTag place="console" />);
     expect(container.textContent).toBe("In the console");
     expect(lookUp("repository")[0]).toBe("In the repository");
+  });
+});
+
+describe("an extract's sentence (#527)", () => {
+  test("says what it copies, and how, in text and with its names as code", () => {
+    expect(writeModeSentence("replace", { copies: true })).toBe(
+      "Copies the whole table each run, in place of the rows it had.",
+    );
+    expect(writeModeSentence("merge", { copies: true, key: ["id"] })).toBe(
+      "Copies the whole table each run, merged on id.",
+    );
+    expect(
+      writeModeSentence("merge", {
+        copies: true,
+        key: ["id"],
+        reads: { by: "updated_at", lookback: "2 days" },
+        last: { inserted: 3, updated: 1 },
+      }),
+    ).toBe(
+      "Copies the rows whose updated_at is past the last copy, looking back 2 days, merged on id. Last run: 3 new, 1 changed.",
+    );
+    expect(writeModeSentence("append", { copies: true, ran: false })).toBe(
+      "Copies the whole table each run, added to the rows it has. Not run yet.",
+    );
+    const { container } = render(
+      <WriteModeSentence mode="history" keys={["code"]} reads={{ by: "changed_at" }} copies />,
+    );
+    expect(container.textContent).toBe(
+      "Copies the rows whose changed_at is past the last copy, looking back 1 day, keeping each version by code.",
+    );
+    expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual([
+      "changed_at",
+      "code",
+    ]);
+  });
+
+  test("says what becomes of a row deleted at the source", () => {
+    expect(sourceDeletesSentence("replace", undefined)).toBeUndefined();
+    expect(sourceDeletesSentence("merge", { by: "updated_at" })).toBe(
+      "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.",
+    );
+    expect(sourceDeletesSentence("merge", undefined)).toMatch(/removes none/);
   });
 });

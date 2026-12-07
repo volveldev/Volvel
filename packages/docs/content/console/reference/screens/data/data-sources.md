@@ -77,7 +77,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 A connected source's name opens its page at `sources/<path>`. It fills the window like a table's page. The title is the source's path, with the buttons **Test**, **Change** and **Remove from here** (which returns to the list) and the link **All data sources**. Its description says the rows are read and written in the database directly, and that Volvel does not change its structure.
 
-Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows).
+Its tables are listed on the left, and the chosen one is in the address as `?item=<table>`. A name with a space, a dash or a mark is opened by its encoded name. The rows of the chosen table are on the right: see [Data source rows](../../queries/data-source-rows). Under the list of tables, **Models that copy it** lists the extracts that copy a table of the source, each a link to the model editor, those of the chosen table first; past three, the rest are under **and N more**; with none it offers **Make an extract**, which opens New model with the source chosen.
 
 | State | What you see |
 | --- | --- |
@@ -118,7 +118,7 @@ A source's health is tested about every 10 minutes while it is connected, with a
 | **Declare source**, **Edit**, and deploy a declaration | `resource:write` |
 | Put a source's table on a dashboard or an app page | `data_source:read` for the person who saves the page. Whoever looks at the page needs `data:read`. A repository deploy is not asked. |
 
-`workspace_admin` holds `data_source:*`. `developer` and `viewer` read only. See [SQL and data source permissions](../../../../administer/reference/queries/sql-and-source-permissions). Connecting, changing, removing and testing a source are written to the audit log as `data_source.bound`, `data_source.rebound`, `data_source.unbound` and `data_source.checked`, with where it points and never the password. Each time a worker is given a source to read it for an extract, the log says `data_source.served`, with the source, the task, its model and the worker, and never the password, the host or the user. Changes to a source's rows are not written to the audit log: the rows are the database's, not Volvel's.
+`workspace_admin` holds `data_source:*`. `developer` and `viewer` read only. See [SQL and data source permissions](../../../../administer/reference/queries/sql-and-source-permissions). Connecting, changing, removing and testing a source are written to the audit log as `data_source.bound`, `data_source.rebound`, `data_source.unbound` and `data_source.checked`, with where it points and never the password. Asking a worker to read a source's tables for the model editor is written as `data_source.described`, and a preview of an extract's rows as `data_source.sampled`, with the source and the task, never the rows. Each time a worker is given a source to read it for an extract, the log says `data_source.served`, with the source, the task, its model and the worker, and never the password, the host or the user. Changes to a source's rows are not written to the audit log: the rows are the database's, not Volvel's.
 
 The address and the password of a source are not part of the code. They are copied when a workspace is cloned.
 
