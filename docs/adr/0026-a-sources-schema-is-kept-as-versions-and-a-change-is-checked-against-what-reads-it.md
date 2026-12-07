@@ -1,6 +1,6 @@
 # Decision 0026: a data source's schema is kept as versions, and a change is checked against what reads it
 
-Status: **Proposed**, for the owner to accept.
+Status: **accepted** by the owner, 2026-12-07. See "Owner's decision" at the end.
 Date: 2026-12-07.
 Prompted by: #585, part of 0.12.0 (#414). Built by #597 (the data and the API) and #599 (the source page).
 Builds on: decision 0018 §5 (a worker describes a source's table; deploy waits 30 seconds, then uses the last description), §6 (one type map) and §8 (sources have no change marks). Agrees with decision 0023 (#582) on how a column of each connector is described, and decision 0024 (#583) on reading a source only a worker reaches.
@@ -115,7 +115,10 @@ The deploy's rule for reading again (`describeExtracts`) is unchanged, with one 
 
 ### 4. Comparing
 
-A description is compared column by column, by name, in the platform's terms: each column's **column type and conversion**, as the one type map gives them for its connector (decision 0018 §6, decision 0023 per connector), and its source type as written (`varchar(40)`, `numeric(9,2)`, `tinyint(1)`), which decision 0023's column shape carries.
+A description is compared column by column, by name, in the platform's terms: each column's **column type and conversion**, as the one type map gives them for its connector (decision 0018 §6, decision 0023 per connector), and its source type as written (`varchar(40)`, `numeric(9,2)`, `tinyint(1)`), for the notes.
+
+- **The type as written, per connector**, from decision 0023's described column (accepted 2026-12-07): MySQL's `columnType` as it is; SQL Server's `type` with its `maxLength`, `precision` and `scale` (`varchar(12)`, `decimal(9,2)`, `nvarchar(max)`); Postgres's column, which decision 0023 leaves as it is, gains an optional `shown` from `format_type(a.atttypid, a.atttypmod)` in the worker's describe. A Postgres column read before it has no `shown`: a widening against it (`varchar(40)` to `varchar(80)`) is not seen, and the next read gives the version its `shown` without counting that as a change.
+- **The column type and conversion** come from the connector's own map, `columnType(column)` (decision 0023). The run's check (#606) compares those, which takes in decision 0023's rule that MySQL's `columnType` counts where it changes the map (`tinyint(1)`, `unsigned`, `bit(n)`).
 
 | Change | Weight for a column an extract copies | Said |
 | --- | --- | --- |
@@ -207,3 +210,18 @@ The CLI: `volvel sources [<path>] [--table <name>] [--json]` lists the workspace
 | How long versions are kept | Every version of the last 400 days, and at least the last 20 of each table |
 | Who the alert goes to | The workspace's failure alert, as a failed pipeline run's. Not a new setting on the source |
 | A table no extract copies | Read only when a person asks; its changes kept and shown, never alerted |
+
+## Owner's decision (2026-12-07)
+
+The owner accepted this record as written, every recommendation and default ("Accept all"):
+
+| Question | Decision |
+| --- | --- |
+| The history | A version kept only when a read finds the table changed (section 1) |
+| When tables are read | At deploy, at each extract run, every 6 hours for the tables extracts copy (an instance setting), and when a person asks (section 3) |
+| What breaks | The SQL models downstream checked against stand-in tables in a transaction always rolled back (section 5) |
+| The finding | One finding, shown on the source page, the editors, the graph and the deploy review, sent once through the workspace's failure alert, and listed by `volvel sources` (sections 6, 7) |
+| How long versions are kept | Every version of the last 400 days, and at least the last 20 of each table |
+| A table no extract copies | Read only when a person asks; its changes shown, never alerted |
+
+Decision 0023 (#582, #608) was accepted the same day. Section 4 takes the type as written from its described column, as above.
