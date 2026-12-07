@@ -4,8 +4,8 @@
 
 ### For tenant developers
 
-- **Backfill from the console.** On the pipeline graph, a model that reads only new rows has
-  **Backfill…** in its Run section. Choose the first and last days (or **Last 7 days**, **Last
+- **Backfill from the console.** A model that reads only new rows has **Backfill…** in the
+  pipeline graph's Run section, in the model editor and on its derived table's page. Choose the first and last days (or **Last 7 days**, **Last
   month**), the slice (a day, a week or a month; a partitioned model is cut into its partitions),
   and whether what reads it runs too.
 - **See what it will do before it starts.** The dialog says how many slices and model runs the

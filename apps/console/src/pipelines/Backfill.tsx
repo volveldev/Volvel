@@ -22,7 +22,8 @@ import { type BackfillRange, rangeWords, sliceDays } from "./runs.ts";
  * would refuse, in the same words, with the limit named.
  *
  * It is the run preview's sheet, with the same impact preview (POLISH-002), started from the Run
- * section of the pipeline graph's drawer, from a tablet's width up.
+ * section of the pipeline graph's drawer, and with `ModelBackfill` from the model editor, a derived
+ * table's page and its partition grid, from a tablet's width up.
  */
 
 export type SliceGrain = BackfillRange["slice"];
@@ -187,7 +188,7 @@ export function BackfillSheet({
   return <BackfillForm key={`${node.id}:${opening}`} node={node} {...rest} />;
 }
 
-const MAY_NOT_RUN = `Starting a backfill takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
+export const MAY_NOT_RUN_BACKFILL = `Starting a backfill takes ${permissionTo("model_run:write")} in this workspace. Ask whoever manages roles in this tenant.`;
 
 function BackfillForm({
   root,
@@ -301,7 +302,7 @@ function BackfillForm({
       ) : null}
       {mayRun ? null : (
         <p className="m-0 text-meta text-ink-muted" id="backfill-unavailable">
-          {MAY_NOT_RUN}
+          {MAY_NOT_RUN_BACKFILL}
         </p>
       )}
       <span className="flex flex-wrap gap-2">

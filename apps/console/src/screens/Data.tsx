@@ -80,6 +80,7 @@ import {
   type DerivedModelFacts,
   DerivedTests,
 } from "../pipelines/DerivedTable.tsx";
+import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
 import { Link, navigate, useNavigationGuard, useUrlParam, useUrlState } from "../router.tsx";
 import {
   ChangeTypeDialog,
@@ -2167,13 +2168,23 @@ export function TableView({ root, name, link }: { root: string; name: string; li
       title={data.name}
       state={data.builtBy ? <DerivedTag /> : undefined}
       action={
-        !retired && !onlyDraft && may("resource:write") ? (
-          <Button
-            size="small"
-            onClick={() => navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)}
-          >
-            New model reading this
-          </Button>
+        !retired && !onlyDraft && (may("resource:write") || (derived && data.builtBy)) ? (
+          <span className="flex flex-wrap items-center gap-2">
+            {/* A model that reads only new rows backfills a range from here too (#530). */}
+            {derived && data.builtBy ? (
+              <BackfillButton root={root} link={link} path={data.builtBy} />
+            ) : null}
+            {may("resource:write") ? (
+              <Button
+                size="small"
+                onClick={() =>
+                  navigate(`${link}/pipelines/new?reads=${encodeURIComponent(data.name)}`)
+                }
+              >
+                New model reading this
+              </Button>
+            ) : null}
+          </span>
         ) : undefined
       }
       description={
