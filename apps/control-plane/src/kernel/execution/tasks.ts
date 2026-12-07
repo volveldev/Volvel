@@ -6,7 +6,7 @@
  * and reports what it found.
  */
 import { newId, sql } from "@volvel/db";
-import { noSourceReaderWords, READ_BY_EVERY_WORKER } from "@volvel/manifest";
+import { isSourceConnectorName, noSourceReaderWords, READ_BY_EVERY_WORKER } from "@volvel/manifest";
 import type { Db, Trx } from "../audit.js";
 import { conflict, notFound } from "../errors.js";
 import type { Kernel } from "../kernel.js";
@@ -107,6 +107,8 @@ export async function connectorOf(
   workspaceId: string,
   path: string,
 ): Promise<string> {
+  // The definition at the exact path the extract or read names, as deployed now: the task reads
+  // the source bound at that path, so a source renamed away is not followed (as `poolOf`).
   const row = await db
     .selectFrom("resource")
     .select(sql<string | null>`body->>'connector'`.as("connector"))
@@ -114,7 +116,7 @@ export async function connectorOf(
     .where("kind", "=", "data_source")
     .where("path", "=", path)
     .executeTakeFirst();
-  return row?.connector ?? "postgres";
+  return isSourceConnectorName(row?.connector) ? row.connector : "postgres";
 }
 
 /**
