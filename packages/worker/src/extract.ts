@@ -4,9 +4,10 @@
  * 0016), each value as Postgres's own text. The control plane writes them, and tests them, once
  * the session is committed.
  *
- * Loaded only for an `extract` task: the reader brings `pg`, and every run starts a runner.
+ * Loaded only for an `extract` task: the reader brings `pg`, and every run starts a runner. Like
+ * the reader, it imports `@volvel/manifest`'s subpaths, never its index (#611, `load.test.ts`).
  */
-import { sourceChanged } from "@volvel/manifest";
+import { sourceChanged } from "@volvel/manifest/source-words";
 import { Lander, LandingError, type LandingTransport } from "./landing.js";
 import {
   openSourceReader,

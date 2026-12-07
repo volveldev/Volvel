@@ -23,6 +23,10 @@
     "./addresses": {
       "types": "./dist/addresses.d.ts",
       "default": "./dist/addresses.js"
+    },
+    "./source-words": {
+      "types": "./dist/source-words.d.ts",
+      "default": "./dist/source-words.js"
     }
   },
   "files": [
