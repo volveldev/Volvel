@@ -1,7 +1,7 @@
 # Decision 0018: an extract reads its data source on the tenant's worker
 
 Status: **accepted** by the owner, 2026-12-05. See "Owner's decisions" at the end.
-Date: 2026-12-05. Amended 2026-12-06 (#574): an extract whose data source is not set up deploys to a dev workspace with a warning, and production refuses it. See the amendment at the end.
+Date: 2026-12-05. Amended 2026-12-06 (#574): an extract whose data source is not set up deploys to a dev workspace with a warning, and production refuses it. See the amendment at the end. Amended by 0024 (2026-12-07): §1, §2, §4, §7 and the owner's decisions, for sources reached by workers only.
 Prompted by: #510, part of 0.11.0 (#413).
 Amends: decision 0001, its inventory row for data sources and its owner's decision on them (section 9).
 Builds on: decision 0012 (a model's write), 0013 (a derived table), 0014 (model runs), and decision 0016 (a worker lands a model run's rows in a staging table, #508, #535), whose landing session an extract lands through.
@@ -90,7 +90,7 @@ User 10001 connected to 172.19.0.2:5432; user 10002 (another tenant's worker) wa
 
 - A model run of an extract model (ADR 0014's records, order, one run at a time and cancel unchanged) queues a **task of kind `extract`** instead of a job on the `models` queue. Its `subject` is the model run. Its request names the source by path, the table, the columns and their conversions (section 6), the write's expected columns, and, for an incremental extract, the watermark column and the value to read past (#511, decision 0019).
 - It is a task and not a run: the code it runs is the platform's, not the tenant's (decision 0001: "work the tenant's execution context does for the platform"). Tasks gain a time limit per kind: an extract's is the model's run limit, `MODEL_STATEMENT_TIMEOUT_MS` (up to an hour), not the few minutes of the others.
-- The task is queued on the **worker pool the data source names**. The `data_source` kind gains an optional `worker:` (a pool), as a script has. With none, the workspace's default pool.
+- The task is queued on the **data source's pool: its binding's, else its definition's `worker:`, else the default pool** (decision 0024 §2). The `data_source` kind gains an optional `worker:` (a pool), as a script has. With none, the workspace's default pool. Amended by 0024 (2026-12-07).
 - While no worker takes it, the model run is `queued`, and its line says "Waiting for a worker". After the task's wait (`WAIT`, 10 minutes for `extract`), the model run fails with the words a script run uses when no worker took it, and the derived table keeps its rows.
 - The worker reads the source in the task's own process (section 3) and lands the rows through **decision 0016**:
   - it opens a landing session for the task's attempt (`POST …/landing`, under the `extract` task), which answers the derived table's columns in order with their types;
@@ -102,7 +102,7 @@ User 10001 connected to 172.19.0.2:5432; user 10002 (another tenant's worker) wa
 
 ### 2. The credential
 
-- `GET /worker/tasks/:id/source` serves, to a worker that holds the task (`heldTask`), the one source its request names, resolved with `pathNow`, and no other: `{ connector, host, port, database, user, schema, ssl, password? }`. It is open to the `extract` and `describe-source` kinds only; any other kind is refused as `/connection` refuses one not about a connection.
+- `GET /worker/tasks/:id/source` serves, to a worker that holds the task (`heldTask`), the one source its request names, resolved with `pathNow`, and no other: `{ connector, host, port, database, user, schema, ssl, password? }`. It is open to the `extract`, `describe-source` and `read-source` kinds only (amended by 0024, 2026-12-07); any other kind is refused as `/connection` refuses one not about a connection.
 - **Its life is the task's.** The worker passes it to the task's process with the task, as it passes a bound connection today. Nothing is written to disk, and the process ends with the task. A source's password does not expire, so the bound is the task: once the task has ended, been failed as silent, or been taken by another worker, the route refuses.
 - **The audit log** says, for each serve: `data_source.served`, the source's path, the task's ID and kind, the model, and the worker's ID. Never the password, host or user.
 - **Failures are redacted** of the password, as a connection's values are (`taskValues` learns `request.source`).
@@ -135,7 +135,7 @@ interface SourceReader {
 - **A standalone worker** on the client's network reaches the source as any program there does. Nothing is opened.
 - **A managed worker on the worker host** already reaches public addresses. A source on one works as soon as its pool has a worker.
 - **A private address** (private, loopback, link-local, shared) is opened **per worker user**, as tried above:
-  - The lease (`POST /worker-host/lease`) carries `reach`: the host and port of each source bound in the tenant's workspaces.
+  - The lease (`POST /worker-host/lease`) carries `reach`: the host and port of each source bound in the tenant's workspaces whose pool is the leased worker's pool (decision 0024 §8). Amended by 0024 (2026-12-07).
   - The host resolves each name, keeps the addresses that fall inside the operator's **`WORKER_SOURCE_ALLOW`** (networks and names, set on the worker host as `WORKER_EGRESS_ALLOW` is), and puts them, with their port, in the set of the slot it starts the worker in.
   - It flushes the set when the worker exits, before the slot is swept and given to another tenant, and refills it at each refresh as it does the other sets.
   - Two tenants sharing a host never share a set: each worker's user has its own.
@@ -183,9 +183,7 @@ One map in `@volvel/manifest`, used by the worker (to build its conversions), by
 
 ### 7. What stays on the control plane
 
-In 0.11, unchanged, under decision 0001's named exception and the egress guard: apps' reads and writes of a source's rows, the list of its tables on its pages, its health checks, and scripts' `uses.sources` calls (`routes/worker.ts:1055`). They are short, are made for a person waiting, and reach a source the control plane can reach.
-
-A source the control plane cannot reach (one on the client's network, 0.12) cannot serve those. Moving them to the worker is 0.12's question (#414), when sources on workers' networks exist.
+Amended by 0024 (2026-12-07). For a source the instance reaches, unchanged: apps' reads and writes of its rows, the list of its tables on its pages, its health checks, and scripts' `uses.sources` calls (`routes/worker.ts:1185`), under decision 0001's named exception and the egress guard. For a source whose binding says only workers reach it, none of them: each is a task on a worker of its pool, read-only (decision 0024).
 
 ### 8. Change detection
 
@@ -231,9 +229,9 @@ The owner's decision on data sources becomes: "Apps' reads, table lists and heal
 | Question | Decision |
 | --- | --- |
 | A private source address on managed workers | Opened per tenant: for a worker's own user, for the sources bound in its own tenant, on their port, and only inside a new operator list on the worker host, `WORKER_SOURCE_ALLOW` (section 4) |
-| Apps' reads of a source | Stay on the control plane in 0.11 (section 7). Decided again in 0.12, for sources only a worker can reach |
+| Apps' reads of a source | Stay on the control plane in 0.11 (section 7). Decided again in 0.12, for sources only a worker can reach. Amended by 0024 (2026-12-07): decided in 0.12 (decision 0024): a source the instance reaches, on the control plane; one only workers reach, through them, read-only |
 | A timestamp without a time zone in an extract | Read as UTC unless the extract names a zone for that column, with a line in the deploy review (section 6) |
-| Where the pool is named | `worker:` on the `data_source` kind, as on a script |
+| Where the pool is named | `worker:` on the `data_source` kind, as on a script. Amended by 0024 (2026-12-07): `worker:` on the `data_source` kind, as on a script; a workspace's binding may name another pool for that workspace only, shown in the deploy review (owner, 2026-12-07) |
 | The source's password on a managed worker | Accepted (Consequences). The docs and the data source's binding screen advise binding a read-only user for extracts |
 | Defaults | 5,000 rows a fetch; 5 minutes for a statement and 5 minutes idle in a transaction on the source; the extract's limit is the model's run limit (`MODEL_STATEMENT_TIMEOUT_MS`); a 10-minute wait for a worker; a 30-second wait at deploy for a description |
 | Landing | Through decision 0016: an unlogged staging table, gzipped CSV chunks copied with `COPY`, the write queued at commit |

@@ -3,7 +3,7 @@
 Status: **accepted** by the owner, 2026-12-07, as written, with the CLI added (#612). See "Owner's decision" at the end.
 Date: 2026-12-07.
 Prompted by: #583, part of 0.12.0 (#414).
-Amends: decision 0001 (its inventory rows for data sources and its owner's decision on them) and decision 0018 (§1's pool, §2's route, §4's reach, §7 "What stays on the control plane", and its owner's decision on where the pool is named). The amendments are written out at the end, to be copied into those records.
+Amends: decision 0001 (its inventory rows for data sources and its owner's decision on them) and decision 0018 (§1's pool, §2's route, §4's reach, §7 "What stays on the control plane", and its owner's decision on where the pool is named). The amendments are written out at the end, and are applied in those records, each marked "Amended by 0024 (2026-12-07)".
 Builds on: decision 0018 (an extract reads its source on the tenant's worker: a task given one source for its life), decision 0023 (#582: source connectors, and the row layer's dialect, compiled on the control plane).
 
 ## Summary
