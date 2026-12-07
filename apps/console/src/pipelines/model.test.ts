@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  platformRename,
   replaceTableAt,
   settingOf,
   starterCodeModel,
+  starterExtract,
   starterModel,
   suggestedNames,
   tidyModel,
@@ -164,5 +166,54 @@ describe("a code model's body (#526)", () => {
     expect(body.source?.code).toContain("export default async function* (ctx: ScriptContext)");
     expect(body.source?.code).toContain('ctx.table("orders")');
     expect("sql" in body).toBe(false);
+  });
+});
+
+describe("an extract's body (#527)", () => {
+  test("has no SQL, and leaves out an empty list, a rename to itself and a zone of UTC", () => {
+    expect(
+      tidyModel({
+        sql: "",
+        extract: {
+          source: "old-records",
+          table: "visit",
+          columns: [],
+          rename: { fee_amt: "fee", visit_no: "visit_no", seen_at: " " },
+          zones: { seen_at: "UTC", logged_at: "Europe/Madrid" },
+        },
+      }),
+    ).toEqual({
+      extract: {
+        source: "old-records",
+        table: "visit",
+        rename: { fee_amt: "fee" },
+        zones: { logged_at: "Europe/Madrid" },
+      },
+    });
+  });
+
+  test("starts from its table copied whole, a column named as a table's own given another name", () => {
+    expect(
+      starterExtract({
+        source: "old-records",
+        table: "visit",
+        writeMode: "merge",
+        key: "id",
+        columns: ["id", "pet", "updated_at"],
+      }),
+    ).toEqual({
+      extract: {
+        source: "old-records",
+        table: "visit",
+        rename: { id: "visit_id", updated_at: "changed_at" },
+      },
+      writeMode: "merge",
+      mergeKey: ["visit_id"],
+    });
+    expect(starterExtract({ source: "s", table: "t", writeMode: "replace", key: "id" })).toEqual({
+      extract: { source: "s", table: "t" },
+    });
+    expect(platformRename("id", "Old Visits")).toBe("old_visits_id");
+    expect(platformRename("created_at", "x")).toBe("made_at");
   });
 });

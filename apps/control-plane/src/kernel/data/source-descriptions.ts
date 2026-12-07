@@ -106,7 +106,66 @@ onTaskEnded("describe-source", async (_kernel, task, outcome, db) => {
       )
       .execute();
   }
+  // Asked for the whole schema (the extract editor's Read the tables again, #527): a table read
+  // before and not found now is gone from the source, and kept as missing, so the check says so.
+  // A schema of more tables than a description holds says nothing of the ones past it.
+  if (!Array.isArray(task.request.tables) && tables.length < 500) {
+    let gone = db
+      .updateTable("data_source_description")
+      .set({ description: null, described_at: at, task_id: task.id })
+      .where("workspace_id", "=", task.workspace_id)
+      .where("source", "=", source);
+    if (asked.length > 0) gone = gone.where("table_name", "not in", asked);
+    await gone.execute();
+  }
 });
+
+/** A source table as a worker last read it, for the extract editor's list of a source's tables. */
+export interface ReadSourceTable {
+  name: string;
+  /** Null when the source was read and no longer has it. */
+  table: DescribedSourceTable | null;
+  at: Date;
+}
+
+/**
+ * Every table of a source a worker has read, in this workspace, or else in another of the
+ * tenant's (a clone, or a workspace promoted from), whose source should have the same tables.
+ */
+export async function readSourceTables(
+  db: Db | Trx,
+  at: { tenantId: string; workspaceId: string },
+  source: string,
+): Promise<ReadSourceTable[]> {
+  const rows = await db
+    .selectFrom("data_source_description")
+    .select(["workspace_id", "table_name", "description", "described_at"])
+    .where("tenant_id", "=", at.tenantId)
+    .where("source", "=", source)
+    .execute();
+  const here = rows.some((row) => row.workspace_id === at.workspaceId);
+  const found = new Map<string, ReadSourceTable>();
+  for (const row of rows) {
+    if (here && row.workspace_id !== at.workspaceId) continue;
+    const was = found.get(row.table_name);
+    if (was && was.at.getTime() >= row.described_at.getTime()) continue;
+    found.set(row.table_name, {
+      name: row.table_name,
+      table: (row.description as DescribedSourceTable | null) ?? null,
+      at: row.described_at,
+    });
+  }
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** How long the editor's read of a source waits for a worker before it is given up as unanswered. */
+export const EDITOR_READ_WAIT_MS = 30_000;
+/** The wait the editor's reads take, which a test may shorten. */
+export const editorReadWait = { ms: EDITOR_READ_WAIT_MS };
+
+/** What the editor says when no worker took its read of a source in time. */
+export const noWorkerForSource = (source: string, pool: string | null) =>
+  `No worker of the ${pool ? `"${pool}"` : "default"} pool answered in ${EDITOR_READ_WAIT_MS / 1000} seconds to read the data source "${source}". Start a worker for it, then try again.`;
 
 /**
  * What was last read of each source table: in this workspace, or else in another of the tenant's

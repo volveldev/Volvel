@@ -303,12 +303,23 @@ export async function sweepTasks(kernel: Kernel): Promise<number> {
 
 /** A task as the API shows it. */
 export function toTask(row: TaskRow) {
+  // A preview's rows of a data source are read with `data_source:read`, from its own route.
+  let result = row.result ?? null;
+  if (
+    row.kind === "describe-source" &&
+    result &&
+    typeof result === "object" &&
+    "sample" in result
+  ) {
+    const { sample: _sample, ...rest } = result as Record<string, unknown>;
+    result = rest;
+  }
   return {
     id: row.id,
     kind: row.kind,
     subject: row.subject,
     status: row.status,
-    result: row.result ?? null,
+    result,
     error: row.error ? { message: row.error.message } : null,
     createdAt: row.created_at.toISOString(),
     finishedAt: row.finished_at ? row.finished_at.toISOString() : null,

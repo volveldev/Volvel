@@ -29,6 +29,8 @@ export interface ModelGraphAnswer {
     inputs: { name: string; line: number; column: number; kind: "model" | "table" | "unknown" }[];
     /** `typescript` for a code model, whose inputs are its declared `reads` (decision 0017). */
     language?: "typescript";
+    /** For an extract (decision 0018): the data source's table it copies, its one input. */
+    source?: { path: string; table: string };
     draft?: boolean;
   }[];
   edges: { from: string; to: string; draft?: boolean }[];
@@ -183,6 +185,11 @@ export interface PipelineNode {
   // A model's.
   /** A code model (decision 0017): its rows come from code run on a worker. */
   code?: boolean;
+  /**
+   * A data source's table (decision 0018; #527): on an extract, the table it copies; on an input,
+   * the table it is, which a worker reads, not one of the workspace's.
+   */
+  dataSource?: { path: string; table: string };
   writeMode?: WriteMode;
   mergeKey?: string[];
   /** How it reads only new rows, when it does (decision 0019). */
@@ -222,6 +229,13 @@ export interface Pipeline {
 
 const edgeKey = (edge: { from: string; to: string }) => `${edge.from}\u0000${edge.to}`;
 
+/**
+ * A data source's table as a node of the graph: `old-records.visit`. A workspace's table or
+ * model path never has a `.`, so it is never taken for one.
+ */
+export const sourceNodeId = (source: { path: string; table: string }) =>
+  `${source.path}.${source.table}`;
+
 /** Every edge of a graph answer: from model to model, and from each table a model reads. */
 function allEdges(answer: ModelGraphAnswer): { from: string; to: string }[] {
   const models = new Set(answer.models.map((one) => one.path));
@@ -231,6 +245,8 @@ function allEdges(answer: ModelGraphAnswer): { from: string; to: string }[] {
       if (input.kind === "model" && models.has(input.name)) continue;
       edges.push({ from: input.name, to: model.path });
     }
+    // An extract's one input is its data source's table.
+    if (model.source?.table) edges.push({ from: sourceNodeId(model.source), to: model.path });
   }
   const seen = new Set<string>();
   return edges.filter((edge) => {
@@ -313,6 +329,7 @@ export function buildPipeline({
       readBy: [],
       writeMode: model.writeMode,
       ...(model.language === "typescript" ? { code: true } : {}),
+      ...(model.source ? { dataSource: model.source } : {}),
       ...(body.mergeKey ? { mergeKey: body.mergeKey } : {}),
       ...(body.incremental?.by ? { incremental: body.incremental } : {}),
       ...(body.incremental?.by && body.partition ? { partition: body.partition } : {}),
@@ -338,7 +355,27 @@ export function buildPipeline({
     }
   }
 
+  const sources = new Map(
+    [...deployed.models, ...(drafted?.models ?? [])]
+      .flatMap((one) => (one.source?.table ? [one.source] : []))
+      .map((source) => [sourceNodeId(source), source]),
+  );
   for (const edge of edges) {
+    const source = sources.get(edge.from);
+    if (!nodes.has(edge.from) && source) {
+      // A data source's table: read by a worker, never a table of the workspace.
+      nodes.set(edge.from, {
+        id: edge.from,
+        kind: "input",
+        folder: "",
+        rows: null,
+        place: null,
+        draft: null,
+        reads: [],
+        readBy: [],
+        dataSource: source,
+      });
+    }
     if (!nodes.has(edge.from)) {
       const table = tableOf.get(edge.from);
       nodes.set(edge.from, {

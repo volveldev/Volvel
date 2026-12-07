@@ -76,6 +76,22 @@ export interface ModelBody {
   freshness?: { withinSeconds: number };
   tests?: ModelTest[];
   renamedFrom?: string;
+  /** An extract's source table (decision 0018; #527): its rows are a data source's, read by a worker. */
+  extract?: ModelExtract | undefined;
+}
+
+/** An extract's source table, and how its columns are copied, as the `model` kind has it. */
+export interface ModelExtract {
+  /** The data source, by path. */
+  source: string;
+  /** Its table, in the schema the source is bound to. */
+  table: string;
+  /** The source's columns copied. Left out, every column a table can hold. */
+  columns?: string[] | undefined;
+  /** The derived table's name for a source column, by the source's name. */
+  rename?: Record<string, string> | undefined;
+  /** The time zone of a source column of times without a zone, by the source's name. UTC by default. */
+  zones?: Record<string, string> | undefined;
 }
 
 /** A change to some settings of a body: a setting given as nothing is taken out. */
@@ -103,9 +119,11 @@ export const MODEL_PATH = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/;
  */
 export function tidyModel(body: ModelBody): ModelBody {
   const code = isCodeModel(body);
-  // A code model has no SQL: the editor holds it as empty, and it is not saved (decision 0017).
-  const out = (code ? {} : { sql: body.sql }) as ModelBody;
+  const extract = isExtractModel(body);
+  // A code model and an extract have no SQL: the editor holds it as empty, and it is not saved.
+  const out = (code || extract ? {} : { sql: body.sql }) as ModelBody;
   if (body.description?.trim()) out.description = body.description.trim();
+  if (body.extract) out.extract = tidyExtract(body.extract);
   if (code) {
     out.language = "typescript";
     if (body.source) out.source = body.source;
@@ -162,6 +180,66 @@ export function tidyModel(body: ModelBody): ModelBody {
   if (body.tests && body.tests.length > 0) out.tests = body.tests;
   if (body.renamedFrom) out.renamedFrom = body.renamedFrom;
   return out;
+}
+
+/** Whether a body is an extract's: `extract: { source, table }` (decision 0018). */
+export const isExtractModel = (body: Pick<ModelBody, "extract">): boolean =>
+  body.extract !== undefined;
+
+/** An extract as it is saved: an empty list, rename or zone left out, and a rename to itself. */
+export function tidyExtract(extract: ModelExtract): ModelExtract {
+  const out: ModelExtract = { source: extract.source, table: extract.table };
+  if (extract.columns && extract.columns.length > 0) out.columns = extract.columns;
+  const rename = Object.entries(extract.rename ?? {})
+    .map(([from, to]) => [from, to.trim()] as const)
+    .filter(([from, to]) => to !== "" && to !== from);
+  if (rename.length > 0) out.rename = Object.fromEntries(rename);
+  // UTC is the default: said, it is left out.
+  const zones = Object.entries(extract.zones ?? {}).filter(([, zone]) => zone && zone !== "UTC");
+  if (zones.length > 0) out.zones = Object.fromEntries(zones);
+  return out;
+}
+
+/** The first body of a new extract: its source table, copied whole, and how its rows are written. */
+export function starterExtract(options: {
+  source: string;
+  table: string;
+  writeMode: WriteMode;
+  /** The source table's own key, for a merge. */
+  key?: string | null | undefined;
+  /** The source table's columns, by name: one named as a derived table's own is given another. */
+  columns?: readonly string[] | undefined;
+}): ModelBody {
+  const rename = Object.fromEntries(
+    (options.columns ?? [])
+      .filter((name) => (PLATFORM_COLUMNS as readonly string[]).includes(name))
+      .map((name) => [name, platformRename(name, options.table)]),
+  );
+  const key = options.key ? (rename[options.key] ?? options.key) : undefined;
+  return tidyModel({
+    sql: "",
+    extract: {
+      source: options.source,
+      table: options.table,
+      ...(Object.keys(rename).length > 0 ? { rename } : {}),
+    },
+    writeMode: options.writeMode,
+    ...(options.writeMode === "merge" && key ? { mergeKey: [key] } : {}),
+  });
+}
+
+/**
+ * A name for a source column named as a derived table's own column: the one the check suggests,
+ * `visit_id` for a table `visit`'s `id`, `changed_at` and `made_at`.
+ */
+export function platformRename(name: string, table: string): string {
+  if (name === "updated_at") return "changed_at";
+  if (name === "created_at") return "made_at";
+  const stem = table
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, "_")
+    .replace(/^[^a-z]+/, "");
+  return `${stem || "source"}_id`.slice(0, 55);
 }
 
 /** Whether a body is a code model's: `language: typescript` (decision 0017). */
@@ -274,6 +352,13 @@ export interface ModelCheckAnswer {
   /** The columns the SELECT gives, or null when only the database can say (a `*`). */
   columns: string[] | null;
   preview: { timeoutSeconds: number; mostRows: number };
+  /** For an extract (decision 0018): its source table as a worker last read it. */
+  extract?: {
+    describedAt: string | null;
+    columns: { name: string; source: string; type: string; sourceType: string; zone?: string }[];
+    /** What the deploy review will say of its types. */
+    lines: string[];
+  };
 }
 
 /** The names a problem suggests in place of a table that is not there: "Did you mean "a" or "b"?" */

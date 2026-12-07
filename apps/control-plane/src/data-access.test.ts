@@ -5,7 +5,12 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type Bundle, type BundleManifest, bundleDigest, type ModelBody } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { DESCRIBE_WAIT_MS, describeWait } from "./kernel/data/source-descriptions.js";
+import {
+  DESCRIBE_WAIT_MS,
+  describeWait,
+  EDITOR_READ_WAIT_MS,
+  editorReadWait,
+} from "./kernel/data/source-descriptions.js";
 import { checkWorkspaceModel } from "./kernel/models.js";
 import { pruneOnce } from "./kernel/retention.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
@@ -477,6 +482,119 @@ describe("an external Postgres database as a data source", () => {
     } finally {
       await deploy(bundle());
       await sql`drop table visit`.execute(there);
+    }
+  });
+
+  test("the extract editor reads a source's tables, and a few rows of one, through a worker (#527)", async () => {
+    const there = external.router.platform();
+    await sql`create table visit (visit_no int primary key, seen_at timestamp, fee_amt numeric(10,2), photo bytea)`.execute(
+      there,
+    );
+    await sql`insert into visit values (1, '2026-03-05 08:30:00.5', 12.50, null)`.execute(there);
+    // What the deploys above read (and the table they named that was not there) is left behind.
+    await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
+    const ended = async (taskId: string) => {
+      for (let i = 0; i < 200; i++) {
+        const task = (await alice.get(`${ws()}/tasks/${taskId}`)).body;
+        if (task.status === "succeeded" || task.status === "failed") return task;
+        await sleep(100);
+      }
+      throw new Error("the task did not end");
+    };
+    const previewed = async (body: object) => {
+      const asked = await alice.post(`${ws()}/extract-previews`, body);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(202);
+      await ended(asked.body.taskId);
+      return {
+        task: (await alice.get(`${ws()}/tasks/${asked.body.taskId}`)).body,
+        preview: (await alice.get(`${ws()}/extract-previews/${asked.body.taskId}`)).body,
+      };
+    };
+    try {
+      // The whole schema is read by a worker, and listed with what each column becomes.
+      const asked = await alice.post(`${ws()}/data-source-reads/erp`);
+      expect(asked.status).toBe(202);
+      expect((await ended(asked.body.taskId)).status).toBe("succeeded");
+      const read = (await alice.get(`${ws()}/data-source-reads/erp`)).body;
+      expect(read).toMatchObject({
+        bound: true,
+        pool: null,
+        schema: "public",
+        reading: null,
+        gone: [],
+        describedAt: expect.any(String),
+      });
+      const visit = read.items.find((one: Any) => one.name === "visit");
+      expect(visit.key).toBe("visit_no");
+      expect(visit.columns.map((one: Any) => [one.name, one.sourceType, one.type])).toEqual([
+        ["visit_no", "int4", "integer"],
+        ["seen_at", "timestamp", "timestamp"],
+        ["fee_amt", "numeric", "number"],
+        ["photo", "bytea", null],
+      ]);
+      expect(read.items.map((one: Any) => one.name)).toEqual(
+        expect.arrayContaining(["customers", "log", "visit"]),
+      );
+
+      // A few rows, with the extract's names and conversions, as the source's own text.
+      const { task, preview } = await previewed({
+        extract: { source: "erp", table: "visit", rename: { fee_amt: "fee" } },
+        rows: 5,
+      });
+      expect(preview).toMatchObject({ status: "succeeded", error: null, noWorker: false });
+      expect(preview.columns).toEqual([
+        { name: "visit_no", source: "visit_no", type: "integer" },
+        { name: "seen_at", source: "seen_at", type: "timestamp" },
+        { name: "fee", source: "fee_amt", type: "number" },
+      ]);
+      expect(preview.rows).toEqual([["1", "2026-03-05 08:30:00.5+00", "12.50"]]);
+      // The task's own route, read with `run:read`, does not carry the source's rows.
+      expect(JSON.stringify(task.result)).not.toContain("12.50");
+      const audit = (await alice.get(`/tenants/${tenant}/audit?action=data_source.sampled`)).body;
+      expect(JSON.stringify(audit)).toContain("visit");
+
+      // A source not set up here has nothing to read.
+      expect((await alice.post(`${ws()}/data-source-reads/elsewhere`)).status).toBe(409);
+      // Someone who may not read the workspace's sources is not given its rows.
+      expect((await bob.client.post(`${ws()}/data-source-reads/erp`)).status).toBe(403);
+
+      // A table gone since: the preview says so, and the table is listed as gone.
+      await sql`drop table visit`.execute(there);
+      const gone = await previewed({ extract: { source: "erp", table: "visit" } });
+      expect(gone.preview.status).toBe("failed");
+      expect(gone.preview.error).toMatch(/visit/);
+      expect((await alice.get(`${ws()}/data-source-reads/erp`)).body.gone).toEqual(["visit"]);
+      expect(
+        (
+          await alice.post(`${ws()}/extract-previews`, {
+            extract: { source: "erp", table: "visit" },
+          })
+        ).status,
+      ).toBe(409);
+
+      // With no worker to take it, the read is given up after the editor's wait, saying so.
+      worker.stop();
+      await working;
+      try {
+        const waiting = await alice.post(`${ws()}/data-source-reads/erp`);
+        editorReadWait.ms = 0;
+        const said = (await alice.get(`${ws()}/data-source-reads/erp`)).body.reading;
+        expect(said).toMatchObject({
+          taskId: waiting.body.taskId,
+          status: "failed",
+          noWorker: true,
+        });
+        expect(said.error).toBe(
+          'No worker of the default pool answered in 30 seconds to read the data source "erp". Start a worker for it, then try again.',
+        );
+      } finally {
+        editorReadWait.ms = EDITOR_READ_WAIT_MS;
+        worker = new Worker({ url, token: workerToken, claimWaitSeconds: 1 });
+        working = worker.run();
+      }
+    } finally {
+      await sql`drop table if exists visit`.execute(there);
+      await t.db.deleteFrom("data_source_description").where("workspace_id", "=", dev).execute();
     }
   });
 
