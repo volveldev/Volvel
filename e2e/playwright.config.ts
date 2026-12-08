@@ -86,11 +86,14 @@ export default defineConfig({
     baseURL: process.env.E2E_URL ?? "http://localhost:8080",
     viewport: { width: 1500, height: 1000 },
     actionTimeout: 20_000,
+    // Every failed attempt keeps its trace, the first one and its retry: a flake that fails
+    // only on a loaded runner is read from these, not reproduced (#646).
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  // A second go running at the same time (e2e/run.mjs) writes elsewhere: Playwright empties its
-  // output folder when it starts.
+  // `pnpm e2e` gives each of its goes a folder of its own (e2e/outputs.mjs, which CI uploads):
+  // Playwright empties its output folder when it starts. `results` is for a direct
+  // `playwright test -c e2e`.
   outputDir: process.env.E2E_OUTPUT ?? "results",
   projects: projects(),
 });

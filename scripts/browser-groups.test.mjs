@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { OUTPUT, RESULTS } from "../e2e/outputs.mjs";
 import {
   cut,
   E2E,
@@ -24,6 +25,35 @@ const COUNT = Number(
   )?.[1],
 );
 const specs = specFiles();
+
+describe("what a failing browser group keeps (#646)", () => {
+  const workflow = readFileSync(join(E2E, "../.github/workflows/ci.yml"), "utf8");
+  const upload = workflow.match(/name: browser-test-results-[^\n]*\n\s*path: ([^\n]+)/)?.[1];
+  const root = join(E2E, "..");
+
+  test("CI uploads the folder `pnpm e2e` writes into", () => {
+    expect(upload?.trim()).toBe(RESULTS);
+  });
+
+  test("each go writes into a folder of its own, inside the uploaded one", () => {
+    // A go empties its own folder when it starts: a shared one kept only the last go's.
+    const folders = Object.values(OUTPUT).map((one) => join(E2E, one));
+    expect(new Set(folders).size).toBe(folders.length);
+    for (const folder of folders) {
+      expect(folder.startsWith(`${join(root, RESULTS)}/`), folder).toBe(true);
+      // Outside e2e/, where a go side by side with it still lists its specs.
+      expect(folder.startsWith(`${E2E}/`), folder).toBe(false);
+    }
+  });
+
+  test("run.mjs gives each go its folder, in both ways of running", () => {
+    const run = readFileSync(join(E2E, "run.mjs"), "utf8");
+    expect(run).toContain("E2E_OUTPUT: OUTPUT.main");
+    expect(run).toContain("E2E_OUTPUT: OUTPUT.alone");
+    expect(run.match(/go\("main", mainEnv\)/g)).toHaveLength(2);
+    expect(run.match(/go\("alone", aloneEnv\)/g)).toHaveLength(2);
+  });
+});
 
 describe("browser groups cut by time", () => {
   test("CI's count of groups is read from ci.yml", () => {
