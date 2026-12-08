@@ -85,8 +85,6 @@ test("making an app at an address that is taken is refused, and the existing app
   // What was typed is kept, and no app was opened.
   await expect(dialog.getByLabel("Name")).toHaveValue("Sales");
   await expect(page).toHaveURL(/\/screens$/);
-  // DELIBERATE FAILURE (#646): proves a failing group uploads its traces. Reverted before merge.
-  await expect(page.getByText("This text is never on the page (#646)")).toBeVisible({ timeout: 2_000 });
 
   const after = await call(page, "GET", `${W}/drafts/screens/sales`);
   expect(after.revision).toBe(before.revision);
