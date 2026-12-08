@@ -39,3 +39,10 @@ Code as of branch `docs/270-assistant-docs-walks-measures`, 2026-12-02. Written 
 | Auto stops after 25 steps on one task, with its words and ASSISTANT_AUTO_STEPS | apps/control-plane/src/kernel/assistant/loop.ts:70, :337; apps/control-plane/src/kernel/assistant/words.ts:101; apps/control-plane/src/config.ts:379 | writer, code, 2026-12-02 | holds |
 | The question card: label, one button per answer, Your answer, Answer, Don't answer, and the four records | apps/console/src/assistant/Auto.tsx:213, :233, :247, :265, :269, :278, :291 | writer, code, 2026-12-02 | holds |
 | Turning Auto on in a chat is refused when a tenant admin turned it off: "A tenant admin turned Auto off for this tenant, so every change waits on a card for you." | apps/control-plane/src/routes/assistant-conversations.ts:251 | writer, code, 2026-12-02 | holds |
+
+
+## #602 (writer, 2026-12-08, commit `e9f99200`)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The assistant sets up a PostgreSQL, MySQL or SQL Server source | `kernel/assistant/binding-tools.ts:217`; `e2e/assistant.spec.ts` "#601: VetSupply's MySQL…", passed on the walk instance | writer, run | holds |

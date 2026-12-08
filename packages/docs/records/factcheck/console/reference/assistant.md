@@ -69,3 +69,10 @@ Code as of branch `docs/270-assistant-docs-walks-measures`, 2026-12-02. Written 
 | The empty-chat line in Auto | apps/console/src/assistant/AssistantPanel.tsx:507 | writer, code, 2026-12-02 | holds |
 | The question card's waiting lines and the stop lines for a question | apps/console/src/assistant/Auto.tsx:221; apps/control-plane/src/kernel/assistant/words.ts:81 | writer, code, 2026-12-02 | holds |
 | Auto is recorded as mode auto beside via assistant | apps/control-plane/src/kernel/assistant/tools.ts:44; apps/control-plane/src/kernel/assistant/loop.ts:238 | writer, code, 2026-12-02 | holds |
+
+
+## #602 (writer, 2026-12-08, commit `e9f99200`)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| `set_up_binding` sets up a PostgreSQL, MySQL or SQL Server source | `apps/control-plane/src/kernel/assistant/binding-tools.ts:217`; `e2e/assistant.spec.ts` "#601: VetSupply's MySQL is set up on a card…", passed on the walk instance | writer, run | holds |
