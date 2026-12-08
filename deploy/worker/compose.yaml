@@ -13,7 +13,7 @@ services:
   worker:
     # The worker's own image, of the instance's version: VOLVEL_VERSION in .env when the instance
     # is at another. Each release writes its version here.
-    image: volvel/worker:${VOLVEL_VERSION:-0.11.0}
+    image: volvel/worker:${VOLVEL_VERSION:-0.12.0}
     restart: unless-stopped
     init: true
     # A worker finishes the scripts it has before it stops, however long they run; Docker's 10

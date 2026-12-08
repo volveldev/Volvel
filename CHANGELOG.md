@@ -4,6 +4,415 @@ From 0.6.0 on, each version's entry is gathered from the changesets of the pull 
 
 Versions before 1.0 may change the API, the manifest format and the worker protocol. Each entry says what an operator and a tenant developer need to do.
 
+## 0.12.0, released 2026-12-08
+
+### For operators
+
+- **Workers say which databases they read.** A worker now names, when it asks for work, the
+  databases it can read data sources of, and a read of a source (an extract, or reading its tables)
+  is given only to a worker that reads that database. A worker older than 0.12 says nothing and is
+  given Postgres sources only, as before. The Workers page lists what each worker reads beside its
+  version, and so does the new `volvel workers --tenant <slug>`. When workers of a pool are online
+  and none of them reads a source's database, its reads wait, and the model run, the extract
+  editor, the source's page and the Workers page say so: "No worker of the pool "clinic" reads SQL
+  Server sources. Upgrade the worker to 0.12 or later."
+
+- **The worker reads MySQL.** Workers of this version say they read `mysql`, and are given MySQL
+  sources' extracts and table reads. A worker reaches the MySQL server's port (3306 unless the
+  binding names another); a managed worker on a private address does so only inside
+  `WORKER_SOURCE_ALLOW` on the worker host, or `EGRESS_ALLOW` for one beside the control plane.
+  The instance itself reaches a MySQL source it lists rows of, through its egress guard. MySQL is
+  always reached over TLS. A MySQL source may also be reached only by workers (`reach: workers`):
+  its Test, health and tables then go through a worker of its pool that reads MySQL.
+
+- **Workers read SQL Server.** A 0.12 worker names SQL Server among the databases it reads, and is
+  given SQL Server reads; it loads SQL Server's driver only for them. A worker older than 0.12 is
+  not given them, and the run says to upgrade it.
+- **A SQL Server only your workers can reach is read through them.** Set up with **Reached by**:
+  **Workers only** (and a pool, if not the default), its Test, health check and tables go through a
+  worker of that pool, and Volvel itself never connects to it, as with PostgreSQL and MySQL.
+- **Give the login read access only.** A login in `db_datareader` of the source's database is all
+  an extract and the source's page need. Allowing snapshot isolation on the database
+  (`ALLOW_SNAPSHOT_ISOLATION ON`) lets each extract read one moment of it.
+
+- **The client secret and the certificate stay on the instance.** The control plane asks Entra for
+  a token and gives a worker the token only. Each serve is audited as `data_source.served`, now
+  with how the source signs in, never the token. A failed task's message is cleaned of the token.
+- **The control plane reaches `login.microsoftonline.com` on port 443** for a source signed in to
+  as a service principal, through its egress guard. Nothing needs opening, unless the instance's
+  outbound traffic is filtered: then allow it. Only the public Azure cloud is reached.
+- **Workers need nothing new on their network.** A worker signing in as its own Azure identity
+  reaches its host's identity endpoint, as Azure gives it. The task's process is given only the
+  token, never the host's identity settings.
+
+- **A worker host opens a source only to the workers of its pool.** A managed worker is given
+  only the addresses of the sources its pool reads, inside `WORKER_SOURCE_ALLOW`: a source read by
+  another pool is no longer opened to it.
+- **A worker keeps one slot for short reads.** A worker of more than one slot keeps one for
+  reading a source's tables, testing a source and testing a connection, so a person's read never
+  waits behind a long extract or script. Run workers of this release with this control plane: an
+  older worker does not take the new reads, and a read waits for one that does.
+
+- A worker of this release reads a source for a script; a worker of an earlier release asked to do
+  so fails the read, saying to run a worker of the same release as the control plane.
+
+- **A worker has its own image.** Each release publishes `volvel/worker` beside `volvel/volvel`, at
+  the same version: the worker alone, running as `node`, with no control plane, console or
+  documentation in it. `deploy/worker/compose.yaml` runs it, with your instance's address in
+  `VOLVEL_URL` and the credential in a `worker-token` file readable by uid 1000; set
+  `VOLVEL_VERSION` when your instance is at another version. `VOLVEL_IMAGE` is no longer read
+  there: an `.env` that sets it can drop it. The command the Workers page shows when a credential
+  is made now starts this image with `docker run`, so it runs on any machine with Docker. See
+  "Run a standalone worker in another network".
+
+- **`SOURCE_SCHEMA_READ_HOURS`** (default 6) sets how often the tables extracts copy are read
+  again. Each read is one task per data source, on its workers, and two catalog statements on the
+  source. Versions are kept for 400 days, and at least the last 20 of each table.
+
+- **The Workers page lists each pool's data sources.** Each pool lists the data sources it reads,
+  by workspace, each linking to its page, with "only through it" for a source only that pool's
+  workers reach. A pool that reads data sources and has no worker online is marked, as a pool that
+  runs scripts is. A pool a data source names that nobody made is shown, as one a script names is.
+- **The queue says what its tasks are.** "Tasks for Volvel waiting too" counts them by kind:
+  reads of data sources, reads of their tables, extracts, connection tests, schema reads and alerts.
+- **The API says how many workers of a pool are online.** A data source binding's `workers` gains
+  `count` and `managed`; a worker pool gains `sources`.
+
+- **Fernhill reads a MySQL and a SQL Server.** The example's seed now makes VetSupply's catalog in
+  MySQL, bound as `vetsupply`, and Riverside's lab in SQL Server, bound as `lab` and reached only by
+  the clinic's worker, which the seed runs in Docker from the image `volvel/worker`. Their pipelines,
+  written in the repository under `vetsupply/` and `lab/`, run with the others, and `lab` is
+  backfilled through the worker. Start the dev stack's engines first:
+  `docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d mysql mssql`. Without
+  MySQL, SQL Server or Docker, the seed says which it skipped and leaves those pipelines out of the
+  deploy. `VETSUPPLY_ADMIN_URL`, `VETSUPPLY_FOR_INSTANCE`, `LAB_ADMIN_URL` and
+  `FERNHILL_WORKER_IMAGE` point it elsewhere. See "Set up the Fernhill example".
+
+- **Bind a client's database to a worker pool from a script.** With
+  `volvel sources bind <path> --reach workers --pool <name>`, the source is read only by workers
+  of that pool, read-only, and `volvel sources test` tells a CI job whether one of them reached it.
+
+### For tenant developers
+
+- **A data source says which database it is.** A data source's `connector` takes `postgres`,
+  `mysql` or `sqlserver` (`connector: mysql` in its YAML file, or
+  `defineDataSource({ connector: "mysql", … })`, which still means `postgres` when it is left
+  out). Any other value is refused by `volvel build` and the deploy, naming the three. The
+  console's editor of a data source has **What kind of database it is**.
+- **Each kind is connected with its own settings.** Under **Data sources**, a MySQL source has no
+  schema (its database is the schema) and is always encrypted, with a choice to check the server's
+  certificate; a SQL Server source signs in with a SQL login, takes a schema (`dbo` when empty) and
+  the instance's port, never an instance name. The port left empty is the kind's own: 5432, 3306
+  or 1433. The API (`PUT …/data-source-bindings/<path>`) checks the settings against the kind and
+  says which one in `connector`.
+- **A source whose kind changes is set up again.** When a source's definition is deployed as
+  another kind of database than it was connected for, its connection is not used until it is set
+  up again, and the list says so. A dev workspace deploys it with a warning; a promotion, or a
+  deploy to production, to a workspace that connected it as another kind is refused in words.
+  A stored password is dropped when the kind changes, as when the host does.
+- **Refusals name the choices.** A setting that must be one of a few values now says which, such
+  as `must be one of "postgres", "mysql", "sqlserver"`.
+
+- **MySQL data sources are read, read-only.** A `connector: mysql` source (MySQL 8.4 and later)
+  is used as a Postgres source is, except that Volvel does not write to it: **Test**
+  answers, its page lists its tables and views and pages, filters, sorts and searches their rows,
+  a widget or a query input lists them, and the assistant lists, describes, reads and counts them.
+  Add, Edit and Delete are not offered, and its page says why: "Volvel reads MySQL sources and does
+  not write to them." The API refuses a write in the same words (`source_read_only`).
+- **An extract copies a MySQL table** on the workspace's worker, in full, by watermark
+  (`incremental: { by, lookback }`) or as a backfill of a range, each read at one moment (a
+  consistent snapshot). Each MySQL type becomes a column by one map: `tinyint(1)` and `bit(1)` are
+  booleans, `decimal` a number, `datetime` a time read as UTC unless `zones:` names its zone (by
+  the same rule as Postgres on the days the clocks change), `timestamp` the moment MySQL keeps,
+  `set`, `time` and spatial types their text. A zero date (`0000-00-00`) is read as empty, and
+  binary and blob columns are left out; the deploy review says each. A `bigint unsigned` past
+  9223372036854775807 fails the run, naming the row's key. A MyISAM table is copied with a warning,
+  since it keeps no snapshot, and its run says `isolation: none`.
+- **MySQL's refusals are said in plain words**: a wrong password, no password, an unknown
+  database, a server that does not offer TLS, a certificate that cannot be checked (choose
+  "encrypt" to not check it), a table or column gone since the deploy.
+- **One code for a kind of database this version does not read.** `source_not_read` is gone:
+  Test, the table list and rows of a SQL Server source answer `source_unsupported`, as the row
+  layer does, and its setup is kept until the instance reads it.
+
+- **SQL Server sources are read.** A data source declared with `connector: sqlserver` and set up
+  with a SQL login is tested, browsed and copied by extracts, as a PostgreSQL source is. SQL Server
+  2017 and later. Its tables and rows show under **Data** › **Data sources**, with searches, sorts
+  and totals by day, week, month and year giving the answers Postgres gives on the same rows. It is
+  read-only: its page says "Volvel reads SQL Server sources and does not write to them.", and a
+  write through the API is refused with `source_read_only`.
+- **An extract reads SQL Server in one snapshot when the database allows it.** When the database
+  does not allow snapshot isolation, the extract reads row by row (read committed), and the run's
+  page, `volvel run` and the source's page say so, with the statement to ask its administrator
+  for: `ALTER DATABASE [<database>] SET ALLOW_SNAPSHOT_ISOLATION ON`. `snapshot.isolation` in a
+  pipeline run's answer says which way a run read.
+- **SQL Server's values arrive exactly.** `decimal` and `money` keep every digit, `bigint` every
+  digit, `bit` is a boolean, a `uniqueidentifier` is a UUID, and a `datetime2` or
+  `datetimeoffset` keeps the microsecond (its seventh digit is cut, never rounded). A time without
+  a zone is read in the extract's `zones` the way Postgres reads one: an hour that happens twice
+  is the later, an hour that is skipped is moved forward. Types with no equal in Volvel (`xml`,
+  `time`, `sql_variant`, `hierarchyid`, spatial types) arrive as their text; binary columns are
+  left out of extracts.
+- **A refused sign-in says why**: a wrong login or password, a database that does not exist or the
+  login may not open, a certificate that could not be checked, a server not reached at its port.
+
+- **SQL Server signs in with Microsoft Entra ID.** An Azure SQL Database, an Azure SQL Managed
+  Instance or a SQL Server joined to Azure Arc can be set up with an Entra service principal, by
+  a client secret or by a certificate, as well as with a SQL login. Set it through the API:
+  `signIn: { kind: "entra-secret", tenantId, clientId }` or `{ kind: "entra-certificate",
+  tenantId, clientId }`, with the client secret, or the certificate and its unencrypted private
+  key as PEM, as the binding's `password`. A certificate's thumbprint and end date are read from
+  it and listed with the binding. **Change** on the source keeps its Entra sign-in as it is.
+- **Or as the worker's own Azure identity.** On a source reached by workers only, `signIn: { kind:
+  "azure-identity" }` (with the `clientId` of a user-assigned identity) signs in as the managed
+  identity of the Azure VM, AKS pod or Container App the worker runs on. Nothing is stored. A
+  managed worker says it has none.
+- **Test says what went wrong**: a tenant that does not exist, an app the tenant does not have, a
+  wrong or expired client secret, a certificate Entra does not take or that ran out, a principal
+  the database has no user for (with the `CREATE USER … FROM EXTERNAL PROVIDER` to run), and a
+  worker host with no Azure identity.
+- **A server that takes only Windows accounts** is now told to allow a SQL login or, if it is in
+  Azure or joined to Azure Arc, to give Volvel an Entra sign-in. Windows sign-in (NTLM or
+  Kerberos) is not offered.
+
+- **A data source can be reached by workers only.** A database on a client's own network, which
+  only a worker inside that network reaches, is connected with **Reached by: Workers only** under
+  **Data sources** (or `reach: "workers"` on `PUT …/data-source-bindings/<path>`, or the
+  assistant's set-up card). Volvel then never connects to it itself: its **Test**, its health
+  check and its tables are asked of a worker of its pool, and it is read-only. Its page shows its
+  tables as a worker last read them, with when, and **Read the tables again**. Adding, changing or
+  deleting its rows is refused (`409 source_read_only`), from the console, the API and scripts
+  alike.
+- **No worker online is said at once.** With no worker of the source's pool seen in the last
+  minute, **Test** answers at once, naming the pool and when one was last seen
+  (`503 no_worker`), instead of "could not be reached". Otherwise it waits up to 30 seconds for a
+  worker. Its health is **Not checked**, not failing, while none is online, and scheduled checks
+  do not pile up meanwhile.
+- **A workspace can name its own pool for a source.** **Worker pool** on a source's connection
+  (`pool` in the API) is the pool of workers that reads it in that workspace, for its extracts
+  too, over the `worker:` its definition names: dev's source on the office network, production's
+  at the clinic. A deploy says when a workspace's connection names another pool than the
+  definition, and warns when no worker of that pool has ever connected.
+
+- **A source only workers reach shows its rows.** The page of a data source reached by workers
+  only now browses its rows, sorted, filtered and paged as any source's, each read by a worker of
+  its pool on the database's own network. A dashboard widget, a query input and the assistant read
+  it the same way. It stays read-only: no row is added, changed or deleted (`409
+  source_read_only`).
+- **No worker online is said at once.** With no worker of the pool seen in the last minute, the
+  page, a widget and the assistant say so at once, naming the pool (`503 no_worker`). Otherwise a
+  read waits up to 30 seconds for a worker, and past a second the page says it is asking one.
+- **Reads are shared and kept short.** Identical reads in the same 30 seconds share one worker's
+  answer, after each person's access is checked. A worker gives at most 200 rows and 256 KB at a
+  time, and cuts a value past 16 KB, saying so. The rows it read are erased 30 seconds after the
+  read ends. Each read is in the audit log as `data_source.served`.
+- **A column gone since the tables were read is named.** A read that names a column or table
+  that is no longer in the database says so (`409 source_changed`), and the page offers **Read the
+  tables again**.
+
+- **A script reads a data source reached by workers only.** `ctx.source("lab").table("results")`
+  with `find` and `get` now works for a source whose connection says only workers reach it, such
+  as a database on a clinic's own network. Each read is asked of a worker of the source's pool,
+  whatever pool the script runs on, and the script gets the same rows it would from a source
+  Volvel reaches itself. The script's own process is never given the source's password. `find`
+  gives at most 200 rows at a time; page with `offset`. Before, such a read was refused.
+- **Only read.** `insert`, `insertMany`, `update` and `delete` on such a source are refused before
+  anything reaches it (`409 source_read_only`), and `aggregate` is refused with words that say to
+  read the rows with `find`.
+- **Said when no worker is there.** With no worker of the source's pool seen in the last minute,
+  the read fails at once, naming the pool and when one was last seen. Otherwise it waits up to 30
+  seconds, and a read still waiting after a second says so in the run's log: "Waiting for a worker
+  of the "clinic" pool to read "lab"."
+- **A run that failed reading a data source says so.** Its page's suggestion names the data source
+  and what to do (start a worker of its pool, only read its rows, or check it under Data sources),
+  instead of "The service failed on its side".
+- **Audited.** Each time a worker is given the source for a script's read, the audit log's
+  `data_source.served` names the run and the script, never the password.
+
+- **A data source's tables keep a history.** Each time a worker reads a source's table (at a
+  deploy, at each extract run, every 6 hours for the tables extracts copy, and when someone asks
+  to read it again) Volvel keeps a new version when the table changed: a column added, dropped or
+  retyped, a column that may now be empty, a new key, the table gone or back. A read that finds
+  nothing new keeps nothing. `GET …/data-source-schemas/<source>` and `volvel sources <source>`
+  show each table's columns as last read and its changes, newest first.
+- **A change that would break an extract is found before its run fails.** When a column an
+  extract copies is gone or now holds another kind of value, Volvel checks the SQL models
+  downstream against the changed table and names the ones that break, in Postgres's own words.
+  The finding is sent once through the workspace's failure alert, and shows in the editor of the
+  extract and of each model it breaks, and in the deploy review. A widening the table already holds,
+  such as `integer` to `bigint` or `varchar(40)` to `varchar(80)`, is shown in the history as a
+  note and breaks nothing. Deploying the extract again takes the change and closes the finding.
+- **`volvel sources`** lists the workspace's data sources and the changes found in them, and
+  `volvel sources read <source> [--table <name>]` asks a worker to read again and waits for it.
+
+- **SQL Server's sign-in is chosen in the console.** Connecting or changing a SQL Server source
+  now asks **Sign in with**: a SQL login, a Microsoft Entra service principal with a client secret
+  or with a certificate, or, on a source only workers reach, the worker's own Azure identity. Each
+  shows its own fields: the directory (tenant) ID and application (client) ID, checked as you
+  save; the client secret; the certificate, chosen as a PEM file and then listed by its
+  thumbprint and end date. Nothing is set through the API alone any more.
+- **One form binds a source everywhere.** Data sources' **Connect database**, a row's **Connect**,
+  **Change** and **Set up again**, and the extract editor's source that is not set up yet use the
+  same fields for each kind of database. The extract editor connects the source in place, and the
+  pipeline graph's "not set up" link opens the Connect form with the source in.
+- **MySQL and SQL Server say they are read.** Their form starts with "Volvel reads MySQL sources
+  and does not write to them", the definition editor says the same, and a script's choice of
+  sources marks them read-only.
+- **A change that drops the stored password says so first.** Changing the host, port, user, way
+  of signing in, Entra tenant or app, or turning the certificate check off shows, before saving,
+  what changed and what to type again.
+- **A stored secret says who set it, and when.** In **Change**, a source's stored password or
+  client secret shows "Stored · set … by …" with **Replace**, as every other stored secret does,
+  and a stored certificate adds who set it to its thumbprint and end date. The list's
+  **Password** column is now **Secret**, and names what is stored: a password, a client secret,
+  a certificate, or none needed for the worker's Azure identity.
+
+- **A data source's page says what the source is, what reads it, and how its last copy went.**
+  Beside its name, Data › Data sources › a source now shows its state and its last copy (when, how
+  it ended, and which extract, a link to the run). **More about it** opens the rest: its kind of
+  database and whether it is kept in the repository or the console, where it points with whether
+  the connection is encrypted, and whether this instance or the workers of a pool reach it. Its
+  rows keep their place at the top; a read-only table says why under them, by the count, and the
+  link back to the list is the breadcrumb's **Data sources**.
+- **Each table has Rows, Schema and history, and Extracts.** Schema and history shows the table's
+  columns as a worker last read them, with the type each becomes, when it was read and what asked,
+  a button to read that table again, and each change found in it, newest first. Extracts lists the
+  extracts that copy it and the source's other tables: what starts each, its last copy (rows read
+  and written, the window it read, whether the read was one moment), why it failed, and how many
+  models are downstream, which opens the pipeline graph there. The view and the table are in the
+  address, so a reload, Back or a shared link opens the same place.
+- **A change in a source that breaks an extract is said on the source's page**, at the top and on
+  the table, in the same words as the extract's and the model's editors and the pipeline graph,
+  with the extract and the models it breaks to open. The Data sources list marks such a source, and
+  names every source's kind of database, PostgreSQL included.
+- `GET …/models/status` gives, for an extract's last run, the source rows it read and how
+  (`snapshot`), and for an incremental model's last run the window it read (`window`).
+- **Used by, on the Data sources list, counts the extracts that copy a source.** It used to say
+  "Nothing deployed uses it" for a source only extracts read. `GET …/references?kind=data_source`
+  now lists each extract as a model that copies one of the source's tables.
+- **An empty cell in a table's rows is readable.** The word "empty" in a cell with no value was
+  too faint to read against the page; it is now as strong as the other quiet text.
+
+- **A data source says which pool reads it.** The list of data sources and a source's page say
+  "Read by workers of the "clinic" pool · 1 online", or since when no worker of it is online. The
+  pool links to its row on the Workers page. A source Volvel reaches itself, whose extracts run on
+  a pool other than the default, says so too.
+- **Waiting for a worker is said the same everywhere.** Test, a source's table list, a page of its
+  rows, a dashboard widget and the extract editor say "Asking a worker of the "clinic" pool…" once
+  a read has waited a second. When no worker answers, they say so with what to do: start one, with
+  a link to the pool, or try again. The tables still shown are given with their age.
+- **"No worker" is said once on a source's page.** Right after a source is set to be read by a
+  pool with no worker online, its table list and its rows both waited on one: the page now says it
+  once, and **Try again** asks both again.
+- **A worker that could not reach the database says so.** The database's own words (cannot
+  connect, refused) are shown with "A worker of the "clinic" pool tried to read …", so it is clear
+  the worker, on its own network, tried.
+
+- **The assistant sets up MySQL and SQL Server sources.** Ask it to connect a MySQL or SQL Server
+  database and its card shows that database's own fields and default port. You type the password,
+  client secret or certificate on the card, never in the chat. The card then says what the
+  connection check found.
+- **Its extract drafts say what the deploy review will say.** When the assistant drafts an
+  extract, its card and its answer list the deploy review's notes on the copied columns, in the
+  extract editor's words. For example, a time without a time zone is read as UTC unless
+  `zones:` names its zone.
+- **It says when it is waiting for a worker.** When the assistant reads a source that only a
+  worker can reach, its line in the chat says which pool it is asking. If no worker of that pool
+  is online, it says so once and doesn't ask again until you tell it a worker is running.
+- **It won't try to change rows Volvel only reads.** For a MySQL or SQL Server source, or one that
+  only a worker can reach, the assistant says why the rows can't be changed, in the words the
+  source's page uses. It doesn't draft a script that would be refused.
+- **It explains a change in a source that breaks an extract.** Ask why an extract failed, or what
+  changed in a database. The assistant says what changed and when, which extract and models it
+  breaks, and the fix, as the source's page says it. Its answer links to the extract, the models
+  and the source's table.
+
+- **A time without a zone can be given its zone, whatever the database.** The extract editor
+  offered **Time zone of <column>** only for a PostgreSQL `timestamp`. It now offers it for every
+  time a source keeps without a zone: a MySQL `datetime`, and a SQL Server `datetime2`, `datetime`
+  or `smalldatetime`. A MySQL `timestamp` or a SQL Server `datetimeoffset` is a moment already, and
+  is not offered one. `GET …/data-source-reads/<source>` says which columns these are, as `zone`.
+- **New pages for the new sources.** "Connect a MySQL or SQL Server database as a data source",
+  "Read a source only your own workers reach", "Data source kinds and types" (each kind's settings
+  and what each of its column types becomes), "Data source schema history" and "How a data source
+  is read" are in the documentation.
+
+- **Set up a data source from a terminal or CI.** `volvel sources bind <path>` sets where a data
+  source points in a workspace, as Connect and Change do in the console: PostgreSQL, MySQL or SQL
+  Server, each with its own settings, and `--reach workers --pool <name>` for a database only
+  your workers reach. Run it again to change only the settings you give. `volvel sources test`
+  tests it and exits 1 when it is not reached, or 5 when no worker of its pool is online.
+  `volvel sources unbind` removes it, after saying which extracts copy it. Each takes `--json`.
+- **A secret never goes on the command line.** A password, a client secret or a certificate is
+  read from standard input (`--password-stdin`), a file (`--password-file`, `--certificate-file`),
+  an environment variable `--password-env` names, or asked for at the terminal without being
+  shown. It is never printed.
+
+- **A model's test can be a rule written in SQL.** A test of `type: sql` is a SELECT of the rows
+  that break a rule, reading the run's rows as `this`: `select … from this where completed > visits`.
+  When it gives a row, the run ends "Tests failed" and keeps nothing, so readers keep the last good
+  rows. The run's page and `volvel run` say the test's name, what it means, how many rows broke it
+  and the first 20 of them. `volvel build`, every deploy and the console's editor check its SQL as
+  a model's, and the deploy has Postgres describe it. In the console, choose **A rule in SQL** under
+  a model's **Tests**. See "Hold a model's rows to a rule".
+
+- **An extract's run reads its source as its deploy read it.** A run used to take its columns and conversions from the newest read of the source table, so a column retyped at the source and read again by the extract editor could land values of the wrong kind into the table the deploy made. A run now reads, converts and checks the columns as the deploy that built the table read them, and fails with "gone or changed since the last deploy" until a deploy takes the change.
+- **A column retyped to one its table holds the same way still runs.** The run's check compares what each column becomes in the table, not the source's name for its type: an `int4` that becomes `int8`, or a `varchar` that becomes `text`, no longer fails the run.
+- **"Deploy again to read its columns" reads them.** After a run fails on a changed source table, the next deploy reads the table again, even when the extract itself did not change.
+
+- **Reading a large source's tables no longer fails.** "Read the tables again" in the extract
+  editor used to fail for a schema of more than about 250 tables, because the worker's answer was
+  too large. A worker now lists the schema's tables by name first, then reads their columns in
+  parts of at most 200 tables, and the editor waits for every part. Tables gone from the source
+  are found from the full list, at any size.
+
+- **An extract's preview answers about half a second sooner.** A worker's task that reads a data
+  source (a preview, an extract's run, or finding a source's tables) no longer loads the whole
+  definitions package before it connects: a 50-row preview took about 540 ms on the worker, and
+  now takes about 135 ms.
+
+- **A run's page says what that run read, not that it copied the whole table.** In 0.11, the
+  **Writes** line of an incremental extract's run said "Copies the whole table each run", even
+  when it copied only the rows in its watermark window. Now it says the column it read by, the
+  lookback and the key it merged on, as in "Copies the rows whose `changed_at` is past the last
+  copy, looking back 1 day, merged on `visit_no`." The window it read is on the **Rows read**
+  line below. A full extract still says "Copies the whole table each run".
+- **An incremental SQL model's run says it replaced its window.** It no longer says "Replaces
+  all rows". A partitioned model's run names the whole periods it rewrote, as in "Rewrites whole
+  months: November and December 2026", and a backfill's slice names its own. A first run and a
+  full refresh still say they read every row.
+- **A run is said as it ran.** Each run now keeps the merge key, the column it read by, the
+  lookback and the partition grain it ran with. Its page and `volvel run` say these, even after
+  the model is changed. The API's model run has them in `reads`. A run made before this release
+  kept none of them, so its page says "its key" and gives no lookback.
+- **`volvel run` says the lookback and the key.** An incremental model's line reads, for example,
+  "Read changed_at from … to …, looking back 1 day. Merged on visit_no."
+
+- **Enter in the SQL editor starts a new line, and keeps the word you typed.** The list of
+  completions used to take its first entry on Enter, so a finished `visits` became
+  `visit_requests`. Now the list opens with nothing chosen: Enter ends the line, Tab takes the
+  first entry, and the arrow keys choose one that Enter then takes. Ctrl+Space still opens the
+  list with its first entry chosen. This is the same in a model's SQL, a model's SQL tests, a
+  query, and a widget's query.
+
+- **The assistant's line for a source with no worker says only what you need.** When the
+  assistant reads a source only workers reach and no worker of its pool is online, what came back
+  on its tool line says that no worker of the pool is online, and to start one. It no longer
+  carries the note to the assistant not to read the source again, which the assistant still
+  follows: it tells you once, and waits until you say a worker is running.
+
+- **A question sent from higher up in a chat shows its answer.** When you had scrolled up in the
+  assistant's chat and then sent a message, the chat moved to your message but stopped following
+  there, so the reply arrived out of sight below "Jump to latest". The chat now keeps to its end
+  until the reply has ended, as it does when you send from the end. Scrolling up still lets go.
+
+- **A run that ends just as you open it shows that it ended.** A run's page, the run drawer and
+  a flow step's run could show a run as running until a reload when it ended between the page
+  reading the run and reading its log: the page took the log's "done" as the run's and stopped
+  asking, while still showing the state read before. This was most often seen on "Run the failed
+  run again", whose new run is opened as it starts. The page now reads the run once more and
+  shows how it ended.
+
 ## 0.11.0, released 2026-12-07
 
 ### For operators
