@@ -237,6 +237,13 @@ describe("an extract's run on the worker", () => {
       watermark: "2026-01-02 00:30:00+00",
     });
     expect(next.snapshot.rows).toBe(63);
+    // The key and the lookback it read with, kept on the run (#625).
+    expect(next.reads).toEqual({
+      key: ["visit_no"],
+      by: "changed_at",
+      lookback: "1 hour",
+      partition: null,
+    });
     expect(next.rows).toMatchObject({ given: 63, inserted: 1, updated: 1, deleted: 0 });
     const after = await rowsOf("old_records_reader");
     expect(after.find((row) => row.visit_no === 7)?.fee_amt).toBe(99);
@@ -249,6 +256,8 @@ describe("an extract's run on the worker", () => {
     expect(full.pipelineRun.status, JSON.stringify(full.modelRuns)).toBe("succeeded");
     const fresh = runOf(full, "old_records_reader");
     expect(fresh.writeMode).toBe("replace");
+    // A full refresh writes as a replace: it merged on no key.
+    expect(fresh.reads).toMatchObject({ key: [], by: "changed_at" });
     expect(fresh.window.from).toBeNull();
     expect(fresh.rows).toMatchObject({ given: 300, inserted: 300, deleted: 301 });
     expect((await rowsOf("old_records_reader")).some((row) => row.visit_no === 2)).toBe(false);

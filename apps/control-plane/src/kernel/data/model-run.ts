@@ -2,6 +2,7 @@ import {
   CompiledQuery,
   type DataStore,
   type LandingColumn,
+  type ModelRunReads,
   type ModelRunStatus,
   newId,
   sql,
@@ -116,6 +117,21 @@ export interface NewModelRun {
   status?: "waiting" | "queued";
 }
 
+/**
+ * How a run of the model reads and writes, as its definition says now (#625): kept on the run, so
+ * its page says what it did, not what the model says later. A full refresh writes as a replace,
+ * so it has no key, except a history's (decision 0020 §11). Only a SQL model is partitioned
+ * (decision 0021): an extract's and a code model's rows are landed whole.
+ */
+export function runReadsOf(body: ModelBody, mode: ModelWriteMode): ModelRunReads {
+  return {
+    key: mode === "merge" || mode === "history" ? [...(body.mergeKey ?? [])] : [],
+    by: body.incremental?.by ?? null,
+    lookback: body.incremental?.lookback ?? null,
+    partition: body.sql !== undefined && body.incremental && body.partition ? body.partition : null,
+  };
+}
+
 /** Records a run of a deployed model, to be run by `runModel`. Refused for a model not deployed. */
 export async function createModelRun(kernel: Kernel, run: NewModelRun): Promise<string> {
   // Followed through a rename, as a script's or a flow's path is: the run is of the model as it is now.
@@ -141,6 +157,12 @@ export async function createModelRun(kernel: Kernel, run: NewModelRun): Promise<
       job_id: null,
       waiting_for: null,
       write_mode: (model.body as unknown as ModelBody).writeMode ?? "replace",
+      reads: JSON.stringify(
+        runReadsOf(
+          model.body as unknown as ModelBody,
+          (model.body as unknown as ModelBody).writeMode ?? "replace",
+        ),
+      ),
       statement: null,
       started_at: null,
       finished_at: null,
@@ -205,6 +227,7 @@ export async function runModel(kernel: Kernel, runId: string, landed?: { session
         // Landed rows' inputs were marked when their code was queued (decision 0017 §3).
         ...(session ? {} : { input_marks: JSON.stringify(prepared.marks) }),
         write_mode: prepared.mode,
+        reads: JSON.stringify(prepared.reads),
       })
       .where("id", "=", runId)
       .execute();
@@ -416,6 +439,8 @@ interface Partitioned {
 interface Prepared {
   /** The model run, named in the write's own transaction (decision 0014 §3). */
   runId: string;
+  /** How it reads and writes, as the definition it runs says (#625), kept on the run. */
+  reads: ModelRunReads;
   workspaceId: string;
   /**
    * How it writes when it reads every row: a full refresh replaces, whatever the model's mode,
@@ -778,6 +803,12 @@ async function prepare(
   return {
     runId: run.id,
     workspaceId: run.workspace_id,
+    reads: {
+      key: key.map((column) => column.name),
+      by: body.incremental?.by ?? null,
+      lookback: body.incremental?.lookback ?? null,
+      partition: partition?.grain ?? null,
+    },
     mode,
     table,
     catalog,

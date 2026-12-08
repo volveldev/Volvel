@@ -15,7 +15,14 @@ import { rangeOf, slicesOf } from "../backfill.js";
 import { onTaskEnded, queueTask, type TaskOutcome, type TaskRow } from "../execution/tasks.js";
 import type { Kernel } from "../kernel.js";
 import { afterLandingAttempt, failLanding, type LandedRows } from "./landing.js";
-import { boundsOf, lookbackOf, modelTarget, RunStopped, sliceBounds } from "./model-run.js";
+import {
+  boundsOf,
+  lookbackOf,
+  modelTarget,
+  RunStopped,
+  runReadsOf,
+  sliceBounds,
+} from "./model-run.js";
 import {
   builtFrom,
   describedTable,
@@ -259,6 +266,8 @@ export async function startExtract(
         .updateTable("model_run")
         .set({
           snapshot: JSON.stringify({ source, table, at: null, rows: null }),
+          // How its worker reads, as the extract says now (#625): its page says what it did.
+          reads: JSON.stringify(runReadsOf(body, run.write_mode)),
           ...(window
             ? {
                 window_by: window.by,

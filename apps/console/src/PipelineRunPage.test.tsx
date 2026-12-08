@@ -277,6 +277,7 @@ test("an incremental model's run says which rows it read and the highest value i
           path: "sales/rows",
           table: "sales/rows",
           writeMode: "merge",
+          reads: { key: ["order_id"], by: "changed_at", lookback: "2 days", partition: null },
           rows: { given: 3, inserted: 1, updated: 1, deleted: 0, read: { orders: 3 } },
           window: {
             by: "changed_at",
@@ -299,7 +300,11 @@ test("an incremental model's run says which rows it read and the highest value i
   show(<PipelineRunPage root={root} link={link} id="p1" modelRunId="m1" />);
   const panel = await screen.findByRole("region", { name: /sales\/rows/ });
   expect(within(panel).getByText("Rows read")).toBeTruthy();
-  expect(within(panel).getByText("changed_at")).toBeTruthy();
+  // Its sentence says how this run read, with the key and lookback it kept (#625).
+  expect(panel.querySelector("[data-run-read]")?.textContent).toBe(
+    "Merges on order_id. Reads only new rows by changed_at, looking back 2 days.",
+  );
+  expect(within(panel).getAllByText("changed_at")).toHaveLength(2);
   // Times are shown in the reader's zone, from the instant Postgres wrote.
   const times = within(panel)
     .getAllByRole("time")

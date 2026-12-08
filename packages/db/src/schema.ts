@@ -895,6 +895,21 @@ export interface ExtractSnapshot {
   rows: number | null;
 }
 
+/**
+ * How a model's run read and wrote, as its definition said when the run started (#625): a run's
+ * page says what the run did from it, not from today's definition.
+ */
+export interface ModelRunReads {
+  /** The merge key, or a history's key; empty for a replace or an append. */
+  key: string[];
+  /** The column an incremental model reads new rows by; null for a model that reads every row. */
+  by: string | null;
+  /** Its lookback as the model said it ("2 days", 1000); null when not incremental or left out. */
+  lookback: string | number | null;
+  /** A partitioned model's grain (decision 0021); null for one that is not partitioned. */
+  partition: "day" | "week" | "month" | null;
+}
+
 export interface ModelRunTable {
   id: string;
   tenant_id: string;
@@ -951,6 +966,8 @@ export interface ModelRunTable {
    * source's clock at the snapshot and the rows it gave. Null for a model that is not an extract.
    */
   snapshot: ColumnType<ExtractSnapshot | null, string | null | undefined, string | null>;
+  /** How it read and wrote, as its definition said when it started (#625). Null before 0.12. */
+  reads: ColumnType<ModelRunReads | null, string | null | undefined, string | null>;
   error: ColumnType<
     {
       code: string;

@@ -263,6 +263,8 @@ describe("runs by partition", () => {
     const [ran] = (await detail(started.id)).modelRuns;
     // The highest day, the 31st, less 2 days is the 29th: its month starts on the 1st.
     expect(ran.window).toMatchObject({ by: "day", from: "2026-03-01" });
+    // Its grain and lookback, kept on the run, so its page names the months it rewrote (#625).
+    expect(ran.reads).toEqual({ key: [], by: "day", lookback: "2 days", partition: "month" });
     expect(ran.rows).toMatchObject({ given: 31, inserted: 31, deleted: 31 });
     const after = await partitions("pt/monthly", Q1);
     const march = (after.partitions as Any[]).find((one) => one.starts === "2026-03-01");

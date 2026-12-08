@@ -17,6 +17,7 @@ import { Button, Notice } from "@volvel/ui";
 import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ApiError } from "../api.ts";
+import { dayWords, MONTHS } from "../pipelines/runs.ts";
 import { Link } from "../router.tsx";
 import { PermissionTo } from "./Can.tsx";
 import { count, counted, listOf, roughlyCounted } from "./format.ts";
@@ -510,6 +511,156 @@ export function historyWritten(rows: {
   return parts.length === 0 ? "No version changed." : parts.join(" ");
 }
 
+/** A partitioned model's grain (decision 0021): its window covers whole partitions. */
+export type PartitionGrain = "day" | "week" | "month";
+
+/**
+ * How a run read and wrote, as its model said when it started (#625), kept on the run: a run's
+ * page says what it did from this, never from today's definition. Null for a run made before 0.12.
+ */
+export interface ModelRunReads {
+  key: readonly string[];
+  by: string | null;
+  lookback: string | number | null;
+  partition: PartitionGrain | null;
+}
+
+/** What one run read, for the sentence said of a run rather than of a model (#625). */
+export interface RunRead {
+  /** As the run kept it; null or left out for a run made before 0.12, said without it. */
+  reads?: ModelRunReads | null | undefined;
+  /** The rows it read by its `by`: a window, or `from` null for every row. Null for a full read. */
+  window?: { by: string; from: string | null; to: string | null } | null | undefined;
+  /** A backfill's slice: it reads its days alone, with no lookback (decision 0019 §6). */
+  slice?: boolean | undefined;
+}
+
+const DAY_MS = 86_400_000;
+const utcDay = (value: string): Date => new Date(`${value.slice(0, 10)}T00:00:00Z`);
+const isoDay = (at: Date) => at.toISOString().slice(0, 10);
+// A UTC day in the words a backfill's range and the partition grid use (`dayWords`, `MONTHS`).
+const monthYear = (at: Date) => `${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+const dayMonthYear = (at: Date) => dayWords(isoDay(at));
+
+/**
+ * The whole partitions a window covers (decision 0021 §3), as a person says them, and how many:
+ * "November and December 2026", "1 to 7 December 2026", "the weeks of 23 and 30 November 2026".
+ * `to` is not included: a date's is the day after the last, a time's is when the run started.
+ */
+export function partitionsCovered(
+  from: string,
+  to: string | null,
+  grain: PartitionGrain,
+): { words: string; count: number } {
+  const first = utcDay(from);
+  // A bound at midnight is not included; a time past it is in that day.
+  const end = to === null ? first : utcDay(to);
+  const last =
+    to === null || (to.length > 10 && !/ 00:00:00(\.0+)?([+-]|$)/.test(to.slice(10)))
+      ? end
+      : new Date(Math.max(end.getTime() - DAY_MS, first.getTime()));
+  if (grain === "month") {
+    const months =
+      (last.getUTCFullYear() - first.getUTCFullYear()) * 12 +
+      last.getUTCMonth() -
+      first.getUTCMonth() +
+      1;
+    if (months <= 1) return { words: monthYear(first), count: 1 };
+    const sameYear = first.getUTCFullYear() === last.getUTCFullYear();
+    const start = sameYear ? monthYear(first).replace(/ \d+$/, "") : monthYear(first);
+    return { words: `${start} ${months === 2 ? "and" : "to"} ${monthYear(last)}`, count: months };
+  }
+  // A week starts on Monday, as `date_trunc` has it.
+  const weekOf = (at: Date) => new Date(at.getTime() - ((at.getUTCDay() + 6) % 7) * DAY_MS);
+  const a = grain === "week" ? weekOf(first) : first;
+  const b = grain === "week" ? weekOf(last) : last;
+  const n = Math.round((b.getTime() - a.getTime()) / DAY_MS / (grain === "week" ? 7 : 1)) + 1;
+  const span =
+    isoDay(a) === isoDay(b)
+      ? dayMonthYear(a)
+      : `${a.getUTCMonth() === b.getUTCMonth() && a.getUTCFullYear() === b.getUTCFullYear() ? String(a.getUTCDate()) : dayMonthYear(a)} ${grain === "week" && n === 2 ? "and" : "to"} ${dayMonthYear(b)}`;
+  if (grain === "week")
+    return { words: `${n === 1 ? "the week" : "the weeks"} of ${span}`, count: n };
+  return { words: span, count: n };
+}
+
+/**
+ * The sentence said of one run (#625): how it wrote, and of an incremental model, what it read
+ * this time. An extract's run that read a window does not say it copied the whole table, and a
+ * partitioned model's says the whole partitions it rewrote. A run made before 0.12, which kept
+ * neither its key nor its lookback, says "its key" and no lookback, never more than it knows.
+ */
+function runParts(mode: WriteMode, copies: boolean, run: RunRead): (string | { code: string })[] {
+  const key = run.reads?.key ?? [];
+  const keys = (lead: string) => [
+    lead,
+    ...(key.length === 0
+      ? [" its key"]
+      : key.flatMap((one, index) => [
+          index === 0 ? " " : index === key.length - 1 ? " and " : ", ",
+          { code: one },
+        ])),
+    ".",
+  ];
+  const window = run.window;
+  const from = window?.from ?? null;
+  // Append is never incremental (decision 0019, owner).
+  const windowed = Boolean(window && from !== null && mode !== "append");
+  const incremental = Boolean(run.reads?.by || window);
+  const lookback = run.reads ? lookbackWords(run.reads.lookback ?? undefined) : undefined;
+  const grain = run.reads?.partition ?? null;
+  const covered =
+    windowed && grain && from !== null
+      ? partitionsCovered(from, window?.to ?? null, grain)
+      : undefined;
+  const whole = covered
+    ? `${covered.count === 1 ? `a whole ${grain}` : `whole ${grain}s`}: ${covered.words}`
+    : "";
+  if (copies) {
+    if (!windowed) {
+      // It read every row: each run of a model that is not incremental does; an incremental
+      // one's did this time (a first run, a full refresh), so not "each run".
+      const lead = incremental ? "Copies the whole table" : "Copies the whole table each run";
+      if (mode === "merge") return keys(`${lead}, merged on`);
+      if (mode === "history") return keys(`${lead}, keeping each version by`);
+      if (mode === "append") return [`${lead}, added to the rows it has.`];
+      return [`${lead}, in place of the rows it had.`];
+    }
+    const start: (string | { code: string })[] = run.slice
+      ? ["Copies the rows of its slice,"]
+      : [
+          "Copies the rows whose ",
+          { code: window?.by ?? "" },
+          ` is past the last copy${lookback ? `, looking back ${lookback}` : ""},`,
+        ];
+    if (mode === "merge") return [...start, ...keys(" merged on")];
+    if (mode === "history") return [...start, ...keys(" keeping each version by")];
+    return [...start, ` in place of the rows of that ${run.slice ? "slice" : "window"}.`];
+  }
+  const lead: (string | { code: string })[] =
+    mode === "merge"
+      ? keys("Merges on")
+      : mode === "history"
+        ? keys("Keeps each version by")
+        : mode === "append"
+          ? ["Adds rows."]
+          : !windowed
+            ? ["Replaces all rows."]
+            : covered
+              ? [`Rewrites ${whole}.`]
+              : [`Replaces the rows of its ${run.slice ? "slice" : "window"}.`];
+  if (!windowed) return lead;
+  // A merge's or a history's partitions: read whole, as a replace's are rewritten.
+  const partitions = covered && mode !== "replace" ? `, in ${whole}` : "";
+  if (run.slice) return partitions ? [...lead, ` Reads ${whole}.`] : lead;
+  return [
+    ...lead,
+    " Reads only new rows by ",
+    { code: window?.by ?? "" },
+    `${lookback ? `, looking back ${lookback}` : ""}${partitions}.`,
+  ];
+}
+
 /**
  * "Replaces all rows. Last run: 1,204 rows.", "Merges on day. Last run: 32 new, 118 changed.",
  * "Adds rows. Last run: 40 added.", "Keeps each version by code. Reads only new rows by
@@ -526,8 +677,15 @@ export function writeModeSentence(
     reads?: IncrementalReads | null | undefined;
     /** An extract (decision 0018; #527): said as what it copies of its source table. */
     copies?: boolean | undefined;
+    /** Said of one run, as it read (#625): its page's sentence. `key` and `reads` are not read. */
+    run?: RunRead | undefined;
   } = {},
 ): string {
+  if (options.run) {
+    return runParts(mode, options.copies === true, options.run)
+      .map((part) => (typeof part === "string" ? part : part.code))
+      .join("");
+  }
   const parts = writeModeParts(mode, options.key ?? [], options.last, options.ran, options.reads);
   if (options.copies) {
     return `${copyParts(mode, options.key ?? [], options.reads)
@@ -545,6 +703,7 @@ export function WriteModeSentence({
   ran,
   reads,
   copies,
+  run,
 }: {
   mode: WriteMode;
   keys?: readonly string[];
@@ -558,7 +717,28 @@ export function WriteModeSentence({
   reads?: IncrementalReads | null | undefined;
   /** An extract (decision 0018; #527): said as what it copies of its source table. */
   copies?: boolean | undefined;
+  /**
+   * Said of one run, as it read (#625): the run page's sentence, from what the run kept, never
+   * today's definition. `keys`, `reads`, `last` and `ran` are not read.
+   */
+  run?: RunRead | undefined;
 }) {
+  if (run) {
+    const by = run.window?.from != null ? run.window.by : undefined;
+    return (
+      <span data-write-mode={mode} data-run-read {...(by ? { "data-reads-by": by } : {})}>
+        {runParts(mode, copies === true, run).map((part, index) =>
+          typeof part === "string" ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+            <span key={index}>{part}</span>
+          ) : (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence, in order
+            <Code key={index}>{part.code}</Code>
+          ),
+        )}
+      </span>
+    );
+  }
   const parts = writeModeParts(mode, keys, last, ran, reads);
   if (copies) {
     return (

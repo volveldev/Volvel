@@ -16,6 +16,7 @@ import {
   modelStatusOf,
   modelStatusSentence,
   NextRead,
+  partitionsCovered,
   readersCounted,
   rebuiltFromScratch,
   sourceDeletesSentence,
@@ -445,5 +446,115 @@ describe("an extract's sentence (#527)", () => {
       "A row deleted at the source is not seen by a copy of only new rows: it stays here until a full refresh reads the whole table.",
     );
     expect(sourceDeletesSentence("merge", undefined)).toMatch(/removes none/);
+  });
+});
+
+describe("a run's sentence, as the run read (#625)", () => {
+  const visits = { key: ["visit_no"], by: "changed_at", lookback: "1 day", partition: null };
+  const window = {
+    by: "changed_at",
+    from: "2026-12-04 02:00:00+00",
+    to: "2026-12-05 02:00:00+00",
+  };
+
+  test("an incremental extract's run says it copied its window, not the whole table", () => {
+    expect(writeModeSentence("merge", { copies: true, run: { reads: visits, window } })).toBe(
+      "Copies the rows whose changed_at is past the last copy, looking back 1 day, merged on visit_no.",
+    );
+    // Its first run, or a full refresh, read every row: this time, not each run.
+    expect(
+      writeModeSentence("merge", {
+        copies: true,
+        run: { reads: visits, window: { ...window, from: null, to: null } },
+      }),
+    ).toBe("Copies the whole table, merged on visit_no.");
+    expect(
+      writeModeSentence("replace", { copies: true, run: { reads: visits, window: null } }),
+    ).toBe("Copies the whole table, in place of the rows it had.");
+    expect(
+      writeModeSentence("merge", { copies: true, run: { reads: visits, window, slice: true } }),
+    ).toBe("Copies the rows of its slice, merged on visit_no.");
+  });
+
+  test("a full extract keeps its sentence", () => {
+    expect(
+      writeModeSentence("merge", {
+        copies: true,
+        run: { reads: { key: ["id"], by: null, lookback: null, partition: null }, window: null },
+      }),
+    ).toBe("Copies the whole table each run, merged on id.");
+  });
+
+  test("a run made before 0.12 says no more than it kept", () => {
+    expect(writeModeSentence("merge", { copies: true, run: { reads: null, window } })).toBe(
+      "Copies the rows whose changed_at is past the last copy, merged on its key.",
+    );
+    expect(writeModeSentence("replace", { run: { reads: null, window } })).toBe(
+      "Replaces the rows of its window. Reads only new rows by changed_at.",
+    );
+  });
+
+  test("an incremental replace replaces its window, and a partitioned one names its partitions", () => {
+    const daily = { key: [], by: "day", lookback: "2 days", partition: null };
+    const days = { by: "day", from: "2026-12-05", to: "2026-12-08" };
+    expect(writeModeSentence("replace", { run: { reads: daily, window: days } })).toBe(
+      "Replaces the rows of its window. Reads only new rows by day, looking back 2 days.",
+    );
+    const monthly = { ...daily, partition: "month" as const };
+    expect(
+      writeModeSentence("replace", {
+        run: { reads: monthly, window: { ...days, from: "2026-11-01" } },
+      }),
+    ).toBe(
+      "Rewrites whole months: November and December 2026. Reads only new rows by day, looking back 2 days.",
+    );
+    expect(
+      writeModeSentence("replace", {
+        run: {
+          reads: monthly,
+          window: { by: "day", from: "2026-03-01", to: "2026-04-01" },
+          slice: true,
+        },
+      }),
+    ).toBe("Rewrites a whole month: March 2026.");
+    expect(
+      writeModeSentence("merge", {
+        run: {
+          reads: { ...monthly, key: ["day", "clinic"] },
+          window: { ...days, from: "2026-12-01" },
+        },
+      }),
+    ).toBe(
+      "Merges on day and clinic. Reads only new rows by day, looking back 2 days, in a whole month: December 2026.",
+    );
+    // A full refresh replaces every row.
+    expect(
+      writeModeSentence("replace", { run: { reads: monthly, window: { ...days, from: null } } }),
+    ).toBe("Replaces all rows.");
+    const { container } = render(
+      <WriteModeSentence mode="replace" run={{ reads: daily, window: days }} />,
+    );
+    expect([...container.querySelectorAll("code")].map((one) => one.textContent)).toEqual(["day"]);
+  });
+
+  test("the partitions a window covers", () => {
+    expect(partitionsCovered("2026-10-01", "2026-12-08", "month")).toEqual({
+      words: "October to December 2026",
+      count: 3,
+    });
+    expect(
+      partitionsCovered("2026-12-01 00:00:00+00", "2027-01-02 10:00:00+00", "month").words,
+    ).toBe("December 2026 and January 2027");
+    expect(partitionsCovered("2026-12-01", "2026-12-08", "day")).toEqual({
+      words: "1 to 7 December 2026",
+      count: 7,
+    });
+    expect(partitionsCovered("2026-11-23", "2026-12-07", "week")).toEqual({
+      words: "the weeks of 23 and 30 November 2026",
+      count: 2,
+    });
+    expect(partitionsCovered("2026-12-07 00:00:00+00", "2026-12-08 00:00:00+00", "day").words).toBe(
+      "7 December 2026",
+    );
   });
 });

@@ -63,6 +63,7 @@ export type {
   LandingSessionStatus,
   LandingSessionTable,
   ManagedBy,
+  ModelRunReads,
   ModelRunStatus,
   ModelRunTable,
   Ownership,
