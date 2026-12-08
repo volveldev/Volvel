@@ -880,15 +880,20 @@ function RowsBrowser(
       </div>
       <div className="flex shrink-0 items-center justify-between gap-3 text-body-sm text-ink-muted">
         <span aria-live="polite">
-          {asking
-            ? waiting
-            : rows.length === 0
-              ? ""
-              : `${rows.length} ${rows.length === 1 ? "row" : "rows"} on this page${
-                  typeof counted === "number"
-                    ? `, of ${count(counted)}${filter ? " that match" : ""}`
-                    : ""
-                }`}
+          {/* The first page waited for is shown waiting in the grid; here it is only announced. */}
+          {asking && !pageData ? (
+            <span className="sr-only">{waiting}</span>
+          ) : asking ? (
+            waiting
+          ) : rows.length === 0 ? (
+            ""
+          ) : (
+            `${rows.length} ${rows.length === 1 ? "row" : "rows"} on this page${
+              typeof counted === "number"
+                ? `, of ${count(counted)}${filter ? " that match" : ""}`
+                : ""
+            }`
+          )}
         </span>
         <span className="flex gap-2">
           <Button
