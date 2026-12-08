@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { type Io, loadSettings, locate, refusal, request } from "./cli.js";
 import { CliError } from "./errors.js";
+import { bindSource, testSource, unbindSource } from "./source-bindings.js";
 
 /**
  * `volvel sources`: the workspace's data sources and what was found in their tables, or one
@@ -94,6 +95,9 @@ export function schemaLines(schema: Schema, table?: string): string[] {
 
 export async function sources(args: string[], io: Io): Promise<number> {
   if (args[0] === "read") return readAgain(args.slice(1), io);
+  if (args[0] === "bind") return bindSource(args.slice(1), io);
+  if (args[0] === "test") return testSource(args.slice(1), io);
+  if (args[0] === "unbind") return unbindSource(args.slice(1), io);
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,

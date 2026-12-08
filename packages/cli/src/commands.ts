@@ -224,6 +224,24 @@ export const COMMANDS = [
     "Ask a worker of the source's pool to read its tables again, or the one named, and wait up to 30 seconds for the answer, as a deploy does. What it finds is kept in the source's history.",
   ),
   entry(
+    "sources",
+    REPOSITORY,
+    "sources bind <path> --tenant <slug> --workspace <slug> [--connector postgres|mysql|sqlserver] [--host <host>] [--port <n>] [--database <name>] [--user <name>] [--schema <name>] [--tls <level>] [--sign-in <kind>] [--entra-tenant <id>] [--client-id <id>] [--password-stdin | --password-file <file> | --password-env <name> | --certificate-file <file> | --no-password] [--reach instance|workers] [--pool <name> | --no-pool] [--json]",
+    "Set where the data source points in this workspace, as Connect does in the console, or change only the settings given when it is set up already. The kind of database is the definition's unless --connector says otherwise. PostgreSQL takes --host, --port (5432), --database, --user, --schema (public) and --tls verify|off (verify). MySQL takes --host, --port (3306), --database, --user and --tls verify|encrypt (verify). SQL Server takes --host, --port (1433), --database, --schema (dbo), --tls verify|encrypt (verify) and --sign-in: sql-login (the default) with --user; entra-secret with --entra-tenant and --client-id, its client secret given as a password is; entra-certificate with --entra-tenant and --client-id, and --certificate-file, a PEM of the certificate and its unencrypted private key; or azure-identity, the worker's own Azure identity, with --client-id for a user-assigned one, on a source reached by workers only. A flag the kind does not take is refused. The secret is never an argument: it is read from standard input with --password-stdin, from a file, from the environment variable --password-env names, or asked for at the terminal, and never printed. It is kept when the host, port, user, sign-in and Entra tenant stay the same and encryption is not weakened; otherwise give it again. --no-password removes it. --reach workers has only a worker of the source's pool reach it, read-only; --pool names that pool over the definition's worker:, and --no-pool leaves it to the definition.",
+  ),
+  entry(
+    "sources",
+    REPOSITORY,
+    "sources test <path> --tenant <slug> --workspace <slug> [--json]",
+    "Test the source's binding as Test does in the console: from the instance, or through a worker of its pool when only workers reach it. Exits 0 when it was reached, 1 when it was not, and 5 when no worker of its pool is online to test it, saying which pool and when one was last seen.",
+  ),
+  entry(
+    "sources",
+    REPOSITORY,
+    "sources unbind <path> --tenant <slug> --workspace <slug> [--yes] [--json]",
+    "Remove the source's binding from this workspace, as Remove from here does in the console. It says first which extracts copy the source, and asks; --yes answers for you, and is needed where there is no terminal to ask at. The definition stays, and nothing in the database changes.",
+  ),
+  entry(
     "runs",
     "See what ran",
     "runs --tenant <slug> --workspace <slug> [run id] [--json]",

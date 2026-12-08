@@ -29,6 +29,24 @@ By the end a script that names your pool runs only on workers that signed in wit
 
 **Workers** shows the pool's state as "1 online" with when it was last seen, and the worker under **Workers online** with its version and "idle". A run of a script that names the pool is taken by that worker. Runs that no worker can take are under **Queue**, in the row for the pool, until one comes online.
 
+## Read a data source only the pool's workers reach
+
+A database on a client's network that the instance cannot reach is read by the pool's workers, read-only: Volvel never connects to it. Set the source up to be reached by workers of the pool.
+
+In the console, open **Data**, then **Data sources**, press **Connect** (or **Change**) on the source's row, set **Reached by** to **Workers only**, and type the pool's name in **Worker pool**.
+
+From a terminal or CI, the password piped in so that it is never an argument:
+
+```sh
+printf '%s' "$SOURCE_PASSWORD" | volvel sources bind old-records \
+  --tenant acme --workspace production \
+  --host 10.0.4.12 --database vet --user reader --password-stdin \
+  --reach workers --pool warehouse
+volvel sources test old-records --tenant acme --workspace production
+```
+
+The test is made by a worker of the pool. With none online it exits 5 at once, and says which pool and when a worker of it was last seen: start the worker, then test again. `volvel workers --tenant acme` lists the workers online and the databases each reads. See [Flags, environment and exit codes](../../../develop/reference/command-line/flags-and-exit-codes) for each kind of database's settings.
+
 ## Take a pool away
 
 A pool with a credential that is not revoked cannot be removed: "Revoke the credentials that serve this pool first." Revoke each credential: **Revoke** asks `Revoke "<name>"? A worker using it stops.` and the credential shows **Revoked**. Then open the pool's row menu and choose **Remove the pool**. It asks `Remove the pool "<name>"?` and says "Scripts that name it wait until it is made again."

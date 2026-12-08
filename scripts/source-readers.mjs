@@ -187,6 +187,10 @@ export const NOT_READERS = {
     "runs `volvel run <model>` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
   "packages/cli/src/sources.test.ts":
     "runs `volvel sources` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads no file",
+  "packages/cli/src/source-bindings.test.ts":
+    "runs `volvel sources bind|test|unbind` through cli.ts, which names its own files by import.meta.url; the test answers every request itself and reads only files it writes to a temporary folder",
+  "packages/cli/src/source-bindings-instance.test.ts":
+    "imports cli.ts, which reads its own package.json for its version; the instance it calls is started by the test",
   "apps/console/src/PipelineGraph.test.tsx":
     "the screen names its layout worker by import.meta.url, for the bundler; the test reads no file",
   "scripts/opengrep.test.mjs":

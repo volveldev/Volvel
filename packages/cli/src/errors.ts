@@ -10,3 +10,6 @@ export class BuildError extends Error {
 
 /** A failure with a message meant for the person at the terminal. */
 export class CliError extends Error {}
+
+/** A command written wrong: a flag it does not take, or one missing. Exits 2, as a flag parseArgs refuses does. */
+export class UsageError extends CliError {}

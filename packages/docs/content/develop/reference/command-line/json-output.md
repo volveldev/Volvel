@@ -21,7 +21,11 @@ With `--json`, a command prints one JSON document on standard output and nothing
 | `volvel runs <run id> --json` | `{"run": {...}, "logs": [...]}`: the run, and up to 1,000 of its log lines. |
 | `volvel runs <pipeline run id> --json` | `{"pipelineRun": {...}, "modelRuns": [...]}`: a pipeline run, as `volvel run <model>` starts one, and each of its model runs. |
 
-`login`, `logout`, `profiles`, `init`, `build`, `schemas`, `run`, `logs`, `pull`, `dev`, the `tenant` commands and `instance` take no `--json`.
+| `volvel sources bind <path> --json` | The source as the workspace's list of data sources gives it once it is set up: `path`, `connector`, `config` (no secret in it), `hasPassword`, `reach`, `pool`, `readBy` (the pool that reads it and who names it), `workers`, `health` and `setUpAgain`. |
+| `volvel sources test <path> --json` | `{"ok", "problem", "latencyMs", "checkedAt"}`; the exit code is 1 when `ok` is `false`. When no worker of its pool is online, `{"ok": false, "code": "no_worker", "problem"}` and exit code 5. |
+| `volvel sources unbind <path> --json` | `{"path", "removed": true, "copiedBy"}`: `copiedBy` lists the extracts that copied the source. |
+
+`login`, `logout`, `profiles`, `init`, `build`, `schemas`, `run`, `logs`, `pull`, `dev`, `sources read`, the `tenant` commands and `instance` take no `--json`.
 
 ## The summary
 
