@@ -365,18 +365,45 @@ export async function builtFrom(
 }
 
 /**
- * The pool of workers that reads a data source: its `worker:`, or the default pool. Also the pool
- * an extract's run asks (#521), for the source its deployed model names at that path.
+ * The pool of workers that reads a data source in a workspace (decision 0024 §2): its binding's
+ * here, else its definition's `worker:`, else the default pool (null). Also the pool an extract's
+ * run asks (#521), for the source its deployed model names at that path.
  */
-export async function poolOf(db: Db | Trx, workspaceId: string, source: string) {
-  const row = await db
-    .selectFrom("resource")
-    .select(sql<string | null>`body->>'worker'`.as("pool"))
-    .where("workspace_id", "=", workspaceId)
-    .where("kind", "=", "data_source")
-    .where("path", "=", source)
-    .executeTakeFirst();
-  return row?.pool ?? null;
+export async function poolOf(
+  db: Db | Trx,
+  workspaceId: string,
+  source: string,
+): Promise<string | null> {
+  return (await poolSaid(db, workspaceId, source)).pool;
+}
+
+/**
+ * The pool that reads a data source here, and who names it: its binding, its deployed definition
+ * (`worker:`), or neither (the default pool). `declared` is the definition's own, for a review
+ * that says the binding names another.
+ */
+export async function poolSaid(
+  db: Db | Trx,
+  workspaceId: string,
+  source: string,
+): Promise<{
+  pool: string | null;
+  by: "binding" | "definition" | "default";
+  declared: string | null;
+}> {
+  // The definition at this exact path, as deployed now: the deploy being refused names it at this
+  // path, so a source renamed away is not followed (#520).
+  const found = await sql<{ bound: string | null; declared: string | null }>`
+    select
+      (select pool from data_source_binding
+        where workspace_id = ${workspaceId} and path = ${source}) as bound,
+      (select body->>'worker' from resource
+        where workspace_id = ${workspaceId} and kind = 'data_source' and path = ${source}) as declared
+  `.execute(db);
+  const { bound = null, declared = null } = found.rows[0] ?? {};
+  if (bound) return { pool: bound, by: "binding", declared };
+  if (declared) return { pool: declared, by: "definition", declared };
+  return { pool: null, by: "default", declared: null };
 }
 
 /** The extracts among models, each with the source table it names. */
@@ -486,14 +513,19 @@ export async function describeExtracts(
   );
   const queued: TaskRow[] = [];
   for (const [source, tables] of wanted) {
+    const said = await poolSaid(kernel.db, at.workspaceId, source);
     queued.push(
       await queueTask(kernel.db, {
         tenantId: at.tenantId,
         workspaceId: at.workspaceId,
-        // The pool the source names in what is being deployed, else in what is deployed now.
-        pool: given.has(source)
-          ? (given.get(source) ?? null)
-          : await poolOf(kernel.db, at.workspaceId, source),
+        // The pool the binding here names (decision 0024 §2), else the one the source names in
+        // what is being deployed, else in what is deployed now.
+        pool:
+          said.by === "binding"
+            ? said.pool
+            : given.has(source)
+              ? (given.get(source) ?? null)
+              : said.pool,
         kind: "describe-source",
         subject: source,
         request: { source, tables: [...tables].sort(), asked: "deploy" },

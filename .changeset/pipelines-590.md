@@ -33,4 +33,5 @@
   binding names another); a managed worker on a private address does so only inside
   `WORKER_SOURCE_ALLOW` on the worker host, or `EGRESS_ALLOW` for one beside the control plane.
   The instance itself reaches a MySQL source it lists rows of, through its egress guard. MySQL is
-  always reached over TLS.
+  always reached over TLS. A MySQL source may also be reached only by workers (`reach: workers`):
+  its Test, health and tables then go through a worker of its pool that reads MySQL.

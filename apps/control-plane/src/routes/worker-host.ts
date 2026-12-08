@@ -86,7 +86,8 @@ export function workerHostRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                 tenantId,
                 token: credential.token,
                 idleExitSeconds: IDLE_EXIT_SECONDS,
-                reach: await sourceReach(kernel.db, tenantId),
+                // A managed worker serves the default pool: only its sources (decision 0024 §8).
+                reach: await sourceReach(kernel.db, tenantId, credential.row.pool ?? null),
               },
             };
           }
@@ -122,13 +123,13 @@ export function workerHostRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
       async ({ params }) => {
         const lease = await kernel.db
           .selectFrom("worker_credential")
-          .select("tenant_id")
+          .select(["tenant_id", "pool"])
           .where("id", "=", params.id)
           .where("managed", "=", true)
           .where("revoked_at", "is", null)
           .where((eb) => eb.or([eb("expires_at", "is", null), eb("expires_at", ">", new Date())]))
           .executeTakeFirst();
-        return { reach: lease ? await sourceReach(kernel.db, lease.tenant_id) : [] };
+        return { reach: lease ? await sourceReach(kernel.db, lease.tenant_id, lease.pool) : [] };
       },
     );
 

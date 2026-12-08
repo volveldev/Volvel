@@ -28,8 +28,10 @@ import { bindSourceAs, checkSourceAs } from "../data/source-binding.js";
 import {
   boundConnector,
   declaredConnector,
+  POOL_NAME,
   pointsElsewhere,
   type SourceConfig,
+  type SourceReach,
 } from "../data/sources.js";
 import { saveDraftAs } from "../drafts.js";
 import { badRequest, conflict, HttpError } from "../errors.js";
@@ -173,17 +175,28 @@ function setUpBinding(
           now: connector,
         });
       const encrypted = connector === "postgres" ? (now as { ssl?: boolean }).ssl === true : true;
+      // Who reaches it (decision 0024 §1): left out, as it is now.
+      const reach =
+        input.reach === "workers" || input.reach === "instance" ? input.reach : undefined;
+      const pool = typeof input.pool === "string" && input.pool !== "" ? input.pool : undefined;
+      if (pool !== undefined && (!POOL_NAME.test(pool) || pool === "default")) {
+        throw badRequest(
+          `\`${pool}\` is not a pool a data source can name: lowercase letters, digits and dashes, and not \`default\` (leave it out for the default pool).`,
+        );
+      }
       return {
         kind,
         path,
         config,
         connector,
+        reach,
+        pool,
         declared: there === kind,
         dev: workspaceRow.type === "dev",
         existing: existing !== undefined,
         stored,
         keepsStored,
-        where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${now.host}:${now.port ?? described.defaultPort}/${now.database} as \`${sourceUser(now)}\`${encrypted ? ", encrypted" : ""}`,
+        where: `${connector === "postgres" ? "" : `the ${sourceConnectorTitle(connector)} database `}${now.host}:${now.port ?? described.defaultPort}/${now.database} as \`${sourceUser(now)}\`${encrypted ? ", encrypted" : ""}${reach === "workers" ? `, reached only through workers${pool ? ` of the \`${pool}\` pool` : ""}, read-only` : ""}`,
       };
     }
 
@@ -280,6 +293,10 @@ function setUpBinding(
             "A new connection's connector: http (default), smtp, oauth2 or a connector's path; a new data source's: postgres (default), mysql or sqlserver.",
         },
         description: { type: "string", maxLength: 500 },
+        // A data source's (decision 0024), said once in the description: kept short, as every
+        // request carries it.
+        reach: { enum: ["instance", "workers"] },
+        pool: { type: "string", maxLength: 63 },
       },
       required: ["kind", "path", "config"],
       additionalProperties: false,
@@ -359,8 +376,18 @@ function setUpBinding(
           prepared.config as unknown as SourceConfig,
           secret ?? undefined,
           prepared.connector as SourceConnectorName,
+          { reach: prepared.reach as SourceReach | undefined, pool: prepared.pool },
         );
-        const result = await checkSourceAs(kernel, mutate, at);
+        let result: Awaited<ReturnType<typeof checkSourceAs>>;
+        try {
+          result = await checkSourceAs(kernel, mutate, at);
+        } catch (error) {
+          // A source only workers reach, with none of its pool online: bound, and not checked.
+          if (error instanceof HttpError && error.problemCode === "no_worker") {
+            return { ...answer, check: `not checked: ${error.message}` };
+          }
+          throw error;
+        }
         return {
           ...answer,
           check: result.ok

@@ -45,8 +45,19 @@ export const TASK_KINDS = [
   "test-connection",
   "describe-source",
   "extract",
+  "read-source",
 ] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
+
+/**
+ * The kinds a person often waits for (decision 0024 §3): one slot of a worker of more than one
+ * claims only these, so a read never waits behind an hour-long extract or script.
+ */
+export const SHORT_TASK_KINDS: readonly TaskKind[] = [
+  "read-source",
+  "describe-source",
+  "test-connection",
+];
 
 /**
  * The databases this worker has a reader for, said in its claim (decision 0023 §9): a task that

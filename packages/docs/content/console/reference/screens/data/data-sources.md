@@ -21,10 +21,10 @@ The list has a description line, **Declare source** and **Connect database** bes
 | --- | --- |
 | **Source** | The source's path. A link to its page when it is connected, plain text when it is not. The tag **Arrives with the next promotion** marks a source declared by the linked workspace and not yet deployed here: it can be connected here before it arrives. A source that is not PostgreSQL has a tag with its kind, **MySQL** or **SQL Server**. |
 | **For** | What the declaration says the source is for. |
-| **Points to** | "<database> on <host>, as <user>", or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
+| **Points to** | "<database> on <host>, as <user>", with the tag **Through workers of the "<pool>" pool** for a source reached by workers only, or the pill **Not set up here** when it is not connected. A source connected for another kind of database than its declaration now says shows why it is not used: 'The data source "<path>" was set up here for <kind>, and is now declared as a <kind> database. Set it up again under Data sources: nothing is sent to it until then.' |
 | **Used by** | Up to three resources that use it, each a link, then "and N more" linking to the source's page. "Nothing deployed uses it", "Reading…", or "Could not be read". |
 | **Password** | **Set** when a password is stored, **None** when the source is connected without one, empty when it is not connected. |
-| **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. |
+| **Health** | For a connected source: **Not tested**, **Reached** with how long the answer took and "tested <time ago>", or **Failed** with "tested <time ago>" and the whole reason under it. A source reached by workers only shows **Not checked** while no worker of its pool is online ("No worker of the "<pool>" pool online since <time>", or "…has ever connected"), or when no worker took its last check: not checked is not failing. A failure found before is said under it, as "Failing before: <reason>". |
 
 ### Row actions
 
@@ -32,7 +32,7 @@ The list has a description line, **Declare source** and **Connect database** bes
 | --- | --- | --- |
 | **Edit** | A source some resource of the workspace declares | Opens the resource editor of the declaration. |
 | **Connect** | A source that is declared and not connected | Opens **Connect <path>**, with the same fields as **Connect database**. |
-| **Test** | A connected source | Reaches the database with the smallest question there is. The button reads "Testing…" while it runs. A notice says "<path>: reached." or "<path>: <reason>", and **Health** is updated. |
+| **Test** | A connected source | Reaches the database with the smallest question there is. The button reads "Testing…" while it runs. A notice says "<path>: reached." or "<path>: <reason>", and **Health** is updated. A source reached by workers only is tested by a worker of its pool: past a second the button reads "Asking a worker of the "<pool>" pool…", and it waits up to 30 seconds. With no worker of the pool online it says so at once: 'No worker of the "<pool>" pool is online to read "<path>" (last seen <time>). Start one, then try again.' |
 | **Change** | A connected source | Opens **Change <path>** with what the source is now. For a source connected for another kind of database than its declaration says, the button is **Set up again** and opens **Set up <path> again**, with the fields of the kind it is now. |
 | **Remove from here** | A connected source | Asks "Remove from here?": "Remove "<path>" from here? Scripts that use it will fail until it is set up again. Nothing in that database changes." The declaration stays and the source goes back to **Not set up here**. |
 
@@ -55,6 +55,8 @@ The list has a description line, **Declare source** and **Connect database** bes
 | **Schema** | Not for MySQL. The schema whose tables are offered, letters, digits and underscores, starting with a letter or an underscore, up to 63 characters (128 for SQL Server). `public` when empty, `dbo` for SQL Server. |
 | **Encrypt the connection** | PostgreSQL only. **Yes** or **No**. It starts at **Yes**. Yes checks the server's certificate against the public certificate authorities: a database with a private authority or a self-signed certificate needs **No**. |
 | **Check the server's certificate** | MySQL and SQL Server, which are always encrypted. **Yes** or **No**. It starts at **Yes**, which checks the certificate; **No** encrypts without checking it. |
+| **Reached by** | **This instance** (the start): Volvel connects to it itself, behind its egress guard. **Workers only**: only a worker on the database's own network reaches it, such as a clinic's server that only a worker in the clinic reaches. Volvel then never connects to it: its tables, **Test** and health go through a worker of its pool, and it is read-only. |
+| **Worker pool** | Optional. The pool of workers that reads it in this workspace, for its extracts and, when only workers reach it, everything else: lowercase letters, digits and dashes, not `default`. Empty: the pool its declaration's `worker:` names, else the default pool. Dev and production can name different pools. |
 
 The dialog's button is **Connect <path>** or **Connect database**. When it works the notice says "<path> was connected."
 
@@ -64,7 +66,7 @@ The dialog's button is **Connect <path>** or **Connect database**. When it works
 
 - The stored password is dropped when the kind of database, the host (compared without regard to capitals), the port or the user changes, or when encryption is weakened: **Encrypt the connection** from **Yes** to **No**, or **Check the server's certificate** from **Yes** to **No**. The form refuses with "The host, port, user or encryption changed, so the stored password will not be sent there. Type the password again." and the API refuses the same way.
 - **Remove the stored password** is shown when one is stored. It is for a database that lets the user in without one, and it cannot be ticked while a new password is typed ("Either type a new password or remove the stored one, not both.").
-- A successful change says "<path> was changed.", closes the connection pool and forgets the last test result.
+- A successful change says "<path> was changed.", closes the connection pool and forgets the last test result. Turned to **Workers only**, it adds that Volvel no longer connects to it, that a worker of its pool reads its tables, **Test** and health once one is online, and that it is read-only; a worker is asked to read its tables. Turned back, it says Volvel connects to it itself again. The tables a worker read are kept either way.
 
 ### States of the list
 
@@ -86,6 +88,10 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 | A reader | **Test**, **Change** and **Remove from here** are off, as they are on the list, and the reason shows when you point at them. |
 | The schema has no tables | "No tables found": "The database was reached, but the schema it is connected to has no tables." |
 
+### A source reached by workers only
+
+Its page never reaches the database itself. Its description says it is reached only through a worker of its pool, and that Volvel never connects to it or writes to it. Over the tables, "Tables as a worker of the "<pool>" pool read them <time ago>." with **Read the tables again**, which asks a worker to read them; while it goes, "Asking a worker to read the tables of <path>…", and the same notices as the extract editor's when no worker answered or the worker could not read the source. Before any worker has read them: "No tables read yet". The chosen table shows its columns as a worker read them, with "Reached only through a worker: read-only." Its rows are not browsed here yet, and no row can be added, changed or deleted: the API refuses each with `409 source_read_only`.
+
 ## What a source can be
 
 - **PostgreSQL, MySQL or SQL Server.** The connector is `postgres`, `mysql` or `sqlserver`. MySQL and SQL Server are read, never written. An instance that does not read a kind yet answers its **Test**, tables and rows with "This instance does not read <kind> data sources yet."
@@ -105,7 +111,7 @@ Its tables are listed on the left, and the chosen one is in the address as `?ite
 | Session time zone | UTC |
 | Certificate | Checked when **Encrypt the connection** is **Yes**. There is no way to trust a private authority: choose **No**. A server that has no SSL at all fails with 'The data source "…" does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server.' |
 | Addresses | Loopback, private, link-local, shared and reserved addresses are refused unless the operator lists them in `EGRESS_ALLOW`. A script's own network access is held separately, by the worker host. |
-| Read by a worker | An extract model's rows are read by a worker of the pool the source's `worker:` names (the default pool without it), not by the instance. It is given the source's password for that one read. **User**'s hint says to bind a user that may only read (`select`). On the worker host, a private address is reached only inside the operator's `WORKER_SOURCE_ALLOW`. |
+| Read by a worker | An extract model's rows are read by a worker of the source's pool, not by the instance: the pool its connection here names, else its declaration's `worker:`, else the default pool. A deploy says when a workspace's connection names another pool than the declaration, and warns when no worker of that pool has ever connected. It is given the source's password for that one read. **User**'s hint says to bind a user that may only read (`select`). On the worker host, a private address is reached only inside the operator's `WORKER_SOURCE_ALLOW`, and only by a worker of the pool that reads it. |
 
 A source's health is tested about every 10 minutes while it is connected, with a 5-second wait. A source that is down is said with the same words wherever it is read: "The data source "<path>" could not be reached. Check its address." (502), "…refused the user name or password.", "…has no database by that name.", "…does not let its user do that." and, with no password stored, "No password is set for the data source "<path>". Change it and type the password."
 

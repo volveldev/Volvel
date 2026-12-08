@@ -39,6 +39,8 @@ const AUDIT_PART_ROWS = 50_000;
 const AUDIT_MONTHS_AHEAD = 3;
 /** Days a finished task is kept: long enough to read what it found, no longer. */
 const TASK_DAYS = 7;
+/** Days a finished `read-source` task is kept (decision 0024 §5). */
+const READ_TASK_DAYS = 1;
 /** The one lock that lets a single replica prune at a time. */
 const LOCK = "retention";
 
@@ -153,7 +155,9 @@ export async function pruneOnce(
       );
       pruned.tasks += await prune(
         kernel,
+        // A read of a source for a person is kept a day (decision 0024 §5): what it found is gone.
         sql`select id from task where finished_at < now() - make_interval(days => ${TASK_DAYS})
+            or (kind = 'read-source' and finished_at < now() - make_interval(days => ${READ_TASK_DAYS}))
           order by finished_at limit ${batch}`,
         "task",
         deadline,

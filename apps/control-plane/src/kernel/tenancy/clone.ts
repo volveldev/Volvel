@@ -132,7 +132,7 @@ async function copyBindings(
 
   const sources = await trx
     .selectFrom("data_source_binding")
-    .select(["id", "path", "config", "credential", "connector"])
+    .select(["id", "path", "config", "credential", "connector", "reach", "pool"])
     .where("workspace_id", "=", source.id)
     .execute();
   for (const bound of sources) {
@@ -149,6 +149,8 @@ async function copyBindings(
       bound.config as never,
       password,
       boundConnector(bound),
+      // A clone reaches it the way its original does (decision 0024).
+      { reach: bound.reach, pool: bound.pool },
     );
   }
   report.dataSources = sources.length;

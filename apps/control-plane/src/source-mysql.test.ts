@@ -602,3 +602,62 @@ describe.skipIf(missing)("a whole MySQL schema, read through a worker", () => {
     }
   }, 180_000);
 });
+
+describe.skipIf(missing)("a MySQL source only workers reach (decision 0024)", () => {
+  test("its Test, health and tables go through a worker of its pool that reads MySQL", async () => {
+    const config = {
+      host: db.host,
+      port: db.port,
+      database: db.database,
+      user: db.readUser,
+      tls: "encrypt",
+    };
+    const bound = await alice.put(`${ws()}/data-source-bindings/vetsupply`, {
+      config,
+      reach: "workers",
+    });
+    expect(bound.status, JSON.stringify(bound.body)).toBe(204);
+    try {
+      // The worker of the default pool says it reads MySQL, and is asked.
+      const checked = await alice.post(`${ws()}/data-source-checks/vetsupply`, {});
+      expect(checked.status, JSON.stringify(checked.body)).toBe(200);
+      expect(checked.body).toMatchObject({ ok: true, problem: null });
+      const task = await t.db
+        .selectFrom("task")
+        .select(["kind", "connector", "request"])
+        .where("workspace_id", "=", dev)
+        .where("kind", "=", "read-source")
+        .orderBy("created_at", "desc")
+        .executeTakeFirstOrThrow();
+      expect(task).toMatchObject({ connector: "mysql", request: { op: "check" } });
+      const listed = (await alice.get(`${ws()}/data-source-bindings`)).body.items.find(
+        (one: Any) => one.path === "vetsupply",
+      );
+      expect(listed).toMatchObject({ connector: "mysql", reach: "workers", health: { ok: true } });
+
+      // Its tables are as a worker read them, every one read-only.
+      let tables: Any;
+      for (let i = 0; i < 300; i += 1) {
+        tables = (await alice.get(`${ws()}/data-source-tables/vetsupply`)).body;
+        if (tables.items?.some((one: Any) => one.name === "products")) break;
+        if (i === 0) await alice.post(`${ws()}/data-source-reads/vetsupply`);
+        await sleep(100);
+      }
+      expect(tables.reach).toBe("workers");
+      const products = tables.items.find((one: Any) => one.name === "products");
+      expect(products.columns.map((one: Any) => [one.name, one.type])).toContainEqual([
+        "in_stock",
+        "boolean",
+      ]);
+      // Volvel itself never connects to it.
+      const rows = await alice.get(`${ws()}/source-rows/products/vetsupply`);
+      expect(rows.body.code).toBe("source_reached_by_workers");
+    } finally {
+      await alice.put(`${ws()}/data-source-bindings/vetsupply`, {
+        config,
+        password: db.readPassword,
+        reach: "instance",
+      });
+    }
+  }, 120_000);
+});

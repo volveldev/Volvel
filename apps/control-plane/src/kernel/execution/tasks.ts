@@ -19,11 +19,23 @@ export const TASK_KINDS = [
   "test-connection",
   "describe-source",
   "extract",
+  "read-source",
 ] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
-/** The kinds that read a data source on the worker, given it by `GET /worker/tasks/:id/source` (decision 0018). */
-export const SOURCE_TASK_KINDS: readonly TaskKind[] = ["describe-source", "extract"];
+/**
+ * The kinds that read a data source on the worker, given it by `GET /worker/tasks/:id/source`
+ * (decision 0018): `read-source` reads one for a person, where only workers reach it (decision
+ * 0024 §3).
+ */
+export const SOURCE_TASK_KINDS: readonly TaskKind[] = ["describe-source", "extract", "read-source"];
+
+/** The kinds a person often waits for, which a worker keeps a slot of its own for (decision 0024 §3). */
+export const SHORT_TASK_KINDS: readonly TaskKind[] = [
+  "read-source",
+  "describe-source",
+  "test-connection",
+];
 
 /** How long a task may wait for a worker before whoever asked is told nobody took it. */
 const WAIT: Record<TaskKind, number> = {
@@ -32,6 +44,8 @@ const WAIT: Record<TaskKind, number> = {
   "test-connection": 2 * 60_000,
   "describe-source": 10 * 60_000,
   extract: 10 * 60_000,
+  // A person waits for it: no longer than the extract editor's read (decision 0024 §6).
+  "read-source": 30_000,
 };
 /** How long a task may take once a worker has it, and the memory its process may use. */
 const TASK_SECONDS = 30;
@@ -138,6 +152,8 @@ export async function queueTask(
     subject?: string;
     /** The source's connector, when the caller knows it better than what is deployed. */
     connector?: string | undefined;
+    /** How long it may wait for a worker, when not its kind's: a scheduled health check's 2 minutes. */
+    waitMs?: number;
   },
 ): Promise<TaskRow> {
   const source = task.request.source;
@@ -156,7 +172,7 @@ export async function queueTask(
       connector,
       request: JSON.stringify(task.request),
       subject: task.subject ?? null,
-      expires_at: new Date(Date.now() + WAIT[task.kind]),
+      expires_at: new Date(Date.now() + (task.waitMs ?? WAIT[task.kind])),
     })
     .returningAll()
     .executeTakeFirstOrThrow()) as TaskRow;

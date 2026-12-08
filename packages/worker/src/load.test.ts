@@ -70,6 +70,10 @@ describe("what a task that reads a data source loads (#611)", () => {
     expect(load("runner.js", "source.js")).toEqual({ status: 0, stderr: "", drivers: ["pg"] });
   });
 
+  test("a read-source task loads no driver until it reads, and never the index (decision 0024 §3)", () => {
+    expect(load("runner.js", "read-source.js")).toEqual({ status: 0, stderr: "", drivers: [] });
+  });
+
   test("an extract loads Postgres's driver and no other, without the index", () => {
     expect(load("runner.js", "extract.js")).toEqual({ status: 0, stderr: "", drivers: ["pg"] });
   });

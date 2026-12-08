@@ -689,8 +689,9 @@ export async function readDueSchemas(kernel: Kernel, limit = 10): Promise<number
     tables: string[];
   }>`
     select b.tenant_id, b.workspace_id, b.path,
-      (select d.body->>'worker' from resource d
-        where d.workspace_id = b.workspace_id and d.kind = 'data_source' and d.path = b.path) as pool,
+      -- The binding's pool first, then its definition's (decision 0024 §2).
+      coalesce(b.pool, (select d.body->>'worker' from resource d
+        where d.workspace_id = b.workspace_id and d.kind = 'data_source' and d.path = b.path)) as pool,
       array_agg(distinct r.body->'extract'->>'table' order by r.body->'extract'->>'table') as tables
     from data_source_binding b
     join resource r on r.workspace_id = b.workspace_id and r.kind = ${MODEL_KIND}
@@ -702,7 +703,7 @@ export async function readDueSchemas(kernel: Kernel, limit = 10): Promise<number
           or (t.request->>'asked' = 'schedule'
             and t.created_at > now() - make_interval(hours => ${hours})))
     )
-    group by b.tenant_id, b.workspace_id, b.path
+    group by b.tenant_id, b.workspace_id, b.path, b.pool
     limit ${limit}
   `.execute(kernel.db);
   for (const row of due.rows) {
