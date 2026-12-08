@@ -1,6 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { openHelp } from "../help/store.ts";
 import { openPalette } from "../kit/keys.ts";
+import { completionKeys } from "./completionKeys.ts";
 import { plainEditorOnly } from "./plain.ts";
 
 export interface CodeEditorProps {
@@ -195,7 +196,9 @@ export function CodeEditor({
           monaco.editor.getModel(uri) ??
           monaco.editor.createModel(latest.current.value, language, uri);
         if (model.getValue() !== latest.current.value) model.setValue(latest.current.value);
+        const keys = completionKeys(language);
         const created = monaco.editor.create(host.current, {
+          ...keys.options,
           model,
           readOnly,
           automaticLayout: true,
@@ -228,6 +231,7 @@ export function CodeEditor({
             latest.current.onSave?.(),
           );
         }
+        for (const action of keys.actions) created.addAction(action);
         // The editor keeps ⌘K for its own chords; the console's palette is worth more here.
         created.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyK, openPalette);
         // F1 is the editor's own list of commands. Here it is help, as everywhere else in the console.
