@@ -93,7 +93,7 @@ Beside the name, **About this source** says its state (**Reached**, **Failed**, 
 | **Last copy** (beside the name) | The last run of an extract that copies one of its tables: how it ended, when (a link to the run), and which extract. "Running" or "Queued" while one goes, "Never copied" before any has run, and "No extract copies it." with **Make an extract**, which opens New model with the source chosen. |
 | **What it is** | Its kind (**PostgreSQL**, **MySQL** or **SQL Server**) and where its declaration is kept, **In the repository** or **In the console**. |
 | **Points to** | "<database> on <host>:<port>, as <user>", and whether the connection is encrypted: "Not encrypted", "Encrypted, its certificate not checked" or "Encrypted, its certificate checked". |
-| **Reached by** | "This instance, directly", or "Workers of the "<pool>" pool, read-only", with whether a worker of it is online. |
+| **Reached by** | "This instance, directly" (with the pool its extracts run on, when it is not the default), or "Only workers, read-only" with "Read by workers of the "<pool>" pool", linked to the pool on **Workers**. Whether a worker of it is online is said beside its tables. |
 
 **A change that breaks an extract** is said above the tables, in the words the extract's and the model's editors, the pipeline graph and the failure alert use: what changed, that the extract's next run will fail, the models downstream it would break with Postgres's error, and what to do. Each links to the table (**Open <source>.<table>**), the extract and the models it breaks. Past one, the rest are under "and N more changes that break an extract". In the list of tables, such a table says "A change breaks an extract".
 
