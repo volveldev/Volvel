@@ -1,4 +1,4 @@
-import { createRequire } from "node:module";
+import { queryMssqlDatabase } from "../packages/db/src/testing-sources.ts";
 import { asPerson } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
 import { ringClipped } from "./measure.ts";
@@ -19,12 +19,6 @@ import { expectNoAxeViolations } from "./visual.ts";
  */
 
 const TENANT = fernhillTenant();
-
-// The `pg` of the database package: a data source is a table in somebody else's database (#601).
-// biome-ignore lint/suspicious/noExplicitAny: a client used for a few statements
-const pg: any = createRequire(new URL("../packages/db/package.json", import.meta.url).pathname)(
-  "pg",
-);
 
 // biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
 const get = (page: Page, path: string): Promise<any> =>
@@ -876,48 +870,54 @@ test("#379 and #378: a data source is set up with its password typed on the card
   await page.context().close();
 });
 
-// #602 decides whether data sources get an area of their own (`@sources`): these two are tagged
-// `@assistant` and `@pipelines` until then.
-test("#601: VetSupply's MySQL is set up on a card with MySQL's fields, its password typed there, and its check said in its words @fernhill @builder @assistant", async ({
+/**
+ * Whether the seed set up a source of Fernhill's in the sandbox: bound, there being a MySQL, a SQL
+ * Server and Docker where it ran (`vetsupply`, and `lab` with the clinic's worker).
+ */
+async function setUpHere(page: Page, api: string, path: string): Promise<boolean> {
+  const bindings = (await get(page, `${api}/data-source-bindings`)).body;
+  return (bindings.items ?? []).some((one: { path: string }) => one.path === path);
+}
+
+test("#601: VetSupply's MySQL is set up on a card with MySQL's fields, its password typed there, and its check said in its words @fernhill @builder @assistant @sources", async ({
   browser,
 }) => {
+  // The seed makes VetSupply's catalog only where there is a MySQL (E2E_MYSQL_URL in CI).
+  test.skip(!process.env.E2E_MYSQL_URL, "Set E2E_MYSQL_URL to the MySQL Fernhill's seed used.");
   const { page, where } = await as(browser, "maya");
+  test.skip(
+    !(await setUpHere(page, where.api, "vetsupply")),
+    "vetsupply is not set up: the seed had no MySQL.",
+  );
   const path = "vetsupply";
-  // Nothing declares it in the sandbox: the card saves its draft, and binds it. What a run before
-  // left is removed first, and again after.
-  const clear = async () => {
-    await remove(page, `${where.api}/data-source-bindings/${path}`);
-    await remove(page, `${where.api}/drafts/${path}`);
-  };
+  // Fernhill's seed binds vetsupply in the sandbox, to VetSupply's catalog with its read-only user
+  // (examples/fernhill/setup/vetsupply.mjs, whose password this is). The card is then a change of
+  // the binding to the same address, and the binding is left as the seed made it, for the specs
+  // that read the source. A draft a run before left is discarded.
+  const clear = () => remove(page, `${where.api}/drafts/${path}`);
   await clear();
   try {
     const panel = await newChat(page, `${where.console}/sources`);
-    await ask(
-      panel,
-      "Connect VetSupply's MySQL at db.vetsupply.internal, database catalog, user reader",
-    );
+    await ask(panel, "Connect VetSupply's MySQL");
     const card = cardOf(panel);
-    // What connecting does, first (POLISH-010): MySQL's own port, and that it is checked.
+    // What connecting does, first (POLISH-010): MySQL's own fields, and that it is checked.
     await expect(card).toContainText(
-      "Save a draft of the data source vetsupply, and bind it in sandbox to the MySQL database db.vetsupply.internal:3306/catalog as reader, encrypted.",
+      "Change the binding of the data source vetsupply in sandbox to the MySQL database 127.0.0.1:33069/vetsupply as vetsupply_reader, encrypted.",
     );
     await expect(card).toContainText("never to the assistant");
-    await expect(card).toContainText("Then it is checked.");
+    await card.getByRole("button", { name: "Replace the password" }).click();
     const password = card.getByLabel("Password");
     await expect(password).toHaveAttribute("type", "password");
     await password.fill("vetsupply-read-2026");
     await expectNoAxeViolations(page, "the assistant asking to set up a MySQL data source");
     await panel.getByRole("button", { name: "Do it" }).click();
-    // The address is not one this instance reaches: bound, and the check's own words say so.
-    await expect(card).toContainText(/Bound, (and the check passed|but the check failed: .+)/, {
-      timeout: 60_000,
-    });
+    await expect(card).toContainText("Bound, and the check passed.", { timeout: 60_000 });
+    // Declared by the repository, it is bound only: no draft is saved.
+    await expect(card).not.toContainText("Its draft waits to be deployed.");
     await expect(
       logOf(panel).getByText(/VetSupply's MySQL is set up as a data source/),
     ).toBeVisible();
     await expect(card.getByLabel("Password")).toHaveCount(0);
-    const draft = (await get(page, `${where.api}/drafts/${path}`)).body;
-    expect(draft.body).toMatchObject({ connector: "mysql" });
     // The password never went into the chat.
     const chat = new URL(page.url()).searchParams.get("assistant");
     const kept = await get(page, `/tenants/${where.tenant}/assistant/conversations/${chat}`);
@@ -928,65 +928,62 @@ test("#601: VetSupply's MySQL is set up on a card with MySQL's fields, its passw
   }
 });
 
-test("#601: a change in a data source that breaks an extract is explained, with what changed, what it breaks and the fix @fernhill @builder @assistant @pipelines", async ({
+test("#601: a change in Riverside's lab that breaks an extract is explained, with what changed, what it breaks and the fix @fernhill @builder @assistant @pipelines @sources", async ({
   browser,
 }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
+  // The lab is SQL Server, read by the clinic's worker, which the seed runs where it has SQL
+  // Server and Docker (E2E_MSSQL_URL in CI). The test adds a table of its own to the lab's
+  // database, as the server's admin, and drops it after.
   test.skip(
-    !process.env.E2E_SOURCE_URL,
-    "A data source is somebody else's database: set E2E_SOURCE_URL to a Postgres to read.",
+    !process.env.E2E_MSSQL_URL,
+    "Set E2E_MSSQL_URL to the SQL Server Fernhill's seed used.",
   );
+  process.env.TEST_MSSQL_URL = process.env.E2E_MSSQL_URL;
   const { page, where } = await as(browser, "maya");
+  test.skip(
+    !(await setUpHere(page, where.api, "lab")),
+    "lab is not set up: the clinic's worker is not running.",
+  );
   const W = where.api;
-  const source = "assistant-lab";
-  const model = "assistant/lab_results";
-  const table = `e2e_lab_${Date.now().toString(36)}`;
-  const url = new URL(process.env.E2E_SOURCE_URL as string);
-  const client = new pg.Client({ connectionString: process.env.E2E_SOURCE_URL });
-  await client.connect();
+  const source = "lab";
+  // The path the scripted turn reads ("why did the lab results extract fail").
+  const model = "lab/retyped_results";
+  const table = `e2e_retyped_${Date.now().toString(36)}`;
+  const lab = (sql: string) => queryMssqlDatabase("lab", sql);
   try {
-    await client.query(
-      `create table ${table} (lab_no integer primary key, result numeric(8,2), taken_at timestamptz)`,
+    await lab(
+      `CREATE TABLE dbo.${table} (lab_no int PRIMARY KEY, result decimal(8,2), taken_at datetime2(0)); INSERT INTO dbo.${table} VALUES (1, 4.2, '2026-03-05 08:30:00'), (2, 11.5, '2026-03-06 09:00:00');`,
     );
-    await client.query(
-      `insert into ${table} values (1, 4.2, '2026-03-05T08:30:00Z'), (2, 11.5, '2026-03-06T09:00:00Z')`,
-    );
-    await call(page, "PUT", `${W}/drafts/${source}`, {
-      kind: "data_source",
-      schemaVersion: 1,
-      body: { connector: "postgres", description: "The clinic's lab results." },
-    });
-    await call(page, "POST", `${W}/changes/deploy`, { paths: [source] });
-    await call(page, "PUT", `${W}/data-source-bindings/${source}`, {
-      config: {
-        host: url.hostname,
-        port: Number(url.port || 5432),
-        database: url.pathname.slice(1),
-        user: decodeURIComponent(url.username),
-      },
-      password: decodeURIComponent(url.password),
-    });
-    // A worker reads the table, the extract is deployed from what it read.
-    const schema = () => call(page, "GET", `${W}/data-source-schemas/${source}`);
-    await call(page, "POST", `${W}/data-source-reads/${source}`, { table });
+    // The clinic's worker reads the table, the extract is deployed from what it read.
+    const schema = () => call(page, "GET", `${W}/data-source-schemas/${source}?table=${table}`);
     await expect
       .poll(
-        async () => (await schema()).tables.some((one: { name: string }) => one.name === table),
-        {
-          timeout: 90_000,
+        async () => {
+          await call(page, "POST", `${W}/data-source-reads/${source}`, { table }).catch(() => null);
+          return (await schema()).tables.some((one: { name: string }) => one.name === table);
         },
+        { timeout: 120_000, intervals: [5_000] },
       )
       .toBe(true);
     await call(page, "PUT", `${W}/drafts/${model}`, {
       kind: "model",
       schemaVersion: 1,
+      create: true,
       body: { extract: { source, table } },
     });
     await call(page, "POST", `${W}/changes/deploy`, { paths: [model] });
     // The lab retypes a column the extract copies, and the next read finds it.
-    await client.query(`alter table ${table} alter column result type text`);
-    await call(page, "POST", `${W}/data-source-reads/${source}`, { table });
-    await expect.poll(async () => (await schema()).findings.length, { timeout: 90_000 }).toBe(1);
+    await lab(`ALTER TABLE dbo.${table} ALTER COLUMN result nvarchar(20)`);
+    await expect
+      .poll(
+        async () => {
+          await call(page, "POST", `${W}/data-source-reads/${source}`, { table }).catch(() => null);
+          return (await schema()).findings.length;
+        },
+        { timeout: 120_000, intervals: [5_000] },
+      )
+      .toBe(1);
     const finding = (await schema()).findings[0];
 
     const panel = await newChat(page, `${where.console}/pipelines`);
@@ -1013,22 +1010,17 @@ test("#601: a change in a data source that breaks an extract is explained, with 
       logOf(panelOf(page)).getByText(/The lab database changed under the extract/),
     ).toBeVisible();
   } finally {
-    for (const path of [model, source]) {
-      await remove(page, `${W}/drafts/${path}`);
-      const there = (await get(page, `${W}/resources/${path}`)).status === 200;
-      if (there) {
-        await call(page, "PUT", `${W}/drafts/${path}`, {
-          kind: path === model ? "model" : "data_source",
-          schemaVersion: 1,
-          body: {},
-          deleted: true,
-        }).catch(() => undefined);
-        await call(page, "POST", `${W}/changes/deploy`, { paths: [path] }).catch(() => undefined);
-      }
+    await remove(page, `${W}/drafts/${model}`);
+    if ((await get(page, `${W}/resources/${model}`)).status === 200) {
+      await call(page, "PUT", `${W}/drafts/${model}`, {
+        kind: "model",
+        schemaVersion: 1,
+        body: {},
+        deleted: true,
+      }).catch(() => undefined);
+      await call(page, "POST", `${W}/changes/deploy`, { paths: [model] }).catch(() => undefined);
     }
-    await remove(page, `${W}/data-source-bindings/${source}`);
-    await client.query(`drop table if exists ${table}`);
-    await client.end();
+    await lab(`DROP TABLE IF EXISTS dbo.${table}`).catch(() => undefined);
     await page.context().close();
   }
 });
