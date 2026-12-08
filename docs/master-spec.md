@@ -102,7 +102,7 @@ These terms have one meaning each across the spec, the code and every phase doc.
 | Derived table | The custom table a model builds, at the model's path. Only its model's runs write it; it is read like any table. |
 | Pipeline | A folder of models. Its models run in the order they read each other. |
 | Input | A table a model reads. Not a data source, which is an external database. |
-| Data source | A database the platform can read and write: workspace tables or an external database. |
+| Data source | An external database the platform reads, and for Postgres also writes: PostgreSQL, MySQL or SQL Server. |
 | App | A user interface resource built and served by the platform. |
 | Member | A developer or client staff member with a platform identity and roles. |
 | End user | A client's customer or portal user, held in that tenant's own user pool. |
@@ -333,10 +333,13 @@ Postgres is the only platform database, custom tables live in one schema per wor
 
 ### Data sources
 
-- External Postgres is the first supported external data source. It is read and written.
-- MySQL and SQL Server sources are read and never written. Their writes are designed in [decision 0023](adr/0023-one-connector-interface-for-data-sources.md) and not planned for any release (#415).
+- External Postgres is read and written.
+- MySQL and SQL Server (0.12) are read and never written: browsed, read by widgets, the assistant and scripts, and copied by extracts, with each engine's own type map and one moment per read where the engine allows it ([decision 0023](adr/0023-one-connector-interface-for-data-sources.md)).
+- A source is reached by the instance, behind its egress guard, or by workers only: a worker of the binding's pool, on the database's own network, does every read of it, and the instance never connects to it ([decision 0024](adr/0024-a-source-only-workers-reach-is-read-through-a-worker.md)). The worker has its own image, `volvel/worker`.
+- A source's tables are kept as versions when a worker's read finds them changed, and a change that would break an extract is said, with the models downstream it breaks, before the run fails ([decision 0026](adr/0026-a-sources-schema-is-kept-as-versions-and-a-change-is-checked-against-what-reads-it.md)).
+- Writes to MySQL and SQL Server sources are designed in [decision 0023](adr/0023-one-connector-interface-for-data-sources.md) and not planned for any release (#415).
 - SQL Server signs in as [decision 0025](adr/0025-sql-server-signs-in-with-entra-id-kerberos-waits.md) says. Kerberos is not planned (#415), and NTLM is not supported: a client that signs in only with Windows accounts uses a SQL login.
-- Further kinds, such as SQL Server or SQLite files, are added through the data-source extension point.
+- Further kinds, such as SQLite files, are added through the data-source extension point.
 - SQLite is a data source for one-off apps only. It is never a deployment option for the platform database.
 
 ### Database studio
@@ -448,7 +451,7 @@ Derived data is kept by models, not flows ([decision 0012](adr/0012-a-models-wri
 
 Flows stay for processes: moving data between systems, waiting for people, calling out. Steps pass references to files or staging tables. Large datasets must never travel through flow state.
 
-Pipelines arrive over three releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), and more data sources (0.12). Quality and operations, once outlined for 0.13, are not planned for any release (#415). No analytical store sits beside Postgres: derived tables stay in Postgres, and the signs that would reopen it are in [decision 0022](adr/0022-the-lake-postgres-only-for-now.md).
+Pipelines arrive over three releases: SQL models over workspace tables with basic tests (0.10), ingestion and incremental loads (0.11), and more data sources (0.12): MySQL and SQL Server, read and copied, sources only a worker on their own network reaches, and a source's schema kept as history with what a change breaks. Quality and operations, once outlined for 0.13, are not planned for any release (#415). No analytical store sits beside Postgres: derived tables stay in Postgres, and the signs that would reopen it are in [decision 0022](adr/0022-the-lake-postgres-only-for-now.md).
 
 ### Engine
 
@@ -591,7 +594,7 @@ The platform is extended through five named extension points, and its built-in f
 | Trigger | A way to start runs | Schedule, webhook, event, manual |
 | Step (node) | A building block for flows | Branch, loop, wait, run script |
 | Connector | An adapter for a kind of external system | Generic HTTP, Postgres |
-| Data source | A database the platform can read and write | Workspace tables, external Postgres |
+| Data source | An external database the platform reads, and for Postgres writes | External PostgreSQL, MySQL, SQL Server |
 | Interface widget | A widget for pages built in the console and for dashboards | Table, list, stat, chart, pivot, text: the core pack |
 
 ### Rules

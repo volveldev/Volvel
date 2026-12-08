@@ -52,7 +52,7 @@ A deploy checks that the text is one valid `SELECT`, that the number of paramete
 
 ## A data source
 
-The file is `platform/library-loans.data_source.yaml`. Its body is `{ connector: postgres, description }`. **The address and the password are not in code.** They are set under **Data sources** in each workspace, so a dev workspace and a production workspace can point at different databases. A declared source is **Not set up here** until someone with `data_source:write` connects it. See [Connect a Postgres database as a data source](../../../console/how-to/queries/connect-a-data-source).
+The file is `platform/library-loans.data_source.yaml`. Its body is `{ connector, description }`, with `connector` one of `postgres`, `mysql` and `sqlserver`, and optionally `worker:`, the pool of workers that reads it (see [Read a source only your own workers reach](../../../console/how-to/queries/read-a-source-only-workers-reach)). **The address and the password are not in code.** They are set under **Data sources** in each workspace, so a dev workspace and a production workspace can point at different databases. A declared source is **Not set up here** until someone with `data_source:write` connects it. See [Connect a Postgres database as a data source](../../../console/how-to/queries/connect-a-data-source) and [Connect a MySQL or SQL Server database as a data source](../../../console/how-to/queries/connect-a-mysql-or-sql-server-database).
 
 ```yaml title="platform/library-loans.data_source.yaml"
 schemaVersion: 1
@@ -69,7 +69,7 @@ A script uses a source by declaring it and reading a table by name:
 const loans = ctx.source("library-loans").table("loans");
 ```
 
-The table has `find`, `get`, `insert`, `update`, `delete` and `aggregate`. The script lists the sources it uses in the `sources` option of `defineScript`, which is `uses.sources` in its manifest.
+The table has `find`, `get`, `insert`, `update`, `delete` and `aggregate`. Volvel reads MySQL and SQL Server sources and does not write to them: on one, and on a source reached by workers only, `insert`, `update` and `delete` are refused with `source_read_only`. The script lists the sources it uses in the `sources` option of `defineScript`, which is `uses.sources` in its manifest.
 
 ## A dashboard
 

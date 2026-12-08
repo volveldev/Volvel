@@ -68,10 +68,16 @@ beforeEach(() => {
         key: "id",
         describedAt: new Date().toISOString(),
         columns: [
-          { name: "id", sourceType: "int4", type: "integer", nullable: false },
-          { name: "pet", sourceType: "text", type: "text", nullable: true },
-          { name: "seen_at", sourceType: "timestamp", type: "timestamp", nullable: true },
-          { name: "photo", sourceType: "bytea", type: null, nullable: true },
+          { name: "id", sourceType: "int4", type: "integer", zone: false, nullable: false },
+          { name: "pet", sourceType: "text", type: "text", zone: false, nullable: true },
+          {
+            name: "seen_at",
+            sourceType: "timestamp",
+            type: "timestamp",
+            zone: true,
+            nullable: true,
+          },
+          { name: "photo", sourceType: "bytea", type: null, zone: false, nullable: true },
         ],
       },
     ],
@@ -322,6 +328,56 @@ test("an extract is edited as its source, its table and its columns, and preview
       rename: { id: "visit_id" },
     },
   });
+});
+
+test("a MySQL datetime and a SQL Server datetime2 are offered a time zone, a MySQL timestamp is not (#602)", async () => {
+  resource = {
+    ...resource,
+    path: "lab/results",
+    body: { extract: { source: "old-records", table: "visit" }, writeMode: "replace" },
+  };
+  sourceRead = {
+    ...sourceRead,
+    items: [
+      {
+        name: "visit",
+        key: "id",
+        describedAt: new Date().toISOString(),
+        columns: [
+          { name: "id", sourceType: "int", type: "integer", zone: false, nullable: false },
+          // MySQL's: a datetime has no zone; a timestamp is kept in UTC, and read as a moment.
+          {
+            name: "placed_at",
+            sourceType: "datetime",
+            type: "timestamp",
+            zone: true,
+            nullable: true,
+          },
+          {
+            name: "stamped_at",
+            sourceType: "timestamp",
+            type: "timestamp",
+            zone: false,
+            nullable: true,
+          },
+          // SQL Server's.
+          {
+            name: "taken_at",
+            sourceType: "datetime2(0)",
+            type: "timestamp",
+            zone: true,
+            nullable: true,
+          },
+        ],
+      },
+    ],
+  };
+  open("lab/results");
+  const columns = await screen.findByRole("region", { name: "Its columns from the source" });
+  expect(within(columns).getByLabelText("Time zone of placed_at")).toBeTruthy();
+  expect(within(columns).getByLabelText("Time zone of taken_at")).toBeTruthy();
+  expect(within(columns).queryByLabelText("Time zone of stamped_at")).toBeNull();
+  expect(within(columns).queryByLabelText("Time zone of id")).toBeNull();
 });
 
 test("an extract's preview with no worker says so, and links to the workers (#527)", async () => {

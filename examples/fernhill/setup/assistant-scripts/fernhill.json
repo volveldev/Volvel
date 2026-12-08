@@ -624,11 +624,12 @@
             "kind": "data_source",
             "path": "vetsupply",
             "connector": "mysql",
-            "description": "VetSupply's catalog and orders, in their MySQL database.",
+            "description": "VetSupply's catalog: its products and every price each has had, in VetSupply's MySQL.",
             "config": {
-              "host": "db.vetsupply.internal",
-              "database": "catalog",
-              "user": "reader",
+              "host": "127.0.0.1",
+              "port": 33069,
+              "database": "vetsupply",
+              "user": "vetsupply_reader",
               "tls": "encrypt"
             }
           }
@@ -649,27 +650,27 @@
     },
     {
       "when": "contains",
-      "text": "copy vetsupply's orders nightly by updated_at",
+      "text": "copy vetsupply's price changes nightly by updated_at",
       "events": [
         {
           "type": "text",
-          "text": "Here is a draft of an extract that copies VetSupply's orders each night, reading only the orders changed since the last copy."
+          "text": "Here is a draft of an extract that copies VetSupply's price changes each night, reading only those changed since the last copy."
         },
         {
           "type": "tool_call",
           "name": "draft_resource",
           "input": {
             "kind": "model",
-            "path": "vetsupply/orders",
+            "path": "vetsupply/price_changes",
             "body": {
-              "description": "VetSupply's orders, copied each night: only those changed since the last copy.",
+              "description": "VetSupply's price changes, copied each night: only those changed since the last copy.",
               "extract": {
                 "source": "vetsupply",
-                "table": "orders",
-                "rename": { "id": "order_id", "updated_at": "changed_at" }
+                "table": "price_change",
+                "rename": { "updated_at": "changed_at" }
               },
               "writeMode": "merge",
-              "mergeKey": ["order_id"],
+              "mergeKey": ["change_id"],
               "incremental": { "by": "changed_at", "lookback": "1 hour" },
               "triggers": [
                 { "type": "schedule", "cron": "0 3 * * *", "timezone": "America/Los_Angeles" }
@@ -683,7 +684,7 @@
     },
     {
       "when": "contains",
-      "text": "copy vetsupply's orders nightly by updated_at",
+      "text": "copy vetsupply's price changes nightly by updated_at",
       "events": [
         {
           "type": "text",
@@ -694,19 +695,19 @@
     },
     {
       "when": "contains",
-      "text": "change the price of bis-1 in vetsupply",
+      "text": "change the price of vac-dhpp in vetsupply",
       "events": [
         {
           "type": "tool_call",
           "name": "describe_table",
-          "input": { "source": "vetsupply", "table": "products" }
+          "input": { "source": "vetsupply", "table": "product" }
         },
         { "type": "usage", "input": 2800, "output": 20 }
       ]
     },
     {
       "when": "contains",
-      "text": "change the price of bis-1 in vetsupply",
+      "text": "change the price of vac-dhpp in vetsupply",
       "events": [
         {
           "type": "text",
@@ -722,7 +723,7 @@
         {
           "type": "tool_call",
           "name": "read_rows",
-          "input": { "source": "assistant-lab", "table": "lab_results", "limit": 5 }
+          "input": { "source": "lab", "table": "result", "limit": 5 }
         },
         { "type": "usage", "input": 2700, "output": 14 }
       ]
@@ -733,7 +734,7 @@
       "events": [
         {
           "type": "text",
-          "text": "I asked a worker of the lab database's pool for its latest results: the line above has its answer. Volvel only reads that database."
+          "text": "I asked the clinic's worker, of the riverside-clinic pool, for the lab's latest results: the line above has its answer. Volvel reads SQL Server sources and does not write to them."
         },
         { "type": "usage", "input": 2900, "output": 26 }
       ]
@@ -745,7 +746,7 @@
         {
           "type": "tool_call",
           "name": "describe_table",
-          "input": { "table": "assistant/lab_results" }
+          "input": { "table": "lab/retyped_results" }
         },
         { "type": "usage", "input": 2800, "output": 18 }
       ]

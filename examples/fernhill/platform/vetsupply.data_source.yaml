@@ -1,0 +1,4 @@
+schemaVersion: 1
+body:
+  connector: mysql
+  description: "VetSupply's catalog database, which Fernhill's account may read: every product, what it costs now and each price it has had. Volvel reaches it directly and only reads it. The orders are not here: supplies/ lands them from VetSupply's API."

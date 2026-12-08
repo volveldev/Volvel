@@ -44,7 +44,7 @@ By the end a worker you run in another network, such as a clinic's, takes a tena
 
 ## The result
 
-The container becomes healthy, and its log says "worker started" with the worker's ID. Within a minute the tenant's **Workers** page lists it as online, and `GET /api/v1/tenants/<id>/workers` lists it with its credential's name and `managed: false`. A script that names a pool runs only on a worker of that pool. A script that names none runs on the workers the instance starts. To have a tenant run nothing on the instance at all, choose "Run only on our own workers" on its Workers page.
+The container becomes healthy, and its log says "worker started" with the worker's ID. Within a minute the tenant's **Workers** page lists it as online, and `GET /api/v1/tenants/<id>/workers` lists it with its credential's name and `managed: false`. A script that names a pool runs only on a worker of that pool. A script that names none runs on the workers the instance starts. A data source whose pool is the worker's is read by it: an extract's runs and, for a source connected as reached by workers only, its tables, rows, **Test** and health too. The worker reads PostgreSQL, MySQL and SQL Server sources. See [Read a source only your own workers reach](../../../console/how-to/queries/read-a-source-only-workers-reach). To have a tenant run nothing on the instance at all, choose "Run only on our own workers" on its Workers page.
 
 A run that is waiting with no worker connected that could take it says so on its page.
 

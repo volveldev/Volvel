@@ -198,6 +198,9 @@ The address and the password of a source are not part of the code. They are copi
 ## Related
 
 - [Connect a Postgres database as a data source](../../../how-to/queries/connect-a-data-source)
+- [Connect a MySQL or SQL Server database as a data source](../../../how-to/queries/connect-a-mysql-or-sql-server-database)
+- [Read a source only your own workers reach](../../../how-to/queries/read-a-source-only-workers-reach)
+- [Data source kinds and types](../../queries/data-source-kinds-and-types) and [Data source schema history](../../queries/data-source-schema-history)
 - [Data source rows](../../queries/data-source-rows)
 - [Dashboards](dashboards) and [Building a dashboard](dashboard-builder): a source's table in **Where it reads from**.
 - [Data as code](../../../../develop/reference/queries/data-as-code): `defineDataSource`.

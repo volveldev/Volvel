@@ -1,0 +1,5 @@
+schemaVersion: 1
+body:
+  connector: sqlserver
+  worker: riverside-clinic
+  description: "Riverside's lab analyser: the SQL Server in the clinic where it keeps each pet's results. Only a worker of the riverside-clinic pool, on the clinic's own network, reaches it, and Volvel only reads it."

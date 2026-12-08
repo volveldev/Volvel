@@ -9,12 +9,19 @@
 // must be running: node stand-ins/server.mjs. --reset deletes an existing
 // fernhill tenant first. What to sign in with is written to .platform/demo.json.
 // It also makes the old records database for the data source old-records (old-records.mjs):
-// OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where.
+// OLD_RECORDS_ADMIN_URL and OLD_RECORDS_FOR_INSTANCE, below, say where. And VetSupply's catalog
+// database on MySQL for the data source vetsupply (vetsupply.mjs), and Riverside's lab database on
+// SQL Server for the data source lab (lab.mjs), which only a worker of the clinic's pool reaches,
+// run from the image volvel/worker in Docker: VETSUPPLY_ADMIN_URL, LAB_ADMIN_URL and
+// FERNHILL_WORKER_IMAGE, below, say where and which.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { lookup } from "node:dns/promises";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fillLab, LAB, labDay, makeLab } from "./lab.mjs";
 import { makeOldRecords, OLD_RECORDS } from "./old-records.mjs";
+import { makeVetsupply, VETSUPPLY } from "./vetsupply.mjs";
 
 const HERE = dirname(dirname(fileURLToPath(import.meta.url)));
 const CLI = join(HERE, "../../packages/cli/dist/bin.js");
@@ -41,6 +48,22 @@ const LOCAL_INSTANCE = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(URL_
 const OLD_RECORDS_ADMIN_URL =
   process.env.OLD_RECORDS_ADMIN_URL ??
   (LOCAL_INSTANCE ? "postgres://platform:platform@localhost:54329/postgres" : undefined);
+// VetSupply's catalog (vetsupply.mjs) is made on a MySQL the instance reaches, and Riverside's lab
+// (lab.mjs) on a SQL Server only the clinic's worker reaches: on this machine, the dev stack's
+// (`docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d`), as their admins.
+// An instance elsewhere reaches neither, so each is made only where its variable says.
+// VETSUPPLY_FOR_INSTANCE is the MySQL's `host:port` as the instance reaches it, when not the same.
+const VETSUPPLY_ADMIN_URL =
+  process.env.VETSUPPLY_ADMIN_URL ??
+  (LOCAL_INSTANCE ? "mysql://root:volvel-dev@127.0.0.1:33069" : undefined);
+const LAB_ADMIN_URL =
+  process.env.LAB_ADMIN_URL ??
+  (LOCAL_INSTANCE ? "mssql://sa:Volvel-dev-1@127.0.0.1:14339" : undefined);
+// The clinic's network: its worker runs in Docker on this machine's network, and knows the lab's
+// SQL Server by a name only it has, so nothing else on the machine, the instance included, reaches
+// the lab by the address its binding holds.
+const LAB_HOST = "lab.riverside-clinic.internal";
+const CLINIC_POOL = "riverside-clinic";
 const PASSWORD = "fernhill-demo-2026";
 // FERNHILL_SLUG makes a copy of Fernhill beside the first (the browser suite runs on several, one
 // per worker). People are instance-wide accounts: a copy adds the existing Maya, Rowan... to
@@ -420,6 +443,268 @@ if (!OLD_RECORDS_ADMIN_URL) {
   }
 }
 
+// VetSupply's catalog, on its MySQL: the repository declares `vetsupply`
+// (platform/vetsupply.data_source.yaml), and each workspace binds it here with the database's own
+// read-only user. Volvel reaches it directly, as it reaches old-records.
+step("Making VetSupply's catalog database on MySQL, and binding it as the data source vetsupply");
+let vetsupply = null;
+if (!VETSUPPLY_ADMIN_URL) {
+  console.log(
+    `   Skipped: ${URL_} is not on this machine, so it may not reach a MySQL here. Set VETSUPPLY_ADMIN_URL to a MySQL the instance reaches (and VETSUPPLY_FOR_INSTANCE to its host:port as the instance sees it) to make and bind it. vetsupply stays "Not set up here".`,
+  );
+} else {
+  try {
+    const { made, counts } = await makeVetsupply(VETSUPPLY_ADMIN_URL);
+    const server = new URL(VETSUPPLY_ADMIN_URL);
+    const [host, port] = (
+      process.env.VETSUPPLY_FOR_INSTANCE ?? `${server.hostname}:${server.port || 3306}`
+    ).split(":");
+    vetsupply = {
+      host,
+      port: Number(port || 3306),
+      database: VETSUPPLY.database,
+      user: VETSUPPLY.user,
+      rows: counts,
+    };
+    console.log(
+      `   ${made ? "Made" : "Already there, left as it was:"} ${VETSUPPLY.database} (${Object.entries(
+        counts,
+      )
+        .map(([table, n]) => `${table} ${n}`)
+        .join(", ")})`,
+    );
+  } catch (error) {
+    console.log(
+      `   Skipped: VetSupply's database could not be made at ${new URL(VETSUPPLY_ADMIN_URL).host} (${error.message}). Start MySQL with "docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d mysql", or set VETSUPPLY_ADMIN_URL. vetsupply stays "Not set up here".`,
+    );
+  }
+  if (vetsupply) {
+    const { rows: _rows, ...config } = vetsupply;
+    for (const ws of [prod, dev]) {
+      // MySQL 8.4 signs in over TLS; a dev server's certificate is its own, so it is not checked.
+      await admin.put(`${T}/workspaces/${ws.id}/data-source-bindings/vetsupply`, {
+        connector: "mysql",
+        config: { ...config, tls: "encrypt" },
+        password: VETSUPPLY.password,
+      });
+    }
+  }
+}
+
+// Riverside's lab analyser keeps its results in a SQL Server in the clinic, which only a worker on
+// the clinic's network reaches. The repository declares `lab` (platform/lab.data_source.yaml), and
+// each workspace binds it as reached by workers only, of the pool riverside-clinic. The seed runs
+// that worker from the image volvel/worker, in Docker. Its table is made now, so that the deploy
+// below has its columns; its rows are made once the workspaces have their pets.
+step("Making Riverside's lab database on SQL Server, and starting the clinic's worker in Docker");
+let lab = null;
+/** Why the lab is not set up here, said once, or null when it is. */
+const labSkipped = (why) =>
+  console.log(
+    `   Skipped: ${why} lab stays "Not set up here", and its extract has nothing to read.`,
+  );
+/** Runs docker, and answers what it printed, or throws what it said. */
+const docker = (args, options = {}) =>
+  execFileSync("docker", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    ...options,
+  }).trim();
+/**
+ * The image of the clinic's worker: FERNHILL_WORKER_IMAGE, else one built here (volvel/worker:local),
+ * else this release's from Docker Hub, else one built here now from this repository. Null, with
+ * the reason, when none can be had.
+ */
+function workerImage() {
+  const has = (image) => {
+    try {
+      docker(["image", "inspect", "--format", "{{.Id}}", image]);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (process.env.FERNHILL_WORKER_IMAGE) {
+    const named = process.env.FERNHILL_WORKER_IMAGE;
+    if (has(named)) return { image: named };
+    try {
+      docker(["pull", "--quiet", named]);
+      return { image: named };
+    } catch (error) {
+      return {
+        why: `FERNHILL_WORKER_IMAGE names ${named}, which Docker has not and could not pull (${
+          String(error.stderr || error.message)
+            .trim()
+            .split("\n")[0]
+        }).`,
+      };
+    }
+  }
+  if (has("volvel/worker:local"))
+    return { image: "volvel/worker:local", said: "built here before" };
+  const version = JSON.parse(
+    readFileSync(join(HERE, "../../packages/worker/package.json"), "utf8"),
+  ).version;
+  try {
+    docker(["pull", "--quiet", `volvel/worker:${version}`]);
+    return { image: `volvel/worker:${version}`, said: "from Docker Hub" };
+  } catch {
+    // Not published, or no way out to Docker Hub: built from this repository, as the release does.
+  }
+  console.log(
+    `   volvel/worker:${version} is not on Docker Hub here: building volvel/worker:local from this repository (docker build --target worker), once. It takes a few minutes.`,
+  );
+  try {
+    docker(
+      ["build", "--quiet", "--target", "worker", "-t", "volvel/worker:local", join(HERE, "../..")],
+      {
+        timeout: 20 * 60_000,
+      },
+    );
+    return { image: "volvel/worker:local", said: "built here now" };
+  } catch (error) {
+    return {
+      why: `the image volvel/worker could not be built here (${String(error.stderr || error.message)
+        .trim()
+        .split("\n")
+        .at(-1)}).`,
+    };
+  }
+}
+if (!LAB_ADMIN_URL) {
+  labSkipped(
+    `${URL_} is not on this machine, so a worker here would not be one of its own. Set LAB_ADMIN_URL to a SQL Server a worker on this machine reaches to make and bind it.`,
+  );
+} else {
+  let dockerOk = false;
+  try {
+    docker(["version", "--format", "{{.Server.Version}}"]);
+    dockerOk = true;
+  } catch {
+    labSkipped("Docker is not running here, so the clinic's worker cannot be started.");
+  }
+  let found = null;
+  if (dockerOk) {
+    found = workerImage();
+    if (found.why) labSkipped(found.why);
+  }
+  if (found?.image) {
+    try {
+      const { made } = await makeLab(LAB_ADMIN_URL);
+      const server = new URL(LAB_ADMIN_URL);
+      // The name only the worker has points to the server's address, as this machine reaches it.
+      const address = (await lookup(server.hostname)).address;
+      lab = {
+        host: LAB_HOST,
+        port: Number(server.port || 1433),
+        database: LAB.database,
+        login: LAB.login,
+        pool: CLINIC_POOL,
+        worker: { image: found.image, container: `${SLUG}-${CLINIC_POOL}-worker` },
+        rows: null,
+      };
+      console.log(
+        `   ${made ? "Made" : "Already there, left as it was:"} ${LAB.database}, its table result (its rows come once the pets are there)`,
+      );
+      // The clinic's worker: a credential for its pool, in a file only it reads, and the image run
+      // on this machine's network with the lab's name added. A worker of an earlier seed is replaced.
+      const credential = await admin.post(`${T}/worker-credentials`, {
+        name: "Riverside clinic's lab worker",
+        pool: CLINIC_POOL,
+      });
+      const tokenFile = join(HERE, `.platform/${lab.worker.container}.token`);
+      mkdirSync(join(HERE, ".platform"), { recursive: true });
+      writeFileSync(tokenFile, `${credential.token}\n`, { mode: 0o600 });
+      chmodSync(tokenFile, 0o600);
+      try {
+        docker(["rm", "--force", lab.worker.container]);
+      } catch {
+        // None was running.
+      }
+      docker([
+        "run",
+        "--detach",
+        "--name",
+        lab.worker.container,
+        "--label",
+        `fernhill.tenant=${SLUG}`,
+        "--restart",
+        "unless-stopped",
+        "--init",
+        "--read-only",
+        "--tmpfs",
+        "/tmp",
+        // The file is the person's who ran the seed, readable only by them: the worker runs as them.
+        "--user",
+        `${process.getuid()}:${process.getgid()}`,
+        "--network",
+        "host",
+        "--add-host",
+        `${LAB_HOST}:${address}`,
+        "--volume",
+        `${tokenFile}:/run/secrets/worker_token:ro`,
+        "--env",
+        `VOLVEL_URL=${URL_}`,
+        found.image,
+        "--token-file",
+        "/run/secrets/worker_token",
+      ]);
+      console.log(
+        `   The clinic's worker runs in Docker as ${lab.worker.container}, from ${found.image}${found.said ? ` (${found.said})` : ""}, for the pool ${CLINIC_POOL}. It reaches the lab as ${LAB_HOST}:${lab.port}.`,
+      );
+    } catch (error) {
+      lab = null;
+      labSkipped(
+        `the lab database or the clinic's worker could not be made (${
+          String(error.stderr || error.message)
+            .trim()
+            .split("\n")[0]
+        }). Start SQL Server with "docker compose -f deploy/compose/compose.dev.yaml --profile sources up -d mssql", or set LAB_ADMIN_URL.`,
+      );
+    }
+  }
+  if (lab) {
+    for (const ws of [prod, dev]) {
+      await admin.put(`${T}/workspaces/${ws.id}/data-source-bindings/lab`, {
+        connector: "sqlserver",
+        config: {
+          host: lab.host,
+          port: lab.port,
+          database: lab.database,
+          signIn: { kind: "sql-login", user: lab.login },
+          // A dev server's certificate is its own, so it is not checked.
+          tls: "encrypt",
+        },
+        password: LAB.password,
+        // Only a worker of the clinic's pool reaches it. The pool is named here as well as in the
+        // definition, which arrives with the deploy below: the deploy reads the table's columns
+        // as this worker reads them now.
+        reach: "workers",
+        pool: CLINIC_POOL,
+      });
+    }
+    // The worker reads the source's tables once it is bound; the deploy needs them read.
+    const readIn = async (ws) => {
+      const L = `${T}/workspaces/${ws.id}/data-source-reads/lab`;
+      for (let i = 0; i < 120; i += 1) {
+        const tables = await admin.get(L, { allow: [404] });
+        if (tables?.items?.some?.((one) => one.name === "result")) return true;
+        if (i % 30 === 10) await admin.post(L, {}, { allow: [409, 503] });
+        await sleep(500);
+      }
+      return false;
+    };
+    const read = await Promise.all([prod, dev].map(readIn));
+    if (read.every(Boolean)) {
+      console.log(`   The clinic's worker read lab's table in both workspaces.`);
+    } else {
+      console.log(
+        `   The clinic's worker has not read lab's table in a minute: see docker logs ${lab.worker.container}.`,
+      );
+    }
+  }
+}
+
 // ----- The code, as the practice ships it -----
 
 // The repository carries roles and bindings, and a deploy that changes who holds what needs the
@@ -440,7 +725,33 @@ const cli = (args, token) =>
 const last = (text) => text.trim().split("\n").slice(-3).join("\n");
 // The VetBase pipeline (platform/vetbase/) extracts the old records. The sandbox, a dev workspace,
 // takes it whether old-records is set up there or not, and the deploy says so when it is not.
-const deployed = cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+// VetSupply's and the lab's pipelines (platform/vetsupply/, platform/lab/) are left out where
+// their source could not be set up: Clinics, a production workspace, refuses an extract of a
+// source not set up there, and a machine without MySQL, SQL Server or Docker still gets the rest
+// of Fernhill. Their sources are declared all the same, and stay "Not set up here".
+const leftOut = [!vetsupply && "vetsupply", !lab && "lab"].filter(Boolean);
+// The deploy reads every resource file of the repository, but for the folders `volvel.yaml` says
+// to ignore: Fernhill has no `volvel.yaml` of its own, so one is written for this deploy alone,
+// ignoring those folders, and removed after it.
+const config = join(HERE, "volvel.yaml");
+const ignoring = leftOut.length > 0 && !existsSync(config);
+if (ignoring) {
+  writeFileSync(
+    config,
+    `# Written by setup/setup.mjs for one deploy, and removed after it.\nignore:\n${leftOut
+      .map((folder) => `  - platform/${folder}\n`)
+      .join("")}`,
+  );
+  console.log(
+    `   Left out of the deploy, since their source is not set up: ${leftOut.map((folder) => `${folder}/`).join(" and ")}.`,
+  );
+}
+let deployed;
+try {
+  deployed = cli(["deploy", "--tenant", SLUG, "--workspace", "sandbox"], mayaKey.token);
+} finally {
+  if (ignoring) rmSync(config, { force: true });
+}
 // The deploy's counts, and what it says is not set up here (its notes, not its models' own).
 for (const line of deployed
   .split("\n")
@@ -458,15 +769,21 @@ try {
   );
   process.exit(1);
 }
-if (oldRecords) {
-  // Declared now in both, so it is checked as the Data sources screen's Check does.
+// Declared now in both, so each is checked as the Data sources screen's Check does. The lab's
+// check is asked of the clinic's worker.
+for (const [source, set] of [
+  ["old-records", oldRecords],
+  ["vetsupply", vetsupply],
+  ["lab", lab],
+]) {
+  if (!set) continue;
   for (const [where, ws] of [
     ["Clinics", prod],
     ["sandbox", dev],
   ]) {
-    const check = await admin.post(`${T}/workspaces/${ws.id}/data-source-checks/old-records`);
+    const check = await admin.post(`${T}/workspaces/${ws.id}/data-source-checks/${source}`);
     console.log(
-      `   old-records in ${where}: ${check.ok ? "the check passed" : `the check failed: ${check.problem}`}`,
+      `   ${source} in ${where}: ${check.ok ? "the check passed" : `the check failed: ${check.problem}`}`,
     );
   }
 }
@@ -500,6 +817,34 @@ if (seeded.status !== "succeeded")
   throw new Error(`Seeding failed: ${JSON.stringify(seeded.error)}`);
 console.log("  ", JSON.stringify(seeded.output.counts));
 await run(D, "setup/seed-demo", { clientsPerClinic: 6, pastDays: 56 });
+
+// The lab's results are for Riverside's pets, in both workspaces: the analyser knows a pet by its
+// label, as the clinic's system sent it. Made now that the pets are there.
+if (lab) {
+  step("The lab's results for Riverside's pets, the last two months of them");
+  const patients = [];
+  for (const base of [P, D]) {
+    const riverside = (await admin.get(`${base}/rows/clinics?limit=10`)).items.find(
+      (one) => one.code === "riverside",
+    );
+    let cursor;
+    do {
+      const found = await admin.get(
+        `${base}/rows/pets?filter=${encodeURIComponent(
+          JSON.stringify({ column: "clinic", value: riverside.id }),
+        )}&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      );
+      for (const pet of found.items) patients.push({ label: pet.label, species: pet.species });
+      cursor = found.nextCursor ?? undefined;
+    } while (cursor);
+  }
+  const unique = [...new Map(patients.map((one) => [one.label, one])).values()];
+  const { wrote, count } = await fillLab(LAB_ADMIN_URL, unique, labDay());
+  lab.rows = { result: count };
+  console.log(
+    `   ${wrote ? "Wrote" : "Already there, left as they were:"} ${count} results for ${unique.length} pets`,
+  );
+}
 
 // The flow builder's walk subject is the sandbox's inventory/reorder. A sample for its event start
 // gives completion values and a test run something to start from on the first look.
@@ -685,6 +1030,69 @@ if (!oldRecords) {
             })
           : "not run";
       return [where, `${copied}; May 2023 backfilled: ${backfilled}`];
+    }),
+  )) {
+    console.log(`   ${where}: ${result}`);
+  }
+}
+
+// VetSupply's pipeline (platform/vetsupply/): two extracts read VetSupply's MySQL, each only the
+// rows changed since the last copy, and a SQL model sets each clinic's stock beside the catalog's
+// prices. Maya runs the extracts in each workspace (the first run of each reads every row), the
+// prices first, and the catalog with what reads it.
+step("Maya copies VetSupply's catalog and prices, and prices each clinic's stock");
+if (!vetsupply) {
+  console.log("   Skipped: vetsupply is not set up, so its pipeline was left out of the deploy.");
+} else {
+  for (const [where, result] of await Promise.all(
+    [
+      ["Clinics", P],
+      ["sandbox", D],
+    ].map(async ([where, base]) => {
+      const prices = await modelRun(base, "vetsupply/prices", 120, {});
+      const products = await modelRun(base, "vetsupply/products", 120);
+      return [where, `prices ${prices}; catalog and stock prices ${products}`];
+    }),
+  )) {
+    console.log(`   ${where}: ${result}`);
+  }
+}
+
+// The lab's pipeline (platform/lab/): an extract, read by the clinic's worker, copies the
+// analyser's results changed since the last copy; a SQL model sets each beside its pet. Maya runs
+// it in each workspace, then backfills last month: the month's results read again, a month at a
+// time, and the model that reads them run after.
+const DAY_MS = 86_400_000;
+const seedDay = labDay();
+const lastMonth = {
+  from: new Date(Date.UTC(seedDay.getUTCFullYear(), seedDay.getUTCMonth() - 1, 1))
+    .toISOString()
+    .slice(0, 10),
+  to: new Date(Date.UTC(seedDay.getUTCFullYear(), seedDay.getUTCMonth(), 1) - DAY_MS)
+    .toISOString()
+    .slice(0, 10),
+};
+step(
+  `Maya copies the lab's results through the clinic's worker, sets them beside the pets, and backfills ${lastMonth.from} to ${lastMonth.to}`,
+);
+if (!lab) {
+  console.log("   Skipped: lab is not set up, so its pipeline was left out of the deploy.");
+} else {
+  for (const [where, result] of await Promise.all(
+    [
+      ["Clinics", P],
+      ["sandbox", D],
+    ].map(async ([where, base]) => {
+      const copied = await modelRun(base, "lab/results", 120);
+      const backfilled =
+        copied === "succeeded"
+          ? await modelRun(base, "lab/results", 120, {
+              downstream: true,
+              range: lastMonth,
+              slice: "month",
+            })
+          : "not run";
+      return [where, `${copied}; last month backfilled: ${backfilled}`];
     }),
   )) {
     console.log(`   ${where}: ${result}`);
@@ -1168,6 +1576,11 @@ const demo = {
   standIns: `${STAND_INS}/`,
   // The data source old-records, bound in both workspaces; null when the seed skipped it.
   oldRecords,
+  // The data source vetsupply, bound in both workspaces; null when the seed skipped it.
+  vetsupply,
+  // The data source lab, reached by the clinic's worker only, and that worker's container; null
+  // when the seed skipped it.
+  lab,
   assistant: {
     on: assistantOn,
     provider: assistantOn ? "scripted" : null,

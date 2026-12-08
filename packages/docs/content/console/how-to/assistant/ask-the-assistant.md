@@ -87,7 +87,7 @@ Under a reply, each thing the assistant read is a quiet line in plain words, suc
 
 ## Set up a data source or connection
 
-You can ask the assistant to set up a data source, an outside Postgres database, or a connection, in the workspace you have open. You need `data_source:write` or `connection:write` there. The assistant is never given the password.
+You can ask the assistant to set up a data source, an outside PostgreSQL, MySQL or SQL Server database, or a connection, in the workspace you have open. You need `data_source:write` or `connection:write` there. The assistant is never given the password.
 
 :::steps
 1. Ask in words, such as "Set up a data source `erp` for the database at db.example, port 5432, database `erp`, user `reader`." Do not type the password in the message.

@@ -43,3 +43,10 @@ Lines are those of the working tree of the branch, before its commit.
 | The console's command: `printf … \| docker run -i --rm --init --read-only --tmpfs /tmp volvel/worker:<version> --url … --token-stdin`. | `apps/console/src/screens/Execution.tsx` (`workerCommand`) | writer, code and run, 2026-12-07 | holds |
 | What it reaches: the instance, and what its scripts and extracts read; it keeps nothing, writes only `/tmp`. | `packages/worker/src/worker.ts`; `deploy/worker/compose.yaml` (`read_only`, `tmpfs`) | writer, code and run, 2026-12-07 | holds |
 | Without `--url` and a credential the worker says "volvel-worker needs --url and a credential: …". | `packages/worker/src/bin.ts:63-68`; run | writer, run, 2026-12-07 | holds |
+
+
+## #602 (writer, 2026-12-08, commit `e9f99200`)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A worker of a source's pool reads it: extracts, and everything of a workers-only source; it reads PostgreSQL, MySQL and SQL Server | `packages/manifest/src/connector-readers.ts`; the Fernhill seed's `riverside-clinic` worker (`volvel/worker:local`) on the walk instance | writer, run | holds |

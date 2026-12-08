@@ -6,7 +6,7 @@ subjects: [data-sources, postgres]
 
 ## Connect a Postgres database as a data source
 
-By the end you will have declared a data source, connected it to a Postgres database you already have, tested the connection, and browsed its tables. A data source is read and written in place: nothing is copied into the workspace and Volvel never changes the database's structure.
+By the end you will have declared a data source, connected it to a Postgres database you already have, tested the connection, and browsed its tables. A Postgres source is read and written in place: nothing is copied into the workspace and Volvel never changes the database's structure. A MySQL or SQL Server database is connected as in [Connect a MySQL or SQL Server database as a data source](connect-a-mysql-or-sql-server-database), and one only a worker in its own network reaches as in [Read a source only your own workers reach](read-a-source-only-workers-reach).
 
 ## Before you start
 

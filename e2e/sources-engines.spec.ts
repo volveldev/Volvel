@@ -95,7 +95,7 @@ async function testAndRead(path: string, table: string, row: string) {
   await expect(page.getByText(/does not write to them/).first()).toBeVisible();
 }
 
-test("a MySQL source is declared, connected with MySQL's fields, tested and read, read-only (#598) @data", async () => {
+test("a MySQL source is declared, connected with MySQL's fields, tested and read, read-only (#598) @sources", async () => {
   test.setTimeout(180_000);
   test.skip(!process.env.E2E_MYSQL_URL, "Set E2E_MYSQL_URL to a MySQL 8.4 to read.");
   process.env.TEST_MYSQL_URL = process.env.E2E_MYSQL_URL;
@@ -129,7 +129,7 @@ test("a MySQL source is declared, connected with MySQL's fields, tested and read
   }
 });
 
-test("a SQL Server source is connected with a SQL login, its sign-in chosen, tested and read, read-only (#598) @data", async () => {
+test("a SQL Server source is connected with a SQL login, its sign-in chosen, tested and read, read-only (#598) @sources", async () => {
   test.setTimeout(180_000);
   test.skip(!process.env.E2E_MSSQL_URL, "Set E2E_MSSQL_URL to a SQL Server 2022 to read.");
   process.env.TEST_MSSQL_URL = process.env.E2E_MSSQL_URL;

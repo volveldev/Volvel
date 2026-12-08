@@ -238,7 +238,7 @@ When the assistant is not sure what you meant it asks, in either mode, in the se
 
 ### What a binding card says
 
-The assistant sets up a data source, an outside Postgres database, or a connection with its tool `set_up_binding`. It is given the kind, the path, the settings (for a data source: host, port, database, user, schema and ssl; for a connection: its connector's settings, such as the base URL of an http connection or the host of an smtp one), the connector of a new connection (http, which is the default, smtp, oauth2, or the path of a connector) and a description. It is never given a password.
+The assistant sets up a data source, an outside PostgreSQL, MySQL or SQL Server database, or a connection with its tool `set_up_binding`. It is given the kind, the path, the settings (for a data source: host, port, database, user, schema and ssl; for a connection: its connector's settings, such as the base URL of an http connection or the host of an smtp one), the connector of a new connection (http, which is the default, smtp, oauth2, or the path of a connector) and a description. It is never given a password.
 
 | Part | What it shows |
 | --- | --- |

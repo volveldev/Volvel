@@ -1,0 +1,54 @@
+schemaVersion: 1
+body:
+  description: "Each clinic's stock lines beside VetSupply's catalog: what Fernhill paid for a line, what VetSupply asks now and asked first in its price history, in cents, and whether it has the line to send."
+  sql: |
+    select c.code as clinic,
+        i.sku,
+        i.item,
+        i.on_hand,
+        i.unit_cost as paid_cents,
+        round(p.list_price * 100)::integer as list_cents,
+        (
+          select round(h.price * 100)::integer
+            from "vetsupply/prices" h
+            where h.sku = i.sku
+            order by h.effective_at
+            limit 1
+        ) as first_list_cents,
+        p.in_stock
+      from inventory i
+      join clinics c on c.id = i.clinic
+      join "vetsupply/products" p on p.sku = i.sku
+  columns:
+    clinic:
+      description: "The clinic's code: northside, riverside or hilltop."
+    paid_cents:
+      description: What Fernhill paid for one, the stock line's unit cost, in cents.
+    list_cents:
+      description: What VetSupply asks for one now, in cents.
+    first_list_cents:
+      description: The first price in VetSupply's history of the product, about two years ago, in cents.
+    in_stock:
+      description: Whether VetSupply has it to send.
+  # A clinic's group reads its own lines, as with `inventory`, which this reads through `clinic.code`.
+  rules:
+    type: rules
+    rules:
+      - allow: read
+        when:
+          column: clinic
+          in: groups
+  tests:
+    - type: not_null
+      column: clinic
+    - type: unique
+      columns:
+        - clinic
+        - sku
+    - type: sql
+      name: list_price_within_reason
+      description: VetSupply never asks more than twice what Fernhill paid for a line.
+      sql: |
+        select clinic, sku, paid_cents, list_cents
+          from this
+          where list_cents > 2 * paid_cents

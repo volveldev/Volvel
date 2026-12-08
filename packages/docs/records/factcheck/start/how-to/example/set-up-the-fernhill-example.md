@@ -66,3 +66,16 @@ Checked by the writer on 2026-12-06, from the seed's runs on the #532 walk insta
 | The pipelines run once in each workspace: `revenue`, `supplies`, `practice/clinic_hours`, and `vetbase` with May 2023 backfilled | `examples/fernhill/setup/setup.mjs` (steps 6); run | writer, 2026-12-06 | holds |
 | `old_records` made only where the instance runs here or `OLD_RECORDS_ADMIN_URL` is set; otherwise "Skipped"; the sandbox takes the whole repository with a warning, Clinics refuses the promotion, and the script stops saying to set `OLD_RECORDS_ADMIN_URL` (#574) | `examples/fernhill/setup/setup.mjs:383-386,441-459`; `apps/control-plane/src/kernel/execution/deploy.ts:180-190`; `apps/control-plane/src/extract-unset-source.test.ts` | builder, 2026-12-06 | holds |
 | An extract's deploy is refused where the source is not set up | `apps/control-plane/src/kernel/data/source-descriptions.ts:188` | writer, 2026-12-06 | holds |
+
+
+## #602 (writer, 2026-12-08, commit `e9f99200`)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| The dev stack's MySQL and SQL Server, their ports, the `sources` profile; SQL Server's 2 GB | `deploy/compose/compose.dev.yaml`; `scripts/browser-groups.mjs:28` | writer, code | holds |
+| The worker's image: `FERNHILL_WORKER_IMAGE`, `volvel/worker:local`, Docker Hub, a build | `examples/fernhill/setup/setup.mjs` (`workerImage`) | writer, run (`volvel/worker:local`) | holds |
+| VetSupply's catalog and Riverside's lab, their bindings, the container's name, the name only the worker resolves | `examples/fernhill/setup/setup.mjs`, `vetsupply.mjs`, `lab.mjs` | writer, run | holds |
+| `VETSUPPLY_ADMIN_URL`, `VETSUPPLY_FOR_INSTANCE`, `LAB_ADMIN_URL` | `examples/fernhill/setup/setup.mjs:56-61` | writer, code | holds |
+| Each run replaces the worker; the databases are kept at their version; `--drop` | `setup.mjs:620`; `vetsupply.mjs`, `lab.mjs` (`--drop`) | writer, run | holds |
+| The `vetsupply` and `lab` pipelines, and last month backfilled | `setup.mjs` pipeline steps; seed run on the walk instance | writer, run | holds |
+| The "Skipped" lines | `setup.mjs:453`, `:478`, `:504` | writer, code | holds |

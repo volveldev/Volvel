@@ -48,3 +48,10 @@
 - Runs in Clinics, 117: 115 succeeded, 2 failed (both staged). `/tenants/:t/health`: status ok, 118 ended in 15 minutes, `failedShare` 0.017. `inventory/place-order` 3 succeeded, `reminders/send` 1 succeeded and 1 failed (outage).
 - Without `WORKER_EGRESS_ALLOW` the worker user got `ECONNREFUSED` for `host.docker.internal:4031`.
 - The stack was removed with `down -v`. The owner's `.platform/demo.json` was backed up and restored byte for byte.
+
+
+## Run of 2026-12-08 (#602, writer)
+
+- A throwaway instance at http://localhost:8602 (`MANAGED_WORKERS=process`, `MANAGED_WORKER_USER=same`), commit of branch `feat/602-fernhill-sources`, with the dev stack's MySQL and SQL Server up and Docker running.
+- `node setup/setup.mjs` finished with no warning. It made `vetsupply` (30 products, 195 price changes) and `lab` (316 results for 41 Riverside pets), ran the clinic's worker from `volvel/worker:local`, built from this checkout with `docker build --target worker`, as `fernhill-riverside-clinic-worker`; every data source check passed, and the `vetsupply` and `lab` pipelines ran, with last month backfilled through the worker.
+- Not run here: a machine without MySQL, SQL Server or Docker. The script's "Skipped" lines and the deploy without `platform/vetsupply/` or `platform/lab/` are read from the code, and run by the CI groups that start no source engines.

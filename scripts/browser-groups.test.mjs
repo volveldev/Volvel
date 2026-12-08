@@ -167,12 +167,36 @@ describe("the browser specs a change reaches", () => {
     expect(reached).toContain("data-grid.spec.ts");
     expect(reached).toContain("polish-layout.spec.ts");
     expect(reached).not.toContain("phase-27.spec.ts");
+    // Data.tsx holds the data sources' screens too.
     expect(
-      reached.every((file) => tagsOf.get(file)?.has("@data") || tagsOf.get(file)?.has("@polish")),
+      reached.every((file) =>
+        ["@data", "@sources", "@polish"].some((tag) => tagsOf.get(file)?.has(tag)),
+      ),
     ).toBe(true);
     expect(reach(["apps/console/src/screens/builder/AppBuilder.tsx"]).specs).toContain(
       "phase-28-1.spec.ts",
     );
+  });
+
+  test("a source's reader reaches the source specs, not the worker's others (#602)", () => {
+    for (const path of [
+      "packages/worker/src/source-mysql.ts",
+      "apps/control-plane/src/kernel/data/sources-sqlserver.ts",
+      "apps/control-plane/src/routes/source-reads.ts",
+    ]) {
+      const { all, specs: reached } = reach([path]);
+      expect(all, path).toBe(false);
+      expect(reached, path).toContain("sources-engines.spec.ts");
+      expect(reached, path).toContain("pipelines-sources.spec.ts");
+      expect(
+        reached.every((file) =>
+          ["@sources", "@pipelines"].some((tag) => tagsOf.get(file)?.has(tag)),
+        ),
+        path,
+      ).toBe(true);
+    }
+    // The rest of the worker is still the Operate specs'.
+    expect(reach(["packages/worker/src/worker.ts"]).specs).not.toContain("sources-engines.spec.ts");
   });
 
   test("a control-plane change with no screen of its own reaches no spec", () => {

@@ -553,6 +553,21 @@ describe.skipIf(missing)("an extract of a MySQL table, on a worker", () => {
     expect(second.rows).toMatchObject({ given: 63, inserted: 1, updated: 1 });
   }, 120_000);
 
+  test("the extract's editor is told which columns are times without a zone (#602)", async () => {
+    const read = (await alice.get(`${ws()}/data-source-reads/vetsupply`)).body;
+    const orders = read.items.find((one: Any) => one.name === "orders");
+    expect(
+      orders.columns.map((one: Any) => [one.name, one.sourceType, one.type, one.zone]),
+    ).toEqual(
+      expect.arrayContaining([
+        // A datetime has no zone: one may be named. A timestamp is a moment MySQL keeps in UTC.
+        ["placed_at", "datetime", "timestamp", true],
+        ["updated_at", "timestamp(6)", "timestamp", false],
+        ["qty", "int", "integer", false],
+      ]),
+    );
+  });
+
   test("a backfill reads each slice's days alone", async () => {
     const started = await alice.post(`${ws()}/models/run`, {
       model: "supply_orders",

@@ -79,7 +79,8 @@ export const TAGS = {
     `${ROUTE}(access|access-releases|approval-links|endusers|identity|sso|permissions|member-resets|auth)\\.ts$`,
   ),
   "@operate": any(
-    "^packages/worker/",
+    // The worker, but for its reads of a data source, which are `@sources`'.
+    "^packages/worker/(?!src/(source[\\w-]*|read-source|extract|reach|sqlserver-sign-in)\\.ts$)",
     `${SCREEN}(Operate|Audit|Runs|RunPage|RunCompare|RunAlert|Execution|Alerts|Release|Environments|Promotion\\w*|Drift|Git|GitSync|CancelOlder|RetryOnVersion|PublishEvent|Retention|Overview|runAgain)\\.tsx?$`,
     `${ROUTE}(execution|operations|batch|compare|alerts|environments|promotion-requests|drift|git|locations|pools|worker)\\.ts$`,
   ),
@@ -130,6 +131,24 @@ export const TAGS = {
     "^apps/control-plane/src/kernel/data/(derived|model-run|landing|extract-run)\\.ts$",
     // Rows a worker lands for a model run, and the routes that take them (decision 0016).
     `${ROUTE}landing\\.ts$`,
+  ),
+  // Data sources (0.12, #602): what reads a source, by the instance or through a worker of its
+  // pool, wherever it is shown. The source's screens (in `Data.tsx`, and its page under
+  // `pipelines/`), the routes that bind, test, list, read and describe a source, the kernel that
+  // reaches one and keeps its schema's versions, the connectors' readers (MySQL's and SQL Server's
+  // dialects and sign-ins), and the worker's side of a source read. Before #602 the same code was
+  // split over `@data`, `@pipelines` and `@operate`, so a change to a reader ran specs that never
+  // touch a source and missed the ones that do. `routes/sources.ts` also serves files, so it stays
+  // in `@data` too; the source table list and the source form are in `kit/`, which reaches every
+  // spec, and the definitions in `packages/manifest/`, which does too.
+  "@sources": any(
+    `${SCREEN}Data\\.tsx$`,
+    `${CONSOLE}pipelines/Source\\w*\\.tsx$`,
+    `${ROUTE}(sources|source-reads|source-schemas)\\.ts$`,
+    "^apps/control-plane/src/kernel/data/(sources(-[\\w-]+)?|source-[\\w-]+|schema-reads|health|entra|dialect|dialects/[\\w-]+)\\.ts$",
+    "^packages/worker/src/(source[\\w-]*|read-source|extract|reach|sqlserver-sign-in)\\.ts$",
+    // The databases the source specs make in MySQL and SQL Server.
+    "^packages/db/src/testing-sources\\.ts$",
   ),
   // The polish specs measure every screen of the console, the assistant's dock among them with a
   // reply from the scripts.

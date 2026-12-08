@@ -22,3 +22,10 @@ Lines are those of the working tree of the branch, before its commit.
 | Claim | Source (file:line) | Checked by | Result |
 | --- | --- | --- | --- |
 | The firewall refuses private, loopback, link-local and special addresses and the host's own; opens the control plane's port and name servers' port 53. | `deploy/image/volvel-worker-host:142-168` | writer, read in code and run on Compose and Fly, 2026-11-28 | holds |
+
+
+## #602 (writer, 2026-12-08, commit `e9f99200`)
+
+| Claim | Source (file:line) | Checked by | Result |
+| --- | --- | --- | --- |
+| A source reached by workers only is read by a worker of its pool for everything; the control plane never connects to it | `kernel/data/source-reach.ts`; ADR 0001 row 126 (decision 0024) | writer, code | holds |

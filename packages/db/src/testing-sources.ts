@@ -263,6 +263,27 @@ async function mssqlQuery<Row>(login: MssqlLogin, sql: string): Promise<Row[]> {
 }
 
 /**
+ * Runs SQL in a database of the test server that the test did not make, as the server's admin: for
+ * a spec that adds a table of its own to one a seed made (Fernhill's `lab`), and drops it after.
+ */
+export async function queryMssqlDatabase<Row = Record<string, unknown>>(
+  database: string,
+  sql: string,
+): Promise<Row[]> {
+  const server = await present("mssql");
+  return mssqlQuery<Row>(
+    {
+      host: server.hostname,
+      port: Number(server.port),
+      user: decodeURIComponent(server.username),
+      password: decodeURIComponent(server.password),
+      database,
+    },
+    sql,
+  );
+}
+
+/**
  * Makes an empty SQL Server database, and a login that may only read it (`db_datareader`). It
  * allows snapshot isolation unless `snapshot: false`, to test a database that does not. Pass the
  * test's context to skip the test when SQL Server is missing (see the file's comment).

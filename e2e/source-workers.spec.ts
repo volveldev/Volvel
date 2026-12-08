@@ -39,7 +39,7 @@ const call = (page: Page, method: string, path: string, body?: unknown): Promise
     [method, path, body] as const,
   );
 
-test("a source only workers reach is browsed through its pool's worker, read-only, and says when none is online @data", async ({
+test("a source only workers reach is browsed through its pool's worker, read-only, and says when none is online @sources", async ({
   browser,
   baseURL,
 }) => {
@@ -160,7 +160,7 @@ test("a source only workers reach is browsed through its pool's worker, read-onl
   }
 });
 
-test("bound to a pool with no worker, the page, a widget and the Workers page say so; a worker started, the rows come @data @operate", async ({
+test("bound to a pool with no worker, the page, a widget and the Workers page say so; a worker started, the rows come @sources @operate", async ({
   browser,
   baseURL,
 }) => {
