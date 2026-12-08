@@ -35,7 +35,7 @@ import {
   WorkerTriedNotice,
   workersHref,
 } from "../kit/WorkerWait.tsx";
-import { Link } from "../router.tsx";
+import { Link, TEXT_LINK } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
 import {
   type ModelExtract,
@@ -172,7 +172,8 @@ export function useSourceReads(root: string, source: string | undefined) {
  * 0026 §6), in the words the source page, the graph and the alert say it, with the way to the
  * source's table. Said the same in the extract's and the model's editors, the pipeline graph's
  * sheet and the source's own page (POLISH-013), which gives `here` on the table it is about, and
- * `more`: the extract and the models it breaks, to open.
+ * `more`: the extract and the models it breaks, to open. Every link it holds is a text link, in
+ * one row that wraps (#651).
  */
 export function FindingNotice({
   finding,
@@ -184,29 +185,46 @@ export function FindingNotice({
   link: string;
   /** Shown on the source's table itself: it does not offer to open what is open. */
   here?: boolean;
+  /** More links, each a `FindingLink`: they join the row of the table's. */
   more?: ReactNode;
 }) {
+  const links = here ? (
+    more
+  ) : (
+    <>
+      <FindingLink
+        to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
+      >
+        Open {finding.source}.{finding.table}
+      </FindingLink>
+      {more}
+    </>
+  );
   return (
-    <Notice
-      tone="danger"
-      action={
-        here ? undefined : (
-          <Link
-            to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
-            className="shrink-0 text-body-sm text-action underline"
-          >
-            Open {finding.source}.{finding.table}
-          </Link>
-        )
-      }
-    >
+    <Notice tone="danger">
       <span className="flex min-w-0 flex-col gap-1">
         <span className="[overflow-wrap:anywhere]" data-finding={finding.is}>
           <CodeWords>{finding.text}</CodeWords>
         </span>
-        {more}
+        {links ? (
+          <span
+            className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-body-sm"
+            data-finding-links=""
+          >
+            {links}
+          </span>
+        ) : null}
       </span>
     </Notice>
+  );
+}
+
+/** A link in a `FindingNotice`'s row: the console's text link, broken anywhere on a phone. */
+export function FindingLink({ to, children }: { to: string; children: ReactNode }) {
+  return (
+    <Link to={to} className={`${TEXT_LINK} [overflow-wrap:anywhere]`}>
+      {children}
+    </Link>
   );
 }
 

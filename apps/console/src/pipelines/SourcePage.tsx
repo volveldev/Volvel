@@ -22,9 +22,9 @@ import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import { modelRunState, RunsUnknown, WindowRead } from "../kit/pipelines.tsx";
 import { Code, OwnershipTag, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
-import { Link } from "../router.tsx";
+import { Link, TEXT_LINK } from "../router.tsx";
 import { rowsWritten } from "./DerivedTable.tsx";
-import { FindingNotice, type useSourceReads } from "./ExtractEditor.tsx";
+import { FindingLink, FindingNotice, type useSourceReads } from "./ExtractEditor.tsx";
 import {
   buildPipeline,
   type ModelGraphAnswer,
@@ -133,6 +133,11 @@ export function SourceFindings({
   const [all, setAll] = useState(false);
   // On a phone the headline comes first, the whole of it on asking, so the rows stay in sight.
   const [whole, setWhole] = useState(false);
+  // The button asked for it goes when the whole is shown: the keyboard goes on to its first link.
+  const wholeAt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (whole) wholeAt.current?.querySelector<HTMLElement>("a, button")?.focus();
+  }, [whole]);
   if (findings.length === 0) return null;
   // The open table's first: it is the one a person is looking at.
   const sorted = [...findings].sort(
@@ -151,7 +156,7 @@ export function SourceFindings({
               </span>
               <button
                 type="button"
-                className="text-body-sm text-action underline"
+                className={`text-body-sm ${TEXT_LINK}`}
                 aria-expanded={false}
                 onClick={() => setWhole(true)}
               >
@@ -161,7 +166,7 @@ export function SourceFindings({
           </Notice>
         </div>
       )}
-      <div className={`${whole ? "flex" : "hidden sm:flex"} min-w-0 flex-col gap-2`}>
+      <div ref={wholeAt} className={`${whole ? "flex" : "hidden sm:flex"} min-w-0 flex-col gap-2`}>
         {shown.map((finding) => (
           <FindingNotice
             key={finding.id}
@@ -193,23 +198,16 @@ export function SourceFindings({
 /** The extract a finding breaks and the models downstream it would break, each to open. */
 function FindingLinks({ finding, link }: { finding: SourceFinding; link: string }) {
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-body-sm">
-      <Link
-        to={objectHref(link, "model", finding.extract)}
-        className="text-action [overflow-wrap:anywhere]"
-      >
+    <>
+      <FindingLink to={objectHref(link, "model", finding.extract)}>
         Open {finding.extract}
-      </Link>
+      </FindingLink>
       {finding.breaks.map((one) => (
-        <Link
-          key={one.model}
-          to={objectHref(link, "model", one.model)}
-          className="text-action [overflow-wrap:anywhere]"
-        >
+        <FindingLink key={one.model} to={objectHref(link, "model", one.model)}>
           Open {one.model}
-        </Link>
+        </FindingLink>
       ))}
-    </span>
+    </>
   );
 }
 
