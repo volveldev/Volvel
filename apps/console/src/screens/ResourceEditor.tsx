@@ -1,4 +1,9 @@
-import { SOURCE_CONNECTOR_NAMES, SOURCE_CONNECTORS, sourceConnector } from "@volvel/manifest";
+import {
+  SOURCE_CONNECTOR_NAMES,
+  SOURCE_CONNECTORS,
+  sourceConnector,
+  sourceReadOnlyWords,
+} from "@volvel/manifest";
 import {
   Button,
   CheckboxField,
@@ -126,7 +131,7 @@ export function sourceSentence(connector: unknown): string {
   const described = sourceConnector(connector);
   return described.name === "postgres"
     ? "It is a PostgreSQL database, which Volvel reads and writes."
-    : `It is a ${described.title} database (${described.versions}), which Volvel reads and never writes to.`;
+    : `It is a ${described.title} database (${described.versions}). ${sourceReadOnlyWords(described.name)}`;
 }
 
 /** What a trigger of each type begins as: a body its editor can draw. */

@@ -917,6 +917,8 @@ test("a connected data source is changed from what it is, and the stored passwor
           bound: true,
           config: { host: "erp.internal", port: 5433, database: "erp", user: "reader", ssl: true },
           hasPassword: true,
+          credentialSetAt: "2026-12-01T09:00:00.000Z",
+          credentialSetBy: "maya@fernhill.example",
           health: null,
         },
       ],
@@ -924,12 +926,17 @@ test("a connected data source is changed from what it is, and the stored passwor
   ];
   routes[`PUT /api/v1${root}/data-source-bindings/erp`] = () => [200, {}];
   show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  // What it keeps sealed, named for its sign-in, never shown.
+  expect(await screen.findByText("Password stored")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "Change" }));
   const dialog = await screen.findByRole("dialog");
   const host = within(dialog).getByLabelText("Host") as HTMLInputElement;
   expect(host.value).toBe("erp.internal");
   expect((within(dialog).getByLabelText("Port") as HTMLInputElement).value).toBe("5433");
-  expect((within(dialog).getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  // The stored password is said with who set it, as every stored secret is, and never shown.
+  expect(within(dialog).getByText(/by maya@fernhill\.example/)).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Replace the password" })).toBeTruthy();
+  expect(within(dialog).queryByLabelText("Password")).toBeNull();
   // The same address with no password typed keeps the stored one.
   fireEvent.input(within(dialog).getByLabelText("Schema"), { target: { value: "sales" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
@@ -1085,7 +1092,8 @@ test("a SQL Server signed in to with Entra ID names its app, and Change keeps it
   const dialog = await screen.findByRole("dialog");
   // No SQL login to type; its one secret is the app's client secret.
   expect(within(dialog).queryByLabelText("SQL login")).toBeNull();
-  expect(within(dialog).getByLabelText("Client secret")).toBeTruthy();
+  expect(within(dialog).getByRole("button", { name: "Replace the client secret" })).toBeTruthy();
+  expect(screen.getByText("Client secret stored")).toBeTruthy();
   fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales2" } });
   fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
   await waitFor(() =>
@@ -1102,6 +1110,232 @@ test("a SQL Server signed in to with Entra ID names its app, and Change keeps it
   );
 });
 
+/** An unbound SQL Server source, declared here: what #598's Connect tests start from. */
+const unboundSqlServer = () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "ledger",
+          description: "",
+          defined: true,
+          bound: false,
+          connector: null,
+          declaredConnector: "sqlserver",
+          setUpAgain: null,
+          config: null,
+          hasPassword: false,
+          health: null,
+        },
+      ],
+    },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/ledger`] = () => [204, null];
+};
+
+const GUID_TENANT = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+const GUID_APP = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
+
+test("a SQL Server's Connect asks how it signs in, with each way's own fields, and says it is read-only (#598)", async () => {
+  unboundSqlServer();
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect ledger" }));
+  const dialog = await screen.findByRole("dialog");
+  // Said before anything is typed, in the words a refused write uses.
+  expect(
+    within(dialog).getByText(/Volvel reads SQL Server sources and does not write to them\./),
+  ).toBeTruthy();
+  const signIn = within(dialog).getByLabelText("Sign in with") as HTMLSelectElement;
+  // The worker's Azure identity only while only workers reach it (decision 0024, 0025).
+  const offered = () =>
+    [...(within(dialog).getByLabelText("Sign in with") as HTMLSelectElement).options].map(
+      (one) => one.value,
+    );
+  expect(offered()).toEqual(["sql-login", "entra-secret", "entra-certificate"]);
+  expect(within(dialog).getByLabelText("SQL login")).toBeTruthy();
+  expect(within(dialog).getByLabelText("Password")).toBeTruthy();
+  fireEvent.change(signIn, { target: { value: "entra-secret" } });
+  // The choice keeps the focus where it is: the field is the same element.
+  expect(within(dialog).getByLabelText("Sign in with")).toBe(signIn);
+  expect(within(dialog).queryByLabelText("SQL login")).toBeNull();
+  expect(within(dialog).queryByLabelText("Password")).toBeNull();
+  expect(within(dialog).getByLabelText("Directory (tenant) ID")).toBeTruthy();
+  expect(within(dialog).getByLabelText("Application (client) ID")).toBeTruthy();
+  expect(within(dialog).getByLabelText("Client secret")).toBeTruthy();
+  fireEvent.change(signIn, { target: { value: "entra-certificate" } });
+  expect(within(dialog).queryByLabelText("Client secret")).toBeNull();
+  expect(within(dialog).getByLabelText("Certificate")).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Reached by"), { target: { value: "workers" } });
+  expect(offered()).toContain("azure-identity");
+  fireEvent.change(within(dialog).getByLabelText("Sign in with"), {
+    target: { value: "azure-identity" },
+  });
+  expect(within(dialog).queryByLabelText("Directory (tenant) ID")).toBeNull();
+  expect(within(dialog).queryByLabelText("Certificate")).toBeNull();
+  expect(within(dialog).getByLabelText("Identity's client ID")).toBeTruthy();
+  fireEvent.input(within(dialog).getByLabelText("Host"), { target: { value: "sql.internal" } });
+  fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales" } });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "sqlserver",
+      config: {
+        host: "sql.internal",
+        port: 1433,
+        database: "sales",
+        signIn: { kind: "azure-identity" },
+        tls: "verify",
+      },
+      reach: "workers",
+    }),
+  );
+});
+
+test("an Entra service principal's IDs are checked at their fields, and its client secret is asked for (#598)", async () => {
+  unboundSqlServer();
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect ledger" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Sign in with"), {
+    target: { value: "entra-secret" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Host"), {
+    target: { value: "contoso.database.windows.net" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales" } });
+  fireEvent.input(within(dialog).getByLabelText("Directory (tenant) ID"), {
+    target: { value: "contoso" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Application (client) ID"), {
+    target: { value: "my-app" },
+  });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  // No secret yet: asked for at its field, and nothing is sent.
+  expect(await within(dialog).findByText(/Type one of the app's client secrets/)).toBeTruthy();
+  fireEvent.input(within(dialog).getByLabelText("Client secret"), { target: { value: "s3cret" } });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  expect(
+    await within(dialog).findByText(/Not a GUID\. Copy the Application \(client\) ID/),
+  ).toBeTruthy();
+  expect(within(dialog).getByText(/Not a GUID or a domain\./)).toBeTruthy();
+  expect(calls.find((call) => call.method === "PUT")).toBeUndefined();
+  // What was typed stays (POLISH-012).
+  expect((within(dialog).getByLabelText("Host") as HTMLInputElement).value).toBe(
+    "contoso.database.windows.net",
+  );
+  fireEvent.input(within(dialog).getByLabelText("Directory (tenant) ID"), {
+    target: { value: "contoso.onmicrosoft.com" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Application (client) ID"), {
+    target: { value: GUID_APP },
+  });
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "sqlserver",
+      config: {
+        host: "contoso.database.windows.net",
+        port: 1433,
+        database: "sales",
+        signIn: { kind: "entra-secret", tenantId: "contoso.onmicrosoft.com", clientId: GUID_APP },
+        tls: "verify",
+      },
+      password: "s3cret",
+    }),
+  );
+});
+
+test("a SQL Server's certificate is read from its file, line breaks kept, and sent as its secret (#598)", async () => {
+  unboundSqlServer();
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect ledger" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Sign in with"), {
+    target: { value: "entra-certificate" },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Host"), { target: { value: "sql.example" } });
+  fireEvent.input(within(dialog).getByLabelText("Database"), { target: { value: "sales" } });
+  fireEvent.input(within(dialog).getByLabelText("Directory (tenant) ID"), {
+    target: { value: GUID_TENANT },
+  });
+  fireEvent.input(within(dialog).getByLabelText("Application (client) ID"), {
+    target: { value: GUID_APP },
+  });
+  const pem =
+    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\n";
+  fireEvent.change(within(dialog).getByLabelText("Certificate"), {
+    target: { files: [new File([pem], "app.pem", { type: "application/x-pem-file" })] },
+  });
+  expect(await within(dialog).findByText(/app\.pem is read/)).toBeTruthy();
+  fireEvent.submit(dialog.querySelector("form") as HTMLFormElement);
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "PUT")?.body).toEqual({
+      connector: "sqlserver",
+      config: {
+        host: "sql.example",
+        port: 1433,
+        database: "sales",
+        signIn: { kind: "entra-certificate", tenantId: GUID_TENANT, clientId: GUID_APP },
+        tls: "verify",
+      },
+      password: pem,
+    }),
+  );
+});
+
+test("a change of how a SQL Server signs in says, before it is saved, that the stored password goes (#598)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "ledger",
+          description: "",
+          defined: true,
+          bound: true,
+          connector: "sqlserver",
+          declaredConnector: "sqlserver",
+          config: {
+            host: "sql.internal",
+            port: 1433,
+            database: "sales",
+            tls: "verify",
+            signIn: { kind: "sql-login", user: "reader" },
+          },
+          hasPassword: true,
+          health: null,
+        },
+      ],
+    },
+  ];
+  routes[`PUT /api/v1${root}/data-source-bindings/ledger`] = () => [204, null];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).queryByText(/will not be sent there/)).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText("Check the server's certificate"), {
+    target: { value: "encrypt" },
+  });
+  expect(
+    within(dialog).getByText(
+      "The certificate check changed, so the stored password will not be sent there. Type the password again.",
+    ),
+  ).toBeTruthy();
+  fireEvent.change(within(dialog).getByLabelText("Check the server's certificate"), {
+    target: { value: "verify" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Sign in with"), {
+    target: { value: "entra-secret" },
+  });
+  expect(
+    within(dialog).getByText(
+      "How it signs in changed, so the stored password will not be sent there. Type the client secret.",
+    ),
+  ).toBeTruthy();
+  // A password is removed only from a way of signing in that takes one.
+  expect(within(dialog).queryByLabelText("Remove the stored password")).toBeNull();
+});
 test("a data source's stored password is removed from its Change form: password null (DAT-MP5)", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [
     200,

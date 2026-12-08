@@ -388,6 +388,38 @@ describe("who is offered it, and what it asks", () => {
     expect(refused.message).toMatch(/It takes: .*host/);
   });
 
+  test("a SQL Server's card is told how it signs in, and a sign-in that does not fit lists the ways (#598)", async () => {
+    const tool = (await toolOf("alice")) as AssistantTool;
+    const described = await tool.describe?.({
+      kind: "data_source",
+      path: "ledger",
+      connector: "sqlserver",
+      config: {
+        host: "contoso.database.windows.net",
+        database: "sales",
+        signIn: {
+          kind: "entra-secret",
+          tenantId: "72f988bf-86f1-41af-91ab-2d7cd011db47",
+          clientId: "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        },
+      },
+    });
+    // The card names the secret it asks for by it: a client secret here.
+    expect((described as { diff: Any }).diff.binding.signIn).toBe("entra-secret");
+    const refused = await refusal(
+      Promise.resolve(
+        tool.describe?.({
+          kind: "data_source",
+          path: "ledger",
+          connector: "sqlserver",
+          config: { host: "sql.internal", database: "sales", signIn: { kind: "windows" } },
+        }),
+      ),
+    );
+    expect(refused.message).toMatch(/Its signIn is one of \{kind: "sql-login", user\}/);
+    expect(refused.message).toMatch(/"azure-identity"/);
+  });
+
   test("the instructions say never to ask for a password in the chat", () => {
     const text = systemText({
       person: { name: "Alice", email: "alice@fernhill.example" },

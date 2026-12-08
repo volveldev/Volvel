@@ -352,7 +352,7 @@ test("a data source says which database it is, from the kind's list, and the sen
   fireEvent.change(kind, { target: { value: "mysql" } });
   expect(
     screen.getByText(
-      /It is a MySQL database \(MySQL 8\.4 and later\), which Volvel reads and never writes to\./,
+      /It is a MySQL database \(MySQL 8\.4 and later\)\. Volvel reads MySQL sources and does not write to them\./,
     ),
   ).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Save draft" }));

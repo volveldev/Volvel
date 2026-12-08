@@ -14,7 +14,7 @@ import {
   TextField,
 } from "@volvel/ui";
 import { Play, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, useLoad } from "../api.ts";
 import { failureText } from "../ask.tsx";
 import { PermissionTo } from "../kit/Can.tsx";
@@ -24,6 +24,7 @@ import { count } from "../kit/format.ts";
 import { Loading } from "../kit/LoadState.tsx";
 import { SectionLabel } from "../kit/layout.tsx";
 import { ReadTable } from "../kit/ReadTable.tsx";
+import { ConnectSource, type SourceBinding } from "../kit/SourceForm.tsx";
 import { SourceTableList } from "../kit/SourceTableList.tsx";
 import { Code } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
@@ -38,7 +39,8 @@ import {
 } from "./model.ts";
 
 /** A data source as `GET …/data-source-bindings` gives it: what the picker says of each. */
-export interface SourceChoice {
+export interface SourceChoice
+  extends Partial<Pick<SourceBinding, "connector" | "declaredConnector" | "readBy">> {
   path: string;
   description: string;
   defined: boolean;
@@ -140,6 +142,7 @@ export function useSourceReads(root: string, source: string | undefined) {
     }
   }, [root, source]);
   return {
+    root,
     sources,
     read: { ...read, data },
     reading: following !== undefined,
@@ -180,12 +183,29 @@ export function FindingNotice({ finding, link }: { finding: SourceFindingMark; l
  * dev workspace, its runs fail, and what reads it is not run, until it is. Said the same in the
  * extract editor and the pipeline graph's sheet (POLISH-002).
  */
-export function SourceNotSetUp({ source, link }: { source: string; link: string }) {
+export function SourceNotSetUp({
+  source,
+  link,
+  connect,
+}: {
+  source: string;
+  link: string;
+  /** Connects it in place, with the form Data sources uses (kit/SourceForm.tsx, POLISH-013). */
+  connect?: ReactNode;
+}) {
   return (
-    <Notice tone="attention">
+    <Notice tone="attention" {...(connect ? { action: connect } : {})}>
       {source} is not set up in this workspace, so a worker has nothing to read: the extract's runs
-      fail, and the models that read it are not run. Set up its connection on{" "}
-      <Link to={`${link}/sources`}>Data sources</Link>, then deploy again.
+      fail, and the models that read it are not run.{" "}
+      {connect ? (
+        "Connect it here, then deploy again."
+      ) : (
+        <>
+          Connect it on{" "}
+          <Link to={`${link}/sources?setup=${encodeURIComponent(source)}`}>Data sources</Link>, then
+          deploy again.
+        </>
+      )}
     </Notice>
   );
 }
@@ -271,7 +291,21 @@ export function ExtractSourceFields({
         />
       )}
       {chosen && !chosen.bound ? (
-        <SourceNotSetUp source={chosen.path} link={link} />
+        <SourceNotSetUp
+          source={chosen.path}
+          link={link}
+          {...(readOnly
+            ? {}
+            : {
+                connect: (
+                  <ConnectSource
+                    root={reads.root}
+                    row={chosen}
+                    onDone={() => void reads.sources.reload()}
+                  />
+                ),
+              })}
+        />
       ) : chosen?.health && !chosen.health.ok ? (
         <Notice tone="attention">
           {chosen.path} could not be reached when it was last checked,{" "}

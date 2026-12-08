@@ -1,5 +1,5 @@
 import type { Kysely, sql } from "@volvel/db";
-import { SOURCE_CONNECTORS, type SourceConnectorName } from "@volvel/manifest";
+import { SOURCE_CONNECTORS, type SourceConnectorName, sourceReadOnlyWords } from "@volvel/manifest";
 import { HttpError } from "../errors.js";
 import { mysqlDialect } from "./dialects/mysql.js";
 import { postgresDialect } from "./dialects/postgres.js";
@@ -218,8 +218,7 @@ export const ROW_DIALECTS: Partial<Record<RowConnector, RowDialect>> = {
  * Why a source of an engine Volvel only reads takes no writes: the refusal of a write, and
  * what its table's page says above its rows (POLISH-010), in the same words.
  */
-export const readOnlyWords = (connector: RowConnector) =>
-  `Volvel reads ${CONNECTOR_TITLES[connector]} sources and does not write to them.`;
+export const readOnlyWords = (connector: RowConnector) => sourceReadOnlyWords(connector);
 
 /** The dialect a table's rows are read and written in: a workspace's table is Postgres. */
 export function dialectOf(target: Pick<RowTarget, "connector">): RowDialect {
