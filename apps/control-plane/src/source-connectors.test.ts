@@ -8,9 +8,9 @@ import { type Client, startTestApp, type TestApp } from "./testing.js";
 /**
  * A data source says which database it is (decision 0023, #587): the binding is checked against its
  * connector's own settings and stores the connector with its port written out; a binding whose
- * definition now declares another kind is not used until it is set up again; MySQL and SQL Server
- * are declared and bound before this instance reads them, and say so (409), never a Postgres
- * connection to their address.
+ * definition now declares another kind is not used until it is set up again; SQL Server is declared
+ * and bound before this instance reads it, and says so (409), never a connection of another engine
+ * to its address. MySQL is read (#590).
  */
 
 const PASSWORD = "a-good-long-password";
@@ -221,23 +221,31 @@ describe("a binding is checked against its connector", () => {
   });
 });
 
-describe("until this instance reads MySQL and SQL Server", () => {
+describe("until this instance reads SQL Server", () => {
   test("Test, the table list and rows say so, and never reach the address", async () => {
-    const checked = await alice.post(`${ws(dev)}/data-source-checks/vetsupply`, {});
+    const checked = await alice.post(`${ws(dev)}/data-source-checks/ledger`, {});
     expect(checked.status).toBe(200);
     expect(checked.body).toMatchObject({
       ok: false,
       problem:
-        'This instance does not read MySQL data sources yet. "vetsupply" is set up, and is read once the instance is updated to a release that reads MySQL.',
+        'This version of Volvel does not read SQL Server data sources. "ledger" is set up, and is read once the instance is updated to a version that reads SQL Server.',
     });
     const tables = await alice.get(`${ws(dev)}/data-source-tables/ledger`);
     expect(tables.status).toBe(409);
+    // One code for "this version cannot read this kind", whether a binding or a table is asked.
     expect(tables.body).toMatchObject({
-      code: "source_not_read",
-      detail: expect.stringContaining("does not read SQL Server data sources yet"),
+      code: "source_unsupported",
+      detail: expect.stringContaining("does not read SQL Server data sources"),
     });
-    const rows = await alice.get(`${ws(dev)}/source-rows/visits/vetsupply`);
+    const rows = await alice.get(`${ws(dev)}/source-rows/visits/ledger`);
     expect(rows.status).toBe(409);
+  });
+
+  test("MySQL is read: its Test reaches for its address, and says what it found there", async () => {
+    const checked = await alice.post(`${ws(dev)}/data-source-checks/vetsupply`, {});
+    expect(checked.status).toBe(200);
+    expect(checked.body.ok).toBe(false);
+    expect(checked.body.problem).not.toMatch(/does not read/);
   });
 
   test("a worker is served each one in its own shape, its secret where it goes", async () => {

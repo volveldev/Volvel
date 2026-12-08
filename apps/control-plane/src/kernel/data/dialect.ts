@@ -1,6 +1,7 @@
 import type { Kysely, sql } from "@volvel/db";
 import { SOURCE_CONNECTORS, type SourceConnectorName } from "@volvel/manifest";
 import { HttpError } from "../errors.js";
+import { mysqlDialect } from "./dialects/mysql.js";
 import { postgresDialect } from "./dialects/postgres.js";
 import type { Bucket, ColumnMeta, Row, RowTarget } from "./rows.js";
 
@@ -186,11 +187,13 @@ export interface RowWriter {
 }
 
 /**
- * The dialect of each engine this version speaks. MySQL's and SQL Server's are added with their
- * sources (#590, #591).
+ * The dialect of each engine this version speaks: the one list of what it reads. A source of
+ * another kind is refused with `source_unsupported` before a connection is opened (`openSource`).
+ * SQL Server's is added with its sources (#591).
  */
 export const ROW_DIALECTS: Partial<Record<RowConnector, RowDialect>> = {
   postgres: postgresDialect,
+  mysql: mysqlDialect,
 };
 
 /** The dialect a table's rows are read and written in: a workspace's table is Postgres. */

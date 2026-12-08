@@ -507,7 +507,7 @@ describe("tasks", () => {
     // The claim said which kinds this worker takes, and which databases it reads (decision 0023 §9).
     expect(control.bodies[0]).toMatchObject({
       kinds: ["run", "describe", "deliver", "test-connection", "describe-source", "extract"],
-      connectors: ["postgres"],
+      connectors: ["postgres", "mysql"],
     });
     const done = control.requests.findIndex((request) => request.endsWith("/complete"));
     expect(control.requests[done]).toBe(`POST /tasks/${control.runIds[0]}/complete`);

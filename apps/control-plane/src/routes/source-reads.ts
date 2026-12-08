@@ -2,9 +2,12 @@ import type { FastifyPluginAsyncTypebox } from "@fastify/type-provider-typebox";
 import { sql } from "@volvel/db";
 import {
   type DescribedSourceTable,
+  isSourceConnectorName,
   noSourceReaderWords,
   PATH_PATTERN,
+  type SourceConfig,
   sourceColumnType,
+  sourceSchema,
 } from "@volvel/manifest";
 import { extractShape } from "@volvel/sql";
 import { Type } from "typebox";
@@ -235,20 +238,24 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
             (latest.status === "failed" &&
               (newest === null ||
                 (latest.finished_at ?? latest.created_at).getTime() > newest.getTime())));
-        const config = (binding?.config ?? {}) as { schema?: string };
         const pool = await poolOf(db, params.w, path);
+        const connector = await connectorOf(db, params.w, path);
         const noReader =
           (await noReaderFor(db, {
             tenant_id: params.t,
             workspace_id: params.w,
             pool,
-            connector: await connectorOf(db, params.w, path),
+            connector,
           })) ?? null;
+        // The name its tables are qualified by: a MySQL source's database, which is its schema.
+        const schema = isSourceConnectorName(connector)
+          ? sourceSchema(connector, (binding?.config ?? {}) as unknown as SourceConfig)
+          : undefined;
         return {
           bound: binding !== undefined,
           pool,
           noReader,
-          schema: config.schema || "public",
+          schema: schema || "public",
           describedAt: newest ? newest.toISOString() : null,
           items: tables.flatMap((one) =>
             one.table
@@ -259,7 +266,7 @@ export function sourceReadRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                     describedAt: one.at.toISOString(),
                     columns: one.table.columns.map((column) => ({
                       name: column.name,
-                      sourceType: column.domain ?? column.type,
+                      sourceType: column.domain ?? column.columnType ?? column.type,
                       type: sourceColumnType(column).type,
                       nullable: column.nullable,
                     })),

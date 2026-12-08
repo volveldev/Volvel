@@ -1,7 +1,8 @@
 /**
  * What a data source refused, or could not do, in words a person can act on (decision 0018 §3).
  * One list, so that the control plane (an app's rows, a widget, a script's `uses.sources`) and a
- * worker reading a source for an extract say the same thing about the same fault.
+ * worker reading a source for an extract say the same thing about the same fault. Each engine's
+ * codes are read here: Postgres's SQLSTATEs, and the `code` MySQL's driver (`mysql2`) gives.
  */
 
 /** A fault of the source's, as an answer: a status for the control plane, a code and the words. */
@@ -11,7 +12,33 @@ export interface SourceProblem {
   message: string;
 }
 
-const NETWORK_CODES = ["ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "EHOSTUNREACH", "ECONNRESET"];
+const NETWORK_CODES = [
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ECONNRESET",
+  "EPIPE",
+  "PROTOCOL_CONNECTION_LOST",
+];
+
+/** The server's certificate could not be checked: Node's codes for it. */
+const CERTIFICATE_CODES = [
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+];
+
+/** MySQL's refusals of what its user may do (`mysql2`'s codes). */
+const MYSQL_DENIED = [
+  "ER_TABLEACCESS_DENIED_ERROR",
+  "ER_COLUMNACCESS_DENIED_ERROR",
+  "ER_SPECIFIC_ACCESS_DENIED_ERROR",
+  "ER_PROCACCESS_DENIED_ERROR",
+];
 
 /**
  * The words for what reaching or reading the source `path` failed with, or `undefined` for a
@@ -30,7 +57,12 @@ export function sourceProblem(
   const message = String((error as { message?: unknown } | null)?.message ?? "");
   const network = NETWORK_CODES.includes(code) || /timeout|terminated/i.test(message);
   // A statement the source cut off is the source's own limit, not an address that is wrong.
-  if (code === "57014" || code === "25P03")
+  if (
+    code === "57014" ||
+    code === "25P03" ||
+    code === "ER_QUERY_TIMEOUT" ||
+    code === "ER_QUERY_INTERRUPTED"
+  )
     return {
       status: 504,
       code: "source_slow",
@@ -56,26 +88,70 @@ export function sourceProblem(
       code: "source_refused",
       message: `The data source "${path}" does not accept encrypted connections. Turn Encrypt off for it, or turn SSL on at the server.`,
     };
-  if (code === "28P01" || code === "28000")
+  // MySQL asked for a password and was given none.
+  if (code === "ER_ACCESS_DENIED_ERROR" && /using password: NO/i.test(message))
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `No password is set for the data source "${path}". Change it and type the password.`,
+    };
+  // MySQL is always reached encrypted (decision 0023 §2): its server must offer it.
+  if (
+    code === "HANDSHAKE_NO_SSL_SUPPORT" ||
+    /server does not support secure connection/i.test(message)
+  )
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `The data source "${path}" does not accept encrypted connections, and Volvel reaches MySQL only encrypted. Turn TLS on at the server.`,
+    };
+  // mysql2 gives Node's refusal of the certificate under a code of its own.
+  if (
+    CERTIFICATE_CODES.includes(code) ||
+    (code === "HANDSHAKE_SSL_ERROR" && /certificate|unable to verify|altnames/i.test(message))
+  )
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `The data source "${path}" sent a certificate that could not be checked: it is signed by itself or by an authority Volvel does not know, or it is for another host name. Change the source to encrypt without checking the certificate, or give the server one that can be checked.`,
+    };
+  if (code === "ER_HOST_NOT_PRIVILEGED")
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `The data source "${path}" does not let its user connect from Volvel's address.`,
+    };
+  if (code === "28P01" || code === "28000" || code === "ER_ACCESS_DENIED_ERROR")
     return {
       status: 502,
       code: "source_refused",
       message: `The data source "${path}" refused the user name or password.`,
     };
-  if (code === "3D000")
+  if (code === "3D000" || code === "ER_BAD_DB_ERROR")
     return {
       status: 502,
       code: "source_refused",
       message: `The data source "${path}" has no database by that name.`,
     };
-  if (code === "42501")
+  // MySQL says this of a database that is not there as well as of one its user may not read.
+  if (code === "ER_DBACCESS_DENIED_ERROR")
+    return {
+      status: 502,
+      code: "source_refused",
+      message: `The data source "${path}" has no database by that name that its user may read.`,
+    };
+  if (code === "42501" || MYSQL_DENIED.includes(code))
     return {
       status: 502,
       code: "source_refused",
       message: `The data source "${path}" does not let its user do that.`,
     };
   // A read-only session (#540): the user's default, or a standby.
-  if (code === "25006")
+  if (
+    code === "25006" ||
+    code === "ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION" ||
+    code === "ER_OPTION_PREVENTS_STATEMENT"
+  )
     return {
       status: 502,
       code: "source_refused",

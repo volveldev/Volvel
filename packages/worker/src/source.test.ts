@@ -264,18 +264,8 @@ describe("a worker's reader of a Postgres data source", () => {
   });
 
   test("a kind of database this worker has no reader for is refused in words that name it", () => {
+    // MySQL is read (#590); SQL Server comes with #591.
     for (const [served, title] of [
-      [
-        {
-          connector: "mysql",
-          host: "db",
-          port: 3306,
-          database: "shop",
-          user: "reader",
-          tls: "verify",
-        },
-        "MySQL",
-      ],
       [
         {
           connector: "sqlserver",

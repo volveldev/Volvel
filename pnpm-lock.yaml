@@ -433,6 +433,9 @@ importers:
       kysely:
         specifier: ^0.29.9
         version: 0.29.9
+      mysql2:
+        specifier: ^3.26.1
+        version: 3.26.1(@types/node@26.6.11)
       pg:
         specifier: ^8.23.1
         version: 8.23.1
@@ -452,9 +455,6 @@ importers:
       '@types/pg-copy-streams':
         specifier: ^1.2.5
         version: 1.2.5
-      mysql2:
-        specifier: ^3.26.1
-        version: 3.26.1(@types/node@26.6.11)
       tedious:
         specifier: ^20.4.3
         version: 20.4.3
@@ -749,6 +749,9 @@ importers:
       '@volvel/sdk':
         specifier: workspace:*
         version: link:../sdk
+      mysql2:
+        specifier: ^3.26.1
+        version: 3.26.1(@types/node@26.6.11)
       nodemailer:
         specifier: ^10.6.2
         version: 10.6.2

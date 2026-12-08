@@ -11,7 +11,15 @@
  * The rule that makes it one map: a type with no conversion is taken as it is everywhere. A type
  * with one is converted by an extract, which has no SELECT to write it in, and a SQL model's
  * SELECT is refused with the conversion to write.
+ *
+ * A column of another engine is tagged with its `connector` (decision 0023 §7), and answered by
+ * that engine's half of the map: MySQL's is `source-types-mysql.ts`.
  */
+import type { SourceConnectorName } from "./source-connectors.js";
+import { type MysqlColumnFacts, type MysqlType, mysqlColumnType } from "./source-types-mysql.js";
+
+export * from "./source-types-mysql.js";
+export * from "./source-zones.js";
 
 /** The column types a source's value can become: the ones a value read as text can be cast to. */
 export type SourceColumnType =
@@ -44,7 +52,11 @@ export type SourceTypeNote =
   /** A domain: kept as its base type, its check is not. */
   | "domain"
   /** A type the platform cannot hold at all (`bytea`): left out. */
-  | "left-out";
+  | "left-out"
+  /** A MySQL date or time, whose zero date (`0000-00-00`) no Postgres date holds: read as empty. */
+  | "zero-date"
+  /** A MySQL `bigint unsigned`: a value past 2^63 - 1 is refused when it lands. */
+  | "unsigned";
 
 /** A column's type as Postgres's catalog says it (`pg_type`), with a domain's base type read. */
 export interface PostgresType {
@@ -56,10 +68,12 @@ export interface PostgresType {
   category?: string | undefined;
   /** The domain's own name, for a column whose type is a domain. */
   domain?: string | undefined;
+  /** The engine the type is of, for a source that is not Postgres (decision 0023 §7). */
+  connector?: SourceConnectorName | undefined;
 }
 
 /** A column of a source's table, as a worker's `describe-source` task reads it from the catalog. */
-export interface DescribedSourceColumn extends PostgresType {
+export interface DescribedSourceColumn extends PostgresType, MysqlColumnFacts {
   name: string;
   nullable: boolean;
 }
@@ -70,6 +84,11 @@ export interface DescribedSourceTable {
   columns: DescribedSourceColumn[];
   /** Its primary key, when that is one column. */
   key: string | null;
+  /**
+   * A MySQL table's storage engine, when it keeps no snapshot (`MyISAM`): its read is not one
+   * moment (decision 0023 §5). Absent for one that does.
+   */
+  engine?: string | undefined;
 }
 
 /** What the one map answers for a type. */
@@ -104,7 +123,8 @@ const TAKEN: Record<string, SourceColumnType> = {
 };
 
 /** The one map's answer for a type. */
-export function sourceColumnType(column: PostgresType): SourceTypeAnswer {
+export function sourceColumnType(column: PostgresType | MysqlType): SourceTypeAnswer {
+  if (column.connector === "mysql") return mysqlColumnType(column as MysqlType);
   const domain = column.domain ? ({ note: "domain" } as const) : {};
   if (column.category === "A") return { type: "json", conversion: "json", ...domain };
   if (column.typtype === "e") return { type: "text", conversion: "text", ...domain };
@@ -158,7 +178,7 @@ export function sourceTypeLine(
     case "numeric":
       return `\`${column}\` is numeric, kept as a number: about 15 significant digits are kept.`;
     case "zone":
-      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.`;
+      return `\`${column}\` is a time without a time zone: it is read as ${zone}${zone === "UTC" ? ". Name its zone under `extract.zones` if it is another" : ""}.${sourceType.connector === "mysql" ? " A zero date (0000-00-00) is read as empty." : ""}`;
     case "case":
       return `\`${column}\` is citext, kept as text: comparing its values is no longer blind to case.`;
     case "as-text":
@@ -167,6 +187,10 @@ export function sourceTypeLine(
       return `\`${column}\` is the domain ${sourceType.domain}, kept as ${answer.type}: the domain's check is not kept.`;
     case "left-out":
       return `\`${column}\` is ${sourceType.type}, which a table's column cannot hold: it is left out.`;
+    case "zero-date":
+      return `\`${column}\` is a MySQL ${sourceType.type}: a zero date (0000-00-00) is read as empty.`;
+    case "unsigned":
+      return `\`${column}\` is bigint unsigned, kept as an integer: a value past 9223372036854775807 is refused, with its row's key.`;
     default:
       return undefined;
   }

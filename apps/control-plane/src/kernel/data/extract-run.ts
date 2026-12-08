@@ -40,6 +40,8 @@ interface ExtractSummary {
   rows: number;
   at: string;
   highMark: string | null;
+  /** `none` for a read that was not one moment (a MySQL table that keeps no snapshot). */
+  isolation?: "none";
 }
 
 /** Why it stopped, in words that end the same way: the derived table was not touched. */
@@ -384,11 +386,13 @@ async function extractEnded(
     const rows = typeof found.rows === "number" ? found.rows : null;
     const at = typeof found.at === "string" ? found.at : null;
     const high = typeof found.highMark === "string" ? found.highMark : null;
+    // A read that was not one moment says so: a MySQL table that keeps no snapshot (decision 0023 §5).
+    const isolation = found.isolation === "none" ? { isolation: "none" } : {};
     // The snapshot, and an incremental read's upper bound: the highest value in it, included.
     await db
       .updateTable("model_run")
       .set({
-        snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows })}::jsonb`,
+        snapshot: sql`coalesce(snapshot, '{}'::jsonb) || ${JSON.stringify({ at, rows, ...isolation })}::jsonb`,
         window_to: sql`case when window_from is not null and slice is null then ${high}::text else window_to end`,
       })
       .where("id", "=", runId)

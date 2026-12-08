@@ -5,6 +5,7 @@ import {
   type SourceConfig,
   type SourceConnectorName,
   sourceConnector,
+  sourceConnectorTitle,
   sourcePointsElsewhere,
   sourceUser,
 } from "@volvel/manifest";
@@ -4557,6 +4558,17 @@ export function sourceFailure(message: string, binding: SourceBinding | undefine
     : message;
 }
 
+/**
+ * What a source's page says it is. A Postgres source is read and written where it is; MySQL and
+ * SQL Server sources are read-only in this version (decision 0023), and the page says so before a
+ * table is chosen, as its tables' note does.
+ */
+export function sourcePageDescription(connector: SourceConnectorName | null | undefined): string {
+  if (!connector || connector === "postgres")
+    return "An external database. Rows are read and written there directly. Volvel does not change its structure, and its own access rules apply.";
+  return `An external ${sourceConnectorTitle(connector)} database. Its rows are read there directly, and are read-only in this version. Volvel does not change its structure, and its own access rules apply.`;
+}
+
 /** How many models that copy a source its page lists before "and N more". */
 const COPIERS_SHOWN = 3;
 
@@ -4639,7 +4651,7 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
       fill
       helpKey="source"
       title={path}
-      description="An external database. Rows are read and written there directly. Volvel does not change its structure, and its own access rules apply."
+      description={sourcePageDescription(binding?.connector ?? binding?.declaredConnector)}
       action={
         <span className="flex flex-wrap items-center gap-3">
           {binding?.bound ? (

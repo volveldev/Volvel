@@ -69,15 +69,19 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
     typeof value === "string" && value.length > 0 && value.length <= most;
   const whole = (value: unknown): value is number =>
     typeof value === "number" && Number.isInteger(value) && value >= -1 && value <= 2 ** 31;
-  const { name, columns, key, connector } = (table ?? {}) as Record<string, unknown>;
-  if (!text(name) || !Array.isArray(columns) || columns.length > 1600) return undefined;
+  const { name, columns, key, connector, engine } = (table ?? {}) as Record<string, unknown>;
+  // MySQL's names run to 64 characters, Postgres's to 63.
+  if (!text(name, 64) || !Array.isArray(columns) || columns.length > 1600) return undefined;
   const kept = columns.flatMap((column) => {
     const one = (column ?? {}) as Record<string, unknown>;
-    if (!text(one.name) || !text(one.type)) return [];
+    if (!text(one.name, 64) || !text(one.type)) return [];
+    // A MySQL column keeps its tag: its half of the type map reads `columnType` (#590).
+    const mysql = one.connector === "mysql";
     return [
       {
         name: one.name,
         type: one.type,
+        ...(mysql ? { connector: "mysql" as const } : {}),
         typtype: text(one.typtype, 1) ? one.typtype : "b",
         category: text(one.category, 1) ? one.category : "U",
         ...(text(one.domain) ? { domain: one.domain } : {}),
@@ -98,7 +102,9 @@ export function describedTable(table: unknown): AnyDescribedTable | undefined {
       : {}),
     name,
     columns: kept,
-    key: text(key) ? key : null,
+    key: text(key, 64) ? key : null,
+    // A MySQL table that keeps no snapshot (MyISAM): its extract's review says so (#590).
+    ...(text(engine) ? { engine } : {}),
   };
 }
 
