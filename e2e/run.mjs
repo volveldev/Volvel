@@ -10,6 +10,7 @@
 // same E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD, and run on a port Keycloak's test realm sends
 // sign-ins back to (8080 or 8090, deploy/compose/keycloak/acme-realm.json).
 import { spawn } from "node:child_process";
+import { OUTPUT } from "./outputs.mjs";
 
 const args = process.argv.slice(2);
 const listing = args.includes("--list");
@@ -27,26 +28,26 @@ const go = (phase, env = {}) =>
   });
 
 const second = process.env.E2E_ALONE_URL;
-// Side by side, each go writes outside the folder Playwright searches for specs: a go empties its
-// output folder when it starts, and the other go, still listing its specs, would find a folder
-// gone from under it.
-const mainEnv = second ? { E2E_OUTPUT: "../e2e-results/main" } : {};
-const aloneEnv = second
-  ? {
-      E2E_URL: second,
-      E2E_OUTPUT: "../e2e-results/alone",
-      ...(process.env.E2E_ALONE_SOURCE_URL
-        ? { E2E_SOURCE_URL: process.env.E2E_ALONE_SOURCE_URL }
-        : {}),
-    }
-  : {};
+// Each go writes into a folder of its own (outputs.mjs says why).
+const mainEnv = { E2E_OUTPUT: OUTPUT.main };
+const aloneEnv = {
+  E2E_OUTPUT: OUTPUT.alone,
+  ...(second
+    ? {
+        E2E_URL: second,
+        ...(process.env.E2E_ALONE_SOURCE_URL
+          ? { E2E_SOURCE_URL: process.env.E2E_ALONE_SOURCE_URL }
+          : {}),
+      }
+    : {}),
+};
 
 let main;
 let alone;
 if (second && !listing) {
   [main, alone] = await Promise.all([go("main", mainEnv), go("alone", aloneEnv)]);
 } else {
-  main = await go("main");
+  main = await go("main", mainEnv);
   alone = listing ? 0 : await go("alone", aloneEnv);
 }
 process.exit(main || alone);
