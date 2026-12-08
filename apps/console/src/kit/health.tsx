@@ -27,11 +27,23 @@ export interface Health {
 export function HealthCell({
   health,
   notChecked,
+  brief = false,
 }: {
   health: Health | null | undefined;
   notChecked?: ReactNode;
+  /** Only its pill, beside a name: when it was tested, and why it failed or is not checked, are said elsewhere on the page. */
+  brief?: boolean;
 }) {
   const unknown = notChecked !== undefined || health?.state === "unknown";
+  if (brief) {
+    if (unknown) return <StatePill state="queued">Not checked</StatePill>;
+    if (!health) return <StatePill state="queued">Not tested</StatePill>;
+    return health.ok ? (
+      <StatePill state="ok">Reached</StatePill>
+    ) : (
+      <StatePill state="failed">Failed</StatePill>
+    );
+  }
   if (unknown) {
     const was = health && !health.ok && health.problem ? health.problem : undefined;
     return (

@@ -73,10 +73,10 @@ export interface PoolPresence {
   managed?: boolean;
 }
 
-/** The pool's name, linked to it on the Workers page. */
+/** The pool's name, linked to it on the Workers page: underlined, as a link in a sentence is. */
 function PoolLink({ pool, link }: { pool: string | null; link: string }) {
   return (
-    <Link to={workersHref(link, pool)} className="text-action [overflow-wrap:anywhere]">
+    <Link to={workersHref(link, pool)} className="text-action underline [overflow-wrap:anywhere]">
       {poolWords(pool)}
     </Link>
   );

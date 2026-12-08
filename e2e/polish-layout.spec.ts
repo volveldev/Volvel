@@ -52,7 +52,14 @@ for (const width of [1440, 768, 390]) {
     await polish.page.setViewportSize({ width, height: 900 });
     const views = [
       ...["rows", "definition"].map((view) => [view, `${polish.ws}/tables/patients?view=${view}`]),
-      ...(polish.sourceBound ? [["a data source", `${polish.ws}/sources/erp`]] : []),
+      // A source's page (#599): its rows, and its table's schema and its extracts, each one scroller.
+      ...(polish.sourceBound
+        ? [
+            ["a data source", `${polish.ws}/sources/erp`],
+            ["a data source's schema", `${polish.ws}/sources/erp?view=schema`],
+            ["a data source's extracts", `${polish.ws}/sources/erp?view=extracts`],
+          ]
+        : []),
     ] as [string, string][];
     for (const [view, address] of views) {
       await open(polish.page, address);
@@ -72,7 +79,7 @@ for (const width of [1440, 768, 390]) {
       expect(found.sideways, `${view} at ${width}: the page scrolls sideways`).toBe(false);
       // A source's list of tables scrolls on its own beside the rows, so it may be the second.
       expect(found.scrollers, `${view} at ${width}: scrollers`).toBeLessThanOrEqual(
-        view === "a data source" ? 2 : 1,
+        view.startsWith("a data source") ? 2 : 1,
       );
     }
   });

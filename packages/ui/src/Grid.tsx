@@ -796,7 +796,7 @@ function NavigableGrid<Row extends Record<string, unknown>>(props: GridProps<Row
                       custom !== undefined ? (
                         custom
                       ) : value === null || value === undefined ? (
-                        <span className="text-ink-muted/60">empty</span>
+                        <span className="text-ink-subtle">empty</span>
                       ) : column.type === "timestamp" && typeof value === "string" ? (
                         <span title={utcOf(value)}>{showValue(column.type, value)}</span>
                       ) : (
@@ -971,7 +971,7 @@ function PlainGrid<Row extends Record<string, unknown>>(props: GridProps<Row>) {
                       custom !== undefined ? (
                         custom
                       ) : value === null || value === undefined ? (
-                        <span className="text-ink-muted/60">empty</span>
+                        <span className="text-ink-subtle">empty</span>
                       ) : column.type === "timestamp" && typeof value === "string" ? (
                         <span title={utcOf(value)}>{showValue(column.type, value)}</span>
                       ) : (

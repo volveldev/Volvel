@@ -132,19 +132,23 @@ export function useSourceReads(root: string, source: string | undefined) {
     void reload();
   });
   const [askFailed, setAskFailed] = useState<string>();
-  const readAgain = useCallback(async () => {
-    if (!source) return;
-    setAskFailed(undefined);
-    try {
-      const { taskId } = await api.post<{ taskId: string }>(
-        `${root}/data-source-reads/${source}`,
-        {},
-      );
-      setAsked({ source, taskId });
-    } catch (error) {
-      setAskFailed(failureText(error));
-    }
-  }, [root, source]);
+  /** Asks a worker to read the source's tables again: all of them, or the one named. */
+  const readAgain = useCallback(
+    async (table?: string) => {
+      if (!source) return;
+      setAskFailed(undefined);
+      try {
+        const { taskId } = await api.post<{ taskId: string }>(
+          `${root}/data-source-reads/${source}`,
+          table ? { table } : {},
+        );
+        setAsked({ source, taskId });
+      } catch (error) {
+        setAskFailed(failureText(error));
+      }
+    },
+    [root, source],
+  );
   return {
     root,
     sources,
@@ -159,24 +163,41 @@ export function useSourceReads(root: string, source: string | undefined) {
 /**
  * A change in a data source that breaks this extract, or this model downstream of one (decision
  * 0026 §6), in the words the source page, the graph and the alert say it, with the way to the
- * source's table. Said the same in the extract's and the model's editors and the pipeline graph's
- * sheet (POLISH-013).
+ * source's table. Said the same in the extract's and the model's editors, the pipeline graph's
+ * sheet and the source's own page (POLISH-013), which gives `here` on the table it is about, and
+ * `more`: the extract and the models it breaks, to open.
  */
-export function FindingNotice({ finding, link }: { finding: SourceFindingMark; link: string }) {
+export function FindingNotice({
+  finding,
+  link,
+  here = false,
+  more,
+}: {
+  finding: SourceFindingMark;
+  link: string;
+  /** Shown on the source's table itself: it does not offer to open what is open. */
+  here?: boolean;
+  more?: ReactNode;
+}) {
   return (
     <Notice
       tone="danger"
       action={
-        <Link
-          to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
-          className="shrink-0 text-body-sm text-action underline"
-        >
-          Open {finding.source}.{finding.table}
-        </Link>
+        here ? undefined : (
+          <Link
+            to={`${link}/sources/${finding.source}?item=${encodeURIComponent(finding.table)}`}
+            className="shrink-0 text-body-sm text-action underline"
+          >
+            Open {finding.source}.{finding.table}
+          </Link>
+        )
       }
     >
-      <span className="[overflow-wrap:anywhere]" data-finding={finding.is}>
-        <CodeWords>{finding.text}</CodeWords>
+      <span className="flex min-w-0 flex-col gap-1">
+        <span className="[overflow-wrap:anywhere]" data-finding={finding.is}>
+          <CodeWords>{finding.text}</CodeWords>
+        </span>
+        {more}
       </span>
     </Notice>
   );

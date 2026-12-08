@@ -194,6 +194,52 @@ const Rows = Type.Object({
   }),
 });
 
+/** For an incremental model's run: the window it read (decision 0019). */
+const RunWindow = Type.Union(
+  [
+    Type.Object({
+      by: Type.String({ description: "The column it read by." }),
+      from: NullableString,
+      to: NullableString,
+      watermark: NullableString,
+    }),
+    Type.Null(),
+  ],
+  {
+    description:
+      "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. For an extract, `to` is the highest value in the source's snapshot, included, and null until its worker has read it. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
+  },
+);
+
+/** For an extract's run: the source table its worker read, and how (decision 0018, 0023 §5). */
+const RunSnapshot = Type.Union(
+  [
+    Type.Object({
+      source: Type.String({ description: "The data source's path." }),
+      table: Type.String({ description: "The table read, by its name in the source's schema." }),
+      at: NullableString,
+      rows: Type.Union([Type.Integer(), Type.Null()]),
+      isolation: Type.Optional(
+        Type.String({
+          description:
+            "How the read was one moment, where the database chose (decision 0023 §5): SQL Server's `snapshot`, `read committed snapshot` or `read committed`. Absent for Postgres, whose read is always one snapshot.",
+        }),
+      ),
+      note: Type.Optional(
+        Type.String({
+          description:
+            "What the run says of its read, when it was not one moment: a SQL Server database that allows no snapshot read, with what to ask of its administrator.",
+        }),
+      ),
+    }),
+    Type.Null(),
+  ],
+  {
+    description:
+      "For an extract: the source table its worker read, the source's clock when the snapshot was taken (`at`, as the source wrote it) and the rows it gave. `at` and `rows` are null until the worker has read them. Null for a model that is not an extract.",
+  },
+);
+
 export const ModelRunSchema = Type.Object({
   id: Id,
   pipelineRunId: Type.Union([Id, Type.Null()]),
@@ -256,48 +302,8 @@ export const ModelRunSchema = Type.Object({
   rows: Type.Union([Rows, Type.Null()]),
   tests: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
   inputMarks: Type.Union([Type.Record(Type.String(), Type.Integer()), Type.Null()]),
-  window: Type.Union(
-    [
-      Type.Object({
-        by: Type.String({ description: "The column it read by." }),
-        from: NullableString,
-        to: NullableString,
-        watermark: NullableString,
-      }),
-      Type.Null(),
-    ],
-    {
-      description:
-        "For an incremental model: the rows it read, those whose `by` is from `from` (included) to `to` (not included), each written as Postgres writes the column's type. Both null when it read every row: its first run, or a full refresh. `to` is null for an integer, read to the newest row. For an extract, `to` is the highest value in the source's snapshot, included, and null until its worker has read it. `watermark` is the highest value of `by` its table held after the write. Null for a model that is not incremental, and for a run that did not get as far as reading.",
-    },
-  ),
-  snapshot: Type.Union(
-    [
-      Type.Object({
-        source: Type.String({ description: "The data source's path." }),
-        table: Type.String({ description: "The table read, by its name in the source's schema." }),
-        at: NullableString,
-        rows: Type.Union([Type.Integer(), Type.Null()]),
-        isolation: Type.Optional(
-          Type.String({
-            description:
-              "How the read was one moment, where the database chose (decision 0023 §5): SQL Server's `snapshot`, `read committed snapshot` or `read committed`. Absent for Postgres, whose read is always one snapshot.",
-          }),
-        ),
-        note: Type.Optional(
-          Type.String({
-            description:
-              "What the run says of its read, when it was not one moment: a SQL Server database that allows no snapshot read, with what to ask of its administrator.",
-          }),
-        ),
-      }),
-      Type.Null(),
-    ],
-    {
-      description:
-        "For an extract: the source table its worker read, the source's clock when the snapshot was taken (`at`, as the source wrote it) and the rows it gave. `at` and `rows` are null until the worker has read them. Null for a model that is not an extract.",
-    },
-  ),
+  window: RunWindow,
+  snapshot: RunSnapshot,
   error: RunError,
   work: Type.Union(
     [
@@ -962,6 +968,9 @@ export const pipelineRoutes =
             }),
             Type.Null(),
           ]),
+          // What a data source's page says of an extract's last copy (#599).
+          window: Type.Optional(RunWindow),
+          snapshot: Type.Optional(RunSnapshot),
         }),
         Type.Null(),
       ]),
@@ -1089,10 +1098,22 @@ export const pipelineRoutes =
           write_mode: string;
           rows_closed: string | null;
           rows_gone: string | null;
+          window_by: string | null;
+          window_from: string | null;
+          window_to: string | null;
+          watermark: string | null;
+          snapshot: {
+            source: string;
+            table: string;
+            at: string | null;
+            rows: number | null;
+            isolation?: string;
+            note?: string;
+          } | null;
         }>`
           select distinct on (model_path) id, pipeline_run_id, model_path, status, started_at,
             finished_at, error, rows_inserted, rows_updated, rows_deleted, write_mode, rows_closed,
-            rows_gone
+            rows_gone, window_by, window_from, window_to, watermark, snapshot
           from model_run where workspace_id = ${params.w} and model_path in (${sql.join(paths)})
             and status in ('succeeded', 'failed', 'tests_failed', 'blocked', 'cancelled')
           order by model_path, id desc
@@ -1194,6 +1215,26 @@ export const pipelineRoutes =
                                 }
                               : {}),
                           },
+                    window: ended.window_by
+                      ? {
+                          by: ended.window_by,
+                          from: ended.window_from,
+                          to: ended.window_to,
+                          watermark: ended.watermark,
+                        }
+                      : null,
+                    snapshot: ended.snapshot
+                      ? {
+                          source: ended.snapshot.source,
+                          table: ended.snapshot.table,
+                          at: ended.snapshot.at ?? null,
+                          rows: ended.snapshot.rows ?? null,
+                          ...(ended.snapshot.isolation
+                            ? { isolation: ended.snapshot.isolation }
+                            : {}),
+                          ...(ended.snapshot.note ? { note: ended.snapshot.note } : {}),
+                        }
+                      : null,
                   }
                 : null,
               kept: (() => {

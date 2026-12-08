@@ -4,6 +4,7 @@ import { type OwnedIn, ownedIn } from "../kit/ownership.ts";
 import {
   type IncrementalReads,
   type ModelFacts,
+  type ModelRunWindow,
   type ModelStatus,
   modelStatusOf,
   pipelineStatusOf,
@@ -95,6 +96,17 @@ export interface ModelStatusAnswer {
       /** A history's versions closed for a change, and for a key no longer given. */
       closed?: number;
       gone?: number;
+    } | null;
+    /** For a run that read by a column: the window it read (decision 0019). */
+    window?: ModelRunWindow | null;
+    /** For an extract: the source table its worker read, the rows it gave, and how (#599). */
+    snapshot?: {
+      source: string;
+      table: string;
+      at: string | null;
+      rows: number | null;
+      isolation?: string;
+      note?: string;
     } | null;
   } | null;
   /** The highest `by` its table held after its last good run that read by a column (decision 0019). */

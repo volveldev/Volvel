@@ -401,7 +401,8 @@ test("a refused save of an enum's values or a reference's rule keeps its dialog 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
-test("a source's page lists the extracts that copy it, those of the chosen table first, a long list folded (#527)", async () => {
+/** A source of two tables, `customers` and `orders`, each with a key and one column. */
+const twoTables = () => {
   routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
     200,
     {
@@ -412,62 +413,303 @@ test("a source's page lists the extracts that copy it, those of the chosen table
       })),
     },
   ];
-  routes[`GET /api/v1${root}/source-rows/orders/erp`] = () => [
-    200,
-    { items: [], nextCursor: null },
-  ];
+  for (const name of ["customers", "orders"]) {
+    routes[`GET /api/v1${root}/source-rows/${name}/erp`] = () => [
+      200,
+      { items: [], nextCursor: null },
+    ];
+  }
+};
+
+const finding = {
+  id: "f1",
+  extract: "erp/orders",
+  source: "erp",
+  table: "orders",
+  foundAt: "2026-12-07T10:00:00.000Z",
+  changes: [
+    {
+      column: "total",
+      change: "retyped",
+      from: "numeric",
+      to: "text",
+      weight: "breaks",
+      said: "erp.orders.total changed from numeric to text.",
+    },
+  ],
+  breaks: [{ model: "sales/daily", error: "operator does not exist: text > integer" }],
+  unchecked: [],
+  words: {
+    headline: "erp changed on 7 December, and it breaks erp/orders.",
+    changes: ["erp.orders.total changed from numeric to text."],
+    consequence: "The extract's next run will fail.",
+    action: "Change the models, then deploy again.",
+    text: "erp changed on 7 December, and it breaks erp/orders. erp.orders.total changed from numeric to text. The extract's next run will fail. Change the models, then deploy again.",
+  },
+};
+
+test("a source's page lists the extracts that copy its tables, the open table's first, with their last copy and what is downstream (#599)", async () => {
+  twoTables();
   routes[`GET /api/v1${root}/models/graph`] = () => [
     200,
     {
       models: [
-        ...["a", "b", "c", "d"].map((name) => ({
-          path: `erp/${name}`,
-          source: { path: "erp", table: "customers" },
-        })),
-        { path: "erp/z_orders", source: { path: "erp", table: "orders" } },
-        { path: "sales/daily" },
+        { path: "erp/customers", source: { path: "erp", table: "customers" }, inputs: [] },
+        { path: "erp/orders", source: { path: "erp", table: "orders" }, inputs: [] },
+        {
+          path: "sales/daily",
+          inputs: [{ name: "erp/orders", line: 1, column: 1, kind: "model" }],
+        },
+        {
+          path: "sales/weekly",
+          inputs: [{ name: "sales/daily", line: 1, column: 1, kind: "model" }],
+        },
       ],
-      edges: [],
+      edges: [
+        { from: "erp/orders", to: "sales/daily" },
+        { from: "sales/daily", to: "sales/weekly" },
+      ],
       order: [],
     },
   ];
-  history.replaceState(null, "", "/?item=orders");
-  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
-  const copiers = await screen.findByRole("region", { name: "Models that copy it" });
-  expect(
-    within(copiers)
-      .getAllByRole("link")
-      .map((one) => one.textContent),
-  ).toEqual(["erp/z_orders", "erp/a", "erp/b"]);
-  fireEvent.click(within(copiers).getByRole("button", { name: "and 2 more" }));
-  expect(within(copiers).getAllByRole("link")).toHaveLength(5);
-  expect(within(copiers).getByRole("button", { name: "Show fewer" })).toBeTruthy();
-  history.replaceState(null, "", "/");
-});
-
-test("a source no extract copies offers to make one, with the source chosen (#527)", async () => {
-  routes[`GET /api/v1${root}/data-source-tables/erp`] = () => [
+  routes[`GET /api/v1${root}/resources`] = () => [
     200,
     {
       items: [
         {
-          name: "customers",
-          key: "id",
-          columns: [{ name: "id", type: "integer", required: true, writable: true }],
+          path: "erp/orders",
+          ownership: "code",
+          body: { triggers: [{ type: "schedule", cron: "0 6 * * *" }] },
         },
       ],
     },
   ];
-  routes[`GET /api/v1${root}/source-rows/customers/erp`] = () => [
+  const last = (path: string, status: string, extra = {}) => ({
+    path,
+    folder: "erp",
+    current: null,
+    last: {
+      id: `mr-${path}`,
+      pipelineRunId: `pr-${path}`,
+      status,
+      startedAt: "2026-12-07T09:00:00.000Z",
+      finishedAt: "2026-12-07T09:01:00.000Z",
+      error: status === "failed" ? { code: "x", message: "The worker could not reach erp." } : null,
+      rows: status === "failed" ? null : { inserted: 12, updated: 3, deleted: 0 },
+      ...extra,
+    },
+    lastSucceededAt: null,
+    inputsChanged: false,
+    stale: false,
+    paused: false,
+    pausedBy: null,
+    nextRunAt: null,
+  });
+  routes[`GET /api/v1${root}/models/status`] = () => [
     200,
-    { items: [], nextCursor: null },
+    {
+      runsAtOnce: 2,
+      pausedFolders: [],
+      models: [
+        last("erp/orders", "succeeded", {
+          window: { by: "changed_at", from: null, to: null, watermark: null },
+          snapshot: {
+            source: "erp",
+            table: "orders",
+            at: "2026-12-07 09:00:00+00",
+            rows: 15,
+            isolation: "read committed",
+          },
+        }),
+        last("erp/customers", "failed"),
+      ],
+    },
   ];
-  routes[`GET /api/v1${root}/models/graph`] = () => [200, { models: [], edges: [], order: [] }];
+  history.replaceState(null, "", "/?item=orders&view=extracts");
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
-  const copiers = await screen.findByRole("region", { name: "Models that copy it" });
-  expect(within(copiers).getByRole("link", { name: "Make an extract" }).getAttribute("href")).toBe(
+  const mine = await screen.findByRole("region", { name: "Extracts of orders" });
+  const orders = within(mine).getByRole("listitem");
+  expect(within(orders).getByRole("link", { name: "erp/orders" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/pipelines/edit/erp/orders",
+  );
+  expect(within(orders).getByText(/On schedule/)).toBeTruthy();
+  expect(within(orders).getByText("15 rows read, 12 new and 3 changed")).toBeTruthy();
+  expect(within(orders).getByText(/Row by row \(read committed\)/)).toBeTruthy();
+  expect(within(orders).getByRole("link", { name: "Open the run" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/pipeline-runs/pr-erp/orders/models/mr-erp/orders",
+  );
+  // Both models downstream are counted, and the count opens the graph there (POLISH-006).
+  const downstream = within(orders).getByRole("link", { name: "2 models on the graph" });
+  expect(downstream.getAttribute("href")).toContain("model=erp%2Forders");
+  expect(downstream.getAttribute("href")).toContain("down=all");
+  // The other table's extract is below, with why its last copy failed.
+  const others = screen.getByRole("region", { name: "Extracts of its other tables" });
+  expect(within(others).getByText("The worker could not reach erp.")).toBeTruthy();
+  expect(within(others).getByText("No model reads its table yet")).toBeTruthy();
+  // The band says the source's last copy: the newest of them.
+  const about = screen.getByRole("region", { name: "About this source" });
+  expect(within(about).getByText(/by erp\/(orders|customers)/)).toBeTruthy();
+  history.replaceState(null, "", "/");
+});
+
+test("a source no extract copies says so and offers to make one, with the source chosen (#527, #599)", async () => {
+  twoTables();
+  routes[`GET /api/v1${root}/models/graph`] = () => [200, { models: [], edges: [], order: [] }];
+  history.replaceState(null, "", "/?view=extracts");
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText("No extract copies it")).toBeTruthy();
+  const about = screen.getByRole("region", { name: "About this source" });
+  expect(within(about).getByRole("link", { name: "Make an extract" }).getAttribute("href")).toBe(
     "/t/t1/workspaces/w1/pipelines/new?language=extract&source=erp",
   );
+  history.replaceState(null, "", "/");
+});
+
+test("a change that breaks an extract is said at the top of the source's page, on its table, and in its schema with its history (#599)", async () => {
+  twoTables();
+  routes[`GET /api/v1${root}/data-source-schemas/erp`] = () => [
+    200,
+    {
+      source: "erp",
+      bound: true,
+      readEveryHours: 6,
+      findings: [finding],
+      tables: [
+        {
+          name: "orders",
+          gone: false,
+          readAt: new Date().toISOString(),
+          here: true,
+          key: "id",
+          columns: [
+            { name: "id", sourceType: "integer", type: "integer", nullable: false },
+            { name: "total", sourceType: "text", type: "text", nullable: true },
+          ],
+          copiedBy: ["erp/orders"],
+          versions: [
+            {
+              id: "v2",
+              firstSeenAt: "2026-12-07T10:00:00.000Z",
+              lastSeenAt: "2026-12-07T10:00:00.000Z",
+              asked: "person",
+              gone: false,
+              changes: finding.changes,
+            },
+            {
+              id: "v1",
+              firstSeenAt: "2026-12-01T10:00:00.000Z",
+              lastSeenAt: "2026-12-06T10:00:00.000Z",
+              asked: "deploy",
+              gone: false,
+              changes: [{ change: "first read", weight: "none", said: "First read." }],
+            },
+          ],
+          moreVersions: true,
+        },
+      ],
+    },
+  ];
+  history.replaceState(null, "", "/?item=customers");
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  // At the top, in the server's words, with the table to open and what it breaks.
+  const top = await screen.findByRole("region", { name: "Changes that break an extract" });
+  expect(within(top).getAllByText(/it breaks erp\/orders/).length).toBeGreaterThan(0);
+  expect(within(top).getByRole("link", { name: "Open erp.orders" }).getAttribute("href")).toBe(
+    "/t/t1/workspaces/w1/sources/erp?item=orders",
+  );
+  expect(within(top).getByRole("link", { name: "Open sales/daily" })).toBeTruthy();
+  // On the table, in the list.
+  expect(
+    within(screen.getByRole("navigation", { name: "Tables of this source" })).getByText(
+      "A change breaks an extract",
+    ),
+  ).toBeTruthy();
+
+  // Its schema, its columns and its history, newest first, older on asking.
+  fireEvent.click(screen.getByRole("button", { name: /^orders\b/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Schema and history" }));
+  const columns = await screen.findByRole("region", { name: "Columns of orders" });
+  expect(columns.querySelector('[data-column="total"]')?.textContent).toContain(
+    "text becomes text, may be empty",
+  );
+  const past = screen.getByRole("region", { name: "History of orders" });
+  const versions = within(past)
+    .getAllByRole("listitem")
+    .filter((one) => one.dataset.version);
+  expect(versions.map((one) => one.dataset.version)).toEqual(["v2", "v1"]);
+  expect(within(past).getByText(/found by a person/)).toBeTruthy();
+  routes[`GET /api/v1${root}/data-source-schemas/erp`] = (_body, url) =>
+    url.searchParams.get("before") === "v1"
+      ? [
+          200,
+          {
+            source: "erp",
+            bound: true,
+            readEveryHours: 6,
+            findings: [],
+            tables: [
+              {
+                name: "orders",
+                gone: false,
+                readAt: "2026-12-07T10:00:00.000Z",
+                here: true,
+                key: "id",
+                columns: [],
+                copiedBy: [],
+                versions: [
+                  {
+                    id: "v0",
+                    firstSeenAt: "2026-11-20T10:00:00.000Z",
+                    lastSeenAt: "2026-11-21T10:00:00.000Z",
+                    asked: "schedule",
+                    gone: false,
+                    changes: [],
+                  },
+                ],
+                moreVersions: false,
+              },
+            ],
+          },
+        ]
+      : [404, {}];
+  fireEvent.click(within(past).getByRole("button", { name: "Show older changes" }));
+  await within(past).findByText(/found by the schedule/);
+  // The open table's warning is said on it, without a link back to itself.
+  expect(screen.getAllByText(/it breaks erp\/orders/).length).toBeGreaterThan(0);
+  // A table can be read again, alone.
+  routes[`POST /api/v1${root}/data-source-reads/erp`] = () => [202, { taskId: "task-1" }];
+  fireEvent.click(screen.getByRole("button", { name: /^Read again\b.*orders/ }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.method === "POST")?.body).toEqual({ table: "orders" }),
+  );
+  history.replaceState(null, "", "/");
+});
+
+test("the Data sources list names each source's database and marks one a change breaks (#599)", async () => {
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        {
+          path: "erp",
+          description: "",
+          defined: true,
+          bound: true,
+          connector: "postgres",
+          config: { host: "erp.internal", database: "erp", user: "reader" },
+          hasPassword: true,
+        },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/data-source-schemas`] = () => [
+    200,
+    { items: [{ path: "erp", bound: true, tables: 3, readAt: null, findings: 2 }] },
+  ];
+  show(<Sources root={root} link="/t/t1/workspaces/w1" />);
+  const mark = await screen.findByRole("link", { name: "2 changes break extracts" });
+  expect(mark.getAttribute("href")).toBe("/t/t1/workspaces/w1/sources/erp");
+  expect(screen.getAllByText("PostgreSQL").length).toBeGreaterThan(0);
 });
 
 test("an external source's tables are browsed, and one without a key cannot be changed", async () => {
@@ -672,13 +914,16 @@ test("a SQL Server source is read only, and says when its copies may not be one 
   ];
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
   await screen.findByText("41");
-  expect(screen.getByText(note)).toBeTruthy();
   expect(
     screen.getByText(
       "Volvel reads SQL Server sources and does not write to them. Its rows are shown here, not changed.",
     ),
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Add row" })).toBeNull();
+  // How its copies are read is said with the extracts it is about, not above the rows (#599).
+  expect(screen.queryByText(note)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /^Extracts/ }));
+  expect(await screen.findByText(note)).toBeTruthy();
 });
 
 test("the Data sources screens use the product's words, not the platform (P31)", async () => {
