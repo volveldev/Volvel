@@ -4,7 +4,8 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { readTools } from "./kernel/assistant/read-tools.js";
+import { callTool } from "./kernel/assistant/loop.js";
+import { NO_WORKER_GUIDANCE, readTools } from "./kernel/assistant/read-tools.js";
 import type { Caller } from "./kernel/assistant/tools.js";
 import { check, checkMany } from "./kernel/authorize.js";
 import { eraseReadRows } from "./kernel/data/source-worker-rows.js";
@@ -437,10 +438,24 @@ describe("rows of a source only workers reach", () => {
       const read = tools.find((one) => one.name === "read_rows");
       await expect(
         read?.call({ source: "old-records", table: "visit", sort: ["-fee"], limit: 9 }),
-      ).rejects.toMatchObject({
-        problemCode: "no_worker",
-        message: expect.stringContaining("do not read this source again"),
-      });
+      ).rejects.toMatchObject({ problemCode: "no_worker", message: page.body.detail });
+      // The model is told not to ask again; the person's tool line shows only the pool's words
+      // (#641), from each tool that reads its rows.
+      for (const [name, input] of [
+        ["read_rows", { source: "old-records", table: "visit", limit: 9 }],
+        ["count_rows", { source: "old-records", table: "visit" }],
+      ] as const) {
+        const tool = tools.find((one) => one.name === name);
+        if (!tool) throw new Error(`no ${name}`);
+        const answer = await callTool(tool, input);
+        expect(answer.isError, name).toBe(true);
+        expect(answer.words, name).toMatch(/^No worker of the default pool is online/);
+        expect(answer.words, name).not.toContain("do not read this source again");
+        expect(answer.content, name).toEqual({
+          error: answer.words,
+          guidance: NO_WORKER_GUIDANCE,
+        });
+      }
       expect(Date.now() - started).toBeLessThan(5_000);
     } finally {
       startWorker();

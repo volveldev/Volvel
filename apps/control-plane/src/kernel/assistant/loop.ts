@@ -32,7 +32,7 @@ import {
 } from "@volvel/db";
 import type { Db } from "../audit.js";
 import { addResults, appendMessage } from "../conversations.js";
-import { HttpError } from "../errors.js";
+import { GuidedRefusal, HttpError } from "../errors.js";
 import { contextText } from "./system.js";
 import {
   type AssistantTool,
@@ -328,6 +328,8 @@ function refusalOf(error: HttpError): { content: JSONValue; words: string } {
     content: {
       error: error.message,
       ...(error.issues?.length ? { problems: error.issues as unknown as JSONValue } : {}),
+      // For the model alone: the tool line shows `error` (#641).
+      ...(error instanceof GuidedRefusal ? { guidance: error.guidance } : {}),
     },
     words: error.message,
   };

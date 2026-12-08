@@ -42,7 +42,7 @@ import {
 import { openFindings } from "../data/source-versions.js";
 import { onSource, type SourceConfig, sourceTable, sourceTables } from "../data/sources.js";
 import { EgressRefused } from "../egress.js";
-import { badRequest, forbiddenBecause, HttpError, notFound } from "../errors.js";
+import { badRequest, forbiddenBecause, GuidedRefusal, HttpError, notFound } from "../errors.js";
 import { redact } from "../execution/redact.js";
 import { listRuns, readableRun, runLogLines, shownPayloads } from "../execution/run-view.js";
 import { flowRunDetail, listFlowRuns } from "../flows/run-view.js";
@@ -64,6 +64,10 @@ export const RESOURCE_MAX_BYTES = 60 * 1024;
 export const ROWS_MAX = 50;
 export const ROWS_DEFAULT = 10;
 /** A workspace table's columns the platform keeps, sent only when named (#372). */
+/** What the model is told, and the person is not, when no worker of a source's pool is online. */
+export const NO_WORKER_GUIDANCE =
+  "Tell the person this once, and do not read this source again until they say a worker is running.";
+
 const UNASKED = new Set(["created_at", "updated_at"]);
 /** The most resources, tables, runs and flow runs one list gives. */
 export const LIST_MAX = 200;
@@ -768,15 +772,17 @@ export const readTools: ToolSource = async (kernel, caller, current, chat) => {
   const sourceRefusal = (path: string, config: SourceConfig, error: unknown) => {
     const said = (text: string) => unsaid(unsaid(text, config.host), sourceUser(config));
     if (error instanceof HttpError) {
-      return new HttpError(
+      const refused = new HttpError(
         error.statusCode < 500 ? error.statusCode : 422,
         error.problemCode,
-        // Read through a worker (decision 0024 §6): asking again before one starts finds none.
-        error.problemCode === "no_worker"
-          ? `${said(error.message)} Tell the person this once, and do not read this source again until they say a worker is running.`
-          : said(error.message),
+        said(error.message),
         error.issues,
       );
+      // Read through a worker (decision 0024 §6): asking again before one starts finds none. Said
+      // to the model alone: the person's tool line shows only the words above (#641).
+      return error.problemCode === "no_worker"
+        ? new GuidedRefusal(refused, NO_WORKER_GUIDANCE)
+        : refused;
     }
     if (error instanceof EgressRefused) {
       return new HttpError(
