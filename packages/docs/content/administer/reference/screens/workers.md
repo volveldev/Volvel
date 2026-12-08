@@ -22,7 +22,7 @@ The screen is under **Tenant**, in the group **Delivery**. F1 opens the help top
 | A notice | "Runs are waiting in <workspace>" (or "in N places"), "the oldest for <time>.", when any run is due and waiting. |
 | The table | **Workspace** (a link to the workspace's queued runs), **Pool** (`default` for none), **Waiting**, **Oldest**, **Later** and **Running**. |
 | Empty | "Nothing is waiting, and nothing is running." |
-| Tasks | "N tasks for Volvel waiting too: reading schemas, sending alerts, trying connections." |
+| Tasks | "N tasks for Volvel waiting too:" then each kind with how many, reads of data sources first: "2 reads of data sources, 1 read of a data source's tables, 1 extract copying a data source, 1 connection test, 1 schema read, 1 alert to send." |
 | Reads that wait for their database | A notice for each kind of data source whose reads wait while workers of their pool are online and none of them reads its database: "A read of a SQL Server source is waiting." (or "N reads of … sources are waiting."), then 'No worker of the pool "<pool>" reads SQL Server sources. Upgrade the worker to 0.12 or later.' A model run, the extract editor and the data source's page say the same words. |
 | **Workers online** | Each worker's credential name, its version, the databases it reads data sources of ("reads MySQL, PostgreSQL, SQL Server"), and "idle" or "running <scripts>". A worker older than 0.12 says nothing of what it reads: it shows "reads PostgreSQL only" and **Older than 0.12**, and is given only Postgres sources to read. A worker older than 0.6.0 shows **Older version** and "takes no tasks". An instance older than 0.6.0 counts a worker of its own version as current. "No worker online." when none is. `volvel workers --tenant <slug>` lists the same. |
 
@@ -32,12 +32,13 @@ The screen is under **Tenant**, in the group **Delivery**. F1 opens the help top
 
 | Column | What it shows |
 | --- | --- |
-| **State** | "N online" with when it was last seen, or "No worker online" with "last seen <time>" or "never seen". The state is a warning when workspaces use the pool, no worker is online and the instance does not run it. |
-| **Pool** | The name, or **Default pool** ("Runs every script that names no pool."). Tags: **Instance-run**, and **Not made** for a pool that a script names and nobody made. The description shows under the name. |
+| **State** | "N online" with when it was last seen, or "No worker online" with "last seen <time>" or "never seen". The state is a warning when workspaces use the pool or it reads data sources, no worker is online and the instance does not run it. |
+| **Pool** | The name, or **Default pool** ("Runs every script that names no pool."). Tags: **Instance-run**, and **Not made** for a pool that a script or a data source names and nobody made. The description shows under the name. |
 | **Runs code of** | The workspaces whose scripts name the pool, or "No workspace yet". |
+| **Reads data sources** | The data sources bound to be read by the pool, by their connection's pool, else their declaration's `worker:`, else the default pool: each links to its page, with "in <workspace>" and "only through it" for a source reached by workers only, whose browsing, **Test** and health wait for a worker of the pool. Past three, "and N more" opens the rest. "None" when it reads none. |
 | **Credentials** | How many credentials serve the pool. |
 
-A made pool has the row action **Remove the pool**. It asks 'Remove the pool "<name>"?' and says "Scripts that name it wait until it is made again." It is refused while a credential that is not revoked serves the pool: "Revoke the credentials that serve this pool first." The empty state is "No pool yet": "Scripts that name no pool use the default."
+A made pool has the row action **Remove the pool**. It asks 'Remove the pool "<name>"?' and says "Scripts that name it wait until it is made again." It is refused while a credential that is not revoked serves the pool: "Revoke the credentials that serve this pool first." The empty state is "No pool yet": "Scripts that name no pool use the default." A link to a pool from a data source (`?pool=<name>`, `default` for the default pool) opens the screen with that pool's row picked out.
 
 ### Workers the instance starts
 

@@ -165,6 +165,20 @@ function Title({
   );
 }
 
+/** Whether something has been so for `ms`: a wait under it is not said. */
+function useAfter(active: boolean, ms: number) {
+  const [past, setPast] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      setPast(false);
+      return;
+    }
+    const timer = setTimeout(() => setPast(true), ms);
+    return () => clearTimeout(timer);
+  }, [active, ms]);
+  return active && past;
+}
+
 /**
  * What goes around every widget, the same for every widget: its title and the
  * line under it, and what to draw while it is loading, when there is nothing,
@@ -217,6 +231,7 @@ export function Frame({
 }) {
   const name = nameOf(widget, definition);
   const state: WidgetState = definition ? reading.state : { status: "ready" };
+  const asking = useAfter(state.status === "loading" && reading.waiting !== undefined, 1000);
   const isEmpty = state.status === "empty";
   const told = useRef(onEmpty);
   told.current = onEmpty;
@@ -289,7 +304,17 @@ export function Frame({
     }
     switch (state.status) {
       case "loading":
-        return <Skeleton lines={3} label={`Loading ${name}`} />;
+        return (
+          <>
+            <Skeleton lines={3} label={`Loading ${name}`} />
+            {/* Past a second, what the read waits on, when the host knows (a worker of a pool). */}
+            {asking ? (
+              <p role="status" className="m-0 mt-2 text-body-sm text-ink-muted">
+                {reading.waiting}
+              </p>
+            ) : null}
+          </>
+        );
       case "failed":
         return (
           <Notice

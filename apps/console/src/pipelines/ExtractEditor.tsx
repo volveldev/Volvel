@@ -28,6 +28,13 @@ import { ConnectSource, type SourceBinding } from "../kit/SourceForm.tsx";
 import { SourceTableList } from "../kit/SourceTableList.tsx";
 import { Code } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import {
+  askingWords,
+  NoWorkerNotice,
+  poolWords,
+  WorkerTriedNotice,
+  workersHref,
+} from "../kit/WorkerWait.tsx";
 import { Link } from "../router.tsx";
 import { useTaskEnd } from "../tasks.ts";
 import {
@@ -77,8 +84,8 @@ export interface SourceReadAnswer {
 /** A description older than this is said to be old, with the way to read it again. */
 const OLD_MS = 24 * 3_600_000;
 
-/** The tenant's page of workers, from a workspace's link. */
-export const workersHref = (link: string) => `${link.replace(/\/workspaces\/[^/]+$/, "")}/workers`;
+/** The tenant's page of workers, from a workspace's link: the waiting piece's (#600). */
+export { workersHref };
 
 /**
  * A source whose database no online worker of its pool reads (decision 0023 §9): the words the
@@ -98,9 +105,6 @@ export function NoSourceReader({ words, link }: { words: string; link: string })
     </Notice>
   );
 }
-
-/** What the pool is called in a sentence. */
-const poolWords = (pool: string | null) => (pool ? `the "${pool}" pool` : "the default pool");
 
 /**
  * The data sources of the workspace, and what a worker last read of the one chosen, with a way to
@@ -357,54 +361,65 @@ export function SourceReadState({
   reads,
   source,
   said,
+  onSourcePage = false,
+  offline = false,
 }: {
   link: string;
   reads: ReturnType<typeof useSourceReads>;
   source: string;
   /** What the source's last check said is wrong, already shown: not said twice. */
   said?: string | null | undefined;
+  /** On the source's own page: a failure does not offer to open it. */
+  onSourcePage?: boolean;
+  /**
+   * The screen already says no worker of the pool is online: a read waiting for one is not said
+   * to be asking one (#600).
+   */
+  offline?: boolean;
 }) {
   const { read, reading, slow, askFailed } = reads;
   const data = read.data;
+  const pool = data?.pool ?? null;
   const failure = data?.reading?.status === "failed" ? data.reading : undefined;
   // A read that failed for the reason the source's check gives is said once, by that notice.
   const failed =
     failure && !failure.noWorker && said && failure.error?.trim() === said.trim()
       ? undefined
       : failure;
+  // What is still shown of the tables while no worker answers, with its age.
+  const kept = data?.describedAt ? { what: "the tables", at: data.describedAt } : undefined;
   return (
     <>
       {data?.noReader ? <NoSourceReader words={data.noReader} link={link} /> : null}
-      {reading ? (
+      {reading && !offline ? (
         <p className="m-0 text-body-sm text-ink-muted" role="status">
           {slow
-            ? `No worker has answered yet. The tables are read once a worker of ${poolWords(data?.pool ?? null)} takes it.`
-            : `Asking a worker to read the tables of ${source}…`}
+            ? `No worker has answered yet. The tables are read once a worker of ${poolWords(pool)} takes it.`
+            : askingWords(pool, `to read the tables of ${source}`)}
         </p>
       ) : null}
       {askFailed ? <Notice tone="danger">{askFailed}</Notice> : null}
       {failed && !reading ? (
-        <Notice tone={failed.noWorker ? "attention" : "danger"}>
-          <span
-            className="flex min-w-0 flex-col gap-1"
-            data-read-failure={failed.noWorker ? "no_worker" : "source"}
-          >
-            <strong>
-              {failed.noWorker ? "No worker answered" : "The worker could not read the source"}
-            </strong>
-            <span className="[overflow-wrap:anywhere]">{failed.error}</span>
-            {failed.noWorker ? (
-              <span>
-                See the tenant's <Link to={workersHref(link)}>workers</Link>.
-              </span>
-            ) : (
-              <span>
-                <Link to={`${link}/sources/${source}`}>Open {source}</Link> to test or change how it
-                is reached.
-              </span>
-            )}
-          </span>
-        </Notice>
+        <span className="contents" data-read-failure={failed.noWorker ? "no_worker" : "source"}>
+          {failed.noWorker ? (
+            <NoWorkerNotice
+              pool={pool}
+              link={link}
+              words={failed.error}
+              kept={kept}
+              onRetry={() => void reads.readAgain()}
+            />
+          ) : (
+            <WorkerTriedNotice
+              pool={pool}
+              words={failed.error ?? `The worker could not read "${source}".`}
+              source={source}
+              link={link}
+              sourceLink={!onSourcePage}
+              onRetry={() => void reads.readAgain()}
+            />
+          )}
+        </span>
       ) : null}
     </>
   );
@@ -803,7 +818,7 @@ export function ExtractPreview({
               </>
             ) : (
               <>
-                Asking a worker of {poolWords(pool)}… <Elapsed from={state.started} />
+                {askingWords(pool)} <Elapsed from={state.started} />
               </>
             )
           ) : ready ? (
@@ -827,27 +842,25 @@ export function ExtractPreview({
         <Notice tone="danger">{state.refused}</Notice>
       ) : null}
       {answer?.status === "failed" ? (
-        <Notice tone={answer.noWorker ? "attention" : "danger"}>
-          <span
-            className="flex min-w-0 flex-col gap-1"
-            data-preview-failure={answer.noWorker ? "no_worker" : "source"}
-          >
-            <strong>
-              {answer.noWorker ? "No worker answered" : "The source could not be read"}
-            </strong>
-            <span className="[overflow-wrap:anywhere]">{answer.error}</span>
-            {answer.noWorker ? (
-              <span>
-                See the tenant's <Link to={workersHref(link)}>workers</Link>.
-              </span>
-            ) : (
-              <span>
-                <Link to={`${link}/sources/${extract.source}`}>Open {extract.source}</Link> to test
-                or change how it is reached.
-              </span>
-            )}
-          </span>
-        </Notice>
+        // The same words as the source page's and the table list's (#600, POLISH-013).
+        <span className="contents" data-preview-failure={answer.noWorker ? "no_worker" : "source"}>
+          {answer.noWorker ? (
+            <NoWorkerNotice
+              pool={pool}
+              link={link}
+              words={answer.error}
+              onRetry={() => void preview.run(extract)}
+            />
+          ) : (
+            <WorkerTriedNotice
+              pool={pool}
+              words={answer.error ?? `The worker could not read "${extract.source}".`}
+              source={extract.source}
+              link={link}
+              onRetry={() => void preview.run(extract)}
+            />
+          )}
+        </span>
       ) : null}
       {answer?.status === "succeeded" && answer.rows ? (
         <>

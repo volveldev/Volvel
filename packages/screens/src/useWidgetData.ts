@@ -26,6 +26,11 @@ export interface Reading {
   retry: () => void;
   /** Each input as it was read: for the frame's Download, and its notices. */
   read: Readonly<Record<string, WireData>> | undefined;
+  /**
+   * While it loads, what the read waits on, when the host says (`PageDataClient.waiting`): "Asking
+   * a worker of the "clinic" pool…". The frame says it once the read has taken a second.
+   */
+  waiting?: string | undefined;
 }
 
 /** The most rows a download reads. */
@@ -294,5 +299,6 @@ export function useWidgetData({
     all,
     readAfter,
     read: inputs,
+    ...(reads && loading && client.waiting ? { waiting: client.waiting(widget) } : {}),
   };
 }

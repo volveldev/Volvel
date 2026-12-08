@@ -237,6 +237,25 @@ describe("the binding says a source is reached only by workers", () => {
     expect(await sourceReach(t.db, tenant, "lab")).toEqual([{ host: "10.255.255.2", port: 5432 }]);
     expect(await sourceReach(t.db, tenant, "elsewhere")).toEqual([]);
   });
+
+  test("the Workers page lists, for each pool, the sources it reads, by workspace (#600)", async () => {
+    const pools: Any[] = (await t.admin.get(`/tenants/${tenant}/worker-pools`)).body.items;
+    const of = (name: string | null) => pools.find((one) => one.name === name)?.sources;
+    // `clinic` and `lab` are made by no one: named by a source, they are shown, and said so.
+    expect(of("clinic")).toEqual([
+      { workspaceId: workspace, workspace: "main", path: "old-records", reach: "workers" },
+    ]);
+    expect(pools.find((one) => one.name === "clinic")).toMatchObject({
+      id: null,
+      description: "Named by a data source, and not made as a pool yet.",
+    });
+    expect(of("lab")).toEqual([
+      { workspaceId: other, workspace: "office", path: "old-records", reach: "instance" },
+    ]);
+    expect(of(null)).toEqual([
+      { workspaceId: workspace, workspace: "main", path: "lab-results", reach: "instance" },
+    ]);
+  });
 });
 
 describe("Test goes through a worker of the pool", () => {
@@ -260,7 +279,12 @@ describe("Test goes through a worker of the pool", () => {
       .execute();
     expect(queued).toEqual([]);
     // The list says when one was last seen: never.
-    expect((await listed("old-records")).workers).toEqual({ online: false, lastSeenAt: null });
+    expect((await listed("old-records")).workers).toEqual({
+      online: false,
+      lastSeenAt: null,
+      count: 0,
+      managed: false,
+    });
   });
 
   test("a worker of the pool answers it, in the words a direct Test gives; another pool's is not asked", async () => {
@@ -269,7 +293,8 @@ describe("Test goes through a worker of the pool", () => {
     // Seen now: both pools are online.
     expect(await lab.claim()).toBeNull();
     expect(await clinic.claim()).toBeNull();
-    expect((await listed("old-records")).workers).toMatchObject({ online: true });
+    // One worker of its pool, counted: the lab's is another pool's.
+    expect((await listed("old-records")).workers).toMatchObject({ online: true, count: 1 });
 
     const asked = t.admin.post(`${ws()}/data-source-checks/old-records`, {});
     const job = await claimed(clinic);

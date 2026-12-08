@@ -38,7 +38,10 @@ configure({ asyncUtilTimeout: 5000 });
 
 const root = "/tenants/t1/workspaces/w1";
 let calls: { method: string; url: string; body: unknown }[];
-let routes: Record<string, (body: unknown, url: URL) => [number, unknown]>;
+let routes: Record<
+  string,
+  (body: unknown, url: URL) => [number, unknown] | Promise<[number, unknown]>
+>;
 
 const orders = (managedIn: string) => ({
   name: "orders",
@@ -125,7 +128,7 @@ beforeEach(() => {
     calls.push({ method, url: `${url.pathname}${url.search}`, body });
     const handler = routes[`${method} ${url.pathname}`];
     const [status, answer] = handler
-      ? handler(body, url)
+      ? await handler(body, url)
       : [404, { status: 404, detail: `No mock for ${method} ${url.pathname}` }];
     return new Response(answer === null ? "" : JSON.stringify(answer), { status });
   });
@@ -3357,7 +3360,14 @@ const clinic = {
 test("a source only workers reach says so, and is not checked, not failing, while none is online (#593)", async () => {
   routes[`GET /api/v1${root}/data-source-bindings`] = () => [200, { items: [clinic] }];
   show(<Sources root={root} link="/t/t1/workspaces/w1" />);
-  expect(await screen.findByText('Through workers of the "clinic" pool')).toBeTruthy();
+  // Which pool reads it, linked to the pool on the Workers page, and that none is online (#600).
+  const pool = await screen.findByRole("link", { name: 'the "clinic" pool' });
+  expect(pool.getAttribute("href")).toBe("/t/t1/workers?pool=clinic");
+  const readBy = pool.closest("[data-read-by]") as HTMLElement;
+  expect(readBy.dataset.readBy).toBe("offline");
+  expect(readBy.textContent).toBe(
+    'Read by workers of the "clinic" pool · no worker has ever connected',
+  );
   expect(screen.getByText("Not checked")).toBeTruthy();
   expect(screen.getByText('No worker of the "clinic" pool has ever connected.')).toBeTruthy();
   // What the check before found is said beside it.
@@ -3446,7 +3456,7 @@ test("a source only workers reach browses its rows as a worker reads them, read-
   expect(screen.queryByRole("button", { name: /Keys/ })).toBeNull();
 });
 
-test("with no worker of the pool online, the rows say so at once and name the pool (#594)", async () => {
+test("with no worker of the pool online, the page says so once, for the tables and the rows (#594, #600)", async () => {
   clinicPage();
   const words =
     'No worker of the "clinic" pool is online to read "erp" (none has ever connected). Start one, then try again.';
@@ -3454,11 +3464,130 @@ test("with no worker of the pool online, the rows say so at once and name the po
     503,
     { status: 503, code: "no_worker", detail: words },
   ];
+  // The read of its tables the rebind queued failed for want of a worker too.
+  routes[`GET /api/v1${root}/data-source-reads/erp`] = () => [
+    200,
+    {
+      bound: true,
+      pool: "clinic",
+      schema: "public",
+      describedAt: null,
+      items: [],
+      gone: [],
+      reading: {
+        taskId: "k1",
+        status: "failed",
+        error:
+          'No worker of the "clinic" pool answered in 30 seconds to read the data source "erp". Start a worker for it, then try again.',
+        noWorker: true,
+      },
+    },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("grid", { name: "Rows of visits" });
+  await waitFor(() =>
+    expect(calls.some((call) => call.url.includes("/source-rows/visits/erp"))).toBe(true),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Said once: the pool's presence, with what is still shown and its age, and the way to the pool.
+  const said = document.querySelectorAll('[data-worker-wait="no_worker"]');
+  expect(said).toHaveLength(1);
+  const notice = said[0] as HTMLElement;
+  expect(notice.textContent).toContain(
+    'No worker of the "clinic" pool is online (none has ever connected).',
+  );
+  expect(notice.textContent).toContain("Shown meanwhile: the tables as a worker read them");
+  expect(
+    within(notice).getByRole("link", { name: 'the "clinic" pool on Workers' }).getAttribute("href"),
+  ).toBe("/t/t1/workers?pool=clinic");
+  // Try again asks each of them again: the rows and the tables' read.
+  const before = calls.length;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => {
+    const again = calls.slice(before).map((call) => call.url);
+    expect(again.some((url) => url.includes("/source-rows/visits/erp"))).toBe(true);
+    expect(again.some((url) => url.endsWith("/data-source-bindings"))).toBe(true);
+  });
+  expect(screen.queryByRole("button", { name: /Add row/ })).toBeNull();
+});
+
+test("a worker online that does not answer in time: the rows say it in the server's words (#600)", async () => {
+  clinicPage();
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        { ...clinic, workers: { online: true, lastSeenAt: new Date().toISOString(), count: 1 } },
+      ],
+    },
+  ];
+  const words =
+    'No worker of the "clinic" pool answered in 30 seconds to read the data source "erp". Start a worker for it, then try again.';
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () => [
+    503,
+    { status: 503, code: "no_worker", detail: words },
+  ];
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  expect(await screen.findByText(words, { exact: false })).toBeTruthy();
+  expect(document.querySelectorAll('[data-worker-wait="no_worker"]')).toHaveLength(1);
+  // The page says who reads it, and that one is online.
+  expect(document.querySelector('[data-read-by="online"]')?.textContent).toBe(
+    'Read by workers of the "clinic" pool · 1 online',
+  );
+});
+
+test("a page of rows waited for past a second says who is asked, then shows the rows (#600)", async () => {
+  clinicPage();
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        { ...clinic, workers: { online: true, lastSeenAt: new Date().toISOString(), count: 1 } },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () =>
+    new Promise((resolve) =>
+      setTimeout(
+        () => resolve([200, { items: [{ id: 1, note: "Booster due" }], nextCursor: null }]),
+        1600,
+      ),
+    );
+  show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
+  await screen.findByRole("grid", { name: "Rows of visits" });
+  expect(screen.queryByText('Asking a worker of the "clinic" pool…')).toBeNull();
+  expect(
+    (await screen.findAllByText('Asking a worker of the "clinic" pool…')).length,
+  ).toBeGreaterThan(0);
+  expect(await screen.findByText("Booster due")).toBeTruthy();
+  expect(screen.queryByText('Asking a worker of the "clinic" pool…')).toBeNull();
+});
+
+test("a worker that could not reach the source says the source's words, and that it was the pool's worker (#600)", async () => {
+  clinicPage();
+  routes[`GET /api/v1${root}/data-source-bindings`] = () => [
+    200,
+    {
+      items: [
+        { ...clinic, workers: { online: true, lastSeenAt: new Date().toISOString(), count: 1 } },
+      ],
+    },
+  ];
+  routes[`GET /api/v1${root}/source-rows/visits/erp`] = () => [
+    502,
+    {
+      status: 502,
+      code: "source_refused",
+      detail: 'The data source "erp" could not be reached: connection refused.',
+    },
+  ];
   show(<SourceView root={root} path="erp" link="/t/t1/workspaces/w1" />);
   const failed = await screen.findByRole("alert");
-  expect(within(failed).getByText(words, { exact: false })).toBeTruthy();
+  expect(
+    within(failed).getByText('A worker of the "clinic" pool tried to read erp, and could not'),
+  ).toBeTruthy();
+  expect(within(failed).getByText(/connection refused/)).toBeTruthy();
   expect(within(failed).getByRole("button", { name: "Try again" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Add row/ })).toBeNull();
 });
 
 test("a column gone since the tables were read offers to read them again (#594)", async () => {

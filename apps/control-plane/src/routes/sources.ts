@@ -268,6 +268,13 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
                             "A worker of its pool was seen in the last minute, or the instance starts the default pool's.",
                         }),
                         lastSeenAt: NullableTime,
+                        count: Type.Integer({
+                          description: "How many workers of its pool were seen in the last minute.",
+                        }),
+                        managed: Type.Boolean({
+                          description:
+                            "Its pool is the default one, and the instance starts its workers when there is work.",
+                        }),
                       }),
                       Type.Null(),
                     ],
@@ -374,7 +381,12 @@ export function sourceRoutes(kernel: Kernel): FastifyPluginAsyncTypebox {
               pool: binding?.pool ?? null,
               readBy: { pool: readBy.pool, by: readBy.by },
               workers: online
-                ? { online: online.online, lastSeenAt: isoOrNull(online.lastSeenAt) }
+                ? {
+                    online: online.online,
+                    lastSeenAt: isoOrNull(online.lastSeenAt),
+                    count: online.count,
+                    managed: online.managed,
+                  }
                 : null,
               health: check
                 ? {

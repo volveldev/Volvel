@@ -1,5 +1,7 @@
+import type { PageWidget } from "@volvel/manifest";
 import { ActionError, choicesOf, type FilterOptions, WidgetReadError } from "@volvel/screens";
 import { ApiError, api } from "../../api.ts";
+import { askingWords } from "../../kit/WorkerWait.tsx";
 import type { ActResponse } from "./contract.ts";
 import type { FilterValues, PageDataClient, WireData } from "./renderer.ts";
 
@@ -11,6 +13,18 @@ const SAVE_WAIT_MS = 500;
 export type PageSource =
   | { of: "interface"; path: string; page: string }
   | { of: "dashboard"; id: string };
+
+/**
+ * The tables of data sources a widget's inputs list rows of (`source/table`, as the visual
+ * builder names them): a table of the workspace has no slash.
+ */
+function sourceTablesOf(widget: PageWidget): string[] {
+  return Object.values((widget.data ?? {}) as Record<string, unknown>).flatMap((input) => {
+    const table = (input as { source?: { visual?: { table?: unknown } } } | null)?.source?.visual
+      ?.table;
+    return typeof table === "string" && table.lastIndexOf("/") > 0 ? [table] : [];
+  });
+}
 
 /**
  * The console's `PageDataClient`: each widget asks the control plane's
@@ -43,7 +57,42 @@ export function pageClient(
     }
     return params;
   };
+  // The data sources only workers reach, with the pool that reads each: read once, when a widget
+  // that lists a source's rows first waits, for what its wait says (#600). Not allowed to read
+  // them, a wait just loads.
+  let reached: Map<string, string | null> | undefined;
+  let learning = false;
+  const learn = () => {
+    if (learning) return;
+    learning = true;
+    void api
+      .get<{ items: { path: string; reach?: string | null; readBy?: { pool: string | null } }[] }>(
+        `${root}/data-source-bindings`,
+      )
+      .then(
+        (found) => {
+          reached = new Map(
+            found.items
+              .filter((one) => one.reach === "workers")
+              .map((one) => [one.path, one.readBy?.pool ?? null]),
+          );
+        },
+        () => {
+          reached = new Map();
+        },
+      );
+  };
   return {
+    waiting: (widget) => {
+      const tables = sourceTablesOf(widget);
+      if (tables.length === 0) return undefined;
+      learn();
+      for (const table of tables) {
+        const source = table.slice(0, table.lastIndexOf("/"));
+        if (reached?.has(source)) return askingWords(reached.get(source));
+      }
+      return undefined;
+    },
     read: async (widget, filters: FilterValues, options = {}) => {
       const params = page(new URLSearchParams({ widget }));
       if (Object.keys(filters).length > 0) params.set("filters", JSON.stringify(filters));

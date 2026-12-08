@@ -118,9 +118,8 @@ export interface ModelRun {
 // The window's shape and words are the kit's: a run's page and a derived table's page show it.
 export { type ModelRunWindow, windowValue } from "../kit/pipelines.tsx";
 
-/** The pool a code model's work goes to, in words. */
-export const poolWords = (pool: string | null) =>
-  pool ? `the "${pool}" pool` : "the default pool";
+/** The pool a code model's work goes to, in words: the same words every wait for a worker says (#600). */
+export { poolWords } from "../kit/WorkerWait.tsx";
 
 export interface PipelineRunDetail {
   pipelineRun: PipelineRun;

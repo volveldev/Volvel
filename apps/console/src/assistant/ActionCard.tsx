@@ -19,6 +19,7 @@ import { SecretField } from "../kit/SecretField.tsx";
 import { CertificateField, sourceSecretWords } from "../kit/SourceForm.tsx";
 import { EnvTag, StatePill, stateOf } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
+import { workersHref } from "../kit/WorkerWait.tsx";
 import { Link, TEXT_LINK } from "../router.tsx";
 import {
   AFTER_WORDS,
@@ -399,20 +400,34 @@ export function Made({
   const binding = bindingOf(action.diff);
   if (binding && content.bound === true && workspace) {
     const check = typeof content.check === "string" ? content.check : "";
+    // Reached only through a worker of a pool with none online: bound, and not checked, in the
+    // words every wait for a worker says, with the way to the workers (#600).
+    const unchecked = check.startsWith("not checked: ");
     const said =
       check === "passed"
         ? "Bound, and the check passed."
         : check.startsWith("failed: ")
           ? `Bound, but the check failed: ${check.slice("failed: ".length)}`
-          : `Bound.${check ? ` The check: ${check}.` : ""}`;
+          : unchecked
+            ? `Bound, and not checked: ${check.slice("not checked: ".length)}`
+            : `Bound.${check ? ` The check: ${check}.` : ""}`;
+    const workspaceLink = `/t/${tenantId}/workspaces/${workspace.id}`;
     return (
       <p className="m-0 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-meta">
-        <span className={check.startsWith("failed: ") ? "text-attention" : ""}>
+        <span
+          className={`[overflow-wrap:anywhere] ${check.startsWith("failed: ") || unchecked ? "text-attention" : ""}`}
+          {...(unchecked ? { "data-worker-wait": "no_worker" } : {})}
+        >
           {said}
           {content.drafted ? " Its draft waits to be deployed." : ""}
         </span>
+        {unchecked ? (
+          <Link to={workersHref(workspaceLink)} className={TEXT_LINK}>
+            See the workers
+          </Link>
+        ) : null}
         <Link
-          to={objectHref(`/t/${tenantId}/workspaces/${workspace.id}`, binding.kind, binding.path)}
+          to={objectHref(workspaceLink, binding.kind, binding.path)}
           className={`${TEXT_LINK} break-all`}
         >
           Open the {binding.kind === "data_source" ? "data source" : "connection"}{" "}

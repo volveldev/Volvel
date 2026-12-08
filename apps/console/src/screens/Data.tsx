@@ -60,7 +60,7 @@ import { HealthCell } from "../kit/health.tsx";
 import { useHistory } from "../kit/history.ts";
 import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
-import { ErrorState, Loading, useDelayed } from "../kit/LoadState.tsx";
+import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
 import { objectHref } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
@@ -92,6 +92,15 @@ import { Code, DraftMark, StatePill, Tag } from "../kit/status.tsx";
 import { Time } from "../kit/Time.tsx";
 import { UndoRedo } from "../kit/UndoRedo.tsx";
 import { ColumnsMenu, ViewsMenu } from "../kit/views.tsx";
+import {
+  askingWords,
+  isNoWorker,
+  NoWorkerNotice,
+  ReadByLine,
+  useAsking,
+  WorkerWaitScope,
+  workerFailure,
+} from "../kit/WorkerWait.tsx";
 import { CreateDialog, ListScreen, Page, RemoveButton } from "../ListScreen.tsx";
 import { DerivedPartitions } from "../pipelines/DerivedPartitions.tsx";
 import {
@@ -231,11 +240,12 @@ interface RowsBrowserProps {
    */
   scope?: { label: string; column: string; value: unknown } | undefined;
   /**
-   * For rows a worker reads (a source only workers reach, decision 0024): what is said while a
-   * page is asked for past a second, "Asking a worker of the "clinic" pool…". A page still waited
-   * for when another is asked, or the table is left, is let go of.
+   * For rows a worker reads (a source only workers reach, decision 0024): the pool asked. Past a
+   * second a page's wait says "Asking a worker of the "clinic" pool…", and no worker, or the
+   * source refusing the worker, is said by the waiting piece (`kit/WorkerWait.tsx`, #600). A page
+   * still waited for when another is asked, or the table is left, is let go of.
    */
-  waiting?: string | undefined;
+  worker?: { pool: string | null; link: string; source: string } | undefined;
   /** What can be done about a page that could not be read, beside Try again, when the screen knows. */
   failedHelp?: ((error: unknown) => ReactNode) | undefined;
 }
@@ -435,10 +445,16 @@ function RowsBrowser(
     items: DataRow[];
     nextCursor: string | null;
     expanded?: Record<string, Record<string, unknown>>;
-  }>(filterBroken ? null : `${props.rowsPath}?${query}`, { cancel: props.waiting !== undefined });
+  }>(filterBroken ? null : `${props.rowsPath}?${query}`, { cancel: props.worker !== undefined });
   const pageData = filterBroken ? undefined : page.data;
   // A worker reads these rows: past a second, the wait is said, and who is asked (decision 0024 §6).
-  const asking = useDelayed(props.waiting !== undefined && page.loading, 1000);
+  const asking = useAsking(props.worker !== undefined && page.loading);
+  const waiting = props.worker ? askingWords(props.worker.pool) : undefined;
+  // No worker, or the source refusing the worker, said as every read through one says it (#600).
+  const workerSaid =
+    props.worker && page.error
+      ? workerFailure(page.error, { ...props.worker, onRetry: page.reload, sourceLink: false })
+      : undefined;
   const may = useNeeds(props.needs);
   const canChange = rowPath !== null && keyColumn !== null && may.can;
   const canEdit = canChange && props.canEdit !== false;
@@ -696,7 +712,9 @@ function RowsBrowser(
             .join(" ")}
         </Notice>
       ) : null}
-      {page.error ? (
+      {workerSaid ? (
+        workerSaid
+      ) : page.error ? (
         <ErrorState
           error={page.error}
           what="the rows"
@@ -813,8 +831,10 @@ function RowsBrowser(
             empty={
               !pageData
                 ? asking
-                  ? (props.waiting ?? "")
-                  : ""
+                  ? (waiting ?? "")
+                  : props.worker && isNoWorker(page.error)
+                    ? `The rows are shown once a worker of ${poolPhrase(props.worker.pool)} answers.`
+                    : ""
                 : filter
                   ? "No rows match the filters."
                   : "This table has no rows yet."
@@ -861,7 +881,7 @@ function RowsBrowser(
       <div className="flex shrink-0 items-center justify-between gap-3 text-body-sm text-ink-muted">
         <span aria-live="polite">
           {asking
-            ? props.waiting
+            ? waiting
             : rows.length === 0
               ? ""
               : `${rows.length} ${rows.length === 1 ? "row" : "rows"} on this page${
@@ -4026,16 +4046,11 @@ function TestSource({
   need: { can: boolean; reason?: string | undefined };
 }) {
   const [testing, setTesting] = useState(false);
-  // A source only workers reach is tested by a worker of its pool: past a second, it says so.
-  const [asking, setAsking] = useState(false);
-  useEffect(() => {
-    if (!testing || !byWorkers(row)) return;
-    const timer = setTimeout(() => setAsking(true), 1000);
-    return () => {
-      clearTimeout(timer);
-      setAsking(false);
-    };
-  }, [testing, row]);
+  // A source only workers reach is tested by a worker of its pool: past a second, it says so, in
+  // the waiting piece's words (#600).
+  const workers = byWorkers(row);
+  const asking = useAsking(testing && workers);
+  const pool = row.readBy?.pool ?? null;
   return (
     <Button
       size="small"
@@ -4050,20 +4065,26 @@ function TestSource({
             {},
           );
           if (result.ok) notify.success(`${row.path}: reached.`);
-          else notify.error(new Error(`${row.path}: ${result.problem ?? "not reached"}`));
+          else
+            notify.error(
+              new Error(
+                // The source's own words, and that it was a worker of its pool that tried (#600).
+                workers
+                  ? `A worker of ${poolPhrase(pool)} tried to reach ${row.path}: ${result.problem ?? "not reached"}`
+                  : `${row.path}: ${result.problem ?? "not reached"}`,
+              ),
+            );
           onDone();
         } catch (caught) {
           notify.error(caught);
+          // No worker answered: the page says so too, with whether one is online now.
+          if (isNoWorker(caught)) onDone();
         } finally {
           setTesting(false);
         }
       }}
     >
-      {asking
-        ? `Asking a worker of ${poolPhrase(row.readBy?.pool)}…`
-        : testing
-          ? "Testing…"
-          : "Test"}
+      {asking ? askingWords(pool) : testing ? "Testing…" : "Test"}
     </Button>
   );
 }
@@ -4141,11 +4162,13 @@ export function Sources({ root, link }: { root: string; link: string }) {
                 {boundAs(row.config).id ? (
                   <span className="text-meta text-ink-muted">{boundAs(row.config).id}</span>
                 ) : null}
-                {byWorkers(row) ? (
-                  <span className="text-meta text-ink-muted">
-                    Through workers of {poolPhrase(row.readBy?.pool)}
-                  </span>
-                ) : null}
+                {/* Which pool reads it, and whether one of its workers is online (#600). */}
+                <ReadByLine
+                  pool={row.readBy?.pool ?? null}
+                  workersOnly={byWorkers(row)}
+                  presence={row.workers}
+                  link={link}
+                />
               </span>
             ) : (
               <StatePill state="unbound" />
@@ -4424,149 +4447,181 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
       ) : null}
     </section>
   ) : null;
+  // The pool that reads it here: its binding's, its definition's, the default.
+  const readBy = binding?.readBy?.pool ?? tables.data?.pool ?? null;
+  // No worker of that pool online: said once, at the top, for the tables and the rows (#600).
+  const offline = throughWorkers && binding?.workers ? !binding.workers.online : false;
 
   return (
-    <Page
-      fill
-      helpKey="source"
-      title={path}
-      description={
-        throughWorkers
-          ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}: Volvel never connects to it. Its tables are as a worker last read them, and its rows are read by one as you browse.`
-          : sourcePageDescription(binding?.connector ?? binding?.declaredConnector)
-      }
-      action={
-        <span className="flex flex-wrap items-center gap-3">
-          {binding?.bound ? (
-            <SourceActions
-              root={root}
-              row={binding}
-              onDone={() => {
-                bindings.reload();
-                tables.reload();
-              }}
-              onUnbound={() => navigate(`${link}/sources`)}
-            />
-          ) : null}
-          <Link to={`${link}/sources`} className="text-action">
-            All data sources
-          </Link>
-        </span>
-      }
-    >
-      {throughWorkers ? (
-        <SourceReadState link={link} reads={reads} source={path} />
-      ) : noReader ? (
-        <NoSourceReader words={noReader} link={link} />
-      ) : null}
-      {throughWorkers && tables.data ? (
-        <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-ink-muted">
-          <span>
-            {tables.data.describedAt ? (
-              <>
-                Tables as a worker of {poolPhrase(tables.data.pool)} read them{" "}
-                <Time value={tables.data.describedAt} mode="ago" />.
-              </>
-            ) : (
-              `No worker of ${poolPhrase(tables.data.pool)} has read its tables yet.`
-            )}
+    // A no-worker wait is said once on this page, whichever read met it first (#600).
+    <WorkerWaitScope>
+      <Page
+        fill
+        helpKey="source"
+        title={path}
+        description={
+          throughWorkers
+            ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}: Volvel never connects to it. Its tables are as a worker last read them, and its rows are read by one as you browse.`
+            : sourcePageDescription(binding?.connector ?? binding?.declaredConnector)
+        }
+        action={
+          <span className="flex flex-wrap items-center gap-3">
+            {binding?.bound ? (
+              <SourceActions
+                root={root}
+                row={binding}
+                onDone={() => {
+                  bindings.reload();
+                  tables.reload();
+                }}
+                onUnbound={() => navigate(`${link}/sources`)}
+              />
+            ) : null}
+            <Link to={`${link}/sources`} className="text-action">
+              All data sources
+            </Link>
           </span>
-          <ReadTablesButton reads={reads} read={Boolean(tables.data.describedAt)} />
-        </p>
-      ) : null}
-      {/* A database that does not allow snapshot reads: its extracts may mix rows (decision 0023 §5). */}
-      {tables.data?.note ? <Notice tone="attention">{tables.data.note}</Notice> : null}
-      {!table ? copiersPart : null}
-      {tables.error ? (
-        <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>
-          {sourceFailure(tables.error.message, binding)}
-        </Notice>
-      ) : !tables.data ? (
-        <Loading />
-      ) : !table ? (
-        throughWorkers ? (
-          reads.reading ? null : (
-            <EmptyState title={tables.data.describedAt ? "No tables found" : "No tables read yet"}>
-              {tables.data.describedAt
-                ? "A worker read the schema it is connected to, and found no tables."
-                : `A worker of ${poolPhrase(tables.data.pool)} reads them from the database once one is online. Read the tables to ask one now.`}
+        }
+      >
+        {/* No worker of its pool online: said once, here, for the table list and the rows (#600). */}
+        {offline && binding?.workers ? (
+          <NoWorkerNotice
+            rank={-1}
+            pool={readBy}
+            link={link}
+            presence={binding.workers}
+            kept={
+              tables.data?.describedAt ? { what: "the tables", at: tables.data.describedAt } : null
+            }
+            onRetry={() => {
+              bindings.reload();
+              tables.reload();
+            }}
+          />
+        ) : null}
+        {throughWorkers ? (
+          <SourceReadState link={link} reads={reads} source={path} onSourcePage offline={offline} />
+        ) : noReader ? (
+          <NoSourceReader words={noReader} link={link} />
+        ) : null}
+        {throughWorkers && tables.data ? (
+          <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-ink-muted">
+            {/* None online is said by the notice above: here, only which pool reads it. */}
+            <ReadByLine
+              pool={readBy}
+              workersOnly
+              presence={offline ? undefined : binding?.workers}
+              link={link}
+            />
+            <span>
+              {tables.data.describedAt ? (
+                <>
+                  Tables as a worker of {poolPhrase(tables.data.pool)} read them{" "}
+                  <Time value={tables.data.describedAt} mode="ago" />.
+                </>
+              ) : (
+                `No worker of ${poolPhrase(tables.data.pool)} has read its tables yet.`
+              )}
+            </span>
+            <ReadTablesButton reads={reads} read={Boolean(tables.data.describedAt)} />
+          </p>
+        ) : null}
+        {/* A database that does not allow snapshot reads: its extracts may mix rows (decision 0023 §5). */}
+        {tables.data?.note ? <Notice tone="attention">{tables.data.note}</Notice> : null}
+        {!table ? copiersPart : null}
+        {tables.error ? (
+          <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>
+            {sourceFailure(tables.error.message, binding)}
+          </Notice>
+        ) : !tables.data ? (
+          <Loading />
+        ) : !table ? (
+          throughWorkers ? (
+            reads.reading ? null : (
+              <EmptyState
+                title={tables.data.describedAt ? "No tables found" : "No tables read yet"}
+              >
+                {tables.data.describedAt
+                  ? "A worker read the schema it is connected to, and found no tables."
+                  : `A worker of ${poolPhrase(tables.data.pool)} reads them from the database once one is online. Read the tables to ask one now.`}
+              </EmptyState>
+            )
+          ) : (
+            <EmptyState title="No tables found">
+              The database was reached, but the schema it is connected to has no tables.
             </EmptyState>
           )
         ) : (
-          <EmptyState title="No tables found">
-            The database was reached, but the schema it is connected to has no tables.
-          </EmptyState>
-        )
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
-          {/* The list of tables scrolls on its own, beside the rows (A2-08). The extract editor
+          <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row md:gap-4">
+            {/* The list of tables scrolls on its own, beside the rows (A2-08). The extract editor
               chooses a table from the same list (POLISH-002). */}
-          <div className="flex min-h-0 min-w-0 shrink-0 flex-col gap-3 md:w-56">
-            <SourceTableList
-              label="Tables of this source"
-              className="max-h-40 shrink-0 md:max-h-none md:min-h-0 md:shrink"
-              tables={items.map((item) => ({ name: item.name, columns: item.columns.length }))}
-              chosen={table.name}
-              onChoose={setChosen}
-            />
-            {copiersPart}
-          </div>
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {throughWorkers ? (
-              // Read through a worker of its pool, read-only (decision 0024): nothing to add, change
-              // or delete, said once; a wait past a second says who is asked.
-              <RowsBrowser
-                fill
-                key={table.name}
-                label={`Rows of ${table.name}`}
-                rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
-                rowPath={null}
-                keyColumn={table.key}
-                canAdd={false}
-                canEdit={false}
-                canDelete={false}
-                columns={table.columns}
-                readOnlyNote={table.readOnly ?? "Reached only through a worker: read-only."}
-                waiting={`Asking a worker of ${poolPhrase(tables.data?.pool)}…`}
-                failedHelp={(error) =>
-                  (error as Partial<ApiError>).code === "source_changed" ? (
-                    <ReadTablesButton reads={reads} read />
-                  ) : undefined
-                }
+            <div className="flex min-h-0 min-w-0 shrink-0 flex-col gap-3 md:w-56">
+              <SourceTableList
+                label="Tables of this source"
+                className="max-h-40 shrink-0 md:max-h-none md:min-h-0 md:shrink"
+                tables={items.map((item) => ({ name: item.name, columns: item.columns.length }))}
+                chosen={table.name}
+                onChoose={setChosen}
               />
-            ) : (
-              <RowsBrowser
-                fill
-                key={table.name}
-                label={`Rows of ${table.name}`}
-                rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
-                rowPath={
-                  table.key && (writes.update || writes.delete)
-                    ? (key) =>
-                        `${root}/source-row/${encodeURIComponent(table.name)}/${encodeURIComponent(key)}/${path}`
-                    : null
-                }
-                keyColumn={table.key}
-                needs={{
-                  base: root,
-                  permission: "data_source:write",
-                  what: "the rows of this table",
-                }}
-                canAdd={writes.insert}
-                canEdit={writes.update}
-                canDelete={writes.delete}
-                // A column the database fills in (a sequence, a default) is not asked for.
-                columns={table.columns.map((column) => ({
-                  ...column,
-                  required: column.required && !column.hasDefault,
-                }))}
-                {...(note ? { readOnlyNote: note } : {})}
-              />
-            )}
+              {copiersPart}
+            </div>
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              {throughWorkers ? (
+                // Read through a worker of its pool, read-only (decision 0024): nothing to add, change
+                // or delete, said once; a wait past a second says who is asked.
+                <RowsBrowser
+                  fill
+                  key={table.name}
+                  label={`Rows of ${table.name}`}
+                  rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
+                  rowPath={null}
+                  keyColumn={table.key}
+                  canAdd={false}
+                  canEdit={false}
+                  canDelete={false}
+                  columns={table.columns}
+                  readOnlyNote={table.readOnly ?? "Reached only through a worker: read-only."}
+                  worker={{ pool: readBy, link, source: path }}
+                  failedHelp={(error) =>
+                    (error as Partial<ApiError>).code === "source_changed" ? (
+                      <ReadTablesButton reads={reads} read />
+                    ) : undefined
+                  }
+                />
+              ) : (
+                <RowsBrowser
+                  fill
+                  key={table.name}
+                  label={`Rows of ${table.name}`}
+                  rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
+                  rowPath={
+                    table.key && (writes.update || writes.delete)
+                      ? (key) =>
+                          `${root}/source-row/${encodeURIComponent(table.name)}/${encodeURIComponent(key)}/${path}`
+                      : null
+                  }
+                  keyColumn={table.key}
+                  needs={{
+                    base: root,
+                    permission: "data_source:write",
+                    what: "the rows of this table",
+                  }}
+                  canAdd={writes.insert}
+                  canEdit={writes.update}
+                  canDelete={writes.delete}
+                  // A column the database fills in (a sequence, a default) is not asked for.
+                  columns={table.columns.map((column) => ({
+                    ...column,
+                    required: column.required && !column.hasDefault,
+                  }))}
+                  {...(note ? { readOnlyNote: note } : {})}
+                />
+              )}
+            </div>
           </div>
-        </div>
-      )}
-    </Page>
+        )}
+      </Page>
+    </WorkerWaitScope>
   );
 }
 

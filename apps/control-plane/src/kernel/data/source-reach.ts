@@ -106,27 +106,39 @@ export async function refuseWriteThroughWorkers(db: Db | Trx, at: SourceAt, path
 /**
  * Whether a worker of `pool` is online for the workspace (decision 0024 §6): one seen in the last
  * minute, or, for the default pool, a tenant whose workers the instance starts. With when one was
- * last seen, for the words.
+ * last seen, for the words, how many were seen in that minute ("1 online"), and whether the
+ * instance starts the pool's workers itself.
  */
 export async function poolPresence(
   kernel: Kernel,
   at: SourceAt,
   pool: string | null,
-): Promise<{ online: boolean; lastSeenAt: Date | null }> {
-  const found = await sql<{ last_seen: Date | null; managed: boolean }>`
+): Promise<{ online: boolean; lastSeenAt: Date | null; count: number; managed: boolean }> {
+  const found = await sql<{ last_seen: Date | null; seen: number; managed: boolean }>`
     select
       (select max(w.last_seen_at)
         from worker w join worker_credential c on c.id = w.credential_id
         where w.tenant_id = ${at.tenantId} and c.revoked_at is null
           and (c.workspace_id is null or c.workspace_id = ${at.workspaceId})
           and c.pool is not distinct from ${pool}) as last_seen,
+      (select count(*)::int
+        from worker w join worker_credential c on c.id = w.credential_id
+        where w.tenant_id = ${at.tenantId} and c.revoked_at is null
+          and (c.workspace_id is null or c.workspace_id = ${at.workspaceId})
+          and c.pool is not distinct from ${pool}
+          and w.last_seen_at > now() - make_interval(secs => ${ONLINE_SECONDS})) as seen,
       coalesce((select managed_workers from tenant where id = ${at.tenantId}), false) as managed
   `.execute(kernel.db);
   const row = found.rows[0];
   const lastSeenAt = row?.last_seen ? new Date(row.last_seen) : null;
   const managed = pool === null && kernel.config.managedWorkers !== false && row?.managed === true;
   const recent = lastSeenAt !== null && Date.now() - lastSeenAt.getTime() < ONLINE_SECONDS * 1000;
-  return { online: recent || managed, lastSeenAt };
+  return {
+    online: recent || managed,
+    lastSeenAt,
+    count: recent ? Number(row?.seen ?? 0) : 0,
+    managed,
+  };
 }
 
 /** Whether a worker of `pool` has ever connected for the tenant: the deploy review warns when none has. */
