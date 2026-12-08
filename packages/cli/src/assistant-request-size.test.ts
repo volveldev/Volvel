@@ -68,6 +68,10 @@ import { buildRepository } from "./build.js";
 // #629 took it to 25,592 (+98) with no new tool: draft_resource's sentence of a model's body names
 // a SQL test (`type: sql`, its `name`, and `sql` selecting the rows of `this` that break its rule),
 // so the assistant drafts one without a refused card first, which costs a step and a card.
+// #601 left it at 25,583 (-9) with no new tool: the lineage line says describe_table gives what a
+// source's change broke and never to change rows of a source said `readOnly` (+86); set_up_binding
+// lost words the card and the connector list already say (-95). MySQL, SQL Server and workers-only
+// sources are said in the tools' answers and refusals, not their descriptions.
 const BUDGET = 25_600;
 
 const RECORDED = fileURLToPath(new URL("../assistant-request-size.json", import.meta.url));

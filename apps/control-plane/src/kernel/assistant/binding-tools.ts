@@ -298,7 +298,7 @@ function setUpBinding(
     // draft of a new one needs `resource:write` there, not to be offered the tool.
     needs: { any: ["data_source:write", "connection:write"] },
     description:
-      'Sets up a data source (an outside PostgreSQL, MySQL or SQL Server database) or a connection here: drafts it if nothing declares it, and binds it. A data source\'s config is {host, port, database, user, schema, ssl}; MySQL: no schema; SQL Server: signIn {kind: "sql-login", user} for user; both: tls "verify"|"encrypt" for ssl. A connection\'s is its connector\'s settings. Never pass or ask for a password, token or key: the person types it on the card, and you learn only what the check found. It always asks first.',
+      'Sets up a data source (an outside database) or a connection here: drafts it if nothing declares it, and binds it. A data source\'s config is {host, port, database, user, schema, ssl}; MySQL: no schema; SQL Server: signIn {kind: "sql-login", user} for user; both: tls "verify"|"encrypt" for ssl. A connection\'s is its connector\'s settings. Never pass or ask for a password, token or key: the person types it on the card.',
     inputSchema: {
       type: "object",
       properties: {

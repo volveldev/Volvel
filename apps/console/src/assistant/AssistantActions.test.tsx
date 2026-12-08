@@ -645,6 +645,33 @@ describe("other kinds", () => {
       );
     });
 
+    test("an extract lists what the deploy review says of its types, as the extract editor does (#601)", async () => {
+      const zone =
+        "`placed_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another.";
+      waiting({
+        ...MODEL,
+        diff: modelDiff({
+          writeMode: "replace",
+          inputs: [],
+          readers: [],
+          problems: [],
+          extract: { source: "vetsupply", table: "orders", notes: [zone] },
+        }),
+      });
+      await opened();
+      const notes = within(card()).getByRole("region", {
+        name: "What the deploy review says of its types",
+      });
+      expect(notes.textContent).toContain(
+        "placed_at is a time without a time zone: it is read as UTC. Name its zone under extract.zones if it is another.",
+      );
+      // After where its rows come from.
+      const model = within(card()).getByTestId("draft-model");
+      expect(model.textContent?.indexOf("Copies the table orders")).toBeLessThan(
+        model.textContent?.indexOf("placed_at") ?? 0,
+      );
+    });
+
     test("a partitioned model says its partitions and how much is kept (#531)", async () => {
       waiting({
         ...MODEL,

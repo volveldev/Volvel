@@ -62,8 +62,11 @@ export interface DraftProposal {
     incremental?: { by: string; lookback?: string | number };
     /** For a partitioned model: its table's partitions, and how much is kept (#531, decision 0021). */
     partition?: { grain: string; keep?: string };
-    /** For an extract: the data source's table it copies (#531, decision 0018). */
-    extract?: { source: string; table: string };
+    /**
+     * For an extract: the data source's table it copies (#531, decision 0018), and what the deploy
+     * review says of its types, as the extract editor lists it (#601).
+     */
+    extract?: { source: string; table: string; notes?: string[] };
     /** For a code model: the connections and data sources its code uses (#531, decision 0017). */
     code?: { connections: string[]; sources: string[] };
   };

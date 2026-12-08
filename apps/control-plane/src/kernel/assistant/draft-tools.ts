@@ -127,8 +127,12 @@ export interface ModelCard {
   incremental?: { by: string; lookback?: string | number };
   /** For a partitioned model: the partitions its table is cut into, and how much is kept (decision 0021). */
   partition?: { grain: string; keep?: string };
-  /** For an extract: the data source's table it copies, read by a worker (decision 0018). */
-  extract?: { source: string; table: string };
+  /**
+   * For an extract: the data source's table it copies, read by a worker (decision 0018), and what
+   * its editor's check says of the columns it copies (`notes`): a time without a time zone read
+   * as UTC unless `zones:` names its zone, a number kept to about 15 digits, a MySQL zero date.
+   */
+  extract?: { source: string; table: string; notes?: string[] };
   /** For a code model: its rows come from its code, on a worker; what outside it uses (decision 0017). */
   code?: { connections: string[]; sources: string[] };
   /** What reads its derived table, with the workspace's drafts in place: models first. */
@@ -710,7 +714,13 @@ export function makeDraftTools(
           }
         : {}),
       ...(isRecord(model.extract)
-        ? { extract: { source: String(model.extract.source), table: String(model.extract.table) } }
+        ? {
+            extract: {
+              source: String(model.extract.source),
+              table: String(model.extract.table),
+              ...(checked.extract?.lines.length ? { notes: checked.extract.lines } : {}),
+            },
+          }
         : {}),
       ...(isCodeKind("model", body)
         ? {
@@ -875,13 +885,15 @@ export function makeDraftTools(
       ...(base.create ? { create: true } : {}),
       ...(prepared.title !== undefined ? { title: prepared.title } : {}),
     });
+    const card =
+      prepared.kind === "model"
+        ? await modelCardOf(saved.draft.path, saved.draft.body as Record<string, unknown>)
+        : undefined;
     const problems =
       prepared.kind === "flow"
         ? await flowProblemsOf(kernel, workspace, saved.draft.body as Record<string, unknown>)
-        : prepared.kind === "model"
-          ? (
-              await modelCardOf(saved.draft.path, saved.draft.body as Record<string, unknown>)
-            ).problems.map((message) => ({ message, node: undefined }))
+        : card
+          ? card.problems.map((message) => ({ message, node: undefined }))
           : (saved.problems ?? []).map((one) => ({
               message: inWords(`${one.path} ${one.message}`.trim()),
               node: undefined,
@@ -911,6 +923,8 @@ export function makeDraftTools(
         message: one.message,
         ...(one.node ? { step: one.node } : {}),
       })),
+      // What the extract editor's check says of the columns it copies, to pass on (#601).
+      ...(card?.extract?.notes ? { notes: card.extract.notes } : {}),
       ...(preview
         ? {
             deploy: preview.possible

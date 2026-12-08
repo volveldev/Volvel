@@ -7,6 +7,7 @@ import {
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { draftTools } from "./kernel/assistant/draft-tools.js";
 import { readTools } from "./kernel/assistant/read-tools.js";
 import type { Caller } from "./kernel/assistant/tools.js";
 import { check, checkMany } from "./kernel/authorize.js";
@@ -98,6 +99,9 @@ const runOf = (detail: { modelRuns: Any[] }, path: string) =>
   detail.modelRuns.find((one) => one.path === path);
 
 /** Alice, as the assistant's tools check her. */
+/** An assistant's answer less why the source is read-only, which says how it is reached. */
+const withoutReadOnly = ({ readOnly: _readOnly, ...rest }: Any) => rest;
+
 const caller = (): Caller => {
   const principal = { type: "member" as const, id: aliceId };
   return {
@@ -452,6 +456,62 @@ describe.skipIf(missing)("a MySQL source the instance reaches", () => {
       JSON.stringify(await call("count_rows", { source: "vetsupply", table: "orders" })),
     ).toContain("300");
   });
+
+  test("the assistant is told it only reads it, in the words a refused write says (#601)", async () => {
+    const tools = await readTools(t.kernel, caller(), { id: dev, tenantId: tenant, slug: "dev" });
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.find((one) => one.name === name)?.call(input) as Promise<Any>;
+    const words = "Volvel reads MySQL sources and does not write to them.";
+    expect((await call("list_tables", { source: "vetsupply" })).readOnly).toBe(words);
+    expect((await call("describe_table", { source: "vetsupply", table: "orders" })).readOnly).toBe(
+      words,
+    );
+    expect(
+      (await call("read_rows", { source: "vetsupply", table: "orders", limit: 1 })).readOnly,
+    ).toBe(words);
+    // Reached by the instance, nothing waits on a worker.
+    expect(
+      await tools.find((one) => one.name === "read_rows")?.waiting?.({ source: "vetsupply" }),
+    ).toBeUndefined();
+  });
+
+  test("the assistant's draft of an extract says what its deploy review says: a datetime is read as UTC unless `zones:` names its zone (#601)", async () => {
+    const tools = await draftTools(t.kernel, caller(), { id: dev, tenantId: tenant, slug: "dev" });
+    const draft = tools.find((one) => one.name === "draft_resource");
+    const body = (zones?: Record<string, string>) => ({
+      extract: {
+        source: "vetsupply",
+        table: "orders",
+        rename: { id: "order_id", updated_at: "changed_at" },
+        ...(zones ? { zones } : {}),
+      },
+      writeMode: "merge",
+      mergeKey: ["order_id"],
+      incremental: { by: "changed_at" },
+    });
+    const summary = await draft?.describe?.({
+      kind: "model",
+      path: "vetsupply_orders",
+      create: true,
+      body: body(),
+    });
+    const card = (summary?.diff as Any)?.model;
+    expect(card.extract).toMatchObject({ source: "vetsupply", table: "orders" });
+    expect(card.problems).toEqual([]);
+    expect(card.extract.notes).toContain(
+      "`placed_at` is a time without a time zone: it is read as UTC. Name its zone under `extract.zones` if it is another. A zero date (0000-00-00) is read as empty.",
+    );
+    // Named, the line says the zone, and asks for nothing.
+    const zoned = await draft?.describe?.({
+      kind: "model",
+      path: "vetsupply_orders",
+      create: true,
+      body: body({ placed_at: "Europe/Madrid" }),
+    });
+    expect(JSON.stringify((zoned?.diff as Any)?.model.extract.notes)).not.toContain(
+      "Name its zone",
+    );
+  });
 });
 
 describe.skipIf(missing)("an extract of a MySQL table, on a worker", () => {
@@ -697,7 +757,10 @@ describe.skipIf(missing)("a MySQL source only workers reach (decision 0024)", ()
         ).body,
         serials: (await alice.get(`${ws()}/source-rows/serials/vetsupply`)).body,
         one: (await alice.get(`${ws()}/source-row/products/PIN-3/vetsupply`)).body,
-        read: await call("read_rows", { source: "vetsupply", table: "products", limit: 3 }),
+        // Read-only either way, in the words of how it is reached (#601).
+        read: withoutReadOnly(
+          await call("read_rows", { source: "vetsupply", table: "products", limit: 3 }),
+        ),
         counted: await call("count_rows", {
           source: "vetsupply",
           table: "orders",

@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { asPerson } from "./as.ts";
 import { fernhillTenant } from "./fernhill.ts";
 import { ringClipped } from "./measure.ts";
@@ -19,12 +20,35 @@ import { expectNoAxeViolations } from "./visual.ts";
 
 const TENANT = fernhillTenant();
 
+// The `pg` of the database package: a data source is a table in somebody else's database (#601).
+// biome-ignore lint/suspicious/noExplicitAny: a client used for a few statements
+const pg: any = createRequire(new URL("../packages/db/package.json", import.meta.url).pathname)(
+  "pg",
+);
+
 // biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
 const get = (page: Page, path: string): Promise<any> =>
   page.evaluate(async (path) => {
     const response = await fetch(`/api/v1${path}`);
     return { status: response.status, body: response.ok ? await response.json() : null };
   }, path);
+
+/** A call of the API as the person, which fails on a refusal. */
+// biome-ignore lint/suspicious/noExplicitAny: answers are inspected freely
+const call = (page: Page, method: string, path: string, body?: unknown): Promise<any> =>
+  page.evaluate(
+    async ([method, path, body]) => {
+      const response = await fetch(`/api/v1${path}`, {
+        method: method as string,
+        headers: body ? { "content-type": "application/json" } : {},
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const text = await response.text();
+      if (response.status >= 300) throw new Error(`${method} ${path}: ${response.status} ${text}`);
+      return text ? JSON.parse(text) : null;
+    },
+    [method, path, body] as const,
+  );
 
 type Where = { tenant: string; api: string; console: string };
 
@@ -850,6 +874,163 @@ test("#379 and #378: a data source is set up with its password typed on the card
   await expect(page).toHaveURL(/\/sources\/old-records/);
   await clear();
   await page.context().close();
+});
+
+// #602 decides whether data sources get an area of their own (`@sources`): these two are tagged
+// `@assistant` and `@pipelines` until then.
+test("#601: VetSupply's MySQL is set up on a card with MySQL's fields, its password typed there, and its check said in its words @fernhill @builder @assistant", async ({
+  browser,
+}) => {
+  const { page, where } = await as(browser, "maya");
+  const path = "vetsupply";
+  // Nothing declares it in the sandbox: the card saves its draft, and binds it. What a run before
+  // left is removed first, and again after.
+  const clear = async () => {
+    await remove(page, `${where.api}/data-source-bindings/${path}`);
+    await remove(page, `${where.api}/drafts/${path}`);
+  };
+  await clear();
+  try {
+    const panel = await newChat(page, `${where.console}/sources`);
+    await ask(
+      panel,
+      "Connect VetSupply's MySQL at db.vetsupply.internal, database catalog, user reader",
+    );
+    const card = cardOf(panel);
+    // What connecting does, first (POLISH-010): MySQL's own port, and that it is checked.
+    await expect(card).toContainText(
+      "Save a draft of the data source vetsupply, and bind it in sandbox to the MySQL database db.vetsupply.internal:3306/catalog as reader, encrypted.",
+    );
+    await expect(card).toContainText("never to the assistant");
+    await expect(card).toContainText("Then it is checked.");
+    const password = card.getByLabel("Password");
+    await expect(password).toHaveAttribute("type", "password");
+    await password.fill("vetsupply-read-2026");
+    await expectNoAxeViolations(page, "the assistant asking to set up a MySQL data source");
+    await panel.getByRole("button", { name: "Do it" }).click();
+    // The address is not one this instance reaches: bound, and the check's own words say so.
+    await expect(card).toContainText(/Bound, (and the check passed|but the check failed: .+)/, {
+      timeout: 60_000,
+    });
+    await expect(
+      logOf(panel).getByText(/VetSupply's MySQL is set up as a data source/),
+    ).toBeVisible();
+    await expect(card.getByLabel("Password")).toHaveCount(0);
+    const draft = (await get(page, `${where.api}/drafts/${path}`)).body;
+    expect(draft.body).toMatchObject({ connector: "mysql" });
+    // The password never went into the chat.
+    const chat = new URL(page.url()).searchParams.get("assistant");
+    const kept = await get(page, `/tenants/${where.tenant}/assistant/conversations/${chat}`);
+    expect(JSON.stringify(kept.body)).not.toContain("vetsupply-read-2026");
+  } finally {
+    await clear();
+    await page.context().close();
+  }
+});
+
+test("#601: a change in a data source that breaks an extract is explained, with what changed, what it breaks and the fix @fernhill @builder @assistant @pipelines", async ({
+  browser,
+}) => {
+  test.setTimeout(240_000);
+  test.skip(
+    !process.env.E2E_SOURCE_URL,
+    "A data source is somebody else's database: set E2E_SOURCE_URL to a Postgres to read.",
+  );
+  const { page, where } = await as(browser, "maya");
+  const W = where.api;
+  const source = "assistant-lab";
+  const model = "assistant/lab_results";
+  const table = `e2e_lab_${Date.now().toString(36)}`;
+  const url = new URL(process.env.E2E_SOURCE_URL as string);
+  const client = new pg.Client({ connectionString: process.env.E2E_SOURCE_URL });
+  await client.connect();
+  try {
+    await client.query(
+      `create table ${table} (lab_no integer primary key, result numeric(8,2), taken_at timestamptz)`,
+    );
+    await client.query(
+      `insert into ${table} values (1, 4.2, '2026-03-05T08:30:00Z'), (2, 11.5, '2026-03-06T09:00:00Z')`,
+    );
+    await call(page, "PUT", `${W}/drafts/${source}`, {
+      kind: "data_source",
+      schemaVersion: 1,
+      body: { connector: "postgres", description: "The clinic's lab results." },
+    });
+    await call(page, "POST", `${W}/changes/deploy`, { paths: [source] });
+    await call(page, "PUT", `${W}/data-source-bindings/${source}`, {
+      config: {
+        host: url.hostname,
+        port: Number(url.port || 5432),
+        database: url.pathname.slice(1),
+        user: decodeURIComponent(url.username),
+      },
+      password: decodeURIComponent(url.password),
+    });
+    // A worker reads the table, the extract is deployed from what it read.
+    const schema = () => call(page, "GET", `${W}/data-source-schemas/${source}`);
+    await call(page, "POST", `${W}/data-source-reads/${source}`, { table });
+    await expect
+      .poll(
+        async () => (await schema()).tables.some((one: { name: string }) => one.name === table),
+        {
+          timeout: 90_000,
+        },
+      )
+      .toBe(true);
+    await call(page, "PUT", `${W}/drafts/${model}`, {
+      kind: "model",
+      schemaVersion: 1,
+      body: { extract: { source, table } },
+    });
+    await call(page, "POST", `${W}/changes/deploy`, { paths: [model] });
+    // The lab retypes a column the extract copies, and the next read finds it.
+    await client.query(`alter table ${table} alter column result type text`);
+    await call(page, "POST", `${W}/data-source-reads/${source}`, { table });
+    await expect.poll(async () => (await schema()).findings.length, { timeout: 90_000 }).toBe(1);
+    const finding = (await schema()).findings[0];
+
+    const panel = await newChat(page, `${where.console}/pipelines`);
+    await ask(panel, "Why did the lab results extract fail?");
+    await expect(logOf(panel).getByText(/The lab database changed under the extract/)).toBeVisible({
+      timeout: 60_000,
+    });
+    await expect(logOf(panel)).toContainText(`Read the columns of ${model}`);
+    // What it read says the change in the words of the source's page, with the fix and links.
+    const chat = new URL(page.url()).searchParams.get("assistant");
+    const kept = JSON.stringify(
+      (await get(page, `/tenants/${where.tenant}/assistant/conversations/${chat}`)).body,
+    );
+    expect(finding.words.headline).toMatch(
+      new RegExp(`^${source} changed on .+, and it breaks ${model}\\.$`),
+    );
+    expect(kept).toContain(finding.words.headline);
+    expect(kept).toContain("Deploy again.");
+    expect(kept).toContain(`/pipelines/edit/${model}`);
+    expect(kept).toContain(`/sources/${source}?item=${table}`);
+    // A reload keeps the answer.
+    await page.reload();
+    await expect(
+      logOf(panelOf(page)).getByText(/The lab database changed under the extract/),
+    ).toBeVisible();
+  } finally {
+    for (const path of [model, source]) {
+      await remove(page, `${W}/drafts/${path}`);
+      const there = (await get(page, `${W}/resources/${path}`)).status === 200;
+      if (there) {
+        await call(page, "PUT", `${W}/drafts/${path}`, {
+          kind: path === model ? "model" : "data_source",
+          schemaVersion: 1,
+          body: {},
+          deleted: true,
+        }).catch(() => undefined);
+        await call(page, "POST", `${W}/changes/deploy`, { paths: [path] }).catch(() => undefined);
+      }
+    }
+    await remove(page, `${W}/data-source-bindings/${source}`);
+    await client.query(`drop table if exists ${table}`);
+    await client.end();
+    await page.context().close();
+  }
 });
 
 test("a declined change starts nothing @fernhill @operate @assistant", async ({ browser }) => {

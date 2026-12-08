@@ -727,7 +727,10 @@ export function AssistantPanel({
                   words:
                     tool.phase === "failed" || /^(Doing it|Done) by itself: /.test(tool.summary)
                       ? tool.summary
-                      : toolWords(tool.name, undefined),
+                      : // A read that waits on a worker says so while it waits (#601, POLISH-001).
+                        tool.phase === "running" && tool.words
+                        ? tool.words
+                        : toolWords(tool.name, undefined),
                   state: tool.phase,
                 }))}
             />

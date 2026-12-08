@@ -4,7 +4,11 @@ import { createTestDatabase, type TestDatabase } from "@volvel/db/testing";
 import { type BundleManifest, bundleDigest } from "@volvel/manifest";
 import { Worker } from "@volvel/worker";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { readTools } from "./kernel/assistant/read-tools.js";
+import type { Caller } from "./kernel/assistant/tools.js";
+import { check, checkMany } from "./kernel/authorize.js";
 import { pruneVersions, readDueSchemas } from "./kernel/data/source-versions.js";
+import { forbidden } from "./kernel/errors.js";
 import { type Client, startTestApp, type TestApp } from "./testing.js";
 
 /**
@@ -16,6 +20,7 @@ const PASSWORD = "a-good-long-password";
 let t: TestApp;
 let url: string;
 let alice: Client;
+let aliceId: string;
 let tenant: string;
 let dev: string;
 let worker: Worker | undefined;
@@ -130,6 +135,7 @@ beforeAll(async () => {
     name: "alice",
     password: PASSWORD,
   });
+  aliceId = member.body.id;
   await t.admin.post(`/tenants/${tenant}/bindings`, {
     principalType: "member",
     principalId: member.body.id,
@@ -320,6 +326,59 @@ describe("a source's schema as versions (decision 0026 §1, §3)", () => {
       .execute();
     expect(kept).toHaveLength(1);
     expect(kept[0]?.closed_at).toBeNull();
+  });
+
+  test("the assistant reads the change: what changed and when, what it breaks, the fix and links, from the source's table, the extract's and a model it breaks (#601)", async () => {
+    const principal = { type: "member" as const, id: aliceId };
+    const caller: Caller = {
+      principal,
+      allowed: async (permission, target) =>
+        (await check(t.db, principal, permission, target)).allowed,
+      allowedMany: async (permission, targets) =>
+        (await checkMany(t.db, principal, permission, targets)).map((one) => one.allowed),
+      authorize: async (permission, target) => {
+        if (!(await check(t.db, principal, permission, target)).allowed) {
+          throw forbidden(permission);
+        }
+      },
+      mutate: async () => {
+        throw new Error("Nothing is written here.");
+      },
+    };
+    const tools = await readTools(t.kernel, caller, { id: dev, tenantId: tenant, slug: "dev" });
+    const call = (name: string, input: Record<string, unknown>) =>
+      tools.find((one) => one.name === name)?.call(input) as Promise<Any>;
+    const finding = (await schema()).findings[0];
+    const root = `/t/${tenant}/workspaces/${dev}`;
+    const said = {
+      source: "old-records",
+      table: "visit",
+      extract: "visits",
+      foundAt: finding.foundAt,
+      // In the words the source's page, the graph and the alert say it.
+      said: finding.words.text,
+      links: {
+        extract: `${root}/pipelines/edit/visits`,
+        source: `${root}/sources/old-records?item=visit`,
+        breaks: {
+          daily_visits: `${root}/pipelines/edit/daily_visits`,
+          fee_bands: `${root}/pipelines/edit/fee_bands`,
+        },
+      },
+    };
+    expect(said.said).toMatch(/^old-records changed on .+, and it breaks visits\. /);
+    expect(said.said).toContain("Change the models, then deploy again.");
+    // "What changed in the old records?"
+    expect((await call("list_tables", { source: "old-records" })).changed).toEqual([said]);
+    expect(
+      (await call("describe_table", { source: "old-records", table: "visit" })).changed,
+    ).toEqual([said]);
+    // "Why did the visits extract fail?", and a model downstream.
+    expect((await call("describe_table", { table: "visits" })).changed).toEqual([said]);
+    expect((await call("describe_table", { table: "daily_visits" })).changed).toEqual([said]);
+    expect((await call("describe_table", { table: "branch_month" })).changed).toEqual([said]);
+    // A model the change does not reach says nothing of it.
+    expect((await call("describe_table", { table: "late_changes" })).changed).toBeUndefined();
   });
 
   test("the extract's run checks its table in its snapshot, and its read is kept", async () => {

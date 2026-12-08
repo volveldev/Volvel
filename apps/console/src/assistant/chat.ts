@@ -92,6 +92,8 @@ export interface ToolLine {
   name: string;
   phase: "running" | "done" | "failed";
   summary: string;
+  /** While it runs, what it waits on, when the tool says (a worker of a source's pool, #601). */
+  words?: string;
 }
 
 /** The reply being written, from the person's message (or decision) to its end. */
