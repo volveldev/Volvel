@@ -61,6 +61,13 @@ test.beforeAll(async ({ browser }) => {
     body: { columns: { day: { type: "date" }, amount: { type: "number" } } },
     create: true,
   });
+  // A name the SQL editor offers that a word typed before it loosely matches (#633).
+  await call(page, "PUT", `${W}/drafts/visit_requests`, {
+    kind: "table",
+    schemaVersion: 1,
+    body: { columns: { note: { type: "text" } } },
+    create: true,
+  });
   await call(page, "POST", `${W}/changes/deploy`, {});
   for (const [day, amount] of [
     ["2026-12-01", 10],
@@ -320,6 +327,64 @@ test("an extract made in the console picks a source's table, previews a few rows
     await client.query(`drop table if exists ${table}`);
     await client.end();
   }
+});
+
+test("in the SQL editor, Enter after a finished word is a new line; Tab, or a choice made with the arrows, takes a completion (#633) @pipelines", async () => {
+  await call(page, "PUT", `${W}/drafts/sales/arrivals`, {
+    kind: "model",
+    schemaVersion: 1,
+    body: { sql: "select 1 as one\n", writeMode: "replace" },
+    create: true,
+  });
+  await page.goto(`${link}/pipelines/edit/sales/arrivals`);
+  const editor = page.locator(".monaco-editor").first();
+  await expect(editor).toContainText("select 1 as one");
+  const lines = () =>
+    editor.locator(".view-line").evaluateAll((all) =>
+      all
+        .map((one) => ({
+          top: Number.parseFloat((one as HTMLElement).style.top),
+          text: one.textContent ?? "",
+        }))
+        .sort((a, b) => a.top - b.top)
+        .map((one) => one.text.replace(/\u00a0/g, " ").trimEnd()),
+    );
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("Delete");
+  const offers = page.locator(".suggest-widget.visible");
+
+  // `visits` loosely matches `visit_requests`: the list opens, nothing in it is chosen, and
+  // Enter ends the line with the word as it was typed.
+  await page.keyboard.type("select * from visits", { delay: 20 });
+  await expect(offers).toContainText("visit_requests");
+  await expect(offers.locator(".monaco-list-row.focused")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(offers).toBeHidden();
+  await expect.poll(lines).toEqual(["select * from visits", ""]);
+
+  // Tab takes the first offer.
+  await page.keyboard.type("union all select * from visit_r", { delay: 20 });
+  await expect(offers).toContainText("visit_requests");
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(lines)
+    .toEqual(["select * from visits", "union all select * from visit_requests"]);
+
+  // Chosen with the arrows, Enter takes it.
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("union all select * from visit_r", { delay: 20 });
+  await expect(offers).toContainText("visit_requests");
+  await page.keyboard.press("ArrowDown");
+  await expect(offers.locator(".monaco-list-row.focused")).toHaveCount(1);
+  await page.keyboard.press("Enter");
+  await expect
+    .poll(lines)
+    .toEqual([
+      "select * from visits",
+      "union all select * from visit_requests",
+      "union all select * from visit_requests",
+    ]);
 });
 
 for (const [width, height] of [

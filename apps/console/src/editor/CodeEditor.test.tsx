@@ -16,7 +16,11 @@ test("p31 fc: the editor says how to leave it with the keyboard, while it has fo
 // A stand-in for Monaco, with only what the editor component touches, so that the path a real
 // browser takes can be run: the unit tests otherwise use the plain text box.
 const fake = vi.hoisted(() => {
-  const state = { focused: 0 };
+  const state = {
+    focused: 0,
+    options: [] as Record<string, unknown>[],
+    actions: [] as { keybindings?: number[]; precondition?: string; run(e: unknown): void }[],
+  };
   const model = {
     text: "",
     getValue() {
@@ -48,6 +52,10 @@ const fake = vi.hoisted(() => {
     setValue: (t: string) => model.setValue(t),
     updateOptions() {},
     addCommand() {},
+    addAction(action: (typeof state.actions)[number]) {
+      state.actions.push(action);
+      return none;
+    },
     getSelections: () => [],
     getSelection: () => null,
     onDidChangeCursorPosition: () => none,
@@ -68,7 +76,10 @@ const fake = vi.hoisted(() => {
         model.text = text;
         return model;
       },
-      create: () => created,
+      create: (_host: unknown, options: Record<string, unknown>) => {
+        state.options.push(options);
+        return created;
+      },
       onDidChangeMarkers: () => none,
       getModelMarkers: () => [],
       setModelMarkers() {},
@@ -104,6 +115,47 @@ test("a change made from a field beside the editor does not take the focus from 
     getByRole("button", { name: "Bold" }).focus();
     handle.current?.apply("abcd");
     expect(fake.state.focused).toBe(1);
+  } finally {
+    (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = true;
+  }
+});
+
+test("#633: in SQL, Enter at the end of a word is a new line; Tab or a choice made with the arrows takes a completion", async () => {
+  (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = false;
+  try {
+    fake.state.options.length = 0;
+    fake.state.actions.length = 0;
+    const handle: RefObject<CodeEditorHandle | null> = { current: null };
+    render(
+      <CodeEditor
+        label="SQL"
+        value="select * from visits"
+        language="sql"
+        path="m.sql"
+        handle={handle}
+      />,
+    );
+    await waitFor(() => expect(handle.current).not.toBeNull());
+    // The list opens with nothing in focus, so Enter is Monaco's own new line, never the
+    // first entry: `visits` stays `visits`, not `visit_requests`.
+    expect(fake.state.options.at(-1)?.suggest).toEqual({ selectionMode: "never" });
+    expect(fake.state.options.at(-1)?.acceptSuggestionOnEnter).toBeUndefined();
+    // Tab takes the first entry while nothing is in focus; with one in focus (chosen with the
+    // arrows, or asked for with Ctrl+Space) Monaco's own Tab and Enter take it.
+    const tab = fake.state.actions.find((one) => one.keybindings?.includes(2));
+    expect(tab?.precondition).toContain("suggestWidgetVisible");
+    expect(tab?.precondition).toContain("!suggestWidgetHasFocusedSuggestion");
+    const triggered: string[] = [];
+    tab?.run({ trigger: (_s: string, id: string) => triggered.push(id) });
+    expect(triggered).toEqual(["focusAndAcceptSuggestion"]);
+
+    // Other languages keep Monaco's keys as they are.
+    cleanup();
+    fake.state.actions.length = 0;
+    render(<CodeEditor label="Code" value="" language="typescript" path="a.ts" handle={handle} />);
+    await waitFor(() => expect(fake.state.options.length).toBe(2));
+    expect(fake.state.options.at(-1)?.suggest).toBeUndefined();
+    expect(fake.state.actions).toEqual([]);
   } finally {
     (globalThis as { __VOLVEL_PLAIN_EDITOR__?: boolean }).__VOLVEL_PLAIN_EDITOR__ = true;
   }

@@ -121,6 +121,8 @@ export const TAGS = {
     `${ROUTE}source-schemas\\.ts$`,
     "^apps/control-plane/src/kernel/data/(source-descriptions|schema-reads|source-versions)\\.ts$",
     `${CONSOLE}kit/SourceTableList\\.tsx$`,
+    // The SQL editor's completion keys (#633), checked in a model's SQL.
+    `${CONSOLE}editor/completionKeys\\.ts$`,
     "^apps/control-plane/src/kernel/(models|pipelines|code-models)(\\.ts$|/)",
     // A backfill's range and slices (decision 0019 §6), and a model's partitions (decision 0021).
     "^apps/control-plane/src/kernel/(backfill|partitions)\\.ts$",
