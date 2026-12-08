@@ -245,6 +245,20 @@ describe("an extract's run on the worker", () => {
       partition: null,
     });
     expect(next.rows).toMatchObject({ given: 63, inserted: 1, updated: 1, deleted: 0 });
+    // The source's page says the last copy from the runner's answer (#599): its read and window.
+    const status = (await alice.get(`${ws()}/models/status?model=old_records_reader`)).body;
+    expect(status.models[0].last).toMatchObject({
+      id: next.id,
+      snapshot: { source: "old-records", table: "visit", rows: 63 },
+      window: next.window,
+    });
+    // The list of sources says the extract uses its source, not "nothing deployed uses it".
+    const uses = (await alice.get(`${ws()}/references?kind=data_source&name=old-records`)).body;
+    expect(uses.items).toContainEqual({
+      target: { kind: "data_source", name: "old-records" },
+      by: { kind: "model", path: "old_records_reader" },
+      how: "copies its table visit",
+    });
     const after = await rowsOf("old_records_reader");
     expect(after.find((row) => row.visit_no === 7)?.fee_amt).toBe(99);
     expect(after.find((row) => row.visit_no === 301)).toBeTruthy();

@@ -53,7 +53,7 @@ interface ScriptLike {
  * Who uses what in a workspace, worked out from what is deployed there: the
  * connections, secrets, variables and tables scripts declare, the scripts and
  * flows that flows and triggers start, the events flows listen for, the
- * interfaces apps serve, and the tables models and saved queries read. Nothing is stored: it is read from the bodies each time.
+ * interfaces apps serve, and the tables models and saved queries read, and the data sources extracts copy. Nothing is stored: it is read from the bodies each time.
  */
 export async function workspaceReferences(
   db: Db,
@@ -123,6 +123,9 @@ export async function workspaceReferences(
       for (const name of uses?.secrets ?? []) add("secret", name, by, "reads it");
       for (const name of uses?.variables ?? []) add("variable", name, by, "reads it");
       for (const name of uses?.sources ?? []) add("data_source", name, by, "reads it");
+      // An extract copies one table of a source: it uses that source as much as a script does.
+      const extract = (body as ModelBody).extract;
+      if (extract) add("data_source", extract.source, by, `copies its table ${extract.table}`);
     }
     if (resource.kind === "flow") {
       const flow = body as unknown as FlowBody;

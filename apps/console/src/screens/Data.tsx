@@ -2,9 +2,12 @@ import {
   displayGuess,
   ENUM_COLORS,
   enumColor,
+  type SourceConfig,
   type SourceConnectorName,
+  type SourceTls,
   sourceConnector,
   sourceConnectorTitle,
+  sourceTls,
 } from "@volvel/manifest";
 import {
   Button,
@@ -62,7 +65,6 @@ import { columnSuggestions } from "../kit/inspector/catalog.ts";
 import { useShortcut } from "../kit/keys.ts";
 import { ErrorState, Loading } from "../kit/LoadState.tsx";
 import { Inspector, useWide } from "../kit/layout.tsx";
-import { objectHref } from "../kit/objects.tsx";
 import { ownershipSentence, ownershipWord, takeOverConsequence } from "../kit/ownership.ts";
 import {
   DerivedNote,
@@ -116,6 +118,17 @@ import {
   useSourceReads,
 } from "../pipelines/ExtractEditor.tsx";
 import { BackfillButton } from "../pipelines/ModelBackfill.tsx";
+import {
+  LastCopy,
+  SourceExtracts,
+  SourceFacts,
+  SourceFindings,
+  SourceHeadline,
+  SourceSchema,
+  useSourceExtracts,
+  useSourceKept,
+  useSourceSchema,
+} from "../pipelines/SourcePage.tsx";
 import { Link, navigate, useNavigationGuard, useUrlParam, useUrlState } from "../router.tsx";
 import {
   ChangeTypeDialog,
@@ -347,6 +360,9 @@ function RowsBrowser(
     fill?: boolean;
     /** What leads the toolbar's row, such as the table's tabs, so they take no row of their own. */
     lead?: ReactNode;
+    /** Says the read-only note under the rows, by the count, not in the toolbar's row: for a long
+     * one beside tabs, which would push the first row down (P4-1). */
+    noteBelow?: boolean;
   },
 ) {
   const { columns, keyColumn, rowPath } = props;
@@ -563,7 +579,7 @@ function RowsBrowser(
         {props.lead}
         {/* What a read-only table says stands in the row. The keys are behind a button: two
             lines above every grid kept its first row far from the top (P4-1). */}
-        {props.readOnlyNote ? (
+        {props.readOnlyNote && !props.noteBelow ? (
           // A long table path in it breaks where it must, never past a phone's edge (#408).
           <p className="m-0 min-w-0 text-body-sm text-ink-muted [overflow-wrap:anywhere]">
             {props.readOnlyNote}
@@ -878,7 +894,7 @@ function RowsBrowser(
           ) : null}
         </Inspector>
       </div>
-      <div className="flex shrink-0 items-center justify-between gap-3 text-body-sm text-ink-muted">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-body-sm text-ink-muted">
         <span aria-live="polite">
           {/* The first page waited for is shown waiting in the grid; here it is only announced. */}
           {asking && !pageData ? (
@@ -895,6 +911,11 @@ function RowsBrowser(
             }`
           )}
         </span>
+        {props.readOnlyNote && props.noteBelow ? (
+          <p className="m-0 min-w-0 flex-1 basis-64 [overflow-wrap:anywhere]">
+            {props.readOnlyNote}
+          </p>
+        ) : null}
         <span className="flex gap-2">
           <Button
             size="small"
@@ -4096,6 +4117,11 @@ function TestSource({
 
 export function Sources({ root, link }: { root: string; link: string }) {
   const sourceUses = useReferences(root, "data_source");
+  // Each source's open findings (#597): a mark on its row, its page says the rest.
+  const schemas = useLoad<{ items: { path: string; findings: number }[] }>(
+    `${root}/data-source-schemas`,
+  );
+  const findingsOf = new Map((schemas.data?.items ?? []).map((one) => [one.path, one.findings]));
   /** The kind of database of each source the Connect dialog offers, as its list said. */
   const declared = useRef(new Map<string, SourceConnectorName>());
   // Declaring a source is a resource of the workspace, which `PUT resources/*` guards.
@@ -4134,9 +4160,19 @@ export function Sources({ root, link }: { root: string; link: string }) {
                 <Code>{row.path}</Code>
               )}
               {row.arrives ? <Tag tone="neutral">Arrives with the next promotion</Tag> : null}
-              {formConnector(row) === "postgres" ? null : (
-                <Tag tone="neutral">{sourceConnector(formConnector(row)).title}</Tag>
-              )}
+              <Tag tone="neutral">{sourceConnector(formConnector(row)).title}</Tag>
+              {/* A change in it breaks an extract (#597): the page says which, and what to do. */}
+              {(findingsOf.get(row.path) ?? 0) > 0 ? (
+                <Link
+                  to={`${link}/sources/${row.path}`}
+                  className="text-body-sm text-danger underline"
+                  data-source-findings={findingsOf.get(row.path)}
+                >
+                  {findingsOf.get(row.path) === 1
+                    ? "A change breaks an extract"
+                    : `${count(findingsOf.get(row.path) ?? 0)} changes break extracts`}
+                </Link>
+              ) : null}
             </span>
           ),
         },
@@ -4357,8 +4393,60 @@ export function sourcePageDescription(connector: SourceConnectorName | null | un
   return `An external ${sourceConnectorTitle(connector)} database. Volvel reads its rows there directly and does not write to them or change its structure, and its own access rules apply.`;
 }
 
-/** How many models that copy a source its page lists before "and N more". */
-const COPIERS_SHOWN = 3;
+/** What a source's encryption is, in words. */
+const TLS_WORDS: Record<SourceTls, string> = {
+  off: "Not encrypted",
+  encrypt: "Encrypted, its certificate not checked",
+  verify: "Encrypted, its certificate checked",
+};
+
+/** Where a bound source points, as its page says it: its database, host, user and encryption. */
+function sourcePointsTo(row: SourceBinding | undefined): ReactNode {
+  if (!row?.bound || !row.config) return null;
+  if (row.setUpAgain) return <span className="text-ink-muted">{row.setUpAgain}</span>;
+  const connector = row.connector ?? "postgres";
+  const config = row.config;
+  // Who it signs in as, as the list says it: an Entra app's or identity's ID on a line of its own.
+  const as = boundAs(config);
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      {/* As the list's Points to says it, a long name wrapping in its column (POLISH-009). */}
+      <span>{`${config.database} on ${config.host}${config.port ? `:${config.port}` : ""}, as ${as.as}`}</span>
+      {as.id ? <span className="text-meta text-ink-muted">{as.id}</span> : null}
+      <span className="text-meta text-ink-muted">
+        {TLS_WORDS[sourceTls(connector, config as SourceConfig)]}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Who reaches a source here (decision 0024): Volvel itself, or only the workers of its pool, with
+ * whether one is online. #600 says more of a pool with no worker; this is where it goes.
+ */
+function SourceReachedBy({ row, link }: { row: SourceBinding | undefined; link: string }) {
+  if (!row?.bound) return <span className="text-ink-muted">Not set up here</span>;
+  const pool = row.readBy?.pool ?? null;
+  // Which pool, in the words of every place that names one (#600, POLISH-013). Whether a worker
+  // of it is online is said on the page itself, beside its tables: not here as well.
+  if (!byWorkers(row)) {
+    return (
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <span>This instance, directly</span>
+        <ReadByLine pool={pool} workersOnly={false} presence={undefined} link={link} />
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5" data-reached-by="workers">
+      <span>Only workers, read-only</span>
+      <ReadByLine pool={pool} workersOnly presence={undefined} link={link} />
+    </span>
+  );
+}
+
+/** The parts of a source's page below its tables' list, in the address as `view` (POLISH-006). */
+type SourceSection = "rows" | "schema" | "extracts";
 
 export function SourceView({ root, path, link }: { root: string; path: string; link: string }) {
   const tables = useLoad<{
@@ -4372,90 +4460,82 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
     describedAt?: string | null;
   }>(`${root}/data-source-tables/${path}`);
   const [chosen, setChosen] = useUrlParam("item", undefined, { push: true });
-  const items = tables.data?.items ?? [];
+  const [section, setSection] = useUrlParam<SourceSection>("view", "rows", { push: true });
+  // What it is, where it points and who reaches it, on asking: its rows keep the top (P4-1).
+  const [aboutOpen, setAboutOpen] = useState(false);
+  // Its schema as a worker last saw it, with its history and what a change breaks (#597).
+  const schema = useSourceSchema(root, path);
+  // What a source that could not be listed is still known by: the tables a worker last read.
+  const items: SourceTable[] =
+    tables.data?.items ??
+    (tables.error
+      ? (schema.data?.tables ?? [])
+          .filter((one) => !one.gone)
+          .map((one) => ({
+            name: one.name,
+            key: one.key,
+            columns: one.columns.map((column) => ({
+              name: column.name,
+              type: column.type ?? "text",
+              required: !column.nullable,
+              writable: false,
+            })),
+          }))
+      : []);
   const table = items.find((candidate) => candidate.name === chosen) ?? items[0];
   // What is done to the source is done here as in the list: its binding is read for the buttons.
   const bindings = useLoad<{ items: SourceBinding[] }>(`${root}/data-source-bindings`);
   const binding = bindings.data?.items.find((one) => one.path === path);
+  const kept = useSourceKept(root, path);
   // What a worker last read of it, and a read of its tables asked again: the extract editor's
   // (POLISH-013). Workers of its pool online and none reading its database is said too (0023 §9).
   const reads = useSourceReads(root, path);
   const noReader = reads.read.data?.noReader ?? null;
   // Only workers reach it (decision 0024): its tables are what a worker last read, read-only.
-  const throughWorkers = tables.data?.reach === "workers";
+  const throughWorkers = tables.data?.reach === "workers" || byWorkers(binding);
   const reloadTables = tables.reload;
+  const reloadSchema = schema.reload;
   const wasReading = useRef(false);
   useEffect(() => {
-    // A read that ended brought new tables, or said why not.
-    if (wasReading.current && !reads.reading) void reloadTables();
+    // A read that ended brought new tables, or said why not, and maybe a version of them.
+    if (wasReading.current && !reads.reading) {
+      void reloadTables();
+      void reloadSchema();
+    }
     wasReading.current = reads.reading;
-  }, [reads.reading, reloadTables]);
+  }, [reads.reading, reloadTables, reloadSchema]);
+  const extracts = useSourceExtracts(root, path);
+  const findings = schema.data?.findings ?? [];
+  // Rows cannot be read from a source that did not answer: its schema and extracts still can.
+  const view: SourceSection = tables.error && section === "rows" ? "schema" : section;
   const writes = table?.writes ?? { insert: true, update: true, delete: true };
   const note = table ? sourceTableNote(table) : undefined;
-  // The extract models that copy its tables (#527), drafts too. Not shown to someone who may not
-  // read the workspace's models.
-  const graph = useLoad<{ models: { path: string; source?: { path: string; table: string } }[] }>(
-    `${root}/models/graph?drafts=true`,
-  );
-  // Those that copy the chosen table first. A long list folds to a few, so the rows stay in
-  // sight on a phone, and opens on asking (POLISH-004).
-  const copiers = (graph.data?.models ?? [])
-    .filter((one) => one.source?.path === path)
-    .sort(
-      (a, b) =>
-        Number(b.source?.table === table?.name) - Number(a.source?.table === table?.name) ||
-        a.path.localeCompare(b.path),
-    );
-  const [allCopiers, setAllCopiers] = useState(false);
-  const shownCopiers = allCopiers ? copiers : copiers.slice(0, COPIERS_SHOWN);
-  // Under the list of tables, so the rows start as high as every workbench's do (A2-08).
-  const copiersPart = graph.data ? (
-    <section
-      aria-label="Models that copy it"
-      className="flex min-w-0 shrink-0 flex-wrap items-baseline gap-x-3 gap-y-1 text-body-sm"
+  const ofTable = extracts.items.filter((one) => one.table === table?.name).length;
+  const tab = (value: SourceSection, label: string, n?: number) => (
+    <button
+      type="button"
+      aria-pressed={view === value}
+      className={`h-8 rounded-control px-3 font-medium ${view === value ? "bg-action-soft text-action" : "text-ink-muted hover:text-ink"}`}
+      onClick={() => setSection(value)}
     >
-      <span className="text-ink-muted">Models that copy it:</span>
-      {copiers.length === 0 ? (
-        <span className="text-ink-muted">
-          none yet.{" "}
-          <Link
-            to={`${link}/pipelines/new?language=extract&source=${encodeURIComponent(path)}`}
-            className="text-action"
-          >
-            Make an extract
-          </Link>
-        </span>
-      ) : (
-        shownCopiers.map((one) => (
-          <span key={one.path} className="inline-flex min-w-0 flex-wrap items-baseline gap-1">
-            <Link
-              to={objectHref(link, "model", one.path)}
-              className="font-mono text-code text-action [overflow-wrap:anywhere]"
-            >
-              {one.path}
-            </Link>
-            <span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
-              copies {one.source?.table}
-            </span>
-          </span>
-        ))
-      )}
-      {copiers.length > COPIERS_SHOWN ? (
-        <button
-          type="button"
-          className="text-action hover:underline"
-          aria-expanded={allCopiers}
-          onClick={() => setAllCopiers(!allCopiers)}
-        >
-          {allCopiers ? "Show fewer" : `and ${count(copiers.length - COPIERS_SHOWN)} more`}
-        </button>
+      {label}
+      {n !== undefined ? (
+        <span className="ml-1.5 text-meta text-ink-subtle tabular-nums">{n}</span>
       ) : null}
-    </section>
+    </button>
+  );
+  const tabs = table ? (
+    <div className="flex max-w-full shrink-0 flex-wrap gap-1">
+      {tables.error ? null : tab("rows", "Rows")}
+      {tab("schema", "Schema and history")}
+      {tab("extracts", "Extracts", extracts.loaded ? ofTable : undefined)}
+    </div>
   ) : null;
   // The pool that reads it here: its binding's, its definition's, the default.
   const readBy = binding?.readBy?.pool ?? tables.data?.pool ?? null;
   // No worker of that pool online: said once, at the top, for the tables and the rows (#600).
   const offline = throughWorkers && binding?.workers ? !binding.workers.online : false;
+  const connector = formConnector(binding);
 
   return (
     // A no-worker wait is said once on this page, whichever read met it first (#600).
@@ -4464,30 +4544,69 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
         fill
         helpKey="source"
         title={path}
+        state={
+          <SourceHeadline
+            open={aboutOpen}
+            onToggle={() => setAboutOpen(!aboutOpen)}
+            state={
+              !bindings.data ? (
+                <span className="text-ink-muted">…</span>
+              ) : binding?.bound ? (
+                <HealthCell brief health={binding.health} notChecked={notCheckedWords(binding)} />
+              ) : (
+                <StatePill state="unbound" />
+              )
+            }
+            lastCopy={<LastCopy link={link} source={path} extracts={extracts} />}
+          />
+        }
         description={
           throughWorkers
-            ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool)}: Volvel never connects to it. Its tables are as a worker last read them, and its rows are read by one as you browse.`
-            : sourcePageDescription(binding?.connector ?? binding?.declaredConnector)
+            ? `An external database reached only through a worker of ${poolPhrase(tables.data?.pool ?? binding?.readBy?.pool)}: Volvel never connects to it. Its tables are as a worker last read them, and its rows are read by one as you browse.`
+            : bindings.data
+              ? sourcePageDescription(binding?.connector ?? binding?.declaredConnector)
+              : "An external database."
         }
+        // The way back to the list is the breadcrumb's: the heading keeps one row, with its state
+        // and last copy beside the name (P4-1).
         action={
-          <span className="flex flex-wrap items-center gap-3">
-            {binding?.bound ? (
-              <SourceActions
-                root={root}
-                row={binding}
-                onDone={() => {
-                  bindings.reload();
-                  tables.reload();
-                }}
-                onUnbound={() => navigate(`${link}/sources`)}
-              />
-            ) : null}
-            <Link to={`${link}/sources`} className="text-action">
-              All data sources
-            </Link>
-          </span>
+          binding?.bound ? (
+            <SourceActions
+              root={root}
+              row={binding}
+              onDone={() => {
+                bindings.reload();
+                tables.reload();
+              }}
+              onUnbound={() => navigate(`${link}/sources`)}
+            />
+          ) : undefined
         }
       >
+        <SourceFacts
+          open={aboutOpen}
+          connector={sourceConnectorTitle(connector)}
+          kept={kept}
+          pointsTo={sourcePointsTo(binding)}
+          reachedBy={<SourceReachedBy row={binding} link={link} />}
+          state={
+            !bindings.data ? (
+              <span className="text-ink-muted">…</span>
+            ) : binding?.bound ? (
+              <HealthCell
+                // A failure the notice below says in full, with Try again, is not said here as well.
+                health={
+                  tables.error && binding.health && !binding.health.ok
+                    ? { ...binding.health, problem: null }
+                    : binding.health
+                }
+                notChecked={notCheckedWords(binding)}
+              />
+            ) : (
+              <StatePill state="unbound" />
+            )
+          }
+        />
         {/* No worker of its pool online: said once, here, for the table list and the rows (#600). */}
         {offline && binding?.workers ? (
           <NoWorkerNotice
@@ -4504,12 +4623,20 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
             }}
           />
         ) : null}
+        <SourceFindings findings={findings} link={link} chosen={table?.name} />
+        {bindings.data && binding && !binding.bound ? (
+          <Notice tone="attention" action={<Link to={`${link}/sources`}>Data sources</Link>}>
+            {path} is not set up in this workspace: its connection is set on Data sources. Until it
+            is, nothing reads it here, and its extracts' runs fail.
+          </Notice>
+        ) : null}
         {throughWorkers ? (
           <SourceReadState link={link} reads={reads} source={path} onSourcePage offline={offline} />
         ) : noReader ? (
           <NoSourceReader words={noReader} link={link} />
         ) : null}
-        {throughWorkers && tables.data ? (
+        {/* With no table read yet, the empty state below says it and offers the read: said once. */}
+        {throughWorkers && tables.data && (tables.data.describedAt || items.length > 0) ? (
           <p className="m-0 flex flex-wrap items-center gap-x-3 gap-y-1 text-body-sm text-ink-muted">
             {/* None online is said by the notice above: here, only which pool reads it. */}
             <ReadByLine
@@ -4531,24 +4658,27 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
             <ReadTablesButton reads={reads} read={Boolean(tables.data.describedAt)} />
           </p>
         ) : null}
-        {/* A database that does not allow snapshot reads: its extracts may mix rows (decision 0023 §5). */}
-        {tables.data?.note ? <Notice tone="attention">{tables.data.note}</Notice> : null}
-        {!table ? copiersPart : null}
         {tables.error ? (
           <Notice tone="danger" action={<Button onClick={tables.reload}>Try again</Button>}>
             {sourceFailure(tables.error.message, binding)}
           </Notice>
-        ) : !tables.data ? (
+        ) : null}
+        {!tables.data && !tables.error ? (
           <Loading />
         ) : !table ? (
-          throughWorkers ? (
+          tables.error ? null : throughWorkers ? (
             reads.reading ? null : (
               <EmptyState
-                title={tables.data.describedAt ? "No tables found" : "No tables read yet"}
+                title={tables.data?.describedAt ? "No tables found" : "No tables read yet"}
+                action={
+                  tables.data?.describedAt ? undefined : (
+                    <ReadTablesButton reads={reads} read={false} />
+                  )
+                }
               >
-                {tables.data.describedAt
+                {tables.data?.describedAt
                   ? "A worker read the schema it is connected to, and found no tables."
-                  : `A worker of ${poolPhrase(tables.data.pool)} reads them from the database once one is online. Read the tables to ask one now.`}
+                  : `A worker of ${poolPhrase(tables.data?.pool)} reads them from the database once one is online. Read the tables to ask one now.`}
               </EmptyState>
             )
           ) : (
@@ -4564,18 +4694,25 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
               <SourceTableList
                 label="Tables of this source"
                 className="max-h-40 shrink-0 md:max-h-none md:min-h-0 md:shrink"
-                tables={items.map((item) => ({ name: item.name, columns: item.columns.length }))}
+                tables={items.map((item) => ({
+                  name: item.name,
+                  columns: item.columns.length,
+                  ...(findings.some((one) => one.table === item.name)
+                    ? { mark: "A change breaks an extract" }
+                    : {}),
+                }))}
                 chosen={table.name}
                 onChoose={setChosen}
               />
-              {copiersPart}
             </div>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              {throughWorkers ? (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+              {view === "rows" && throughWorkers ? (
                 // Read through a worker of its pool, read-only (decision 0024): nothing to add, change
                 // or delete, said once; a wait past a second says who is asked.
                 <RowsBrowser
                   fill
+                  lead={tabs}
+                  noteBelow
                   key={table.name}
                   label={`Rows of ${table.name}`}
                   rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
@@ -4593,9 +4730,11 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
                     ) : undefined
                   }
                 />
-              ) : (
+              ) : view === "rows" ? (
                 <RowsBrowser
                   fill
+                  lead={tabs}
+                  noteBelow
                   key={table.name}
                   label={`Rows of ${table.name}`}
                   rowsPath={`${root}/source-rows/${encodeURIComponent(table.name)}/${path}`}
@@ -4621,6 +4760,30 @@ export function SourceView({ root, path, link }: { root: string; path: string; l
                   }))}
                   {...(note ? { readOnlyNote: note } : {})}
                 />
+              ) : (
+                <>
+                  {tabs}
+                  {/* The one scroller of this part: the page itself does not scroll. */}
+                  <div className="min-h-0 flex-1 overflow-auto">
+                    {view === "schema" ? (
+                      <SourceSchema
+                        root={root}
+                        source={path}
+                        table={table.name}
+                        schema={schema}
+                        reads={reads}
+                      />
+                    ) : (
+                      <SourceExtracts
+                        link={link}
+                        source={path}
+                        table={table.name}
+                        extracts={extracts}
+                        note={tables.data?.note}
+                      />
+                    )}
+                  </div>
+                </>
               )}
             </div>
           </div>

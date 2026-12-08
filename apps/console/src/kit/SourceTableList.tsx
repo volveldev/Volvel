@@ -7,6 +7,8 @@ export interface ListedSourceTable {
   name: string;
   /** How many columns it has, when known. */
   columns?: number | undefined;
+  /** Something wrong with it, said under its name: a change in it breaks an extract (#599). */
+  mark?: string | undefined;
 }
 
 /** From this many tables, the list has a field to find one by name. */
@@ -105,6 +107,12 @@ export function SourceTableList({
                   {/* Said apart from the name: "public.visit, 10 columns", not "visit10". */}
                   <span className="sr-only">, </span>
                   {table.columns === 1 ? "1 column" : `${count(table.columns)} columns`}
+                </span>
+              ) : null}
+              {table.mark ? (
+                <span className="text-meta text-danger" data-table-mark="">
+                  <span className="sr-only">, </span>
+                  {table.mark}
                 </span>
               ) : null}
             </button>
